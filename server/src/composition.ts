@@ -34,6 +34,7 @@ import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/
 import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
 import type { CloudRunnerStarter } from './ports/cloud-runner'
 import { createCloudDispatch } from './services/jobs/cloud-dispatch'
+import { createCloudRuns } from './services/jobs/cloud-runs'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
 import { loadKekFile } from './adapters/kek-file'
 import { localSecretCipher } from './adapters/local-secret-cipher'
@@ -43,7 +44,7 @@ import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
 import { diskPluginShelf } from './adapters/plugin-shelf'
-import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams } from './lib/config'
+import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
@@ -1047,6 +1048,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStops: member => agentStops.policyFor(member),
     log: safeLog,
   })
+  // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
+  const cloudRuns = createCloudRuns({
+    ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    aiStops: member => agentStops.policyFor(member),
+    minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
+    shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
+    log: safeLog,
+  })
 
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
   // CLI only (cli/company-archive.ts); no route calls it.
@@ -1080,6 +1090,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   const bundleKinds = createBundleKinds({ companyData: shared.companyData, shelf: pluginShelf, settingsOf: companyId => taskSettings.settingsOf(companyId), projectsOn: featureOn('projects') })
   return {
+    cloudRuns,
     ...connectorsLane,
     ...inboxLane,
     ...pluginsLane,

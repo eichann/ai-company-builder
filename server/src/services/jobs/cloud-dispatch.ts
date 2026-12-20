@@ -136,6 +136,10 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       const occ = handle.jobs.occurrence(d.occurrenceId)
       const waiting = occ !== null && (occ.state === 'due' || (occ.state === 'running' && (d.state !== 'claimed' || occ.runId === d.runId)))
       if (!waiting) { deliveries.move(companyId, d.id, OPEN_STATES, { state: 'ended', outcomeCode: 'OCCURRENCE_MOVED_ON' }, at); continue }
+      // A claimed delivery whose run no longer runs (its finish was taken but the process stopped before the delivery
+      // ended): over — the next delivery takes the run up again when it may.
+      const run = d.state === 'claimed' && d.runId ? handle.aiRuns.byId(d.runId) : null
+      if (run && run.state !== 'running') { deliveries.move(companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: 'RUN_ENDED' }, at); continue }
       if (nowMs >= Date.parse(d.deadlineAt)) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'lapsed', outcomeCode: d.state === 'claimed' ? 'RUN_DEADLINE' : 'NOT_CLAIMED' }, at)
     }
   }
@@ -223,8 +227,9 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       const told = answer.quotaWaitUntil ? Date.parse(answer.quotaWaitUntil) : NaN
       // The runner's time when it gave one (even one already past: then nothing waits); the next night only when it gave none.
       const until = Number.isFinite(told) ? new Date(told).toISOString() : nextNight(companyId, clock.nowMs())
-      // The member's wait is kept whatever became of this delivery meanwhile (an answer that came after it lapsed too).
-      deliveries.waitForQuota(companyId, d.userId, until, now)
+      // The member's wait is kept whatever became of this delivery meanwhile (an answer that came after it lapsed too) — but
+      // not once its runner claimed it (the runner works: the answer was a stale one).
+      if (deliveries.byId(companyId, d.id)?.state !== 'claimed') deliveries.waitForQuota(companyId, d.userId, until, now)
       deliveries.move(companyId, d.id, ['reserved'], { state: 'quota_wait', outcomeCode: code, quotaUntil: until }, now)
     } else {
       deliveries.move(companyId, d.id, ['reserved'], { state: 'refused', outcomeCode: code }, now)

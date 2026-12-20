@@ -1378,6 +1378,17 @@ export function occurrenceTaskId(occurrenceId: string): string {
  */
 export const JOB_PC_STEP = 'job-procedure'
 
+/**
+ * The step name of a cloud job's run (`ai_runs.step`, placement `cloud`, クラウド実行 Level 1): claimed by the responsible
+ * person's own cloud runner through its own route (server/src/routes/cloud-runner.ts), never by the PC's claim — and a run of
+ * this step is never reached from a member's own routes (their session), nor a PC's run from the runner's.
+ */
+export const JOB_CLOUD_STEP = 'job-cloud'
+/** The placement a job run's step belongs to: the PC's step runs placement `a`, the cloud's `cloud`; anything else null. */
+export function jobStepPlacement(step: string): 'a' | 'cloud' | null {
+  return step === JOB_PC_STEP ? 'a' : step === JOB_CLOUD_STEP ? 'cloud' : null
+}
+
 /** The outbound-draft routes (only with `grant.outbound: draft_only`). */
 export const JOB_OUTBOUND_ROUTES: readonly string[] = ['POST /outbound-recipients', 'POST /outbound', 'GET /outbound/:messageId', 'PUT /outbound/:messageId']
 
