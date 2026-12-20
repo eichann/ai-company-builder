@@ -5,6 +5,7 @@
  * People are named by member id; the app shows their display names from its
  * own member list.
  */
+import type { SendState } from '../core/send-outcome'
 import type { ApproverRule } from '../core/approvals'
 import type { PluginFieldValue } from './plugins'
 
@@ -283,6 +284,6 @@ export interface ApprovalBatchResult {
    */
   result: 'approved' | 'failed' | 'stale' | 'not-in-batch' | 'refused' | 'sent-back'
   /** Not settled by this press and still waiting: 分からない (another approval of it may be sending), never 送れていない. */
-  send: 'sent' | 'not-sent' | 'unknown'
+  send: SendState
   error: string | null
 }

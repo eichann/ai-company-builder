@@ -71,9 +71,11 @@ export function batchOf(changes: readonly BatchChange[], settingOf: (field: stri
 /** The first day of the window holding `day` (itself for a day; the Monday on or before it for a week). */
 export function batchWindowStart(day: CompanyDay, window: MoneyBatchWindow): CompanyDay {
   if (window === 'day') return day
-  const ms = Date.parse(`${day}T00:00:00Z`)
-  const fromMonday = (new Date(ms).getUTCDay() + 6) % 7
-  const start = parseCompanyDay(new Date(ms - fromMonday * 86_400_000).toISOString().slice(0, 10))
+  // Calendar arithmetic on the day itself (no moment, no time zone): its weekday, then the Monday on or before it.
+  const [y, m, d] = day.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  date.setUTCDate(d - (date.getUTCDay() + 6) % 7)
+  const start = parseCompanyDay(`${String(date.getUTCFullYear()).padStart(4, '0')}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`)
   if (start === null) throw new Error('batchWindowStart: not a day')
   return start
 }
