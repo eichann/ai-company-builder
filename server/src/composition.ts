@@ -141,6 +141,7 @@ import { logError, logId, logWarn, safeLog } from './lib/error-log'
 import { sqliteWorks } from './adapters/sqlite/works'
 import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
+import { createPluginMoneyBatches } from './services/plugins'
 import { createPluginShelf } from './services/plugins'
 import { createPluginService } from './services/plugins'
 import { createPluginCalls } from './services/plugins'
@@ -163,6 +164,7 @@ import { BUILTIN_CONNECTORS } from '../shared/core/builtin-connectors'
 import { createFixedPayloads } from './services/fixed-payloads'
 import { googleRelayOffered } from './services/google-relay'
 import { createApprovalService } from './services/approvals'
+import { createApprovalBatches } from './services/approval-batches'
 import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
 
@@ -1029,7 +1031,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
       listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
       shelf: pluginShelf,
-      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id) },
+      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), typeOf: (m, t) => records.typeOf(m, t) },
+      names: (m, ids) => peopleNames.namesIn(m, ids),
+      // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
+      holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
+      checkPlace: (m, b) => recordEngine.checkPlace(m, b),
+      create: (m, actor, b, chosen) => recordEngine.create(m, actor, b, chosen),
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
@@ -1054,6 +1061,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
   })
   // lanes ▲
+  // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
+  const pluginMoneyBatches = createPluginMoneyBatches({ companyData: shared.companyData, clock: shared.clock, ids: shared.ids, shelf: pluginShelf })
+  const approvalBatches = createApprovalBatches({
+    approvals, settingOf: pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+  })
 
   // What one meeting's reading made twice: owner/admin list and merge (minutes.md "Outputs made once").
   const meetingOutputs = createMeetingOutputService({
@@ -1170,6 +1182,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     outsidePolls,
     pluginMappingCheck,
     approvals,
+    approvalBatches,
+    pluginMoneyBatches,
     fixedPayloads,
     companies: createCompanyService({ ...repos, ...shared, repoStore, trackReaderChange,
       creationPolicy: companyCreationPolicyFromEnv(),

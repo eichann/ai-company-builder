@@ -10,7 +10,7 @@
  * tests/world.test.ts holds it to the engine's answers on the cases the bridge contract test cannot see.
  */
 import {
-  actionWho, isCorrection, roleOfWho, viaOf,
+  actionWho, isCorrection, normalizeRecordTitle, roleOfWho, callOf, reaches,
   type ActionDef, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, type SampleRecord } from './sample-data'
@@ -63,6 +63,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   const now = input.now ?? (() => '2026-12-17T09:00:00.000Z')
   const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: structuredClone(r), version: 0, updatedAt: now() }]))
   const approvals = new Map<string, ApprovalRequest>()
+  /** A screen's create's request key → the record it makes (the server derives the id from the key). */
+  const madeIds = new Map<string, string>()
   let approvalSeq = 0
 
   const memberOf = (userId: string): Member | null => {
@@ -80,7 +82,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return v === undefined ? [] : Array.isArray(v) ? v : [v]
   }
 
-  function query(_member: Member, body: unknown): Outcome<RecordQueryResult> {
+  /** A query as the server's (records.ts); `whole`: every match, not a page (`queryAll`, for counts and sums). */
+  function query(_member: Member, body: unknown, whole = false): Outcome<RecordQueryResult> {
     const q = (body ?? {}) as Record<string, unknown>
     let list = [...rows.values()]
     if (typeof q.type === 'string') {
@@ -150,6 +153,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       })
     }
     const total = list.length
+    if (whole) return { ok: true, value: { total, records: list.map(summary) } }
     if (q.countOnly === true) return { ok: true, value: { total, records: [] } }
     const offset = typeof q.offset === 'number' ? q.offset : 0
     const limit = typeof q.limit === 'number' ? Math.min(q.limit, 200) : 50
@@ -180,8 +184,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     if (!def) return refuse('conflict', 'この記録の型の定義がありません', 'TYPE_UNKNOWN')
     const action: ActionDef | undefined = own(def.actions, actionName)
     if (!action) return refuse('not-found', 'この操作はありません', 'ACTION_NOT_FOUND')
-    const via = actor.via ? 'plugin' : actor.kind === 'ai' ? 'run' : 'screen'
-    if (!viaOf(action).includes(via) || (via === 'plugin' && action.approval === 'prior')) {
+    // The kit's AI is a step's run (its world has no consultation): the core's own reading of the call.
+    const call = callOf({ ...actor, runId: actor.kind === 'ai' ? 'kit-run' : null })
+    if (!reaches(action, call) || (call.from === 'plugin' && action.approval === 'prior')) {
       return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
     }
     const b = body as Record<string, unknown> | null
@@ -238,6 +243,46 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     approvals.set(id, a)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
   }
+  /**
+   * A record made by a screen's declared create, as the engine's create (record-engine/create.ts) checks what the sample
+   * can know: a server type, a title by the engine's rule, server fields that are not money with values of their kind,
+   * the first state, links to records that exist; an id already there is `ID_TAKEN`. Places and audiences: none here.
+   */
+  function create(_member: Member, _actor: Actor, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }> {
+    const b = (body ?? {}) as Record<string, unknown>
+    const def = typeof b.type === 'string' ? types.get(b.type) : undefined
+    if (!def) return refuse('bad-request', 'Unknown type', 'TYPE_UNKNOWN')
+    if (def.storage === 'file') return refuse('bad-request', 'Records of this type are files: create the file', 'FILE_RECORD')
+    const titled = normalizeRecordTitle(b.title)
+    if ('error' in titled) return refuse('bad-request', titled.error)
+    if (rows.has(chosen.id)) return refuse('bad-request', 'This record was already made', 'ID_TAKEN')
+    const isPerson = (v: unknown) => typeof v === 'string' && data.people.some(p => p.id === v)
+    const fields: Record<string, string | number | boolean | null> = {}
+    for (const [name, value] of Object.entries((b.fields ?? {}) as Record<string, unknown>)) {
+      const f = own(def.fields, name)
+      if (!f || f.source !== 'server') return refuse('bad-request', `${name} is not a server field of ${def.name}`)
+      if (f.money) return refuse('bad-request', `「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
+      const tags = f.kind === 'tags' && Array.isArray(value) && value.length <= 20 && value.every(t => typeof t === 'string' && t.length >= 1 && t.length <= 40)
+        ? JSON.stringify(value) : null
+      const v = value === null ? null : f.kind === 'person' ? (isPerson(value) ? value as string : null) : f.kind === 'tags' ? tags : argValue(f.kind, value, f.options)
+      if (value !== null && v === null) return refuse('bad-request', `${name}: a ${f.kind} value`, 'BAD_VALUE')
+      fields[name] = v
+    }
+    const state = typeof b.state === 'string' ? b.state : def.initial
+    if (state !== def.initial && !(def.createStates ?? []).includes(state ?? '')) return refuse('bad-request', 'state', 'BAD_STATE')
+    const links: Record<string, string | string[]> = {}
+    for (const [name, v] of Object.entries((b.links ?? {}) as Record<string, unknown>)) {
+      if (!own(def.links, name)) return refuse('bad-request', `${name} is not a link of ${def.name}`)
+      const all = Array.isArray(v) ? v : [v]
+      if (!all.every(x => typeof x === 'string')) return refuse('bad-request', `${name}: a record id`)
+      const ids = all as string[]
+      if (!ids.every(id => rows.has(id))) return refuse('bad-request', 'つなぐ記録が見つかりません', 'LINK_TARGET_NOT_FOUND')
+      links[name] = Array.isArray(v) ? ids : ids[0]
+    }
+    const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now() }
+    rows.set(chosen.id, row)
+    return { ok: true, value: { record: summary(row) } }
+  }
   const card = (a: ApprovalRequest) => ({ id: a.id, state: a.state, operation: a.operation, recordId: a.recordId, requestedBy: a.requestedBy, input: a.input })
   async function approvalCard(_member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>> {
     const a = approvals.get(approvalId)
@@ -245,7 +290,28 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   }
 
   return {
-    manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard,
+    manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create,
+    /** The id of the record a screen's create makes for this request key (one per key, never one already taken). */
+    madeFor: (key: string, type: string): string => {
+      const known = madeIds.get(key)
+      if (known) return known
+      const reserved = new Set(madeIds.values())
+      let n = madeIds.size + 1
+      while (rows.has(`${type}-k${String(n).padStart(6, '0')}`) || reserved.has(`${type}-k${String(n).padStart(6, '0')}`)) n++
+      const id = `${type}-k${String(n).padStart(6, '0')}`
+      madeIds.set(key, id)
+      return id
+    },
+    /** Every record of a query (records.ts `queryAll`): the sample is read whole. */
+    all: (member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }> => {
+      const r = query(member, body, true)
+      return r.ok ? { ok: true, value: { records: r.value.records, complete: true } } : r
+    },
+    typeOf: (_member: Member, type: string): TypeDefinition | null => types.get(type) ?? null,
+    /** The sample's people's names among `ids` (people-names.ts: members only). */
+    names: (_member: Member, ids: string[]): Record<string, string> =>
+      Object.fromEntries(ids.flatMap(id => { const p = data.people.find(x => x.id === id); return p ? [[id, p.name]] : [] })),
+    holdsRole: (_companyId: string, _pluginId: string, role: string, userId: string): boolean => (data.roles?.[role] ?? []).includes(userId),
     approvals: () => [...approvals.values()],
     record: (id: string) => rows.get(id)?.rec ?? null,
     setting: (name: string) => settingValue(data, manifest, name),

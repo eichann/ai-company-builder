@@ -100,6 +100,7 @@ import { registerApprovalsIpc } from './features/approvals/ipc'
 import { registerAbsencesIpc } from './features/absences/ipc'
 import { registerJobsIpc } from './features/jobs/ipc'
 import { registerJobProposalsIpc } from './features/jobs/proposals'
+import { registerWorksIpc } from './features/works/ipc'
 import { createJobRepeatAsks, registerJobRepeatAsksIpc } from './features/jobs/repeat-asks'
 import { registerWorkSwitchesIpc } from './features/work-switches/ipc'
 import { registerRecordSwitchesIpc } from './features/record-switches/ipc'
@@ -688,6 +689,8 @@ registerAbsencesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // Member proposals (features/jobs/proposals): the chat card's 「これで管理者に出す」 is the member's own press, with the
 // session — no chat-server route, AI tool or record token reaches it (jobs.md "Member proposals").
 registerJobProposalsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
+// 「任せた仕事」 (features/works): the 「任せる案」 card's ［任せる］ is the member's own press, with the session only.
+registerWorksIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // 「毎週同じ時間にやりましょうか？」 (features/jobs/repeat-asks): this PC's count of the Skills a member's AI used, never sent anywhere.
 const jobRepeatAsks = createJobRepeatAsks({ file: () => path.join(userDataDir(), 'job-repeat-asks.json'), userId: session.userId, home: os.homedir(), log: safeLog })
 registerJobRepeatAsksIpc(ipc, jobRepeatAsks)

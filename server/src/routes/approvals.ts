@@ -12,6 +12,11 @@
  *   POST /approvals/:approvalId/withdraw                       the requester
  *   POST /approvals/:approvalId/same-as     { recordId, linkMeeting? }   「これと同じ…です（作らない）」: requester or approver
  *
+ * 「見込みの金額はまとめて承認」 (services/approval-batches.ts): the small money changes waiting for the member, one card per window.
+ *   GET  /approval-batches                                         the member's cards
+ *   POST /approval-batches/:key/approve     { items: [{ id, hash }], reason }   each item through the one approve above
+ *   POST /approval-batches/:key/send-back   { ids, reason }                     each item through the one send-back above
+ *
  * A request the member may not read (another company's, or not theirs to
  * see) is the same 404 as one that does not exist. A Skill asked to be shared is offered only to an app that
  * says it shows its card (`X-ACB-Approval-Kinds: skill-share`), and the plain approve refuses it
@@ -24,7 +29,7 @@ import { companyMember, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const approvalsRoute = new Hono()
-const { approvals } = services
+const { approvals, approvalBatches } = services
 
 approvalsRoute.get('/approvals', companyMember, async (c) => {
   const member = c.var.member
@@ -54,4 +59,16 @@ approvalsRoute.post('/approvals/:approvalId/withdraw', companyMember, async (c) 
 approvalsRoute.post('/approvals/:approvalId/same-as', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   return answerNoStore(c, await approvals.sameAs(member, c.req.param('approvalId'), c.var.body))
+})
+
+approvalsRoute.get('/approval-batches', companyMember, async (c) => {
+  return answerNoStore(c, await approvalBatches.cards(c.var.member))
+})
+
+approvalsRoute.post('/approval-batches/:key/approve', companyMember, serviceBody, async (c) => {
+  return answerNoStore(c, await approvalBatches.approve(c.var.member, c.req.param('key'), c.var.body))
+})
+
+approvalsRoute.post('/approval-batches/:key/send-back', companyMember, serviceBody, async (c) => {
+  return answerNoStore(c, await approvalBatches.sendBack(c.var.member, c.req.param('key'), c.var.body))
 })
