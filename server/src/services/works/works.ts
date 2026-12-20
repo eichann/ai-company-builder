@@ -13,7 +13,7 @@
  */
 import { AI_STOPPED_WORDS, aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import {
-  WORK_MOVES, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, parseWorkProgress, isWorkId, newWorkId, parseWorkInput, workCloudReason, workLine, workMoveAllowed,
+  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, parseWorkProgress, isWorkId, newWorkId, parseWorkInput, workCloudReason, workLine, workMoveAllowed,
   type WorkCloudReason, type WorkMove, type WorkRunPlace,
 } from '../../../shared/core/works'
 import type { WorkView } from '../../../shared/types/works'
@@ -45,6 +45,8 @@ const NOT_FOR_PC = () => refuse('conflict', 'この仕事は、PCでは動かさ
 const SWEEP_MAX = 200
 /** How long a sweep waits for the dispatch's answer to one offer (no answer: not taken, asked again next time). */
 const OFFER_WAIT_MS = 30_000
+/** At most this many offers per company in one sweep (the rest wait for the next minute's). */
+const OFFERS_PER_SWEEP = 10
 const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => new Promise((resolve, reject) => {
   const t = setTimeout(() => reject(new Error('timeout')), ms)
   p.then(v => { clearTimeout(t); resolve(v) }, e => { clearTimeout(t); reject(e) })
@@ -278,7 +280,9 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (stoppedNow(member)) return STOPPED()
       const progress = isObject(body) && body.progress !== undefined ? parseWorkProgress(body.progress) : null
       if (isObject(body) && body.progress !== undefined && progress === null) return BAD_INPUT(['progress'])
-      const change = { leaseUntil: later(WORK_PC_LEASE_MS), ...(progress ? { progressDone: progress.done, progressTotal: progress.total, progressUnit: progress.unit, progressStep: progress.step } : {}) }
+      // A report that arrives late (an older one after a newer) never takes the count back.
+      const stale = progress !== null && held.progressDone !== null && progress.done < held.progressDone
+      const change = { leaseUntil: later(WORK_PC_LEASE_MS), ...(progress && !stale ? { progressDone: progress.done, progressTotal: progress.total, progressUnit: progress.unit, progressStep: progress.step } : {}) }
       if (!works.move(member.companyId, held.id, held.version, ['running'], change, clock.now())) return NOT_HELD()
       return ok(view(works.byId(member.companyId, held.id)!, member))
     },
@@ -287,6 +291,8 @@ export function createWorkService(deps: WorkServiceDeps) {
     finish(member: Member, workId: string, body: unknown): Outcome<WorkView> {
       const held = heldByPc(member, workId, body)
       if (isRefusal(held)) return held
+      // Stopped meanwhile: no result is taken (the PC lets go instead).
+      if (stoppedNow(member)) return STOPPED()
       if (!works.move(member.companyId, held.id, held.version, ['running'], { state: 'check', runner: null, leaseUntil: null, leaseId: null }, clock.now())) return NOT_HELD()
       deps.log.info('works', 'A work is ready to check', { work: logId(held.id) })
       return ok(view(works.byId(member.companyId, held.id)!, member))
@@ -313,39 +319,43 @@ export function createWorkService(deps: WorkServiceDeps) {
      * runs a work. Returns how many the cloud took.
      */
     async sweep(companyId: string): Promise<number> {
-      const nowIso = clock.now()
-      for (const row of works.lapsedPcHolds(companyId, nowIso, SWEEP_MAX)) {
+      // Holds that lapsed (a PC that stopped answering, a cloud runner that never came or went silent): the work waits again.
+      for (const row of works.lapsedHolds(companyId, clock.now(), SWEEP_MAX)) {
         if (works.move(companyId, row.id, row.version, ['running'], { state: 'waiting', runner: null, leaseId: null }, clock.now())) {
-          deps.log.info('works', 'A PC stopped answering; the work waits again', { work: logId(row.id) })
+          deps.log.info('works', 'A hold lapsed; the work waits again', { work: logId(row.id), runner: logCode(row.runner) })
         }
       }
       const handoff = deps.handoff
       if (!handoff) return 0
       let taken = 0
+      let asked = 0
       for (const listed of works.cloudCandidates(companyId, SWEEP_MAX)) {
+        if (asked >= OFFERS_PER_SWEEP) break
         // Read again now (an earlier offer's await may have let it be stopped or taken by the PC meanwhile).
         const row = works.byId(companyId, listed.id)
         if (!row || row.state !== 'waiting' || !mayGoToCloud(row)) continue
         // 「自動」 waits a while for the member's PC first, unless a PC already held it and let go.
         if (row.place === 'auto' && row.leaseUntil === null && Date.parse(row.updatedAt) + WORK_PC_GRACE_MS > clock.nowMs()) continue
-        // A new hold id per offer: the dispatch's claim and every call back name it, so a stale runner is refused.
+        // The hold is the cloud's **before** the offer (a fast runner's first `cloudMayContinue` finds it), under a new hold id
+        // that every call back names; it lapses unless the runner asks within `WORK_CLOUD_LEASE_MS`.
         const leaseId = newLeaseId()
+        if (!works.move(companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'cloud', leaseUntil: later(WORK_CLOUD_LEASE_MS), leaseId }, clock.now())) continue
+        asked += 1
         let answer
         try {
-          answer = await withTimeout(handoff.offer({ companyId, userId: row.userId, workId: row.id, version: row.version, leaseId }), OFFER_WAIT_MS)
+          answer = await withTimeout(handoff.offer({ companyId, userId: row.userId, workId: row.id, version: row.version + 1, leaseId }), OFFER_WAIT_MS)
         } catch { answer = { taken: false as const, code: 'NO_ANSWER' } }
-        if (!answer.taken) {
-          deps.log.info('works', 'The cloud did not take a work', { work: logId(row.id), code: logCode(answer.code) })
-          continue
-        }
-        // Taken: moved only if nothing changed while the dispatch answered and it may still go (else the dispatch's first
-        // `cloudMayContinue` answers false and nothing runs).
-        const now = works.byId(companyId, row.id)
-        if (!now || now.version !== row.version || now.state !== 'waiting' || !mayGoToCloud(now)) continue
-        if (works.move(companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'cloud', leaseUntil: null, leaseId }, clock.now())) {
+        if (answer.taken) {
           taken += 1
           deps.log.info('works', 'A work went to the cloud', { work: logId(row.id) })
+          continue
         }
+        // Not taken: back to waiting (only if still this hold; it goes to the end of the line by its new time).
+        const now = works.byId(companyId, row.id)
+        if (now && now.state === 'running' && now.runner === 'cloud' && now.leaseId === leaseId) {
+          works.move(companyId, row.id, now.version, ['running'], { state: 'waiting', runner: null, leaseUntil: row.leaseUntil, leaseId: null }, clock.now())
+        }
+        deps.log.info('works', 'The cloud did not take a work', { work: logId(row.id), code: logCode(answer.code) })
       }
       return taken
     },
@@ -353,17 +363,20 @@ export function createWorkService(deps: WorkServiceDeps) {
     /**
      * The dispatch's way back (its runner route calls these; ports/works.ts): may the cloud still run this work — held by
      * the cloud under this hold id, the member still a member, still connected, their unattended AI not stopped? Asked
-     * before each step and before the result.
+     * before each step and before the result; a yes renews the hold.
      */
     cloudMayContinue(companyId: string, workId: string, leaseId: string): boolean {
       const row = isWorkId(workId) ? works.byId(companyId, workId) : null
-      return !!row && row.state === 'running' && row.runner === 'cloud' && row.leaseId === leaseId && mayGoToCloud(row)
+      if (!row || row.state !== 'running' || row.runner !== 'cloud' || row.leaseId !== leaseId || !mayGoToCloud(row)) return false
+      return works.move(companyId, row.id, row.version, ['running'], { leaseUntil: later(WORK_CLOUD_LEASE_MS) }, clock.now())
     },
 
     /** The cloud finished (the work waits for its checker) or gave it back (it waits again with what is saved). */
     cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown): boolean {
       const row = isWorkId(workId) ? works.byId(companyId, workId) : null
       if (!row || row.state !== 'running' || row.runner !== 'cloud' || row.leaseId !== leaseId) return false
+      // A result is taken only while the cloud may still hold it (stopped, left, disconnected: no result); giving back always.
+      if (outcome === 'finished' && !mayGoToCloud(row)) return false
       const p = progress === undefined ? null : parseWorkProgress(progress)
       const saved = p ? { progressDone: p.done, progressTotal: p.total, progressUnit: p.unit, progressStep: p.step } : {}
       const at = clock.now()

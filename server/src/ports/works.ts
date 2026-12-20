@@ -45,8 +45,8 @@ export interface WorkRepository {
   ofUser(companyId: string, userId: string, limit: number): WorkRow[]
   /** The works a member checks that are not theirs, newest first (at most `limit`). */
   ofChecker(companyId: string, userId: string, limit: number): WorkRow[]
-  /** A company's works a PC held whose hold lapsed before `now` (the hand-over's sweep), at most `limit`. */
-  lapsedPcHolds(companyId: string, now: string, limit: number): WorkRow[]
+  /** A company's running works whose hold (a PC's or the cloud's) lapsed by `now` (the hand-over's sweep), at most `limit`. */
+  lapsedHolds(companyId: string, now: string, limit: number): WorkRow[]
   /** A company's waiting works whose place and kind may leave the PC (the sweep checks the rest), longest waiting first. */
   cloudCandidates(companyId: string, limit: number): WorkRow[]
   /** How many of a member's works are not finished. */
@@ -72,7 +72,7 @@ export interface WorkCloudOffer {
   companyId: string
   userId: string
   workId: string
-  /** The work's version when offered: a work moved since is not run. */
+  /** The work's version as held for this offer (already the cloud's): a work moved since is not run. */
   version: number
   /** The hold's own id for this offer: the dispatch's runner names it on every call back; a stale runner is refused. */
   leaseId: string

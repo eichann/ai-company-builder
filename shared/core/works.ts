@@ -152,6 +152,8 @@ export const WORK_PC_LEASE_MS = 2 * 60_000
  * held and let go — closed, or ［クラウドで続行］ — goes at once; a 「クラウド」 work goes at once).
  */
 export const WORK_PC_GRACE_MS = 10 * 60_000
+/** How long the cloud's hold lasts without its runner asking whether it may continue (each yes renews it). */
+export const WORK_CLOUD_LEASE_MS = 15 * 60_000
 
 /** A runner's progress report, checked (null: not one). */
 export function parseWorkProgress(raw: unknown): WorkProgress | null {

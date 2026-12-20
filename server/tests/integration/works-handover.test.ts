@@ -13,7 +13,7 @@ import { sqliteMembershipRepository } from '../../src/adapters/sqlite/membership
 import { randomIds } from '../../src/adapters/system'
 import type { WorkCloudOffer } from '../../src/ports/works'
 import { AI_STOPPED_WORDS } from '../../../shared/core/agent-stop'
-import { WORK_PC_GRACE_MS, WORK_PC_LEASE_MS } from '../../../shared/core/works'
+import { WORK_CLOUD_LEASE_MS, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS } from '../../../shared/core/works'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -200,9 +200,39 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
       ok(works.stop(alice, w.id))
       return { taken: true }
     }
-    expect(await works.sweep(CO)).toBe(0)
+    await works.sweep(CO)
     expect(ok(works.get(alice, w.id)).state).toBe('stopped')
     expect(works.cloudMayContinue(CO, w.id, offers[0].leaseId)).toBe(false)
+  })
+
+  it('クラウドの実行係が、渡しの答えより先に聞いてきても、続けてよいと答える（受け持ちは渡す前にクラウドのもの）', async () => {
+    const w = await work({ place: 'cloud' })
+    let early: boolean | null = null
+    answer = async o => { early = works.cloudMayContinue(CO, o.workId, o.leaseId); return { taken: true } }
+    await works.sweep(CO)
+    expect(early).toBe(true)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
+  })
+
+  it('クラウドが受けなかった仕事は、待つ列の後ろへ戻る（同じ仕事ばかり聞かない）', async () => {
+    const a = await work({ place: 'cloud' })
+    nowMs += 1000
+    const b = await work({ place: 'cloud' })
+    answer = async () => ({ taken: false, code: 'BUSY' })
+    await works.sweep(CO)
+    expect(offers.map(o => o.workId)).toEqual([a.id, b.id])
+    expect(ok(works.get(alice, a.id)).state).toBe('waiting')
+  })
+
+  it('止められた後のPCの「終わった」は受け取らない。遅れて届いた古い進み具合は数を戻さない', async () => {
+    const w = await work()
+    const { leaseId } = ok(works.claim(alice, w.id))
+    ok(works.report(alice, w.id, { leaseId, progress: PROGRESS }))
+    ok(works.report(alice, w.id, { leaseId, progress: { ...PROGRESS, done: 5 } }))
+    expect(ok(works.get(alice, w.id)).progress).toMatchObject({ done: 8 })
+    stops = { 'u-alice': { all: true, tools: [] } }
+    expect(code(works.finish(alice, w.id, { leaseId }))).toBe('AI_STOPPED')
+    stops = {}
   })
 
   it('クラウドは各段で続けてよいかを聞き、止められたら続けない。終えたら確認を待つ', async () => {
@@ -238,8 +268,13 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
   it('クラウドが受けた後でも、その間に契約を外した人の仕事は動かしたことにしない', async () => {
     const w = await work({ place: 'cloud' })
     answer = async () => { connected = new Set(); return { taken: true } }
-    expect(await works.sweep(CO)).toBe(0)
-    expect(ok(works.get(alice, w.id)).state).toBe('waiting')
+    await works.sweep(CO)
+    // The runner's first question is answered no, and no result is taken; the hold lapses and the work waits again.
+    expect(works.cloudMayContinue(CO, w.id, offers[0].leaseId)).toBe(false)
+    expect(works.cloudReturned(CO, w.id, offers[0].leaseId, 'finished')).toBe(false)
+    nowMs += WORK_CLOUD_LEASE_MS + 1
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', runner: null })
   })
 
   it('2つのPCが同じ仕事を取り合っても、受け持つのは1つ。もう一方は知らせも終わりも手放しもできない', async () => {
