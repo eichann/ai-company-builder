@@ -30,6 +30,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -606,7 +607,7 @@ describe("the core's minutes reading writes nothing of a business plugin", () =>
     const deal = recordOf('1000000002')
     const at = ts()
     const runId = 'ps-run-minutes'
-    companyData.forCompany(CO).aiRuns.insert({
+    insertRun(companyData.forCompany(CO).aiRuns, {
       id: runId, subject: { kind: 'record', id: deal }, step: 'minutes-reading', userId: member.userId, state: 'running', generation: 1, deviceId: 'device-ps-minutes',
       conversationId: 'conv-ps-minutes', claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null,
       retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,

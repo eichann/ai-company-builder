@@ -31,6 +31,7 @@ import { services } from '../../src/composition'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import type { AutomaticWorkPath } from '../../src/services/record-switch-work'
 import { REQUIRED_WORK_NOTE, type RequiredWorkKind } from '../../../shared/core/record-switches'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -100,7 +101,7 @@ function aiRun(step: string): string {
   const now = new Date().toISOString()
   db.pragma('foreign_keys = OFF')
   try {
-    companyData.forCompany(CO).aiRuns.insert({
+    insertRun(companyData.forCompany(CO).aiRuns, {
       id, subject: { kind: 'record', id: `task-none-${slot}` }, step, userId: 'rw-alice', state: 'running', generation: 1, deviceId: 'device-rw-0001', conversationId: `conv-${id}`,
       claimExpiresAt: new Date(Date.now() + 10 * MINUTE).toISOString(), failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: now, updatedAt: now, closedAt: null,
     })

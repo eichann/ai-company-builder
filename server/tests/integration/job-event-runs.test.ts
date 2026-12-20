@@ -522,7 +522,7 @@ describe('S2–S4: how it ends (owner memo §4-4)', () => {
     const { job, occ } = await eventOccurrence()
     const run = (await claim(occ)).body.data.run
     operation(run.id, 'put-1', 'unknown')
-    db.prepare("UPDATE ai_runs SET state = 'waiting_reconcile' WHERE company_id = ? AND id = ?").run(CO, run.id)
+    db.prepare("UPDATE ai_runs SET state = 'waiting_reconcile', device_id = NULL, claim_expires_at = NULL, failure_class = 'unknown-result' WHERE company_id = ? AND id = ?").run(CO, run.id)
     vi.setSystemTime(Date.now() + 31 * MINUTE)
     try {
       tick()

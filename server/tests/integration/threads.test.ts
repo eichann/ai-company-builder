@@ -26,6 +26,7 @@ import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED } from '../fakes/google/seed'
 import { createFakeSlack, defaultSlackSeed, type FakeSlack } from '../fakes/slack/fake-slack'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -382,7 +383,7 @@ describe('the member\'s AI reads the thread with its record token (B4 / B5)', ()
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const runOf = (id: string, step: string, recordId: string) => {
       const at = new Date().toISOString()
-      sqliteCompanyData(db).forCompany(CO).aiRuns.insert({
+      insertRun(sqliteCompanyData(db).forCompany(CO).aiRuns, {
         id, subject: { kind: 'record', id: recordId }, step, userId: 'th-sato', state: 'running', generation: 1, deviceId: 'device-th-0001', conversationId: `conv-${id}`,
         claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null, retryAt: null, attempts: 0,
         pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
