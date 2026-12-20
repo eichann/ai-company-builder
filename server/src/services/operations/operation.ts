@@ -15,8 +15,8 @@ import type { RecordDetail, RecordQueryResult } from '../../../shared/types/reco
 import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
 
-/** The entrances that call the door. The phone page and the official AI join with their own PRs. */
-export type Surface = 'bridge'
+/** The entrances that call the door. The official AI joins with its own PR. */
+export type Surface = 'bridge' | 'phone'
 export type OperationKind = 'read' | 'declared-action' | 'approval-request'
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
@@ -26,10 +26,17 @@ export interface ReadTools {
   query(body: { type: string }): Outcome<RecordQueryResult>
   /** A record of the scope the caller can read now, with only its links to records of the scope (no file links); else null. */
   record(recordId: string): RecordDetail | null
+  /** The caller's own 任せた仕事 (`mine`) or those they check (`check`), as the caller may see them now. */
+  works(view: 'mine' | 'check'): Outcome<unknown>
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
   act(recordId: string, action: string, body: Record<string, unknown>): Promise<Outcome<unknown>>
+  /**
+   * One of a 任せた仕事's own moves, as its requester (shared/core/works.ts `WORK_MOVES`; `request` makes a draft the
+   * requester then confirms). Never a run, an approval or a send.
+   */
+  work(move: 'request' | 'confirm' | 'drop' | 'stop', workId: string | null, body: Record<string, unknown>): Promise<Outcome<unknown>>
 }
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */

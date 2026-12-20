@@ -137,7 +137,7 @@ import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
 import { logError, logId, logWarn, safeLog } from './lib/error-log'
 import { sqliteWorks } from './adapters/sqlite/works'
-import { createPhoneDoor, createWorkService } from './services/works'
+import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginShelf } from './services/plugins'
 import { createPluginService } from './services/plugins'
@@ -1020,6 +1020,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
+      works: {
+        list: (m, view) => works.list(m, view),
+        create: (m, b) => works.create(m, b),
+        confirm: (m, id, b) => works.confirm(m, id, b),
+        drop: (m, id, b) => works.drop(m, id, b),
+        stop: (m, id) => works.stop(m, id),
+      },
     },
   })
   // lane C ▼
@@ -1336,8 +1344,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     groups: createGroupService({ ...repos, ...shared }),
     // 「任せた仕事」 (built above).
     works,
-    // The phone page's one door to the 任せた仕事 operations (services/works/operations/): session only, never an approval.
-    phoneDoor: createPhoneDoor({ works, log: safeLog }),
     jobs,
     jobProposals,
     jobRuns,

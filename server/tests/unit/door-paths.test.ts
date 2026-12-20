@@ -21,6 +21,8 @@ const DOOR_FILES = ['door.ts', 'operation.ts', 'registry.ts', 'index.ts']
 /** Each entrance: the route file its calls arrive at, its surface, and whether people (人) or an AI call through it. */
 const ENTRANCES: Record<string, { surface: string; who: '人' | 'AI' }> = {
   'routes/plugin-bridge.ts': { surface: 'bridge', who: '人' },
+  // The phone page (routes/phone.ts): the member's own browser session; 任せた仕事 only, never an approval or a send.
+  'routes/phone.ts': { surface: 'phone', who: '人' },
 }
 
 function filesUnder(dir: string): string[] {

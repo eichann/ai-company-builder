@@ -7,5 +7,10 @@ import recordsQuery from './records-query'
 import recordsGet from './records-get'
 import recordsAct from './records-act'
 import approvalsRequest from './approvals-request'
+import worksList from './works-list'
+import worksRequest from './works-request'
+import worksConfirm from './works-confirm'
+import worksDrop from './works-drop'
+import worksStop from './works-stop'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, worksList, worksRequest, worksConfirm, worksDrop, worksStop]

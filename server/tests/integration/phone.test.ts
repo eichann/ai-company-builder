@@ -1,5 +1,5 @@
 /**
- * Integration Test: the phone page (routes/phone.ts) and its one door to the 任せた仕事 operations (services/works/phone-door.ts,
+ * Integration Test: the phone page (routes/phone.ts) and its entrance to the business operations' one door (services/operations/door.ts `phone`,
  * operations/). The page is the member's own session only; the door runs only listed operations open to the phone, each a
  * read or a declared action of the work — never an approval or a send; an approval stays the member's own press on the
  * approval card through the app's own session route.
@@ -14,15 +14,14 @@ vi.mock('../../src/lib/auth', () => ({
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
 
-import { readdirSync, readFileSync } from 'fs'
+import { readFileSync } from 'fs'
 import { join } from 'path'
 import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
 import { PHONE_CSP, phoneOpsRoute, phonePageRoute } from '../../src/routes/phone'
-import { WORK_OPERATIONS } from '../../src/services/works/operations'
-import { OPERATION_KINDS } from '../../src/services/works/operations/operation'
-import { titleOfWords } from '../../src/services/works/operations/works-request'
-import { createPhoneDoor } from '../../src/services/works'
+import { OPERATIONS } from '../../src/services/operations/registry'
+import { createOperationsDoor } from '../../src/services/operations/door'
+import { titleOfWords } from '../../../shared/core/works'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -34,7 +33,6 @@ const app = new Hono().route('/m', phonePageRoute).route('/api/companies/:compan
 const opCall = (name: string, body: unknown) => app.request(`/api/companies/${CO}/phone/ops/${encodeURIComponent(name)}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
-const OPS_DIR = join(__dirname, '../../src/services/works/operations')
 const PAGE_JS = readFileSync(join(__dirname, '../../src/phone/phone.js'), 'utf8')
 
 beforeAll(() => {
@@ -73,18 +71,12 @@ describe('スマホのページは、本人のセッションだけで開く', (
 })
 
 describe('スマホの口は、一覧にある操作だけを、本人として動かす（承認や送信の操作は無い）', () => {
-  it('操作は1つ1ファイルで、一覧とフォルダが合う', () => {
-    const files = readdirSync(OPS_DIR).filter(f => f.endsWith('.ts') && f !== 'index.ts' && f !== 'operation.ts').sort()
-    expect(files).toEqual(['works-confirm.ts', 'works-drop.ts', 'works-list.ts', 'works-request.ts', 'works-stop.ts'])
-    expect(WORK_OPERATIONS.map(op => op.name).sort()).toEqual(['works.confirm', 'works.drop', 'works.list', 'works.request', 'works.stop'])
-  })
-
-  it('どの操作も「読む」か「仕事の決まった動き」だけで、承認する・送る操作は1つも無い', () => {
-    for (const op of WORK_OPERATIONS) {
-      expect(OPERATION_KINDS, op.name).toContain(op.kind)
-      expect(op.kind, op.name).not.toBe('approval-request')
+  it('スマホに開いている操作は 任せた仕事の「読む」と「決まった動き」だけで、承認する・送る・承認を頼む操作は1つも無い', () => {
+    const phone = OPERATIONS.filter(o => (o.surfaces as readonly string[]).includes('phone'))
+    expect(phone.map(o => o.name).sort()).toEqual(['works.confirm', 'works.drop', 'works.list', 'works.request', 'works.stop'])
+    for (const op of phone) {
+      expect(['read', 'declared-action'], op.name).toContain(op.kind)
       expect(op.name, op.name).not.toMatch(/approve|send|approval/i)
-      expect(op.surfaces, op.name).toEqual(['phone'])
     }
   })
 
@@ -99,18 +91,20 @@ describe('スマホの口は、一覧にある操作だけを、本人として�
     currentUser.id = 'u-alice'
     for (const [name, body] of [['approvals.approve', {}], ['works.delete', {}], ['works.list', { view: 'everyone' }], ['works.request', { words: 'x' }]] as const) {
       const r = await opCall(name, body)
-      expect(r.status, name).toBe(400)
-      expect(((await r.json()) as Json).code, name).toBe('PHONE_OPERATION_REFUSED')
+      expect(r.status, name).toBe(403)
+      expect(((await r.json()) as Json).code, name).toBe('PLUGIN_BRIDGE_REFUSED')
     }
   })
 
-  it('スマホに開いていない操作は、一覧にあっても動かさない', async () => {
-    let ran = false
-    const mcpOnly = { name: 'works.mcpOnly', kind: 'read' as const, surfaces: ['mcp' as const], input: () => ({}), run: () => { ran = true; return { ok: true as const, value: null } } }
-    const door = createPhoneDoor({ works: {} as never, log: { info: () => {}, warn: () => {} } as never, operations: [mcpOnly] })
-    expect(door.names()).toEqual([])
-    expect(await door.call({ companyId: CO, userId: 'u-alice', role: 'member' }, 'works.mcpOnly', {})).toMatchObject({ ok: false, body: { code: 'PHONE_OPERATION_REFUSED' } })
-    expect(ran).toBe(false)
+  it('スマホの口は、橋の操作（記録の読み書き・承認のお願い）を名乗られても動かさず、何も読まない', async () => {
+    const touched: string[] = []
+    const deps = new Proxy({}, { get: (_, k) => { touched.push(String(k)); return () => { throw new Error(`asked ${String(k)}`) } } })
+    const door = createOperationsDoor(deps as Parameters<typeof createOperationsDoor>[0])
+    const alice = { companyId: CO, userId: 'u-alice', role: 'member' as const }
+    for (const op of ['records.get', 'records.act', 'approvals.request', 'records.query']) {
+      expect(await door.phone(alice, { op, args: { recordId: 'r', type: 'task', action: 'x', operation: 'y', input: {} } }), op).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
+    }
+    expect(touched).toEqual([])
   })
 
   it('スマホの頼みは下書きになり、本人が［任せる］を押して初めて任せる。同じ送信をもう一度しても下書きは1つ', async () => {
