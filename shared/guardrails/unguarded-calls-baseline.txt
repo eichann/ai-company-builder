@@ -19,7 +19,8 @@ server/src/services/google-calendar.ts send-kind-judged=1
 server/src/services/google-connector.ts member-by-hand=1
 server/src/services/google-drive.ts record-read-boolean=1 send-kind-judged=1
 server/src/services/identities.ts record-read-boolean=2
-server/src/services/mail/inbox.ts member-by-hand=1 record-read-boolean=2
+server/src/services/mail/inbox-core.ts member-by-hand=1
+server/src/services/mail/inbox-intake.ts record-read-boolean=2
 server/src/services/insights.ts record-read-boolean=4 utc-day=1
 server/src/services/job-events.ts record-read-boolean=1
 server/src/services/job-retry.ts record-read-boolean=1
