@@ -9,7 +9,7 @@ import { createAcbHttp } from '../../../runner/src/acb-http'
 import { sha256Hex, utf8, toBase64 } from '../../../runner/src/bytes'
 import { claudeProvider, codexProvider, readCliAnswer } from '../../../runner/src/cli'
 import { createRunnerLog } from '../../../runner/src/log'
-import { createRunMachine, QUOTA_WAIT_CODE, type ActiveRun, type Step } from '../../../runner/src/run-machine'
+import { createRunMachine, QUOTA_WAIT_CODE, repeatsSecret, type ActiveRun, type Step } from '../../../runner/src/run-machine'
 import type { CliCommand, CliProvider, Workspace, WorkState } from '../../../runner/src/ports'
 import { shelfListing } from '../../../shared/core/skill-shelf'
 
@@ -348,6 +348,16 @@ describe('the cloud runner: one occurrence from the claim to the finish', () => 
     const leaky = createRunnerLog(l => t.lines.push(l))
     leaky.line('runner.test', { token: 'sk-ant-oat01-abc', text: '会議の本文です', url: 'https://acb.example/x' })
     expect(t.lines.at(-1)).toBe('{"event":"runner.test","token":"(withheld)","text":"(withheld)","url":"(withheld)"}')
+  })
+})
+
+describe('the cloud runner: a login written back in another form', () => {
+  it('counts a login spread out, reversed or in base64 as the login (outside text may tell the AI to leak it)', () => {
+    const login = 'sk-ant-oat01-Abcdefghijklmnop0123456789qrstuv'
+    expect(repeatsSecret(`メモ: ${login.split('').join(' ')}`, [login])).toBe(true)
+    expect(repeatsSecret(`逆: ${[...login].reverse().join('')}`, [login])).toBe(true)
+    for (const lead of ['', 'x', 'xy']) expect(repeatsSecret(Buffer.from(`${lead}${login}`).toString('base64'), [login])).toBe(true)
+    expect(repeatsSecret('予算の上限を来月までに確かめる。担当は営業部。', [login])).toBe(false)
   })
 })
 

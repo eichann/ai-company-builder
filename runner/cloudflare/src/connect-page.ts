@@ -24,6 +24,7 @@ code { background: #f4f4f4; padding: 0 .3em; }
 <h1>クラウドで動かす準備</h1>
 <p>あなたの PC が閉じていても、あなたの Claude Code か Codex の契約で、決まった仕事をクラウドで動かせるようにします。
 ここで入れるログインは、あなた専用の実行係にだけ保存されます。ACB の画面・サーバー・管理者には届きません。</p>
+<p class="result" id="whose" hidden></p>
 <p class="note" id="nolink" hidden>この画面は ACB の［クラウドで動かす準備をする］から開いてください（開いてから15分で使えなくなります）。</p>
 
 <section>
@@ -52,6 +53,15 @@ code { background: #f4f4f4; padding: 0 .3em; }
 const token = new URLSearchParams(location.hash.slice(1)).get('t');
 history.replaceState(null, '', location.pathname);
 if (!token) document.getElementById('nolink').hidden = false;
+// Whose runner this is, as ACB signed it into the link: the member checks it is them before pasting anything.
+try {
+  const body = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(body), ch => ch.charCodeAt(0))));
+  const whose = document.getElementById('whose');
+  if (typeof claims.label !== 'string') throw new Error('no label');
+  whose.textContent = claims.label + ' さんの実行係につなぎます。あなたでなければ、何も入れずにこの画面を閉じてください。';
+  whose.hidden = false;
+} catch {}
 const say = (id, text) => { document.getElementById(id).textContent = text; };
 const words = {
   TOKEN_USED: 'この画面は一度使いました。ACB からもう一度開いてください。',

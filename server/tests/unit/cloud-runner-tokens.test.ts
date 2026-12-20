@@ -62,9 +62,12 @@ describe('runner tokens', () => {
     expect(await check(claims({ occurrence: undefined }))).toEqual({ ok: false, code: 'TOKEN_SHAPE' })
   })
 
-  it('the claims rules: a start names its occurrence, nothing else does; a local ACB may be http', () => {
-    expect(checkRunnerClaims(claims({ purpose: 'connect', exp: NOW + 600 }), { ...expect_('connect') })).toEqual({ ok: false, code: 'TOKEN_SHAPE' })
-    expect(checkRunnerClaims(claims({ purpose: 'connect', exp: NOW + 600, occurrence: undefined }), expect_('connect'))).toMatchObject({ ok: true })
+  it('the claims rules: a start names its occurrence and a connection whose runner it is, nothing else does; a local ACB may be http', () => {
+    const connect = { purpose: 'connect' as const, exp: NOW + 600, occurrence: undefined, label: '山田 太郎（架空商事）' }
+    expect(checkRunnerClaims(claims({ ...connect, occurrence: 'occ-1' }), expect_('connect'))).toEqual({ ok: false, code: 'TOKEN_SHAPE' })
+    expect(checkRunnerClaims(claims({ ...connect, label: undefined }), expect_('connect'))).toEqual({ ok: false, code: 'TOKEN_SHAPE' })
+    expect(checkRunnerClaims(claims({ label: '山田' }), expect_())).toEqual({ ok: false, code: 'TOKEN_SHAPE' })
+    expect(checkRunnerClaims(claims(connect), expect_('connect'))).toMatchObject({ ok: true, claims: { label: '山田 太郎（架空商事）' } })
     expect(checkRunnerClaims(claims({ acb: 'http://localhost:8787' }), { ...expect_(), acbOrigin: 'http://localhost:8787/' })).toMatchObject({ ok: true })
   })
 })

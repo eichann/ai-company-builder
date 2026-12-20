@@ -20,7 +20,7 @@ import { parseJobRunResult } from '../../shared/core/jobs'
 import { secretIn } from '../../shared/core/secret-patterns'
 import type { RunnerCli, RunnerEnd } from '../../shared/types/cloud-runs'
 import { answerValue, inputFiles, readCliAnswer, runPrompt, RUN_SKILL_DIR } from './cli'
-import { utf8 } from './bytes'
+import { toBase64, utf8 } from './bytes'
 import { checkPinnedSkill } from './skill'
 import type { AcbApi, CliProvider, FinishBody, RunnerLog, Workspace } from './ports'
 
@@ -74,6 +74,33 @@ export interface MachineDeps {
   limits?: Partial<RunnerLimits>
 }
 
+/** Letters and digits only, in lower case: a secret spread out with spaces, dashes or line breaks still shows. */
+const squeeze = (s: string) => s.replace(/[^A-Za-z0-9]/g, '').toLowerCase()
+/** A piece this long of a secret is enough to count as repeating it. */
+const SECRET_WINDOW = 16
+
+/** The forms a login could be written back in: as it is, reversed, and in base64 (from any of its three alignments). */
+function secretForms(secret: string): string[] {
+  const forms = [secret, [...secret].reverse().join('')]
+  for (let k = 0; k < 3; k++) forms.push(toBase64(utf8(secret.slice(k))).replace(/=+$/, '').slice(4))
+  return forms.map(squeeze)
+}
+
+/**
+ * Whether `text` repeats any long-enough piece of a login, in any of `secretForms`, ignoring everything but letters and
+ * digits (an AI told by outside text to leak it can space it out, reverse it or encode it).
+ */
+export function repeatsSecret(text: string, secrets: readonly string[]): boolean {
+  const hay = squeeze(text)
+  for (const s of secrets) {
+    if (squeeze(s).length < SECRET_WINDOW) continue
+    for (const form of secretForms(s)) {
+      for (let i = 0; i + SECRET_WINDOW <= form.length; i++) if (hay.includes(form.slice(i, i + SECRET_WINDOW))) return true
+    }
+  }
+  return false
+}
+
 export function createRunMachine(deps: MachineDeps) {
   const { acb, workspace, log } = deps
   const limits = { ...DEFAULT_LIMITS, ...deps.limits }
@@ -90,7 +117,7 @@ export function createRunMachine(deps: MachineDeps) {
   }
 
   function carriesSecret(text: string): boolean {
-    return secretIn(text) !== null || deps.cli.secrets().some(v => v.length >= 12 && text.includes(v))
+    return secretIn(text) !== null || repeatsSecret(text, deps.cli.secrets())
   }
 
   /** A finish already sent: what became of it, by its generation. Never a second send. */

@@ -33,6 +33,11 @@ export interface RunnerTokenClaims {
   exp: number
   /** The token's own id: a one-time token is refused the second time. */
   jti: string
+  /**
+   * `connect` only: who the runner belongs to, as ACB names them on screen. The connection page shows it before anyone
+   * pastes a login, so a link someone else forwarded cannot take another member's login.
+   */
+  label?: string
 }
 
 /** The token's text: `acbrt1.<claims, base64url JSON>.<Ed25519 signature of "acbrt1.<claims>", base64url>`. */
@@ -54,6 +59,8 @@ export const RUNNER_TOKEN_SKEW_S = 60
 
 /** A runner's id: also its sandbox's name and the device id of its claims (`DEVICE_ID_RE` allows it). */
 export const RUNNER_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+/** A connection token's `label`, at most this many characters. */
+export const RUNNER_LABEL_MAX = 80
 const JTI_RE = /^[A-Za-z0-9_-]{16,64}$/
 const PLAIN_ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/
 
@@ -86,7 +93,7 @@ export function checkRunnerClaims(
   expected: { purpose: RunnerTokenPurpose; acbOrigin: string; runner?: string; nowS: number },
 ): { ok: true; claims: RunnerTokenClaims } | { ok: false; code: RunnerTokenRefusal } {
   if (!isObj(raw) || raw.v !== 1) return { ok: false, code: 'TOKEN_SHAPE' }
-  const { purpose, runner, company, member, occurrence, acb, iat, exp, jti } = raw
+  const { purpose, runner, company, member, occurrence, acb, iat, exp, jti, label } = raw
   if (typeof purpose !== 'string' || !(purpose in RUNNER_TOKEN_MAX_LIFE_S)) return { ok: false, code: 'TOKEN_SHAPE' }
   if (typeof runner !== 'string' || !RUNNER_ID_RE.test(runner)) return { ok: false, code: 'TOKEN_SHAPE' }
   if (typeof company !== 'string' || !PLAIN_ID_RE.test(company)) return { ok: false, code: 'TOKEN_SHAPE' }
@@ -94,6 +101,9 @@ export function checkRunnerClaims(
   if (typeof acb !== 'string' || typeof jti !== 'string' || !JTI_RE.test(jti)) return { ok: false, code: 'TOKEN_SHAPE' }
   if (!Number.isInteger(iat) || !Number.isInteger(exp)) return { ok: false, code: 'TOKEN_SHAPE' }
   if (purpose === 'start' ? typeof occurrence !== 'string' || !PLAIN_ID_RE.test(occurrence) : occurrence !== undefined) {
+    return { ok: false, code: 'TOKEN_SHAPE' }
+  }
+  if (purpose === 'connect' ? typeof label !== 'string' || label.length === 0 || label.length > RUNNER_LABEL_MAX : label !== undefined) {
     return { ok: false, code: 'TOKEN_SHAPE' }
   }
   if (purpose !== expected.purpose) return { ok: false, code: 'TOKEN_PURPOSE' }
@@ -109,6 +119,7 @@ export function checkRunnerClaims(
     claims: {
       v: 1, purpose: purpose as RunnerTokenPurpose, runner, company, member, acb: origin, iat: iat as number, exp: exp as number, jti,
       ...(purpose === 'start' ? { occurrence: occurrence as string } : {}),
+      ...(purpose === 'connect' ? { label: label as string } : {}),
     },
   }
 }
