@@ -1,0 +1,83 @@
+/**
+ * Every entrance reaches the company's records through the one door (services/operations/door.ts), and an operation
+ * exists only as a file in the operations list (design 「業務の操作の口をひとつに」 12/20, PR 1).
+ *
+ * - each file in services/operations/ other than the door's own is one operation, listed in registry.ts, and each
+ *   listed operation is a file named after it (`records.query` ↔ records-query.ts);
+ * - an operation file imports only the door's tool types (./operation), zod and shared/ — never a service, so it
+ *   cannot reach a write, an approval or a send the door did not hand it;
+ * - an entrance (ENTRANCES: the route an entrance's calls arrive at, and who calls through it) does nothing but call
+ *   the door for its own surface, and nothing else in the server calls the door or handles a listed operation by
+ *   its name. A new entrance (the phone page, the official AI's MCP) joins ENTRANCES with its surface.
+ */
+import { describe, expect, it } from 'vitest'
+import { readdirSync, readFileSync, statSync } from 'fs'
+import { join, relative, resolve } from 'path'
+
+const SRC = resolve(__dirname, '../../src')
+const OPS = join(SRC, 'services/operations')
+/** The door's own files; every other file in the folder is one operation. */
+const DOOR_FILES = ['door.ts', 'operation.ts', 'registry.ts', 'index.ts']
+/** Each entrance: the route file its calls arrive at, its surface, and whether people (人) or an AI call through it. */
+const ENTRANCES: Record<string, { surface: string; who: '人' | 'AI' }> = {
+  'routes/plugin-bridge.ts': { surface: 'bridge', who: '人' },
+}
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap(name => {
+    const p = join(dir, name)
+    return statSync(p).isDirectory() ? filesUnder(p) : p.endsWith('.ts') ? [p] : []
+  })
+}
+const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
+const sources = filesUnder(SRC).map(f => ({ file: relative(SRC, f), text: strip(readFileSync(f, 'utf8')) }))
+const importsOf = (text: string) => [...text.matchAll(/\bfrom\s+'([^']+)'|\bimport\s*\(\s*'([^']+)'\s*\)/g)].map(m => m[1] ?? m[2])
+const opFiles = () => readdirSync(OPS).filter(f => f.endsWith('.ts') && !DOOR_FILES.includes(f)).sort()
+
+describe('業務の操作は、ひとつの口と一覧だけを通る（口を通らない受け口や、一覧に無い操作を足すと落ちる）', () => {
+  it('操作のフォルダのファイルはどれも一覧に載り、一覧の操作はどれも自分の名前のファイルにある', async () => {
+    const { OPERATIONS } = await import('../../src/services/operations/registry')
+    const registry = strip(readFileSync(join(OPS, 'registry.ts'), 'utf8'))
+    const listed = importsOf(registry).filter(s => s.startsWith('./')).map(s => `${s.slice(2)}.ts`).sort()
+    expect(listed, 'registry.ts imports each operation file once').toEqual(opFiles())
+    const names = OPERATIONS.map(o => o.name)
+    expect(new Set(names).size, 'an operation name is listed once').toBe(names.length)
+    expect(names.map(n => `${n.replace(/\./g, '-')}.ts`).sort(), 'each operation lives in the file named after it').toEqual(opFiles())
+    for (const o of OPERATIONS) {
+      expect(['read', 'declared-action', 'approval-request'], `${o.name}: one kind`).toContain(o.kind)
+      expect(o.surfaces.length, `${o.name}: at least one entrance`).toBeGreaterThan(0)
+    }
+  })
+
+  it('操作のファイルが読み込めるのは、口の道具の型・zod・shared だけ（記録・承認・送信のサービスには届かない）', () => {
+    const offenders = opFiles().flatMap(f => importsOf(strip(readFileSync(join(OPS, f), 'utf8')))
+      .filter(s => s !== './operation' && s !== 'zod' && !/^(\.\.\/)+shared\/(types|core)\//.test(s))
+      .map(s => `${f} → ${s}`))
+    expect(offenders).toEqual([])
+    // The tools a kind hands an operation never run an operation that needs approval, approve, or send.
+    const tools = strip(readFileSync(join(OPS, 'operation.ts'), 'utf8'))
+    expect(tools).not.toMatch(/runOrRequest|\bapprove\w*\(|\bsend\w*\(/)
+  })
+
+  it('受け口は、自分の入口の口を呼ぶ以外に何もしない', () => {
+    for (const [file, { surface }] of Object.entries(ENTRANCES)) {
+      const text = sources.find(s => s.file === file)?.text
+      expect(text, file).toBeDefined()
+      expect([...text!.matchAll(/\bservices\.(\w+)|\{\s*([\w\s,]+)\}\s*=\s*services\b/g)].flatMap(m => (m[1] ?? m[2]).split(',').map(s => s.trim())).filter(Boolean),
+        `${file}: takes only the door from the services`).toEqual(['operationsDoor'])
+      expect([...text!.matchAll(/\boperationsDoor\.(\w+)\(/g)].map(m => m[1]), `${file}: calls the door once, for its own surface`).toEqual([surface])
+      expect(importsOf(text!).filter(s => /services\//.test(s)), `${file}: no service imported around the door`).toEqual([])
+    }
+  })
+
+  it('口を呼ぶのも、操作をその名前で扱うのも、登録した受け口と操作の一覧の中だけ', async () => {
+    const { OPERATIONS } = await import('../../src/services/operations/registry')
+    const outside = sources.filter(s => !s.file.startsWith('services/operations/'))
+    const callers = outside.filter(s => /\boperationsDoor\.\w+\(/.test(s.text)).map(s => s.file)
+    expect(callers.filter(f => !(f in ENTRANCES)), 'a new entrance: add it to ENTRANCES (and, for an AI, to the stop paths)').toEqual([])
+    const named = outside.flatMap(s => OPERATIONS.filter(o => s.text.includes(`'${o.name}'`)).map(o => `${s.file}: '${o.name}'`))
+    expect(named, 'an operation is handled only by its file in services/operations/').toEqual([])
+    const bridgeRoutes = outside.filter(s => /PLUGIN_BRIDGE_OPS|'\/plugin-bridge'/.test(s.text)).map(s => s.file)
+    expect(bridgeRoutes.filter(f => !(f in ENTRANCES)), 'the bridge is reached only through its registered entrance').toEqual([])
+  })
+})
