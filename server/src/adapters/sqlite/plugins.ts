@@ -252,6 +252,24 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
         addHistory(history)
       })()
     },
+    moneyBatches(pluginId) {
+      return (conn.prepare('SELECT plugin_id, field, record_type, threshold_yen, window, updated_by, updated_at FROM plugin_money_batches WHERE company_id = ? AND plugin_id = ? ORDER BY field')
+        .all(companyId, pluginId) as Array<{ plugin_id: string; field: string; record_type: string; threshold_yen: number; window: string; updated_by: string; updated_at: string }>)
+        .map(r => ({ pluginId: r.plugin_id, field: r.field, recordType: r.record_type, thresholdYen: r.threshold_yen, window: r.window, updatedBy: r.updated_by, updatedAt: r.updated_at }))
+    },
+    saveMoneyBatch(pluginId, field, row, history) {
+      conn.transaction(() => {
+        if (row === null) {
+          conn.prepare('DELETE FROM plugin_money_batches WHERE company_id = ? AND plugin_id = ? AND field = ?').run(companyId, pluginId, field)
+        } else {
+          conn.prepare(`
+            INSERT INTO plugin_money_batches (company_id, plugin_id, field, record_type, threshold_yen, window, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(company_id, plugin_id, field) DO UPDATE SET record_type = excluded.record_type, threshold_yen = excluded.threshold_yen, window = excluded.window, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+          `).run(companyId, pluginId, field, row.recordType, row.thresholdYen, row.window, row.updatedBy, row.updatedAt)
+        }
+        addHistory(history)
+      })()
+    },
     insertOperation(o) {
       conn.prepare(`INSERT INTO plugin_operations (company_id, ${OP_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(companyId, o.id, o.pluginId, o.operation, o.pluginVersion, o.fingerprint, o.mappingVersion, o.connectionId, o.accountId, o.object, o.externalId,

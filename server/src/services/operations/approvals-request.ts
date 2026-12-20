@@ -8,6 +8,7 @@ import { operation } from './operation'
 
 export default operation({
   name: 'approvals.request',
+  source: 'records',
   kind: 'approval-request',
   surfaces: ['bridge'],
   input: z.object({ recordId: z.string().nullable().optional(), operation: z.string(), input: z.record(z.string(), z.unknown()).optional() }).strict(),

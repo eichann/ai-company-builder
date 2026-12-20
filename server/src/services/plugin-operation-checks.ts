@@ -12,7 +12,7 @@ import {
   type AcbValue, type FieldPolicy, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
-import { ONTOLOGY_NAME_RE, viaOf } from '../../shared/core/record-types'
+import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
@@ -24,7 +24,7 @@ import { installsAsPrepared, withNow } from './plugins/plugin-connector'
 import { pluginAudience } from './plugins/plugin-audience'
 import type { ActivePlugin } from './plugins/plugins'
 import { recordReader } from './record-access'
-import { actorGone, callVia, mayAct, NOT_VIA } from './record-engine'
+import { actorGone, mayAct, NOT_VIA } from './record-engine'
 import { notInStep } from './not-in-step'
 import { RECORDS_DISABLED } from './records'
 
@@ -352,7 +352,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const plugin = active.plugin
     const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
     if (!op) return { refusal: refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' }) } as const
-    if (!viaOf(op).includes(callVia(actor))) return { refusal: notVia() } as const
+    if (!reaches(op, callOf(actor))) return { refusal: notVia() } as const
     if (op.kind === 'create' && op.createsRecord) return { refusal: refuse('bad-request', 'この操作は記録を新しく作るものです（記録を指定しません）', { code: 'OPERATION_CREATES_RECORD' }) } as const
     const link = companyData.forCompany(member.companyId).plugins.linkOfRecord(recordId)
     if (!link || link.pluginId !== pluginId || link.connectionId !== plugin.connectionId || link.object !== (op.attachTo ?? op.object)) {
@@ -376,7 +376,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const plugin = active.plugin
     const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
     if (!op || op.kind !== 'create' || !op.createsRecord) return { refusal: refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' }) } as const
-    if (!viaOf(op).includes(callVia(actor))) return { refusal: notVia() } as const
+    if (!reaches(op, callOf(actor))) return { refusal: notVia() } as const
     const place = plugin.mapping.objects[op.object]?.visibleToFolder ?? ''
     if (!newRecordReadable(member, pluginId, place) || !mayRunAt(member, actor, op.who, {}, place, { pluginId, recordId: null })) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' && !op.who.includes('ai') ? 'この操作は AI からはできません' : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' }) } as const

@@ -13,7 +13,7 @@ import { PLUGIN_CONTRACT_V2 } from '../../../../shared/core/plugin-declaration'
 import { parsePluginManifest } from '../../../../shared/core/plugin-manifest'
 import type { DistributedPlugin } from '../../../../shared/types/plugins'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
-import { APP_BRIDGE_VERSION } from '../../../shared/plugin-bridge-ops'
+import { APP_BRIDGE_VERSIONS } from '../../../shared/plugin-bridge-ops'
 import type { PluginScreens, PluginScreensResult } from '../../../shared/plugin-screens'
 import type { IpcRegistrar } from '../../ipc/registrar'
 
@@ -28,7 +28,7 @@ export function screensOfPackage(ref: PluginPackageRef, manifestText: string, fi
   const parsed = parsePluginManifest(manifestText)
   if (!parsed.ok) return null
   const m = parsed.value
-  if (m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || !m.ui || m.ui.bridge !== APP_BRIDGE_VERSION) return null
+  if (m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || !m.ui || !APP_BRIDGE_VERSIONS.includes(m.ui.bridge)) return null
   if (m.id !== ref.id || m.version !== ref.version) return null
   const ui = m.ui
   const entries = [...(ui.tab ? [ui.tab.entry] : []), ...ui.recordSections.map(s => s.entry), ...ui.fileActions.map(a => a.entry)]
