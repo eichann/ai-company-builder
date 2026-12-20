@@ -314,6 +314,10 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
   'adapters/sqlite/browser-plans.ts': [
     ['SELECT company_id, id FROM browser_executions WHERE secret_hash = ?', 'a browser execution\'s report brings only its secret: this lookup by the secret\'s hash is what finds the company (control plane)'],
   ],
+  'adapters/sqlite/cloud-deliveries.ts': [
+    ['SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE pass_hash = ?', 'a cloud runner\'s claim brings only its one-time pass: this lookup by the pass\'s hash is what finds the company (control plane, クラウド実行 Level 1)'],
+    ['SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE run_token_hash = ?', 'a cloud runner\'s call brings only its run\'s pass: this lookup by the pass\'s hash is what finds the company (control plane, クラウド実行 Level 1)'],
+  ],
   'adapters/sqlite/browser-lines.ts': [
     ['SELECT company_id, id FROM browser_line_executions WHERE secret_hash = ?', 'a write of an opened line reports with its secret only: this lookup by the secret\'s hash is what finds the company (control plane)'],
   ],

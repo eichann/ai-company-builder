@@ -70,7 +70,7 @@ function putFlow(version: string, opts: { ui: boolean }): void {
 }
 
 const bridge = (m: Json, op: string, args: Json, at: { pluginId?: string; version?: string } = {}) =>
-  services.pluginBridge.call(m, { pluginId: at.pluginId ?? 'sample-flow', version: at.version ?? '0.2.0', op, args })
+  services.operationsDoor.bridge(m, { pluginId: at.pluginId ?? 'sample-flow', version: at.version ?? '0.2.0', op, args })
 const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
 const approvalCount = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'").get(CO) as Json).n as number
 async function call(user: string, path: string, body: unknown) {
@@ -167,6 +167,16 @@ describe("the operation's scope", () => {
     const got = await bridge(member, 'records.get', { recordId: deal })
     expect(got.ok, JSON.stringify(got)).toBe(true)
     expect(got.value.value.record.id).toBe(deal)
+  })
+
+  it("a record's links reach only records of the plugin's types: a linked record of another type is left out", async () => {
+    const linked = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: '案件のやること', fields: { assignee: member.userId }, links: { bundle: [deal] } })
+    expect(linked.ok, JSON.stringify(linked)).toBe(true)
+    const core = services.records.detailNow(member, deal)
+    expect(core.value.links.map((l: Json) => l.record?.id), 'the core screen shows the link').toContain(linked.value.record.id)
+    const got = await bridge(member, 'records.get', { recordId: deal })
+    expect(got.ok, JSON.stringify(got)).toBe(true)
+    expect(got.value.value.links.map((l: Json) => l.record?.id)).not.toContain(linked.value.record.id)
   })
 
   it("an action only where its type's via names plugin; the default does not", async () => {

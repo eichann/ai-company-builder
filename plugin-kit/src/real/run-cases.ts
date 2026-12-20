@@ -50,8 +50,10 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     return id
   }
   const refusedBefore = w.refusedOutside().length
-  const writesFrom = (await w.sink('GET', '/__fake/requests')).body.requests.filter(isWrite).length
-  const writes = async () => (await w.sink('GET', '/__fake/requests')).body.requests.filter(isWrite).length - writesFrom
+  // ACB only: there is no outside service, so nothing was written out (the outside guard below catches any attempt).
+  const sent = async () => (w.hasOutside ? (await w.sink('GET', '/__fake/requests')).body.requests.filter(isWrite).length : 0)
+  const writesFrom = await sent()
+  const writes = async () => (await sent()) - writesFrom
   const rec = (id: unknown) => {
     const r = w.recordIds[String(id)]
     if (!r) throw new Error(`記録「${String(id)}」は見本にありません`)
@@ -72,6 +74,13 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
         const id = rec(s.raw.record)
         return req('POST', `${api}/plugins/${w.pluginId}/records/${id}/operations/${String(r.operation)}`, {
           expectedVersion: await versionOf(as, id), fields: r.fields ?? {}, ...(r.note !== undefined ? { note: r.note } : {}),
+        })
+      }
+      case 'act': {
+        // A type's own action on the app's route, with the version this person sees (as the app sends it).
+        const id = rec(s.raw.record)
+        return req('POST', `${api}/records/item/${id}/actions/${String(r.act)}`, {
+          expectedVersion: await versionOf(as, id), ...(r.args !== undefined ? { args: r.args } : {}), ...(r.note !== undefined ? { note: r.note } : {}),
         })
       }
       case 'approve': {

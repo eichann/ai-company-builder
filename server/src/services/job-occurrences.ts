@@ -235,7 +235,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     if (!version || version.approvedAt === null) return null
     const definition = definitionOf(version)
     // A stored version this build cannot read (fail closed): no occurrence.
-    if (definition === null || (definition.placement !== 'e' && definition.placement !== 'a')) return null
+    // A cloud job's (schema 6) too: its responsible person's cloud runner claims it (services/jobs/cloud-dispatch.ts).
+    if (definition === null || (definition.placement !== 'e' && definition.placement !== 'a' && definition.placement !== 'cloud')) return null
     // An event-triggered job has no slots: its occurrences come from the ledger (`events.scan`).
     if (!isTimeTrigger(definition.trigger)) return null
     const zone = deps.timeZoneOf(companyId)
@@ -582,7 +583,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     }
     // A version gone (never: versions are append-only) is left to runOccurrence, which holds it. A stored version this
     // build cannot read (`unknown`, fail closed) is never run here.
-    return handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT).filter(o => placementOf(o) !== 'a' && placementOf(o) !== 'unknown').slice(0, limit)
+    // Only the server's own (`e`): a PC's (`a`) and a cloud runner's (`cloud`) never take a place in the runner's batch.
+    return handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT).filter(o => placementOf(o) !== 'a' && placementOf(o) !== 'cloud' && placementOf(o) !== 'unknown').slice(0, limit)
   }
 
   /**
