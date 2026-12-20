@@ -38,7 +38,7 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
   it('操作のフォルダのファイルはどれも一覧に載り、一覧の操作はどれも自分の名前のファイルにある', async () => {
     const { OPERATIONS } = await import('../../src/services/operations/registry')
     const registry = strip(readFileSync(join(OPS, 'registry.ts'), 'utf8'))
-    const listed = importsOf(registry).filter(s => s.startsWith('./')).map(s => `${s.slice(2)}.ts`).sort()
+    const listed = importsOf(registry).filter(s => s.startsWith('./') && s !== './operation').map(s => `${s.slice(2)}.ts`).sort()
     expect(listed, 'registry.ts imports each operation file once').toEqual(opFiles())
     const names = OPERATIONS.map(o => o.name)
     expect(new Set(names).size, 'an operation name is listed once').toBe(names.length)
@@ -79,5 +79,19 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     expect(named, 'an operation is handled only by its file in services/operations/').toEqual([])
     const bridgeRoutes = outside.filter(s => /PLUGIN_BRIDGE_OPS|'\/plugin-bridge'/.test(s.text)).map(s => s.file)
     expect(bridgeRoutes.filter(f => !(f in ENTRANCES)), 'the bridge is reached only through its registered entrance').toEqual([])
+  })
+
+  it('口は、一覧に無い操作と形の違う引数を、何も読まずに同じ断りで返す', async () => {
+    const { createOperationsDoor } = await import('../../src/services/operations/door')
+    const touched: string[] = []
+    const deps = new Proxy({}, { get: (_, k) => { touched.push(String(k)); return () => { throw new Error(`asked ${String(k)}`) } } })
+    const door = createOperationsDoor(deps as Parameters<typeof createOperationsDoor>[0])
+    const member = { companyId: 'c', userId: 'u', role: 'owner' } as Parameters<typeof door.bridge>[0]
+    const call = (op: string, args: Record<string, unknown>) => door.bridge(member, { pluginId: 'p', version: '1.0.0', op, args })
+    const refusal = { ok: false, kind: 'forbidden', body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } }
+    expect(await call('records.delete', { recordId: 'r' })).toEqual(refusal)
+    expect(await call('records.get', { recordId: 'r', extra: 1 })).toEqual(refusal)
+    expect(await call('records.act', { recordId: 'r' })).toEqual(refusal)
+    expect(touched, 'refused before the grant, the member or a record is asked').toEqual([])
   })
 })

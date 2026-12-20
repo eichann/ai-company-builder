@@ -8,11 +8,12 @@
  */
 import { z } from 'zod'
 import { readFileSync, writeFileSync } from 'fs'
-import { resolve } from 'path'
+import { dirname, resolve } from 'path'
+import { fileURLToPath } from 'url'
 import { OPERATIONS } from '../../src/services/operations/registry'
 import { PLUGIN_BRIDGE_REFUSED } from '../../shared/types/plugin-bridge'
 
-export const CONTRACT_FILE = resolve(__dirname, '../../../shared/types/operations-contract.json')
+export const CONTRACT_FILE = resolve(dirname(fileURLToPath(import.meta.url)), '../../../shared/types/operations-contract.json')
 
 export function contractNow() {
   return {

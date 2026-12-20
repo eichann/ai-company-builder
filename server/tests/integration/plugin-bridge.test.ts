@@ -70,7 +70,7 @@ function putFlow(version: string, opts: { ui: boolean }): void {
 }
 
 const bridge = (m: Json, op: string, args: Json, at: { pluginId?: string; version?: string } = {}) =>
-  services.pluginBridge.call(m, { pluginId: at.pluginId ?? 'sample-flow', version: at.version ?? '0.2.0', op, args })
+  services.operationsDoor.bridge(m, { pluginId: at.pluginId ?? 'sample-flow', version: at.version ?? '0.2.0', op, args })
 const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
 const approvalCount = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'").get(CO) as Json).n as number
 async function call(user: string, path: string, body: unknown) {
