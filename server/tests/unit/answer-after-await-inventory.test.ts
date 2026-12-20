@@ -17,7 +17,7 @@
  * 7. **Several outside reads in a row** (a mail's recipient sources): each read hands back the right it was made
  *    with (`still`), asked again after the last await, so a right lost while another source was read offers nothing.
  * 8. **A write awaited, then answered** through the plugin bridge: the grant, the membership and the record are asked
- *    again after the write (plugin-bridge.ts `stillNow`).
+ *    again after the write (operations/door.ts `stillNow`).
  * 5. **A write done, its answer refused** (Codex round 1): the refusal carries `effect` apart from the
  *    body, so a run's idempotency key is settled and the write never goes out twice.
  * 9. **A check made before an await, used after it** (authorization review follow-up round 3): each kind is asked again
@@ -174,8 +174,8 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     expect(Object.keys(RIGHTS_ASKED_LATER).filter(f => !using.includes(f))).toEqual([])
   })
 
-  it('the plugin bridge asks its grant again after every write it awaits', () => {
-    const bridge = text('services/plugins/plugin-bridge.ts')
+  it('the operations door asks the bridge grant again after every write it awaits', () => {
+    const bridge = text('services/operations/door.ts')
     const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval)\(/g)].length
     expect(awaited).toBeGreaterThan(0)
     expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write is followed by stillNow').toBe(awaited)
@@ -284,7 +284,7 @@ describe('a check made before an await is asked again after it (authorization re
   })
 
   it('the bridge answers an approval with the card read for the person now, and link lines only of records they read', () => {
-    const bridge = text('services/plugins/plugin-bridge.ts')
+    const bridge = text('services/operations/door.ts')
     const cards = callsOf(bridge, /await deps\.approvalCard\(/g)
     expect(cards.length).toBeGreaterThan(0)
     expect(cards.filter(i => !/holdsNow\(/.test(after(bridge, i, 2)))).toEqual([])
