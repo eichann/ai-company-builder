@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative, resolve } from 'path'
+import ts from 'typescript'
 
 const SRC = resolve(__dirname, '../../src')
 const OPS = join(SRC, 'services/operations')
@@ -80,15 +81,28 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
 
   it('口の入口は「だれが・どの入口から・何として来たか」を渡すだけで、道具も範囲も作らない', async () => {
     const { SURFACES } = await import('../../src/services/operations/operation')
-    const door = strip(readFileSync(join(OPS, 'door.ts'), 'utf8'))
-    const at = door.indexOf('\n  return {\n')
-    expect(at, 'the door ends by returning its entrances').toBeGreaterThan(0)
-    const entrances = door.slice(at).split('\n  }\n}')[0]
-    const methods = [...entrances.matchAll(/\n {4}(\w+)\([^)]*\)[^{]*\{\n([\s\S]*?)\n {4}\},?/g)].map(m => ({ name: m[1], body: m[2].trim() }))
-    expect(methods.map(m => m.name).sort(), 'one entrance per surface').toEqual([...SURFACES].sort())
-    for (const m of methods) {
-      expect(m.body, `${m.name}: one statement, handing who came to \`call\``).toMatch(new RegExp(`^return call\\(\\{ surface: '${m.name}', member: \\w+, who: \\w+[^\\n]*\\)$`))
-      expect(m.body, `${m.name}: no dep, tool or scope of its own`).not.toMatch(/\bdeps\.|Tools\b|scopeOf|granted|refused/)
+    const file = ts.createSourceFile('door.ts', readFileSync(join(OPS, 'door.ts'), 'utf8'), ts.ScriptTarget.Latest, true)
+    const door = file.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === 'createOperationsDoor')
+    const returned = door?.body?.statements.at(-1)
+    expect(returned && ts.isReturnStatement(returned) && returned.expression && ts.isObjectLiteralExpression(returned.expression), 'the door ends by returning its entrances').toBe(true)
+    const entrances = ((returned as ts.ReturnStatement).expression as ts.ObjectLiteralExpression).properties
+    const names = entrances.map(p => (p.name && ts.isIdentifier(p.name) ? p.name.text : '?'))
+    expect([...names].sort(), 'one entrance per surface, nothing else').toEqual([...SURFACES].sort())
+    for (const p of entrances) {
+      const name = names[entrances.indexOf(p)]
+      const body = ts.isMethodDeclaration(p) ? p.body?.statements : undefined
+      const only = body?.length === 1 && ts.isReturnStatement(body[0]) ? body[0].expression : undefined
+      // One statement: `return call({ surface: '<its own>', member, who, … }, …)`.
+      expect(only && ts.isCallExpression(only) && ts.isIdentifier(only.expression) && only.expression.text === 'call', `${name}: hands who came to \`call\`, nothing more`).toBe(true)
+      const caller = (only as ts.CallExpression).arguments[0]
+      const props = caller && ts.isObjectLiteralExpression(caller) ? Object.fromEntries(caller.properties.flatMap(q => (ts.isPropertyAssignment(q) && ts.isIdentifier(q.name) ? [[q.name.text, q.initializer]] : []))) : {}
+      expect(props.surface && ts.isStringLiteral(props.surface) ? props.surface.text : null, `${name}: its own surface`).toBe(name)
+      expect(['member', 'who'].filter(k => !(k in props)), `${name}: says who came`).toEqual([])
+      // Nothing computed on the way in: no call but \`call\` itself (no scope, no tool, no check of its own).
+      const calls: string[] = []
+      const visit = (n: ts.Node) => { if (ts.isCallExpression(n) && n !== only) calls.push(n.getText(file)); ts.forEachChild(n, visit) }
+      visit(p)
+      expect(calls, `${name}: computes nothing of its own`).toEqual([])
     }
   })
 

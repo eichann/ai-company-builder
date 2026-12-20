@@ -89,9 +89,14 @@ export interface ToolsOf {
 }
 export type OperationSource = keyof ToolsOf
 export type KindOf<S extends OperationSource> = keyof ToolsOf[S] & OperationKind
-/** Every kind a source has tools for is a listed kind (compile error otherwise: its operations could not be declared). */
+/**
+ * The list and the tools agree both ways (compile errors otherwise): every kind a source has tools for is listed (else
+ * its operations could not be declared), and every listed kind has some source's tools (else it names nothing).
+ */
 type OnlyNever<T extends never> = T
-export type UnlistedKinds = OnlyNever<Exclude<{ [S in OperationSource]: keyof ToolsOf[S] }[OperationSource], OperationKind>>
+type KindsWithTools = { [S in OperationSource]: keyof ToolsOf[S] }[OperationSource]
+export type UnlistedKinds = OnlyNever<Exclude<KindsWithTools, OperationKind>>
+export type KindsWithoutTools = OnlyNever<Exclude<OperationKind, KindsWithTools>>
 
 export interface Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType> {
   /** The contract's name: once released, never removed and never given another meaning. */

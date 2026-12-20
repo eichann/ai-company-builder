@@ -30,7 +30,7 @@ const TASK: TypeDefinition = { fields: { note: { label: 'メモ', kind: 'text', 
 
 function world() {
   const log: string[] = []
-  const state = { listed: true, member: true, shelved: true, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false }
+  const state = { listed: true, member: true, shelved: true, stale: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false }
   const records = new Map<string, RecordSummary>([
     ['d1', rec('d1', 'deal', { stage: 'a', amount: 300, score: 2, owner: 'u-me', secret: 's1' })],
     ['d2', rec('d2', 'deal', { stage: 'b', amount: 500, score: 5, owner: 'u-other', secret: 's2' })],
@@ -46,7 +46,9 @@ function world() {
       }
     : { role: 'business', ui: { bridge: 1 }, types: ['deal'], roles: {}, uses: { operations: { 'svc.update': { via: ['plugin'] } } } }
   const me: Member = { companyId: 'co', userId: 'u-me', role: 'member' } as Member
-  const readable = (as: Member, id: string) => as.userId === 'u-me' && records.has(id)
+  // A read of the membership turns stale at the next await: a read past it (on what the membership allowed) is logged.
+  const fresh = (what: string) => { if (state.stale) log.push(`${what} read after an await since the membership was read`) }
+  const readable = (as: Member, id: string) => { fresh('record'); return as.userId === 'u-me' && records.has(id) }
   const writeDone = () => { if (state.revokeOnWrite) state.listed = false; if (state.demoteOnWrite) state.member = false; if (state.unshelveOnWrite) state.shelved = false }
   const deps: OperationsDoorDeps = {
     listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' }] : []),
@@ -54,6 +56,7 @@ function world() {
     shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifest(v) } } : null) } as never,
     records: {
       query: (_m, body) => {
+        fresh('query')
         const b = body as { type: string; sort?: unknown }
         const rows = [...records.values()].filter(r => r.type === b.type)
         return { ok: true, value: { total: rows.length, records: rows, asked: Object.keys(b).sort() } } as never
@@ -80,7 +83,7 @@ function world() {
       records.set(chosen.id, r)
       return { ok: true, value: { record: r } }
     },
-    memberNow: () => (state.member ? me : null),
+    memberNow: () => { state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null },
     act: async (_m, actor, id, action, body) => {
       log.push(`act ${JSON.stringify({ actor, id, action, body })}`)
       writeDone()
@@ -96,7 +99,7 @@ function world() {
     },
     approvalCard: async () => ({ ok: true, value: { approval: { id: 'ap1', card: 'as seen now' } } }),
     works: {
-      list: (m, view) => ({ ok: true, value: { works: [], view, as: m.userId } }),
+      list: (m, view) => { fresh('works'); return { ok: true, value: { works: [], view, as: m.userId } } },
       create: async (m, body) => { log.push(`works.create ${JSON.stringify(body)}`); return { ok: true, value: { id: 'wk1', as: m.userId } } },
       confirm: async (_m, id, body) => { log.push(`works.confirm ${id} ${JSON.stringify(body)}`); return { ok: true, value: { id, state: 'waiting' } } },
       drop: (_m, id, body) => { log.push(`works.drop ${id} ${JSON.stringify(body)}`); return { ok: true, value: { id, state: 'dropped' } } },

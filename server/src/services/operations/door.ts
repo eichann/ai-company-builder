@@ -44,7 +44,8 @@ import { ok, type Outcome } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { ActorInput } from '../record-engine'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
-import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type Surface, type ToolsOf } from './operation'
+import type { ZodType } from 'zod'
+import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type KindOf, type Operation, type OperationSource, type ReadTools, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
 export interface OperationsDoorDeps {
@@ -113,6 +114,12 @@ type Caller =
 /** Each source's tools for one call; null: the caller has no scope in that source (the one refusal). */
 type SourceTools = { [S in keyof ToolsOf]: ToolsOf[S] | null }
 
+/** An operation with its own source's tools, the kind read off the operation: it cannot be handed another kind's. */
+function runWith<S extends OperationSource, K extends KindOf<S>>(op: Operation<S, K, ZodType>, tools: ToolsOf[S], input: unknown) {
+  return op.run(tools[op.kind], input)
+}
+const unreachable = (x: never): never => { throw new Error(`unknown source: ${String((x as { source?: unknown }).source)}`) }
+
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 /** Ids asked per query when looking for names (the records query's `in` takes 50). */
 const NAMES_PER_QUERY = 50
@@ -151,21 +158,25 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
   type Grant = NonNullable<Awaited<ReturnType<typeof granted>>>
   interface Scope { member: Member; records: Grant | null; workSource: WorkSource | null }
 
+  /** What the caller came with is granted now (awaited: the one await before an operation runs); null: refused. */
+  async function grantOf(caller: Caller): Promise<{ records: Grant | null } | null> {
+    if (caller.surface !== 'bridge') return { records: null }
+    const records = await granted(caller.member, caller.plugin.id, caller.plugin.version)
+    return records ? { records } : null
+  }
+
   /**
-   * The call's scope, for every entrance in one place: who calls now (the membership read again after the grant's
-   * await: a member removed or demoted meanwhile reads with what they have now) and what each source lets them reach —
-   * the records only through a grant (today a plugin's screen: its types and fields, `hands`), the 任せた仕事 always
-   * (their own, by the works' rules), a draft marked with where it was asked from. Null: the one refusal.
+   * The call's scope, for every entrance in one place, with no await (the operation runs in the same synchronous
+   * stretch): the operation is one the grant speaks, who calls now (the membership read again after the grant's
+   * await: a member removed or demoted meanwhile reads with what they have now), and what each source lets them
+   * reach — the records only through a grant (today a plugin's screen: its types and fields, `hands`), the 任せた仕事
+   * always (their own, by the works' rules), a draft marked with where it was asked from. Null: the one refusal.
    */
-  async function scopeOf(caller: Caller): Promise<Scope | null> {
-    let records: Grant | null = null
-    if (caller.surface === 'bridge') {
-      records = await granted(caller.member, caller.plugin.id, caller.plugin.version)
-      if (!records) return null
-    }
+  function scopeOf(caller: Caller, grant: { records: Grant | null }, op: AnyOperation): Scope | null {
+    if (grant.records !== null && !grant.records.speaks(op)) return null
     const member = deps.memberNow(caller.member.companyId, caller.member.userId)
     if (!member) return null
-    return { member, records, workSource: WORK_SOURCE_OF[caller.surface] }
+    return { member, records: grant.records, workSource: WORK_SOURCE_OF[caller.surface] }
   }
 
   /**
@@ -189,12 +200,13 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
    * has no scope in (null) is the one refusal. A read answers with no await.
    */
   async function run(op: AnyOperation, input: unknown, tools: SourceTools): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
-    const ofSource = tools[op.source]
-    if (ofSource === null) return refused()
-    // `SourceTools` holds every source's every kind (the builders are typed by `ToolsOf`): the operation gets the tools
-    // its own source and kind name, no other.
-    const kindTools = (ofSource as Record<string, unknown>)[op.kind]
-    const ran = (op.run as (tools: unknown, input: unknown) => Outcome<unknown> | Promise<Outcome<unknown>>)(kindTools, input)
+    let ran: Outcome<unknown> | Promise<Outcome<unknown>>
+    // One case per source (a new source fails to compile until it has one); the kind is read off the operation.
+    switch (op.source) {
+      case 'records': if (tools.records === null) return refused(); ran = runWith(op, tools.records, input); break
+      case 'works': if (tools.works === null) return refused(); ran = runWith(op, tools.works, input); break
+      default: return unreachable(op)
+    }
     const r = ran instanceof Promise ? await ran : ran
     return r.ok ? ok({ status: op.output.status, value: r.value }) : r
   }
@@ -456,8 +468,10 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     const op = listedFor(caller.surface, name)
     const parsed = op?.input.safeParse(args)
     if (!op || !parsed?.success) return refused()
-    const scope = await scopeOf(caller)
-    if (!scope || (scope.records !== null && !scope.records.speaks(op))) return refused()
+    const grant = await grantOf(caller)
+    // From here to the operation's first read, nothing is awaited (`run` calls it before its own first await).
+    const scope = grant && scopeOf(caller, grant, op)
+    if (!scope) return refused()
     return run(op, parsed.data, {
       records: scope.records ? recordsTools(caller, scope.member, scope.records) : null,
       works: worksTools(scope.member, scope.workSource),
