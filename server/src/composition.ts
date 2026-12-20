@@ -1301,7 +1301,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「任せた仕事」 (built above).
     works,
     // 任せた仕事's hand-over, one sweep per company (lib/work-handover-schedule.ts): never runs a work here.
-    worksSweep: async () => { for (const id of repos.companies.allIds()) await works.sweep(id) },
+    worksSweep: async () => {
+      // One company's failure never holds up the others' (each logged by its name only).
+      for (const id of repos.companies.allIds()) await works.sweep(id).catch((error: unknown) => logError('works', 'hand-over sweep of a company failed', error))
+    },
     // The phone page's one door to the 任せた仕事 operations (services/works/operations/): session only, never an approval.
     phoneDoor: createPhoneDoor({ works, log: safeLog }),
     jobs,

@@ -45,8 +45,10 @@ export interface WorkRepository {
   ofUser(companyId: string, userId: string, limit: number): WorkRow[]
   /** The works a member checks that are not theirs, newest first (at most `limit`). */
   ofChecker(companyId: string, userId: string, limit: number): WorkRow[]
-  /** A company's works in one of `states` (the hand-over's sweep), oldest first, at most `limit`. */
-  inStates(companyId: string, states: readonly WorkState[], limit: number): WorkRow[]
+  /** A company's works a PC held whose hold lapsed before `now` (the hand-over's sweep), at most `limit`. */
+  lapsedPcHolds(companyId: string, now: string, limit: number): WorkRow[]
+  /** A company's waiting works whose place and kind may leave the PC (the sweep checks the rest), longest waiting first. */
+  cloudCandidates(companyId: string, limit: number): WorkRow[]
   /** How many of a member's works are not finished. */
   openCount(companyId: string, userId: string): number
   /**
@@ -61,7 +63,8 @@ export interface WorkRepository {
  * cloud runner **through the dispatch** — the server itself never runs it. Asked only for a work the member allowed in the
  * cloud, connected for, whose kind may leave the PC, when no PC holds it, and while their unattended AI is not stopped.
  *
- * `offer` must be idempotent per (`workId`, `version`): asked twice (a lost answer, two servers), the same answer. A throw
+ * `offer` must be idempotent per `leaseId` (a lost answer asked again: the same answer); a refusal is asked again at a later
+ * sweep with a new `leaseId`. There is no time window here: if the dispatch keeps one, it is its company setting. A throw
  * counts as not taken (the next sweep asks again). `taken: false` carries a short code (`BUSY`, `QUOTA_WAIT`,
  * `NOT_CONNECTED`, `OUTSIDE_WINDOW`, …) — never words, never the work's text.
  */
@@ -69,13 +72,15 @@ export interface WorkCloudOffer {
   companyId: string
   userId: string
   workId: string
-  /** The work's version when offered: the dispatch's claim names it, and a work moved since is not run. */
+  /** The work's version when offered: a work moved since is not run. */
   version: number
+  /** The hold's own id for this offer: the dispatch's runner names it on every call back; a stale runner is refused. */
+  leaseId: string
 }
 export type WorkCloudAnswer = { taken: true } | { taken: false; code: string }
-// The way back (the dispatch's runner route calls the works service, never this port): `cloudMayContinue(companyId, workId)`
+// The way back (the dispatch's runner route calls the works service, never this port): `cloudMayContinue(companyId, workId, leaseId)`
 // before each step and before the result — false once stopped, the member's AI stopped, or the work moved — and
-// `cloudReturned(companyId, workId, 'finished' | 'gave_back', progress?)` at the end.
+// `cloudReturned(companyId, workId, leaseId, 'finished' | 'gave_back', progress?)` at the end.
 export interface WorkCloudHandoff {
   /** Does the member have their own subscription connected to their runner? (ACB knows only that, never the login.) */
   connected(companyId: string, userId: string): boolean

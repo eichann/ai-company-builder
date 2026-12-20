@@ -11,10 +11,10 @@
  *   POST /me/works/:workId/stop
  *
  * The member's PC (its app, with the session) runs a work it takes:
- *   POST /me/works/:workId/claim      take a waiting work, or renew the hold (refused while the member's unattended AI is stopped)
- *   POST /me/works/:workId/report     { progress? } how far it got; renews the hold
- *   POST /me/works/:workId/finish     done: it waits for its checker
- *   POST /me/works/:workId/release    the PC lets go (closing, ［クラウドで続行］): it waits again, for the cloud if allowed
+ *   POST /me/works/:workId/claim      take a waiting work → its hold's `leaseId` (refused while the member's unattended AI is stopped)
+ *   POST /me/works/:workId/report     { leaseId, progress? } how far it got; renews the hold
+ *   POST /me/works/:workId/finish     { leaseId } done: it waits for its checker
+ *   POST /me/works/:workId/release    { leaseId } the PC lets go (closing, ［クラウドで続行］): it waits again, for the cloud if allowed
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
@@ -40,6 +40,6 @@ worksRoute.post('/me/works/:workId/claim', companyMember, (c) => answerNoStore(c
 
 worksRoute.post('/me/works/:workId/report', companyMember, serviceBody, (c) => answerNoStore(c, works.report(c.var.member, c.req.param('workId'), c.var.body)))
 
-worksRoute.post('/me/works/:workId/finish', companyMember, (c) => answerNoStore(c, works.finish(c.var.member, c.req.param('workId'))))
+worksRoute.post('/me/works/:workId/finish', companyMember, serviceBody, (c) => answerNoStore(c, works.finish(c.var.member, c.req.param('workId'), c.var.body)))
 
-worksRoute.post('/me/works/:workId/release', companyMember, (c) => answerNoStore(c, works.release(c.var.member, c.req.param('workId'))))
+worksRoute.post('/me/works/:workId/release', companyMember, serviceBody, (c) => answerNoStore(c, works.release(c.var.member, c.req.param('workId'), c.var.body)))

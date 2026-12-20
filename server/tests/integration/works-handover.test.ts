@@ -67,8 +67,9 @@ beforeEach(() => {
 describe('PCが受け持つ：本人のPCだけが、止められていない時に受け持ち、知らせで受け持ちを延ばす', () => {
   it('PCが受け持つと「30社中8社の調査が完了しました。PCを閉じても続けられます。」と出る', async () => {
     const w = await work()
-    expect(ok(works.claim(alice, w.id))).toMatchObject({ state: 'running', runner: 'pc' })
-    const r = ok(works.report(alice, w.id, { progress: PROGRESS }))
+    const held = ok(works.claim(alice, w.id))
+    expect(held).toMatchObject({ state: 'running', runner: 'pc' })
+    const r = ok(works.report(alice, w.id, { leaseId: held.leaseId, progress: PROGRESS }))
     expect(r.line).toBe('30社中8社の調査が完了しました。PCを閉じても続けられます。')
   })
 
@@ -84,13 +85,13 @@ describe('PCが受け持つ：本人のPCだけが、止められていない時
 
   it('動いている途中で止められたら、PCの知らせは断られ、［止める］の後はもう受け持てない', async () => {
     const w = await work()
-    ok(works.claim(alice, w.id))
+    const { leaseId } = ok(works.claim(alice, w.id))
     stops = { 'u-alice': { all: false, tools: ['write'] } }
-    expect(code(works.report(alice, w.id, { progress: PROGRESS }))).toBe('AI_STOPPED')
+    expect(code(works.report(alice, w.id, { leaseId, progress: PROGRESS }))).toBe('AI_STOPPED')
     stops = {}
     ok(works.stop(alice, w.id))
     expect(code(works.claim(alice, w.id))).toBe('WORK_NOT_HELD')
-    expect(code(works.report(alice, w.id, {}))).toBe('WORK_NOT_HELD')
+    expect(code(works.report(alice, w.id, { leaseId }))).toBe('WORK_NOT_HELD')
   })
 
   it('PCが知らせている間（受け持ちが切れていない間）は、見回りでも取り上げない', async () => {
@@ -104,16 +105,16 @@ describe('PCが受け持つ：本人のPCだけが、止められていない時
 
   it('PCが終えると、確かめる人の確認を待つ', async () => {
     const w = await work()
-    ok(works.claim(alice, w.id))
-    expect(ok(works.finish(alice, w.id))).toMatchObject({ state: 'check', runner: null })
+    const { leaseId } = ok(works.claim(alice, w.id))
+    expect(ok(works.finish(alice, w.id, { leaseId }))).toMatchObject({ state: 'check', runner: null })
   })
 })
 
 describe('PCが答えなくなった・手放した仕事は、保存した分を持って待ち、許されていればクラウドへ渡す（サーバーでは動かさない）', () => {
   it('受け持ちが切れると「接続が切れました。保存済みの8社分を確認し、再開を準備しています。」になり、次の見回りでクラウドへ渡す', async () => {
     const w = await work()
-    ok(works.claim(alice, w.id))
-    ok(works.report(alice, w.id, { progress: PROGRESS }))
+    const { leaseId } = ok(works.claim(alice, w.id))
+    ok(works.report(alice, w.id, { leaseId, progress: PROGRESS }))
     nowMs += WORK_PC_LEASE_MS + 1
     await works.sweep(CO)
     // The lapse and the offer happen in one sweep; the offer names the version it saw.
@@ -124,8 +125,8 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
 
   it('クラウドが受けなければ、待ったまま「再開を準備しています」と言う', async () => {
     const w = await work()
-    ok(works.claim(alice, w.id))
-    ok(works.report(alice, w.id, { progress: PROGRESS }))
+    const { leaseId } = ok(works.claim(alice, w.id))
+    ok(works.report(alice, w.id, { leaseId, progress: PROGRESS }))
     nowMs += WORK_PC_LEASE_MS + 1
     answer = async () => ({ taken: false, code: 'QUOTA_WAIT' })
     await works.sweep(CO)
@@ -141,8 +142,8 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
 
   it('PCが手放した（［クラウドで続行］）仕事は、待たずに次の見回りでクラウドへ渡す', async () => {
     const w = await work()
-    ok(works.claim(alice, w.id))
-    expect(ok(works.release(alice, w.id)).state).toBe('waiting')
+    const { leaseId } = ok(works.claim(alice, w.id))
+    expect(ok(works.release(alice, w.id, { leaseId })).state).toBe('waiting')
     await works.sweep(CO)
     expect(offers.map(o => o.workId)).toEqual([w.id])
   })
@@ -201,18 +202,69 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
     }
     expect(await works.sweep(CO)).toBe(0)
     expect(ok(works.get(alice, w.id)).state).toBe('stopped')
-    expect(works.cloudMayContinue(CO, w.id)).toBe(false)
+    expect(works.cloudMayContinue(CO, w.id, offers[0].leaseId)).toBe(false)
   })
 
   it('クラウドは各段で続けてよいかを聞き、止められたら続けない。終えたら確認を待つ', async () => {
     const w = await work({ place: 'cloud' })
     await works.sweep(CO)
-    expect(works.cloudMayContinue(CO, w.id)).toBe(true)
+    const lease = offers[0].leaseId
+    expect(works.cloudMayContinue(CO, w.id, lease)).toBe(true)
     stops = { 'u-alice': { all: true, tools: [] } }
-    expect(works.cloudMayContinue(CO, w.id)).toBe(false)
+    expect(works.cloudMayContinue(CO, w.id, lease)).toBe(false)
     stops = {}
-    expect(works.cloudReturned(CO, w.id, 'finished', PROGRESS)).toBe(true)
+    connected = new Set()
+    expect(works.cloudMayContinue(CO, w.id, lease)).toBe(false)
+    connected = new Set(['u-alice'])
+    expect(works.cloudReturned(CO, w.id, lease, 'finished', PROGRESS)).toBe(true)
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', runner: null, progress: { done: 8, total: 30 } })
-    expect(works.cloudReturned(CO, w.id, 'finished')).toBe(false)
+    expect(works.cloudReturned(CO, w.id, lease, 'finished')).toBe(false)
+  })
+
+  it('クラウドが手放した仕事は、保存した分を持って待ち、前の実行係（古い受け持ちの番号）は続けられない', async () => {
+    const w = await work({ place: 'cloud' })
+    await works.sweep(CO)
+    const first = offers[0].leaseId
+    expect(works.cloudReturned(CO, w.id, first, 'gave_back', PROGRESS)).toBe(true)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', progress: { done: 8 } })
+    await works.sweep(CO)
+    const second = offers[1].leaseId
+    expect(second).not.toBe(first)
+    expect(works.cloudMayContinue(CO, w.id, first)).toBe(false)
+    expect(works.cloudReturned(CO, w.id, first, 'finished')).toBe(false)
+    expect(works.cloudMayContinue(CO, w.id, second)).toBe(true)
+  })
+
+  it('クラウドが受けた後でも、その間に契約を外した人の仕事は動かしたことにしない', async () => {
+    const w = await work({ place: 'cloud' })
+    answer = async () => { connected = new Set(); return { taken: true } }
+    expect(await works.sweep(CO)).toBe(0)
+    expect(ok(works.get(alice, w.id)).state).toBe('waiting')
+  })
+
+  it('2つのPCが同じ仕事を取り合っても、受け持つのは1つ。もう一方は知らせも終わりも手放しもできない', async () => {
+    const w = await work()
+    const a = ok(works.claim(alice, w.id))
+    expect(code(works.claim(alice, w.id))).toBe('WORK_NOT_HELD')
+    for (const other of [{ leaseId: 'other-pc' }, {}]) {
+      expect(code(works.report(alice, w.id, other))).toBe('WORK_NOT_HELD')
+      expect(code(works.finish(alice, w.id, other))).toBe('WORK_NOT_HELD')
+      expect(code(works.release(alice, w.id, other))).toBe('WORK_NOT_HELD')
+    }
+    expect(ok(works.report(alice, w.id, { leaseId: a.leaseId })).state).toBe('running')
+  })
+
+  it('知らせると受け持ちが延び、延びた期限を過ぎて初めて切れる。切れた受け持ちは知らせでは戻らない', async () => {
+    const w = await work()
+    const { leaseId } = ok(works.claim(alice, w.id))
+    nowMs += WORK_PC_LEASE_MS - 1000
+    ok(works.report(alice, w.id, { leaseId }))
+    nowMs += 2000
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).state).toBe('running')
+    nowMs += WORK_PC_LEASE_MS
+    expect(code(works.report(alice, w.id, { leaseId }))).toBe('WORK_NOT_HELD')
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).runner).not.toBe('pc')
   })
 })
