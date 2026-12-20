@@ -91,15 +91,15 @@ export function moneyProperties(type: Pick<TypeDefinition, 'fields'> | undefined
 }
 
 /**
- * A field that is not money written back into an outside money property (`moneyProperties`): its value would leave ACB
- * as an amount without being money in ACB (a fraction, text). Refused when a mapping is saved or checked and when a
- * package is checked (`validatePluginPackage`); reading the property into another field (write: false) is fine.
+ * A field that is not money on an outside money property (`moneyProperties`): what it writes would leave ACB as an
+ * amount without being money in ACB (a fraction, text) — written back, or sent as a new record's title whatever its
+ * `write` says. Refused when a mapping is saved or checked and when a package is checked (`validatePluginPackage`).
  */
-export function moneyPropertyProblems(objectName: string, type: Pick<TypeDefinition, 'fields'> | undefined, fields: Readonly<Record<string, Pick<MappingField, 'from' | 'write'>>>): string[] {
+export function moneyPropertyProblems(objectName: string, type: Pick<TypeDefinition, 'fields'> | undefined, fields: Readonly<Record<string, Pick<MappingField, 'from'>>>): string[] {
   const reader = new Map(Object.entries(fields).filter(([f]) => isMoneyField(type, f)).map(([f, r]) => [r.from, f]))
   return Object.entries(fields)
-    .filter(([f, r]) => r.write && !isMoneyField(type, f) && reader.has(r.from))
-    .map(([f, r]) => `「${objectName}」の欄「${f}」: 外の項目「${r.from}」は、お金の欄「${reader.get(r.from)}」が読む金額です。お金ではない欄からは書き戻せません（write: false にするか、別の項目にしてください）`)
+    .filter(([f, r]) => !isMoneyField(type, f) && reader.has(r.from))
+    .map(([f, r]) => `「${objectName}」の欄「${f}」: 外の項目「${r.from}」は、お金の欄「${reader.get(r.from)}」の金額です。お金ではない欄には読み替えられません（別の項目にしてください）`)
 }
 
 /** Parse and validate a company's mapping against the package it configures. */

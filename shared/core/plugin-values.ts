@@ -91,6 +91,21 @@ export function moneyNotWholeYen(
 }
 
 /**
+ * The last check before anything is sent outside (#1268): the outside properties about to be written that hold money
+ * (`moneyProperties`) but are not whole yen in the outside system's text (digits, an optional minus; empty clears).
+ * Whatever made them — a translation, a new record's title, a correlation value, a kept request, an undo — a value
+ * named here is never sent.
+ */
+export function moneyPropertiesNotWholeYen(
+  pkg: { manifest: Pick<PluginManifest, 'objects'>; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping,
+  objectName: string, written: Readonly<Record<string, string>>,
+): string[] {
+  const type = pkg.types[pkg.manifest.objects[objectName]?.recordType ?? '']
+  const money = moneyProperties(type, mapping.objects[objectName]?.fields ?? {})
+  return Object.entries(written).filter(([p, v]) => money.has(p) && v !== '' && !(/^-?\d+$/.test(v) && parseYen(Number(v)) !== null)).map(([p]) => p)
+}
+
+/**
  * ACB field values → the outside properties to write. Only fields the
  * mapping writes; anything else is refused (no partial write).
  */

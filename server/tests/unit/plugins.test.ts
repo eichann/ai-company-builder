@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import {
-  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen,
+  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen,
   mappingPlaceProblems, newMappingProblems, parsePluginManifest, parsePluginMapping, pluginAvailableTo, typeNameLayerProblem, validatePluginPackage,
   type AcbValue, type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
@@ -482,10 +482,22 @@ describe('対応表を通しても、端数のある金額は外へ送れない'
     const r = parsePluginMapping(SHARED, money)
     expect(r.ok ? [] : r.errors.join()).toContain('「deal」の欄「next_step」')
     expect(r.ok ? [] : r.errors.join()).toContain('お金の欄「amount」')
-    // Reading the same property into a text field (write: false) sends nothing out: allowed.
-    expect(parsePluginMapping(SHARED.replace('next_step: { from: amount, write: true }', 'next_step: { from: amount, write: false }'), money).ok).toBe(true)
+    // Whatever `write` says: a new record's title is sent from its field even with write: false (codex round 1).
+    for (const line of ['next_step: { from: amount, write: false }', 'title: { from: amount, write: false }']) {
+      const r2 = parsePluginMapping(SHARED.replace('next_step: { from: amount, write: true }', line), money)
+      expect(r2.ok ? [] : r2.errors.join(), line).toContain('お金の欄「amount」')
+    }
     // Not money on the type: the pairing is the company's choice, as before.
     expect(parsePluginMapping(SHARED, p).ok).toBe(true)
+  })
+
+  it('外へ送る直前に、送る値そのものを確かめる：お金の項目は円の整数の文字か空だけ（件名・対応の印・取り消しも）', () => {
+    const notYen = (written: Record<string, string>) => moneyPropertiesNotWholeYen(money, p.mapping, 'deal', written)
+    expect(notYen({ amount: '1000.5', dealname: 'x' })).toEqual(['amount'])
+    for (const v of ['１０００', '1,000', '1000円', ' 1000', 'op_123', '1e3', '99999999999999999']) expect(notYen({ amount: v }), v).toEqual(['amount'])
+    for (const v of ['1000', '-500', '0', '']) expect(notYen({ amount: v }), v).toEqual([])
+    // Not money on the type: anything goes out as before.
+    expect(moneyPropertiesNotWholeYen(p, p.mapping, 'deal', { amount: '1000.5' })).toEqual([])
   })
 
   it('プラグインの包みを確かめる時（棚に置く・入れる）にも、同じ対応表を断る', () => {

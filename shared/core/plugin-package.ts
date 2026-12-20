@@ -89,7 +89,7 @@ export function validatePluginPackage(input: {
 
 /**
  * The one mapping rule a package can be checked against without its connector (#1268): no field that is not money
- * writes back into the outside property a money field reads (`moneyPropertyProblems`). The whole mapping is checked
+ * on the outside property a money field reads (`moneyPropertyProblems`). The whole mapping is checked
  * against the combined use (`parsePluginMapping`); one that does not read is left to that check.
  */
 function mappingMoneyProblems(manifest: PluginManifest, owned: Record<string, TypeDefinition>, text: string): string[] {
@@ -100,8 +100,7 @@ function mappingMoneyProblems(manifest: PluginManifest, owned: Record<string, Ty
     const recordType = MAPPING_SECTIONS.includes(oname) ? null : manifest.uses?.objects[oname]?.recordType ?? null
     const type = recordType !== null && Object.prototype.hasOwnProperty.call(owned, recordType) ? owned[recordType] : undefined
     if (!type || !isYamlMap(o) || !isYamlMap(o.fields)) continue
-    const fields = Object.fromEntries(Object.entries(o.fields).flatMap(([f, r]) =>
-      isYamlMap(r) && typeof r.from === 'string' ? [[f, { from: r.from, write: r.write === true }]] : []))
+    const fields = Object.fromEntries(Object.entries(o.fields).flatMap(([f, r]) => isYamlMap(r) && typeof r.from === 'string' ? [[f, { from: r.from }]] : []))
     errors.push(...moneyPropertyProblems(oname, type, fields))
   }
   return errors

@@ -703,6 +703,30 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
     expect(await services.pluginOperations.reconcile(owner, 'sample-sales', opId)).toMatchObject({ ok: true })
   })
 
+  it('対応表を通しても、端数のある金額は外へ送れない：承認済みの作成でも、送る直前の確かめで何も送らない', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW_DEAL)
+    expect(prepared.ok).toBe(true)
+    // A request kept from before (or made by any other way): its stored outside amount is a fraction.
+    const payload = { ...prepared.value.payload, create: { ...prepared.value.payload.create, properties: { ...prepared.value.payload.create.properties, amount: '1200000.5' } } }
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      const r = await (real as Json)(...args)
+      if (!r.ok) return r
+      const t = r.plugin.manifest.objects.deal.recordType
+      const deal = r.plugin.types[t]
+      return { ok: true, plugin: { ...r.plugin, types: { ...r.plugin.types, [t]: { ...deal, fields: { ...deal.fields, amount: { ...deal.fields.amount, money: true } } } } } }
+    })
+    const n = dealPosts()
+    try {
+      const sent = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, payload, '確認した')
+      const row = sent.ok ? sent.value : sent.body.operation
+      expect(row).toMatchObject({ state: 'failed' })
+      expect(db.prepare('SELECT reason FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, row.id)).toEqual({ reason: 'not-whole-yen' })
+    } finally { spy.mockRestore() }
+    expect(dealPosts()).toBe(n)
+  })
+
   it('executeApproved refuses without a reason, and when the requester is no longer a member', async () => {
     const member = { companyId: CO, userId: 'op-member', role: 'member' }
     const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW_DEAL)
