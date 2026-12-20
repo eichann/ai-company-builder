@@ -10,7 +10,7 @@
  * tests/world.test.ts holds it to the engine's answers on the cases the bridge contract test cannot see.
  */
 import {
-  actionWho, isCorrection, normalizeRecordTitle, roleOfWho, viaOf,
+  actionWho, isCorrection, normalizeRecordTitle, roleOfWho, callOf, reaches,
   type ActionDef, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, type SampleRecord } from './sample-data'
@@ -184,8 +184,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     if (!def) return refuse('conflict', 'この記録の型の定義がありません', 'TYPE_UNKNOWN')
     const action: ActionDef | undefined = own(def.actions, actionName)
     if (!action) return refuse('not-found', 'この操作はありません', 'ACTION_NOT_FOUND')
-    const via = actor.via ? 'plugin' : actor.kind === 'ai' ? 'run' : 'screen'
-    if (!viaOf(action).includes(via) || (via === 'plugin' && action.approval === 'prior')) {
+    // The kit's AI is a step's run (its world has no consultation): the core's own reading of the call.
+    const call = callOf({ ...actor, runId: actor.kind === 'ai' ? 'kit-run' : null })
+    if (!reaches(action, call) || (call.from === 'plugin' && action.approval === 'prior')) {
       return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
     }
     const b = body as Record<string, unknown> | null

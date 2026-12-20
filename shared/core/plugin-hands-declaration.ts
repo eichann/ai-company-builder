@@ -28,7 +28,10 @@
  */
 import type { ConnectorUse, PluginManifest } from './plugin-declaration'
 import { strList, unknownKeys } from './plugin-declaration-rules'
-import { isMoneyField, ONTOLOGY_NAME_RE, OK_FIELDS, viaOf, type ActionDef, type TypeDefinition } from './record-types'
+import { isMoneyField, ONTOLOGY_NAME_RE, OK_FIELDS, reaches, type ActionDef, type Call, type TypeDefinition } from './record-types'
+
+/** A person on a plugin's screen: the call a bridge makes. */
+const ON_SCREEN: Call = { from: 'plugin', by: 'person' }
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** The entrances a plugin may hand to: its screens (`bridge`); the phone page and the official AI (later PRs). */
@@ -133,11 +136,11 @@ export function handsProblems(hands: PluginHands | undefined, owned: Readonly<Re
       if (entrance === 'bridge' && h.fields !== null) {
         const handed = new Set(h.fields)
         for (const [aname, a] of Object.entries(def.actions)) {
-          if (!viaOf(a).includes('plugin')) continue
+          if (!reaches(a, ON_SCREEN)) continue
           for (const f of fieldsOfAction(def, a)) if (!handed.has(f)) errors.push(`${where}: 画面から使う操作「${aname}」は、渡していない欄「${f}」を使います（fields に足すか、操作の via から plugin を外してください）`)
         }
         for (const [opname, op] of Object.entries(uses?.operations ?? {})) {
-          if (!viaOf(op).includes('plugin')) continue
+          if (!reaches(op, ON_SCREEN)) continue
           for (const w of op.who) {
             if (Object.prototype.hasOwnProperty.call(def.fields, w) && !handed.has(w)) errors.push(`${where}: 画面から承認をお願いする操作「${opname}」の who「${w}」を渡していません`)
           }

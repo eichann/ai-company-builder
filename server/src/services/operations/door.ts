@@ -30,7 +30,7 @@
 import { PLUGIN_BRIDGE_VERSION, bridgeVersionOf, type PluginBridgeOp } from '../../../shared/types/plugin-bridge'
 import type { DistributedPlugin } from '../../../shared/types/plugins'
 import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../shared/types/records'
-import { isMoneyField, viaOf, type TypeDefinition } from '../../../shared/core/record-types'
+import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
 import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { newRecordId } from '../../../shared/core/records'
@@ -384,7 +384,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         async request(recordId, operation, input) {
           // The business plugin's use of the operation, in the version the frame runs: it must name `plugin` in `via`.
           const use = plugin.manifest.uses ? own(plugin.manifest.uses.operations, operation) : undefined
-          if (!use || !viaOf(use).includes('plugin')) return refused()
+          if (!use || !reaches(use, callOf(caller.actor))) return refused()
           let target: string | null = null
           if (recordId !== null) {
             const detail = recordOf(recordId)

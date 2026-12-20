@@ -1,7 +1,6 @@
 import type { ConcernedReading } from '../record-access'
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import type { OwnAiMakes } from '../own-ai-makes'
-import type { ActionVia } from '../../../shared/core/record-types'
 import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
@@ -222,10 +221,3 @@ export const actorGone = (actor: { held?: () => boolean } | null | undefined): b
 /** The answer when `actorGone`: the record token's own 401, nothing of what was read or prepared. */
 export const credentialGone = (): Refusal => refuse('unauthorized', 'Unauthorized', { code: 'UNAUTHORIZED' })
 
-/**
- * Where a call comes from, as an action's `via` names it (shared/core/record-types.ts
- * ACTION_VIA): a plugin's screen, an automated run, else the core's screens (a
- * person's session, the member's consultation).
- */
-export const callVia = (actor: Pick<ActorInput, 'kind' | 'runId' | 'via'>): ActionVia =>
-  actor.via ? 'plugin' : actor.kind === 'ai' && actor.runId ? 'run' : 'screen'

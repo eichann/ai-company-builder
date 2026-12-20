@@ -15,7 +15,7 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, countRows, handedTypes, isMoneyField, parseBridgeMessage, sumRows, viaOf,
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, countRows, handedTypes, isMoneyField, parseBridgeMessage, sumRows, reaches,
   type HandedCreate, type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
@@ -108,7 +108,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (typeof operation !== 'string' || Object.keys(a).some(k => !['recordId', 'operation', 'input'].includes(k))) return refused()
     if (input !== undefined && !isObj(input)) return refused()
     const use = ctx.world.manifest.uses ? own(ctx.world.manifest.uses.operations, operation) : undefined
-    if (!use || !viaOf(use).includes('plugin')) return refused()
+    if (!use || !reaches(use, { from: 'plugin', by: 'person' })) return refused()
     let target: string | null = null
     if (recordId !== null && recordId !== undefined) {
       const detail = recordOf(ctx, recordId)
