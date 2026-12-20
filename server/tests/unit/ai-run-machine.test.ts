@@ -48,6 +48,11 @@ describe('クラウドへの手渡し（クラウド実行 Level 2）', () => {
     expect(cloud).toMatchObject({ state: 'running', deviceId: 'cloud-runner-a', generation: 2 })
   })
 
+  it('手渡しは一時的な失敗の回数を消さない（人の「もう一度」ではない）', () => {
+    const run = { ...claimed(), attempts: 2 }
+    expect(moved(run, { kind: 'hand_over', generation: 1, nowMs: T0 + MIN, at: iso(T0 + MIN), unsettled: false })).toMatchObject({ state: 'open', attempts: 2 })
+  })
+
   it('外の操作が途中なら、手渡しにせず人が確かめるまで待つ', () => {
     expect(moved(claimed(), { kind: 'hand_over', generation: 1, nowMs: T0 + MIN, at: iso(T0 + MIN), unsettled: true })).toMatchObject({ state: 'waiting_reconcile', failureClass: 'unknown-result' })
   })

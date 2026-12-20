@@ -223,6 +223,9 @@ export function createAiRunService(deps: AiRunDeps) {
    */
   function reachableBy(run: AiRunRow, via: RunCaller): boolean {
     const cloudsNow = run.step === JOB_CLOUD_STEP || isCloudDevice(run.deviceId)
+    // A closed run of the PC's step (a continuation the runner finished — its device is cleared then): the runner still looks
+    // it up after a finish whose answer was lost (only its own delivery's run: cloud-runs.ts), and nothing changes a closed run.
+    if (via === 'cloud-runner' && run.step === JOB_PC_STEP && run.state === 'done') return true
     return cloudsNow === (via === 'cloud-runner')
   }
 

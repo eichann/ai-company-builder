@@ -323,3 +323,45 @@ describe('クラウドの上限は会社の設定（今の値が既定）', () =
     expect(companyCloudLimits(deliveries, CO).runsPerDayPerMember).toBe(10)
   })
 })
+
+describe('引き継いだ後の境目（Codex の点検 #1349）', () => {
+  async function handedAndClaimed() {
+    const p = await pcRunning()
+    const c = cloud()
+    expect(c.handover.handOver(alice() as Json, p.run.id, { generation: p.run.generation }).ok).toBe(true)
+    await vi.waitFor(() => expect(c.starter.asked).toHaveLength(1))
+    const claim = (await runner('POST', '/claim', c.starter.asked[0].pass)).body.data
+    return { ...p, ...claim, c }
+  }
+
+  it('続きの途中で使える量が尽きても、実行は残り（承認された時間はそのまま）、PC が同じ実行を引き受け直せる', async () => {
+    const { run, occ, runToken, run: _x } = await handedAndClaimed()
+    const cloudRun = (await runner('GET', '/run', runToken)).body.data.run
+    expect((await runner('POST', '/quota-wait', runToken, { generation: cloudRun.generation })).status).toBe(200)
+    expect(occState(occ)).toBe('running')
+    const again = await as('cc-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: PC, conversationId: 'conv-cc-3', checks: ['new_meetings'] })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(again.body.data.run).toMatchObject({ id: run.id, createdAt: run.createdAt })
+    void _x
+  })
+
+  it('クラウドが終えた後に答えが失われても、実行係は自分の実行を調べられる（二度は送らない）', async () => {
+    const { runToken, run: cloudRun } = await handedAndClaimed()
+    expect((await runner('POST', '/finish', runToken, { generation: cloudRun.generation, outcome: 'done', jobResult: { title: 'A社・B社の確認' } })).status).toBe(200)
+    expect(await runner('GET', '/run', runToken)).toMatchObject({ status: 200, body: { data: { run: { id: cloudRun.id, state: 'done', generation: cloudRun.generation } } } })
+  })
+
+  it('実行係の引き受けが遅れて時間が残り少なくなっていたら、引き受けない', async () => {
+    const { run } = await pcRunning()
+    for (let i = 0; i < 6; i++) {
+      vi.setSystemTime(Date.now() + 4 * MINUTE)
+      expect((await as('cc-alice', 'POST', `/ai-runs/${run.id}/renew`, { generation: run.generation })).status).toBe(200)
+    }
+    // 24 minutes of 30 used: handed over with 6 left; the runner claims 4 minutes later (2 left).
+    const c = cloud()
+    expect(c.handover.handOver(alice() as Json, run.id, { generation: run.generation }).ok).toBe(true)
+    await vi.waitFor(() => expect(c.starter.asked).toHaveLength(1))
+    vi.setSystemTime(Date.now() + 4 * MINUTE)
+    expect((await runner('POST', '/claim', c.starter.asked[0].pass)).status).toBe(409)
+  })
+})
