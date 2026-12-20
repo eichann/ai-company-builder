@@ -6,7 +6,7 @@
  * screen — and it is refused: a place opens to the AI only where the YAML already lets the AI in.
  */
 import { describe, expect, it } from 'vitest'
-import { ACTION_VIA, callOf, reaches, viaOf, type ActionVia } from '../../shared/core/record-types'
+import { ACTION_VIA, callOf, reaches, type ActionVia } from '../../shared/core/record-types'
 
 /** Every `via` that parses (non-empty, no repeats), and the default (absent). */
 const subsets = (xs: readonly ActionVia[]): ActionVia[][] => xs.reduce<ActionVia[][]>((acc, x) => acc.concat(acc.map(s => [...s, x])), [[]]).filter(s => s.length > 0)
@@ -19,6 +19,8 @@ const CALLERS = {
   'the member\'s consultation AI': { kind: 'ai' as const, runId: null },
   'an AI bound to a run': { kind: 'ai' as const, runId: 'run-1' },
 }
+/** The default as it was (no `via` written): the core's screens and runs. */
+const OLD_DEFAULT: readonly ActionVia[] = ['screen', 'run']
 /** The old rule, as the engine had it before the reading (record-engine/types.ts `callVia`). */
 const oldWord = (a: { kind: 'human' | 'ai'; runId?: string | null; via?: unknown }): ActionVia =>
   a.via ? 'plugin' : a.kind === 'ai' && a.runId ? 'run' : 'screen'
@@ -27,7 +29,7 @@ describe('via を「どこから」と「上限」に読み分けても、今の
   it('書ける via のどれでも、今ある呼び手のどれでも、通すか断るかは前と同じ', () => {
     const differ: string[] = []
     for (const a of VIAS) for (const [who, actor] of Object.entries(CALLERS)) {
-      if (reaches(a, callOf(actor)) !== viaOf(a).includes(oldWord(actor))) differ.push(`${JSON.stringify(a.via ?? 'default')} × ${who}`)
+      if (reaches(a, callOf(actor)) !== (a.via ?? OLD_DEFAULT).includes(oldWord(actor))) differ.push(`${JSON.stringify(a.via ?? 'default')} × ${who}`)
     }
     expect(differ).toEqual([])
   })

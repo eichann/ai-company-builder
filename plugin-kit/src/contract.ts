@@ -20,7 +20,7 @@ export { handedTypes, HAND_ENTRANCES, CREATE_PLACES } from '../../shared/core/pl
 export type { HandedType, HandedCreate, PluginHands } from '../../shared/core/plugin-hands-declaration'
 export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyField, RECORD_TITLE_ARG, actionWho, isCorrection, normalizeRecordTitle } from '../../shared/core/record-types'
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
-export type { TypeDefinition, ActionDef, FieldDef, FieldKind } from '../../shared/core/record-types'
+export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE } from '../../shared/core/records'
 export { parseYamlLite } from '../../shared/core/yaml-lite'

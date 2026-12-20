@@ -12,7 +12,7 @@
  * - owners and admins only (others get 403 and nothing is shown): every install, connectors too (version, on / off,
  *   why it does not run), and per business plugin the field policies in force and the mapping's problems.
  */
-import { VIA_READING, validatePluginPackage, viaOf, type PluginManifest, type TypeDefinition } from './contract'
+import { VIA_READING, validatePluginPackage, viaOf, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
 
 const PLACE_WORDS = { core: '本体の画面', plugin: 'プラグインの画面', run: '無人の実行' } as const
 const CEILING_WORDS = { person: '人だけ', ai: 'AI も可' } as const
@@ -89,7 +89,7 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
       money: Object.entries(t.fields).filter(([, f]) => (f as { money?: boolean }).money === true).map(([f]) => f),
       actions: Object.fromEntries(Object.entries(t.actions ?? {}).map(([a, d]) => [a, { who: d.who ?? [], via: [...viaOf(d)] }])),
     }]))
-    entry.operations = Object.fromEntries(Object.entries(m.uses?.operations ?? {}).map(([n, o]) => [n, { who: o.who, via: (o as { via?: string[] }).via ?? ['screen', 'run'], decision: o.decision === true }]))
+    entry.operations = Object.fromEntries(Object.entries(m.uses?.operations ?? {}).map(([n, o]) => [n, { who: o.who, via: [...viaOf(o as { via?: ActionVia[] })], decision: o.decision === true }]))
     entry.roles = Object.keys(m.roles)
     entry.settings = Object.fromEntries(Object.entries(m.settings).map(([n, s]) => [n, { kind: s.kind, default: s.default }]))
     entry.steps = Object.fromEntries(Object.entries(m.steps).map(([n, s]) => [n, { for: `${s.for.type}:${s.for.state}`, start: s.start, tools: s.tools }]))
