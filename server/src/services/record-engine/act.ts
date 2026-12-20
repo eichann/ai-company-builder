@@ -1,7 +1,7 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
 import { FULL_ACCESS_ROLES, findPrivateScope } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, normalizeRecordTitle, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, normalizeRecordTitle, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from '../../../shared/core/records'
@@ -25,7 +25,7 @@ import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePl
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { actorGone, callVia, credentialGone, type ActorInput } from './types'
+import { actorGone, credentialGone, type ActorInput } from './types'
 import { checkValue, NOTE_MAX, OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
 
 /**
@@ -278,7 +278,7 @@ export function acting(ctx: EngineContext) {
         const decided = decideWho(member, { kind: 'human' }, records, reader, row, def, action, current.fields)
         decided.own.readers.forEach(id => responsible.add(id))
         decided.own.cannotRead.forEach(id => cannotRead.add(id))
-        may[name] = decided.byWho && (!action.from || (current.state !== null && action.from.includes(current.state))) && viaOf(action).includes('screen')
+        may[name] = decided.byWho && (!action.from || (current.state !== null && action.from.includes(current.state))) && reaches(action, { from: 'core', by: 'person' })
       }
       return { may, responsible: [...responsible], cannotRead: [...cannotRead] }
     },
@@ -365,8 +365,8 @@ export function acting(ctx: EngineContext) {
       if (!action) return refuse('not-found', 'この操作はありません', { code: 'ACTION_NOT_FOUND' })
       // Where it may be called from (`via`, plan 4b §5-13): a plugin's screen only where the type says so,
       // and never an action needing prior approval (approving is the core's card, whatever the definition says).
-      const via = callVia(actor)
-      if (!viaOf(action).includes(via) || (via === 'plugin' && action.approval === 'prior')) {
+      const call = callOf(actor)
+      if (!reaches(action, call) || (call.from === 'plugin' && action.approval === 'prior')) {
         return refuse('forbidden', NOT_VIA.error, { code: NOT_VIA.code })
       }
 
@@ -677,7 +677,7 @@ export function acting(ctx: EngineContext) {
         actorId: member.userId, actorKind: actor.kind, actorSource: actor.source ?? null, at, note, changes, attachments,
         decision, isDecision: action.decision, typeVersion: row.typeVersion, reversesVersion: null, ...provenance(actor),
         ...(onBehalfOf ? { onBehalfOf } : {}),
-        ...(via === 'plugin' && actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
+        ...(call.from === 'plugin' && actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
         ...(askedTurn ? { askedBy: member.userId } : {}),
       }
       // Duty 3: state and ledger together, only if nobody changed the record since `expectedVersion`.

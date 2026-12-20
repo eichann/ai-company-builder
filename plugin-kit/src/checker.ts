@@ -22,7 +22,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, PLUGIN_BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, viaOf,
+  BRIDGE_OPS, PLUGIN_BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
@@ -106,9 +106,12 @@ export function typeNameMatch(message: string, manifestText: string): string {
   return hit.length ? `（当たったところ: 「${hit.join('」「')}」は置き場所を表す言葉です。この言葉を外してください）` : ''
 }
 
+/** A person on a plugin's screen: the call its bridge makes. */
+const ON_SCREEN = { from: 'plugin', by: 'person' } as const
+
 const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
 /** A person may run it: `who` names someone other than the AI or the system, and a person's screen may call it. */
-const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && viaOf(a).some(v => v === 'screen' || v === 'plugin')
+const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && (reaches(a, { from: 'core', by: 'person' }) || reaches(a, ON_SCREEN))
 /** The fields through which a record is someone's turn (plugin-steps.ts: an `ai_turn` step runs for its assignee or next actor). */
 const TURN_FIELDS = ['assignee', 'next_actor']
 
@@ -297,7 +300,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   const out: Finding[] = []
   const pluginActionsViaPlugin = new Map<string, boolean>()
   for (const t of Object.values(types)) for (const [an, a] of Object.entries(t.actions)) {
-    pluginActionsViaPlugin.set(an, (pluginActionsViaPlugin.get(an) ?? false) || (viaOf(a).includes('plugin') && a.approval !== 'prior'))
+    pluginActionsViaPlugin.set(an, (pluginActionsViaPlugin.get(an) ?? false) || (reaches(a, ON_SCREEN) && a.approval !== 'prior'))
   }
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
@@ -362,7 +365,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         if (op !== null) {
           const use = Object.prototype.hasOwnProperty.call(opUses, op) ? opUses[op] : undefined
           if (!use) out.push({ rule: 'ui-op', severity: 'error', where, message: `つなぎ先の操作「${op}」は plugin.yaml の operations にありません` })
-          else if (!viaOf(use).includes('plugin')) out.push({ rule: 'ui-op', severity: 'error', where, message: `つなぎ先の操作「${op}」は画面から頼めません（operations.${op} に via: [screen, plugin, run] のように plugin を入れてください）` })
+          else if (!reaches(use, ON_SCREEN)) out.push({ rule: 'ui-op', severity: 'error', where, message: `つなぎ先の操作「${op}」は画面から頼めません（operations.${op} に via: [screen, plugin, run] のように plugin を入れてください）` })
         }
       }
     }

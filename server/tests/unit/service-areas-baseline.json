@@ -119,7 +119,6 @@
       "record-engine#ServiceWriteResult",
       "record-engine#actorGone",
       "record-engine#audienceOfSources",
-      "record-engine#callVia",
       "record-engine#credentialGone",
       "record-engine#listReadsSources",
       "record-engine#mayAct",
