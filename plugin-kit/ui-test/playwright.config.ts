@@ -1,6 +1,6 @@
 /**
  * `acb-kit test-ui`: the kit's smoke test of every screen, plus the plugin repository's own specs when
- * `--specs <dir>` is given (ACB_KIT_SPECS). Chromium only: the app's frame is Chromium (Electron).
+ * `--specs <dir>` is given (ACB_KIT_SPECS), and the demo's script when there is one (ACB_KIT_DEMO). Chromium only: the app's frame is Chromium (Electron).
  */
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -22,5 +22,7 @@ export default defineConfig({
   projects: [
     { name: 'smoke', testDir: here, testMatch: 'smoke.spec.ts' },
     ...(specs ? [{ name: 'plugin', testDir: specs, testMatch: '**/*.spec.ts' }] : []),
+    // The demo's script (acb-kit test-ui finds demo/script.yaml), played in the exported HTML.
+    ...(process.env.ACB_KIT_DEMO ? [{ name: 'demo', testDir: here, testMatch: 'demo.spec.ts' }] : []),
   ],
 })
