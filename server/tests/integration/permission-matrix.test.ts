@@ -312,6 +312,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/job-candidates/:candidateId/submit', w => ({ path: `${C(w)}/me/job-candidates/${NO_SUCH_CANDIDATE}/submit`, body: {} }), [400, 400, 400, 400, 404, 401], 'no fingerprint'),
   r('GET /api/companies/:companyId/me/job-proposals', w => ({ path: `${C(w)}/me/job-proposals` }), MEMBERS),
   // 「任せた仕事」 (routes/works.ts): every member's own; anyone else's is the one 404; the session only.
+  r('GET /api/companies/:companyId/phone/ops', w => ({ path: `${C(w)}/phone/ops` }), MEMBERS),
+  r('POST /api/companies/:companyId/phone/ops/:name', w => ({ path: `${C(w)}/phone/ops/works.stop`, body: { workId: NO_SUCH_WORK } }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works` }), MEMBERS),
   r('POST /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works`, body: {} }), [400, 400, 400, 400, 404, 401], 'no title'),
   r('GET /api/companies/:companyId/me/works/:workId', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}` }), [404, 404, 404, 404, 404, 401]),
@@ -721,6 +723,9 @@ const MATRIX: Row[] = [
   // The outsider owns another company: an owner / admin anywhere reads the guide (it is the same for every company).
   r('GET /manual-admin', () => ({ path: '/manual-admin' }), [301, 301, 404, 404, 301, 401], 'the administrator guide, for owners and admins of any company; anyone else signed in gets the 404 of a path that names nothing; /manual-admin → /manual-admin/index.html'),
   r('GET /manual-admin/*', () => ({ path: '/manual-admin/index.html' }), [200, 200, 404, 404, 200, 401], 'the administrator guide (built from manual-admin/ for this test): owners and admins of this or another company (the outsider owns one); a member or 部署の管理役 gets 404, as for a page that does not exist; none without a session'),
+  // The phone page (routes/phone.ts): any signed-in account opens its files (what it shows is each company's own, by session).
+  r('GET /m', () => ({ path: '/m' }), [200, 200, 200, 200, 200, 401], 'the phone page, for any signed-in account; none without a session'),
+  r('GET /m/*', () => ({ path: '/m/phone.js' }), [200, 200, 200, 200, 200, 401], 'the phone page\'s fixed files, for any signed-in account; none without a session'),
   r('GET /api/google-picker', () => ({ path: '/api/google-picker' }), [200, 200, 200, 200, 200, 200], 'public: the static Picker page; it holds no secret (the pick ticket is in the URL fragment)'),
   r('POST /api/google-picker/config', () => ({ path: '/api/google-picker/config', body: {} }), [410, 410, 410, 410, 410, 410], 'public: the one-time pick ticket is the proof; no ticket, nothing'),
   r('POST /api/google-picker/result', () => ({ path: '/api/google-picker/result', body: {} }), [410, 410, 410, 410, 410, 410], 'public: the one-time pick ticket is the proof; no ticket, nothing'),
@@ -1208,6 +1213,7 @@ const CROSS: CrossRow[] = [
  * other route with a parameter beyond the company must have a CROSS row.
  */
 const NOT_OBJECT_IDS: Record<string, string> = {
+  'POST /api/companies/:companyId/phone/ops/:name': 'an operation\'s name from the fixed list (services/works/operations/), not an object; the works it names in the body are checked as GET /me/works/:workId is (its CROSS rows)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/history': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/samples': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/plugin-steps/consultations/:conversationId': "the caller's own consultation id, looked up only among their own bindings in this company; anyone else's is null (plugin-steps.test.ts)",

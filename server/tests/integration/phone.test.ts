@@ -68,7 +68,7 @@ describe('スマホのページは、本人のセッションだけで開く', (
     expect(await page.text()).toContain('任せた仕事')
     expect((await app.request('/m/phone.js')).headers.get('Content-Type')).toContain('javascript')
     expect((await app.request('/m')).status).toBe(200)
-    for (const path of ['/m/index.ts', '/m/../routes/phone.ts', '/m/phone.js.map', '/m/%2e%2e/app.ts']) expect((await app.request(path)).status, path).toBe(404)
+    for (const path of ['/m/constructor', '/m/__proto__', '/m/index.ts', '/m/../routes/phone.ts', '/m/phone.js.map', '/m/%2e%2e/app.ts']) expect((await app.request(path)).status, path).toBe(404)
   })
 })
 
