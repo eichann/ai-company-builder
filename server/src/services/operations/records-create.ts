@@ -9,6 +9,7 @@ import { operation } from './operation'
 
 export default operation({
   name: 'records.create',
+  source: 'records',
   kind: 'declared-action',
   surfaces: ['bridge'],
   input: z.object({

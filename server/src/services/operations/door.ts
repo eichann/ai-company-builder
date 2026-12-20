@@ -35,12 +35,13 @@ import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hand
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
+import type { WorkSource } from '../../../shared/core/works'
 import type { Member } from '../access'
 import { ok, type Outcome } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { ActorInput } from '../record-engine'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
-import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type Surface } from './operation'
+import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
 export interface OperationsDoorDeps {
@@ -86,6 +87,12 @@ export interface OperationsDoorDeps {
   }
 }
 
+/**
+ * Where a 任せた仕事 asked through each entrance was asked from (shared/core/works.ts `WORK_SOURCES`): the door's to set,
+ * never the operation's. null: that entrance makes no draft (its source is not one a work can keep yet).
+ */
+const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge: null, phone: 'phone' }
+
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 /** Ids asked per query when looking for names (the records query's `in` takes 50). */
 const NAMES_PER_QUERY = 50
@@ -114,13 +121,42 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     return { manifest: m, bridge: m.ui.bridge, types: new Set(handed.keys()), fields, creates, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint }
   }
 
-  /** Run one listed operation with the tools of its kind (no other way to call `run`). A read answers with no await. */
-  function run(op: AnyOperation, input: unknown, tools: { read: ReadTools; act: DeclaredActionTools; ask: ApprovalRequestTools }) {
-    switch (op.kind) {
-      case 'read': return op.run(tools.read, input)
-      case 'declared-action': return op.run(tools.act, input)
-      case 'approval-request': return op.run(tools.ask, input)
+  /**
+   * The 任せた仕事 tools, the same for every entrance: the member's own, through the works' rules. A draft is marked
+   * with where it was asked from, by the entrance.
+   */
+  function worksTools(member: Member, surface: Surface): ToolsOf['works'] {
+    const from = WORK_SOURCE_OF[surface]
+    return {
+      read: { list: view => deps.works.list(member, view) },
+      'declared-action': {
+        draft: async d => (from === null ? refused() : deps.works.create(member, { ...d, source: from, conversationId: null, confirm: false })),
+        confirm: (workId, body) => deps.works.confirm(member, workId, body),
+        drop: async (workId, body) => deps.works.drop(member, workId, body),
+        stop: async workId => deps.works.stop(member, workId),
+      },
     }
+  }
+
+  /**
+   * Run one listed operation with the tools of its source and kind (no other way to call `run`). A source the caller
+   * has no scope in (null) is the one refusal. A read answers with no await.
+   */
+  async function run(op: AnyOperation, input: unknown, tools: { records: ToolsOf['records'] | null; works: ToolsOf['works'] }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+    let ran: Outcome<unknown> | Promise<Outcome<unknown>>
+    switch (op.source) {
+      case 'records': {
+        const t = tools.records
+        if (t === null) return refused()
+        ran = op.kind === 'read' ? op.run(t.read, input) : op.kind === 'declared-action' ? op.run(t['declared-action'], input) : op.run(t['approval-request'], input)
+        break
+      }
+      case 'works':
+        ran = op.kind === 'read' ? op.run(tools.works.read, input) : op.run(tools.works['declared-action'], input)
+        break
+    }
+    const r = ran instanceof Promise ? await ran : ran
+    return r.ok ? ok({ status: op.output.status, value: r.value }) : r
   }
 
   return {
@@ -213,8 +249,6 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       }
       // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
       const read: ReadTools = {
-        // A plugin screen reads records of its types; 任せた仕事 are the phone's (no work operation is open to the bridge).
-        works: () => refused(),
         query(body) {
           if (!plugin.types.has(body.type) || !asksHandedOnly(body)) return refused()
           const r = deps.records.query(caller.member, body)
@@ -268,7 +302,6 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         },
       }
       const act: DeclaredActionTools = {
-        work: async () => refused(),
         async act(recordId, action, body) {
           const detail = recordOf(recordId)
           if (!detail) return refused()
@@ -379,15 +412,13 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
 
       // A read's answer is handed back in the same synchronous stretch as its read check (no await in between:
       // records.ts `detailNow`); a write's tool asked everything again after its last await (`stillNow` / `holdsNow`).
-      const ran = run(op, parsed.data, { read, act, ask })
-      const r = ran instanceof Promise ? await ran : ran
-      return r.ok ? ok({ status: op.output.status, value: r.value }) : r
+      return run(op, parsed.data, { records: { read, 'declared-action': act, 'approval-request': ask }, works: worksTools(member, 'bridge') })
     },
 
     /**
-     * The phone page's call (POST /phone/ops/:name, the member's own browser session — never an AI's token). Its tools
-     * reach the member's own 任せた仕事 only: no record operation, no approval request, nothing that approves or sends
-     * (an approval is the member's own press on the approval card, through routes/approvals.ts).
+     * The phone page's call (POST /phone/ops/:name, the member's own browser session — never an AI's token). No plugin
+     * grants it a scope in the records, so it reaches the member's own 任せた仕事 only (an approval is the member's own
+     * press on the approval card, through routes/approvals.ts).
      */
     async phone(asked: Member, req: { op: string; args: unknown }): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
       const op = listedFor('phone', req.op)
@@ -395,26 +426,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       if (!op || !parsed?.success) return refused()
       const member = deps.memberNow(asked.companyId, asked.userId)
       if (!member) return refused()
-      // The phone's tools reach the member's own 任せた仕事 only: every record tool is the one refusal.
-      const read: ReadTools = {
-        query: () => refused(), record: () => null, count: () => refused(), sum: () => refused(), names: () => refused(), roles: () => refused(),
-        works: view => deps.works.list(member, view),
-      }
-      const act: DeclaredActionTools = {
-        act: async () => refused(),
-        create: async () => refused(),
-        async work(move, workId, body) {
-          if (move === 'request') return deps.works.create(member, body)
-          if (workId === null) return refused()
-          if (move === 'confirm') return deps.works.confirm(member, workId, body)
-          if (move === 'drop') return deps.works.drop(member, workId, body)
-          return deps.works.stop(member, workId)
-        },
-      }
-      const ask: ApprovalRequestTools = { request: async () => refused() }
-      const ran = run(op, parsed.data, { read, act, ask })
-      const r = ran instanceof Promise ? await ran : ran
-      return r.ok ? ok({ status: op.output.status, value: r.value }) : r
+      return run(op, parsed.data, { records: null, works: worksTools(member, 'phone') })
     },
   }
 }

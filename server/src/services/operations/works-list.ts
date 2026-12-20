@@ -4,9 +4,10 @@ import { operation } from './operation'
 
 export default operation({
   name: 'works.list',
+  source: 'works',
   kind: 'read',
   surfaces: ['phone'],
   input: z.object({ view: z.enum(['mine', 'check']).optional() }).strict(),
   output: { status: 200, shape: 'WorkListAnswer' },
-  run: (tools, { view }) => tools.works(view ?? 'mine'),
+  run: (tools, { view }) => tools.list(view ?? 'mine'),
 })

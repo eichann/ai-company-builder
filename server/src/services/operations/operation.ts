@@ -1,7 +1,8 @@
 /**
  * What one business operation declares (one file each, listed in registry.ts), and the tools the door hands it.
  *
- * An operation is exactly one kind, and the kind decides its tools:
+ * An operation reads or writes one source (出どころ: the company's records, its 任せた仕事) and is exactly one kind;
+ * the two decide its tools, written once per source in the door whichever entrance calls. For records:
  * - `read`: reads in the call's scope; no write;
  * - `declared-action`: runs one action its record type declares (`via`); no field written directly;
  * - `approval-request`: makes an approval request, never runs the operation (approving and sending are the core's
@@ -15,9 +16,14 @@ import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
+import type { WorkInput } from '../../../shared/core/works'
 
-/** The entrances that call the door. The official AI joins with its own PR. */
-export type Surface = 'bridge' | 'phone'
+/**
+ * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
+ * which entrance a call came through is the door's, never the operation's (tests/unit/door-paths.test.ts).
+ */
+export const SURFACES = ['bridge', 'phone'] as const
+export type Surface = typeof SURFACES[number]
 export type OperationKind = 'read' | 'declared-action' | 'approval-request'
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
@@ -37,29 +43,48 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
-  /** The caller's own 任せた仕事 (`mine`) or those they check (`check`), as the caller may see them now. */
-  works(view: 'mine' | 'check'): Outcome<unknown>
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
   act(recordId: string, action: string, body: Record<string, unknown>): Promise<Outcome<unknown>>
   /** Make a record the way the plugin declares a create of its type (`hands.bridge.<type>.create`), once per request id. */
   create(body: { type: string; title: string; requestId: string; fields?: Record<string, unknown>; links?: Record<string, unknown>; folder?: string }): Promise<Outcome<{ record: HandedRecord; reused?: true }>>
-  /**
-   * One of a 任せた仕事's own moves, as its requester (shared/core/works.ts `WORK_MOVES`; `request` makes a draft the
-   * requester then confirms). Never a run, an approval or a send.
-   */
-  work(move: 'request' | 'confirm' | 'drop' | 'stop', workId: string | null, body: Record<string, unknown>): Promise<Outcome<unknown>>
 }
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */
   request(recordId: string | null, operation: string, input: Record<string, unknown>): Promise<Outcome<unknown>>
 }
-interface ToolsOf { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
 
-export interface Operation<K extends OperationKind, I extends z.ZodType> {
+// 任せた仕事 (services/works, through its own rules: who sees what, the moves at the version shown): the caller's own
+// and those they check. Never a run, an approval or a send.
+export interface WorkReadTools {
+  /** The caller's own 任せた仕事 (`mine`) or those they check (`check`), as the caller may see them now. */
+  list(view: 'mine' | 'check'): Outcome<unknown>
+}
+/** What an operation says of a draft. Where it was asked from (`source`) is the door's, from the entrance. */
+export type WorkDraft = Omit<WorkInput, 'source' | 'conversationId'> & { source?: never; conversationId?: never }
+export interface WorkActionTools {
+  /** A draft as the caller: nothing runs until they ［任せる］ it (`confirm`). */
+  draft(draft: WorkDraft): Promise<Outcome<unknown>>
+  /** ［任せる］, ［やめる］, ［止める］ (shared/core/works.ts `WORK_MOVES`), as the requester. */
+  confirm(workId: string, body: { version: number; place?: string }): Promise<Outcome<unknown>>
+  drop(workId: string, body: { version: number }): Promise<Outcome<unknown>>
+  stop(workId: string): Promise<Outcome<unknown>>
+}
+
+/** Each source's tools, by kind. A source without a kind's tools has no operation of that kind. */
+export interface ToolsOf {
+  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
+  works: { read: WorkReadTools; 'declared-action': WorkActionTools }
+}
+export type OperationSource = keyof ToolsOf
+export type KindOf<S extends OperationSource> = keyof ToolsOf[S] & OperationKind
+
+export interface Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType> {
   /** The contract's name: once released, never removed and never given another meaning. */
   name: string
+  /** What it reads or writes (出どころ). */
+  source: S
   kind: K
   /** The entrances that may call it. */
   surfaces: readonly Surface[]
@@ -67,11 +92,11 @@ export interface Operation<K extends OperationKind, I extends z.ZodType> {
   input: I
   /** Its answer: the HTTP status and the shared type it is (in the released contract). */
   output: { status: 200 | 202; shape: string }
-  run(tools: ToolsOf[K], input: z.output<I>): Outcome<unknown> | Promise<Outcome<unknown>>
+  run(tools: ToolsOf[S][K], input: z.output<I>): Outcome<unknown> | Promise<Outcome<unknown>>
 }
-export type AnyOperation = { [K in OperationKind]: Operation<K, z.ZodType> }[OperationKind]
+export type AnyOperation = { [S in OperationSource]: { [K in KindOf<S>]: Operation<S, K, z.ZodType> }[KindOf<S>] }[OperationSource]
 
-export function operation<K extends OperationKind, I extends z.ZodType>(op: Operation<K, I>): Operation<K, I> {
+export function operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType>(op: Operation<S, K, I>): Operation<S, K, I> {
   return op
 }
 

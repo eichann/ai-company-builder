@@ -10,6 +10,7 @@ const any = z.unknown().optional()
 
 export default operation({
   name: 'records.count',
+  source: 'records',
   kind: 'read',
   surfaces: ['bridge'],
   input: z.object({ type: z.string(), by: z.string().optional(), state: any, fields: any }).strict(),

@@ -9,6 +9,7 @@ import { operation } from './operation'
 
 export default operation({
   name: 'works.request',
+  source: 'works',
   kind: 'declared-action',
   surfaces: ['phone'],
   input: z.object({
@@ -19,8 +20,9 @@ export default operation({
     ref: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
   }).strict(),
   output: { status: 200, shape: 'WorkView' },
-  run: (tools, { words, doneWhen, due, place, ref }) => tools.work('request', null, {
+  // Where it was asked from is not the operation's: the door sets it from the entrance.
+  run: (tools, { words, doneWhen, due, place, ref }) => tools.draft({
     title: titleOfWords(words), goal: words.trim(), inputs: [], doneWhen: doneWhen.trim(), due: due ?? null, checker: null,
-    place: place ?? 'auto', kind: 'company', source: 'phone', conversationId: null, ref, confirm: false,
+    place: place ?? 'auto', kind: 'company', ref,
   }),
 })
