@@ -63,8 +63,8 @@ const NAMES_SOURCE_FIELDS: Record<string, string> = {
   'adapters/sqlite/outbound-mail.ts': 'outbound_sends.source_key: a send\'s internal key, never answered',
   'db/schema/outbound-mail.ts': 'that column',
   // 「返事の下調べ」 (owner decision 2026-12-18): a draft's `basis` is the AI's own list of what it looked up — not the task field.
-  'services/reply-context.ts': 'a draft\'s basis: sources kept only when its look-up answered them for the member; shown to the author alone, each read again through the reader (basisView)',
-  'services/outbound-mail.ts': 'hands the AI\'s basis to reply-context.ts\'s checkDraft / basisView; the view carries it for the draft\'s author only',
+  'services/mail/reply-context.ts': 'a draft\'s basis: sources kept only when its look-up answered them for the member; shown to the author alone, each read again through the reader (basisView)',
+  'services/mail/outbound-mail.ts': 'hands the AI\'s basis to reply-context.ts\'s checkDraft / basisView; the view carries it for the draft\'s author only',
 }
 
 /** Files handing back a run's references; each reads them through runRefReader. */
@@ -88,7 +88,7 @@ const READ_AFTER_AWAIT: Record<string, string> = {
 /** Outside reads that hand back the right they were made with (`still`), and who asks it after the last await. */
 const RIGHTS_ASKED_LATER: Record<string, string> = {
   'services/plugin-import.ts': 'recordContacts hands back mayStill (the connector\'s read scope and the record)',
-  'services/outbound-mail.ts': 'collect asks every source\'s still after the last await; the calendar\'s is minutes.ts attendsNow',
+  'services/mail/outbound-mail.ts': 'collect asks every source\'s still after the last await; the calendar\'s is minutes.ts attendsNow',
 }
 
 /**
@@ -224,7 +224,7 @@ describe('a check made before an await is asked again after it (authorization re
       'services/google-drive.ts': /const runStillHolds = \(\) => \{[\s\S]{0,700}actorGone\(actor\)/,
       'services/record-engine/act.ts': /write: \(\) => \{[\s\S]{0,400}actorGone\(actor\)/,
       'services/plugin-import.ts': /const readsNow = \(\) => !actorGone\(actor\)/,
-      'services/outbound-mail.ts': /function draftAfterAwait\([\s\S]{0,200}actorGone\(actor\)/,
+      'services/mail/outbound-mail.ts': /function draftAfterAwait\([\s\S]{0,200}actorGone\(actor\)/,
       'services/approvals.ts': /deps\.transactions\.run\(\(\) => \{[\s\S]{0,400}actorGone\(actor\)/,
     }
     for (const [f, re] of Object.entries(ASKS)) expect(text(f), f).toMatch(re)
@@ -266,7 +266,7 @@ describe('a check made before an await is asked again after it (authorization re
   })
 
   it('a mail is drafted or sent only after its recipients\' rights and its writer are asked again', () => {
-    const src = text('services/outbound-mail.ts')
+    const src = text('services/mail/outbound-mail.ts')
     const resolved = callsOf(src, /await resolveRefs\(/g)
     expect(resolved.length).toBeGreaterThan(0)
     expect(resolved.filter(i => !/draftAfterAwait\(/.test(after(src, i, 12))), 'call draftAfterAwait after resolving the recipients').toEqual([])
@@ -345,7 +345,7 @@ describe('a check made before an await is asked again after it (authorization re
     // A declared call: its checks asked again after the outside answered.
     expect(text('services/plugin-calls.ts')).toMatch(/\}, precheck\)\n(\s*\/\/[^\n]*\n)*\s*if \(!stopped && !permit\) nowCheck\(\)/)
     // A mail: placed by its context read again; a reply's thread recipients carry the mail-read right.
-    const mail = text('services/outbound-mail.ts')
+    const mail = text('services/mail/outbound-mail.ts')
     expect(mail).toMatch(/const again = contextOf\(member, body\)[\s\S]{0,2500}draftPlace\(member, again\)/)
     expect(mail).toMatch(/rights\.push\(\{ source: 'thread', still: \(\) => deps\.mailReadNow/)
   })

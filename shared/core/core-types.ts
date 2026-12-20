@@ -765,7 +765,7 @@ export function acceptanceOf(type: string) {
 
 /**
  * The inbox's own ledger actions (no action of the types: nobody else can run
- * them; `services/inbox.ts`, inbox.md). `reply_arrived` and an interaction
+ * them; `services/mail/inbox.ts`, inbox.md). `reply_arrived` and an interaction
  * entering `unsure` are the notices `reply_arrived` / `intake_unsure`.
  */
 const INBOX_ACTIONS_LEFT = 'left_inbox'

@@ -24,51 +24,51 @@
  * read gets exactly the missing record's answer. Lists answer only the
  * caller's own.
  */
-import type { OwnAiMakes } from './own-ai-makes'
-import { INBOX_ACTIONS, INBOX_ACTOR, WAIT_OVER_ACTION } from '../../shared/core/core-types'
-import { FEATURE_OFF } from '../../shared/core/features'
-import type { ConnectorRole, RoleResolution } from '../../shared/core/connector-roles'
+import type { OwnAiMakes } from '../own-ai-makes'
+import { INBOX_ACTIONS, INBOX_ACTOR, WAIT_OVER_ACTION } from '../../../shared/core/core-types'
+import { FEATURE_OFF } from '../../../shared/core/features'
+import type { ConnectorRole, RoleResolution } from '../../../shared/core/connector-roles'
 import {
   companyDomains, defaultIntakeSettings, parseIntakeSettings, pollWindow, routeIncoming, BACKFILL_DAYS,
   type IntakeSettings, type RoutedParty,
-} from '../../shared/core/intake-settings'
-import { emailDomain, normalizeEmail } from '../../shared/core/mail'
-import { hashCanonical } from '../lib/content-hash'
-import { BUILTIN_NOTIFICATION_SENDERS, notificationServiceOf, type ConnectedNotifier } from '../../shared/core/notification-senders'
-import { aiClosedAsNoReply } from '../../shared/core/interaction-closure'
-import { findPrivateScope } from '../../shared/core/permissions'
-import type { LedgerValue } from '../../shared/core/record-ledger'
-import { isDateValue } from '../../shared/core/record-types'
-import { RECORD_ID_RE } from '../../shared/core/records'
-import { addressedToSender, answersThread, inOwnThread, isReplyOfOurs, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../shared/core/reply-seen'
-import { replyTarget, type TaskSettings } from '../../shared/core/task-settings'
-import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
-import { draftScheduleSlot, mayReadTime, parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type DraftSchedule, type ScheduleReading } from '../../shared/core/reply-schedule'
+} from '../../../shared/core/intake-settings'
+import { emailDomain, normalizeEmail } from '../../../shared/core/mail'
+import { hashCanonical } from '../../lib/content-hash'
+import { BUILTIN_NOTIFICATION_SENDERS, notificationServiceOf, type ConnectedNotifier } from '../../../shared/core/notification-senders'
+import { aiClosedAsNoReply } from '../../../shared/core/interaction-closure'
+import { findPrivateScope } from '../../../shared/core/permissions'
+import type { LedgerValue } from '../../../shared/core/record-ledger'
+import { isDateValue } from '../../../shared/core/record-types'
+import { RECORD_ID_RE } from '../../../shared/core/records'
+import { addressedToSender, answersThread, inOwnThread, isReplyOfOurs, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../../shared/core/reply-seen'
+import { replyTarget, type TaskSettings } from '../../../shared/core/task-settings'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
+import { draftScheduleSlot, mayReadTime, parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type DraftSchedule, type ScheduleReading } from '../../../shared/core/reply-schedule'
 import {
   dmChannelOf, draftFate, draftOfContact, flowKeyOfMessage, flowKeyOfRecord, foldTarget, markedStale, targetOf, tidiedAway, touchedByHand, THREAD_TIDY_WORDS, type FlowEvent, type FoldCandidate,
-} from '../../shared/core/thread-tidy'
+} from '../../../shared/core/thread-tidy'
 import {
   INBOX_AI_TITLE_MAX, INBOX_CHANNELS, INBOX_NO_SUBJECT, type IncomingMessage, type IncomingParty, type InboxChannel, type InboxItemView, type InboxJudgementResult,
   type InboxDraftRestoreResult, type InboxNeedsReplyResult, type InboxReplyCheckResult,
   type InboxSettingsView, type InboxStatus, type IntakeOutcome, type SetAsideItem, type SetAsideList,
-} from '../../shared/types/inbox'
-import type { RecordSummary } from '../../shared/types/records'
-import type { ThreadUnavailableReason } from '../../shared/types/threads'
-import type { Clock, IdGenerator } from '../ports/clock'
-import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { InboxSource } from '../ports/inbox'
-import type { MailAddressFilter } from '../ports/mail'
-import type { Transactions } from '../ports/transactions'
-import type { RecordRow } from '../ports/records'
-import { hasFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
-import { inAudience, onList, recordReader, type ConcernedReading } from './record-access'
-import { openReadable, readableRows, readRow } from './readable-row'
+} from '../../../shared/types/inbox'
+import type { RecordSummary } from '../../../shared/types/records'
+import type { ThreadUnavailableReason } from '../../../shared/types/threads'
+import type { Clock, IdGenerator } from '../../ports/clock'
+import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
+import type { InboxSource } from '../../ports/inbox'
+import type { MailAddressFilter } from '../../ports/mail'
+import type { Transactions } from '../../ports/transactions'
+import type { RecordRow } from '../../ports/records'
+import { hasFullAccess, type Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
+import { inAudience, onList, recordReader, type ConcernedReading } from '../record-access'
+import { openReadable, readableRows, readRow } from '../readable-row'
 import { memberReads, seenWorkFrom } from './message-work'
-import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWriteResult } from './record-engine'
-import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
-import { logCode, logErrorName, logId, logInfo, logWarn, type Fixed } from '../lib/error-log'
-import type { Role } from '../../shared/core/roles'
+import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWriteResult } from '../record-engine'
+import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
+import { logCode, logErrorName, logId, logInfo, logWarn, type Fixed } from '../../lib/error-log'
+import type { Role } from '../../../shared/core/roles'
 
 /** How far before its window each poll also lists (mail that shows up late keeps its earlier time). */
 export const INBOX_POLL_OVERLAP_MS = 10 * 60_000
@@ -213,7 +213,7 @@ export interface InboxDeps {
    */
   typeOff?: (companyId: string, type: string) => boolean
   /**
-   * Why the message's original thread cannot be read now with the member's own permission (services/threads.ts: the AI's
+   * Why the message's original thread cannot be read now with the member's own permission (services/mail/threads.ts: the AI's
    * `inbox_read` gets the same answer), null when it reads or the record is not theirs to read. Asked only after the AI's
    * turn on a message failed (`afterFailedTriage`). Absent: never asked.
    */
@@ -226,7 +226,7 @@ export interface InboxDeps {
    * her AI read the reply for a meeting time. Absent: never (nothing read, nothing put).
    */
   calendarWritable?: (companyId: string, userId: string) => boolean
-  /** Her AI read exactly one settled slot (the row is `pending`): put it on her calendar now (services/reply-schedules.ts). */
+  /** Her AI read exactly one settled slot (the row is `pending`): put it on her calendar now (services/mail/reply-schedules.ts). */
   onScheduleRead?: (companyId: string, interactionId: string) => void
 }
 
@@ -242,7 +242,7 @@ const TRIAGE_STEP = 'inbox-triage'
 const STUCK_ASK_AGAIN_MS = 24 * 60 * 60 * 1000
 const STUCK_PER_PASS = 20
 const STUCK_PAGE = 500
-/** The channels the thread reading knows (services/threads.ts): only there does 「no pointer」 mean none will ever come. */
+/** The channels the thread reading knows (services/mail/threads.ts): only there does 「no pointer」 mean none will ever come. */
 const READ_CHANNELS = new Set(['email', 'chat', 'slack'])
 /** The note when the original is gone and the message leaves the list (「AI が済ませたもの」, 経緯). */
 export const SOURCE_GONE_CLOSED_NOTE = '元の連絡が見つからないため、やることから外しました（消されたか、見られなくなっています）'

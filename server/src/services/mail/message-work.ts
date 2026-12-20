@@ -9,12 +9,12 @@
  * member's own 返事のお願い is always theirs to read (placed like their message, the inbox on), so a second one is still
  * never made.
  */
-import { MESSAGE_TYPE } from '../../shared/core/core-types'
-import { WORK_FROM_MESSAGE_TYPES } from '../../shared/core/interaction-closure'
-import type { CompanyData } from '../ports/company-data'
-import type { RecordAccessRow } from '../ports/records'
-import type { Member } from './access'
-import { linkAllowed, recordReader, type ConcernedReading } from './record-access'
+import { MESSAGE_TYPE } from '../../../shared/core/core-types'
+import { WORK_FROM_MESSAGE_TYPES } from '../../../shared/core/interaction-closure'
+import type { CompanyData } from '../../ports/company-data'
+import type { RecordAccessRow } from '../../ports/records'
+import type { Member } from '../access'
+import { linkAllowed, recordReader, type ConcernedReading } from '../record-access'
 
 /** What a member reads now, as 決めること reads it: their reader (with the one rule, records.md), the type's 「使う機能」 on, not a stopped connection's record. */
 export function memberReads(member: Member, handle: CompanyData, typeOff: (companyId: string, type: string) => boolean, concerned: ConcernedReading | undefined): (r: RecordAccessRow) => boolean {

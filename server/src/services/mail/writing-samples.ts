@@ -12,13 +12,13 @@
  *   setHistory(member, on)     the member's history permission of every serving connector on / off (their account)
  *   keyForThread(member, …)    the summary key for a reply into a thread of a role (null: none fits)
  */
-import { hasRoleCapability, type ConnectorRole } from '../../shared/core/connector-roles'
-import { isWritingConnectorId, WRITING_SAMPLES_MAX, type WritingAudience } from '../../shared/core/writing-style'
-import type { WritingHistoryPage, WritingSamplesView, WritingSourcesView } from '../../shared/types/writing-style'
-import type { SentSamplesReader, ThreadParty } from '../ports/sent-samples'
-import type { ConnectorRoles } from './connector-roles'
-import type { Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { hasRoleCapability, type ConnectorRole } from '../../../shared/core/connector-roles'
+import { isWritingConnectorId, WRITING_SAMPLES_MAX, type WritingAudience } from '../../../shared/core/writing-style'
+import type { WritingHistoryPage, WritingSamplesView, WritingSourcesView } from '../../../shared/types/writing-style'
+import type { SentSamplesReader, ThreadParty } from '../../ports/sent-samples'
+import type { ConnectorRoles } from '../connector-roles'
+import type { Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 
 /** The roles whose connector may carry the capability, in the order the sources are listed. */
 const ROLES_WITH_SAMPLES: readonly ConnectorRole[] = ['mail', 'chat']

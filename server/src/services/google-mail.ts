@@ -7,7 +7,7 @@
  *   Nothing is stored and nothing of a message (subject, address, text) is
  *   logged; the one Google client records only the operation name and status.
  * - send (`mail` feature, `gmail.send`): a message the member confirmed
- *   (`services/outbound-mail.ts`), once, never retried.
+ *   (`services/mail/outbound-mail.ts`), once, never retried.
  * - inbox state (`inbox` feature, `gmail.readonly`): which conversations left the member's
  *   inbox, from Gmail's history (labels only), for the inbox's 「Gmail ではアーカイブ済み」.
  * - archive (`inbox_archive` feature, `gmail.modify`, owner decision 2026-11-05): the INBOX label of

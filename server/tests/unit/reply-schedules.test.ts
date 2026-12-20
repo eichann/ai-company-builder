@@ -1,6 +1,6 @@
 /**
  * A meeting time settled by the member's own reply (owner decision 2026-12-16, `.claude/rules/inbox.md` "A meeting time
- * settled by her reply"): services/inbox.ts and services/reply-schedules.ts over the real SQLite handle, the engine and its
+ * settled by her reply"): services/mail/inbox.ts and services/mail/reply-schedules.ts over the real SQLite handle, the engine and its
  * service writer, with a fake calendar for the core role 「予定を読む・入れる」 (no Google here: google-reply-schedule.test.ts).
  *
  * Guards:
@@ -22,8 +22,8 @@ import type { CalendarBusyRead, CalendarReader, CalendarWriter, CalendarWriteFai
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, createRecordEngine, type RecordChange, type RecordEngine, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, type InboxService } from '../../src/services/inbox'
-import { createReplySchedules, REPLY_SCHEDULE_LIMITS, type ReplySchedules } from '../../src/services/reply-schedules'
+import { createInboxService, type InboxService } from '../../src/services/mail/inbox'
+import { createReplySchedules, REPLY_SCHEDULE_LIMITS, type ReplySchedules } from '../../src/services/mail/reply-schedules'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { noticeKind } from '../../src/services/notifications'
 import { slackSignalMessage } from '../../src/composition/inbox'

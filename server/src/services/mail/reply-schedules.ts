@@ -10,20 +10,20 @@
  * the call) → created (after the entry), compare-and-set at each step; the event's id is the same for every try
  * (`scheduleEventId`), so a retry after a lost answer finds the one event (`already`) and never makes a second.
  */
-import { INBOX_ACTIONS, INBOX_ACTOR } from '../../shared/core/core-types'
-import { emailDomain, normalizeEmail } from '../../shared/core/mail'
-import { isFreeMailDomain } from '../../shared/core/identity'
-import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
+import { INBOX_ACTIONS, INBOX_ACTOR } from '../../../shared/core/core-types'
+import { emailDomain, normalizeEmail } from '../../../shared/core/mail'
+import { isFreeMailDomain } from '../../../shared/core/identity'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import {
   scheduleAction, scheduleEventTitle, SCHEDULE_WORDS, slotLabel, type ScheduleNeighbour, type ScheduleState,
-} from '../../shared/core/reply-schedule'
-import type { LedgerValue } from '../../shared/core/record-ledger'
-import type { CalendarReader, CalendarWriter, CalendarWriteFailure } from '../ports/calendar'
-import type { Clock } from '../ports/clock'
-import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { InboxScheduleRow } from '../ports/inbox'
-import type { ServiceRecordWriter, ServiceWriteResult } from './record-engine'
-import { logCode, logErrorName, logId, logWarn, type Fixed } from '../lib/error-log'
+} from '../../../shared/core/reply-schedule'
+import type { LedgerValue } from '../../../shared/core/record-ledger'
+import type { CalendarReader, CalendarWriter, CalendarWriteFailure } from '../../ports/calendar'
+import type { Clock } from '../../ports/clock'
+import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
+import type { InboxScheduleRow } from '../../ports/inbox'
+import type { ServiceRecordWriter, ServiceWriteResult } from '../record-engine'
+import { logCode, logErrorName, logId, logWarn, type Fixed } from '../../lib/error-log'
 
 export interface ReplySchedulesDeps {
   companyData: CompanyDataSource

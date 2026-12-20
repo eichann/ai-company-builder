@@ -12,23 +12,23 @@
  * owner's). A record that is unreadable, missing, another company's or has no
  * 連絡 answers the same 404.
  */
-import { dmChannelOf } from '../../shared/core/thread-tidy'
-import type { LedgerValue } from '../../shared/core/record-ledger'
-import { RECORD_ID_RE } from '../../shared/core/records'
-import type { OutboundChannel, OutboundMailState } from '../../shared/types/outbound-mail'
-import type { ThreadChannel, ThreadMessageView, ThreadUnavailableReason, ThreadView } from '../../shared/types/threads'
-import type { ChatReader, ChatReadFailure } from '../ports/chat'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { MailReader, MailReadFailure } from '../ports/mail'
-import type { ThreadParty } from '../ports/sent-samples'
-import type { WritingStyleKey } from '../../shared/types/writing-style'
-import type { RecordRow } from '../ports/records'
-import type { Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
-import { NOT_IN_STEP } from './not-in-step'
-import { recordReader, type ConcernedReading } from './record-access'
-import { openReadable, readRow } from './readable-row'
-import { RECORDS_DISABLED } from './records'
+import { dmChannelOf } from '../../../shared/core/thread-tidy'
+import type { LedgerValue } from '../../../shared/core/record-ledger'
+import { RECORD_ID_RE } from '../../../shared/core/records'
+import type { OutboundChannel, OutboundMailState } from '../../../shared/types/outbound-mail'
+import type { ThreadChannel, ThreadMessageView, ThreadUnavailableReason, ThreadView } from '../../../shared/types/threads'
+import type { ChatReader, ChatReadFailure } from '../../ports/chat'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { MailReader, MailReadFailure } from '../../ports/mail'
+import type { ThreadParty } from '../../ports/sent-samples'
+import type { WritingStyleKey } from '../../../shared/types/writing-style'
+import type { RecordRow } from '../../ports/records'
+import type { Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
+import { NOT_IN_STEP } from '../not-in-step'
+import { recordReader, type ConcernedReading } from '../record-access'
+import { openReadable, readRow } from '../readable-row'
+import { RECORDS_DISABLED } from '../records'
 
 export const THREAD_NOT_FOUND = { error: '元の連絡が見つかりません', code: 'THREAD_NOT_FOUND' }
 
@@ -132,7 +132,7 @@ export interface ThreadServiceDeps {
   /** The member's ACB email (their own messages are marked 「自分」). */
   emailOf: (companyId: string, userId: string) => string | null
   /**
-   * Which writing-style summary fits a reply here (services/writing-samples.ts `keyForThread`): the connector serving
+   * Which writing-style summary fits a reply here (services/mail/writing-samples.ts `keyForThread`): the connector serving
    * the role judges the other side. Absent: none (the answer's `writing` is null).
    */
   writingKeyOf?: (member: Member, role: 'mail' | 'chat', thread: readonly ThreadParty[]) => Promise<WritingStyleKey | null>
