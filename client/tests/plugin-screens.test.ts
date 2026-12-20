@@ -52,8 +52,13 @@ test('a package\'s declaration gives the four slots; anything this app cannot sh
   assert.equal(screensOfPackage({ ...REF, id: 'other' }, MANIFEST, ALL_FILES), null)
   // A frame entry missing from the verified files.
   assert.equal(screensOfPackage(REF, MANIFEST, new Set([...ALL_FILES].filter(p => p !== 'ui/attach.html'))), null)
+  // Bridge 2 (its new ops) and what the plugin hands its screen (`hands`) are read by this app: the screen is shown.
+  assert.notEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 2'), ALL_FILES), null)
+  const handing = MANIFEST.replace('bridge: 1', 'bridge: 2').replace('\nui:', '\nhands:\n  bridge:\n    program_plan: {}\nui:')
+  assert.match(handing, /hands:/)
+  assert.notEqual(screensOfPackage(REF, handing, ALL_FILES), null)
   // A bridge version this app does not speak, a declaration that does not parse, contract 1.
-  assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 2'), ALL_FILES), null)
+  assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 3'), ALL_FILES), null)
   assert.equal(screensOfPackage(REF, MANIFEST.replace('kinds: [pdf, markdown]', 'kinds: [exe]'), ALL_FILES), null)
   assert.equal(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, '\n'), ALL_FILES), null)
 })
