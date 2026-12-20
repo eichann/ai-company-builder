@@ -9,6 +9,7 @@
  * words.
  */
 import { AI_STOPPED_WORDS } from './agent-stop'
+import { parseCompanyDay } from './company-day'
 
 /** Where a work may run (§3.1). `auto` (the default): this PC first, the cloud when the PC is closed — only if allowed. */
 export const WORK_PLACES = ['auto', 'pc', 'cloud'] as const
@@ -70,10 +71,11 @@ export const WORK_INPUT_MAX = 500
 /** A member's works not finished yet (drafts included): a ceiling against a runaway proposer, not a quota. */
 export const WORK_OPEN_PER_MEMBER = 50
 const WORK_ID_RE = /^wk_[0-9a-f]{32}$/
-const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
 /** The app's conversation id (a chat's own id; the link back). */
 const CONVERSATION_RE = /^[A-Za-z0-9_-]{1,200}$/
 const USER_ID_RE = /^[A-Za-z0-9_-]{1,100}$/
+/** The press's own id (the chat card's): the same ref twice makes one work. */
+const REF_RE = /^[A-Za-z0-9_-]{1,100}$/
 
 export const isWorkId = (v: unknown): v is string => typeof v === 'string' && WORK_ID_RE.test(v)
 export const newWorkId = (hex32: string): string => `wk_${hex32}`
@@ -94,11 +96,15 @@ export interface WorkInput {
   source: WorkSource
   /** The conversation it was cut out of (`chat` only). */
   conversationId: string | null
+  /** The press's own id (the chat card's id): pressed twice, one work. Null: none. */
+  ref: string | null
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max
-const KEYS = new Set(['title', 'goal', 'inputs', 'doneWhen', 'due', 'checker', 'place', 'kind', 'source', 'conversationId', 'confirm'])
+const KEYS = new Set(['title', 'goal', 'inputs', 'doneWhen', 'due', 'checker', 'place', 'kind', 'source', 'conversationId', 'ref', 'confirm'])
+/** A folder as kept: no slash at either end; '' (the whole company) is not a folder a work names. */
+const folderOf = (p: string) => p.trim().replace(/^\/+|\/+$/g, '')
 
 /**
  * The input as sent, checked for shape only (the server checks the places and the checker against the member). Returns the
@@ -111,8 +117,9 @@ export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; conf
   if (!text(raw.goal, WORK_GOAL_MAX)) problems.push('goal')
   if (!text(raw.doneWhen, WORK_DONE_WHEN_MAX)) problems.push('doneWhen')
   const inputs = raw.inputs ?? []
-  if (!Array.isArray(inputs) || inputs.length > WORK_INPUTS_MAX || !inputs.every(p => text(p, WORK_INPUT_MAX) && !/[\r\n]/.test(p))) problems.push('inputs')
-  if (raw.due !== undefined && raw.due !== null && !(typeof raw.due === 'string' && DATE_RE.test(raw.due))) problems.push('due')
+  if (!Array.isArray(inputs) || inputs.length > WORK_INPUTS_MAX || !inputs.every(p => text(p, WORK_INPUT_MAX) && !/[\r\n]/.test(p) && folderOf(p) !== '')) problems.push('inputs')
+  if (raw.due !== undefined && raw.due !== null && parseCompanyDay(raw.due) === null) problems.push('due')
+  if (raw.ref !== undefined && raw.ref !== null && !(typeof raw.ref === 'string' && REF_RE.test(raw.ref))) problems.push('ref')
   if (raw.checker !== undefined && raw.checker !== null && !(typeof raw.checker === 'string' && USER_ID_RE.test(raw.checker))) problems.push('checker')
   const place = raw.place ?? WORK_PLACE_DEFAULT
   if (!(WORK_PLACES as readonly unknown[]).includes(place)) problems.push('place')
@@ -129,9 +136,10 @@ export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; conf
     ok: true,
     confirm: raw.confirm === true,
     input: {
-      title: (raw.title as string).trim(), goal: (raw.goal as string).trim(), inputs: [...new Set((inputs as string[]).map(p => p.trim().replace(/^\/+|\/+$/g, '')))],
+      title: (raw.title as string).trim(), goal: (raw.goal as string).trim(), inputs: [...new Set((inputs as string[]).map(folderOf))],
       doneWhen: (raw.doneWhen as string).trim(), due: (raw.due as string | null | undefined) ?? null, checker: (raw.checker as string | null | undefined) ?? null,
       place: place as WorkPlace, kind: kind as WorkKind, source: raw.source as WorkSource, conversationId: conversationId as string | null,
+      ref: (raw.ref as string | null | undefined) ?? null,
     },
   }
 }
@@ -140,9 +148,10 @@ export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; conf
  * Why the cloud cannot take a work now (a code; the words are `WORK_CLOUD_REASON_WORDS`), or null when it may. Checked in
  * this order, so the member reads the first thing to do.
  */
-export type WorkCloudReason = 'PC_ONLY' | 'NEEDS_THIS_PC' | 'NOT_OFFERED' | 'NOT_CONNECTED' | 'STOPPED'
+export type WorkCloudReason = 'FINISHED' | 'PC_ONLY' | 'NEEDS_THIS_PC' | 'NOT_OFFERED' | 'NOT_CONNECTED' | 'STOPPED'
 
 export interface WorkCloudFacts {
+  state: WorkState
   place: WorkPlace
   kind: WorkKind
   /** This server hands works to the cloud at all (the dispatch's contract is wired). */
@@ -155,6 +164,7 @@ export interface WorkCloudFacts {
 
 /** May this work run in the cloud? Cloud only when the member chose a place that allows it, connected, and the kind is allowed. */
 export function workCloudReason(f: WorkCloudFacts): WorkCloudReason | null {
+  if (WORK_FINAL_STATES.includes(f.state)) return 'FINISHED'
   if (f.place === 'pc') return 'PC_ONLY'
   if (f.kind !== 'company') return 'NEEDS_THIS_PC'
   if (!f.offered) return 'NOT_OFFERED'
@@ -164,6 +174,7 @@ export function workCloudReason(f: WorkCloudFacts): WorkCloudReason | null {
 }
 
 export const WORK_CLOUD_REASON_WORDS: Record<WorkCloudReason, string> = {
+  FINISHED: 'この仕事は終わっています。',
   PC_ONLY: 'このPCだけで動かす設定です。',
   NEEDS_THIS_PC: 'このPCにあるものを使うため、クラウドでは動かせません。',
   NOT_OFFERED: 'この会社では、まだクラウドで動かせません。',

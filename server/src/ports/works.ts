@@ -19,6 +19,8 @@ export interface WorkRow {
   kind: WorkKind
   source: WorkSource
   conversationId: string | null
+  /** The press's own id (the chat card's): one work per requester and ref. */
+  ref: string | null
   state: WorkState
   runner: WorkRunner | null
   leaseUntil: string | null
@@ -36,12 +38,17 @@ export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'l
 export interface WorkRepository {
   insert(row: WorkRow): void
   byId(companyId: string, id: string): WorkRow | null
+  /** The requester's work made by this press (`ref`), or null. */
+  byRef(companyId: string, userId: string, ref: string): WorkRow | null
   /** A member's works, newest first (at most `limit`). */
   ofUser(companyId: string, userId: string, limit: number): WorkRow[]
   /** The works a member checks that are not theirs, newest first (at most `limit`). */
   ofChecker(companyId: string, userId: string, limit: number): WorkRow[]
   /** How many of a member's works are not finished. */
   openCount(companyId: string, userId: string): number
-  /** Change a work still at `version` and in one of `from` (the version moves by one); false = someone moved it first. */
-  move(companyId: string, id: string, version: number, from: readonly WorkState[], change: WorkChange, at: string): boolean
+  /**
+   * Change a work still in one of `from` and, unless `version` is null, at that version (the version moves by one); false =
+   * someone moved it first.
+   */
+  move(companyId: string, id: string, version: number | null, from: readonly WorkState[], change: WorkChange, at: string): boolean
 }

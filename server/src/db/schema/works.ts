@@ -23,6 +23,8 @@ export const workSchema = `
       kind TEXT NOT NULL CHECK (kind IN ('company', 'this_pc')),
       source TEXT NOT NULL CHECK (source IN ('chat', 'phone')),
       conversation_id TEXT CHECK (conversation_id IS NULL OR length(conversation_id) BETWEEN 1 AND 200),
+      -- The press's own id (the chat card's): pressed twice, one work.
+      ref TEXT CHECK (ref IS NULL OR length(ref) BETWEEN 1 AND 100),
       state TEXT NOT NULL CHECK (state IN ('draft', 'waiting', 'running', 'check', 'done', 'stopped', 'dropped')),
       -- Who holds it while running, and until when (the PC's or the cloud's lease; the hand-over reads these).
       runner TEXT CHECK (runner IS NULL OR runner IN ('pc', 'cloud')),
@@ -39,12 +41,13 @@ export const workSchema = `
     );
     CREATE INDEX IF NOT EXISTS idx_ai_works_user ON ai_works(company_id, user_id, state);
     CREATE INDEX IF NOT EXISTS idx_ai_works_checker ON ai_works(company_id, checker_id, state);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_works_ref ON ai_works(company_id, user_id, ref) WHERE ref IS NOT NULL;
 
     -- Whose it is, what it is for and where it came from never change; a finished work never changes again (a stopped one
     -- is never resumed).
     CREATE TRIGGER IF NOT EXISTS ai_works_fixed BEFORE UPDATE ON ai_works
       WHEN NEW.company_id IS NOT OLD.company_id OR NEW.id IS NOT OLD.id OR NEW.user_id IS NOT OLD.user_id
-        OR NEW.source IS NOT OLD.source OR NEW.conversation_id IS NOT OLD.conversation_id OR NEW.created_at IS NOT OLD.created_at
+        OR NEW.source IS NOT OLD.source OR NEW.conversation_id IS NOT OLD.conversation_id OR NEW.ref IS NOT OLD.ref OR NEW.created_at IS NOT OLD.created_at
       BEGIN SELECT RAISE(ABORT, 'ai_works: a fixed column changed'); END;
     CREATE TRIGGER IF NOT EXISTS ai_works_final BEFORE UPDATE ON ai_works
       WHEN OLD.state IN ${FINAL}

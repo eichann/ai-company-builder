@@ -238,7 +238,6 @@ app.route('/api/companies/:companyId', jobsRoute)
 app.route('/api/companies/:companyId', jobProposalsRoute)
 // 「任せた仕事」 (routes/works.ts): the member's session only.
 app.route('/api/companies/:companyId', worksRoute)
-app.route('/api/companies/:companyId', worksRoute)
 app.route('/api/companies/:companyId', privateFoldersRoute)
 // The holding place, the review (private-folders.md "Holding: review"): the folder's managers take in or discard.
 app.route('/api/companies/:companyId', holdingReviewRoute)

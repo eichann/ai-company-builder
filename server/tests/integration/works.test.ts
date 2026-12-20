@@ -42,11 +42,14 @@ const log = { info: (...a: unknown[]) => { logged.push(JSON.stringify(a)) }, war
 let stops: Record<string, { all: boolean; tools: string[] }> = {}
 let connected = new Set<string>()
 let offered = true
+// The company's folders now (経理部: a private folder only alice reads).
+const EXISTS = new Set(['営業部', '経理部'])
 const works = createWorkService({
   works: sqliteWorks(db), memberships: sqliteMembershipRepository(db), companyData: sqliteCompanyData(db),
   clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
   aiStops: who => stops[who.userId] ?? { all: false, tools: [] },
   cloud: { offered: () => offered, connected: (_c, u) => connected.has(u) },
+  placeExists: async (_c, p) => EXISTS.has(p),
   log: log as never,
 })
 
@@ -78,8 +81,8 @@ beforeAll(() => {
 })
 
 describe('任せた仕事は1つの記録で、任せた人だけが中身のすべてを見る', () => {
-  it('会話から切り出した仕事は、目的・読むもの・終わりの条件・期限・確かめる人と、元の会話へのリンクを持つ', () => {
-    const w = ok(works.create(alice, input()))
+  it('会話から切り出した仕事は、目的・読むもの・終わりの条件・期限・確かめる人と、元の会話へのリンクを持つ', async () => {
+    const w = ok(await works.create(alice, input()))
     expect(w).toMatchObject({
       title: '競合30社の比較表', inputs: ['営業部'], doneWhen: '30社の比較表と、提案の下書きがある', due: '2026-12-25', checkerId: 'u-alice',
       place: 'auto', source: 'chat', conversationId: 'conv-1', state: 'waiting', version: 1,
@@ -90,8 +93,8 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
     expect(ok(works.get(alice, w.id)).id).toBe(w.id)
   })
 
-  it('ほかの人・ほかの会社からは、ないのと同じ答え（確かめる人でなければ）', () => {
-    const w = ok(works.create(alice, input()))
+  it('ほかの人・ほかの会社からは、ないのと同じ答え（確かめる人でなければ）', async () => {
+    const w = ok(await works.create(alice, input()))
     expect(code(works.get(bob, w.id))).toBe('WORK_NOT_FOUND')
     expect(code(works.get(owner, w.id))).toBe('WORK_NOT_FOUND')
     expect(code(works.get(m('u-alice', 'member', OTHER), w.id))).toBe('WORK_NOT_FOUND')
@@ -99,8 +102,8 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
     expect(ok(works.list(bob, 'mine')).works.some((x: Json) => x.id === w.id)).toBe(false)
   })
 
-  it('確かめる人には目的と状態だけを見せ、読むフォルダと元の会話は見せない。押せるボタンもない', () => {
-    const w = ok(works.create(alice, input({ checker: 'u-bob', inputs: ['経理部', '営業部'] })))
+  it('確かめる人には目的と状態だけを見せ、読むフォルダと元の会話は見せない。押せるボタンもない', async () => {
+    const w = ok(await works.create(alice, input({ checker: 'u-bob', inputs: ['経理部', '営業部'] })))
     const seen = ok(works.get(bob, w.id))
     expect(seen).toMatchObject({ title: '競合30社の比較表', inputs: [], inputsHidden: 0, conversationId: null, can: { confirm: false, drop: false, stop: false } })
     expect(JSON.stringify(seen)).not.toContain('経理部')
@@ -108,27 +111,67 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
     expect(code(works.stop(bob, w.id))).toBe('WORK_NOT_REQUESTER')
   })
 
-  it('下書きは、確かめる人にもまだ見えない', () => {
-    const w = ok(works.create(alice, input({ checker: 'u-bob', confirm: false, source: 'phone', conversationId: null })))
+  it('下書きは、確かめる人にもまだ見えない', async () => {
+    const w = ok(await works.create(alice, input({ checker: 'u-bob', confirm: false, source: 'phone', conversationId: null })))
     expect(code(works.get(bob, w.id))).toBe('WORK_NOT_FOUND')
     expect(ok(works.list(bob, 'check')).works.some((x: Json) => x.id === w.id)).toBe(false)
   })
 
-  it('確かめる人は、この会社のメンバーだけ', () => {
-    expect(code(works.create(alice, input({ checker: 'u-stranger' })))).toBe('WORK_CHECKER')
+  it('確かめる人は、この会社のメンバーだけ', async () => {
+    expect(code(await works.create(alice, input({ checker: 'u-stranger' })))).toBe('WORK_CHECKER')
+  })
+
+  it('確かめる人に見せるのは目的と状態だけ（進み具合・動いている場所・クラウドの事情も見せない）', async () => {
+    connected = new Set(['u-alice'])
+    const w = ok(await works.create(alice, input({ checker: 'u-bob' })))
+    db.prepare("UPDATE ai_works SET state = 'running', runner = 'cloud', progress_done = 8, progress_total = 30, progress_unit = '社', version = version + 1 WHERE company_id = ? AND id = ?").run(CO, w.id)
+    const seen = ok(works.get(bob, w.id))
+    expect(seen).toMatchObject({ runner: null, progress: null, cloud: null, inputs: [], conversationId: null })
+    expect(seen.line).not.toContain('8社')
+    expect(ok(works.get(alice, w.id))).toMatchObject({ runner: 'cloud', progress: { done: 8, total: 30, unit: '社' } })
+    connected = new Set()
+  })
+
+  it('やめた下書きも、確かめる人には見えない', async () => {
+    const d = ok(await works.create(alice, input({ checker: 'u-bob', confirm: false, source: 'phone', conversationId: null })))
+    ok(works.drop(alice, d.id, { version: d.version }))
+    expect(code(works.get(bob, d.id))).toBe('WORK_NOT_FOUND')
+    expect(ok(works.list(bob, 'check')).works.some((x: Json) => x.id === d.id)).toBe(false)
+  })
+
+  it('同じ押し（同じ ref）をもう一度送っても、仕事は1つだけ', async () => {
+    const a = ok(await works.create(alice, input({ ref: 'card-123' })))
+    const b = ok(await works.create(alice, input({ ref: 'card-123' })))
+    expect(b.id).toBe(a.id)
+    expect((db.prepare('SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND ref = ?').get(CO, 'card-123') as Json).n).toBe(1)
+    // Another member's same ref is their own press.
+    expect(ok(await works.create(bob, input({ ref: 'card-123' }))).id).not.toBe(a.id)
   })
 })
 
 describe('任せた仕事が読むのは、任せた人が読めるフォルダだけ', () => {
-  it('読めないフォルダは、ないフォルダと同じ1つの答えで断る（名前を確かめさせない）', () => {
-    const refused = works.create(bob, input({ inputs: ['経理部'] }))
+  it('読めないフォルダは、ないフォルダと同じ1つの答えで断る（名前を確かめさせない）', async () => {
+    const refused = await works.create(bob, input({ inputs: ['経理部'] }))
     expect(code(refused)).toBe('WORK_PLACE')
     expect(JSON.stringify(refused)).not.toContain('経理部')
-    expect(code(works.create(alice, input({ inputs: ['経理部'] })))).toBe('ok')
+    const missing = await works.create(bob, input({ inputs: ['ない部'] }))
+    expect(missing).toEqual({ ...refused })
+    expect(code(await works.create(alice, input({ inputs: ['経理部'] })))).toBe('ok')
   })
 
-  it('任せた後に読めなくなったフォルダは、本人にも見せずに数だけ言う', () => {
-    const w = ok(works.create(alice, input({ inputs: ['経理部', '営業部'] })))
+  it('下書きを任せるときに、フォルダが読めるかをもう一度確かめる', async () => {
+    const d = ok(await works.create(alice, input({ inputs: ['経理部'], confirm: false, source: 'phone', conversationId: null })))
+    db.prepare("UPDATE scope_rules SET can_read = 0 WHERE id = 'wk-priv-a'").run()
+    try {
+      expect(code(await works.confirm(alice, d.id, { version: d.version }))).toBe('WORK_PLACE')
+      expect(ok(works.get(alice, d.id)).state).toBe('draft')
+    } finally {
+      db.prepare("UPDATE scope_rules SET can_read = 1 WHERE id = 'wk-priv-a'").run()
+    }
+  })
+
+  it('任せた後に読めなくなったフォルダは、本人にも見せずに数だけ言う', async () => {
+    const w = ok(await works.create(alice, input({ inputs: ['経理部', '営業部'] })))
     db.prepare("UPDATE scope_rules SET can_read = 0 WHERE id = 'wk-priv-a'").run()
     try {
       const now = ok(works.get(alice, w.id))
@@ -139,51 +182,52 @@ describe('任せた仕事が読むのは、任せた人が読めるフォルダ�
     }
   })
 
-  it('形の正しくない入力は、値を返さずに欄の名前だけで断る', () => {
-    const r = works.create(alice, input({ title: '一行目\n二行目', place: 'server', extra: 'x', source: 'phone' }))
+  it('形の正しくない入力は、値を返さずに欄の名前だけで断る', async () => {
+    const r = await works.create(alice, input({ title: '一行目\n二行目', place: 'server', extra: 'x', source: 'phone', due: '2026-02-31', inputs: ['/'] }))
     expect(code(r)).toBe('BAD_WORK')
-    expect((r as Json).body.problems).toEqual(expect.arrayContaining(['title', 'place', 'unknown:extra', 'conversationId']))
+    expect((r as Json).body.problems).toEqual(expect.arrayContaining(['title', 'place', 'unknown:extra', 'conversationId', 'due', 'inputs']))
     expect(JSON.stringify(r)).not.toContain('一行目')
   })
 })
 
 describe('任せた仕事は、本人の押した版でだけ動き、止めたものは二度と動かない', () => {
-  it('スマホの依頼は下書きになり、本人が［任せる］を押して初めて任せたことになる', () => {
-    const d = ok(works.create(alice, input({ source: 'phone', conversationId: null, confirm: false })))
+  it('スマホの依頼は下書きになり、本人が［任せる］を押して初めて任せたことになる', async () => {
+    const d = ok(await works.create(alice, input({ source: 'phone', conversationId: null, confirm: false })))
     expect(d.state).toBe('draft')
     expect(d.line).toContain('［任せる］')
-    expect(code(works.confirm(alice, d.id, { version: d.version + 1 }))).toBe('WORK_CHANGED')
-    const c = ok(works.confirm(alice, d.id, { version: d.version, place: 'pc' }))
+    expect(code(await works.confirm(alice, d.id, { version: d.version + 1 }))).toBe('WORK_CHANGED')
+    const c = ok(await works.confirm(alice, d.id, { version: d.version, place: 'pc' }))
     expect(c).toMatchObject({ state: 'waiting', place: 'pc', version: d.version + 1 })
-    expect(code(works.confirm(alice, d.id, { version: c.version }))).toBe('WORK_STATE')
+    expect(code(await works.confirm(alice, d.id, { version: c.version }))).toBe('WORK_STATE')
   })
 
-  it('下書きをやめると、もう任せられない', () => {
-    const d = ok(works.create(alice, input({ source: 'phone', conversationId: null, confirm: false })))
+  it('下書きをやめると、もう任せられない', async () => {
+    const d = ok(await works.create(alice, input({ source: 'phone', conversationId: null, confirm: false })))
     expect(ok(works.drop(alice, d.id, { version: d.version })).state).toBe('dropped')
-    expect(code(works.confirm(alice, d.id, { version: d.version + 1 }))).toBe('WORK_STATE')
+    expect(code(await works.confirm(alice, d.id, { version: d.version + 1 }))).toBe('WORK_STATE')
   })
 
-  it('［止める］はどの途中からでも効き、止めた仕事はデータベースでも二度と変わらない', () => {
-    const w = ok(works.create(alice, input()))
+  it('［止める］はどの途中からでも効き、止めた仕事はデータベースでも二度と変わらない', async () => {
+    const w = ok(await works.create(alice, input()))
     // A runner moved it meanwhile: the stop still wins (it stops at the version read now).
     db.prepare("UPDATE ai_works SET state = 'running', runner = 'pc', lease_until = ?, version = version + 1 WHERE company_id = ? AND id = ?").run('2099-01-01T00:00:00.000Z', CO, w.id)
     const s = ok(works.stop(alice, w.id))
     expect(s).toMatchObject({ state: 'stopped', runner: null, can: { stop: false } })
     expect(s.line).toBe('止めました。この仕事は、もう動きません。')
+    expect(s.cloud).toBe('FINISHED')
     expect(code(works.stop(alice, w.id))).toBe('WORK_STATE')
     expect(() => db.prepare("UPDATE ai_works SET state = 'waiting' WHERE company_id = ? AND id = ?").run(CO, w.id)).toThrow(/finished work never changes/)
   })
 
-  it('任せた人・会話のリンクは、あとから変えられない（データベースが断る）', () => {
-    const w = ok(works.create(alice, input()))
+  it('任せた人・会話のリンクは、あとから変えられない（データベースが断る）', async () => {
+    const w = ok(await works.create(alice, input()))
     expect(() => db.prepare("UPDATE ai_works SET user_id = 'u-bob' WHERE company_id = ? AND id = ?").run(CO, w.id)).toThrow(/fixed column/)
     expect(() => db.prepare("UPDATE ai_works SET conversation_id = 'other' WHERE company_id = ? AND id = ?").run(CO, w.id)).toThrow(/fixed column/)
   })
 
-  it('記録には、仕事の言葉も読むフォルダも書かない（番号と短いコードだけ）', () => {
+  it('記録には、仕事の言葉も読むフォルダも書かない（番号と短いコードだけ）', async () => {
     logged.length = 0
-    const w = ok(works.create(alice, input({ inputs: ['経理部'] })))
+    const w = ok(await works.create(alice, input({ inputs: ['経理部'] })))
     works.stop(alice, w.id)
     const all = logged.join('\n')
     expect(all).toContain(w.id)
@@ -192,48 +236,48 @@ describe('任せた仕事は、本人の押した版でだけ動き、止めた�
 })
 
 describe('動く場所：自動が標準で、クラウドは本人が契約をつなぎ、種類が許すときだけ', () => {
-  it('つないでいて会社の中のものだけを読む仕事は、PCを閉じてもクラウドで続けられると言う', () => {
+  it('つないでいて会社の中のものだけを読む仕事は、PCを閉じてもクラウドで続けられると言う', async () => {
     connected = new Set(['u-alice'])
-    const w = ok(works.create(alice, input({ place: undefined })))
+    const w = ok(await works.create(alice, input({ place: undefined })))
     expect(w.place).toBe('auto')
     expect(w.cloud).toBeNull()
     expect(w.line).toBe('始まるのを待っています。PCを閉じていても、クラウドで始められます。')
   })
 
-  it('契約をつないでいなければ、クラウドに渡さない（自動はこのPCで待つ）', () => {
+  it('契約をつないでいなければ、クラウドに渡さない（自動はこのPCで待つ）', async () => {
     connected = new Set()
-    const w = ok(works.create(alice, input()))
+    const w = ok(await works.create(alice, input()))
     expect(w.cloud).toBe('NOT_CONNECTED')
     expect(w.line).toBe('PCでアプリを開くと始まります。')
-    const c = ok(works.create(alice, input({ place: 'cloud' })))
+    const c = ok(await works.create(alice, input({ place: 'cloud' })))
     expect(c.line).toBe('クラウドでは始められません。クラウドで動かす準備がまだです（自分の契約をつなぐと使えます）。')
   })
 
-  it('PCにあるものを使う仕事は、つないでいてもクラウドに渡さない', () => {
+  it('PCにあるものを使う仕事は、つないでいてもクラウドに渡さない', async () => {
     connected = new Set(['u-alice'])
-    const w = ok(works.create(alice, input({ kind: 'this_pc' })))
+    const w = ok(await works.create(alice, input({ kind: 'this_pc' })))
     expect(w.cloud).toBe('NEEDS_THIS_PC')
     expect(w.line).toBe('このPCにあるものを使います。PCでアプリを開くと始まります。')
   })
 
-  it('「このPCのみ」を選んだ仕事は、クラウドに渡さない', () => {
+  it('「このPCのみ」を選んだ仕事は、クラウドに渡さない', async () => {
     connected = new Set(['u-alice'])
-    expect(ok(works.create(alice, input({ place: 'pc' }))).cloud).toBe('PC_ONLY')
+    expect(ok(await works.create(alice, input({ place: 'pc' }))).cloud).toBe('PC_ONLY')
   })
 
-  it('このサーバーがクラウドを用意していなければ、渡さない', () => {
+  it('このサーバーがクラウドを用意していなければ、渡さない', async () => {
     connected = new Set(['u-alice'])
     offered = false
     try {
-      expect(ok(works.create(alice, input())).cloud).toBe('NOT_OFFERED')
+      expect(ok(await works.create(alice, input())).cloud).toBe('NOT_OFFERED')
     } finally { offered = true }
   })
 
-  it('本人の AI の無人の実行が止められていれば、クラウドに渡さず、止めの1文だけを言う', () => {
+  it('本人の AI の無人の実行が止められていれば、クラウドに渡さず、止めの1文だけを言う', async () => {
     connected = new Set(['u-alice'])
     stops = { 'u-alice': { all: false, tools: ['write'] } }
     try {
-      const w = ok(works.create(alice, input({ place: 'cloud' })))
+      const w = ok(await works.create(alice, input({ place: 'cloud' })))
       expect(w.cloud).toBe('STOPPED')
       expect(w.line).toContain(AI_STOPPED_WORDS)
     } finally { stops = {} }
@@ -253,7 +297,7 @@ describe('道：セッションだけが通る', () => {
 
   it('本人のセッションで任せ、一覧に1件として出る', async () => {
     currentUser.id = 'u-carol'
-    const made = await call('/me/works', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input()) })
+    const made = await call('/me/works', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input({ inputs: [] })) })
     expect(made.status).toBe(201)
     const w = (await made.json() as Json).data
     const list = await call('/me/works?view=mine')

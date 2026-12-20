@@ -48,6 +48,8 @@ export interface WorkServiceDeps {
   ids: IdGenerator
   /** The stop in force for a member (agentStops.policyFor): a stopped member's work never goes to the cloud. */
   aiStops: (member: Pick<Member, 'companyId' | 'userId'>) => AiStopPolicyLike
+  /** Is `path` an existing folder of the company? One refusal for a folder not there and one not the member's to read. */
+  placeExists: (companyId: string, path: string) => Promise<boolean>
   /**
    * The cloud, as far as works are concerned: whether this server hands works to it at all, and whether the member
    * connected their own subscription. Absent: not offered (a work then runs on the PC only).
@@ -69,25 +71,29 @@ export function createWorkService(deps: WorkServiceDeps) {
   function cloudOf(row: WorkRow): WorkCloudReason | null {
     const owner = { companyId: row.companyId, userId: row.userId }
     return workCloudReason({
-      place: row.place, kind: row.kind,
+      state: row.state, place: row.place, kind: row.kind,
       offered: deps.cloud?.offered() ?? false,
       connected: deps.cloud?.connected(row.companyId, row.userId) ?? false,
       stopped: aiStopCovers(deps.aiStops(owner), 'unattended-run'),
     })
   }
 
+  /**
+   * The work as `viewer` reads it. Its requester: everything (the folders they still read). Its checker: what it is for and
+   * its state only — no folders, no conversation, no progress, no runner and no cloud facts (those are the requester's).
+   */
   function view(row: WorkRow, viewer: Member): WorkView {
     const own = row.userId === viewer.userId
     const reads = own ? readerOf(viewer) : null
     const inputs = reads ? row.inputs.filter(p => reads.file(p)) : []
-    const cloud = cloudOf(row)
-    const progress = row.progressDone === null || row.progressUnit === null ? null
+    const cloud = own ? cloudOf(row) : null
+    const progress = !own || row.progressDone === null || row.progressUnit === null ? null
       : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
     return {
       id: row.id, title: row.title, goal: row.goal, inputs, inputsHidden: own ? row.inputs.length - inputs.length : 0, doneWhen: row.doneWhen, due: row.due,
       requesterId: row.userId, checkerId: row.checkerId, place: row.place, kind: row.kind, source: row.source,
-      conversationId: own ? row.conversationId : null, state: row.state, runner: row.runner, progress, cloud,
-      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: row.runner, progress, cloud, readerChecks: !own && row.checkerId === viewer.userId }),
+      conversationId: own ? row.conversationId : null, state: row.state, runner: own ? row.runner : null, progress, cloud,
+      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, readerChecks: !own && row.checkerId === viewer.userId }),
       can: {
         confirm: own && workMoveAllowed('confirm', row.state),
         drop: own && workMoveAllowed('drop', row.state),
@@ -103,7 +109,28 @@ export function createWorkService(deps: WorkServiceDeps) {
     const row = works.byId(viewer.companyId, workId)
     if (!row) return null
     if (row.userId === viewer.userId) return row
-    return row.checkerId === viewer.userId && row.state !== 'draft' ? row : null
+    // A draft (and a draft dropped) was never handed: its checker never sees it.
+    return row.checkerId === viewer.userId && row.state !== 'draft' && row.state !== 'dropped' ? row : null
+  }
+
+  /**
+   * May the requester hand this over now: every folder exists and is theirs to read (one answer for both), and the checker
+   * is still a member. Read again after the awaits (a private folder made, or its readers changed, meanwhile counts).
+   */
+  async function handable(member: Member, inputs: readonly string[], checker: string): Promise<Outcome<true>> {
+    if (checker !== member.userId && deps.memberships.roleOf(member.companyId, checker) === null) return CHECKER_REFUSED()
+    if (!inputs.every(p => readerOf(member).file(p))) return PLACE_REFUSED()
+    for (const p of inputs) {
+      let exists = false
+      try { exists = await deps.placeExists(member.companyId, p) } catch { exists = false }
+      if (!exists) return PLACE_REFUSED()
+    }
+    const now = deps.memberships.roleOf(member.companyId, member.userId)
+    if (now === null) return NOT_FOUND()
+    const reads = readerOf({ ...member, role: now })
+    if (!inputs.every(p => reads.file(p))) return PLACE_REFUSED()
+    if (checker !== member.userId && deps.memberships.roleOf(member.companyId, checker) === null) return CHECKER_REFUSED()
+    return ok(true)
   }
 
   /** A requester's move, compare-and-set at `version` (null: the version read now). */
@@ -114,7 +141,8 @@ export function createWorkService(deps: WorkServiceDeps) {
     if (version !== null && version !== row.version) return CHANGED()
     if (!workMoveAllowed(move, row.state)) return NOT_NOW(move)
     const rule = WORK_MOVES[move]
-    const moved = works.move(member.companyId, row.id, row.version, rule.from, {
+    // A stop is not bound to a version: one update over the stoppable states, whatever a runner wrote meanwhile.
+    const moved = works.move(member.companyId, row.id, move === 'stop' ? null : row.version, rule.from, {
       state: rule.to,
       ...(place ? { place } : {}),
       // A stopped work holds nothing: the PC's or the cloud's lease ends with it.
@@ -137,21 +165,26 @@ export function createWorkService(deps: WorkServiceDeps) {
       return row ? ok(view(row, member)) : NOT_FOUND()
     },
 
-    /** Hand a work over (`confirm: true`, the chat card's press) or keep it as a draft to confirm (a phone request). */
-    create(member: Member, raw: unknown): Outcome<WorkView> {
+    /**
+     * Hand a work over (`confirm: true`, the chat card's press) or keep it as a draft to confirm (a phone request). The same
+     * `ref` again (a press retried, a double press) answers the work it made: one press, one work.
+     */
+    async create(member: Member, raw: unknown): Promise<Outcome<WorkView>> {
       const parsed = parseWorkInput(raw)
       if (!parsed.ok) return BAD_INPUT(parsed.problems)
       const { input, confirm } = parsed
       const checker = input.checker ?? member.userId
-      if (checker !== member.userId && deps.memberships.roleOf(member.companyId, checker) === null) return CHECKER_REFUSED()
-      const reads = readerOf(member)
-      if (!input.inputs.every(p => reads.file(p))) return PLACE_REFUSED()
+      const fits = await handable(member, input.inputs, checker)
+      if (!fits.ok) return fits
+      // After the awaits, in one synchronous stretch (one process): the ref and the ceiling are read with the insert.
+      const again = input.ref ? works.byRef(member.companyId, member.userId, input.ref) : null
+      if (again) return ok(view(again, member))
       if (works.openCount(member.companyId, member.userId) >= WORK_OPEN_PER_MEMBER) return TOO_MANY()
       const at = clock.now()
       const row: WorkRow = {
         companyId: member.companyId, id: newWorkId(deps.ids.newId().replace(/-/g, '').toLowerCase()),
         userId: member.userId, title: input.title, goal: input.goal, inputs: input.inputs, doneWhen: input.doneWhen, due: input.due, checkerId: checker,
-        place: input.place, kind: input.kind, source: input.source, conversationId: input.conversationId,
+        place: input.place, kind: input.kind, source: input.source, conversationId: input.conversationId, ref: input.ref,
         state: confirm ? 'waiting' : 'draft', runner: null, leaseUntil: null,
         progressDone: null, progressTotal: null, progressUnit: null, progressStep: null, version: 1, createdAt: at, updatedAt: at,
       }
@@ -160,12 +193,20 @@ export function createWorkService(deps: WorkServiceDeps) {
       return ok(view(row, member))
     },
 
-    /** ［任せる］ on a draft, at the version shown; the place may be chosen again on the same press. */
-    confirm(member: Member, workId: string, body: unknown): Outcome<WorkView> {
+    /**
+     * ［任せる］ on a draft, at the version shown; the place may be chosen again on the same press. The folders and the checker
+     * are checked again now (a draft may wait a while).
+     */
+    async confirm(member: Member, workId: string, body: unknown): Promise<Outcome<WorkView>> {
       const version = versionOf(body)
       if (version === null) return BAD_INPUT(['version'])
       const place = isObject(body) ? body.place : undefined
       if (place !== undefined && !(WORK_PLACES as readonly unknown[]).includes(place)) return BAD_INPUT(['place'])
+      const row = visible(member, workId)
+      if (row && row.userId === member.userId && row.state === 'draft') {
+        const fits = await handable(member, row.inputs, row.checkerId)
+        if (!fits.ok) return fits
+      }
       return moveOwn(member, workId, 'confirm', version, place as WorkPlace | undefined)
     },
 
@@ -175,14 +216,11 @@ export function createWorkService(deps: WorkServiceDeps) {
       return moveOwn(member, workId, 'drop', version)
     },
 
-    /** ［止める］: from any unfinished state, on the version read now (a few tries when a report moves it meanwhile). */
+    /** ［止める］: from any unfinished state, whatever version a runner wrote meanwhile (a stop always wins). */
     stop(member: Member, workId: string): Outcome<WorkView> {
-      let last: Outcome<WorkView> = NOT_FOUND()
-      for (let i = 0; i < 3; i++) {
-        last = moveOwn(member, workId, 'stop', null)
-        if (last.ok || last.body.code !== 'WORK_CHANGED') return last
-      }
-      return last
+      const r = moveOwn(member, workId, 'stop', null)
+      // Not moved: it finished (or was stopped) between the read and the update.
+      return !r.ok && r.body.code === 'WORK_CHANGED' ? NOT_NOW('stop') : r
     },
   }
 }
