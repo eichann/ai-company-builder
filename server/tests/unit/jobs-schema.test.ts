@@ -144,6 +144,9 @@ const LATER_TABLES = [
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
+  // shared/core/approval-machine.ts: an approval request's state moves only as its machine allows.
+  'record_state_approval_v1_insert',
+  'record_state_approval_v1_update',
   // shared/core/roles.ts: a member's and an invitation's role is owner, admin or member only.
   'memberships_role_known_insert',
   'memberships_role_known_update',

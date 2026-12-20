@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { APPROVAL_STATES, approvalMoveSql } from '../../../shared/core/approval-machine'
 
 /**
  * The company map: types, records, links, server values, the ledger, AI tokens, the index (records.md).
@@ -71,6 +72,17 @@ export const recordSchema = `
       updated_at TEXT NOT NULL,
       PRIMARY KEY (company_id, record_id)
     );
+    -- An approval request's state is one of its six, and moves only as its machine allows (shared/core/approval-machine.ts
+    -- approvalNext, which the service asks before every write): a decided request is never approved again in the database
+    -- either. A record whose type row is not there yet (its state written first) is checked by the service writer alone.
+    CREATE TRIGGER IF NOT EXISTS record_state_approval_v1_insert BEFORE INSERT ON record_state
+      WHEN (SELECT type FROM records WHERE company_id = NEW.company_id AND id = NEW.record_id) = 'approval'
+        AND NOT COALESCE(NEW.state IN (${APPROVAL_STATES.map(s => `'${s}'`).join(', ')}), 0)
+      BEGIN SELECT RAISE(ABORT, 'record_state: not a state of an approval request'); END;
+    CREATE TRIGGER IF NOT EXISTS record_state_approval_v1_update BEFORE UPDATE OF state ON record_state
+      WHEN (SELECT type FROM records WHERE company_id = NEW.company_id AND id = NEW.record_id) = 'approval'
+        AND NOT (${approvalMoveSql('OLD.state', 'NEW.state')})
+      BEGIN SELECT RAISE(ABORT, 'record_state: an approval request does not move so'); END;
 
     -- The ledger of the state engine (4-3): one row per change, never updated
     -- or deleted; an undo is a new row (reverses_version). version = the

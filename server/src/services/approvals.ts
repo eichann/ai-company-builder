@@ -42,6 +42,7 @@ import { externalToAcb } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../shared/core/record-types'
 import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
+import { approvalNext, parseApprovalState } from '../../shared/core/approval-machine'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import type {
   ApprovalFieldView, ApprovalListItem, ApprovalMaterial, ApprovalPrecedent, ApprovalRequested, ApprovalState, ApprovalView, MySkillAsk, SameAsResult, SimilarRecords, SimilarRequest,
@@ -227,11 +228,13 @@ export function createApprovalService(deps: ApprovalDeps) {
 
   function parse(companyId: string, handle: CompanyData, row: RecordRow): Loaded | null {
     const s = handle.records.states([row.id])[0]
-    const facts = s ? access.factsOf(handle, row) : null
-    if (!s || !facts) return null
+    // A word that is not a request's state is no request (the database refuses writing one: approval-machine.ts).
+    const state = s ? parseApprovalState(s.state) : null
+    const facts = s && state ? access.factsOf(handle, row) : null
+    if (!s || !state || !facts) return null
     const links = handle.records.linksFrom([row.id])
     return {
-      ...facts, row, state: s.state as ApprovalState, version: s.version,
+      ...facts, row, state, version: s.version,
       // The record is the payload's (the `bundle` link holds it only when it is a まとまり).
       about: pluginPayloadOf(companyId, row.id)?.payload.record?.id ?? null,
       meeting: links.find(l => l.name === 'meeting')?.targetId ?? null,
@@ -737,8 +740,11 @@ export function createApprovalService(deps: ApprovalDeps) {
             if (!before || !fp || !isSkillSharePayload(fp.payload) || fp.payload.place !== ask.place || fp.payload.name !== ask.name) continue
             if (before.state === 'pending' && fp.hash === hashNow) { existing = c.id; return }
             // Asked again (rewritten, or after 「断る」): the earlier request can no longer be approved.
+            const stale = approvalNext(before.state, 'mark_stale')
+            // A sent-back one is not made stale (it waits for its requester): as before, only a pending one moves.
+            if (!stale.ok) continue
             const t = writer.transition(member.companyId, {
-              recordId: c.id, action: 'mark_stale', expectedVersion: before.version, to: 'stale', fields: { next_actor: null },
+              recordId: c.id, action: 'mark_stale', expectedVersion: before.version, to: stale.to, fields: { next_actor: null },
               actor: { id: member.userId, kind: 'human' as const, source: null }, note: 'Skill を直して頼み直したため、前のお願いは古くなりました',
               notify: [str(before.fields.assignee) ?? ''].filter(u => u && u !== member.userId),
             })
@@ -923,7 +929,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         const reasonProblem = approvalReasonProblem(b.reason)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
         const reason = (b.reason as string).normalize('NFC')
-        if (a.state !== 'pending') return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
+        const approving = approvalNext(a.state, 'approve')
+        if (!approving.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
         const match = fixed.matches(member.companyId, 'approval', a.row.id, b.hash)
         if (!match.ok) return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' })
         let fixedPayload: ApprovalPayload
@@ -939,7 +946,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (skillShareStatus(member.companyId, a, fixedPayload).superseded) return refuse('conflict', SKILL_ASK_SUPERSEDED.error, { code: SKILL_ASK_SUPERSEDED.code })
           // Nothing runs on the server: the approver's app places exactly these files (approvals.md "Skills asked to be shared").
           const t = writer.transition(member.companyId, {
-            recordId: a.row.id, action: 'approve', expectedVersion: a.version, to: 'approved', fields: { next_actor: null },
+            recordId: a.row.id, action: 'approve', expectedVersion: a.version, to: approving.to, fields: { next_actor: null },
             actor: { id: member.userId, kind: 'human' as const, source: null, onBehalfOf: stand.onBehalfOf }, note: reason, decisionReason: reason, notify: [a.requestedBy],
           })
           if (!t.ok) return writeFailure(t)
@@ -967,7 +974,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (role === null) return false
           const asNow = { ...member, role }
           const again = load(asNow, a.row.id)
-          if (!again || again.state !== 'pending' || !standing(asNow, again).ok) return false
+          if (!again || !approvalNext(again.state, 'approve').ok || !standing(asNow, again).ok) return false
           return !payload.record || readsNow(asNow, companyData.forCompany(member.companyId), payload.record.id)
         }
         const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow)
@@ -984,10 +991,15 @@ export function createApprovalService(deps: ApprovalDeps) {
           return readsRecordNow(companyData.forCompany(member.companyId), member, target, deps.roleOf)
         }
 
-        const settle = (to: ApprovalState, fields: Record<string, LedgerValue>, note: string, decision: boolean) => writer.transition(member.companyId, {
-          recordId: a.row.id, action: to === 'approved' ? 'approve' : to === 'stale' ? 'mark_stale' : 'mark_failed', expectedVersion: a.version, to,
-          fields: { next_actor: null, ...fields }, actor, note, ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
-        })
+        // How the send ended, as the machine moves the request from the state it was approved in (pending).
+        const settle = (action: 'approve' | 'mark_stale' | 'mark_failed', fields: Record<string, LedgerValue>, note: string, decision: boolean) => {
+          const next = approvalNext(a.state, action)
+          if (!next.ok) return { ok: false as const, reason: 'stale' as const }
+          return writer.transition(member.companyId, {
+            recordId: a.row.id, action, expectedVersion: a.version, to: next.to,
+            fields: { next_actor: null, ...fields }, actor, note, ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
+          })
+        }
         // The card after the send: built for the approver as they are now (the role read again), never the role of before.
         const after = async () => {
           const role = deps.roleOf(member.companyId, member.userId)
@@ -1004,13 +1016,13 @@ export function createApprovalService(deps: ApprovalDeps) {
           const op = isObj(result.body.operation) ? result.body.operation as unknown as PluginOperationRecordView : null
           if (STALE_CODES.has(code)) {
             const staleText = deps.outsideWords(member.companyId, payload.plugin.id).staleApproval
-            const t = settle('stale', {}, staleText, false)
+            const t = settle('mark_stale', {}, staleText, false)
             if (!t.ok) logError('approvals', 'Marking an approval stale failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
             return refuse('conflict', staleText, { code, ...(await after().then(v => (v ? { approval: v } : {}))) })
           }
           if (op) {
             // Sent and refused, or not known to have arrived: the approval is used (never retried automatically).
-            const t = settle('failed', { result_operation_id: op.id }, reason, false)
+            const t = settle('mark_failed', { result_operation_id: op.id }, reason, false)
             if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
             const card = await after()
             const body = shownTo(op) ? result.body : Object.fromEntries(Object.entries(result.body).filter(([k]) => k !== 'operation'))
@@ -1021,10 +1033,10 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         const operation = result.value
         if (operation.state !== 'applied') {
-          const t = settle('failed', { result_operation_id: operation.id }, reason, false)
+          const t = settle('mark_failed', { result_operation_id: operation.id }, reason, false)
           if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
         } else {
-          const t = settle('approved', { result_operation_id: operation.id }, reason, true)
+          const t = settle('approve', { result_operation_id: operation.id }, reason, true)
           if (!t.ok) logError('approvals', 'Marking an approval approved failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
           else await recordDecision(member, a, reason)
         }
@@ -1044,10 +1056,11 @@ export function createApprovalService(deps: ApprovalDeps) {
         if (!stand.ok) return refuse('forbidden', 'この承認のお願いを差し戻せるのは、決められた人だけです', { code: 'NOT_APPROVER' })
         const reasonProblem = approvalReasonProblem(b.reason)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
-        if (a.state !== 'pending') return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
+        const sending = approvalNext(a.state, 'send_back')
+        if (!sending.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
         const note = (b.reason as string).normalize('NFC')
         const input = {
-          recordId: a.row.id, action: 'send_back', expectedVersion: a.version, to: 'sent_back',
+          recordId: a.row.id, action: 'send_back', expectedVersion: a.version, to: sending.to,
           actor: { id: member.userId, kind: 'human' as const, source: null, onBehalfOf: stand.onBehalfOf }, note, decisionReason: note, notify: [a.requestedBy],
         }
         let t = writer.transition(member.companyId, { ...input, fields: { next_actor: a.requestedBy } })
@@ -1079,7 +1092,9 @@ export function createApprovalService(deps: ApprovalDeps) {
         const isRequester = a.requestedBy === member.userId
         const approves = a.state === 'pending' && standing(member, a).ok
         if (!isRequester && !approves) return refuse('forbidden', '「同じもの」にできるのは、お願いした人か承認する人だけです', { code: 'NOT_APPROVER' })
-        if (a.state !== 'pending' && !(isRequester && a.state === 'sent_back')) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
+        // An approver reaches here only for a pending request (`approves`); the requester also for a sent-back one.
+        const same = approvalNext(a.state, 'same_as_existing')
+        if (!same.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
         const fp = pluginPayloadOf(member.companyId, a.row.id)
         if (!fp || !fp.payload.create || fp.payload.record !== null) return refuse('bad-request', '新しく作るお願いではありません', { code: 'NOT_A_CREATE' })
         const handle = companyData.forCompany(member.companyId)
@@ -1098,7 +1113,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         const isBundle = implementsInterface(currentTypes(handle.records).get(target.type)?.definition, 'bundle')
         const input = {
-          recordId: a.row.id, action: 'same_as_existing', expectedVersion: a.version, to: 'withdrawn', fields: { next_actor: null },
+          recordId: a.row.id, action: 'same_as_existing', expectedVersion: a.version, to: same.to, fields: { next_actor: null },
           links: isBundle ? { bundle: [target.id] } : undefined,
           actor: { id: member.userId, kind: 'human' as const, source: null }, note: SAME_AS_NOTE,
           notify: [a.requestedBy, str(a.fields.assignee) ?? ''].filter(u => u && u !== member.userId),
@@ -1125,9 +1140,10 @@ export function createApprovalService(deps: ApprovalDeps) {
         const a = load(member, id)
         if (!a) return notFound()
         if (a.requestedBy !== member.userId) return refuse('forbidden', '取り下げられるのは、お願いした人だけです', { code: 'NOT_REQUESTER' })
-        if (a.state !== 'pending' && a.state !== 'sent_back') return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
+        const withdrawing = approvalNext(a.state, 'withdraw')
+        if (!withdrawing.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
         const t = writer.transition(member.companyId, {
-          recordId: a.row.id, action: 'withdraw', expectedVersion: a.version, to: 'withdrawn', fields: { next_actor: null },
+          recordId: a.row.id, action: 'withdraw', expectedVersion: a.version, to: withdrawing.to, fields: { next_actor: null },
           actor: { id: member.userId, kind: 'human', source: null }, note: '取り下げました', notify: [str(a.fields.assignee) ?? ''].filter(Boolean),
         })
         if (!t.ok) return writeFailure(t)

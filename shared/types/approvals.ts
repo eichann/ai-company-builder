@@ -8,7 +8,9 @@
 import type { ApproverRule } from '../core/approvals'
 import type { PluginFieldValue } from './plugins'
 
-export type ApprovalState = 'pending' | 'approved' | 'sent_back' | 'stale' | 'withdrawn' | 'failed'
+/** The request's state: the closed set of shared/core/approval-machine.ts (where it moves, and only there). */
+export type { ApprovalState } from '../core/approval-machine'
+import type { ApprovalState } from '../core/approval-machine'
 
 /** One field of the fixed content, in ACB's words (labels and shown values from the record's type). */
 export interface ApprovalFieldView {
