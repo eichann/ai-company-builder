@@ -339,3 +339,17 @@ function base(): Json {
 function toRow(d: Json): Json {
   return { ...base(), id: d.id, occurrenceId: d.occurrence_id, attempt: d.attempt, userId: d.user_id }
 }
+
+describe('実行係がいま受けられないだけの断りは、回の試みに数えない（Codex の点検）', () => {
+  it('BUSY・CAPACITY・DAILY_LIMIT で断られても、その回は次の見回りでまた配られる（3回で使い切らない）', async () => {
+    await dueAtNight(['cd-alice'])
+    const codes = ['CAPACITY', 'BUSY', 'DAILY_LIMIT', 'CAPACITY']
+    const starter = fakeCloudRunnerStarter(() => ({ accepted: false, code: codes.shift() ?? 'CAPACITY' }))
+    const { dispatch } = dispatchWith(starter)
+    for (let i = 0; i < CLOUD_ATTEMPTS_PER_OCCURRENCE + 1; i++) {
+      expect(dispatch.scan(CO), `scan ${i + 1}`).toBe(1)
+      await dispatch.startReserved(CO)
+    }
+    expect(starter.asked).toHaveLength(CLOUD_ATTEMPTS_PER_OCCURRENCE + 1)
+  })
+})

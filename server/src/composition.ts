@@ -33,6 +33,8 @@ import { companyFileViews } from './adapters/company-files'
 import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
 import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
 import { sqliteJobRunSteps } from './adapters/sqlite/job-run-steps'
+import { httpCloudRunner } from './adapters/cloud-runner-http'
+import { createCloudRunnerConnection } from './services/jobs/cloud-runner-connection'
 import type { CloudRunnerStarter } from './ports/cloud-runner'
 import { createCloudDispatch, nightAfterQuota } from './services/jobs/cloud-dispatch'
 import { createCloudRuns } from './services/jobs/cloud-runs'
@@ -46,7 +48,7 @@ import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
 import { diskPluginShelf } from './adapters/plugin-shelf'
-import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey } from './lib/config'
+import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey, cloudRunnerSetup } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
@@ -244,7 +246,12 @@ export interface ServiceOptions {
   cloudRunnerStarter?: CloudRunnerStarter | null
 }
 
-export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), options: ServiceOptions = {}) {
+export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), givenOptions: ServiceOptions = {}) {
+  // The member runners' Worker (クラウド実行): from the environment unless a caller (a test) gave its own starter. Not set up
+  // (no URL, key or runner key): no starter, and the dispatch reserves nothing.
+  const runnerSetup = givenOptions.cloudRunnerStarter === undefined ? cloudRunnerSetup() : null
+  const runnerHttp = runnerSetup ? httpCloudRunner(runnerSetup) : null
+  const options: ServiceOptions = { ...givenOptions, cloudRunnerStarter: givenOptions.cloudRunnerStarter !== undefined ? givenOptions.cloudRunnerStarter : runnerHttp }
   // Every storage step that can take a private folder away from someone runs inside
   // holdingTickets.track, or throws (lib/reader-change-gate.ts, private-folders.md "Access removed").
   const readerChanges = createReaderChangeGate()
@@ -573,7 +580,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // only where cloud runs are set up. The member's own connection is the runner's to know (its start answers
     // `NOT_CONNECTED`); ACB keeps no mark of it, so here it is the deployment's. Bound late: the dispatch is built below.
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
-    handoff: options.cloudRunnerStarter ? {
+    // Only once the runner runs works (`CLOUD_RUNNER_WORKS=on`): until then it gives a work's claim back, and offering
+    // would hand the same work out every 15 minutes for nothing.
+    handoff: options.cloudRunnerStarter && (givenOptions.cloudRunnerStarter !== undefined || process.env.CLOUD_RUNNER_WORKS === 'on') ? {
       connected: () => true,
       offer: offer => cloudDispatch.offerWork(offer),
     } : null,
@@ -1102,6 +1111,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStops: member => agentStops.policyFor(member),
     log: safeLog,
   })
+  // 「自分の契約をつなぐ」: the member's own page on their runner, and whether it is connected (never the login).
+  const cloudRunnerConnection = createCloudRunnerConnection({ connections: runnerHttp, aiStops: member => agentStops.policyFor(member), log: safeLog })
   // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
   const cloudRuns = createCloudRuns({
     ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
@@ -1154,6 +1165,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   return {
     cloudRuns,
     cloudHandover,
+    cloudRunnerConnection,
     ...connectorsLane,
     ...inboxLane,
     ...pluginsLane,

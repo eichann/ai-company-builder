@@ -110,3 +110,23 @@ export type CloudRunnerStartAnswer =
 export interface CloudRunnerStarter {
   start(request: CloudRunnerStartRequest): Promise<CloudRunnerStartAnswer>
 }
+
+/**
+ * The member's own connection to their runner (their subscription's login lives in the runner, sealed; ACB never holds it):
+ * the page they connect on, and what ACB may show of it.
+ */
+/** What the member's screen reads of their runner (never the login). */
+export interface CloudRunnerConnectionView {
+  connected: boolean
+  /** Which subscription is connected (the runner's names), or null. */
+  cli: 'claude' | 'codex' | null
+  expiresAt: string | null
+  quotaWaitUntil: string | null
+  lastRunAt: string | null
+}
+
+export interface CloudRunnerConnections {
+  /** The page the member connects their subscription on (valid 15 minutes, once). */
+  connectLink(companyId: string, userId: string, label: string): Promise<string>
+  status(companyId: string, userId: string): Promise<CloudRunnerConnectionView | null>
+}

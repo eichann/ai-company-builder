@@ -135,8 +135,11 @@ export function createRunMachine(deps: MachineDeps) {
    * before it sends anything), the stop, and — with no await after them — the deadline and the
    * lease the renew answered; then the run is saved as sent, and one send.
    */
-  async function finishOnce(run: ActiveRun, body: FinishBody, done: RunnerEnd): Promise<Step> {
+  async function finishOnce(run: ActiveRun, body: FinishBody, done: RunnerEnd, retryable = false): Promise<Step> {
     const renewed = await acb.renew(run.runId, run.generation)
+    // No answer at all, from a step that can read its result again (`tick`), while the lease is well ahead: the next step
+    // tries again (Codex on the runner's wiring) — a refusal or a lease near its end still ends here, and nothing was sent.
+    if (renewed === null && retryable && run.leaseUntilMs - deps.nowMs() > LEASE_SAFETY_MS && deps.nowMs() < run.deadlineMs) return { kind: 'working', run }
     if (!renewed || renewed.status !== 200 || !renewed.data) return ended('lease-lost', run.runId, renewed?.code ?? 'NO_ANSWER')
     if (renewed.data.generation !== run.generation) return ended('lease-lost', run.runId, 'GENERATION_CHANGED')
     if (await acb.stopped()) return ended('stopped', run.runId, 'AI_STOPPED')
@@ -174,8 +177,22 @@ export function createRunMachine(deps: MachineDeps) {
       log.line('runner.claimed', { run: run.runId, generation: run.generation, inputs: c.inputs.length, minutes })
 
       if (c.inputs.length === 0) return finishOnce(run, { outcome: 'done', jobResult: 'nothing' }, 'nothing-found')
-      // A continuation (Level 2–3): the confirmed meetings are read as their notes, never again; the rest as they are.
-      const inputs = continuationInputs(c.inputs, c.confirmed)
+      // A continuation (Level 2–3): the confirmed meetings are read as their notes, never again; the rest as they are —
+      // each one's minutes read now through the runner's route (only a meeting the turn named; a read that fails is a
+      // temporary failure: tried again later, never run on a meeting without its text).
+      const done = new Set((c.confirmed ?? []).map(s => s.key))
+      const read: typeof c.inputs = []
+      for (const m of c.inputs) {
+        if (done.has(m.id) || m.text !== null || !acb.minutes) { read.push(m); continue }
+        const text = (await acb.minutes(m.id)) ?? (await acb.minutes(m.id))
+        if (text === null) return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: 'MINUTES_NOT_READ' } }, 'temporary-failure')
+        read.push({ ...m, text })
+        // Reading takes time: the lease renewed (a refusal ends here, nothing reported) and the time left checked again.
+        const kept = await acb.renew(run.runId, run.generation)
+        if (!kept || kept.status !== 200 || !kept.data || kept.data.generation !== run.generation) return ended('lease-lost', run.runId, kept?.code ?? 'NO_ANSWER')
+        if (deps.nowMs() >= run.deadlineMs - MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
+      }
+      const inputs = continuationInputs(read, c.confirmed)
       if (nowMs >= run.deadlineMs) return ended('out-of-time', run.runId, 'TIME_LIMIT')
 
       // The procedure, at the version the job was approved with, or the AI is not started.
@@ -249,15 +266,15 @@ export function createRunMachine(deps: MachineDeps) {
 
       const answer = readCliAnswer(run.cli, work)
       if (answer.kind === 'quota') {
-        const step = await finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: QUOTA_WAIT_CODE } }, 'quota-wait')
+        const step = await finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: QUOTA_WAIT_CODE } }, 'quota-wait', true)
         return step.kind === 'ended' ? { ...step, quota: true } : step
       }
-      if (answer.kind === 'failed') return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: answer.code } }, 'temporary-failure')
+      if (answer.kind === 'failed') return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: answer.code } }, 'temporary-failure', true)
       // Only the checked shape goes back, never one that repeats a login. Inputs were found: 「nothing」 is not an answer.
       const result = parseJobRunResult(answerValue(answer.text))
       if (result === null || result === 'nothing') return toPerson(run, 'RESULT_NOT_A_RESULT')
       if (carriesSecret(`${result.title}\n${result.summary ?? ''}`)) return toPerson(run, 'RESULT_HAS_SECRET')
-      return finishOnce(run, { outcome: 'done', jobResult: result }, 'finished')
+      return finishOnce(run, { outcome: 'done', jobResult: result }, 'finished', true)
     },
   }
 }

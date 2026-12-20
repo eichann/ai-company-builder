@@ -26,15 +26,18 @@
  *   POST /job-runs/:runId/handover { generation }            the PC hands its `auto` job's run over to the member's cloud runner
  *   GET  /me/job-occurrences/:occurrenceId/progress         where an `auto` job's occurrence stands (its one line)
  *   GET  /cloud-limits | PUT /cloud-limits { … }           owner/admin: the company's cloud limits (defaults: today's values)
+ *   GET  /me/cloud-runner                                  whether the caller's own subscription is connected to their runner
+ *   POST /me/cloud-runner/connect                          the caller's one-time page to connect it (the login goes to the runner only)
  */
 import { Hono, type Context } from 'hono'
 import { JOB_ACCEPT_HEADER, JOB_ACCEPT_SEPARATE, JOB_NEEDS_NEWER_APP, JOB_SCHEMAS_HEADER, parseJobOccurrenceKinds, parseJobSchemasHeader } from '../../shared/core/jobs'
 import { services } from '../composition'
 import { refusal as respondRefusal } from './respond'
 import { companyMember, serviceBody } from './guards'
+import { getUsersByIds } from '../lib/auth'
 
 export const jobsRoute = new Hono()
-const { jobs, jobRuns, jobRetry, aiRuns, cloudHandover } = services
+const { jobs, jobRuns, jobRetry, aiRuns, cloudHandover, cloudRunnerConnection } = services
 
 /** The definition schemas the caller reads (jobs.md "Shapes this build does not know"; absent = schema 1). */
 const reads = (c: Context) => parseJobSchemasHeader(c.req.header(JOB_SCHEMAS_HEADER))
@@ -198,5 +201,22 @@ jobsRoute.get('/cloud-limits', companyMember, async (c) => {
 jobsRoute.put('/cloud-limits', companyMember, serviceBody, async (c) => {
   const result = cloudHandover.setLimits(c.var.member, c.var.body)
   if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+jobsRoute.get('/me/cloud-runner', companyMember, async (c) => {
+  const result = await cloudRunnerConnection.status(c.var.member)
+  if (!result.ok) return refusal(c, result)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: result.value })
+})
+
+jobsRoute.post('/me/cloud-runner/connect', companyMember, async (c) => {
+  const m = c.var.member
+  // The member's own name on the runner's page: a forwarded link shows whose runner it is before anyone pastes a login.
+  const user = getUsersByIds([m.userId]).get(m.userId)
+  const result = await cloudRunnerConnection.connectLink(m, user?.name ?? user?.email ?? 'あなた')
+  if (!result.ok) return refusal(c, result)
+  c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: result.value })
 })

@@ -1004,6 +1004,8 @@ function cloudProblems(trigger: JobTrigger, check: JobCheck, run: JobRun, grant:
   if (grant.writes.area !== 'none') problems.push('grant.writes.CLOUD_NONE')
   if (grant.outbound !== 'none') problems.push('grant.outbound.CLOUD_NONE')
   if (grant.deliverTo) problems.push('grant.deliverTo.CLOUD_NONE')
+  // The runner stops a minute early and starts nothing with less than a minute left: fewer than three could never run.
+  if (grant.limits.minutes < 3) problems.push('grant.limits.CLOUD_TOO_SHORT')
 }
 
 /** A job allowed to run in the cloud (schema 6, placement `cloud`). */

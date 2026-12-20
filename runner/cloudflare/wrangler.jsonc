@@ -1,7 +1,7 @@
 // The cloud runner, Level 1 (runner/cloudflare/src/worker.ts). Trial name: acb-runner-l1 (workers.dev only).
 //
 // Local:   npx wrangler@4.176.0 dev            (Docker builds the sandbox image; .dev.vars holds the secret)
-// Deploy:  npx wrangler@4.176.0 deploy         (then: wrangler secret put RUNNER_CREDENTIAL_ROOT, piped, never typed on screen)
+// Deploy:  npx wrangler@4.176.0 deploy         (then: wrangler secret put RUNNER_CREDENTIAL_ROOT and CLOUD_RUNNER_KEY, piped, never typed on screen)
 // Remove:  npx wrangler@4.176.0 delete
 //
 // Caps: one container per member (one Durable Object per runner id), size `basic` (set in code: DO-managed containers
@@ -25,7 +25,7 @@
     "RUNNER_QUOTA_WAIT_MINUTES": "60"
   },
   "secrets": {
-    "required": ["RUNNER_CREDENTIAL_ROOT"]
+    "required": ["RUNNER_CREDENTIAL_ROOT", "CLOUD_RUNNER_KEY"]
   },
   "durable_objects": {
     "bindings": [

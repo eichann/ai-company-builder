@@ -43,6 +43,7 @@ export const JOB_STEPS_MAX = 50
 export interface ContinueRunLike {
   state: string
   claimExpiresAt: string | null
+  retryAt?: string | null
 }
 
 export type ContinueRefusal =
@@ -70,7 +71,10 @@ export function continueWhyNot(i: {
   if (!i.occurrenceRunsIt || i.run === null) return 'NOT_RUNNING'
   const live = i.run.state === 'running' && i.run.claimExpiresAt !== null && Date.parse(i.run.claimExpiresAt) > i.nowMs
   if (live) return 'HELD'
-  const lost = i.reason === 'handover' ? i.run.state === 'open' : i.run.state === 'running'
+  // Handed over (or continued before): given back (`open`), or a temporary failure whose retry time has come — the PC may be
+  // gone, so the cloud takes it up again (Codex on the runner's wiring). Lost: still `running` with its lease run out.
+  const retryDue = i.run.state === 'retry_later' && !!i.run.retryAt && Date.parse(i.run.retryAt) <= i.nowMs
+  const lost = i.reason === 'handover' ? i.run.state === 'open' || retryDue : i.run.state === 'running'
   if (!lost) return 'NOT_LOST'
   if (i.unsettled) return 'RESULT_UNKNOWN'
   if (i.deadlineMs - i.nowMs < CLOUD_CONTINUE_MIN_LEFT_MS) return 'TOO_LATE'
