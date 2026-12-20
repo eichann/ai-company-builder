@@ -61,6 +61,7 @@ export function listedUserIds(row: ListedRow): string[] {
   return [...candidates].filter(id => listIncludes(subjects, id))
 }
 import type { Member } from './access'
+import type { Role } from '../../shared/core/roles'
 
 /**
  * Is the member in this audience (null = no audience: everyone is)? Owners and admins always. An audience
@@ -217,7 +218,7 @@ export function primed<T extends RecordAccessRow>(reader: RecordReader, rows: T[
  * For "who should hear of a change" (services/record-signal.ts).
  */
 export function recordReaders(
-  companyId: string, row: RecordAccessRow, members: Array<{ userId: string; role: string }>, scopes: ScopeWithRules[],
+  companyId: string, row: RecordAccessRow, members: Array<{ userId: string; role: Role }>, scopes: ScopeWithRules[],
   concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
   // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
@@ -238,7 +239,7 @@ export function readsRecordNow(
     records: { byIds(ids: string[]): Array<RecordAccessRow & { removedAt: string | null }>; settings(): { enabled: boolean } }
     scopes: { listWithRules(): ScopeWithRules[] }
   },
-  member: Member, recordId: string, roleOf: (companyId: string, userId: string) => string | null,
+  member: Member, recordId: string, roleOf: (companyId: string, userId: string) => Role | null,
   concerned?: ConcernedReading,
 ): boolean {
   // The company's records switched off: nothing of a record is answered, as the record routes refuse (Codex round 2).

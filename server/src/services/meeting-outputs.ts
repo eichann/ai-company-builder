@@ -32,6 +32,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { recordReader, recordReaders } from './record-access'
 import type { ActorInput } from './record-engine/types'
 import { RECORDS_DISABLED, recordSummaries } from './records'
+import type { Role } from '../../shared/core/roles'
 
 /** The record id an item key gives (its type's prefix): one record per meeting, type and key. */
 export function meetingOutputId(digest: TokenDigest, type: string, meetingId: string, key: string): string {
@@ -71,7 +72,7 @@ export interface MeetingOutputServiceDeps {
   /** The engine's action (cancel / retract), as the owner/admin who merges. */
   act: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<{ record: RecordSummary; entry: LedgerEntry | null }>>
   /** The company's members with their roles (who reads a duplicate and the kept one). */
-  members: (companyId: string) => Array<{ userId: string; role: string }>
+  members: (companyId: string) => Array<{ userId: string; role: Role }>
 }
 
 /** The note on a merged duplicate; `kept` only when every reader of the duplicate reads it too. */

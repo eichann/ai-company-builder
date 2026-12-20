@@ -16,6 +16,7 @@ import type { PluginManifest } from '../../shared/core/plugin-declaration'
 import type { PluginInstallRow } from '../ports/plugins'
 import { recordReader } from './record-access'
 import type { PluginServiceDeps } from './plugin-service-common'
+import type { Role } from '../../shared/core/roles'
 
 /**
  * A contract-3 connector's declaration closes the relay to its service: nothing passes, so it has no read scope. The one
@@ -31,7 +32,7 @@ export function createPluginRelayScope(deps: Pick<PluginServiceDeps, 'companyDat
    * themselves, or able to read the folder of a named department. An empty scope
    * lets nobody in. No per-record filtering inside it (owner decision).
    */
-  function inReadScope(companyId: string, userId: string, role: string, install: PluginInstallRow): boolean {
+  function inReadScope(companyId: string, userId: string, role: Role, install: PluginInstallRow): boolean {
     const entries = companyData.forCompany(companyId).plugins.readScope(install.pluginId, install.connectionId)
     if (entries.some(e => e.type === 'user' && e.id === userId)) return true
     const departments = entries.filter(e => e.type === 'department').map(e => e.id)

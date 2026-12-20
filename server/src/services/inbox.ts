@@ -68,6 +68,7 @@ import { memberReads, seenWorkFrom } from './message-work'
 import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWriteResult } from './record-engine'
 import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 import { logCode, logErrorName, logId, logInfo, logWarn, type Fixed } from '../lib/error-log'
+import type { Role } from '../../shared/core/roles'
 
 /** How far before its window each poll also lists (mail that shows up late keeps its earlier time). */
 export const INBOX_POLL_OVERLAP_MS = 10 * 60_000
@@ -186,7 +187,7 @@ export interface InboxDeps {
   writer: Pick<ServiceRecordWriter, 'create' | 'transition' | 'retitle'>
   /** 名寄せ (identity.md): the 相手 an address is, as that member may see it. */
   resolveAddress: (member: Member, address: string) => Outcome<{ person: string[]; company: string[] }>
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /** The members' own addresses (mail is matched to members by them). */
   memberAddresses: (companyId: string) => Array<{ userId: string; email: string }>
   /** The task settings: the reply 目安 and the company's holidays (task-settings.ts). */

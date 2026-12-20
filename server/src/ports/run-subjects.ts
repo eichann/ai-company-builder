@@ -12,6 +12,7 @@
  */
 import type { AiRunSubjectKind } from '../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
+import type { Role } from '../../shared/core/roles'
 
 /**
  * The kinds of subject a run can have (`AI_RUN_SUBJECT_KINDS`): `record` — what
@@ -44,7 +45,7 @@ export interface RunSubject {
 export interface RunSubjectMember {
   companyId: string
   userId: string
-  role: string
+  role: Role
 }
 
 /** What a claim may start from: the procedure it is pinned to (a business plugin step's; null for a core step). */

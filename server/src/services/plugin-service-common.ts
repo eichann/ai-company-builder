@@ -14,6 +14,7 @@ import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import type { PluginShelf } from './plugin-shelf'
 import { typeHistory } from './record-index'
+import type { Role } from '../../shared/core/roles'
 
 export const PLUGINS_FORBIDDEN = 'つなぎ先のプラグインを設定できるのは、オーナーと管理者だけです'
 
@@ -156,7 +157,7 @@ export interface PluginServiceDeps {
   companyKey: (companyId: string, keyId: string) => PluginKeyInfo | null
   isMember: (companyId: string, userId: string) => boolean
   /** The member's role in the company, or null. */
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /**
    * Turn the relay's read-only switch on for the service (owner 0.21: once the
    * connector is on, writes to it go only through the typed operations).

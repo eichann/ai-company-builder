@@ -69,6 +69,7 @@ import { titleWords } from './plugin-operation-similar'
 import { createSourceSlots, type SourceSlots } from './source-slots'
 import type { OutsideWords } from './outside-words'
 import { implementsInterface } from '../../shared/core/record-types'
+import type { Role } from '../../shared/core/roles'
 
 const TYPE = 'approval'
 export const APPROVAL_NOT_FOUND = { error: '承認のお願いが見つかりません', code: 'APPROVAL_NOT_FOUND' }
@@ -123,7 +124,7 @@ export interface ApprovalDeps {
   decisions: { record(member: Member, actor: ActorInput, body: unknown): Promise<Outcome<unknown>> }
   /** 「使う機能」 決めたこと is on: off, an approval leaves no 「〇〇を承認」 decision (records.md "Features on and off"). Absent → on. */
   decisionsOn?: (companyId: string) => boolean
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /** Owners and admins of the company (member ids). */
   admins: (companyId: string) => string[]
   managedFolders: (companyId: string, userId: string) => string[]

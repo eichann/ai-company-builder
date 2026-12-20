@@ -158,6 +158,12 @@ test('the counter finds raw console calls, record reads through any name, local 
     "  const k = r.kind; const { kind } = r",
     "  return [k === 'unknown', kind === 'server-error', r['kind'] === 'unknown', ['unknown', 'server-error'].includes(r.kind), ['refused'].includes(r.kind)]",
     '}',
+    "import { memberNow, type Member } from './access'",
+    "export const byHand: Member = { companyId: 'a', userId: 'u', role: 'owner' }",
+    "export const spread = (m: Member): Member[] => [{ ...m, role: 'admin' }, memberNow(() => 'member', 'a', 'u') ?? m]",
+    "export const notAMember = { companyId: 'a', userId: 'u', role: 'owner' }",
+    "export const inferred = (r: 'owner' | 'admin' | 'member') => [{ companyId: 'a', userId: 'u', role: r }, { companyId: 'a', userId: 'u', role: 'manager' }]",
+    "export const inferredSpread = (m: { companyId: string; userId: string }, role: 'admin') => [{ ...m, role }, { ...m }]",
     'export const d1 = new Date(0).toISOString().slice(0, 10)',
     'export const d2 = new Date(0).toISOString().substring(0, 10)',
     'export const d3 = new Date(0).toISOString().substr(0, 10)',
@@ -176,7 +182,8 @@ test('the counter finds raw console calls, record reads through any name, local 
     '10 console', '11 record-read-boolean', '11 record-read-boolean',
     '15 send-kind-judged', '15 send-kind-judged', '16 send-kind-judged', '2 send-outcome-union',
     '20 send-kind-judged', '20 send-kind-judged', '20 send-kind-judged', '20 send-kind-judged',
-    '22 utc-day', '23 utc-day', '24 utc-day',
+    '23 member-by-hand', '24 member-by-hand', '26 member-by-hand', '27 member-by-hand',
+    '28 utc-day', '29 utc-day', '30 utc-day',
     '4 console', '6 record-read-boolean', '6 record-read-boolean', '8 record-read-boolean', '9 console',
   ])
 })

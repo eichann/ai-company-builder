@@ -36,12 +36,13 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow } from '../ports/jobs'
 import type { Transactions } from '../ports/transactions'
-import type { Member } from './access'
+import { memberNow, type Member } from './access'
 import { CHAIN_STOP_REMINDED, companyNow } from './notifications'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { isSetWatchDefinition, setGuardRefusal, setOccurrenceShown, setWatchEvent, setWatchKindKnown, setWatchMarkKey, setWatchMarked, setWatchReviewKeyToo, setWatchRowsOf, type MinutesReviewId } from './job-set-watch'
 import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
+import type { Role } from '../../shared/core/roles'
 
 /** Ledger rows of a watched record the scan reads per job and clock tick (the rest next tick, from the cursor). */
 export const EVENT_ROWS_PER_TICK = 500
@@ -62,7 +63,7 @@ export interface JobEventDeps {
   transactions: Transactions
   clock: Clock
   ids: IdGenerator
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   timeZoneOf: (companyId: string) => string
   /** A business plugin step's states that run as 「AI の番」 (absent: the type's own AI-only states alone). */
   aiStepStates?: AiStepStates
@@ -164,10 +165,7 @@ export function createJobEvents(deps: JobEventDeps) {
   /** Jobs whose reminder check failed last time (logged once while it keeps failing). */
   const remindFailing = new Set<string>()
 
-  const memberOf = (companyId: string, userId: string): Member | null => {
-    const role = deps.roleOf(companyId, userId)
-    return role === null ? null : { companyId, userId, role }
-  }
+  const memberOf = (companyId: string, userId: string): Member | null => memberNow(deps.roleOf, companyId, userId)
 
   /**
    * Whether a change of the job's watched record is its event (the parts that need the record), at the event: the

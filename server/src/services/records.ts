@@ -35,6 +35,7 @@ import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
 import { whoAndWhenOnlySummary } from './readable-row'
 import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView } from './source-fields'
+import type { Role } from '../../shared/core/roles'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
 export const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }
@@ -98,7 +99,7 @@ export interface RecordServiceDeps {
    * The member's role now (null = no longer a member): read again after an await before answering
    * (second authorization review #3). Without it the role the request started with stands.
    */
-  roleOf?: (companyId: string, userId: string) => string | null
+  roleOf?: (companyId: string, userId: string) => Role | null
   /**
    * The 相手 records the caller is told are one with these (名寄せ, services/identities.ts `sameActor`: their group as the
    * caller sees it — live, readable, tied through readable members only). For `actor` queries; absent → the record alone.
