@@ -154,6 +154,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/plugins/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)
     'services/plugin-operation-checks.ts': 3,    // plugin-operation: precheck before every send, both entrances
     'services/record-ai-tokens.ts': 1,     // consultation-token
+    'services/works/works.ts': 1,          // unattended-run: a stopped member's 任せた仕事 is never offered to the cloud
   }
   it('判定を聞く所は、ファイルごとに数えて決めたとおり（1つでも外すと落ちる）', () => {
     const asks = /aiStopCovers\(|\baiStopped\(|\bstoppedForAi\(|\baiStop\(/

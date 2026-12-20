@@ -131,7 +131,9 @@ import { createReaderChangeGate } from './lib/reader-change-gate'
 import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
-import { logError, logId, logWarn } from './lib/error-log'
+import { logError, logId, logWarn, safeLog } from './lib/error-log'
+import { sqliteWorks } from './adapters/sqlite/works'
+import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginShelf } from './services/plugins'
 import { createPluginService } from './services/plugins'
@@ -1288,6 +1290,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // 見える人のまとまり (server.md "Groups"): owners/admins keep them; rules name them.
     groups: createGroupService({ ...repos, ...shared }),
+    // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in; the member's session only.
+    // The cloud is not offered to works until the dispatch's contract is wired (a work then runs on the PC only).
+    works: createWorkService({
+      ...shared, works: sqliteWorks(conn), memberships: repos.memberships, aiStops: member => agentStops.policyFor(member), log: safeLog,
+    }),
     jobs,
     jobProposals,
     jobRuns,
