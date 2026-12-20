@@ -31,6 +31,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { createServiceRecordWriter } from '../../src/services/record-engine'
 import { MEETING_READ_REQUEST_ACTION } from '../../../shared/core/minutes'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { insertRun } from '../helpers/run-move'
 
 const CO = 'rs-co'
 const BASE = `/api/companies/${CO}`
@@ -173,7 +174,7 @@ describe('what the app and the member\'s own AI get', () => {
 
   it('決めたこと off: their AI, by itself, records none; in a consultation it does', async () => {
     db.pragma('foreign_keys = OFF')
-    sqliteCompanyData(db).forCompany(CO).aiRuns.insert({
+    insertRun(sqliteCompanyData(db).forCompany(CO).aiRuns, {
       id: 'rs-run', subject: { kind: 'record', id: 'task-none' }, step: 'minutes-reading', userId: 'rs-alice', state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: 'conv-rs',
       claimExpiresAt: TS, failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: TS, updatedAt: TS, closedAt: null,
     })

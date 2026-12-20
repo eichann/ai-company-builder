@@ -42,6 +42,7 @@ import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { JobMadeBefore, JobOccurrenceView, JobSetReportView, MyJobOccurrenceView } from '../../shared/types/jobs'
 import type { AiRunRow } from '../ports/ai-runs'
+import { nextRun } from '../../shared/core/ai-run-machine'
 import type { Clock } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow, JobVersionRow } from '../ports/jobs'
@@ -255,9 +256,10 @@ export function createJobRetry(deps: JobRetryDeps) {
 
   /** The previous run closed for good (its tokens fenced, its own 「もう一度」 refused): the next claim makes a new run. */
   function closeRun(handle: CompanyData, run: AiRunRow, at: string): boolean {
-    if (run.closedAt !== null) return true
-    const closed: AiRunRow = { ...run, state: 'done', deviceId: null, claimExpiresAt: null, retryAt: null, closedAt: at, updatedAt: at }
-    if (!handle.aiRuns.update(closed, { generation: run.generation, state: run.state })) return false
+    const closed = nextRun(run, { kind: 'closed', at })
+    // Closed already (done): nothing to close.
+    if (!closed.ok) return true
+    if (!handle.aiRuns.update(closed.move)) return false
     handle.aiRuns.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: 'done', code: 'RETRIED', at })
     return true
   }

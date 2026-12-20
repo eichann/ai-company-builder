@@ -1475,8 +1475,8 @@ async function seed(): Promise<World> {
   db.prepare("INSERT INTO member_group_members (company_id, group_id, user_id, added_at, added_by) VALUES (?, 'group-other-1', ?, ?, ?)")
     .run(other, otherMember, expires, USER.outsider)
   // An execution run of the other company's member, waiting for reconciliation (rows as services/ai-runs.ts writes them).
-  db.prepare(`INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, created_at, updated_at)
-    VALUES (?, 'run-other-1', 'deal-other001', 'task-prep', ?, 'waiting_reconcile', 1, ?, ?)`).run(other, otherMember, expires, expires)
+  db.prepare(`INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, failure_class, created_at, updated_at)
+    VALUES (?, 'run-other-1', 'deal-other001', 'task-prep', ?, 'waiting_reconcile', 1, 'unknown-result', ?, ?)`).run(other, otherMember, expires, expires)
   db.prepare(`INSERT INTO ai_run_operations (company_id, run_id, key, fingerprint, kind, state, generation, created_at, updated_at)
     VALUES (?, 'run-other-1', 'k1', 'f', 'plugin-operation', 'unknown', 1, ?, ?)`).run(other, expires, expires)
   // A 「ブラウザ操作」 plan of the other company's member, claimed, and its permitted execution holding its target

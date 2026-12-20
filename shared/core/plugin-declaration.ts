@@ -221,7 +221,7 @@ export const CALL_TEXT_INPUT_MAX = 2000
 /** A text input's closed list of values (`choices`): at most this many, each this long at most. */
 export const CALL_INPUT_CHOICES_MAX = 50
 export const CALL_INPUT_CHOICE_LENGTH_MAX = 100
-/** What an outside error code means to ACB (`errors.map`): the core's own failure classes, each with its place to go (`failureDestination`). */
+/** What an outside error code means to ACB (`errors.map`): the core's own failure classes, each with its place to go (a run's `finish`, shared/core/ai-run-machine.ts `nextRun`). */
 export const CALL_FAILURE_KINDS = AI_RUN_FAILURE_CLASSES
 export type CallFailureKind = AiRunFailureClass
 /** What an outside status means to ACB (`result.map`). */

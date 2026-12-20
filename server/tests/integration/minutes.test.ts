@@ -611,7 +611,7 @@ describe('stuck reading and the switches', () => {
   it('an unknown outside result still holds the run after a press: a person reconciles it first', async () => {
     const run = { id: 'run-press-unknown', recordId: 'meeting-pressunknown1', step: 'minutes-reading' }
     const now = ts()
-    db.prepare(`INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, created_at, updated_at) VALUES (?, ?, ?, ?, 'mn-sato', 'waiting_reconcile', 1, ?, ?)`).run(CO, run.id, run.recordId, run.step, now, now)
+    db.prepare(`INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, failure_class, created_at, updated_at) VALUES (?, ?, ?, ?, 'mn-sato', 'waiting_reconcile', 1, 'unknown-result', ?, ?)`).run(CO, run.id, run.recordId, run.step, now, now)
     services.aiRuns.askedAgain(CO, run.recordId, run.step)
     expect((db.prepare('SELECT state FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, run.id) as Json).state).toBe('waiting_reconcile')
     db.prepare('DELETE FROM ai_runs WHERE company_id = ? AND id = ?').run(CO, run.id)
