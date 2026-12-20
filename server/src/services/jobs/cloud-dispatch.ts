@@ -4,18 +4,21 @@
  * The server runs no AI here (11/20): it writes a short reservation and asks the cloud to start the member's runner, which
  * then claims the occurrence through its own route (PR 3) like a PC would.
  *
+ * - **May it go now** (`mayGo`, the one judgement the reservation and the start both ask): due (or running with a run nobody
+ *   holds any more), its job active, approved and accepted at that version, the company's jobs not stopped, the member still
+ *   in the company and their unattended runs not stopped (`aiStopCovers(…, 'cloud-run')`), inside the night (`CLOUD_NIGHT`,
+ *   company time), not while their subscription waits for its quota, within the member's night caps (runs, approved minutes).
  * - **The clock's part** (`scan`, per company, fast, nothing outside): close what is over (an occurrence no longer waiting,
- *   a delivery not claimed by its deadline → `lapsed`), then reserve each occurrence that may go now — due (or running with a
- *   run nobody holds any more), its job active, approved and accepted at that version, the company's jobs not stopped, the
- *   member still in the company and their unattended runs not stopped (`aiStopCovers(…, 'cloud-run')`), inside the night
- *   (`CLOUD_NIGHT`, company time), within the member's night caps (runs, approved minutes), not while their subscription
- *   waits for its quota, one delivery per member at a time and a few per company, a few tries per occurrence at most. The
- *   database refuses a second open delivery of an occurrence or a member, so two clocks or a restart make none twice.
- * - **The start** (`startReserved`, never awaited by the clock): for each reserved delivery not asked yet, a one-time pass
- *   (only its sha256 is kept, written before the call: a start whose answer is lost is never asked again with another pass)
- *   and the starter's call. Accepted → `started` with the runner's id; refused → `refused` with its code, and `QUOTA_WAIT`
- *   → `quota_wait` until the time the runner said (or the next night): no other occurrence of that member is handed out
- *   before it. A throw or no answer leaves it reserved until its deadline. No starter configured → nothing is ever reserved.
+ *   a delivery not claimed by its deadline → `lapsed`), then — in one transaction with the company's count — reserve what may
+ *   go: one delivery per member at a time and a few per company, a few tries per occurrence at most. The database refuses a
+ *   second open delivery of an occurrence or a member, so two clocks or a restart make none twice.
+ * - **The start** (`startReserved`, never awaited by the clock, never rejects): each reserved delivery not asked yet is asked
+ *   again first (a reservation made at 06:59 or before a stop never starts after it; past its deadline it lapses), then given
+ *   a one-time pass — only its sha256 is kept, written once before the call, so a start whose answer is lost is never asked
+ *   again with another pass — and started. Accepted → `started` with the runner's id; refused → `refused` with its code;
+ *   `QUOTA_WAIT` → the member's subscription waits until the time the runner said (or the next night), kept apart from the
+ *   delivery (an answer that comes after it lapsed still counts): no delivery of theirs is made before it. A throw or no
+ *   answer leaves it reserved until its deadline. No starter configured → nothing is ever reserved.
  * - **What is not here**: deciding whether the run may go on (the claim's checks, `job-runs.ts`, at the runner's claim),
  *   any retry a person makes (「もう一度」 is the occurrence's), any paid road.
  */
@@ -29,8 +32,9 @@ import type { CloudDeliveryRepository, CloudDeliveryRow, CloudRunnerStarter } fr
 import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
 import type { JobOccurrenceRow } from '../../ports/jobs'
 import type { TokenDigest } from '../../ports/key-broker'
-import { logCode, logErrorName, logId, type SafeLog } from '../../lib/error-log'
 import type { RunSubjectMember } from '../../ports/run-subjects'
+import type { Transactions } from '../../ports/transactions'
+import { logCode, logErrorName, logId, type SafeLog } from '../../lib/error-log'
 import { companyTimeToUtc } from '../job-occurrences'
 import type { Role } from '../../../shared/core/roles'
 
@@ -47,6 +51,7 @@ export interface CloudDispatchDeps {
   /** The cloud's starter; null = cloud runs are not set up on this server: nothing is ever reserved. */
   starter: CloudRunnerStarter | null
   clock: Clock
+  transactions: Transactions
   ids: Pick<IdGenerator, 'newId' | 'newToken'>
   /** sha256 (hex) of a pass: only that is stored. */
   tokenDigest: TokenDigest
@@ -58,6 +63,8 @@ export interface CloudDispatchDeps {
 }
 
 const OPEN_STATES = ['reserved', 'started', 'claimed'] as const
+
+type Go = { code: string } | { code: null; member: RunSubjectMember; definition: JobDefinition; night: string }
 
 export function createCloudDispatch(deps: CloudDispatchDeps) {
   const { companyData, deliveries, clock } = deps
@@ -76,8 +83,8 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     return r.state !== 'open' && !(r.state === 'retry_later' && r.retryAt !== null && Date.parse(r.retryAt) <= nowMs)
   }
 
-  /** Why an occurrence is not to be handed out now (a short code for the log), or null. */
-  function whyNot(handle: CompanyData, occ: JobOccurrenceRow, nowMs: number): { code: string; definition?: JobDefinition } | { code: null; definition: JobDefinition } {
+  /** The occurrence and its job: why not to hand it out now (a short code), or its definition. */
+  function whyNot(handle: CompanyData, occ: JobOccurrenceRow, nowMs: number): { code: string } | { code: null; definition: JobDefinition } {
     if (occ.state !== 'due' && occ.state !== 'running') return { code: 'NOT_WAITING' }
     if (nowMs >= Date.parse(occ.expiresAt)) return { code: 'EXPIRED' }
     const definition = definitionOf(handle, occ)
@@ -91,6 +98,37 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     return { code: null, definition }
   }
 
+  /** The member's subscription still waits for its quota (`waitForQuota`, whichever delivery's answer said so). */
+  function quotaWaits(companyId: string, userId: string, nowMs: number): boolean {
+    const until = deliveries.quotaWaitUntil(companyId, userId)
+    return until !== null && Date.parse(until) > nowMs
+  }
+
+  /** The member's night caps leave room for a run of `minutes` approved minutes (`counted`: the night's deliveries). */
+  function nightRoom(counted: readonly CloudDeliveryRow[], minutes: number): boolean {
+    return counted.length < CLOUD_NIGHT_RUNS_PER_MEMBER && counted.reduce((n, d) => n + d.minutes, 0) + minutes <= CLOUD_NIGHT_MINUTES_PER_MEMBER
+  }
+
+  /**
+   * Whether an occurrence may go to its member's runner now — asked by the reservation and again by the start. `counting`:
+   * the delivery being started, one of the night's already (not counted twice).
+   */
+  function mayGo(companyId: string, handle: CompanyData, occ: JobOccurrenceRow, nowMs: number, counting: CloudDeliveryRow | null): Go {
+    const night = cloudNightOf(companyNow(nowMs, deps.timeZoneOf(companyId)))
+    if (night === null) return { code: 'NOT_NIGHT' }
+    const found = whyNot(handle, occ, nowMs)
+    if (found.code !== null) return { code: found.code }
+    const definition = found.definition
+    const role = deps.roleOf(companyId, definition.actingUser)
+    if (role === null) return { code: 'OWNER_LEFT' }
+    const member: RunSubjectMember = { companyId, userId: definition.actingUser, role }
+    if (aiStopCovers(deps.aiStops(member), 'cloud-run')) return { code: 'AI_STOPPED' }
+    if (quotaWaits(companyId, member.userId, nowMs)) return { code: 'QUOTA_WAIT' }
+    const counted = deliveries.ofNight(companyId, member.userId, night).filter(d => d.id !== counting?.id)
+    if (!nightRoom(counted, definition.grant.limits.minutes)) return { code: 'NIGHT_LIMIT' }
+    return { code: null, member, definition, night }
+  }
+
   /** Close the company's open deliveries that are over: an occurrence that moved on, a start not claimed in time. */
   function settle(companyId: string, handle: CompanyData, nowMs: number): void {
     const at = new Date(nowMs).toISOString()
@@ -102,54 +140,37 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     }
   }
 
-  /** The member's subscription still waits for its quota (a delivery's `quota_until` not reached). */
-  function quotaWaits(companyId: string, userId: string, nowMs: number): boolean {
-    const q = deliveries.latestQuotaWait(companyId, userId)
-    return q !== null && q.quotaUntil !== null && Date.parse(q.quotaUntil) > nowMs
-  }
-
-  /** The member's night caps leave room for a run of `minutes` approved minutes. */
-  function nightRoom(companyId: string, userId: string, night: string, minutes: number): boolean {
-    const counted = deliveries.ofNight(companyId, userId, night)
-    return counted.length < CLOUD_NIGHT_RUNS_PER_MEMBER
-      && counted.reduce((n, d) => n + d.minutes, 0) + minutes <= CLOUD_NIGHT_MINUTES_PER_MEMBER
-  }
-
   /** The clock's part for one company: settle, then reserve. The number of deliveries reserved. */
   function scan(companyId: string): number {
     if (!deps.starter) return 0
     const handle = companyData.forCompany(companyId)
     const nowMs = clock.nowMs()
     settle(companyId, handle, nowMs)
-    const night = cloudNightOf(companyNow(nowMs, deps.timeZoneOf(companyId)))
-    if (night === null) return 0
-    let open = deliveries.open(companyId).length
-    let made = 0
+    if (cloudNightOf(companyNow(nowMs, deps.timeZoneOf(companyId))) === null) return 0
     const at = new Date(nowMs).toISOString()
-    for (const occ of [...handle.jobs.dueOccurrences(SCAN_LIMIT), ...handle.jobs.runningOccurrences(SCAN_LIMIT)]) {
-      if (open >= CLOUD_RUNS_AT_ONCE_PER_COMPANY) break
-      const found = whyNot(handle, occ, nowMs)
-      if (found.code !== null || !found.definition) continue
-      const definition = found.definition
-      const role = deps.roleOf(companyId, definition.actingUser)
-      const member: RunSubjectMember | null = role === null ? null : { companyId, userId: definition.actingUser, role }
-      if (!member || aiStopCovers(deps.aiStops(member), 'cloud-run')) continue
-      const tries = deliveries.ofOccurrence(companyId, occ.id)
-      if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state)) || tries.length >= CLOUD_ATTEMPTS_PER_OCCURRENCE) continue
-      if (quotaWaits(companyId, member.userId, nowMs)) continue
-      if (!nightRoom(companyId, member.userId, night, definition.grant.limits.minutes)) continue
-      const row: CloudDeliveryRow = {
-        companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: member.userId,
-        state: 'reserved', deadlineAt: new Date(nowMs + CLOUD_CLAIM_WITHIN_MS).toISOString(), night, minutes: definition.grant.limits.minutes,
-        runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, createdAt: at, updatedAt: at,
+    // One transaction: the company's count is read and the reservations written together (another server's scan waits).
+    return deps.transactions.run(() => {
+      let open = deliveries.open(companyId).length
+      let made = 0
+      for (const occ of [...handle.jobs.dueOccurrences(SCAN_LIMIT), ...handle.jobs.runningOccurrences(SCAN_LIMIT)]) {
+        if (open >= CLOUD_RUNS_AT_ONCE_PER_COMPANY) break
+        const go = mayGo(companyId, handle, occ, nowMs, null)
+        if (go.code !== null) continue
+        const tries = deliveries.ofOccurrence(companyId, occ.id)
+        if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state)) || tries.length >= CLOUD_ATTEMPTS_PER_OCCURRENCE) continue
+        const row: CloudDeliveryRow = {
+          companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: go.member.userId,
+          state: 'reserved', deadlineAt: new Date(nowMs + CLOUD_CLAIM_WITHIN_MS).toISOString(), night: go.night, minutes: go.definition.grant.limits.minutes,
+          runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, createdAt: at, updatedAt: at,
+        }
+        // The database's open indexes refuse a second one of the occurrence or the member (another clock got there first).
+        if (!deliveries.insert(row)) continue
+        open++
+        made++
+        deps.log.info('cloud-dispatch', 'delivery reserved', { company: logId(companyId), delivery: logId(row.id), occurrence: logId(occ.id), attempt: row.attempt })
       }
-      // The database's open indexes refuse a second one of the occurrence or the member (another clock got there first).
-      if (!deliveries.insert(row)) continue
-      open++
-      made++
-      deps.log.info('cloud-dispatch', 'delivery reserved', { company: logId(companyId), delivery: logId(row.id), occurrence: logId(occ.id), attempt: row.attempt })
-    }
-    return made
+      return made
+    })
   }
 
   /** The next night's start after a quota ran out without a time (company time → UTC). */
@@ -162,41 +183,64 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     return companyTimeToUtc(start, zone)
   }
 
-  /** Ask the cloud to start each reserved delivery of the company not asked yet. Never throws; never awaited by the clock. */
+  /** One reserved delivery: asked again, given its pass (once), started; its answer kept. True when started. */
+  async function startOne(starter: CloudRunnerStarter, companyId: string, d: CloudDeliveryRow): Promise<boolean> {
+    const handle = companyData.forCompany(companyId)
+    const nowMs = clock.nowMs()
+    const at = new Date(nowMs).toISOString()
+    const occ = handle.jobs.occurrence(d.occurrenceId)
+    const go: Go = nowMs >= Date.parse(d.deadlineAt) ? { code: 'NOT_CLAIMED' } : occ ? mayGo(companyId, handle, occ, nowMs, d) : { code: 'OCCURRENCE_MOVED_ON' }
+    if (go.code !== null) {
+      deliveries.move(companyId, d.id, ['reserved'], { state: go.code === 'NOT_CLAIMED' ? 'lapsed' : 'ended', outcomeCode: go.code }, at)
+      deps.log.info('cloud-dispatch', 'delivery not started', { company: logId(companyId), delivery: logId(d.id), code: logCode(go.code) })
+      return false
+    }
+    const pass = deps.ids.newToken()
+    // The pass's hash first, and only once (two starts at the same time: one wins): a start whose answer is lost is never
+    // asked again with another pass — it lapses at its deadline.
+    if (!deliveries.issuePass(companyId, d.id, deps.tokenDigest.digest(pass), at)) return false
+    let answer: Awaited<ReturnType<CloudRunnerStarter['start']>>
+    try {
+      answer = await starter.start({ deliveryId: d.id, companyId, userId: d.userId, occurrenceId: d.occurrenceId, attempt: d.attempt, deadlineAt: d.deadlineAt, pass })
+    } catch (error) {
+      deps.log.warn('cloud-dispatch', 'start not answered', { company: logId(companyId), delivery: logId(d.id), error: logErrorName(error) })
+      return false
+    }
+    const now = clock.now()
+    if (answer.accepted) {
+      const moved = deliveries.move(companyId, d.id, ['reserved'], { state: 'started', runnerId: answer.runnerId, externalStartId: answer.externalStartId }, now)
+      deps.log.info('cloud-dispatch', 'runner started', { company: logId(companyId), delivery: logId(d.id) })
+      return moved
+    }
+    const code = /^[A-Z0-9_]{1,60}$/.test(answer.code) ? answer.code : 'START_REFUSED'
+    if (code === 'QUOTA_WAIT') {
+      const told = answer.quotaWaitUntil ? Date.parse(answer.quotaWaitUntil) : NaN
+      const until = Number.isFinite(told) && told > clock.nowMs() ? new Date(told).toISOString() : nextNight(companyId, clock.nowMs())
+      // The member's wait is kept whatever became of this delivery meanwhile (an answer that came after it lapsed too).
+      deliveries.waitForQuota(companyId, d.userId, until, now)
+      deliveries.move(companyId, d.id, ['reserved'], { state: 'quota_wait', outcomeCode: code, quotaUntil: until }, now)
+    } else {
+      deliveries.move(companyId, d.id, ['reserved'], { state: 'refused', outcomeCode: code }, now)
+    }
+    deps.log.info('cloud-dispatch', 'start refused', { company: logId(companyId), delivery: logId(d.id), code: logCode(code) })
+    return false
+  }
+
+  /** Ask the cloud to start each reserved delivery of the company not asked yet, side by side. Never rejects. */
   async function startReserved(companyId: string): Promise<number> {
     const starter = deps.starter
     if (!starter) return 0
-    let started = 0
-    for (const d of deliveries.open(companyId)) {
-      if (d.state !== 'reserved' || d.passHash !== null) continue
-      const pass = deps.ids.newToken()
-      const at = clock.now()
-      // The pass's hash first: a start whose answer is lost is never asked again with another pass (it lapses instead).
-      if (!deliveries.move(companyId, d.id, ['reserved'], { passHash: deps.tokenDigest.digest(pass) }, at)) continue
-      let answer: Awaited<ReturnType<CloudRunnerStarter['start']>>
-      try {
-        answer = await starter.start({ deliveryId: d.id, companyId, userId: d.userId, occurrenceId: d.occurrenceId, attempt: d.attempt, deadlineAt: d.deadlineAt, pass })
-      } catch (error) {
-        deps.log.warn('cloud-dispatch', 'start not answered', { company: logId(companyId), delivery: logId(d.id), error: logErrorName(error) })
-        continue
-      }
-      const now = clock.now()
-      if (answer.accepted) {
-        if (deliveries.move(companyId, d.id, ['reserved'], { state: 'started', runnerId: answer.runnerId, externalStartId: answer.externalStartId }, now)) started++
-        deps.log.info('cloud-dispatch', 'runner started', { company: logId(companyId), delivery: logId(d.id) })
-        continue
-      }
-      const code = /^[A-Z0-9_]{1,60}$/.test(answer.code) ? answer.code : 'START_REFUSED'
-      if (code === 'QUOTA_WAIT') {
-        const told = answer.quotaWaitUntil ? Date.parse(answer.quotaWaitUntil) : NaN
-        const until = Number.isFinite(told) && told > clock.nowMs() ? new Date(told).toISOString() : nextNight(companyId, clock.nowMs())
-        deliveries.move(companyId, d.id, ['reserved'], { state: 'quota_wait', outcomeCode: code, quotaUntil: until }, now)
-      } else {
-        deliveries.move(companyId, d.id, ['reserved'], { state: 'refused', outcomeCode: code }, now)
-      }
-      deps.log.info('cloud-dispatch', 'start refused', { company: logId(companyId), delivery: logId(d.id), code: logCode(code) })
+    try {
+      const reserved = deliveries.open(companyId).filter(d => d.state === 'reserved' && d.passHash === null)
+      const results = await Promise.all(reserved.map(d => startOne(starter, companyId, d).catch((error: unknown) => {
+        deps.log.warn('cloud-dispatch', 'start failed', { company: logId(companyId), delivery: logId(d.id), error: logErrorName(error) })
+        return false
+      })))
+      return results.filter(Boolean).length
+    } catch (error) {
+      deps.log.warn('cloud-dispatch', 'starts failed', { company: logId(companyId), error: logErrorName(error) })
+      return 0
     }
-    return started
   }
 
   return {

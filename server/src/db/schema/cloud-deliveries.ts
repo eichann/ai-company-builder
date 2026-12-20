@@ -53,4 +53,14 @@ export const cloudDeliverySchema = `
     CREATE TRIGGER IF NOT EXISTS ai_cloud_deliveries_closed BEFORE UPDATE ON ai_cloud_deliveries
       WHEN OLD.state NOT IN ${OPEN}
       BEGIN SELECT RAISE(ABORT, 'ai_cloud_deliveries: a closed delivery never changes'); END;
+
+    -- A member's subscription waits for its quota until then (the runner said its limit was used up): no delivery of theirs
+    -- is made before it, whichever delivery's answer told it (one that lapsed meanwhile included). Only moves later.
+    CREATE TABLE IF NOT EXISTS ai_cloud_quota_waits (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL,
+      until TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, user_id)
+    );
 `

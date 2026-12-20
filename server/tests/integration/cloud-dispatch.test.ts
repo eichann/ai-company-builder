@@ -23,6 +23,7 @@ import { jobsRoute } from '../../src/routes/jobs'
 import { services } from '../../src/composition'
 import { sqliteCloudDeliveries } from '../../src/adapters/sqlite/cloud-deliveries'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds, sha256TokenDigest } from '../../src/adapters/system'
 import { createCloudDispatch, CLOUD_ATTEMPTS_PER_OCCURRENCE } from '../../src/services/jobs/cloud-dispatch'
 import { CLOUD_NIGHT_RUNS_PER_MEMBER, CLOUD_RUNS_AT_ONCE_PER_COMPANY } from '../../../shared/core/cloud-run-limits'
@@ -68,7 +69,7 @@ function dispatchWith(starter: ReturnType<typeof fakeCloudRunnerStarter> | null)
   const lines: string[] = []
   const line = (tag: string, what: string, fields?: Record<string, unknown>) => { lines.push(`[${tag}] ${what} ${JSON.stringify(fields ?? {})}`) }
   const dispatch = createCloudDispatch({
-    companyData: sqliteCompanyData(db), deliveries, starter, clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
+    companyData: sqliteCompanyData(db), deliveries, starter, transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
     tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo',
     roleOf: (co, user) => (db.prepare('SELECT role FROM memberships WHERE company_id = ? AND user_id = ?').get(co, user) as Json)?.role ?? null,
     aiStops: member => services.agentStops.policyFor(member),
@@ -107,7 +108,7 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
-  for (const t of ['ai_cloud_deliveries', 'ai_job_occurrences', 'ai_job_versions', 'ai_jobs', 'notifications', 'agent_stops']) db.prepare(`DELETE FROM ${t}`).run()
+  for (const t of ['ai_cloud_deliveries', 'ai_cloud_quota_waits', 'ai_job_occurrences', 'ai_job_versions', 'ai_jobs', 'notifications', 'agent_stops']) db.prepare(`DELETE FROM ${t}`).run()
   db.prepare("DELETE FROM ai_runs WHERE subject_kind = 'occurrence'").run()
 })
 
@@ -150,7 +151,7 @@ describe('クラウドの仕事の回は、夜のあいだだけ本人の実行�
     expect(a.scan(CO)).toBe(0)
     // The database itself refuses a second open one of the occurrence.
     const [d] = rows()
-    expect(deliveries.insert({ ...toRow(d), id: 'cdl.second', attempt: 2 })).toBe(false)
+    expect(deliveries.insert({ ...toRow(d), id: 'cdl.second', attempt: 2, userId: 'cd-bob' })).toBe(false)
     expect(rows()).toHaveLength(1)
   })
 
@@ -188,6 +189,15 @@ describe('クラウドの仕事の回は、夜のあいだだけ本人の実行�
     expect(dispatch.scan(CO)).toBe(0)
   })
 
+  it('1晩の時間（承認された分）の上限を超えて配らない', async () => {
+    await dueAtNight(['cd-alice'], 30)
+    const { dispatch } = dispatchWith(fakeCloudRunnerStarter())
+    // 100 minutes counted already this night: another 30 would pass 120.
+    deliveries.insert({ ...base(), id: 'cdl.longpast', occurrenceId: 'occ.' + '9'.repeat(32), attempt: 1, minutes: 100 })
+    deliveries.move(CO, 'cdl.longpast', ['reserved'], { state: 'ended' }, new Date().toISOString())
+    expect(dispatch.scan(CO)).toBe(0)
+  })
+
   it('1晩の回数の上限を超えて配らない', async () => {
     const jobs = await dueAtNight(['cd-alice'], 5)
     const { dispatch } = dispatchWith(fakeCloudRunnerStarter())
@@ -212,10 +222,74 @@ describe('クラウドの仕事の回は、夜のあいだだけ本人の実行�
     // Later the same night: nothing more for alice.
     vi.setSystemTime(new Date('2026-12-20T15:00:00Z'))
     expect(dispatch.scan(CO)).toBe(0)
+    // After the time it said (the next night, and the occurrence still waiting): handed out again.
+    db.prepare("UPDATE ai_job_occurrences SET expires_at = '2026-12-23T00:00:00.000Z' WHERE company_id = ?").run(CO)
+    vi.setSystemTime(new Date('2026-12-21T13:30:00Z'))
+    expect(dispatch.scan(CO)).toBe(1)
+  })
+
+  it('枠待ちの答えが、予約が切れたあとに届いても、その人の待ちは守る', async () => {
+    await dueAtNight(['cd-alice'])
+    let release: (a: Json) => void = () => {}
+    const starter = fakeCloudRunnerStarter()
+    const { dispatch } = dispatchWith(starter)
+    starter.start = async (request) => { starter.asked.push(request); return new Promise(resolve => { release = resolve }) }
+    dispatch.scan(CO)
+    const pending = dispatch.startReserved(CO)
+    // The delivery lapses before the answer comes.
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    dispatch.scan(CO)
+    expect(rows()[0].state).toBe('lapsed')
+    release({ accepted: false, code: 'QUOTA_WAIT', quotaWaitUntil: '2026-12-21T13:00:00.000Z' })
+    await pending
+    expect(deliveries.quotaWaitUntil(CO, 'cd-alice')).toBe('2026-12-21T13:00:00.000Z')
+    expect(dispatch.scan(CO)).toBe(0)
+  })
+
+  it('予約のあと起動の前に止められたら、起動しない。同時に2回起動を頼んでも、合言葉は1つだけ', async () => {
+    await dueAtNight(['cd-alice'])
+    const starter = fakeCloudRunnerStarter()
+    const { dispatch } = dispatchWith(starter)
+    dispatch.scan(CO)
+    expect(services.agentStops.stop(owner(), { userId: 'cd-alice', tool: 'write' }).ok).toBe(true)
+    expect(await dispatch.startReserved(CO)).toBe(0)
+    expect(starter.asked).toHaveLength(0)
+    expect(rows()[0]).toMatchObject({ state: 'ended', outcome_code: 'AI_STOPPED' })
+    db.prepare('DELETE FROM agent_stops').run()
+    db.prepare('DELETE FROM ai_cloud_deliveries').run()
+    dispatch.scan(CO)
+    await Promise.all([dispatch.startReserved(CO), dispatch.startReserved(CO)])
+    expect(starter.asked).toHaveLength(1)
+    expect(rows()[0].pass_hash).toBe(sha256TokenDigest.digest(starter.asked[0].pass))
+    // Another server's start of the same delivery: its pass is never written over the first one.
+    deliveries.insert({ ...base(), id: 'cdl.twice', occurrenceId: 'occ.' + '7'.repeat(32), userId: 'cd-bob' })
+    expect(deliveries.issuePass(CO, 'cdl.twice', 'e'.repeat(64), new Date().toISOString())).toBe(true)
+    expect(deliveries.issuePass(CO, 'cdl.twice', 'f'.repeat(64), new Date().toISOString())).toBe(false)
+    expect(deliveries.byId(CO, 'cdl.twice')?.passHash).toBe('e'.repeat(64))
   })
 
   it('PC で引き受けられている回（実行権が生きている）や、クラウドでない仕事の回は配らない。起動の口が無ければ何も予約しない', async () => {
     const [job] = await dueAtNight(['cd-alice'])
+    // A PC job's due occurrence (placement a, the same check and Skill): never the dispatch's.
+    const pcMade = await as('cd-owner', 'POST', '/jobs', {
+      definition: {
+        schema: 1, name: 'PC の確認', actingUser: 'cd-bob', trigger: { every: 'day', at: '09:00', businessDaysOnly: false },
+        check: { kind: 'new_meetings', titleWords: [] }, run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: SHELF } }, placement: 'a',
+        missed: { policy: 'latest_only', expiresAfterMinutes: 1440 },
+        grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 15, runsPerDay: 1 } },
+      },
+    })
+    const pcJob = pcMade.body.data.id
+    expect((await as('cd-owner', 'POST', `/jobs/${pcJob}/approve`, { version: 1 })).status).toBe(200)
+    expect((await as('cd-bob', 'POST', `/me/jobs/${pcJob}/accept`, { version: 1 })).status).toBe(200)
+    vi.setSystemTime(new Date('2026-12-21T00:10:00Z'))
+    services.jobOccurrences.makeOccurrences(CO)
+    vi.setSystemTime(new Date('2026-12-21T13:30:00Z'))
+    expect(occOf(pcJob).state).toBe('due')
+    db.prepare("UPDATE ai_job_occurrences SET state = 'skipped' WHERE company_id = ? AND job_id <> ?").run(CO, pcJob)
+    expect(dispatchWith(fakeCloudRunnerStarter()).dispatch.scan(CO)).toBe(0)
+    db.prepare("UPDATE ai_job_occurrences SET state = 'due', expires_at = '2026-12-23T00:00:00.000Z' WHERE company_id = ? AND job_id = ?").run(CO, job)
+    db.prepare("UPDATE ai_job_occurrences SET state = 'skipped' WHERE company_id = ? AND (job_id = ? OR due_slot LIKE '2026-12-21%')").run(CO, pcJob)
     expect(dispatchWith(null).dispatch.scan(CO)).toBe(0)
     const occ = occOf(job).id
     const now = new Date().toISOString()
