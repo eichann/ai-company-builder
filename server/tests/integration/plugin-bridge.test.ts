@@ -453,6 +453,7 @@ describe('⑤ 相談の AI と口の答えを並べる（同じ人・同じ記�
     expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
     const pick = (r: Json) => ({ id: r.id, type: r.type, title: r.title, state: r.state, version: r.version, fields: r.fields })
     expect(pick(viaDoor.value.value.record)).toEqual(pick(viaAi.body.data.record))
+    expect(viaDoor.value.value.record).toMatchObject({ id: rec, state: 'open', version: 1, fields: { assignee: member.userId, owner: colleague.userId, stage: 'proposal' } })
   })
 
   it('同じ：一覧で読むと、同じ記録が同じ数だけ', async () => {
@@ -461,6 +462,7 @@ describe('⑤ 相談の AI と口の答えを並べる（同じ人・同じ記�
     expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
     expect(viaDoor.value.value.total).toBe(viaAi.body.data.total)
     expect(viaDoor.value.value.records.map((r: Json) => r.id).sort()).toEqual(viaAi.body.data.records.map((r: Json) => r.id).sort())
+    expect(viaDoor.value.value.records.map((r: Json) => r.id)).toEqual(expect.arrayContaining([deal, rec]))
   })
 
   it('違う①：⑤は会社の記録なら型を問わず読める。口はプラグインの型だけ（範囲の付け方が違う）', async () => {
@@ -474,6 +476,8 @@ describe('⑤ 相談の AI と口の答えを並べる（同じ人・同じ記�
     // This screen speaks bridge 1: no names from the door at all. On bridge 2 the door names only the ids asked that
     // sit in a handed person field of a record the person reads (operations-handed.test.ts, people.names).
     expect(await bridge(member, 'people.names', { ids: [member.userId, colleague.userId] })).toEqual(REFUSED)
+    const viaDoor = await bridge(member, 'records.get', { recordId: rec })
+    expect(viaDoor.ok && 'people' in viaDoor.value.value, 'the door adds no names to a read').toBe(false)
   })
 
   it('違う③：同じ操作でも、⑤は「本体の画面」、口（橋）は「プラグイン」として via で分かれる', async () => {
@@ -484,15 +488,23 @@ describe('⑤ 相談の AI と口の答えを並べる（同じ人・同じ記�
     expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
     // win: no via (so screen and run) and `who` without ai — ⑤ is refused as an AI, the door as not via plugin.
     const w = versionOf(rec)
-    expect((await ai('POST', `/item/${rec}/actions/win`, { expectedVersion: w })).status).toBe(403)
+    expect((await ai('POST', `/item/${rec}/actions/win`, { expectedVersion: w })).body.code).toBe('NOT_ALLOWED')
     expect(await bridge(member, 'records.act', { recordId: rec, action: 'win', expectedVersion: w })).toEqual(REFUSED)
     expect(versionOf(rec)).toBe(w)
-    // set_next: via [screen, plugin, run], who [assignee, ai] — both may.
-    expect((await ai('POST', `/item/${rec}/actions/set_next`, { expectedVersion: w, args: { next_step: '電話' } })).status).toBe(200)
-    expect((await bridge(member, 'records.act', { recordId: rec, action: 'set_next', expectedVersion: w + 1, args: { next_step: '訪問' } })).ok).toBe(true)
+    // hold: via [screen, plugin] — ⑤ is the core's screen (a consultation, no run), so it may; a run may not (above).
+    expect((await ai('POST', `/item/${rec}/actions/hold`, { expectedVersion: w, args: { next_step: '待つ' } })).status).toBe(200)
+    // set_next: via [screen, plugin, run], who [assignee, ai] — both may, and the ledger tells them apart: the AI in
+    // that conversation, or the person through the plugin.
+    expect((await ai('POST', `/item/${rec}/actions/set_next`, { expectedVersion: w + 1, args: { next_step: '電話' } })).status).toBe(200)
+    expect((await bridge(member, 'records.act', { recordId: rec, action: 'set_next', expectedVersion: w + 2, args: { next_step: '訪問' } })).ok).toBe(true)
+    const h = services.recordEngine.history(member, rec)
+    expect(h.ok, JSON.stringify(h)).toBe(true)
+    const [byDoor, byAi] = h.value.entries.filter((e: Json) => e.action === 'set_next').slice(-2).reverse()
+    expect({ kind: byAi.actorKind, cause: byAi.cause }).toEqual({ kind: 'ai', cause: 'ai' })
+    expect({ kind: byDoor.actorKind, cause: byDoor.cause }).toEqual({ kind: 'human', cause: 'plugin' })
   })
 
-  it('違う④：断りの形が違う。⑤は理由の符号ごと（無い記録は RECORD_NOT_FOUND）、口はどれも同じ1つの断り', async () => {
+  it('違う④：無い記録の断りの形が違う。⑤は理由の符号（RECORD_NOT_FOUND）、口は範囲の外と同じ1つの断り', async () => {
     expect((await ai('GET', '/item/deal-0000000000000000')).body.code).toBe('RECORD_NOT_FOUND')
     expect(await bridge(member, 'records.get', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
   })
