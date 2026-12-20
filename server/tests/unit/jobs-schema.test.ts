@@ -146,6 +146,9 @@ const LATER_TABLES = [
 const LATER_INDEXES = [
   // shared/core/approval-machine.ts: an approval request's state moves only as its machine allows.
   'record_state_approval_v1_update',
+  // shared/core/ai-run-machine.ts: a run's state and the columns that go with it agree.
+  'ai_runs_shape_v1_insert',
+  'ai_runs_shape_v1_update',
   // shared/core/roles.ts: a member's and an invitation's role is owner, admin or member only.
   'memberships_role_known_insert',
   'memberships_role_known_update',

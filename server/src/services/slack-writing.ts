@@ -29,7 +29,7 @@ import { WRITING_SAMPLE_TEXT_MAX, type WritingAudience, type WritingSample } fro
 import type { CompanyDataSource } from '../ports/company-data'
 import type { AcbSendsOf, SentHistoryRead, SentHistoryState, SentSamplesReader, SentSamplesRead, ThreadParty } from '../ports/sent-samples'
 import type { SlackDataSource } from '../ports/slack'
-import { sentByAcb } from './acb-sends'
+import { sentByAcb } from './mail'
 import type { SlackClient, SlackResult } from './slack-client'
 import { slackFeaturesOf, SLACK_FEATURE_SCOPES, SLACK_OWN_SEARCH_DAYS, SLACK_OWN_SEARCH_PAGES } from './slack-client'
 import { historyScope, SLACK_CHANNEL_RE, SLACK_TS_RE, slackTeamOf } from './slack-chat'

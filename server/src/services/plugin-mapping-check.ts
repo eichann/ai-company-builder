@@ -22,8 +22,8 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire } from '../ports/connector-wire'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { installsAsPrepared, withNow, type PluginConnector } from './plugin-connector'
-import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, type PluginService } from './plugins'
+import { installsAsPrepared, withNow, type PluginConnector } from './plugins/plugin-connector'
+import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, type PluginService } from './plugins/plugins'
 import type { Role } from '../../shared/core/roles'
 
 export interface PluginMappingCheckDeps {

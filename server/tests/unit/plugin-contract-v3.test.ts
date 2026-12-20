@@ -25,7 +25,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 
 import { join, relative } from 'path'
 import { describe, expect, it } from 'vitest'
 import { diskPluginShelf } from '../../src/adapters/plugin-shelf'
-import { createPluginShelf } from '../../src/services/plugin-shelf'
+import { createPluginShelf } from '../../src/services/plugins/plugin-shelf'
 import {
   PLUGIN_CONTRACT_V3, combineUse, pluginFingerprintV2, validatePluginPackage, type PluginManifest, type PluginPackage,
 } from '../../../shared/core/plugins'

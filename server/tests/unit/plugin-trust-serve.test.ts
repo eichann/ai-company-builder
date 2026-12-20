@@ -12,7 +12,7 @@ import { companyTrustFiles, companyTrustToServe, trustServerOf, type CompanyTrus
 import type { SignedEnvelope } from '../../../shared/core/plugin-trust-documents'
 import { nodePluginTrustCrypto as C } from '../../src/adapters/plugin-trust-crypto'
 import { diskPluginTrustFiles } from '../../src/adapters/plugin-trust-files'
-import { createPluginTrustService } from '../../src/services/plugin-trust'
+import { createPluginTrustService } from '../../src/services/plugins/plugin-trust'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const FIX = join(__dirname, '../../../client/tests/fixtures/plugin-trust/documents.json')

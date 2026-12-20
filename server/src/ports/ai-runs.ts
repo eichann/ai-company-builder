@@ -5,34 +5,24 @@
  * company's run id finds and changes nothing. Rules: services/ai-runs.ts;
  * states and classes: shared/core/ai-runs.ts.
  */
-import type { AiRunEvent, AiRunFailureClass, AiRunOperationState, AiRunState } from '../../shared/core/ai-runs'
+import type { AiRunEvent, AiRunOperationState, AiRunState } from '../../shared/core/ai-runs'
 import type { RunSubject } from './run-subjects'
+import type { AiRunMove, AiRunMoving, AiRunPhase, AiRunTake } from '../../shared/core/ai-run-machine'
 
-export interface AiRunRow {
+/**
+ * A run as stored: what it works on and who it is for, and its state with the columns that go with it (`AiRunPhase`,
+ * shared/core/ai-run-machine.ts: one member per state, so 「done なのに閉じていない」 is not a run). A run's state is
+ * changed only by an `AiRunMove` (`startRun` / `nextRun`), which `insert` / `update` take.
+ */
+export type AiRunRow = AiRunFixed & AiRunMoving & Omit<AiRunTake, 'conversationId'> & { conversationId: string | null } & AiRunPhase
+
+/** What does not move with the run's state. */
+export interface AiRunFixed {
   id: string
   /** What the run works on (B PR 2): a record's AI step today. Services never see the column it is stored in. */
   subject: RunSubject
   step: string
-  /** The member under whose authority the AI runs. */
-  userId: string
-  state: AiRunState
-  generation: number
-  /** The app instance holding the claim (null when nobody holds it). */
-  deviceId: string | null
-  conversationId: string | null
-  claimExpiresAt: string | null
-  failureClass: AiRunFailureClass | null
-  failureCode: string | null
-  retryAt: string | null
-  /** Temporary failures in a row. */
-  attempts: number
-  pluginVersion: string | null
-  stepsVersion: string | null
-  /** JSON of AiRunProcedure as of the latest claim (records.md "Which procedure"); null on runs claimed before. */
-  procedure: string | null
   createdAt: string
-  updatedAt: string
-  closedAt: string | null
 }
 
 export type { AiRunOperationState }
@@ -83,12 +73,13 @@ export interface AiRunRepository {
    * caller's read check (「決めること」's stopped work, `.claude/rules/decide-list.md`).
    */
   openRecordRunsPage(userId: string, states: readonly string[], afterId: string | null, limit: number): AiRunRow[]
-  insert(row: AiRunRow): void
+  /** A new run (`startRun`). */
+  insert(move: AiRunMove<AiRunRow>): void
   /**
-   * Replace the run's row if its generation and state are still the ones read
+   * Replace the run's row with the move's if its generation and state are still the ones it was made from
    * (a compare-and-set). false = someone changed it first (nothing written).
    */
-  update(row: AiRunRow, expected: { generation: number; state: AiRunState }): boolean
+  update(move: AiRunMove<AiRunRow>): boolean
 
   operation(runId: string, key: string): AiRunOperationRow | null
   operations(runId: string): AiRunOperationRow[]

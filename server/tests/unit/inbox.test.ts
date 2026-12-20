@@ -1,5 +1,5 @@
 /**
- * The inbox (来た連絡, `.claude/rules/inbox.md`): services/inbox.ts over the
+ * The inbox (来た連絡, `.claude/rules/inbox.md`): services/mail/inbox.ts over the
  * real SQLite handle and the engine's service writer, with a fake mail
  * connector registered for the core `mail` role (no Google, no Slack).
  *
@@ -51,7 +51,7 @@ import type { InboxSource } from '../../src/ports/inbox'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, type RecordChange, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, NEEDS_REPLY_NOTE, REPLY_NOT_PICKED_NOTE, SOURCE_GONE_CLOSED_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/inbox'
+import { createInboxService, NEEDS_REPLY_NOTE, REPLY_NOT_PICKED_NOTE, SOURCE_GONE_CLOSED_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/mail/inbox'
 import type { ThreadUnavailableReason } from '../../shared/types/threads'
 import { createOwnAiMakes } from '../../src/services/own-ai-makes'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
@@ -71,6 +71,7 @@ import type { IncomingMessage } from '../../../shared/types/inbox'
 import type { ConnectorRole } from '../../../shared/core/connector-roles'
 import type { ConnectedNotifier } from '../../../shared/core/notification-senders'
 import { concernedOver } from '../helpers/concerned'
+import { insertRun } from '../helpers/run-move'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const ROLES: Record<string, string> = { 'u-owner': 'owner', 'u-admin': 'admin' }
@@ -830,7 +831,7 @@ describe('a member\'s own 「使う記録」 (tasks.md "Each member\'s record sw
   /** The run of their AI's turn on a message. */
   const triage = () => {
     conn.pragma('foreign_keys = OFF')
-    handle().aiRuns.insert({
+    insertRun(handle().aiRuns, {
       id: 'run-triage', subject: { kind: 'record', id: 'task-none' }, step: 'inbox-triage', userId: 'u-alice', state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: 'conv-1',
       claimExpiresAt: TS, failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: TS, updatedAt: TS, closedAt: null,
     })
