@@ -22,7 +22,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, roleOfWho, validatePluginPackage, viaOf,
+  BRIDGE_OPS, PLUGIN_BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
@@ -106,9 +106,12 @@ export function typeNameMatch(message: string, manifestText: string): string {
   return hit.length ? `（当たったところ: 「${hit.join('」「')}」は置き場所を表す言葉です。この言葉を外してください）` : ''
 }
 
+/** A person on a plugin's screen: the call its bridge makes. */
+const ON_SCREEN = { from: 'plugin', by: 'person' } as const
+
 const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
 /** A person may run it: `who` names someone other than the AI or the system, and a person's screen may call it. */
-const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && viaOf(a).some(v => v === 'screen' || v === 'plugin')
+const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && (reaches(a, { from: 'core', by: 'person' }) || reaches(a, ON_SCREEN))
 /** The fields through which a record is someone's turn (plugin-steps.ts: an `ai_turn` step runs for its assignee or next actor). */
 const TURN_FIELDS = ['assignee', 'next_actor']
 
@@ -215,7 +218,7 @@ export function settingFindings(manifest: PluginManifest, pkg: PackageFiles): Fi
 /** A `call('op', {...})` in a screen's code: the op and the text of its arguments. */
 interface UiCall { file: string; line: number; op: string | null; args: string }
 
-const CALL_RE = /\bcall\s*\(\s*/g
+const CALL_RE = /\bcall\s*(?:\?\.\s*)?\(\s*/g
 /** The calls a screen's scripts make through `acb.call` (or any `.call(`/`call(` whose first argument is a quoted op). */
 export function uiCalls(file: string, text: string): UiCall[] {
   const out: UiCall[] = []
@@ -249,13 +252,26 @@ export function uiCalls(file: string, text: string): UiCall[] {
  */
 export const OPS_DECLARATION_RE = /acb-kit ops:\s*([a-z.]+(?:\s*,\s*[a-z.]+)*)/
 
-function unnamedOpFindings(file: string, text: string, lines: number[]): Finding[] {
-  const declared = OPS_DECLARATION_RE.exec(text)
-  if (declared) {
+/** An op newer than the screen's bridge version (`ui.bridge`): an app that shows the screen may not know it. */
+export function newerOpProblem(op: string, bridge: number): string | null {
+  const server = (PLUGIN_BRIDGE_OPS as readonly string[]).includes(op) ? bridgeVersionOf(op as (typeof PLUGIN_BRIDGE_OPS)[number]) : 1
+  return server > bridge ? `「${op}」は ui の bridge: ${server} の画面だけで使えます（この画面は bridge: ${bridge}。古いアプリが画面を出し、呼び出しで断られます）` : null
+}
+
+function unnamedOpFindings(file: string, text: string, lines: number[], bridge: number): Finding[] {
+  const all = [...text.matchAll(new RegExp(OPS_DECLARATION_RE.source, 'g'))]
+  if (all.length > 0) return all.flatMap(declared => {
     const line = text.slice(0, declared.index).split('\n').length
-    return declared[1].split(',').map(o => o.trim()).filter(o => !BRIDGE_OPS.includes(o))
-      .map(o => ({ rule: 'ui-op' as const, severity: 'error' as const, where: `${file}:${line}`, message: `宣言した「${o}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` }))
-  }
+    const ops = declared[1].split(',').map(o => o.trim())
+    return [
+      ...ops.filter(o => !BRIDGE_OPS.includes(o))
+        .map(o => ({ rule: 'ui-op' as const, severity: 'error' as const, where: `${file}:${line}`, message: `宣言した「${o}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })),
+      ...ops.filter(o => BRIDGE_OPS.includes(o)).flatMap(o => {
+        const problem = newerOpProblem(o, bridge)
+        return problem ? [{ rule: 'ui-op' as const, severity: 'error' as const, where: `${file}:${line}`, message: problem }] : []
+      }),
+    ]
+  })
   if (lines.length === 0) return []
   return [{
     rule: 'ui-op', severity: 'info', where: `${file}:${lines[0]}`,
@@ -284,9 +300,10 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   const out: Finding[] = []
   const pluginActionsViaPlugin = new Map<string, boolean>()
   for (const t of Object.values(types)) for (const [an, a] of Object.entries(t.actions)) {
-    pluginActionsViaPlugin.set(an, (pluginActionsViaPlugin.get(an) ?? false) || (viaOf(a).includes('plugin') && a.approval !== 'prior'))
+    pluginActionsViaPlugin.set(an, (pluginActionsViaPlugin.get(an) ?? false) || (reaches(a, ON_SCREEN) && a.approval !== 'prior'))
   }
   const opUses = manifest.uses?.operations ?? {}
+  const screenBridge = manifest.ui?.bridge ?? 1
   for (const f of pkg.files) {
     if (!f.path.startsWith('ui/')) continue
     const isScript = /\.(?:js|mjs)$/.test(f.path)
@@ -325,6 +342,8 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         out.push({ rule: 'ui-op', severity: 'error', where, message: `「${c.op}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })
         continue
       }
+      const newer = newerOpProblem(c.op, screenBridge)
+      if (newer) out.push({ rule: 'ui-op', severity: 'error', where, message: newer })
       // `key: 'x'`, `'key': 'x'` and `"key":"x"` alike.
       const lit = (key: string) => new RegExp(`(?:^|[\\s{,])['"]?${key}['"]?\\s*:\\s*['"\`]([A-Za-z0-9_]+)['"\`]`).exec(c.args)?.[1] ?? null
       if (c.op === 'records.query') {
@@ -346,11 +365,11 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         if (op !== null) {
           const use = Object.prototype.hasOwnProperty.call(opUses, op) ? opUses[op] : undefined
           if (!use) out.push({ rule: 'ui-op', severity: 'error', where, message: `つなぎ先の操作「${op}」は plugin.yaml の operations にありません` })
-          else if (!viaOf(use).includes('plugin')) out.push({ rule: 'ui-op', severity: 'error', where, message: `つなぎ先の操作「${op}」は画面から頼めません（operations.${op} に via: [screen, plugin, run] のように plugin を入れてください）` })
+          else if (!reaches(use, ON_SCREEN)) out.push({ rule: 'ui-op', severity: 'error', where, message: `つなぎ先の操作「${op}」は画面から頼めません（operations.${op} に via: [screen, plugin, run] のように plugin を入れてください）` })
         }
       }
     }
-    out.push(...unnamedOpFindings(f.path, text, unnamed))
+    out.push(...unnamedOpFindings(f.path, text, unnamed, screenBridge))
   }
   return out
 }

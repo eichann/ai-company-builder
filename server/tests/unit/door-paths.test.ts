@@ -17,7 +17,7 @@ import { join, relative, resolve } from 'path'
 const SRC = resolve(__dirname, '../../src')
 const OPS = join(SRC, 'services/operations')
 /** The door's own files; every other file in the folder is one operation. */
-const DOOR_FILES = ['door.ts', 'operation.ts', 'registry.ts', 'index.ts']
+const DOOR_FILES = ['door.ts', 'operation.ts', 'registry.ts', 'index.ts', 'handed.ts']
 /** Each entrance: the route file its calls arrive at, its surface, and whether people (人) or an AI call through it. */
 const ENTRANCES: Record<string, { surface: string; who: '人' | 'AI' }> = {
   'routes/plugin-bridge.ts': { surface: 'bridge', who: '人' },
@@ -66,6 +66,17 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     expect(tools).not.toMatch(/runOrRequest|\bapprove\w*\(|\bsend\w*\(/)
   })
 
+  it('操作は入口を知らない：入口の名前は開く先の一覧（surfaces）にだけ書き、どこから頼んだかは口が入れる', async () => {
+    const { SURFACES } = await import('../../src/services/operations/operation')
+    const { WORK_SOURCES } = await import('../../shared/core/works')
+    const names = [...new Set<string>([...SURFACES, ...WORK_SOURCES])]
+    const offenders = opFiles().flatMap(f => {
+      const body = strip(readFileSync(join(OPS, f), 'utf8')).replace(/\bsurfaces:\s*\[[^\]]*\]/g, '')
+      return names.filter(n => ['\'', '"', '`'].some(q => body.includes(`${q}${n}${q}`))).map(n => `${f}: ${n}`)
+    })
+    expect(offenders, 'an operation names an entrance only in `surfaces`; the door sets where a call came from').toEqual([])
+  })
+
   it('受け口は、自分の入口の口を呼ぶ以外に何もしない', () => {
     for (const [file, { surface }] of Object.entries(ENTRANCES)) {
       const text = sources.find(s => s.file === file)?.text
@@ -100,6 +111,10 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     expect(await call('records.delete', { recordId: 'r' })).toEqual(refusal)
     expect(await call('records.get', { recordId: 'r', extra: 1 })).toEqual(refusal)
     expect(await call('records.act', { recordId: 'r' })).toEqual(refusal)
+    // Well formed, but not open to that entrance (its `surfaces`): every source's tools are handed to every entrance,
+    // so this is the only thing keeping 任せた仕事 off the bridge and the records off the phone.
+    expect(await call('works.list', {})).toEqual(refusal)
+    expect(await door.phone(member, { op: 'records.query', args: { type: 't' } })).toEqual(refusal)
     expect(touched, 'refused before the grant, the member or a record is asked').toEqual([])
   })
 })
