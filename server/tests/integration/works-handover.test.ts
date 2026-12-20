@@ -246,9 +246,9 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
     connected = new Set()
     expect(works.cloudMayContinue(CO, w.id, lease)).toBe(false)
     connected = new Set(['u-alice'])
-    expect(works.cloudReturned(CO, w.id, lease, 'finished', PROGRESS)).toBe(true)
+    expect(works.cloudReturned(CO, w.id, lease, 'finished', PROGRESS, '30社の比較表')).toBe(true)
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', runner: null, progress: { done: 8, total: 30 } })
-    expect(works.cloudReturned(CO, w.id, lease, 'finished')).toBe(false)
+    expect(works.cloudReturned(CO, w.id, lease, 'finished', undefined, '結果')).toBe(false)
   })
 
   it('クラウドが手放した仕事は、保存した分を持って待ち、前の実行係（古い受け持ちの番号）は続けられない', async () => {
@@ -261,7 +261,7 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
     const second = offers[1].leaseId
     expect(second).not.toBe(first)
     expect(works.cloudMayContinue(CO, w.id, first)).toBe(false)
-    expect(works.cloudReturned(CO, w.id, first, 'finished')).toBe(false)
+    expect(works.cloudReturned(CO, w.id, first, 'finished', undefined, '結果')).toBe(false)
     expect(works.cloudMayContinue(CO, w.id, second)).toBe(true)
   })
 
@@ -271,7 +271,7 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
     await works.sweep(CO)
     // The runner's first question is answered no, and no result is taken; the hold lapses and the work waits again.
     expect(works.cloudMayContinue(CO, w.id, offers[0].leaseId)).toBe(false)
-    expect(works.cloudReturned(CO, w.id, offers[0].leaseId, 'finished')).toBe(false)
+    expect(works.cloudReturned(CO, w.id, offers[0].leaseId, 'finished', undefined, '結果')).toBe(false)
     nowMs += WORK_CLOUD_LEASE_MS + 1
     await works.sweep(CO)
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', runner: null })

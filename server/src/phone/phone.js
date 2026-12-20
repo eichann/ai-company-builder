@@ -72,6 +72,8 @@ function workCard(w) {
   // A draft shows everything it would hand over, before ［任せる］.
   if (w.state === 'draft') li.append(row('頼みたいこと', w.goal), row('何ができたら終わりか', w.doneWhen), row('動く場所', PLACE_WORDS[w.place] || ''))
   if (w.due) li.append(row('期限', w.due))
+  // What the cloud made (クラウド実行): shown as text (el() sets textContent), for the requester and the one who checks it.
+  if (w.result) li.append(row('できたもの', w.result))
   const actions = el('div', 'actions')
   if (w.can.confirm) {
     actions.append(button('任せる', 'primary', async () => {

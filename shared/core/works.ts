@@ -156,6 +156,18 @@ export const WORK_PC_GRACE_MS = 10 * 60_000
 export const WORK_CLOUD_LEASE_MS = 15 * 60_000
 
 /** A runner's progress report, checked (null: not one). */
+/**
+ * A work's result as the cloud hands it back (クラウド実行: the server never writes the company repository, so what the cloud
+ * made is kept on the work for its requester and checker to read): plain text, at most this long.
+ */
+export const WORK_RESULT_MAX = 8000
+export function parseWorkResult(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.normalize('NFC').trim()
+  // eslint-disable-next-line no-control-regex
+  return text.length > 0 && text.length <= WORK_RESULT_MAX && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text) ? text : null
+}
+
 export function parseWorkProgress(raw: unknown): WorkProgress | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const p = raw as Record<string, unknown>

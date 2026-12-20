@@ -19,10 +19,11 @@
 import { parseJobRunResult } from '../../shared/core/jobs'
 import { secretIn } from '../../shared/core/secret-patterns'
 import type { RunnerCli, RunnerEnd } from '../../shared/types/cloud-runs'
-import { answerValue, continuationInputs, inputFiles, readCliAnswer, runPrompt, RUN_SKILL_DIR } from './cli'
-import { toBase64, utf8 } from './bytes'
+import { answerValue, continuationInputs, inputFiles, readCliAnswer, runPrompt, runWorkPrompt, workBrief, RUN_INPUT_DIR, RUN_SKILL_DIR } from './cli'
+import { toBase64, utf8, type Bytes } from './bytes'
 import { checkPinnedSkill } from './skill'
-import type { AcbApi, CliProvider, FinishBody, RunnerLog, Workspace } from './ports'
+import type { AcbApi, ClaimedRun, CliProvider, FinishBody, RunnerLog, Workspace } from './ports'
+import { wrapOutsideText } from '../../shared/core/outside-text'
 
 /** The code ACB gets when the member's subscription has used up its limit (a temporary failure that waits). */
 export const QUOTA_WAIT_CODE = 'QUOTA_WAIT'
@@ -36,6 +37,13 @@ export interface RunnerLimits {
 export const DEFAULT_LIMITS: RunnerLimits = { maxMinutes: 120, renewEveryMs: 60_000, stopEveryMs: 20_000 }
 /** The PC's app stops its AI a minute before the approved minutes run out; the runner does the same. */
 const DEADLINE_MARGIN_MS = 60_000
+/** A 任せた仕事's run reads at most this many files and this much text from its folders. */
+const WORK_FILES_MAX = 200
+const WORK_BYTES_MAX = 2_000_000
+/** A 任せた仕事's result at most (the work keeps it: `WORK_RESULT_MAX` on the server). */
+const WORK_RESULT_MAX = 8000
+/** A company file, as outside data (its path, then its text wrapped). */
+const wrapOutsideFile = (path: string, text: string) => `ファイル: ${path}\n\n${wrapOutsideText(text)}\n`
 /** A renew that got no answer is tried again at the next step while the lease has this much left. */
 const LEASE_SAFETY_MS = 90_000
 /** The AI is not started with less time than this left. */
@@ -55,6 +63,8 @@ export interface ActiveRun {
   doneEnd?: RunnerEnd
   /** The states the sent finish moves the run to (a lookup that finds one of them at this generation: it arrived). */
   sentStates?: string[]
+  /** A 任せた仕事's run (#1348): its answer is a result text, not a やること's title. */
+  kind?: 'work'
 }
 
 export type Step =
@@ -160,6 +170,64 @@ export function createRunMachine(deps: MachineDeps) {
   const toPerson = (run: ActiveRun, code: string) =>
     finishOnce(run, { outcome: 'failed', failure: { class: 'bad-input', code } }, 'handed-to-person')
 
+  /** Renew now (the lease and the generation as claimed): false = stop here, nothing reported. */
+  async function keepLease(run: ActiveRun): Promise<boolean> {
+    const kept = await acb.renew(run.runId, run.generation)
+    return !!kept && kept.status === 200 && !!kept.data && kept.data.generation === run.generation
+  }
+
+  /**
+   * A 任せた仕事 (#1348): its folders' files read through the runner's route (only the work's folders, as its member reads them
+   * now; a folder or file not read: the work is given back to wait again), copied into the run folder with the work's own
+   * words, and the CLI started on them. Its answer is a result text (`tick`).
+   */
+  async function beginWork(claimed: ActiveRun, work: NonNullable<ClaimedRun['work']>): Promise<Step> {
+    const run: ActiveRun = { ...claimed, kind: 'work' }
+    const giveBack = (code: string) => finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code } }, 'temporary-failure')
+    if (!acb.workFiles || !acb.workFile) return giveBack('WORK_NOT_SUPPORTED')
+    const files: Array<{ path: string; bytes: Bytes }> = [{ path: `${RUN_INPUT_DIR}/00-work.md`, bytes: utf8(workBrief(work)) }]
+    let bytes = 0
+    let read = 0
+    for (const folder of work.inputs) {
+      const listed = await acb.workFiles(folder)
+      if (listed === null) return giveBack('WORK_FILES_NOT_READ')
+      for (const path of listed) {
+        if (read >= WORK_FILES_MAX || bytes >= WORK_BYTES_MAX) break
+        const file = await acb.workFile(path)
+        if (file === null) return giveBack('WORK_FILES_NOT_READ')
+        read += 1
+        if (file.binary) continue
+        // Counted in bytes, before it is added: a file past the cap is left out (the AI reads the rest).
+        const encoded = utf8(wrapOutsideFile(path, file.text))
+        if (bytes + encoded.length > WORK_BYTES_MAX) continue
+        bytes += encoded.length
+        files.push({ path: `${RUN_INPUT_DIR}/files/${path}`, bytes: encoded })
+        // Reading takes time: the lease kept every few files, the time left checked.
+        if (read % 10 === 0 && !(await keepLease(run))) return ended('lease-lost', run.runId, 'RENEW_REFUSED')
+        if (deps.nowMs() >= run.deadlineMs - MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
+      }
+    }
+    try {
+      await workspace.prepare(files)
+    } catch {
+      return giveBack('SANDBOX_FAILED')
+    }
+    if (!(await keepLease(run))) return ended('lease-lost', run.runId, 'RENEW_REFUSED')
+    if (await acb.stopped()) return ended('stopped', run.runId, 'AI_STOPPED')
+    const launchMs = deps.nowMs()
+    if (run.deadlineMs - launchMs < MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
+    const started: ActiveRun = { ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs: launchMs + LEASE_SAFETY_MS }
+    await deps.save(started)
+    try {
+      await workspace.start(deps.cli.command(runWorkPrompt(files.length - 1), (run.deadlineMs - launchMs) / 1000))
+    } catch {
+      await workspace.stop().catch(() => undefined)
+      return finishOnce(started, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')
+    }
+    log.line('runner.ai-started', { run: run.runId, cli: run.cli })
+    return { kind: 'working', run: started }
+  }
+
   return {
     /** Claim the occurrence the dispatch reserved and start the AI on it (or finish at once when there is nothing). */
     async begin(occurrenceId: string): Promise<Step> {
@@ -175,6 +243,7 @@ export function createRunMachine(deps: MachineDeps) {
         leaseUntilMs: Date.parse(c.claimExpiresAt ?? '') || nowMs, lastRenewMs: nowMs, lastStopCheckMs: nowMs, phase: 'working',
       }
       log.line('runner.claimed', { run: run.runId, generation: run.generation, inputs: c.inputs.length, minutes })
+      if (c.work) return beginWork(run, c.work)
 
       if (c.inputs.length === 0) return finishOnce(run, { outcome: 'done', jobResult: 'nothing' }, 'nothing-found')
       // A continuation (Level 2–3): the confirmed meetings are read as their notes, never again; the rest as they are —
@@ -265,6 +334,14 @@ export function createRunMachine(deps: MachineDeps) {
       if (work.state === 'lost') return ended('work-lost', run.runId, 'WORK_LOST')
 
       const answer = readCliAnswer(run.cli, work)
+      if (run.kind === 'work' && answer.kind === 'answer') {
+        // A 任せた仕事: only a checked result text goes back (never one that repeats a login).
+        const value = answerValue(answer.text) as { result?: unknown } | null
+        const result = value && typeof value.result === 'string' ? value.result.trim() : ''
+        if (result.length === 0 || result.length > WORK_RESULT_MAX) return toPerson(run, 'RESULT_NOT_A_RESULT')
+        if (carriesSecret(result)) return toPerson(run, 'RESULT_HAS_SECRET')
+        return finishOnce(run, { outcome: 'done', result }, 'finished', true)
+      }
       if (answer.kind === 'quota') {
         const step = await finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: QUOTA_WAIT_CODE } }, 'quota-wait', true)
         return step.kind === 'ended' ? { ...step, quota: true } : step

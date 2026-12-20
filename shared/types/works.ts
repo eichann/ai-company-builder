@@ -38,6 +38,8 @@ export interface WorkView {
   line: string
   /** The reader's own buttons. */
   can: { confirm: boolean; drop: boolean; stop: boolean }
+  /** What the cloud made (クラウド実行): plain text for the requester and the checker, or null. */
+  result: string | null
   version: number
   createdAt: string
   updatedAt: string

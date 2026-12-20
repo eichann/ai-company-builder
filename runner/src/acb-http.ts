@@ -21,6 +21,8 @@ import type { AcbAnswer, AcbApi, ClaimedRun, FinishBody, SkillFile } from './por
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const CALL_TIMEOUT_MS = 20_000
+/** A 任せた仕事 has no approved minutes of its own: this long at most (the runner's ceiling may be lower). */
+const WORK_MINUTES = 60
 /** A meeting's minutes can take longer to read (the member's own Google permission, read now). */
 const MINUTES_TIMEOUT_MS = 60_000
 
@@ -90,8 +92,20 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { pass(): string; 
       if ((a.status !== 200 && a.status !== 201) || !run || typeof run.id !== 'string' || !Number.isInteger(run.generation)) return answer<ClaimedRun>(a, null)
       // The claim's pass is spent: every later call uses the run's own.
       if (typeof d.runToken === 'string' && d.runToken.length > 0) pass = d.runToken
-      // A 任せた仕事 (#1348) is not run by this runner yet: refused as such (its hold lapses and it waits again).
-      if (d.kind === 'work' || !turn) return { status: 409, code: 'WORK_NOT_SUPPORTED', data: null }
+      // A 任せた仕事 (#1348): its words and folders; it has no approved minutes (the runner's own ceiling applies).
+      if (d.kind === 'work' && isObj(d.work)) {
+        const w = d.work
+        const work: ClaimedRun = {
+          runId: run.id, generation: run.generation as number, createdAt: String(run.createdAt ?? ''),
+          claimExpiresAt: typeof run.claimExpiresAt === 'string' ? run.claimExpiresAt : null, minutes: WORK_MINUTES, procedure: null, inputs: [],
+          work: {
+            workId: String(w.workId ?? ''), title: String(w.title ?? ''), goal: String(w.goal ?? ''), doneWhen: String(w.doneWhen ?? ''),
+            inputs: Array.isArray(w.inputs) ? w.inputs.filter((p): p is string => typeof p === 'string').slice(0, 20) : [], progress: w.progress ?? null,
+          },
+        }
+        return answer(a, work)
+      }
+      if (!turn) return { status: 409, code: 'NOT_A_TURN', data: null }
       const grant = isObj(turn.grant) ? turn.grant : {}
       const limits = isObj(grant.limits) ? grant.limits : {}
       const meetings = Array.isArray(turn.meetings) ? turn.meetings.filter(isObj) : []
@@ -144,6 +158,27 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { pass(): string; 
         out.push({ path: f.path, bytes })
       }
       return out
+    },
+
+    /** A work's folder: the files under it (only within the work's folders, as its member reads them now), or null. */
+    async workFiles(path: string): Promise<string[] | null> {
+      const a = await call('GET', `/files?path=${encodeURIComponent(path)}&depth=5`)
+      if (!a || a.status !== 200) return null
+      const entries = dataOf(a.json).entries
+      if (!Array.isArray(entries)) return null
+      return entries.filter(isObj).filter(e => e.type === 'file' && typeof e.path === 'string').map(e => e.path as string)
+    },
+
+    /** One file's text from the start (the server's page: at most its size). */
+    async workFile(path: string): Promise<{ text: string; binary: boolean } | null> {
+      const a = await call('GET', `/file?path=${encodeURIComponent(path)}&offset=1`)
+      if (!a || a.status !== 200) return null
+      const d = dataOf(a.json)
+      if (d.binary === true) return { text: '', binary: true }
+      // The member's view's reading (shared/types/company-files.ts `CompanyFileContent`): the text in `content`.
+      if (typeof d.content !== 'string') return null
+      const text = d.content
+      return { text: d.hasMore === true || d.truncated === true ? `${text}\n\n（このファイルは長いため、ここまでです）` : text, binary: false }
     },
 
     /** One meeting's minutes (only one the turn named), or null when they could not be read now. */

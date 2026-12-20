@@ -37,10 +37,17 @@ export interface ClaimedRun {
    * meetings are not read again; the notes are the AI's input instead. Empty on a first run.
    */
   confirmed?: Array<{ key: string; note: string }>
+  /**
+   * A 任せた仕事 (#1348) instead of a job's occurrence: what it is for, when it is done, the company folders it may read (read
+   * through `workFiles` / `workFile`, as its member reads them now) and what was saved so far. Absent: an occurrence.
+   */
+  work?: { workId: string; title: string; goal: string; doneWhen: string; inputs: string[]; progress: unknown }
 }
 
 export type FinishBody =
   | { outcome: 'done'; jobResult: 'nothing' | { title: string; summary: string | null } }
+  /** A 任せた仕事's end: what the cloud made (plain text, kept on the work — never written into the company folder). */
+  | { outcome: 'done'; result: string }
   | { outcome: 'failed'; failure: { class: 'temporary' | 'bad-input'; code: string } }
 
 /**
@@ -59,6 +66,10 @@ export interface AcbApi {
   skillFiles(procedure: JobProcedure): Promise<SkillFile[] | null>
   /** One meeting's minutes the turn named, read now (null: not read). Absent: the inputs carry their text already. */
   minutes?(meetingId: string): Promise<string | null>
+  /** A 任せた仕事's folder: the files under it as its member reads them now (company paths), or null when not read. */
+  workFiles?(path: string): Promise<string[] | null>
+  /** One file's text (null: not read; `binary`: not text). */
+  workFile?(path: string): Promise<{ text: string; binary: boolean } | null>
 }
 
 /** A command the workspace runs in the background, under a hard time limit. */

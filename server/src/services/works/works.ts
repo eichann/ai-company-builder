@@ -13,7 +13,7 @@
  */
 import { AI_STOPPED_WORDS, aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import {
-  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, parseWorkProgress, isWorkId, newWorkId, parseWorkInput, workCloudReason, workLine, workMoveAllowed,
+  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workLine, workMoveAllowed,
   type WorkCloudReason, type WorkMove, type WorkRunPlace,
 } from '../../../shared/core/works'
 import type { WorkView } from '../../../shared/types/works'
@@ -116,6 +116,9 @@ export function createWorkService(deps: WorkServiceDeps) {
         drop: own && workMoveAllowed('drop', row.state),
         stop: own && workMoveAllowed('stop', row.state),
       },
+      // What the cloud made: the requester's; the checker's only while they read every folder it was made from now (the
+      // text may carry what those folders hold — Codex on the runner's works).
+      result: row.result && (own || row.inputs.every(p => readerOf(viewer).file(p))) ? row.result : null,
       version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt,
     }
   }
@@ -409,16 +412,19 @@ export function createWorkService(deps: WorkServiceDeps) {
     },
 
     /** The cloud finished (the work waits for its checker) or gave it back (it waits again with what is saved). */
-    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown): boolean {
+    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown, result?: unknown): boolean {
       const row = cloudHeld(companyId, workId, leaseId)
       if (!row) return false
       // A result is taken only while the cloud may still hold it (stopped, left, disconnected: no result); giving back always.
       if (outcome === 'finished' && !mayGoToCloud(row)) return false
+      // What the cloud made, kept on the work (never in the repository); a finish without one is not a finish.
+      const made = result === undefined ? null : parseWorkResult(result)
+      if (outcome === 'finished' && made === null) return false
       const p = progress === undefined ? null : parseWorkProgress(progress)
       const saved = p ? { progressDone: p.done, progressTotal: p.total, progressUnit: p.unit, progressStep: p.step } : {}
       const at = clock.now()
       const moved = works.move(companyId, row.id, row.version, ['running'], outcome === 'finished'
-        ? { state: 'check', runner: null, leaseUntil: null, leaseId: null, ...saved }
+        ? { state: 'check', runner: null, leaseUntil: null, leaseId: null, result: made, ...saved }
         : { state: 'waiting', runner: null, leaseUntil: at, leaseId: null, ...saved }, at)
       if (moved) deps.log.info('works', 'The cloud returned a work', { work: logId(row.id), outcome: logCode(outcome) })
       return moved

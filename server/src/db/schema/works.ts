@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3'
 /**
  * 「任せた仕事」 (shared/core/works.ts): one row per work, the one place the task lives. Part of the one schema run by
  * db/index.ts initDatabase. Additive only: a new table, nothing else changed. Behind ports/works.ts.
@@ -35,6 +36,8 @@ export const workSchema = `
       progress_total INTEGER CHECK (progress_total IS NULL OR progress_total >= 0),
       progress_unit TEXT CHECK (progress_unit IS NULL OR length(progress_unit) BETWEEN 1 AND 4),
       progress_step TEXT CHECK (progress_step IS NULL OR length(progress_step) BETWEEN 1 AND 10),
+      -- What the cloud made (クラウド実行): plain text for the requester and the checker; never written into the repository.
+      result TEXT CHECK (result IS NULL OR length(result) BETWEEN 1 AND 8000),
       -- Moves by one on every change: a press names the version it saw.
       version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
       created_at TEXT NOT NULL,
@@ -55,3 +58,9 @@ export const workSchema = `
       WHEN OLD.state IN ${FINAL}
       BEGIN SELECT RAISE(ABORT, 'ai_works: a finished work never changes'); END;
 `
+
+/** クラウド実行: what the cloud made, kept on the work (a column added to a table that may exist already). Idempotent. */
+export function migrateWorkResult(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(ai_works)').all() as Array<{ name: string }>).map(c => c.name))
+  if (cols.size > 0 && !cols.has('result')) conn.exec('ALTER TABLE ai_works ADD COLUMN result TEXT CHECK (result IS NULL OR length(result) BETWEEN 1 AND 8000)')
+}

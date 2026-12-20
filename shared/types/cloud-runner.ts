@@ -48,6 +48,8 @@ export const CLOUD_RUNNER_ROUTES = [
   'GET /run',
   'POST /quota-wait',
   'POST /steps',
+  'GET /files',
+  'GET /file',
 ] as const
 
 /** The run as the runner sees it (a part of the server's `AiRunView`). */
