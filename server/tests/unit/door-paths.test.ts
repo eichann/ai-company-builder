@@ -13,14 +13,17 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative, resolve } from 'path'
+import ts from 'typescript'
 
 const SRC = resolve(__dirname, '../../src')
 const OPS = join(SRC, 'services/operations')
 /** The door's own files; every other file in the folder is one operation. */
-const DOOR_FILES = ['door.ts', 'operation.ts', 'registry.ts', 'index.ts']
+const DOOR_FILES = ['door.ts', 'operation.ts', 'registry.ts', 'index.ts', 'handed.ts']
 /** Each entrance: the route file its calls arrive at, its surface, and whether people (人) or an AI call through it. */
 const ENTRANCES: Record<string, { surface: string; who: '人' | 'AI' }> = {
   'routes/plugin-bridge.ts': { surface: 'bridge', who: '人' },
+  // The phone page (routes/phone.ts): the member's own browser session; 任せた仕事 only, never an approval or a send.
+  'routes/phone.ts': { surface: 'phone', who: '人' },
 }
 
 function filesUnder(dir: string): string[] {
@@ -39,6 +42,7 @@ const opFiles = () => filesUnder(OPS).map(f => relative(OPS, f)).filter(f => !DO
 describe('業務の操作は、ひとつの口と一覧だけを通る（口を通らない受け口や、一覧に無い操作を足すと落ちる）', () => {
   it('操作のフォルダのファイルはどれも一覧に載り、一覧の操作はどれも自分の名前のファイルにある', async () => {
     const { OPERATIONS } = await import('../../src/services/operations/registry')
+    const { OPERATION_KINDS } = await import('../../src/services/operations/operation')
     const registry = strip(readFileSync(join(OPS, 'registry.ts'), 'utf8'))
     const listed = importsOf(registry).filter(s => s.startsWith('./') && s !== './operation').map(s => `${s.slice(2)}.ts`).sort()
     expect(listed, 'registry.ts imports each operation file once').toEqual(opFiles())
@@ -46,7 +50,7 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     expect(new Set(names).size, 'an operation name is listed once').toBe(names.length)
     expect(names.map(n => `${n.replace(/\./g, '-')}.ts`).sort(), 'each operation lives in the file named after it').toEqual(opFiles())
     for (const o of OPERATIONS) {
-      expect(['read', 'declared-action', 'approval-request'], `${o.name}: one kind`).toContain(o.kind)
+      expect(OPERATION_KINDS, `${o.name}: one kind of the list`).toContain(o.kind)
       expect(o.surfaces.length, `${o.name}: at least one entrance`).toBeGreaterThan(0)
       const file = `${o.name.replace(/\./g, '-')}.ts`
       expect((await import(join(OPS, file))).default, `${o.name} is the default export of ${file}`).toBe(o)
@@ -62,6 +66,44 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     // The tools a kind hands an operation never run an operation that needs approval, approve, or send.
     const tools = strip(readFileSync(join(OPS, 'operation.ts'), 'utf8'))
     expect(tools).not.toMatch(/runOrRequest|\bapprove\w*\(|\bsend\w*\(/)
+  })
+
+  it('操作は入口を知らない：入口の名前は開く先の一覧（surfaces）にだけ書き、どこから頼んだかは口が入れる', async () => {
+    const { SURFACES } = await import('../../src/services/operations/operation')
+    const { WORK_SOURCES } = await import('../../shared/core/works')
+    const names = [...new Set<string>([...SURFACES, ...WORK_SOURCES])]
+    const offenders = opFiles().flatMap(f => {
+      const body = strip(readFileSync(join(OPS, f), 'utf8')).replace(/\bsurfaces:\s*\[[^\]]*\]/g, '')
+      return names.filter(n => ['\'', '"', '`'].some(q => body.includes(`${q}${n}${q}`))).map(n => `${f}: ${n}`)
+    })
+    expect(offenders, 'an operation names an entrance only in `surfaces`; the door sets where a call came from').toEqual([])
+  })
+
+  it('口の入口は「だれが・どの入口から・何として来たか」を渡すだけで、道具も範囲も作らない', async () => {
+    const { SURFACES } = await import('../../src/services/operations/operation')
+    const file = ts.createSourceFile('door.ts', readFileSync(join(OPS, 'door.ts'), 'utf8'), ts.ScriptTarget.Latest, true)
+    const door = file.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === 'createOperationsDoor')
+    const returned = door?.body?.statements.at(-1)
+    expect(returned && ts.isReturnStatement(returned) && returned.expression && ts.isObjectLiteralExpression(returned.expression), 'the door ends by returning its entrances').toBe(true)
+    const entrances = ((returned as ts.ReturnStatement).expression as ts.ObjectLiteralExpression).properties
+    const names = entrances.map(p => (p.name && ts.isIdentifier(p.name) ? p.name.text : '?'))
+    expect([...names].sort(), 'one entrance per surface, nothing else').toEqual([...SURFACES].sort())
+    for (const p of entrances) {
+      const name = names[entrances.indexOf(p)]
+      const body = ts.isMethodDeclaration(p) ? p.body?.statements : undefined
+      const only = body?.length === 1 && ts.isReturnStatement(body[0]) ? body[0].expression : undefined
+      // One statement: `return call({ surface: '<its own>', member, who, … }, …)`.
+      expect(only && ts.isCallExpression(only) && ts.isIdentifier(only.expression) && only.expression.text === 'call', `${name}: hands who came to \`call\`, nothing more`).toBe(true)
+      const caller = (only as ts.CallExpression).arguments[0]
+      const props = caller && ts.isObjectLiteralExpression(caller) ? Object.fromEntries(caller.properties.flatMap(q => (ts.isPropertyAssignment(q) && ts.isIdentifier(q.name) ? [[q.name.text, q.initializer]] : []))) : {}
+      expect(props.surface && ts.isStringLiteral(props.surface) ? props.surface.text : null, `${name}: its own surface`).toBe(name)
+      expect(['member', 'who'].filter(k => !(k in props)), `${name}: says who came`).toEqual([])
+      // Nothing computed on the way in: no call but \`call\` itself (no scope, no tool, no check of its own).
+      const calls: string[] = []
+      const visit = (n: ts.Node) => { if (ts.isCallExpression(n) && n !== only) calls.push(n.getText(file)); ts.forEachChild(n, visit) }
+      visit(p)
+      expect(calls, `${name}: computes nothing of its own`).toEqual([])
+    }
   })
 
   it('受け口は、自分の入口の口を呼ぶ以外に何もしない', () => {
@@ -98,6 +140,10 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     expect(await call('records.delete', { recordId: 'r' })).toEqual(refusal)
     expect(await call('records.get', { recordId: 'r', extra: 1 })).toEqual(refusal)
     expect(await call('records.act', { recordId: 'r' })).toEqual(refusal)
+    // Well formed, but not open to that entrance (its `surfaces`): every source's tools are handed to every entrance,
+    // so this is the only thing keeping 任せた仕事 off the bridge and the records off the phone.
+    expect(await call('works.list', {})).toEqual(refusal)
+    expect(await door.phone(member, { op: 'records.query', args: { type: 't' } })).toEqual(refusal)
     expect(touched, 'refused before the grant, the member or a record is asked').toEqual([])
   })
 })

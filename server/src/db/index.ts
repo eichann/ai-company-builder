@@ -28,6 +28,7 @@ import { tomariSchema } from './schema/tomari'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
 import { recordMigrationSchema } from './schema/record-migrations'
+import { workSchema } from './schema/works'
 import { holdingSchema, migrateHoldingErased } from './schema/holding'
 
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
@@ -129,6 +130,8 @@ const SCHEMA = [
   holdingSchema,
   // Moving records to new types (records.md "Moving records to new types"): new tables only.
   recordMigrationSchema,
+  // 「任せた仕事」 (shared/core/works.ts): a new table only.
+  workSchema,
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   // The Slack connection (slack-connector.md).

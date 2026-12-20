@@ -1,7 +1,7 @@
 {
   "edges": {
     "approvals→connectors": 1,
-    "approvals→foundation": 6,
+    "approvals→foundation": 8,
     "approvals→mail": 1,
     "approvals→plugins": 2,
     "approvals→records": 4,
@@ -45,14 +45,15 @@
     "permissions→notices": 1,
     "permissions→records": 1,
     "plugins→connectors": 2,
-    "plugins→foundation": 53,
+    "plugins→foundation": 55,
     "plugins→records": 20,
     "records→company": 2,
     "records→foundation": 79,
     "records→jobs": 1,
     "records→mail": 1,
     "records→permissions": 1,
-    "records→plugins": 2
+    "records→plugins": 2,
+    "works→foundation": 3
   },
   "usedByAreas": {
     "foundation": [
@@ -118,7 +119,6 @@
       "record-engine#ServiceWriteResult",
       "record-engine#actorGone",
       "record-engine#audienceOfSources",
-      "record-engine#callVia",
       "record-engine#credentialGone",
       "record-engine#listReadsSources",
       "record-engine#mayAct",
@@ -216,6 +216,7 @@
       "notActive",
       "titleWords"
     ],
+    "works": [],
     "browser": [
       "agent-browser#AgentBrowserService"
     ],
@@ -362,6 +363,7 @@
     "approvals": [
       "approval-access#concernedReadingOf",
       "approval-access#createApprovalAccess",
+      "approval-batches#createApprovalBatches",
       "approvals#ApprovalRoleHolders",
       "approvals#ApprovalService",
       "approvals#createApprovalService",
@@ -479,6 +481,7 @@
       "createPluginDistribution",
       "createPluginImportService",
       "createPluginMappingCheckService",
+      "createPluginMoneyBatches",
       "createPluginOperationService",
       "createPluginRoleService",
       "createPluginRunGate",
@@ -490,6 +493,9 @@
       "createPluginUsersService",
       "createSkillShelfService",
       "parsePluginRunStep"
+    ],
+    "works": [
+      "createWorkService"
     ],
     "browser": [
       "agent-browser#createAgentBrowserService",
