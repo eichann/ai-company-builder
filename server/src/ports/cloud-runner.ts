@@ -52,8 +52,14 @@ export interface CloudDeliveryRepository {
   ofOccurrence(companyId: string, occurrenceId: string): CloudDeliveryRow[]
   /** A member's deliveries that count against a night (every state but `refused`). */
   ofNight(companyId: string, userId: string, night: string): CloudDeliveryRow[]
-  /** A member's latest delivery that waits for the subscription's quota (`quota_wait`), or null. */
-  latestQuotaWait(companyId: string, userId: string): CloudDeliveryRow | null
+  /** Close a reserved delivery no start was asked for yet (no pass): false when another server already gave it one. */
+  closeUnstarted(companyId: string, id: string, state: 'ended' | 'lapsed', outcomeCode: string, at: string): boolean
+  /** Give a reserved delivery its one-time pass's hash — only once (false: not reserved any more, or a pass was given). */
+  issuePass(companyId: string, id: string, passHash: string, at: string): boolean
+  /** Until when the member's subscription waits for its quota (ISO), or null. */
+  quotaWaitUntil(companyId: string, userId: string): string | null
+  /** The member's subscription waits until `until` (kept when a later one is already there). */
+  waitForQuota(companyId: string, userId: string, until: string, at: string): void
 }
 
 /** What ACB asks the cloud: start this member's runner for this one delivery. */

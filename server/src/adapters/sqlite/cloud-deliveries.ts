@@ -55,6 +55,20 @@ export function sqliteCloudDeliveries(conn: Database.Database): CloudDeliveryRep
     open: companyId => many(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND state IN ('reserved', 'started', 'claimed') ORDER BY created_at, rowid`, companyId),
     ofOccurrence: (companyId, occurrenceId) => many(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND occurrence_id = ? ORDER BY attempt`, companyId, occurrenceId),
     ofNight: (companyId, userId, night) => many(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND user_id = ? AND night = ? AND state <> 'refused'`, companyId, userId, night),
-    latestQuotaWait: (companyId, userId) => one(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND user_id = ? AND state = 'quota_wait' ORDER BY quota_until DESC LIMIT 1`, companyId, userId),
+    closeUnstarted(companyId, id, state, outcomeCode, at) {
+      return conn.prepare("UPDATE ai_cloud_deliveries SET state = ?, outcome_code = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = 'reserved' AND pass_hash IS NULL")
+        .run(state, outcomeCode, at, companyId, id).changes === 1
+    },
+    issuePass(companyId, id, passHash, at) {
+      return conn.prepare("UPDATE ai_cloud_deliveries SET pass_hash = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = 'reserved' AND pass_hash IS NULL")
+        .run(passHash, at, companyId, id).changes === 1
+    },
+    quotaWaitUntil(companyId, userId) {
+      return (conn.prepare('SELECT until FROM ai_cloud_quota_waits WHERE company_id = ? AND user_id = ?').get(companyId, userId) as { until: string } | undefined)?.until ?? null
+    },
+    waitForQuota(companyId, userId, until, at) {
+      conn.prepare(`INSERT INTO ai_cloud_quota_waits (company_id, user_id, until, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (company_id, user_id) DO UPDATE SET until = MAX(until, excluded.until), updated_at = excluded.updated_at`).run(companyId, userId, until, at)
+    },
   }
 }
