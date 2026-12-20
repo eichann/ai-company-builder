@@ -92,6 +92,12 @@ const STOPPED = () => refuse('unavailable', '管理者が AI の動きを止め�
 const NOT_IN_TURN = () => refuse('forbidden', 'この回で読めるものではありません。', { code: 'MEETING_NOT_IN_TURN' })
 const RUNNER_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 
+/** Every refusal the runner reads carries a code (the contract): one the run core answered without gets `BAD_REQUEST`. */
+function coded<T>(o: Outcome<T>): Outcome<T> {
+  if (o.ok || typeof o.body.code === 'string') return o
+  return { ...o, body: { ...o.body, code: o.kind === 'bad-request' ? 'BAD_REQUEST' : o.kind === 'conflict' ? 'CONFLICT' : 'REFUSED' } }
+}
+
 export function createCloudRuns(deps: CloudRunsDeps) {
   const { deliveries, clock } = deps
   const hashOf = (text: string) => deps.tokenDigest.digest(text)
@@ -150,13 +156,14 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       const claimed = await deps.runs.claimCloud(caller.member, d.occurrenceId, runnerId)
       if (!claimed.ok) {
         deps.log.info('cloud-runner', 'claim refused', { company: logId(d.companyId), delivery: logId(d.id), code: logCode(claimed.body.code as string | undefined) })
-        return claimed
+        return coded(claimed)
       }
       const turn = deps.jobRuns.cloud.turn(caller.member, claimed.value.run.id)
       if (!turn || turn.procedure.source !== 'shelf_skill') return GONE()
       const runToken = deps.ids.newToken()
-      // The claim's pass is spent here: the delivery moves on only from where it was (a second claim with it finds it claimed).
-      if (!deliveries.move(d.companyId, d.id, [d.state], {
+      // The claim's pass is spent here: the delivery moves on from not claimed yet — `started` too, which another server may
+      // have written meanwhile (a second claim with the pass finds it claimed).
+      if (!deliveries.move(d.companyId, d.id, ['reserved', 'started'], {
         state: 'claimed', runnerId, runId: claimed.value.run.id, runTokenHash: hashOf(runToken),
         // The delivery lasts as long as the run may (its approved minutes from the first claim), then lapses.
         deadlineAt: turn.deadlineAt,
@@ -180,7 +187,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       const r = running(c)
       if ('ok' in r) return r
       const renewed = deps.runs.renew(r.caller.member, r.runId, body, 'cloud-runner')
-      return renewed.ok ? ok({ run: runView(renewed.value.run) }) : renewed
+      return renewed.ok ? ok({ run: runView(renewed.value.run) }) : coded(renewed)
     },
 
     /** GET /skill — the pinned shelf Skill's files at the pinned version, and nothing else. */
@@ -216,9 +223,16 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       if (typeof body === 'object' && body !== null && (body as { failure?: { class?: unknown } }).failure?.class === 'unknown-result') {
         return refuse('bad-request', 'failure.class is temporary, permission or bad-input', { code: 'BAD_REQUEST' })
       }
+      // Meetings were found: 「nothing」 is not an answer (the next occurrence starts after them: they would never be read).
+      if (typeof body === 'object' && body !== null && (body as { jobResult?: unknown }).jobResult === 'nothing'
+        && (deps.jobRuns.cloud.turn(r.caller.member, r.runId)?.meetings?.length ?? 0) > 0) {
+        return refuse('bad-request', '会議が見つかった回は「することがない」で終われません。', { code: 'JOB_NOTHING_REFUSED' })
+      }
       const finished = deps.runs.finish(r.caller.member, r.runId, body, 'cloud-runner')
-      if (!finished.ok) return finished
-      if (finished.value.run.state === 'done') ended(r.caller, 'FINISHED')
+      if (!finished.ok) return coded(finished)
+      // Whatever the finish did (done, or a failure that waits for its retry time or a person), this delivery is over: the
+      // runner's work for it ended, and a retry is the next delivery's (the dispatch hands the run out again when it may).
+      ended(r.caller, finished.value.run.state === 'done' ? 'FINISHED' : 'FINISHED_FAILED')
       deps.log.info('cloud-runner', 'finished', { company: logId(r.caller.delivery.companyId), run: logId(r.runId), state: logCode(finished.value.run.state) })
       return ok({ run: runView(finished.value.run) })
     },
@@ -230,7 +244,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       if (!(caller instanceof CloudRunnerCaller)) return caller
       if (!caller.delivery.runId) return GONE()
       const got = deps.runs.get(caller.member, caller.delivery.runId, 'cloud-runner')
-      return got.ok ? ok({ run: runView(got.value.run) }) : got
+      return got.ok ? ok({ run: runView(got.value.run) }) : coded(got)
     },
 
   }
