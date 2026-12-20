@@ -41,6 +41,9 @@ const LATER_TABLES = [
   // 4b-4 PR3: a set watch's judgement (fixed kinds) and the corrections of it.
   'ai_job_set_reports',
   'ai_job_set_feedback',
+  // クラウド実行 Level 1: a cloud job's deliveries to its member's own runner, and members waiting for their quota.
+  'ai_cloud_deliveries',
+  'ai_cloud_quota_waits',
   // agent-browser.md 「ブラウザ操作」: the company setting, members' own modes and the history.
   'agent_browser_settings',
   'agent_browser_overrides',

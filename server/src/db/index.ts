@@ -7,6 +7,7 @@ import { DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_V
 import { APP_DB_PATH, DATA_DIR } from '../lib/config'
 import { agentSchema, migrateAgentEventSandbox, migrateSecondOpinionSetting } from './schema/agents'
 import { aiRunSchema, migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
+import { cloudDeliverySchema } from './schema/cloud-deliveries'
 import { jobSchema, migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
 import { brokerSchema, migrateBrokerSettings } from './schema/broker'
 import { companySchema, migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
@@ -110,6 +111,8 @@ const SCHEMA = [
   aiRunSchema,
   // Scheduled jobs (jobs.md): definitions, versions, occurrences, the company's stop switch.
   jobSchema,
+  // Cloud deliveries (クラウド実行 Level 1): an occurrence handed to its member's own cloud runner. A new table only.
+  cloudDeliverySchema,
   skillUseSchema,
   // 気づき, the watch: marks and reviews (notifications.md "気づき").
   insightSchema,

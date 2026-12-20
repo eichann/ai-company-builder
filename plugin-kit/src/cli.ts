@@ -41,6 +41,7 @@ import { controlCall, openControl } from './real/control'
 import { client } from './real/api'
 import { inspectCompany, renderInspect, type InspectReport } from './inspect'
 import { runCases } from './real/run-cases'
+import { loadFixture } from './real/fixture'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
@@ -129,9 +130,10 @@ async function clearHome(home: string, own = false): Promise<void> {
 
 async function previewReal(dir: string, data: string, home: string): Promise<number> {
   await clearHome(home)
-  console.log('テスト会社を作っています（本物のサーバー・練習用のつなぎ先。外には出ません）…')
+  console.log('テスト会社を作っています（本物のサーバー。つなぎ先を使うなら練習用のつなぎ先。外には出ません）…')
   const w = await startRealWorld({ pluginDir: dir, fixturePath: data, home, log: l => console.log(`  ${l}`) })
   const people = Object.keys(w.userIds)
+  const firstType = loadFixture(data).data.records[0]?.type ?? 'deal'
   let control: Awaited<ReturnType<typeof openControl>>
   try { control = await openControl(w, people) } catch (err) { await w.close(); await clearHome(home, true); throw err }
   console.log([
@@ -142,7 +144,8 @@ async function previewReal(dir: string, data: string, home: string): Promise<num
     ...w.notes.map(n => `・ ${n}`),
     '',
     '別の端末から:',
-    `  acb-kit real call u-tamura POST /api/companies/{company}/records/query '{"type":"deal"}'`,
+    `  acb-kit real call ${people.find(p => p !== 'kit-owner') ?? 'kit-owner'} POST /api/companies/{company}/records/query '${JSON.stringify({ type: firstType })}'`,
+    ...(w.hasOutside ? [] : ['  （つなぎ先を使わないプラグインなので、練習用のつなぎ先 real sink はありません）']),
     '  acb-kit real reset          （最初の状態に戻す）',
     '止めるときは Ctrl+C（データは消します）',
   ].join('\n'))

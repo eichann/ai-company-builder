@@ -358,6 +358,71 @@ describe('a member’s proposal (schema 4, jobs.md "Member proposals")', () => {
   })
 })
 
+describe('クラウドで動かせる仕事（版6、クラウド実行 Level 1）', () => {
+  const cloud = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    schema: 6, name: '商談の確認', actingUser: 'u-sales',
+    trigger: { every: 'day', at: '18:00', businessDaysOnly: true },
+    check: { kind: 'new_meetings', titleWords: ['商談'] },
+    run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item1', skill: 'meeting-points', fingerprint: 'd'.repeat(64) } },
+    placement: 'cloud', subscription: 'member',
+    missed: { policy: 'latest_only', expiresAfterMinutes: 1440 },
+    grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 15, runsPerDay: 1 } },
+    ...over,
+  })
+  const grant = (over: Record<string, unknown>) => ({ ...(cloud().grant as object), ...over })
+
+  it('最初の形だけが通る：時刻・新しい会議・棚の Skill・本人の契約・本人だけのやること1つ', () => {
+    expect(parsed(cloud())).toMatchObject({ schema: 6, placement: 'cloud', subscription: 'member' })
+  })
+
+  it('だれの契約かは必ず書き、本人の契約だけ（会社の契約はまだ開けていない）', () => {
+    const without = cloud()
+    delete without.subscription
+    expect(problems(without)).toContain('definition.subscription.MISSING')
+    expect(problems(cloud({ subscription: 'company' }))).toContain('subscription.BAD')
+    // Only schema 6 carries it.
+    expect(problems({ ...pcJob(), subscription: 'member' })).toContain('definition.UNKNOWN_KEY')
+  })
+
+  it('動く場所は明示した cloud だけ。予約の b・c は使わず、ほかの版は cloud にできない', () => {
+    expect(problems(cloud({ placement: 'a' }))).toContain('placement.CLOUD_SCHEMA_RUNS_IN_CLOUD')
+    expect(problems(cloud({ placement: 'b' }))).toContain('placement.BAD')
+    expect(problems({ ...pcJob(), placement: 'cloud' })).toContain('placement.PROCEDURE_RUNS_ON_PC')
+    expect(problems({ ...serverJob(), placement: 'cloud' })).toContain('placement.OPERATION_RUNS_ON_SERVER')
+  })
+
+  it('PC に頼るもの・外へ出すもの・ほかの道具や操作・代わりの手順は断る', () => {
+    const refused: Array<[Record<string, unknown>, string]> = [
+      [{ check: { kind: 'new_files', path: '営業部' }, grant: grant({ tools: ['records', 'files_read'], reads: { paths: ['営業部'], calls: [] } }) }, 'check.CLOUD_NEW_MEETINGS_ONLY'],
+      [{ grant: grant({ tools: ['records', 'files_read'], reads: { paths: ['営業部'], calls: [] } }) }, 'grant.reads.CLOUD_NONE'],
+      [{ grant: grant({ tools: ['records', 'files_write'], writes: { area: 'deliverable', place: '営業部', folder: 'notes' } }) }, 'grant.writes.CLOUD_NONE'],
+      [{ grant: grant({ tools: ['records', 'outbound_draft'], routes: ['GET /minutes/:recordId/text', 'POST /outbound'], outbound: 'draft_only' }) }, 'grant.outbound.CLOUD_NONE'],
+      [{ grant: grant({ routes: ['GET /minutes/:recordId/text', 'GET /item/:recordId'] }) }, 'grant.routes.CLOUD_MINUTES_ONLY'],
+      [{ grant: grant({ tools: ['records', 'approvals'] }) }, 'grant.tools.CLOUD_RECORDS_ONLY'],
+      [{ run: { kind: 'procedure', procedure: { source: 'company_skill', skill: 'meeting-points', fingerprint: FP } } }, 'run.CLOUD_SHELF_SKILL_ONLY'],
+      [{ trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', assignee: 'responsible', startRecord: 'task-0000000000000001', followMadeTask: false } }, 'trigger.every.BAD'],
+    ]
+    for (const [over, code] of refused) expect(problems(cloud(over)), code).toContain(code)
+    // A tool an unattended run may never have (a browser's, a plugin's) is not even in the vocabulary.
+    expect(problems(cloud({ grant: grant({ tools: ['records', 'plugin_operations'] }) }))).toContain('grant.tools.BAD')
+  })
+
+  it('夜だけ動くので、回の期限は1日以上（短いと夜を迎えずに切れる）', () => {
+    expect(problems(cloud({ missed: { policy: 'latest_only', expiresAfterMinutes: 720 } }))).toContain('missed.CLOUD_EXPIRES_BEFORE_A_NIGHT')
+    expect(parsed(cloud({ missed: { policy: 'skip', expiresAfterMinutes: 1440 } }))).toMatchObject({ schema: 6 })
+  })
+
+  it('受け取る中身：動く場所・だれの契約・読む会議（確かめの言葉）が変われば受け取り直し。名前・時刻では変わらない', () => {
+    const base = jobConsentCanonical(parsed(cloud()))
+    expect(jobConsentCanonical(parsed(cloud({ check: { kind: 'new_meetings', titleWords: [] } })))).not.toBe(base)
+    expect(jobConsentCanonical(parsed(cloud({ name: '別の名前', trigger: { every: 'day', at: '19:00', businessDaysOnly: true } })))).toBe(base)
+    // The same Skill on the PC (schema 1) is another consent: moving a job between the PC and the cloud asks again.
+    const onPc = { ...cloud(), schema: 1, placement: 'a' } as Record<string, unknown>
+    delete onPc.subscription
+    expect(jobConsentCanonical(parsed(onPc))).not.toBe(base)
+  })
+})
+
 describe('the deliverable folder\'s name (owner decision 2026-11-23: the department folder rule, for every job)', () => {
   const withFolder = (base: Record<string, unknown>, folder: unknown) => edit(base, 'grant.writes.folder', folder)
   const eventPcJob = (): Record<string, unknown> => ({

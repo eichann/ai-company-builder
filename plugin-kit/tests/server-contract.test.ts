@@ -1,5 +1,5 @@
 /**
- * The fake bridge against the real one: the server's gate (server/src/services/plugins/plugin-bridge.ts) and the kit's
+ * The fake bridge against the real one: the server's gate (server/src/services/operations/door.ts) and the kit's
  * answer the same table of calls the same way, over two copies of the same sample company. If the server's gate
  * changes what it lets through or how it refuses, this fails until the kit's fake follows. The shelf reader
  * (server/src/adapters/plugin-shelf.ts) also reads the kit's sample the way the kit does.
@@ -11,7 +11,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createPluginBridge } from '../../server/src/services/plugins/plugin-bridge'
+import { createOperationsDoor } from '../../server/src/services/operations'
 import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
@@ -22,7 +22,7 @@ function realGate() {
   const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
   const m = world.manifest
   const fingerprint = check.fingerprint ?? ''
-  const gate = createPluginBridge({
+  const gate = createOperationsDoor({
     listed: async () => [{ id: m.id, version: m.version, fingerprint, use: 'current' }],
     listedNow: () => true,
     shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types } } : null) } as never,
@@ -33,7 +33,7 @@ function realGate() {
     approvalCard: (mem, id) => world.approvalCard(mem, id),
   })
   const asked = world.memberOf(world.data.viewer)!
-  return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.call(asked as never, { pluginId: m.id, version: m.version, op, args })
+  return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.bridge(asked as never, { pluginId: m.id, version: m.version, op, args })
 }
 
 function kitGate() {

@@ -2,7 +2,8 @@
  * A disposable test company on the core's real server (`acb-kit preview --real`, `acb-kit test`).
  *
  * Made once from the fixture (people, departments, roles, who sees the records, the plugin and its connector, the records through the
- * server's own import), then put aside as a copy of the server's data folder and of the outside service's start.
+ * server's own import — or, for a plugin in ACB only, through the server's own create route, with no outside service
+ * at all), then put aside as a copy of the server's data folder and of the outside service's start.
  * `reset()` stops both, puts the copy back and starts them again: every case starts from the same company in a few
  * seconds. Sessions survive a reset (they are in the copy).
  *
@@ -25,6 +26,9 @@ function foldersOf(mappingText: string | null): string[] {
 
 /** The file that marks a folder as a test company's (only such a folder is emptied by the kit). */
 export const WORLD_MARK = '.acb-kit-test-company'
+
+/** What a step that needs the practice outside service gets in a plugin without a connector. */
+export const NO_OUTSIDE = 'このプラグインはつなぎ先を使わない（ACB の中だけの）ので、練習用のつなぎ先はありません'
 
 const KIT_OWNER = { id: 'kit-owner', name: 'テスト会社のオーナー（キット）', email: 'kit-owner@example.invalid' }
 const COMPANY = 'テスト会社'
@@ -49,11 +53,13 @@ export interface RealWorld {
   userIds: Record<string, string>
   /** Sample record id → the server's record id. */
   recordIds: Record<string, string>
-  /** Sample record id → the outside object's id in the sink. */
+  /** False for a plugin in ACB only: no practice outside service runs (`sink` refuses, nothing can be sent out). */
+  hasOutside: boolean
+  /** Sample record id → the outside object's id in the sink (empty in ACB only). */
   outsideIds: Record<string, string>
   /** Requests as this person (the fixture's id, or `kit-owner`). */
   as(person: string): Req
-  /** The sink's control routes (faults, what arrived, a deal now). */
+  /** The sink's control routes (faults, what arrived, a deal now). Refuses when `hasOutside` is false. */
   sink: Req
   /** Connections the server tried to open off this machine (refused), since the world started (resets included). */
   refusedOutside(): string[]
@@ -75,13 +81,17 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const manifest = check.manifest
   const mappingText = mappingOf(opts.pluginDir)
   if (manifest.uses && !mappingText) throw new Error('つなぎ先を使うプラグインには mapping.yaml（勧める読み替え表）が要ります')
+  // Two forms: with a connector (its practice copy, the records by the import) or ACB only (no outside service at all).
+  if (manifest.uses && !fixture.connectorDir) throw new Error('つなぎ先を使うプラグインです: 見本データの real.connector に練習用のつなぎ先の版のフォルダを書いてください')
+  if (!manifest.uses && fixture.connectorDir) throw new Error('このプラグインはつなぎ先を使いません: 見本データの real.connector を消してください')
+  const connectorDir = fixture.connectorDir
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
   const dirs = { data: join(home, 'data'), saved: join(home, 'data-start'), shelf: join(home, 'shelf'), secrets: join(home, 'secrets') }
   const kekFile = join(dirs.secrets, 'kek')
   const seedFile = join(dirs.secrets, 'sink-seed.json')
   const authSecret = randomBytes(32).toString('base64')
-  let outsideIds: Record<string, string>
+  let outsideIds: Record<string, string> = {}
   try {
     mkdirSync(home, { recursive: true, mode: 0o700 })
     chmodSync(home, 0o700)
@@ -91,13 +101,14 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     for (const d of [dirs.data, dirs.shelf, dirs.secrets]) mkdirSync(d, { recursive: true, mode: 0o700 })
     mkdirSync(join(dirs.data, 'repos'), { recursive: true })
     cpSync(opts.pluginDir, join(dirs.shelf, basename(resolve(opts.pluginDir))), { recursive: true })
-    cpSync(fixture.connectorDir, join(dirs.shelf, basename(fixture.connectorDir)), { recursive: true })
     writeFileSync(kekFile, randomBytes(32).toString('base64'), { mode: 0o600 })
-
-    const objects = Object.fromEntries(Object.entries(manifest.uses?.objects ?? {}).flatMap(([o, v]) => (v.recordType ? [[o, v.recordType]] : [])))
-    const derived = sinkSeed(fixture, mappingText ?? '', objects)
-    outsideIds = derived.outsideIds
-    writeFileSync(seedFile, JSON.stringify(derived.seed), { mode: 0o600 })
+    if (connectorDir) {
+      cpSync(connectorDir, join(dirs.shelf, basename(connectorDir)), { recursive: true })
+      const objects = Object.fromEntries(Object.entries(manifest.uses?.objects ?? {}).flatMap(([o, v]) => (v.recordType ? [[o, v.recordType]] : [])))
+      const derived = sinkSeed(fixture, mappingText ?? '', objects)
+      outsideIds = derived.outsideIds
+      writeFileSync(seedFile, JSON.stringify(derived.seed), { mode: 0o600 })
+    }
   } catch (err) {
     if (!opts.home) rmSync(home, { recursive: true, force: true })
     throw err
@@ -119,11 +130,12 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     await sinkProc?.stop()
     takeRefused()
   }
-  /** The shelf's packages (`<id>@<version>`): the plugin and its connector. */
-  const shelf = [basename(resolve(opts.pluginDir)), basename(fixture.connectorDir)]
+  /** The shelf's packages (`<id>@<version>`): the plugin and its connector (when it has one). */
+  const shelf = [basename(resolve(opts.pluginDir)), ...(connectorDir ? [basename(connectorDir)] : [])]
   const startAll = async () => {
-    sinkProc = await startSink(seedFile, PRACTICE_KEY)
-    serverProc = await startServer({ port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc.url })
+    // ACB only: no practice service, and the server gets no outside address to send to (the guard still refuses any).
+    sinkProc = connectorDir ? await startSink(seedFile, PRACTICE_KEY) : null
+    serverProc = await startServer({ port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc?.url ?? null })
     // A restart: the company is there; its plugins are usable once the shelf is read again.
     if (ids) await shelfReady(client(base, sessions.get(KIT_OWNER.id)!), `/api/companies/${ids.companyId}`, shelf)
   }
@@ -169,6 +181,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   }
 
   const sinkUrl = () => {
+    if (!connectorDir) throw new Error(NO_OUTSIDE)
     if (!sinkProc) throw new Error('テスト会社は止まっています')
     return sinkProc.url
   }
@@ -177,6 +190,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     base,
     ...ids,
     pluginId: manifest.id,
+    hasOutside: connectorDir !== null,
     outsideIds,
     notes,
     home,
@@ -288,7 +302,7 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
       audience: { allDepartments: true, departmentIds: [], everyone: true, addUserIds: [], removeUserIds: [] },
     }), '練習用の鍵を登録する')
     const keyId = (keys.keys ?? []).find((k: { service: string }) => k.service === 'hubspot')?.id
-    const connectorVersion = basename(fixture.connectorDir).split('@')[1]
+    const connectorVersion = basename(fixture.connectorDir ?? '').split('@')[1]
     must(await owner('PUT', `${api}/plugins/${connectorId}`, { version: connectorVersion, keyId }), 'つなぎ先を入れる')
   }
   must(await owner('PUT', `${api}/plugins/${manifest.id}`, { version: manifest.version, keyId: null }), 'プラグインを入れる')
@@ -320,23 +334,34 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
   // The records: the server's own import of the outside copy.
   const recordIds: Record<string, string> = {}
   /**
-   * The import makes every record in its type's first state; one the sample has elsewhere is moved there by one of
-   * the type's actions, done by a person who may (its assignee first) — the engine decides, as for anyone.
+   * A new record (imported or made) starts in its type's first state; one the sample has elsewhere is moved there by
+   * the type's actions — the fewest of them, one state after another (聞き取り → 作っている → 確かめている → …) — each
+   * done by a person who may (its assignee first) — the engine decides, as for anyone.
    */
   const moveTo = async (recordId: string, from: string, rec: (typeof data.records)[number]): Promise<boolean> => {
     const type = check.types[rec.type]
-    const actions = Object.entries(type?.actions ?? {}).filter(([, a]) => a.to === rec.state && (a.from ?? []).includes(from))
+    const moves = Object.entries(type?.actions ?? {}).flatMap(([name, a]) => (a.to ? (a.from ?? []).map(f => ({ name, from: f, to: a.to as string })) : []))
+    // The shortest way through the states (breadth first): per state reached, the moves that led there.
+    const way = new Map<string, Array<{ name: string; to: string }>>([[from, []]])
+    for (const queue = [from]; queue.length && !way.has(rec.state);) {
+      const at = queue.shift()!
+      for (const m of moves) if (m.from === at && !way.has(m.to)) { way.set(m.to, [...way.get(at)!, m]); queue.push(m.to) }
+    }
+    const steps = way.get(rec.state)
+    if (!steps) return false
     const assignee = typeof rec.fields?.assignee === 'string' ? rec.fields.assignee : null
-    const people = [...(assignee ? [assignee] : []), ...data.people.map(p => p.id).filter(p => p !== assignee)]
-    for (const [name] of actions) {
+    const people = [...(assignee ? [assignee] : []), ...data.people.map(p => p.id).filter(p => p !== assignee), KIT_OWNER.id]
+    for (const step of steps) {
+      let done = false
       for (const person of people) {
         const as = client(base, sessions.get(person)!)
         const now = must(await as('GET', `${api}/records/item/${recordId}`), '記録を読む')
-        const r = await as('POST', `${api}/records/item/${recordId}/actions/${name}`, { expectedVersion: now.version ?? now.record?.version, note: '見本の状態にする（キット）' })
-        if (r.status < 300) return true
+        const r = await as('POST', `${api}/records/item/${recordId}/actions/${step.name}`, { expectedVersion: now.version ?? now.record?.version, note: '見本の状態にする（キット）' })
+        if (r.status < 300) { done = true; break }
       }
+      if (!done) return false
     }
-    return false
+    return true
   }
   if (connectorId) {
     must(await owner('POST', `${api}/plugins/${manifest.id}/import`), '取り込む')
@@ -354,7 +379,41 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
         }
       }
     }
+    say(`記録を取り込みました: ${Object.keys(recordIds).length} 件`)
+  } else {
+    // ACB only: each record made through the server's create route, as a person makes it (here the kit's owner), for
+    // the whole company (who sees it is then the plugin's 「見られる人」, real.audience); a linked record after its target.
+    const where = { place: 'company' }
+    const valueOf = (kind: string, v: unknown): unknown => {
+      const one = (x: unknown) => (typeof x !== 'string' ? x : kind === 'person' ? (userIds[x] ?? x) : kind === 'record' ? (recordIds[x] ?? x) : x)
+      return Array.isArray(v) ? v.map(one) : one(v)
+    }
+    const targetsOf = (rec: (typeof data.records)[number]) => Object.values(rec.links ?? {}).flatMap(t => (Array.isArray(t) ? t : [t]))
+    const pending = [...data.records]
+    while (pending.length) {
+      const ready = pending.filter(rec => targetsOf(rec).every(t => recordIds[t]))
+      if (ready.length === 0) throw new Error(`つながり先がまだ無いので作れない記録があります（輪になっているか、見本にない記録を指しています）: ${pending.map(r => r.id).join(', ')}`)
+      for (const rec of ready) {
+        pending.splice(pending.indexOf(rec), 1)
+        const def = check.types[rec.type]
+        const fields: Record<string, unknown> = {}
+        for (const [name, v] of Object.entries(rec.fields ?? {})) {
+          const f = def?.fields[name]
+          if (!f || f.source !== 'server' || v === null || v === undefined) continue
+          // Money is written only through an approval request, never at creation (the core refuses it).
+          if (f.money) { i.notes.push(`${rec.id} のお金の欄「${name}」は入れていません（お金は承認のお願いを通してだけ書けます）`); continue }
+          fields[name] = valueOf(f.kind, v)
+        }
+        const links = Object.fromEntries(Object.entries(rec.links ?? {}).map(([name, t]) => [name, Array.isArray(t) ? t.map(x => recordIds[x]) : recordIds[t]]))
+        const made = must(await owner('POST', `${api}/records/item`, { type: rec.type, title: rec.title, fields, links, ...where }), `${rec.id} を作る`)
+        const created: { id: string; state: string } = made.record
+        recordIds[rec.id] = created.id
+        if (created.state !== rec.state && !(await moveTo(created.id, created.state, rec))) {
+          i.notes.push(`${rec.id} の状態は ${created.state} のままです（見本は ${rec.state}。そこへ動かす操作をだれもできませんでした）`)
+        }
+      }
+    }
+    say(`記録を作りました: ${Object.keys(recordIds).length} 件（会社全体）`)
   }
-  say(`記録を取り込みました: ${Object.keys(recordIds).length} 件`)
   return { companyId, userIds, recordIds }
 }

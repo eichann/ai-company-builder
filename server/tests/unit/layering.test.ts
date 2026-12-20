@@ -57,6 +57,13 @@ const PURE_LIB = new Set(['lib/client-version', 'lib/write-loss', 'lib/overview'
   'lib/error-log', 'lib/mail-message'])
 
 /**
+ * Packages a service folder may use, with the reason. services/operations/: each business operation writes its
+ * arguments in zod, the same the routes parse with (no own words for argument shapes; pure, no I/O), so the released
+ * contract is written from them (shared/types/operations-contract.json).
+ */
+const PACKAGES_IN = { 'services/operations/': ['zod'] } as const
+
+/**
  * lib/ modules that still reach the database, with the reason. A module
  * leaves this list when its storage moves behind a port (adapters/sqlite).
  */
@@ -91,6 +98,7 @@ describe('server layering', () => {
       for (const spec of importsOf(file)) {
         const t = target(file, spec)
         const allowed = t.startsWith('ports/') || t.startsWith('services/') || t.startsWith('../shared/') || PURE_LIB.has(t)
+          || Object.entries(PACKAGES_IN).some(([dir, pkgs]) => relative(SRC, file).startsWith(dir) && (pkgs as readonly string[]).includes(t))
         expect(allowed, `${relative(SRC, file)}: ${spec}`).toBe(true)
       }
     }

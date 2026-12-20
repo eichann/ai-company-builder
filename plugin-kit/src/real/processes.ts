@@ -92,7 +92,8 @@ export interface ServerSettings {
   shelfDir: string
   kekFile: string
   authSecret: string
-  sinkUrl: string
+  /** The practice outside service; null for a plugin in ACB only (no outside address at all). */
+  sinkUrl: string | null
 }
 
 export async function startServer(s: ServerSettings): Promise<Running> {
@@ -109,8 +110,7 @@ export async function startServer(s: ServerSettings): Promise<Running> {
     BROKER_KEK_FILE: s.kekFile,
     BROKER_KEY_CHECK: 'off',
     PUSH_MIN_FREE_DISK: '1MB',
-    ACB_ALLOW_FAKE_UPSTREAMS: '1',
-    ACB_FAKE_HUBSPOT_URL: s.sinkUrl,
+    ...(s.sinkUrl ? { ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: s.sinkUrl } : {}),
   }, SERVER_DIR)
   // Ready when it answers (never by its log's wording, which is the server's to change). The plugin shelf is read
   // after it starts listening: world.ts waits for the shelf through the API (shelfReady).

@@ -36,7 +36,7 @@ import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
 import { notInStep } from './not-in-step'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
 import { RECORD_ID_RE } from '../../shared/core/records'
-import { JOB_PC_STEP, isOccurrenceId, parseJobOccurrenceKinds } from '../../shared/core/jobs'
+import { JOB_CLOUD_STEP, JOB_PC_STEP, isOccurrenceId, parseJobOccurrenceKinds } from '../../shared/core/jobs'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { aiStopCovers } from '../../shared/core/agent-stop'
@@ -90,6 +90,9 @@ export interface KeyedAnswer {
   /** What happened outside when the caller is refused the answer (outcome.ts `Refusal.effect`); kept, never answered. */
   effect?: { state: 'done' | 'unknown'; ref: { kind: string; id: string } }
 }
+
+/** Who reaches a run: the member with their session, or their own cloud runner through its route (`ownRun`). */
+export type RunCaller = 'member' | 'cloud-runner'
 
 const RUN_NOT_FOUND = { error: '実行の記録が見つかりません', code: 'RUN_NOT_FOUND' }
 export const RUN_SUPERSEDED = {
@@ -211,11 +214,16 @@ export function createAiRunService(deps: AiRunDeps) {
     return run.subject.kind !== 'record' || reads(run.subject.id)
   }
 
-  /** The member's own run (anyone else's, another company's or a missing one: the same 404). */
-  function ownRun(member: Member, runId: string): { r: AiRunRepository; run: AiRunRow } | Refusal {
+  /**
+   * The member's own run (anyone else's, another company's or a missing one: the same 404). `via`: who calls — the member
+   * (their session: their app, their screens) or their own cloud runner (クラウド実行 Level 1, its own route). A cloud run is
+   * reached only by the runner, and the runner reaches nothing but a cloud run: each is a missing run to the other.
+   */
+  function ownRun(member: Member, runId: string, via: RunCaller = 'member'): { r: AiRunRepository; run: AiRunRow } | Refusal {
     const r = repo(member.companyId)
     const run = typeof runId === 'string' && runId.length <= 100 ? r.byId(runId) : null
     if (!run || run.userId !== member.userId) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+    if ((run.step === JOB_CLOUD_STEP) !== (via === 'cloud-runner')) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
     // A job occurrence's run the subject does not show the member (an event occurrence unless a PC's of
     // schema 3 whose record they read now — stage 4b-1, ⑥) is a missing run too: no get, renew, finish or token binding.
     // Without the subject's say (an older composition), every event occurrence's run stays hidden (4-0.1's rule).
@@ -436,6 +444,17 @@ export function createAiRunService(deps: AiRunDeps) {
     },
 
     /**
+     * The member's own cloud runner claims a cloud job's occurrence (クラウド実行 Level 1; services/jobs/cloud-runs.ts, which
+     * resolved the member and the occurrence from the delivery — never from what the runner sent): the same run core as the
+     * PC's claim (the stop first, generations, one open run, the occurrence's resolver with every check of the PC's claim), with
+     * the cloud step. Its device is the runner (`cloud-<runner id>`).
+     */
+    async claimCloud(member: Member, occurrenceId: string, runnerId: string): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
+      if (!isOccurrenceId(occurrenceId) || !DEVICE_ID_RE.test(`cloud-${runnerId}`)) return refuse('bad-request', 'not a cloud delivery')
+      return claimSubject(member, { kind: 'occurrence', id: occurrenceId, checks: ['new_meetings'], kinds: ['time'] }, JOB_CLOUD_STEP, `cloud-${runnerId}`, `cloud-${runnerId}`, null, { pluginVersion: null, stepsVersion: null })
+    },
+
+    /**
      * POST /outside-work-claims { workId, deviceId, conversationId } — the responsible member's app claims an outside work's run
      * (outside-works.md "The responsible member's PC"); whose turn it is and what the run may reach are the work's subject.
      */
@@ -450,8 +469,8 @@ export function createAiRunService(deps: AiRunDeps) {
     },
 
     /** POST …/ai-runs/:runId/renew { generation } — the holder extends its claim. */
-    renew(member: Member, runId: string, body: unknown): Outcome<{ run: AiRunView }> {
-      const own = ownRun(member, runId)
+    renew(member: Member, runId: string, body: unknown, via: RunCaller = 'member'): Outcome<{ run: AiRunView }> {
+      const own = ownRun(member, runId, via)
       if ('ok' in own) return own
       const generation = generationOf(body)
       if (generation === null) return refuse('bad-request', 'generation is a whole number ≥ 1')
@@ -472,8 +491,8 @@ export function createAiRunService(deps: AiRunDeps) {
     },
 
     /** POST …/ai-runs/:runId/finish — done, or failed with a class that decides where it goes. */
-    finish(member: Member, runId: string, body: unknown): Outcome<{ run: AiRunView }> {
-      const own = ownRun(member, runId)
+    finish(member: Member, runId: string, body: unknown, via: RunCaller = 'member'): Outcome<{ run: AiRunView }> {
+      const own = ownRun(member, runId, via)
       if ('ok' in own) return own
       const generation = generationOf(body)
       if (generation === null) return refuse('bad-request', 'generation is a whole number ≥ 1')
@@ -620,8 +639,8 @@ export function createAiRunService(deps: AiRunDeps) {
       return ok({ runs: r.openOf(member.userId).filter(run => run.subject.kind === 'record' && shownTo(member, run, reads)).map(run => view(r, run, member)) })
     },
 
-    get(member: Member, runId: string): Outcome<{ run: AiRunView }> {
-      const own = ownRun(member, runId)
+    get(member: Member, runId: string, via: RunCaller = 'member'): Outcome<{ run: AiRunView }> {
+      const own = ownRun(member, runId, via)
       if ('ok' in own) return own
       return ok({ run: view(own.r, own.run, member) })
     },

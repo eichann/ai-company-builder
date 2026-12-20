@@ -273,7 +273,8 @@ describe('実行の状態を書く道は、遷移の関数を通るものだけ'
       const text = fs.readFileSync(f, 'utf8')
       return /from '[^']*\/ai-run-machine'/.test(text) && /\b(?:startRun|nextRun)\s*[<(]/.test(text)
     }).map(rel).sort()
-    expect(writes).toEqual(['services/ai-runs.ts', 'services/job-occurrences.ts', 'services/job-retry.ts'])
+    // job-runs.ts: a cloud run's quota wait closes it (`closed`, クラウド実行 Level 1 PR 4).
+    expect(writes).toEqual(['services/ai-runs.ts', 'services/job-occurrences.ts', 'services/job-retry.ts', 'services/job-runs.ts'])
     const machine = fs.readFileSync(path.resolve(SRC, '../../shared/core/ai-run-machine.ts'), 'utf8')
     expect(machine).not.toMatch(/export\s+(?:let|const|function)\s+makeMove/)
     expect(machine).not.toMatch(/static\s+(?!\{)\w+\s*[<(]/)
