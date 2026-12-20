@@ -58,6 +58,8 @@ export interface QueuedJobTurn {
   grant: JobGrant
   /** Only in a claim's answer for a `new_meetings` check: what it found (the only minutes the run may read). */
   meetings?: Array<{ id: string; title: string; at: string }>
+  /** クラウド実行 Level 2–3: an `auto` job's turn (the server says so): its run confirms steps and may go on in the cloud. */
+  cloudContinue?: true
   /** The deliverable place outside its responsible person chose (the grant's `deliverTo` with its id); absent: none. */
   deliverTo?: JobDeliveryPlace
   /** How often an owner / admin sent the occurrence back with 「もう一度」 (jobs.md, B PR 5b); absent: never. */
@@ -167,6 +169,7 @@ export function parseJobTurn(v: unknown): QueuedJobTurn | null {
     check, checkSince: t.checkSince, ...(typeof t.checkUntil === 'string' ? { checkUntil: t.checkUntil } : {}),
     ...(typeof t.sinceCommit === 'string' ? { sinceCommit: t.sinceCommit } : {}), ...(typeof t.checkedCommit === 'string' ? { checkedCommit: t.checkedCommit } : {}), procedure: parsed.definition.run.procedure, grant, ...(meetings ? { meetings } : {}),
     ...(deliverTo ? { deliverTo } : {}),
+    ...(t.cloudContinue === true ? { cloudContinue: true as const } : {}),
     ...(typeof t.retries === 'number' && Number.isInteger(t.retries) && t.retries > 0 && t.retries < 1_000_000 ? { retries: t.retries } : {}),
     ...(made && made.length > 0 ? { madeBefore: made, ...(madeTotal ? { madeBeforeTotal: madeTotal } : {}) } : {}),
   }
@@ -213,6 +216,8 @@ const JOB_RECORD_TOOLS: ReadonlyArray<{ name: string; group: 'records' | 'outbou
   { name: 'mail_draft_show', group: 'outbound_draft', route: 'GET /outbound/:messageId' },
 ]
 export const JOB_REPORT_TOOL = 'job_report'
+/** クラウド実行 Level 2–3: an `auto` job's run confirms one meeting's note on ACB (what a continuation reads back). */
+export const JOB_STEP_TOOL = 'job_step'
 
 const BUILTIN: Record<string, readonly string[]> = {
   files_read: ['Read', 'Glob', 'Grep'],
@@ -225,13 +230,15 @@ export interface JobToolAccess {
   builtinTools: string[]
 }
 
-export function jobToolAccess(grant: JobGrant, check: JobCheck, deliverTo?: JobDeliveryPlace): JobToolAccess {
+export function jobToolAccess(grant: JobGrant, check: JobCheck, deliverTo?: JobDeliveryPlace, cloudContinue = false): JobToolAccess {
   // The meeting check's meetings, or a set watch's one meeting (the server checks which at every call).
   const minutes = check.kind === 'new_meetings' || check.kind === JOB_SET_CHECK_KIND
   const allowed = new Set(JOB_RECORD_TOOLS
     .filter(t => grant.tools.includes(t.group) && jobRunRouteAllowed(grant, t.route, () => minutes))
     .map(t => t.name))
   allowed.add(JOB_REPORT_TOOL)
+  // クラウド実行 Level 2–3: an 「自動」 job's run keeps each meeting's note (the server takes it from this claim only).
+  if (cloudContinue) allowed.add(JOB_STEP_TOOL)
   // A set watch's run folder (4b-4 PR5): made by the app, the only place its run writes.
   if (check.kind === JOB_SET_CHECK_KIND) allowed.add(PROPOSAL_FOLDER_TOOL)
   // The deliverable place's own tools (its connector declares them), only once its responsible person chose it.

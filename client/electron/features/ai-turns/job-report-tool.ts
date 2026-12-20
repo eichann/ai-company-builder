@@ -4,7 +4,8 @@
 // by `records/tool-providers.ts`); it calls nothing on the server.
 import { z } from 'zod'
 import { JOB_TASK_TITLE_MAX } from '../../../../shared/core/jobs'
-import { JOB_REPORT_TOOL } from '../../../shared/ai-turn-steps/job'
+import { JOB_REPORT_TOOL, JOB_STEP_TOOL } from '../../../shared/ai-turn-steps/job'
+import { JOB_STEP_NOTE_MAX } from '../../../../shared/core/cloud-continue'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 
@@ -29,6 +30,36 @@ export function createJobReportTools(report: (result: unknown) => Promise<string
       // The run is finished here: the answer is the server's (made, or refused — the AI must not claim it then).
       const refused = await report({ title: parsed.data.title, summary: parsed.data.summary ?? null })
       return JSON.stringify(refused ? { error: refused } : { ok: true, note: 'やることを作りました。これで終えてください。' })
+    },
+  }
+}
+
+/**
+ * クラウド実行 Level 2–3: an `auto` job's run keeps one meeting's note on ACB as soon as it is done (`job_step`), so that if this
+ * PC goes away the member's cloud runner continues from the next meeting instead of reading this one again. Only a
+ * consultation main holds such a run for gets it.
+ */
+export function createJobStepTools(step: (input: { meetingId: string; note: string }) => Promise<string | null>): ExtraRecordTools {
+  const spec: RecordToolDescriptor = {
+    name: JOB_STEP_TOOL, readOnly: false,
+    display: recordToolDisplay(JOB_STEP_TOOL),
+    schema: z.object({
+      meetingId: z.string().min(1).max(200).describe('まとめた会議の id（この回で見つかった会議）'),
+      note: z.string().min(1).max(JOB_STEP_NOTE_MAX).describe(`その会議のまとめ（${JOB_STEP_NOTE_MAX}文字まで）`),
+    }).strict(),
+    description: '会議を1件まとめ終えるたびに呼ぶ：その会議のまとめを ACB に残す（PC が使えなくなっても、クラウドが次の会議から続けられる）。\n' +
+      'Call after each meeting: keeps that meeting\'s note on ACB so the run can continue elsewhere from the next one.',
+  }
+  return {
+    specs: [spec],
+    instructions: `会議を1件まとめ終えるたびに ${JOB_STEP_TOOL} でそのまとめを残す。最後の ${JOB_REPORT_TOOL} はそれらから作る。`,
+    async execute(name, input) {
+      if (name !== spec.name) return JSON.stringify({ error: 'この道具はありません。' })
+      const parsed = spec.schema.safeParse(input ?? {})
+      if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。' })
+      const data = parsed.data as { meetingId: string; note: string }
+      const refused = await step({ meetingId: data.meetingId, note: data.note })
+      return JSON.stringify(refused ? { error: refused } : { ok: true, note: 'まとめを残しました。次の会議に進んでください。' })
     },
   }
 }

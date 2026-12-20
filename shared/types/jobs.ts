@@ -239,6 +239,8 @@ export interface JobRetryResult {
  * the grant. Its places are theirs to read (else it is not listed).
  */
 export interface JobTurnView {
+  /** クラウド実行 Level 2–3: an `auto` job's turn — its run confirms steps (`job_step`) and may be handed to the cloud. */
+  cloudContinue?: true
   occurrenceId: string
   jobId: string
   jobVersion: number

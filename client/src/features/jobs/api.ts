@@ -115,3 +115,12 @@ export function getMyOutsideWorks(companyId: string, port: OutsideWorksPort = wi
 export function closeOutsideWork(companyId: string, workId: string, port: OutsideWorksPort = window.electronAPI) {
   return port.closeOutsideWork(companyId, workId)
 }
+
+/** クラウド実行 Level 2: the 「自動」 job runs this PC holds now, and ［クラウドで続ける］ for one. */
+export type JobCloudPort = ElectronPort<'listContinuableJobRuns' | 'handJobRunToCloud'>
+export function listContinuableJobRuns(companyId: string, port: JobCloudPort = window.electronAPI) {
+  return port.listContinuableJobRuns(companyId)
+}
+export function handJobRunToCloud(companyId: string, occurrenceId: string, port: JobCloudPort = window.electronAPI) {
+  return port.handJobRunToCloud(companyId, occurrenceId)
+}

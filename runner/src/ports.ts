@@ -32,6 +32,11 @@ export interface ClaimedRun {
   minutes: number
   procedure: JobProcedure | null
   inputs: RunInput[]
+  /**
+   * クラウド実行 Level 2–3: the steps an earlier holder of this run (the PC) confirmed on ACB — one meeting's note each. Those
+   * meetings are not read again; the notes are the AI's input instead. Empty on a first run.
+   */
+  confirmed?: Array<{ key: string; note: string }>
 }
 
 export type FinishBody =

@@ -461,6 +461,7 @@ export function createJobRuns(deps: JobRunDeps) {
     const d = f.definition
     if (d.run.kind !== 'procedure') throw new Error('not a PC job')
     return {
+      ...(isAutoJob(d) ? { cloudContinue: true as const } : {}),
       occurrenceId: f.occ.id, jobId: f.job.id, jobVersion: f.occ.jobVersion, fingerprint: f.version.fingerprint,
       // An event occurrence's slot is its event's time in company time, never its delivery number (§11).
       name: deps.jobs.nameOf(member, f.job.id) ?? '定期の仕事', dueSlot: shownSlot(f.occ), dueAt: f.occ.dueAt, expiresAt: f.occ.expiresAt,

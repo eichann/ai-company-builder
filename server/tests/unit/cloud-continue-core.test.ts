@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { CLOUD_CONTINUE_MIN_LEFT_MS, continueLine, continueWhyNot } from '../../../shared/core/cloud-continue'
+import { continuationInputs } from '../../../runner/src/cli'
 import { jobConsentCanonical, parseJobDefinition } from '../../../shared/core/jobs'
 import { DEFAULT_CLOUD_LIMITS, cloudDayOf, cloudNightOf, cloudRoomFor, nextCloudNightStart, parseCloudLimits } from '../../../shared/core/cloud-run-limits'
 
@@ -93,5 +94,17 @@ describe('「自動」にできる仕事は定義の検査で決まる（AI の�
     const c = parseJobDefinition(def({ placement: 'cloud' }))
     if (!a.ok || !c.ok) throw new Error('not a definition')
     expect(jobConsentCanonical(a.definition)).not.toBe(jobConsentCanonical(c.definition))
+  })
+})
+
+describe('実行係の続き：確定した会議は読み直さず、まとめを入力にする', () => {
+  const inputs = [{ id: 'm1', title: 'A社', at: null, text: '本文1' }, { id: 'm2', title: 'B社', at: null, text: '本文2' }]
+  it('確定した会議は本文の代わりにまとめで渡り、残りはそのまま。全部確定済みでも入力は空にならない', () => {
+    const one = continuationInputs(inputs, [{ key: 'm1', note: '予算が未定' }])
+    expect(one.map(i => i.id)).toEqual(['m2', 'm1'])
+    expect(one[1].text).toContain('予算が未定')
+    expect(one[1].text).not.toContain('本文1')
+    expect(continuationInputs(inputs, [{ key: 'm1', note: 'a' }, { key: 'm2', note: 'b' }])).toHaveLength(2)
+    expect(continuationInputs(inputs)).toEqual(inputs)
   })
 })

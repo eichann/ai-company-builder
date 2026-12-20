@@ -662,6 +662,8 @@ export interface IpcInvokeChannels {
   'jobs:mine': { args: [companyId: string]; result: MyJobsResult }
   /** The member's scheduled jobs' occurrences this app can run now (B PR 5a-2, jobs.md); main remembers them for the claim. Main window only. */
   'aiTurns:jobTurns': { args: [companyId: string]; result: QueuedJobTurn[] }
+  'aiTurns:jobContinuable': { args: [companyId: string]; result: Array<{ jobId: string; occurrenceId: string }> }
+  'aiTurns:jobHandOver': { args: [companyId: string, occurrenceId: string]; result: { ok: true } | { ok: false; reason: string } }
   'aiTurns:outsideWorkTurns': { args: [companyId: string]; result: QueuedOutsideWork[] }
   /** Accept the version shown (its fingerprint: the server refuses another). */
   'jobs:accept': { args: [companyId: string, jobId: string, version: number, fingerprint: string]; result: JobActionResult }
@@ -1457,6 +1459,8 @@ export interface ElectronAPI {
   removeAbsence: Invoke<'absences:remove'>
   getMyJobs: Invoke<'jobs:mine'>
   listJobTurns: Invoke<'aiTurns:jobTurns'>
+  listContinuableJobRuns: Invoke<'aiTurns:jobContinuable'>
+  handJobRunToCloud: Invoke<'aiTurns:jobHandOver'>
   listOutsideWorkTurns: Invoke<'aiTurns:outsideWorkTurns'>
   acceptJob: Invoke<'jobs:accept'>
   pauseJob: Invoke<'jobs:pause'>

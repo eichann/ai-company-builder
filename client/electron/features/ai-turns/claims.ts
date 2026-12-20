@@ -418,6 +418,18 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     jobReporter(conversationId: string) {
       return jobs?.reporter(conversationId) ?? null
     },
+    /** An `auto` job run's `job_step` for its consultation (クラウド実行 Level 2–3); null for any other. */
+    jobStepper(conversationId: string) {
+      return jobs?.stepper(conversationId) ?? null
+    },
+    /** 「クラウドで続ける」: the company's `auto` job run this app holds goes to the member's cloud runner. */
+    async jobHandOver(companyId: string, occurrenceId: string) {
+      return jobs && COMPANY.test(companyId) ? jobs.handOver(companyId, occurrenceId) : { ok: false as const, reason: 'この仕事は、いまこの PC で進めていません。' }
+    },
+    /** The `auto` job runs this app holds now. */
+    jobContinuable(companyId: string) {
+      return jobs && COMPANY.test(companyId) ? jobs.continuable(companyId) : []
+    },
     /** A set watch run's tools for its consultation (4b-4 PR5: `proposal_folder`, `job_report`); null for any other. */
     jobSetTools(conversationId: string) {
       const handlers = jobs?.setHandlers(conversationId) ?? null

@@ -165,6 +165,13 @@ interface Held {
   companyId: string
   occurrenceId: string
   runId: string
+  /** The claim's generation (a step and a hand-over name it: the server takes them only from the holder). */
+  generation: number
+  jobId: string
+  /** An `auto` job's run (クラウド実行 Level 2–3): it confirms steps and may be handed over. */
+  cloudContinue: boolean
+  /** Handed to the cloud: its settle sends nothing (the cloud holds the run now). */
+  handedOver: boolean
   access: JobToolAccess
   area: JobWriteArea
   /** The report's finish: `done` (the server made the やること), `refused` (it did not), null (no report yet). */
@@ -418,7 +425,7 @@ export function createJobRuns(deps: JobRunDeps) {
       const serverMs = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? Date.parse(v) : null)
       const serverNow = serverMs(run.updatedAt)
       const offset: ClockOffset | null = serverNow !== null ? { min: serverNow - claimedAt, max: serverNow - sentAt } : null
-      const held: Held = { companyId, occurrenceId, runId: run.id, access: { allowsRecordTool: () => false, builtinTools: [] }, area: { nowhere: true, reads: [] }, reported: null, timedOut: false, lost: false, timer: null, hold: null, deliversWith: null }
+      const held: Held = { companyId, occurrenceId, runId: run.id, generation: run.generation, jobId: listedTurn.jobId, cloudContinue: listedTurn.cloudContinue === true, handedOver: false, access: { allowsRecordTool: () => false, builtinTools: [] }, area: { nowhere: true, reads: [] }, reported: null, timedOut: false, lost: false, timer: null, hold: null, deliversWith: null }
       // Taken away by the server (a pause, the company's stop, the time limit, another PC, a condition of an event that
       // failed), or not confirmed by it for too long (fail closed): the AI stops here too.
       held.hold = deps.hold(companyId, occurrenceId, conversationId, { id: run.id, generation: run.generation }, () => {
@@ -485,7 +492,7 @@ export function createJobRuns(deps: JobRunDeps) {
       const deadlineMs = (started ?? claimedAt - skew) + skew + turn.grant.limits.minutes * 60_000
       const left = deadlineMs - JOB_STOP_BEFORE_MS - now()
       if (left <= 0) { dropSet(); return giveUp({ class: 'bad-input', code: 'TIME_LIMIT' }) }
-      held.access = jobToolAccess(turn.grant, turn.check, turn.deliverTo)
+      held.access = jobToolAccess(turn.grant, turn.check, turn.deliverTo, held.cloudContinue)
       held.deliversWith = turn.deliverTo?.connector ?? null
       held.area = set ? setWriteArea(set, turn.grant) : jobWriteArea(turn.grant)
       if (set) held.set = set
@@ -564,6 +571,49 @@ export function createJobRuns(deps: JobRunDeps) {
      * there with the title, so the AI's answer is the server's — the やること made, or refused (the run was taken
      * away meanwhile: a pause, the stop, the time), which the tool says plainly so the AI never claims it.
      */
+    /**
+     * An `auto` job's run's `job_step` (クラウド実行 Level 2–3): one meeting's note, kept on ACB at this claim's generation —
+     * what the cloud reads back instead of reading that meeting again. Null for any other consultation.
+     */
+    stepper(conversationId: string): ((input: { meetingId: string; note: string }) => Promise<string | null>) | null {
+      const h = byConversation.get(conversationId)
+      if (!h || h.set || !h.cloudContinue) return null
+      return async ({ meetingId, note }) => {
+        if (h.lost || h.handedOver || !live(h)) return JOB_REPORT_REFUSED
+        const r = await deps.session(h.companyId, 'POST', `/job-runs/${encodeURIComponent(h.runId)}/steps`, { generation: h.generation, key: meetingId, note })
+        if (r && r.status < 300) return null
+        if (r?.code === 'STEP_ALREADY_CONFIRMED') return 'この会議のまとめは、もう残っています。次の会議に進んでください。'
+        return r ? 'この会議のまとめを残せませんでした（この回の会議か、文の長さを確かめてください）。' : 'いまはまとめを残せませんでした。少し待ってから、もう一度残してください。'
+      }
+    },
+
+    /**
+     * 「クラウドで続ける」 (クラウド実行 Level 2): the company's `auto` job run this app holds goes to the member's own cloud
+     * runner. The server takes it only from this claim's generation and, in one step, returns the lease and makes the
+     * continuation; only then is the AI here stopped (its later writes are refused anyway) and nothing is settled from here.
+     * Refused: the run goes on here as before.
+     */
+    async handOver(companyId: string, occurrenceId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+      const conversationId = byOccurrence.get(keyOf(companyId, occurrenceId))
+      const h = conversationId ? byConversation.get(conversationId) : undefined
+      if (!h || !conversationId || !h.cloudContinue || h.handedOver || h.reported !== null || !live(h)) return { ok: false, reason: 'この仕事は、いまこの PC で進めていません。' }
+      const r = await deps.session(companyId, 'POST', `/job-runs/${encodeURIComponent(h.runId)}/handover`, { generation: h.generation })
+      if (!r || r.status >= 300) {
+        log.warn('[jobs] not handed over to the cloud', { status: r?.status ?? null })
+        return { ok: false, reason: r?.code === 'AI_STOPPED' ? '管理者が AI の動きを止めています。再開されるまで使えません。' : 'いまはクラウドで続けられません。このまま PC で進めます。' }
+      }
+      h.handedOver = true
+      if (h.timer) clearTimeout(h.timer)
+      deps.stopTurn(conversationId)
+      return { ok: true }
+    },
+
+    /** The `auto` job runs this app holds now (what ［クラウドで続ける］ may be offered for), by job. */
+    continuable(companyId: string): Array<{ jobId: string; occurrenceId: string }> {
+      return [...byConversation.values()].filter(h => h.companyId === companyId && h.cloudContinue && !h.handedOver && h.reported === null && live(h))
+        .map(h => ({ jobId: h.jobId, occurrenceId: h.occurrenceId }))
+    },
+
     reporter(conversationId: string): ((result: unknown) => Promise<string | null>) | null {
       const h = byConversation.get(conversationId)
       // A set watch's run reports through its own tools (`setTools`), never this one.
@@ -701,6 +751,8 @@ export function createJobRuns(deps: JobRunDeps) {
       forget(conversationId)
       unlist(companyId, occurrenceId)
       if (h.set) void deps.setWatch?.removeCopy(h.set.copy)
+      // Handed to the cloud (クラウド実行 Level 2): the cloud holds the run now — nothing is sent from here.
+      if (h.handedOver) return { outcome: 'put-back' }
       // A set watch whose record could not be kept: nothing was sent — given back, tried again later (B2 ③).
       if (h.set?.recordFailed && h.reported === null && !h.lost) {
         await deps.finishRun(companyId, occurrenceId, { class: 'temporary', code: 'PC_RECORD_NOT_KEPT' })
