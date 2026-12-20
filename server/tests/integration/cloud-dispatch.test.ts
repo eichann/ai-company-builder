@@ -71,7 +71,7 @@ function dispatchWith(starter: ReturnType<typeof fakeCloudRunnerStarter> | null)
   const dispatch = createCloudDispatch({
     companyData: sqliteCompanyData(db), deliveries, starter, transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
     tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo',
-    roleOf: (co, user) => (db.prepare('SELECT role FROM memberships WHERE company_id = ? AND user_id = ?').get(co, user) as Json)?.role ?? null,
+    memberOf: (co, user) => services.access.memberOf(co, user),
     aiStops: member => services.agentStops.policyFor(member),
     log: { info: line, warn: line } as Json,
   })

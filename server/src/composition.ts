@@ -1044,7 +1044,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const cloudDispatch = createCloudDispatch({
     ...shared, deliveries: cloudDeliveries, starter: options.cloudRunnerStarter ?? null, tokenDigest: sha256TokenDigest,
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     aiStops: member => agentStops.policyFor(member),
     log: safeLog,
   })
