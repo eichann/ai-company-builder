@@ -94,6 +94,8 @@ beforeAll(async () => {
   app = new Hono()
   app.route('/api/companies/:companyId', (await import('../../src/routes/plugin-bridge')).pluginBridgeRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/records')).recordsRoute)
+  // The consultation AI's route, compared with the door at the end of this file.
+  app.route('/api/records-ai', (await import('../../src/routes/records-ai')).recordsAiRoute)
   const loaded = await services.pluginShelf.load()
   expect(loaded.loaded, JSON.stringify(loaded.refused)).toEqual(expect.arrayContaining(['sample-flow@0.2.0', 'sample-flow@0.3.0']))
 
@@ -418,5 +420,80 @@ describe('via holds for every caller', () => {
     // A consultation (no run) is the core's screen: `hold` lists it.
     const r = await services.recordEngine.act(member, { kind: 'ai', source: 'claude-code' }, deal, 'hold', { expectedVersion: v, args: { next_step: 'y' } })
     expect(r.ok, JSON.stringify(r)).toBe(true)
+  })
+})
+
+/**
+ * The consultation AI (⑤: routes/records-ai.ts, a record token of the member's turn) and the door (here its bridge,
+ * with a plugin that hands every field) for the same member and the same records (design 組み直し 12/20 §3-6,
+ * step 2). What is the same is pinned as the same; each difference is pinned by name, so moving ⑤ onto the door
+ * (planned right after step 3) shows, case by case, which difference it keeps and which it ends.
+ */
+describe('⑤ 相談の AI と口の答えを並べる（同じ人・同じ記録で、同じ所と違う所）', () => {
+  let token: string
+  let rec: string
+  const ai = async (method: string, path: string, body?: unknown) => {
+    currentUser.id = null
+    const res: Response = await app.request(`/api/records-ai${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    return { status: res.status, body: await res.json().catch(() => null) as Json }
+  }
+  beforeAll(async () => {
+    const issued = await call(member.userId, `/api/companies/${CO}/me/record-tokens`, { conversationId: 'conv-compare', agent: 'claude-code', scope: 'act', memberTurn: true })
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201)
+    token = issued.body.data.token
+    const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '並べる案件', fields: { assignee: member.userId, owner: colleague.userId, stage: 'proposal' } })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    rec = made.value.record.id
+  })
+
+  it('同じ：1件を読むと、同じ記録の同じ中身（版・状態・欄）', async () => {
+    const viaAi = await ai('GET', `/item/${rec}`)
+    const viaDoor = await bridge(member, 'records.get', { recordId: rec })
+    expect(viaAi.status, JSON.stringify(viaAi.body)).toBe(200)
+    expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
+    const pick = (r: Json) => ({ id: r.id, type: r.type, title: r.title, state: r.state, version: r.version, fields: r.fields })
+    expect(pick(viaDoor.value.value.record)).toEqual(pick(viaAi.body.data.record))
+  })
+
+  it('同じ：一覧で読むと、同じ記録が同じ数だけ', async () => {
+    const viaAi = await ai('POST', '/query', { type: 'deal' })
+    const viaDoor = await bridge(member, 'records.query', { type: 'deal' })
+    expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
+    expect(viaDoor.value.value.total).toBe(viaAi.body.data.total)
+    expect(viaDoor.value.value.records.map((r: Json) => r.id).sort()).toEqual(viaAi.body.data.records.map((r: Json) => r.id).sort())
+  })
+
+  it('違う①：⑤は会社の記録なら型を問わず読める。口はプラグインの型だけ（範囲の付け方が違う）', async () => {
+    expect((await ai('GET', `/item/${task}`)).status).toBe(200)
+    expect(await bridge(member, 'records.get', { recordId: task })).toEqual(REFUSED)
+  })
+
+  it('違う②：名前は、⑤は答えの中の社員の ID すべてに付ける。口は名前を聞く操作だけで、橋の版2から', async () => {
+    const viaAi = await ai('GET', `/item/${rec}`)
+    expect(Object.keys(viaAi.body.data.people ?? {}).sort()).toEqual([colleague.userId, member.userId].sort())
+    // This screen speaks bridge 1: no names from the door at all. On bridge 2 the door names only the ids asked that
+    // sit in a handed person field of a record the person reads (operations-handed.test.ts, people.names).
+    expect(await bridge(member, 'people.names', { ids: [member.userId, colleague.userId] })).toEqual(REFUSED)
+  })
+
+  it('違う③：同じ操作でも、⑤は「本体の画面」、口（橋）は「プラグイン」として via で分かれる', async () => {
+    // pick_stage: via [plugin] — the door's, not ⑤'s.
+    const v = versionOf(rec)
+    expect((await ai('POST', `/item/${rec}/actions/pick_stage`, { expectedVersion: v, args: { stage: 'quote' } })).body.code).toBe('NOT_VIA')
+    const viaDoor = await bridge(member, 'records.act', { recordId: rec, action: 'pick_stage', expectedVersion: v, args: { stage: 'quote' } })
+    expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
+    // win: no via (so screen and run) and `who` without ai — ⑤ is refused as an AI, the door as not via plugin.
+    const w = versionOf(rec)
+    expect((await ai('POST', `/item/${rec}/actions/win`, { expectedVersion: w })).status).toBe(403)
+    expect(await bridge(member, 'records.act', { recordId: rec, action: 'win', expectedVersion: w })).toEqual(REFUSED)
+    expect(versionOf(rec)).toBe(w)
+    // set_next: via [screen, plugin, run], who [assignee, ai] — both may.
+    expect((await ai('POST', `/item/${rec}/actions/set_next`, { expectedVersion: w, args: { next_step: '電話' } })).status).toBe(200)
+    expect((await bridge(member, 'records.act', { recordId: rec, action: 'set_next', expectedVersion: w + 1, args: { next_step: '訪問' } })).ok).toBe(true)
+  })
+
+  it('違う④：断りの形が違う。⑤は理由の符号ごと（無い記録は RECORD_NOT_FOUND）、口はどれも同じ1つの断り', async () => {
+    expect((await ai('GET', '/item/deal-0000000000000000')).body.code).toBe('RECORD_NOT_FOUND')
+    expect(await bridge(member, 'records.get', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
   })
 })
