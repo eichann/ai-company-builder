@@ -98,6 +98,25 @@ test('a set watch\'s 受け取る: its conditions, when it does not run, the Ski
   assert.match(acceptanceLines(other)[0], /説明できない条件/)
 })
 
+// クラウド実行 Level 1: a job allowed to run in the cloud says, on 受け取る, where it runs, whose subscription, what it reads, its
+// limits and how it stops — the same sentences the admin approved (shared/core/job-words.ts `jobCloudLines`).
+test('クラウドで動く仕事の「受け取る」は、動く場所・だれの契約か・読むもの・決まり・止め方を言う', () => {
+  const cloud = {
+    schema: 6, name: '商談の確認', actingUser: 'u1', trigger: { every: 'day', at: '18:00', businessDaysOnly: true }, check: { kind: 'new_meetings', titleWords: [] },
+    run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item1', skill: 'meeting-points', fingerprint: 'd'.repeat(64) } },
+    placement: 'cloud', subscription: 'member', missed: { policy: 'latest_only', expiresAfterMinutes: 1440 },
+    grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 15, runsPerDay: 1 } },
+  } as unknown as JobDefinition
+  const lines = acceptanceLines(cloud)
+  for (const head of ['動く場所：', 'だれの契約で：', '使える量が尽きたとき：', '読むもの：', '時間の決まり：', '止め方：']) {
+    assert.ok(lines.some(l => l.startsWith(head)), head)
+  }
+  assert.ok(lines.some(l => /クラウドの実行係の AI が動かします/.test(l)))
+  assert.ok(!lines.some(l => /責任者の PC の AI/.test(l)))
+  // Any other job says none of it.
+  assert.ok(!acceptanceLines(setWatchDef).some(l => l.startsWith('だれの契約で：')))
+})
+
 test('a set watch\'s 見送る is a row with ［作ってもらう］ until it is said; never the meeting\'s name', () => {
   const declined = occ({ id: 'occ.' + 'd'.repeat(32), name: '商談のあと', state: 'done', outcomeCode: null, report: { decision: 'decline', reason: 'just_met', confidence: 0.3, unconfirmed: [], feedback: [] } })
   const proceeded = occ({ state: 'done', outcomeCode: null, report: { decision: 'proceed', reason: 'asked', confidence: 0.9, unconfirmed: [], feedback: [] } })

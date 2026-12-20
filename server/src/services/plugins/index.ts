@@ -8,7 +8,6 @@
  */
 export { createPluginRunGate } from './plugin-ai-tools'
 export { createPluginAudienceService } from './plugin-audience'
-export { createPluginBridge, type PluginBridgeDeps } from './plugin-bridge'
 export { createPluginCalls, type CallActAnswer, type CallActor, type PluginCallService, type WorkReadPermit } from './plugin-calls'
 export { createPluginConnector, type PluginConnector } from './plugin-connector'
 export { createPluginDistribution } from './plugin-distribution'

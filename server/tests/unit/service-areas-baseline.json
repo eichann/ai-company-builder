@@ -20,7 +20,7 @@
     "connectors→plugins": 13,
     "connectors→records": 1,
     "jobs→browser": 1,
-    "jobs→foundation": 31,
+    "jobs→foundation": 32,
     "jobs→meetings": 2,
     "jobs→notices": 5,
     "jobs→permissions": 1,
@@ -37,13 +37,16 @@
     "notices→foundation": 3,
     "notices→permissions": 1,
     "notices→records": 5,
+    "operations→foundation": 3,
+    "operations→plugins": 1,
+    "operations→records": 1,
     "permissions→company": 1,
     "permissions→foundation": 18,
     "permissions→notices": 1,
     "permissions→records": 1,
     "plugins→connectors": 2,
-    "plugins→foundation": 57,
-    "plugins→records": 21,
+    "plugins→foundation": 55,
+    "plugins→records": 20,
     "records→company": 2,
     "records→foundation": 79,
     "records→jobs": 1,
@@ -215,7 +218,8 @@
     ],
     "browser": [
       "agent-browser#AgentBrowserService"
-    ]
+    ],
+    "operations": []
   },
   "usedByOutside": {
     "foundation": [
@@ -394,6 +398,9 @@
       "jobs#JobService",
       "jobs#JobServiceDeps",
       "jobs#createJobService",
+      "jobs/cloud-dispatch#createCloudDispatch",
+      "jobs/cloud-dispatch#nightAfterQuota",
+      "jobs/cloud-runs#createCloudRuns",
       "second-opinion-setting#createSecondOpinionSettingService"
     ],
     "meetings": [
@@ -461,13 +468,11 @@
     ],
     "plugins": [
       "OperationRoleHolds",
-      "PluginBridgeDeps",
       "PluginImportService",
       "PluginShelf",
       "RunStepOf",
       "SkillShelfDeps",
       "createPluginAudienceService",
-      "createPluginBridge",
       "createPluginCalls",
       "createPluginConnector",
       "createPluginDistribution",
@@ -500,6 +505,10 @@
       "browser-skill-drafts#createBrowserSkillDraftService",
       "browser-skills#BROWSER_SKILL_NOTICE_PREFIX",
       "browser-skills#createBrowserSkillService"
+    ],
+    "operations": [
+      "OperationsDoorDeps",
+      "createOperationsDoor"
     ]
   }
 }

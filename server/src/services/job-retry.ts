@@ -72,6 +72,12 @@ export interface JobRetryDeps {
    */
   slotsOf?: (companyId: string, definition: JobDefinition) => { latest: string | null; nextAt: string | null }
   /**
+   * A cloud job (schema 6) runs at night only: when the next night begins (UTC ISO; now when inside one). A press whose new
+   * deadline comes before it would only wait and expire: refused like one before the next slot (`NEXT_SLOT_SOON`).
+   * Absent → a cloud occurrence is never sent back (fails closed).
+   */
+  nextCloudNightAt?: (companyId: string) => string
+  /**
    * An event occurrence run by the PC (stage 4b-1): its conditions now (services/job-occurrences.ts `eventCondition`), bound
    * late. Absent → such an occurrence is never sent back (fails closed).
    */
@@ -185,12 +191,15 @@ export function createJobRetry(deps: JobRetryDeps) {
     // A later slot has arrived even when the clock has not made its occurrence yet (it will, within minutes).
     const latest = deps.slotsOf?.(handle.companyId, definition).latest ?? null
     if (!event && latest !== null && latest > occ.dueSlot) return 'NOT_LATEST'
-    if (newDeadline(f, definition, nowMs) === null) return 'NEXT_SLOT_SOON'
+    const deadline = newDeadline(f, definition, nowMs)
+    if (deadline === null) return 'NEXT_SLOT_SOON'
+    if (definition.placement === 'cloud' && (!deps.nextCloudNightAt || Date.parse(deadline) <= Date.parse(deps.nextCloudNightAt(handle.companyId)) + definition.grant.limits.minutes * 60_000)) return 'NEXT_SLOT_SOON'
     if (handle.jobs.stopped()) return 'JOB_STOPPED'
     if (job.state !== 'active') return 'JOB_PAUSED'
     if (job.acceptedConsent === null || job.acceptedConsent !== version.consentFingerprint) return 'JOB_NOT_ACCEPTED'
     if (deps.jobs.runnerRefusal(handle.companyId, version) !== null) return 'JOB_GRANT_EXCEEDS'
-    if (definition.placement === 'a') {
+    // An AI run (the PC's, or a cloud runner's): the responsible person's stop of unattended runs refuses it too.
+    if (definition.placement === 'a' || definition.placement === 'cloud') {
       const acting = memberNow(deps.roleOf, handle.companyId, definition.actingUser)
       if (acting === null) return 'JOB_GRANT_EXCEEDS'
       if (unattendedRunStopped(deps.aiStops(acting))) return 'AI_STOPPED'
