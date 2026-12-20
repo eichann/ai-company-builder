@@ -15,6 +15,7 @@ import { jobsApi, type JobOccurrenceView } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { describeJobError } from '@/lib/errors'
 import { useQuery } from '@/lib/use-query'
+import { CLOUD_NIGHT } from '../../../../shared/core/cloud-run-limits'
 import { SET_WATCH_SEEN_NOTE, jobMadeBeforeText, jobOccurrenceText, jobOperationKindText, jobRetryBlockText, jobSlotText } from '../../../../shared/core/job-words'
 
 type Asking =
@@ -33,12 +34,14 @@ function whenText(iso: string): string {
  * on the PC (`event`, stage 4b-3) runs only while its watched やること still asks for it — the server checks before the AI
  * starts and at every call, and stops it otherwise.
  */
-export function retryConfirmText(placement: 'e' | 'a' | null | undefined, made: ReadonlyArray<{ kind: string; count: number }> = [], event = false): string {
+export function retryConfirmText(placement: 'e' | 'a' | 'cloud' | null | undefined, made: ReadonlyArray<{ kind: string; count: number }> = [], event = false): string {
   const before = jobMadeBeforeText(made)
   return (before ? `${before}もう一度すると、また作られることがあります。` : '') + (placement === 'a' && event
     ? 'この回を、もう一度動かします。責任者のアプリが開いていて「自動で進める」が入っているときに、責任者の PC の AI が始めます。きっかけのやることが今もその状態で、担当が責任者のままのときだけ動きます（途中で変わったら止めます）。期限は今から数え直します。やることが作られるのは、この回で1つだけです。'
     : placement === 'a'
     ? 'この回を、もう一度動かします。責任者のアプリが開いていて「自動で進める」が入っているときに、責任者の PC の AI が始めます。期限は今から数え直します。やることが作られるのは、この回で1つだけです。'
+    : placement === 'cloud'
+    ? `この回を、もう一度動かします。夜（${CLOUD_NIGHT.from}〜翌 ${CLOUD_NIGHT.until}）のうちに、責任者のクラウドの実行係が責任者自身の契約で始めます。期限は今から数え直し、それまでに夜が来ないときは動きません。やることが作られるのは、この回で1つだけです。`
     : placement === 'e'
     ? 'この回を、もう一度動かします。数分のうちに、やることを作り直します（この回で1つだけです）。期限は今から数え直します。'
     // Where it runs is not shown to this viewer (a hidden version): neither the server's nor the PC's words.
@@ -48,7 +51,7 @@ export function retryConfirmText(placement: 'e' | 'a' | null | undefined, made: 
 /** A job's occurrences (newest first): when, what became of it and why, in plain words — and 「もう一度」 where it works. */
 export function JobOccurrences({ jobId, placement, setWatch = false, nameOf }: {
   jobId: string
-  placement?: 'e' | 'a' | null
+  placement?: 'e' | 'a' | 'cloud' | null
   /**
    * A set watch (schema 5, 4b-4 PR7): the server lists its occurrences only to someone who attended the meeting (memo §2-5),
    * so an owner / admin who did not sees none — said, so an empty list is not read as 「動いていない」.
