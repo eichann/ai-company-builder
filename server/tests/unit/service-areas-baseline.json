@@ -394,6 +394,7 @@
       "jobs#JobServiceDeps",
       "jobs#createJobService",
       "jobs/cloud-dispatch#createCloudDispatch",
+      "jobs/cloud-dispatch#nightAfterQuota",
       "jobs/cloud-runs#createCloudRuns",
       "second-opinion-setting#createSecondOpinionSettingService"
     ],

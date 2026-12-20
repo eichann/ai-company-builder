@@ -33,7 +33,7 @@ import { companyFileViews } from './adapters/company-files'
 import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
 import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
 import type { CloudRunnerStarter } from './ports/cloud-runner'
-import { createCloudDispatch } from './services/jobs/cloud-dispatch'
+import { createCloudDispatch, nightAfterQuota } from './services/jobs/cloud-dispatch'
 import { createCloudRuns } from './services/jobs/cloud-runs'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
 import { loadKekFile } from './adapters/kek-file'
@@ -1055,6 +1055,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStops: member => agentStops.policyFor(member),
     minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
     shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
+    nextNightAfterQuota: (_companyId, nowMs) => nightAfterQuota(nowMs, DEFAULT_COMPANY_TIME_ZONE),
     log: safeLog,
   })
 

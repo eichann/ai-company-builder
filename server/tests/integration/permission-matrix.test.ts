@@ -849,6 +849,7 @@ const MATRIX: Row[] = [
   r('GET /api/cloud-runner/minutes/:meetingId', () => ({ path: '/api/cloud-runner/minutes/meeting-0000000000000000' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
   r('POST /api/cloud-runner/finish', () => ({ path: '/api/cloud-runner/finish', body: {} }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
   r('GET /api/cloud-runner/run', () => ({ path: '/api/cloud-runner/run' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/quota-wait', () => ({ path: '/api/cloud-runner/quota-wait', body: { generation: 1 } }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
   // Plans of opened lines (agent-browser.md "Plans of opened lines on the server"): as the old path's — a plan and its
   // execution are their member's own, grants and the shape notices' list owner/admin's, the report the secret's.
   r('POST /api/companies/:companyId/browser-line-plans', w => ({ path: `${C(w)}/browser-line-plans`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
