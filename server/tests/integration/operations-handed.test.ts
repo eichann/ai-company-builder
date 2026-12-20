@@ -44,7 +44,6 @@ hands:
 `
 const ACTIONS = `actions:
   set_next:    { label: 次のアクションを決める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin, run] }
-  set_purpose: { label: なんのためを書く, from: [open], who: [assignee], args: { purpose: text, next_step: text }, via: [screen, plugin] }
 ---`
 
 const bridge = (m: Json, op: string, args: Json) => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version: '0.5.0', op, args })
@@ -55,6 +54,8 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
     { type: 'deal' }, { type: 'deal', countOnly: true }, { type: 'deal', state: ['open'] }, { type: 'deal', text: '案件' },
     { type: 'deal', fields: { stage: 'proposal' } }, { type: 'deal', limit: 1, offset: 1 }, { type: 'deal', sort: { field: 'close_date' } },
     { type: 'deal', fields: { confidence: 'a' } }, { type: 'customer' },
+    { type: 'deal', linkedTo: { id: shown[0] } }, { type: 'deal', linkedTo: { id: hidden } }, { type: 'deal', linkedTo: { id: shown[0], hops: 2 } },
+    { type: 'deal', link: { name: 'customer', id: hidden } },
   ],
   'records.get': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
 }
@@ -159,12 +160,12 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     expect(await bridge(member, 'records.query', { type: 'customer' })).toEqual(REFUSED)
   })
 
-  it('変更の答えにも、渡していない欄は前後とも出ない', async () => {
+  it('変更の答えにも、渡していない欄は出ない', async () => {
     const v = (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, shown[0]) as Json).version
-    const r = await bridge(member, 'records.act', { recordId: shown[0], action: 'set_purpose', expectedVersion: v, args: { purpose: '書いたが見せない', next_step: '見せる一歩' } })
+    const r = await bridge(member, 'records.act', { recordId: shown[0], action: 'set_next', expectedVersion: v, args: { next_step: '見せる一歩' } })
     expect(r.ok, JSON.stringify(r)).toBe(true)
-    expect(JSON.stringify(r)).not.toContain('書いたが見せない')
+    expect(JSON.stringify(r)).not.toContain('見せない目的')
     expect(r.value.value.entry.changes.map((c: Json) => c.field)).toEqual(['next_step'])
-    expect(r.value.value.record.fields.next_step).toBe('見せる一歩')
+    expect(Object.keys(r.value.value.record.fields).every((f: string) => HANDED.includes(f))).toBe(true)
   })
 })

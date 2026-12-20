@@ -82,7 +82,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     const handed = handedTypes(m, 'bridge')
     // The fields handed of each type handed (null: every field).
     const fields = new Map<string, HandedFields>([...handed].map(([t, h]) => [t, h.fields === null ? null : new Set(h.fields)]))
-    return { manifest: m, types: new Set(handed.keys()), fields, fingerprint: listed.fingerprint }
+    // `hands.bridge` written: the screen is held to it in full (links and approval cards too, below).
+    return { manifest: m, types: new Set(handed.keys()), fields, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint }
   }
 
   /** Run one listed operation with the tools of its kind (no other way to call `run`). A read answers with no await. */
@@ -146,8 +147,17 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         const f = plugin.fields.get(type)
         return f === undefined ? new Set() : f
       }
-      /** A query names only handed fields: to filter by, or to sort by (else its matches or their order would tell). */
+      /**
+       * A query names only handed fields: to filter by, or to sort by (else its matches or their order would tell). With
+       * `hands.bridge` written, it starts only from a record the screen may read (`linkedTo`, `link`), one step away:
+       * whether another kind of record is there, or reaches further, is not the screen's to learn.
+       */
       const asksHandedOnly = (body: Record<string, unknown>): boolean => {
+        if (plugin.narrowed) {
+          const from = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as { id?: unknown }).id : undefined)
+          if (body.linkedTo !== undefined && (recordOf(from(body.linkedTo)) === null || ![undefined, 1].includes((body.linkedTo as { hops?: unknown }).hops as number))) return false
+          if (body.link !== undefined && recordOf(from(body.link)) === null) return false
+        }
         const fields = fieldsOf(String(body.type))
         if (fields === null) return true
         const named = [
@@ -225,6 +235,9 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
           if (!made.approval || typeof made.approval.id !== 'string') return refused()
           const card = await deps.approvalCard(held.member, made.approval.id)
           if (!card.ok || !holdsNow(target, held.member.role)) return refused()
+          // With `hands.bridge` written, the card (the values before and after, precedents, similar records) is the core's
+          // to show: the screen learns only that the request is there and its id.
+          if (plugin.narrowed) return ok({ ...made, approval: { id: made.approval.id } })
           return ok({ ...made, approval: card.value.approval })
         },
       }

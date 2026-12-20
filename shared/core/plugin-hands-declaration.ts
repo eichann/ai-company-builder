@@ -17,15 +17,18 @@
  *   of the plugin with every field the person reads; for `phone` and `mcp` (entrances not built yet), nothing.
  * - With it, only the types listed (each one of the plugin's own), and of each only the fields listed. A field not
  *   handed is never shown, searched, sorted, counted, summed or grouped by (the door, server/src/services/operations).
+ *   An action the screen may call (`via: plugin`) on a type whose fields are narrowed uses only handed fields — its
+ *   arguments, who may do it, whose turn it hands to —, and so does who may ask for a plugin operation: else whether
+ *   it worked, or what it wrote, would tell the screen a field it does not get (checked here, with the package).
  * - `create` declares the one way a screen makes a record of the type: the fields it may fill, where the record goes
  *   (`place`), the state it starts in (`state`, else the type's initial) and the record links it may set (`links`).
  *   A create that needs approval is not declarable yet (refused with the reason): approval requests stay the core's.
  *
  * `handedTypes` is the one reading of it, for the server's door and the kit's checker alike.
  */
-import type { PluginManifest } from './plugin-declaration'
+import type { ConnectorUse, PluginManifest } from './plugin-declaration'
 import { strList, unknownKeys } from './plugin-declaration-rules'
-import { isMoneyField, ONTOLOGY_NAME_RE, type TypeDefinition } from './record-types'
+import { isMoneyField, ONTOLOGY_NAME_RE, OK_FIELDS, viaOf, type ActionDef, type TypeDefinition } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** The entrances a plugin may hand to: its screens (`bridge`); the phone page and the official AI (later PRs). */
@@ -108,8 +111,18 @@ export function parseHands(v: YamlValue | undefined, types: readonly string[], e
   return hands
 }
 
+/** The fields of `def` an action reads or writes: its arguments, who may do it, whose turn it hands to, an OK's fields. */
+function fieldsOfAction(def: TypeDefinition, a: ActionDef): string[] {
+  const isField = (n: string) => Object.prototype.hasOwnProperty.call(def.fields, n)
+  return [...new Set([
+    ...Object.keys(a.args), ...(a.handTo !== null ? [a.handTo] : []), ...a.who, ...(a.okFrom ?? []), ...(a.aiOnRequest ?? []),
+    ...Object.entries(a.whoUnless ?? {}).flatMap(([f, when]) => [f, ...Object.keys(when)]),
+    ...(a.okFrom && a.okFrom.length > 0 ? [OK_FIELDS.by, OK_FIELDS.note] : []),
+  ])].filter(isField)
+}
+
 /** What `hands` names that the plugin's type files do not have, or may not be filled by a create. */
-export function handsProblems(hands: PluginHands | undefined, owned: Readonly<Record<string, TypeDefinition>>): string[] {
+export function handsProblems(hands: PluginHands | undefined, owned: Readonly<Record<string, TypeDefinition>>, uses: ConnectorUse | null = null): string[] {
   const errors: string[] = []
   for (const [entrance, handed] of Object.entries(hands ?? {})) {
     for (const [type, h] of Object.entries(handed ?? {})) {
@@ -117,6 +130,19 @@ export function handsProblems(hands: PluginHands | undefined, owned: Readonly<Re
       if (!def) continue
       const where = `hands の ${entrance} の型「${type}」`
       for (const f of h.fields ?? []) if (!Object.prototype.hasOwnProperty.call(def.fields, f)) errors.push(`${where}の fields: 欄「${f}」は型にありません`)
+      if (entrance === 'bridge' && h.fields !== null) {
+        const handed = new Set(h.fields)
+        for (const [aname, a] of Object.entries(def.actions)) {
+          if (!viaOf(a).includes('plugin')) continue
+          for (const f of fieldsOfAction(def, a)) if (!handed.has(f)) errors.push(`${where}: 画面から使う操作「${aname}」は、渡していない欄「${f}」を使います（fields に足すか、操作の via から plugin を外してください）`)
+        }
+        for (const [opname, op] of Object.entries(uses?.operations ?? {})) {
+          if (!viaOf(op).includes('plugin')) continue
+          for (const w of op.who) {
+            if (Object.prototype.hasOwnProperty.call(def.fields, w) && !handed.has(w)) errors.push(`${where}: 画面から承認をお願いする操作「${opname}」の who「${w}」を渡していません`)
+          }
+        }
+      }
       const c = h.create
       if (!c) continue
       for (const f of c.fields) {

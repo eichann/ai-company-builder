@@ -30,7 +30,7 @@ const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.proto
 type Answer = Outcome<{ status: 200 | 202; value: unknown }>
 /** The fields a type hands the screen (null: every field). */
 type Fields = ReadonlySet<string> | null
-interface GateContext { world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; pluginId: string }
+interface GateContext { world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; narrowed: boolean; pluginId: string }
 
 /** A record as the screen gets it: its own facts, and only the handed fields (server: operations/handed.ts). */
 const handed = (r: RecordSummary, fields: Fields): RecordSummary =>
@@ -52,6 +52,12 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => !QUERY_KEYS.has(k))) return refused()
     const fields = ctx.fieldsOf(a.type)
     if (!asksHandedOnly(fields, a)) return refused()
+    // `hands.bridge` written: only from a record the screen reads, one step away (door.ts `asksHandedOnly`).
+    if (ctx.narrowed) {
+      const from = (v: unknown) => (isObj(v) ? v.id : undefined)
+      if (a.linkedTo !== undefined && (!recordOf(ctx, from(a.linkedTo)) || ![undefined, 1].includes((a.linkedTo as { hops?: unknown }).hops as number))) return refused()
+      if (a.link !== undefined && !recordOf(ctx, from(a.link))) return refused()
+    }
     const r = ctx.world.query(ctx.member, a)
     return r.ok ? { ok: true, value: { status: 200, value: { ...r.value, records: r.value.records.map(x => handed(x, fields)) } } } : r
   },
@@ -99,6 +105,8 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (!made.approval || typeof made.approval.id !== 'string') return refused()
     const card = await ctx.world.approvalCard(ctx.member, made.approval.id)
     if (!card.ok) return refused()
+    // `hands.bridge` written: the card is the core's to show; the screen gets its id only.
+    if (ctx.narrowed) return { ok: true, value: { status: 202, value: { ...made, approval: { id: made.approval.id } } } }
     return { ok: true, value: { status: 202, value: { ...made, approval: card.value.approval } } }
   },
 }
@@ -143,7 +151,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, pluginId: manifest.id }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id }, args)
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */
