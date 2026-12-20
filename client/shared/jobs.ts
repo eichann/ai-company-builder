@@ -16,9 +16,11 @@ import type { JobSetReportView, JobWaiting } from '../../shared/types/jobs'
  * that runs it (fail closed, the event claim's locks: `electron/features/ai-turns/job-runs.ts`).
  * `4` since member proposals' PR C (a member's proposal: schema 1's words, its card and 「受け取る」 in this app; `jobs.md`
  * "Member proposals" "The app (PR C)"). `5` since 4b-4 PR6b (a set watch: this build runs it — PR5's runner, which names
- * `matched_record` —, shows its 受け取る words — PR6 — and lets the member propose one, jobs.md "A set watch from the app").
+ * `matched_record` —, shows its 受け取る words — PR6 — and lets the member propose one, jobs.md "A set watch from the app"). `6`
+ * since クラウド実行 Level 1 (a job allowed to run in the cloud: this app only shows its 受け取る words, `jobCloudLines` — its runs
+ * are its responsible person's cloud runner's, never this app's: the server never lists them among this app's turns).
  */
-export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5]
+export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6]
 
 /**
  * A definition this app shows: a shape the core knows and this app announces; anything else is shown as hidden. A set watch
