@@ -30,7 +30,7 @@ const TASK: TypeDefinition = { fields: { note: { label: 'メモ', kind: 'text', 
 
 function world() {
   const log: string[] = []
-  const state = { listed: true, member: true, shelved: true, stale: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false }
+  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false }
   const records = new Map<string, RecordSummary>([
     ['d1', rec('d1', 'deal', { stage: 'a', amount: 300, score: 2, owner: 'u-me', secret: 's1' })],
     ['d2', rec('d2', 'deal', { stage: 'b', amount: 500, score: 5, owner: 'u-other', secret: 's2' })],
@@ -52,7 +52,9 @@ function world() {
   const writeDone = () => { if (state.revokeOnWrite) state.listed = false; if (state.demoteOnWrite) state.member = false; if (state.unshelveOnWrite) state.shelved = false }
   const deps: OperationsDoorDeps = {
     listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' }] : []),
-    listedNow: () => state.listed,
+    // The grant can end right after a check of it (before the next await resolves): only a check with no await
+    // between it and the read sees that.
+    listedNow: () => { const now = state.listed; if (state.endGrantAfterCheck) queueMicrotask(() => { state.listed = false }); return now },
     shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifest(v) } } : null) } as never,
     records: {
       query: (_m, body) => {
@@ -66,14 +68,15 @@ function world() {
         return { ok: true, value: { record: records.get(id)!, links: (links[id] ?? []).map(l => ({ name: l.name, direction: l.direction, record: records.get(l.to)! })).concat(id === 'd1' ? [{ name: 'file', direction: 'out', path: 'a.md' } as never] : []) } } as never
       },
       all: (_m, body) => {
+        fresh('records')
         const b = body as { type: string; fields?: Record<string, { in?: string[] }> }
         const rows = [...records.values()].filter(r => r.type === b.type && Object.entries(b.fields ?? {}).every(([f, c]) => !c.in || c.in.includes(String(r.fields[f]))))
         return { ok: true, value: { records: rows, complete: true } }
       },
-      typeOf: (_m, type) => (type === 'deal' ? DEAL : type === 'task' ? TASK : null),
+      typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : null),
     },
-    names: (_m, ids) => Object.fromEntries(ids.filter(i => i.startsWith('u-')).map(i => [i, `name of ${i}`])),
-    holdsRole: (_c, _p, role) => role === 'lead',
+    names: (_m, ids) => (fresh('names'), Object.fromEntries(ids.filter(i => i.startsWith('u-')).map(i => [i, `name of ${i}`]))),
+    holdsRole: (_c, _p, role) => (fresh('roles'), role === 'lead'),
     checkPlace: async (_m, body) => { log.push(`checkPlace ${JSON.stringify(body)}`); writeDone(); return (body as { folder?: string }).folder === 'nope' ? { ok: false, kind: 'invalid', body: { error: 'その場所には置けません', code: 'BAD_PLACE' } } as never : { ok: true, value: null } },
     create: (m, actor, body, chosen) => {
       log.push(`create ${JSON.stringify({ actor, body, id: chosen.id })}`)
@@ -153,6 +156,7 @@ const CALLS: Record<string, Call> = {
   'approval request, the member removed meanwhile': { via: 'bridge', op: 'approvals.request', args: { operation: 'svc.update' }, before: s => { s.demoteOnWrite = true } },
   'a work through the bridge': { via: 'bridge', op: 'works.list', args: {} },
   'an unknown op': { via: 'bridge', op: 'records.delete', args: { recordId: 'd1' } },
+  'the grant ended right after it was checked': { via: 'bridge', op: 'records.get', args: { recordId: 'd1' }, before: s => { s.endGrantAfterCheck = true } },
   'the grant gone': { via: 'bridge', op: 'records.get', args: { recordId: 'd1' }, before: s => { s.listed = false } },
   'no longer a member': { via: 'bridge', op: 'records.get', args: { recordId: 'd1' }, before: s => { s.member = false } },
   'phone: works mine': { via: 'phone', op: 'works.list', args: {} },

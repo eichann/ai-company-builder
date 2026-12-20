@@ -62,8 +62,6 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
   },
   "wrote": [
     "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"d1","action":"go","body":{"expectedVersion":1,"args":{"x":1}}}",
-    "record read after an await since the membership was read",
-    "record read after an await since the membership was read",
   ],
 }
 `;
@@ -1033,6 +1031,20 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
         "total": 800,
       },
     },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > the grant ended right after it was checked 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
   },
   "wrote": [],
 }

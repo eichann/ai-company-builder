@@ -173,7 +173,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
    * always (their own, by the works' rules), a draft marked with where it was asked from. Null: the one refusal.
    */
   function scopeOf(caller: Caller, grant: { records: Grant | null }, op: AnyOperation): Scope | null {
-    if (grant.records !== null && !grant.records.speaks(op)) return null
+    const g = grant.records
+    if (g !== null && (!g.speaks(op) || !deps.listedNow(caller.member.companyId, g.id, g.version, g.fingerprint))) return null
     const member = deps.memberNow(caller.member.companyId, caller.member.userId)
     if (!member) return null
     return { member, records: grant.records, workSource: WORK_SOURCE_OF[caller.surface] }
@@ -354,7 +355,9 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         // The action's `via` is the engine's to check (one rule for every caller); its refusal is the one answer here.
         const r = await deps.act(caller.member, caller.actor, detail.record.id, action, body)
         if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
-        const freshNow = await stillNow(detail.record.id)
+        // Asked again after that await, then once more with no await before the answer is built from it (the links
+        // checked below read records as this membership).
+        const freshNow = (await stillNow(detail.record.id)) && holdsNow(detail.record.id)
         const freshRecord = freshNow?.record ?? null
         if (!freshNow || !freshRecord) return refused()
         if (!r.ok) return r
