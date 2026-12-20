@@ -41,17 +41,16 @@ const logged: string[] = []
 const log = { info: (...a: unknown[]) => { logged.push(JSON.stringify(a)) }, warn: (...a: unknown[]) => { logged.push(JSON.stringify(a)) } }
 let stops: Record<string, { all: boolean; tools: string[] }> = {}
 let connected = new Set<string>()
-let offered = true
 // The company's folders now (経理部: a private folder only alice reads).
 const EXISTS = new Set(['営業部', '経理部'])
-const works = createWorkService({
+const deps = {
   works: sqliteWorks(db), memberships: sqliteMembershipRepository(db), companyData: sqliteCompanyData(db),
   clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
-  aiStops: who => stops[who.userId] ?? { all: false, tools: [] },
-  cloud: { offered: () => offered, connected: (_c, u) => connected.has(u) },
-  placeExists: async (_c, p) => EXISTS.has(p),
+  handoff: { connected: (_c: string, u: string) => connected.has(u), offer: async () => ({ taken: false as const, code: 'NOT_IN_THIS_TEST' }) },
+  placeExists: async (_c: string, p: string) => EXISTS.has(p),
   log: log as never,
-})
+}
+const works = createWorkService({ ...deps, aiStops: (who: { userId: string }) => stops[who.userId] ?? { all: false, tools: [] } })
 
 const input = (o: Record<string, unknown> = {}): Json => ({
   title: '競合30社の比較表', goal: '競合30社の料金と強みを調べ、比較表と提案にまとめる', inputs: ['営業部'], doneWhen: '30社の比較表と、提案の下書きがある',
@@ -270,10 +269,8 @@ describe('動く場所：自動が標準で、クラウドは本人が契約を�
 
   it('このサーバーがクラウドを用意していなければ、渡さない', async () => {
     connected = new Set(['u-alice'])
-    offered = false
-    try {
-      expect(ok(await works.create(alice, input())).cloud).toBe('NOT_OFFERED')
-    } finally { offered = true }
+    const noCloud = createWorkService({ ...deps, handoff: null, aiStops: () => ({ all: false, tools: [] }) })
+    expect(ok(await noCloud.create(alice, input())).cloud).toBe('NOT_OFFERED')
   })
 
   it('本人の AI の無人の実行が止められていれば、クラウドに渡さず、止めの1文だけを言う', async () => {
