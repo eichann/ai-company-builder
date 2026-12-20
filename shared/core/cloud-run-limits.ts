@@ -12,6 +12,7 @@
  *
  * Pure (server/tests/unit/core-purity.test.ts).
  */
+import { addDays } from './business-days'
 
 /** The night a cloud run may use, in the company's time: from 22:00 to 07:00 the next morning. */
 export const CLOUD_NIGHT = { from: '22:00', until: '07:00' } as const
@@ -38,11 +39,8 @@ export function cloudNightOf(companyLocal: string): string | null {
   return null
 }
 
-function previousDay(day: string): string {
-  const d = new Date(`${day}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() - 1)
-  return d.toISOString().slice(0, 10)
-}
+/** The calendar day before (`addDays`: a date's arithmetic, never an instant's UTC day). */
+const previousDay = (day: string): string => addDays(day, -1)
 
 /** The company-time start (`YYYY-MM-DDTHH:MM`) of the next night at or after this moment (the moment itself when in one). */
 export function nextCloudNightStart(companyLocal: string): string {
