@@ -11,8 +11,11 @@ let company = null
 // Each load takes a number: an answer for an older load (another company chosen meanwhile) is dropped.
 let loadSeq = 0
 // One id per request being written: sent twice (an answer lost), the server keeps one draft.
-const newRef = () => window.crypto.randomUUID().replace(/-/g, '')
+// (getRandomValues: also where the page is not on https, which randomUUID needs.)
+const newRef = () => Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 let askRef = newRef()
+// What was last sent with `askRef`: a changed request gets a new id (else the server would answer the first draft).
+let askSent = null
 const PLACE_WORDS = { auto: '自動（このPC、閉じたらクラウド）', pc: 'このPCのみ', cloud: 'クラウド' }
 
 function notice(text) {
@@ -118,6 +121,11 @@ function approvalCard(item) {
     if (!card.ok) { notice(card.error); return }
     const a = card.data.approval
     bar.remove()
+    // Decided by the card as read now: no longer waiting, or no longer theirs to decide → nothing to press here.
+    if (a.state !== 'pending' || !a.viewerMayApprove) {
+      li.append(el('div', 'line', 'このお願いは、もう決まっているか、あなたが決めるものではなくなりました。'))
+      return
+    }
     const reason = el('textarea')
     reason.rows = 2
     reason.maxLength = 500
@@ -137,6 +145,11 @@ function approvalCard(item) {
       notice('差し戻しました。')
       await load()
     }))
+    // A create with similar records already there: the app's 「これと同じ…です（作らない）」 choice is needed first.
+    if (a.similar && a.similar.items && a.similar.items.length > 0) {
+      li.append(approvalDetail(a), el('div', 'line', '似た' + a.similar.typeLabel + 'がすでにあります。同じものでないか、PCのアプリで確かめてから決めてください。'))
+      return
+    }
     li.append(approvalDetail(a), reason, actions)
   })
   bar.append(open)
@@ -182,7 +195,16 @@ async function start() {
   pick.replaceChildren(...companies.map((c) => { const o = el('option', '', c.name); o.value = c.id; return o }))
   pick.hidden = companies.length < 2
   company = companies[0].id
-  pick.addEventListener('change', () => { company = pick.value; notice(''); clearLists(); load() })
+  pick.addEventListener('change', () => {
+    company = pick.value
+    notice('')
+    clearLists()
+    // A request being written belongs to the company it was written for: start again.
+    $('ask').reset()
+    askRef = newRef()
+    askSent = null
+    load()
+  })
   await load()
 }
 
@@ -193,8 +215,15 @@ $('ask').addEventListener('submit', async (e) => {
   submit.disabled = true
   try {
     const place = (form.querySelector('input[name=place]:checked') || { value: 'auto' }).value
-    const r = await op('works.request', { words: $('words').value, doneWhen: $('done-when').value, due: $('due').value || null, place, ref: askRef })
+    const forCompany = company
+    const body = { words: $('words').value, doneWhen: $('done-when').value, due: $('due').value || null, place }
+    const sent = JSON.stringify(body)
+    if (askSent !== null && askSent !== sent) askRef = newRef()
+    askSent = sent
+    const r = await op('works.request', { ...body, ref: askRef })
+    if (forCompany !== company) return
     if (r.ok) {
+      askSent = null
       askRef = newRef()
       form.reset()
       notice('下書きにしました。内容を確かめて［任せる］を押すと始まります。')

@@ -67,6 +67,7 @@ describe('スマホのページは、本人のセッションだけで開く', (
     expect(page.headers.get('Cache-Control')).toBe('no-store')
     expect(await page.text()).toContain('任せた仕事')
     expect((await app.request('/m/phone.js')).headers.get('Content-Type')).toContain('javascript')
+    expect((await app.request('/m')).status).toBe(200)
     for (const path of ['/m/index.ts', '/m/../routes/phone.ts', '/m/phone.js.map', '/m/%2e%2e/app.ts']) expect((await app.request(path)).status, path).toBe(404)
   })
 })
@@ -171,7 +172,7 @@ async function runPage(answers: (path: string, body: Json) => Json) {
   const calls: Array<{ path: string; method: string; body: Json; credentials: string }> = []
   const document = { getElementById: (id: string) => ids[id], createElement: (t: string) => new FakeEl(t), createTextNode: (t: string) => Object.assign(new FakeEl('#text'), { textContent: t }) }
   const window = {
-    crypto: { randomUUID: () => '00000000-0000-0000-0000-000000000000' },
+    crypto: { getRandomValues: (a: Uint8Array) => a },
     location: { href: '' },
     confirm: () => true,
     fetch: async (path: string, init: { method?: string; body?: string; credentials: string }) => {
@@ -187,7 +188,7 @@ async function runPage(answers: (path: string, body: Json) => Json) {
 }
 
 describe('承認は、本人がスマホのページで押す人の操作で、アプリと同じセッションの道を通る', () => {
-  const APPROVAL = { id: 'ap-1', hash: 'sha256:abc', changes: [{ label: '金額', beforeShown: '120万円', afterShown: '150万円' }], create: null }
+  const APPROVAL = { id: 'ap-1', state: 'pending', viewerMayApprove: true, similar: null, hash: 'sha256:abc', changes: [{ label: '金額', beforeShown: '120万円', afterShown: '150万円' }], create: null }
   const answers = (path: string): Json => {
     if (path === '/api/companies') return [{ id: CO, name: 'テスト' }]
     if (path.endsWith('/phone/ops/works.list')) return { works: [] }
@@ -211,6 +212,16 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
     // Nothing else the page calls approves or names a token: only the session's own routes.
     expect(calls.every(c => c.credentials === 'same-origin')).toBe(true)
     expect(calls.filter(c => /approve|send-back/.test(c.path))).toHaveLength(1)
+  })
+
+  it('開いた時にもう決まっていた・似た記録があるお願いは、スマホでは承認を押せない（PCのアプリで確かめる）', async () => {
+    for (const now of [{ ...APPROVAL, state: 'approved' }, { ...APPROVAL, similar: { items: [{ id: 'x' }], typeLabel: '案件', outside: 'checked' } }]) {
+      const { ids, calls } = await runPage(path => (path.endsWith('/approvals/ap-1') ? { approval: now } : answers(path)))
+      const card = ids.approvals.children[0]
+      await card.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!.click()
+      expect(card.all().some(e => e.tag === 'button' && e.textContent === '承認する'), now.state).toBe(false)
+      expect(calls.some(c => c.path.endsWith('/approve'))).toBe(false)
+    }
   })
 
   it('ページは承認や送信を自分の口の操作として持たず、AI の通行証も HTML も使わない', () => {

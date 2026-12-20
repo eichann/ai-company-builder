@@ -52,7 +52,8 @@ function signedOut(c: Context) {
 
 export const phonePageRoute = new Hono()
 
-phonePageRoute.get('/:file{.*}', signedInElse(signedOut), async (c) => {
+// `/m` and `/m/` are the page (the console in front may drop the trailing slash); the page names its files absolutely.
+const page = async (c: Context) => {
   const entry = FILES[c.req.param('file') ?? '']
   safeHeaders(c)
   if (!entry) return c.text('Not found', 404)
@@ -60,7 +61,9 @@ phonePageRoute.get('/:file{.*}', signedInElse(signedOut), async (c) => {
   try { bytes = await readFile(join(DIR, entry.file)) } catch { return c.text('Not found', 404) }
   c.header('Content-Type', entry.type)
   return c.body(new Uint8Array(bytes), 200)
-})
+}
+phonePageRoute.get('/', signedInElse(signedOut), page)
+phonePageRoute.get('/:file{.*}', signedInElse(signedOut), page)
 
 export const phoneOpsRoute = new Hono()
 const { phoneDoor } = services
