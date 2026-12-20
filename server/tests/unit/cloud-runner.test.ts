@@ -75,7 +75,7 @@ function fakeAcb() {
   app.post(`/api/companies/${CO}/ai-runs/:runId/finish`, async c => {
     const body = await c.req.json() as Json
     s.finishes.push(body)
-    s.state = 'done'
+    s.state = body.outcome === 'done' ? 'done' : 'retry_later'
     if (s.finishLost) throw new Error('answer lost')
     return c.json({ success: true, data: { run: runView() } })
   })
@@ -128,7 +128,7 @@ function setup(polls: WorkState[], opts: { cli?: CliProvider } = {}) {
     if (step.kind !== 'ended') throw new Error('never ended')
     return step
   }
-  return { acb: acb.s, sandbox: sandbox.w, lines, saved, machine, http, runToEnd }
+  return { acb: acb.s, sandbox: sandbox.w, workspace: sandbox.workspace, lines, saved, machine, http, runToEnd }
 }
 
 let fp = ''
@@ -184,6 +184,8 @@ describe('the cloud runner: one occurrence from the claim to the finish', () => 
     const t = setup([{ state: 'running' }])
     t.acb.fingerprint = fp
     let step = await t.machine.begin('occ-1')
+    const renews = () => t.acb.calls.filter(c => c.path.endsWith('/renew')).length
+    const renewsAtStart = renews()
     t.acb.stop = { all: true, tools: [] }
     t.acb.now += 20_000
     if (step.kind !== 'working') throw new Error('not working')
@@ -191,7 +193,26 @@ describe('the cloud runner: one occurrence from the claim to the finish', () => 
     expect(step).toMatchObject({ kind: 'ended', end: 'stopped' })
     expect(t.sandbox.stopped).toBe(1)
     expect(t.acb.finishes).toEqual([])
-    expect(t.acb.calls.filter(c => c.path.endsWith('/renew'))).toEqual([])
+    expect(renews()).toBe(renewsAtStart)
+  })
+
+  it('the stop, the lease and the time left are asked again after fetching and placing, right before the AI starts', async () => {
+    const t = setup([GOOD])
+    t.acb.fingerprint = fp
+    const place = t.workspace.prepare
+    t.workspace.prepare = async files => { await place(files); t.acb.stop = { all: true, tools: [] } }
+    expect(await t.machine.begin('occ-1')).toMatchObject({ kind: 'ended', end: 'stopped' })
+    expect(t.sandbox.started).toEqual([])
+
+    const late = setup([GOOD])
+    late.acb.fingerprint = fp
+    late.acb.minutes = 2
+    const placeLate = late.workspace.prepare
+    // Placing took until 30 s before the deadline (2 approved minutes, less one).
+    late.workspace.prepare = async files => { await placeLate(files); late.acb.now = T0 + 30_000 }
+    expect(await late.machine.begin('occ-1')).toMatchObject({ kind: 'ended', end: 'out-of-time' })
+    expect(late.sandbox.started).toEqual([])
+    expect(late.acb.finishes).toEqual([])
   })
 
   it('a policy that cannot be read counts as stopped', async () => {
@@ -273,6 +294,14 @@ describe('the cloud runner: one occurrence from the claim to the finish', () => 
     const sent = t.saved.at(-1) as ActiveRun
     expect(sent.phase).toBe('finish-sent')
     expect(await t.machine.tick(sent)).toMatchObject({ kind: 'ended', end: 'finished' })
+    expect(t.acb.finishes.length).toBe(1)
+  })
+
+  it('a lost answer to a failure finish is looked up by the state a failure moves to (not only 「done」)', async () => {
+    const t = setup([{ state: 'exited', exitCode: 1, stdout: JSON.stringify({ is_error: true, result: 'usage limit reached' }), answer: null, stderrHead: '' }])
+    t.acb.fingerprint = fp
+    t.acb.finishLost = true
+    expect(await t.runToEnd()).toMatchObject({ end: 'quota-wait', code: 'LOOKED_UP' })
     expect(t.acb.finishes.length).toBe(1)
   })
 

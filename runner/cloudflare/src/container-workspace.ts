@@ -46,6 +46,17 @@ export async function readFile(c: Container, path: string, cap: number): Promise
   return r.exitCode === 0 ? r.stdout : null
 }
 
+/** A whole file or why not: `missing`, `too-large` (never cut), `failed` (the command did not answer as expected). */
+export async function readWholeFile(c: Container, path: string, cap: number): Promise<{ ok: true; text: string } | { ok: false; why: 'missing' | 'too-large' | 'failed' }> {
+  try {
+    const r = await hostExec(c, ['bash', '-c', 'test -f "$1" || exit 3; [ "$(stat -c %s "$1")" -le "$2" ] || exit 4; cat "$1"', 'read', path, String(cap)])
+    if (r.exitCode === 0) return { ok: true, text: r.stdout }
+    return { ok: false, why: r.exitCode === 3 ? 'missing' : r.exitCode === 4 ? 'too-large' : 'failed' }
+  } catch {
+    return { ok: false, why: 'failed' }
+  }
+}
+
 export function containerWorkspace(c: Container): Workspace {
   return {
     async prepare(files) {
@@ -59,8 +70,9 @@ export function containerWorkspace(c: Container): Workspace {
     },
 
     async start(command: CliCommand) {
-      // A process group of its own (setsid) so `stop` ends the CLI and everything it started.
-      const script = `echo $$ > ${CTL_DIR}/pid; "$@" > ${CTL_DIR}/out 2> ${CTL_DIR}/err; echo $? > ${CTL_DIR}/exit`
+      // The command is `timeout … <cli>`: `timeout` puts itself and the CLI in a process group of its own, whose id is
+      // its pid — the one `stop` signals. The wrapper waits for it and leaves the exit code.
+      const script = `"$@" > ${CTL_DIR}/out 2> ${CTL_DIR}/err < /dev/null & echo $! > ${CTL_DIR}/pid; wait $!; echo $? > ${CTL_DIR}/exit`
       await c.exec(['setsid', 'bash', '-c', script, 'work', ...command.argv], {
         cwd: RUN_DIR, env: { HOME: '/root', ...command.env }, stdout: 'ignore', stderr: 'ignore',
       })
@@ -86,7 +98,7 @@ export function containerWorkspace(c: Container): Workspace {
 
     async stop() {
       if (!c.running) return
-      await hostExec(c, ['bash', '-c', `p=$(cat ${CTL_DIR}/pid 2>/dev/null) || exit 0; kill -TERM -- "-$p" 2>/dev/null; sleep 3; kill -KILL -- "-$p" 2>/dev/null; exit 0`])
+      await hostExec(c, ['bash', '-c', `p=$(cat ${CTL_DIR}/pid 2>/dev/null) || exit 0; kill -TERM -- "-$p" "$p" 2>/dev/null; sleep 3; kill -KILL -- "-$p" "$p" 2>/dev/null; exit 0`])
     },
   }
 }

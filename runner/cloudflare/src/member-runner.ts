@@ -10,7 +10,7 @@
  * destroyed at a run's end; an idle one sleeps after 3 minutes).
  */
 import { DurableObject } from 'cloudflare:workers'
-import type { RunnerCli, RunnerConnection, RunnerStartAnswer } from '../../../shared/types/cloud-runs'
+import type { RunnerCli, RunnerConnection, RunnerEnd, RunnerStartAnswer } from '../../../shared/types/cloud-runs'
 import type { RunnerTokenPurpose } from '../../../shared/core/cloud-runs'
 import { createAcbHttp } from '../../src/acb-http'
 import { sha256Hex, sameSecret, toBase64Url, utf8 } from '../../src/bytes'
@@ -19,7 +19,7 @@ import { openLogin, sealLogin, type SealedLogin } from '../../src/credentials'
 import { createRunnerLog } from '../../src/log'
 import { createRunMachine, DEFAULT_LIMITS, type ActiveRun, type Step } from '../../src/run-machine'
 import { importAcbPublicKey, verifyRunnerToken, type TokenCheck } from '../../src/token'
-import { containerWorkspace, hostExec, readFile, writeFile } from './container-workspace'
+import { containerWorkspace, hostExec, readFile, readWholeFile, writeFile } from './container-workspace'
 import { intVar, type RunnerEnv } from './env'
 
 const TICK_MS = 20_000
@@ -27,6 +27,7 @@ const LOGIN_TICK_MS = 60_000
 const CODEX_LOGIN_WINDOW_MS = 15 * 60_000
 const INACTIVITY_MS = 3 * 60_000
 const BEGIN_ATTEMPTS = 3
+const CLEANING_ATTEMPTS = 3
 const CODEX_AUTH = '/root/.codex/auth.json'
 const CODEX_AUTH_CAP = 64 * 1024
 const CLAUDE_TOKEN_LIFE_MS = 365 * 24 * 60 * 60_000
@@ -42,6 +43,8 @@ interface RunRecord {
   /** null until the claim (the alarm begins it). */
   active: ActiveRun | null
   beginAttempts: number
+  /** Set when the run ended: only its cleaning is left (tried again until it is done). */
+  cleaning?: { end: RunnerEnd; attempts: number }
 }
 interface DayCount { day: string; runs: number; minutes: number }
 interface CodexLoginPending { idHash: string; startedMs: number }
@@ -102,7 +105,10 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
   }
 
   // ---- ACB's calls -----------------------------------------------------------------------------------------------
-  /** `start`: accept ONE occurrence now, or say why not. The claim happens in the alarm (the dispatch does not wait). */
+  /**
+   * `start`: accept ONE occurrence now, or say why not. The claim happens in the alarm (the dispatch does not wait).
+   * The run is recorded before the first await after the checks, so two starts at once cannot both be accepted.
+   */
   async start(runner: string, token: string): Promise<RunnerStartAnswer> {
     const v = await this.#verify(token, 'start', runner)
     if (!v.ok) return { accepted: false, code: v.code }
@@ -118,13 +124,19 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     if (day.runs >= intVar(this.env.RUNNER_DAILY_RUNS, 10) || day.minutes >= intVar(this.env.RUNNER_DAILY_MINUTES, 120)) {
       return { accepted: false, code: 'DAILY_LIMIT' }
     }
-    const caps = this.env.CAPS.getByName('global')
-    if (!(await caps.acquire(runner, nowMs + (DEFAULT_LIMITS.maxMinutes + 10) * 60_000))) return { accepted: false, code: 'CAPACITY' }
     const run: RunRecord = {
       occurrenceId: v.claims.occurrence as string, company: v.claims.company, authorization: `Bearer ${token}`,
       cli, acceptedMs: nowMs, active: null, beginAttempts: 0,
     }
     this.#put('run', run)
+    let slot = false
+    try {
+      slot = await this.env.CAPS.getByName('global').acquire(runner, nowMs + (DEFAULT_LIMITS.maxMinutes + 10) * 60_000)
+    } finally {
+      if (!slot && this.#isCurrent(run)) this.#del('run')
+    }
+    if (!slot) return { accepted: false, code: 'CAPACITY' }
+    if (!this.#isCurrent(run)) return { accepted: false, code: 'REVOKED' }
     this.#put('day', { ...day, runs: day.runs + 1 })
     await this.ctx.storage.setAlarm(nowMs)
     this.#log.line('runner.accepted', { runner, cli })
@@ -146,18 +158,21 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     }
   }
 
-  /** `revoke` (leaving, moving, stopped): the work ends unreported, the sandbox is destroyed, the logins are forgotten. */
+  /**
+   * `revoke` (leaving, moving, stopped): marked first, so a step in flight sees it and neither saves, finishes nor
+   * schedules again; then the logins are forgotten and the sandbox destroyed (its work ends unreported).
+   */
   async revoke(runner: string, token: string): Promise<Answer> {
     const v = await this.#verify(token, 'revoke', runner)
     if (!v.ok) return v
+    this.#put('revoked', true)
+    for (const k of ['login:claude', 'login:codex', 'run', 'codexLogin', 'quotaWaitUntil']) this.#del(k)
+    await this.ctx.storage.deleteAlarm()
     if (this.#c.running) {
       await containerWorkspace(this.#c).stop().catch(() => undefined)
       await this.#c.destroy().catch(() => undefined)
     }
-    for (const k of ['login:claude', 'login:codex', 'run', 'codexLogin', 'quotaWaitUntil']) this.#del(k)
-    this.#put('revoked', true)
-    await this.ctx.storage.deleteAlarm()
-    await this.env.CAPS.getByName('global').release(runner)
+    await this.env.CAPS.getByName('global').release(runner).catch(() => undefined)
     this.#log.line('runner.revoked', { runner })
     return { ok: true }
   }
@@ -171,40 +186,52 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     const root = this.env.RUNNER_CREDENTIAL_ROOT
     if (!root) return { ok: false, code: 'RUNNER_NOT_SET_UP' }
     const nowMs = Date.now()
-    this.#put('login:claude', await sealLogin(root, runner, 'claude', login.trim(), nowMs, new Date(nowMs + CLAUDE_TOKEN_LIFE_MS).toISOString()))
+    const sealed = await sealLogin(root, runner, 'claude', login.trim(), nowMs, new Date(nowMs + CLAUDE_TOKEN_LIFE_MS).toISOString())
+    if (this.#get<boolean>('revoked')) return { ok: false, code: 'REVOKED' }
+    this.#put('login:claude', sealed)
     this.#log.line('runner.connected', { runner, cli: 'claude' })
     return { ok: true }
   }
 
-  /** Codex: device login inside the member's own sandbox. Answers the page to open and the code to type there. */
+  /**
+   * Codex: device login inside the member's own sandbox. Answers the page to open and the code to type there. The
+   * login is reserved before any container work: no start is accepted while it is pending.
+   */
   async codexLoginStart(runner: string, token: string): Promise<({ ok: true; loginId: string; url: string; userCode: string }) | { ok: false; code: string }> {
     const v = await this.#verify(token, 'connect', runner)
     if (!v.ok) return v
-    if (this.#get<boolean>('revoked')) return { ok: false, code: 'REVOKED' }
-    if (this.#get<RunRecord>('run')) return { ok: false, code: 'BUSY' }
     if (!this.env.RUNNER_CREDENTIAL_ROOT) return { ok: false, code: 'RUNNER_NOT_SET_UP' }
-    await this.#ensureContainer()
-    const log = '/workspace/codex-login.log'
-    await hostExec(this.#c, ['bash', '-c', `rm -f ${log}`])
-    await this.#c.exec(['setsid', 'bash', '-c', `timeout ${CODEX_LOGIN_WINDOW_MS / 1000} codex login --device-auth > ${log} 2>&1`], {
-      cwd: '/workspace', env: { HOME: '/root' }, stdout: 'ignore', stderr: 'ignore',
-    })
-    let url: string | null = null
-    let userCode: string | null = null
-    for (let i = 0; i < 10 && !(url && userCode); i++) {
-      await new Promise(r => setTimeout(r, 1500))
-      const text = (await readFile(this.#c, log, 8_000)) ?? ''
-      url = /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null
-      userCode = /\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b/.exec(text)?.[0] ?? null
-    }
-    if (!url || !userCode) {
-      await this.#c.destroy().catch(() => undefined)
-      return { ok: false, code: 'LOGIN_NOT_READY' }
-    }
     const loginId = toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
-    this.#put('codexLogin', { idHash: await sha256Hex(loginId), startedMs: Date.now() } satisfies CodexLoginPending)
+    const pending: CodexLoginPending = { idHash: await sha256Hex(loginId), startedMs: Date.now() }
+    if (this.#get<boolean>('revoked')) return { ok: false, code: 'REVOKED' }
+    if (this.#get<RunRecord>('run') || this.#get<CodexLoginPending>('codexLogin')) return { ok: false, code: 'BUSY' }
+    this.#put('codexLogin', pending)
     await this.ctx.storage.setAlarm(Date.now() + LOGIN_TICK_MS)
-    return { ok: true, loginId, url, userCode }
+    const fail = async (code: string) => {
+      if (this.#get<CodexLoginPending>('codexLogin')?.idHash === pending.idHash) this.#del('codexLogin')
+      if (this.#c.running) await this.#c.destroy().catch(() => undefined)
+      return { ok: false as const, code }
+    }
+    try {
+      await this.#ensureContainer()
+      const log = '/workspace/codex-login.log'
+      await hostExec(this.#c, ['bash', '-c', `rm -f ${log}`])
+      await this.#c.exec(['setsid', 'bash', '-c', `timeout ${CODEX_LOGIN_WINDOW_MS / 1000} codex login --device-auth > ${log} 2>&1 < /dev/null`], {
+        cwd: '/workspace', env: { HOME: '/root' }, stdout: 'ignore', stderr: 'ignore',
+      })
+      let url: string | null = null
+      let userCode: string | null = null
+      for (let i = 0; i < 10 && !(url && userCode); i++) {
+        await new Promise(r => setTimeout(r, 1500))
+        const text = (await readFile(this.#c, log, 8_000)) ?? ''
+        url = /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null
+        userCode = /\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b/.exec(text)?.[0] ?? null
+      }
+      if (!url || !userCode) return fail('LOGIN_NOT_READY')
+      return { ok: true, loginId, url, userCode }
+    } catch {
+      return fail('LOGIN_NOT_READY')
+    }
   }
 
   async codexLoginFinish(runner: string, loginId: unknown): Promise<({ ok: true; connected: boolean }) | { ok: false; code: string }> {
@@ -217,11 +244,13 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       this.#del('codexLogin')
       return { ok: false, code: 'LOGIN_LOST' }
     }
-    const status = await hostExec(this.#c, ['bash', '-c', 'codex login status 2>&1'])
+    const status = await hostExec(this.#c, ['bash', '-c', 'codex login status 2>&1 < /dev/null'])
     if (!/logged in/i.test(status.stdout) || /not logged in/i.test(status.stdout)) return { ok: true, connected: false }
-    const file = await readFile(this.#c, CODEX_AUTH, CODEX_AUTH_CAP)
-    if (!file) return { ok: true, connected: false }
-    this.#put('login:codex', await sealLogin(root, runner, 'codex', file, Date.now(), null))
+    const file = await readWholeFile(this.#c, CODEX_AUTH, CODEX_AUTH_CAP)
+    if (!file.ok || !isJson(file.text)) return { ok: true, connected: false }
+    const sealed = await sealLogin(root, runner, 'codex', file.text, Date.now(), null)
+    if (this.#get<boolean>('revoked') || this.#get<CodexLoginPending>('codexLogin')?.idHash !== pending.idHash) return { ok: false, code: 'LOGIN_EXPIRED' }
+    this.#put('login:codex', sealed)
     this.#del('codexLogin')
     await this.#c.destroy().catch(() => undefined)
     this.#log.line('runner.connected', { runner, cli: 'codex' })
@@ -229,6 +258,12 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
   }
 
   // ---- the clock -------------------------------------------------------------------------------------------------
+  /** The run is still the one stored, and the runner was not revoked meanwhile (a step checks after every await). */
+  #isCurrent(run: RunRecord): boolean {
+    const now = this.#get<RunRecord>('run')
+    return !this.#get<boolean>('revoked') && now !== undefined && now.acceptedMs === run.acceptedMs && now.occurrenceId === run.occurrenceId
+  }
+
   async alarm(): Promise<void> {
     const nowMs = Date.now()
     const pending = this.#get<CodexLoginPending>('codexLogin')
@@ -246,6 +281,7 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     const run = this.#get<RunRecord>('run')
     const runner = this.#get<string>('runner')
     if (!run || !runner) return
+    if (run.cleaning) return this.#endRun(runner, run, run.cleaning)
     let step: Step
     let authorization = run.authorization
     try {
@@ -256,28 +292,37 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       } else if (run.active) {
         step = await made.machine.tick(run.active)
       } else {
+        // A claim always starts in a fresh sandbox: nothing of an earlier, interrupted start may write into this run.
+        if (this.#c.running) await this.#c.destroy()
         await this.#ensureContainer()
         if (run.cli === 'codex') await this.#restoreCodex(runner)
+        if (!this.#isCurrent(run)) return
         step = await made.machine.begin(run.occurrenceId)
       }
       if (made) authorization = made.authorization()
     } catch (cause) {
+      if (!this.#isCurrent(run)) return
       this.#log.line('runner.step-failed', { runner, error: cause instanceof Error ? cause.name : 'unknown' })
-      if (!run.active && run.beginAttempts + 1 >= BEGIN_ATTEMPTS) {
+      const latest = this.#get<RunRecord>('run') as RunRecord
+      if (!latest.active && latest.beginAttempts + 1 >= BEGIN_ATTEMPTS) {
         step = { kind: 'ended', end: 'refused', code: 'BEGIN_FAILED', runId: null }
       } else {
-        this.#put('run', { ...run, beginAttempts: run.beginAttempts + (run.active ? 0 : 1) })
+        this.#put('run', { ...latest, beginAttempts: latest.beginAttempts + (latest.active ? 0 : 1) })
         await this.ctx.storage.setAlarm(Date.now() + TICK_MS)
         return
       }
     }
+    // Revoked (or replaced) while the step ran: the revoke cleaned up; nothing is saved or scheduled again.
+    if (!this.#isCurrent(run)) {
+      if (this.#c.running) await this.#c.destroy().catch(() => undefined)
+      return
+    }
     if (step.kind === 'working') {
-      const latest = this.#get<RunRecord>('run') ?? run
-      this.#put('run', { ...latest, active: step.run, authorization })
+      this.#put('run', { ...(this.#get<RunRecord>('run') as RunRecord), active: step.run, authorization })
       await this.ctx.storage.setAlarm(Date.now() + TICK_MS)
       return
     }
-    await this.#endRun(runner, run, step)
+    await this.#endRun(runner, this.#get<RunRecord>('run') as RunRecord, { end: step.end })
   }
 
   async #ensureContainer(): Promise<void> {
@@ -299,7 +344,11 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       deviceId: runner,
       nowMs: () => Date.now(),
       log: this.#log,
-      save: async active => { this.#put('run', { ...run, active, authorization: acb.authorization() }) },
+      // Throws when the run was revoked meanwhile: nothing is started or finished after a revoke.
+      save: async active => {
+        if (!this.#isCurrent(run)) throw new Error('RUN_REVOKED')
+        this.#put('run', { ...(this.#get<RunRecord>('run') as RunRecord), active, authorization: acb.authorization() })
+      },
     })
     return { machine, authorization: () => acb.authorization() }
   }
@@ -312,23 +361,63 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     await writeFile(this.#c, CODEX_AUTH, utf8(file), true)
   }
 
-  /** A run's end: Codex's renewed login kept, the sandbox destroyed (nothing of the run outlives it), the slot freed. */
-  async #endRun(runner: string, run: RunRecord, step: Extract<Step, { kind: 'ended' }>): Promise<void> {
-    const nowMs = Date.now()
-    if (run.cli === 'codex' && this.#c.running && this.env.RUNNER_CREDENTIAL_ROOT) {
-      const file = await readFile(this.#c, CODEX_AUTH, CODEX_AUTH_CAP).catch(() => null)
-      if (file) this.#put('login:codex', await sealLogin(this.env.RUNNER_CREDENTIAL_ROOT, runner, 'codex', file, nowMs, null))
+  /**
+   * A run's end: Codex's renewed login kept, the sandbox destroyed (nothing of the run outlives it), the slot freed. Its
+   * state is `cleaning` until done, so a failure here is tried again by the next alarm, never by running the run again.
+   */
+  async #endRun(runner: string, run: RunRecord, ended: { end: RunnerEnd; attempts?: number }): Promise<void> {
+    const cleaning = { end: ended.end, attempts: (ended.attempts ?? 0) + 1 }
+    this.#put('run', { ...run, cleaning })
+    try {
+      // After a few failed reads the sandbox goes anyway (the stored login stays as it was).
+      if (run.cli === 'codex' && this.#c.running && cleaning.attempts <= CLEANING_ATTEMPTS) await this.#keepCodexLogin(runner)
+      // Past a few attempts the cleaning finishes anyway: the container sleeps on its own, the slot expires.
+      const lastTry = cleaning.attempts > CLEANING_ATTEMPTS
+      if (this.#c.running) await this.#c.destroy().catch(e => { if (!lastTry) throw e })
+      await this.env.CAPS.getByName('global').release(runner).catch(e => { if (!lastTry) throw e })
+    } catch (cause) {
+      this.#log.line('runner.cleaning-failed', { runner, error: cause instanceof Error ? cause.name : 'unknown' })
+      await this.ctx.storage.setAlarm(Date.now() + TICK_MS)
+      return
     }
-    if (this.#c.running) await this.#c.destroy().catch(() => undefined)
-    await this.env.CAPS.getByName('global').release(runner)
+    if (!this.#isCurrent(run)) return
+    const nowMs = Date.now()
     const day = this.#day(nowMs)
     this.#put('day', { ...day, minutes: day.minutes + Math.ceil((nowMs - run.acceptedMs) / 60_000) })
     this.#put('lastRunAt', new Date(nowMs).toISOString())
-    if (step.end === 'quota-wait') {
+    if (cleaning.end === 'quota-wait') {
       this.#put('quotaWaitUntil', new Date(nowMs + intVar(this.env.RUNNER_QUOTA_WAIT_MINUTES, 60) * 60_000).toISOString())
     }
     this.#del('run')
     await this.ctx.storage.deleteAlarm()
-    this.#log.line('runner.cleaned', { runner, end: step.end })
+    this.#log.line('runner.cleaned', { runner, end: cleaning.end })
+  }
+
+  /**
+   * Codex renews its login file during a run: the whole file is kept (never one cut at the cap). A read that failed is
+   * tried again (the cleaning throws and the next alarm retries before the sandbox goes); a file missing, too large or
+   * not JSON leaves the stored one as it was.
+   */
+  async #keepCodexLogin(runner: string): Promise<void> {
+    const root = this.env.RUNNER_CREDENTIAL_ROOT
+    if (!root || this.#get<boolean>('revoked')) return
+    const file = await readWholeFile(this.#c, CODEX_AUTH, CODEX_AUTH_CAP)
+    if (!file.ok) {
+      if (file.why === 'failed') throw new Error('CODEX_LOGIN_NOT_READ')
+      this.#log.line('runner.codex-login-not-kept', { runner, code: file.why })
+      return
+    }
+    if (!isJson(file.text)) return
+    const sealed = await sealLogin(root, runner, 'codex', file.text, Date.now(), null)
+    if (!this.#get<boolean>('revoked')) this.#put('login:codex', sealed)
+  }
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
   }
 }

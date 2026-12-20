@@ -19,7 +19,7 @@ const KILL_AFTER_S = 15
 
 /** `timeout` (coreutils) around a command: the sandbox ends it even if the runner never comes back. */
 export function withHardLimit(argv: string[], timeoutS: number): string[] {
-  return ['timeout', '-k', String(KILL_AFTER_S), String(Math.max(30, Math.floor(timeoutS))), ...argv]
+  return ['timeout', '-k', String(KILL_AFTER_S), String(Math.max(1, Math.floor(timeoutS))), ...argv]
 }
 
 /** The files of the run folder: each input as outside text, one file each. */

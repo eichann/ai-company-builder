@@ -38,6 +38,8 @@ export const DEFAULT_LIMITS: RunnerLimits = { maxMinutes: 120, renewEveryMs: 60_
 const DEADLINE_MARGIN_MS = 60_000
 /** A renew that got no answer is tried again at the next step while the lease has this much left. */
 const LEASE_SAFETY_MS = 90_000
+/** The AI is not started with less time than this left. */
+const MIN_WORK_MS = 60_000
 
 export interface ActiveRun {
   occurrenceId: string
@@ -51,6 +53,8 @@ export interface ActiveRun {
   /** `finish-sent`: a finish left (its answer may have been lost) — from here only a lookup. */
   phase: 'working' | 'finish-sent'
   doneEnd?: RunnerEnd
+  /** The states the sent finish moves the run to (a lookup that finds one of them at this generation: it arrived). */
+  sentStates?: string[]
 }
 
 export type Step =
@@ -92,14 +96,14 @@ export function createRunMachine(deps: MachineDeps) {
   async function lookUp(run: ActiveRun): Promise<Step> {
     const looked = await acb.lookup(run.runId)
     const now = looked && looked.status === 200 ? looked.data : null
-    return now && now.generation === run.generation && now.state === 'done'
+    return now && now.generation === run.generation && (run.sentStates ?? ['done']).includes(now.state)
       ? ended(run.doneEnd ?? 'finished', run.runId, 'LOOKED_UP')
       : ended('unknown', run.runId, 'FINISH_NOT_CONFIRMED')
   }
 
   /**
-   * The one way a finish leaves: a renew (the server's finish does not look at the lease, so a runner that slept past
-   * it must find out here) at the same generation, the stop, and — with no await after them — the deadline and the
+   * The one way a finish leaves: a renew at the same generation (a runner that slept past its lease finds out here,
+   * before it sends anything), the stop, and — with no await after them — the deadline and the
    * lease the renew answered; then the run is saved as sent, and one send.
    */
   async function finishOnce(run: ActiveRun, body: FinishBody, done: RunnerEnd): Promise<Step> {
@@ -111,7 +115,9 @@ export function createRunMachine(deps: MachineDeps) {
     if (nowMs >= run.deadlineMs) return ended('out-of-time', run.runId, 'TIME_LIMIT')
     const lease = Date.parse(renewed.data.claimExpiresAt ?? '')
     if (!(lease > nowMs)) return ended('lease-lost', run.runId, 'LEASE_RAN_OUT')
-    const sent: ActiveRun = { ...run, phase: 'finish-sent', doneEnd: done }
+    // A failure moves the run to wait (retry later, a person, a setup); a result closes it.
+    const sentStates = body.outcome === 'done' ? ['done'] : ['retry_later', 'waiting_person', 'waiting_setup']
+    const sent: ActiveRun = { ...run, phase: 'finish-sent', doneEnd: done, sentStates }
     await deps.save(sent)
     const answer = await acb.finish(run.runId, run.generation, body)
     if (answer && answer.status >= 200 && answer.status < 300) return ended(done, run.runId)
@@ -153,13 +159,30 @@ export function createRunMachine(deps: MachineDeps) {
           ...files.map(f => ({ path: `${RUN_SKILL_DIR}/${f.path}`, bytes: f.bytes })),
           ...inputFiles(c.inputs).map(f => ({ path: f.path, bytes: utf8(f.text) })),
         ])
-        await workspace.start(deps.cli.command(runPrompt(c.inputs.length), (run.deadlineMs - deps.nowMs()) / 1000))
       } catch {
-        await workspace.stop().catch(() => undefined)
         return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')
       }
+      // Fetching and placing took time: the stop, the lease and the time left are asked again right before the AI starts.
+      if (await acb.stopped()) return ended('stopped', run.runId, 'AI_STOPPED')
+      const renewed = await acb.renew(run.runId, run.generation)
+      if (!renewed || renewed.status !== 200 || !renewed.data) return ended('lease-lost', run.runId, renewed?.code ?? 'NO_ANSWER')
+      if (renewed.data.generation !== run.generation) return ended('lease-lost', run.runId, 'GENERATION_CHANGED')
+      const launchMs = deps.nowMs()
+      if (run.deadlineMs - launchMs < MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
+      const started: ActiveRun = {
+        ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs: Date.parse(renewed.data.claimExpiresAt ?? '') || launchMs,
+      }
+      // Saved before the AI starts: a host that dies from here resumes by watching this run (whose work it finds lost),
+      // never by claiming again while an earlier CLI may still be writing into the folder.
+      await deps.save(started)
+      try {
+        await workspace.start(deps.cli.command(runPrompt(c.inputs.length), (run.deadlineMs - launchMs) / 1000))
+      } catch {
+        await workspace.stop().catch(() => undefined)
+        return finishOnce(started, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')
+      }
       log.line('runner.ai-started', { run: run.runId, cli: run.cli })
-      return { kind: 'working', run }
+      return { kind: 'working', run: started }
     },
 
     /** One step while the AI works: the deadline, the stop, the lease, then whether the AI has answered. */
