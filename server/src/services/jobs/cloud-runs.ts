@@ -162,7 +162,8 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       const claimed = await deps.runs.claimCloud(caller.member, d.occurrenceId, runnerId)
       if (!claimed.ok) {
         close('CLAIM_REFUSED')
-        deps.log.info('cloud-runner', 'claim refused', { company: logId(d.companyId), delivery: logId(d.id), code: logCode(claimed.body.code as string | undefined) })
+        const refusedCode = typeof claimed.body.code === 'string' ? claimed.body.code : null
+        deps.log.info('cloud-runner', 'claim refused', { company: logId(d.companyId), delivery: logId(d.id), code: logCode(refusedCode) })
         return coded(claimed)
       }
       const turn = deps.jobRuns.cloud.turn(caller.member, claimed.value.run.id)
