@@ -58,6 +58,7 @@ import { hashCanonical as fixedHash } from '../lib/content-hash'
 import { logError, logId, logCode } from '../lib/error-log'
 import type { Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
+import { approveShown, approvedText } from './approved-content'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
@@ -81,7 +82,7 @@ export const APPROVER_CANNOT_READ = { error: '承認する人がこの記録を�
 /** The ledger note when a create is found to be the same as an existing record (never names it: the link holds it). */
 export const SAME_AS_NOTE = 'すでにある記録と同じため、作りませんでした'
 /** Codes of executeApproved meaning "what was approved no longer matches": the request is used up as stale. */
-const STALE_CODES = new Set(['CHANGED_OUTSIDE', 'APPROVAL_STALE', 'VERSION_CONFLICT', 'ACCOUNT_CHANGED', 'NOT_LINKED'])
+export const STALE_CODES: ReadonlySet<string> = new Set(['CHANGED_OUTSIDE', 'APPROVAL_STALE', 'VERSION_CONFLICT', 'ACCOUNT_CHANGED', 'NOT_LINKED'])
 const LIST_MAX = 50
 const PRECEDENTS_SHOWN = 5
 const SCAN_MAX = 2000
@@ -887,7 +888,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     },
 
     /** `scope`: mine (I asked) | to-me (I may approve, or I am the one asked); `state`: pending or any. */
-    async list(member: Member, query: { scope?: string; state?: string }, kinds: ApprovalKinds = NO_KINDS): Promise<Outcome<{ approvals: ApprovalListItem[]; total: number }>> {
+    async list(member: Member, query: { scope?: string; state?: string; all?: boolean }, kinds: ApprovalKinds = NO_KINDS): Promise<Outcome<{ approvals: ApprovalListItem[]; total: number }>> {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const scope = query.scope ?? 'to-me'
@@ -916,7 +917,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         })
       }
       items.sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : 0))
-      return ok({ approvals: items.slice(0, LIST_MAX), total: items.length })
+      // `all`: the batch cards read every one (approval-batches.ts; never from the route's query).
+      return ok({ approvals: query.all === true ? items : items.slice(0, LIST_MAX), total: items.length })
     },
 
     /**
@@ -925,7 +927,7 @@ export function createApprovalService(deps: ApprovalDeps) {
      * asked to be shared — the plain route refuses it (409 SKILL_ASK_NEEDS_APP), so an app that cannot place it
      * never uses the approval up; and that route approves nothing else.
      */
-    async approve(member: Member, id: string, body: unknown, route: { skillShare?: boolean } = {}): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>> {
+    async approve(member: Member, id: string, body: unknown, route: { skillShare?: boolean; batch?: (payload: PluginApprovalPayload) => boolean } = {}): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>> {
       return serialised(`${member.companyId}|${id}`, async () => {
         const a = load(member, id)
         if (!a) return notFound()
@@ -937,10 +939,12 @@ export function createApprovalService(deps: ApprovalDeps) {
         const reason = (b.reason as string).normalize('NFC')
         const approving = approvalNext(a.state, 'approve')
         if (!approving.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
-        const match = fixed.matches(member.companyId, 'approval', a.row.id, b.hash)
-        if (!match.ok) return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' })
+        // The approved-content gate (approved-content.ts): the hash the approver was shown must be the newest version's,
+        // and what runs is built from that version's text alone — one approval or each item of a batch (approval-batches.ts).
+        const shownOk = approveShown(fixed, member.companyId, 'approval', a.row.id, b.hash)
+        if (!shownOk.ok) return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' })
         let fixedPayload: ApprovalPayload
-        try { fixedPayload = JSON.parse(match.row.canonical) as ApprovalPayload } catch { return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' }) }
+        try { fixedPayload = JSON.parse(approvedText(shownOk.approved, member.companyId)) as ApprovalPayload } catch { return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' }) }
         if (isSkillSharePayload(fixedPayload) !== (route.skillShare === true)) {
           return route.skillShare === true
             ? refuse('bad-request', 'Skill のお願いではありません', { code: 'NOT_A_SKILL_SHARE' })
@@ -981,6 +985,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           const asNow = { ...member, role }
           const again = load(asNow, a.row.id)
           if (!again || !approvalNext(again.state, 'approve').ok || !standing(asNow, again).ok) return false
+          // Approved from a batch card (approval-batches.ts): still small enough under the company's setting as it is now.
+          if (route.batch && !route.batch(payload)) return false
           return !payload.record || readsNow(asNow, companyData.forCompany(member.companyId), payload.record.id)
         }
         const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow)

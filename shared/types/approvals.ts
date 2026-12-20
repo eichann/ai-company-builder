@@ -5,6 +5,7 @@
  * People are named by member id; the app shows their display names from its
  * own member list.
  */
+import type { SendState } from '../core/send-outcome'
 import type { ApproverRule } from '../core/approvals'
 import type { PluginFieldValue } from './plugins'
 
@@ -238,4 +239,51 @@ export interface MySkillAsk {
   /** The approver's reason when sent back (「断る」), else null. */
   reason: string | null
   at: string
+}
+
+/**
+ * 「見込みの金額はまとめて承認」 (shared/core/money-batch.ts; services/approval-batches.ts): the small money changes waiting
+ * for the viewer, one card per window (a day, a week). Each item is an ordinary approval request; the card only lets the
+ * approver decide several at once with one reason.
+ *   GET  /approval-batches                         the viewer's cards
+ *   POST /approval-batches/:key/approve   { items: [{ id, hash }], reason }   approve all or some (each its own hash)
+ *   POST /approval-batches/:key/send-back { ids, reason }                     send some back
+ */
+export interface ApprovalBatchItem {
+  approvalId: string
+  /** The hash the card shows: approving sends it back, so only what was shown is approved. */
+  hash: string
+  recordId: string | null
+  recordTitle: string | null
+  changes: ApprovalFieldView[]
+  requestedBy: string
+  requestedByAi: boolean
+  /** The requester's (or their AI's) reason, as written. */
+  proposedReason: string | null
+  createdAt: string
+}
+
+export interface ApprovalBatchCard {
+  /** `day:2026-12-20` / `week:2026-12-14` (the window and its first day). */
+  key: string
+  /** 「12月20日の分」. */
+  title: string
+  /** The oldest 50 (one press decides at most 50); `total` says how many are waiting in all. */
+  items: ApprovalBatchItem[]
+  total: number
+}
+
+/** What happened to one item of a batch: approved and sent, or why not. `send`: 送れた / 送れていない / 分からない. */
+export interface ApprovalBatchResult {
+  approvalId: string
+  /**
+   * approved — approved, and it went out; failed — approved, but it did not go out or it is not known whether it did (never
+   * sent again by ACB); stale — what was approved no longer matched (nothing sent); not-in-batch — no longer small enough or
+   * not this card's (nothing done: approve it on its own); refused — nothing done (the reason in `error`, still pending
+   * when it was); sent-back — sent back to the requester.
+   */
+  result: 'approved' | 'failed' | 'stale' | 'not-in-batch' | 'refused' | 'sent-back'
+  /** Not settled by this press and still waiting: 分からない (another approval of it may be sending), never 送れていない. */
+  send: SendState
+  error: string | null
 }

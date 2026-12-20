@@ -4,9 +4,10 @@
  * Three layers, each matched to the real one:
  * 1. the frame's message — read with the app's own `parseBridgeMessage` (client/shared/plugin-bridge.ts), so a
  *    message the app would refuse is refused here with the same code (`BAD_REQUEST`, `UNKNOWN_OP`);
- * 2. the server's gate — the same scope as server/src/services/operations/door.ts (only the plugin's types, the
- *    same keys, an action only `via: plugin`, an operation only as an approval request, one refusal for all of
- *    it), checked against the real gate by tests/server-contract.test.ts on a table of calls;
+ * 2. the server's gate — the same scope as server/src/services/operations/door.ts (only the types and fields the
+ *    plugin hands its screen — `hands`, read by the same `handedTypes` —, the same keys, an action only
+ *    `via: plugin`, an operation only as an approval request, one refusal for all of it), checked against the real
+ *    gate by tests/server-contract.test.ts on a table of calls;
  * 3. the answer — turned into what the frame receives the way the app's main process does
  *    (client/electron/features/plugins/bridge-ipc.ts): `{ ok, data }` or `{ ok: false, error: { code, message } }`.
  *
@@ -14,20 +15,36 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, parseBridgeMessage, viaOf,
-  type PluginBridgeAnswer, type PluginBridgeOp,
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, countRows, handedTypes, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  type HandedCreate, type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
 
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
+const COUNT_KEYS = new Set(['type', 'by', 'state', 'fields'])
+const SUM_KEYS = new Set(['type', 'field', 'by', 'state', 'fields'])
+const CREATE_KEYS = new Set(['type', 'title', 'requestId', 'fields', 'links', 'folder'])
 
 const refused = (): Refusal => ({ ok: false, kind: 'forbidden', body: { error: PLUGIN_BRIDGE_REFUSED.error, code: PLUGIN_BRIDGE_REFUSED.code } })
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 
 type Answer = Outcome<{ status: 200 | 202; value: unknown }>
-interface GateContext { world: World; member: Member; actor: Actor; pluginTypes: Set<string>; pluginId: string }
+/** The fields a type hands the screen (null: every field). */
+type Fields = ReadonlySet<string> | null
+interface GateContext {
+  world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; narrowed: boolean; pluginId: string
+  creates: ReadonlyMap<string, HandedCreate>
+}
+
+/** A record as the screen gets it: its own facts, and only the handed fields (server: operations/handed.ts). */
+const handed = (r: RecordSummary, fields: Fields): RecordSummary =>
+  ({ ...r, fields: Object.fromEntries(Object.entries(r.fields).filter(([k]) => fields === null || fields.has(k))) })
+/** A query names only handed fields to filter or sort by. */
+const asksHandedOnly = (fields: Fields, a: Record<string, unknown>): boolean => fields === null || [
+  ...(isObj(a.fields) ? Object.keys(a.fields) : []), ...(isObj(a.sort) && typeof a.sort.field === 'string' ? [a.sort.field] : []),
+].every(n => fields.has(n))
 type Handler = (ctx: GateContext, a: Record<string, unknown>) => Answer | Promise<Answer>
 
 const recordOf = (ctx: GateContext, recordId: unknown) => {
@@ -36,18 +53,38 @@ const recordOf = (ctx: GateContext, recordId: unknown) => {
   return got.ok && ctx.pluginTypes.has(got.value.record.type) ? got.value : null
 }
 
+/** The records of one handed type the person reads, as handed; filters and `also` on handed fields only (door.ts `handedRows`). */
+function handedRows(ctx: GateContext, a: Record<string, unknown>, also: readonly string[]): Outcome<{ rows: RecordSummary[]; complete: boolean }> {
+  if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type)) return refused()
+  // The query service's own refusal of a state that is not a list (records.ts `parseQuery`).
+  if (a.state !== undefined && (!Array.isArray(a.state) || a.state.length === 0)) return { ok: false, kind: 'bad-request', body: { error: 'state must be a list of state names' } }
+  const fields = ctx.fieldsOf(a.type)
+  if (!asksHandedOnly(fields, a) || !also.every(n => fields === null || fields.has(n))) return refused()
+  const r = ctx.world.all(ctx.member, { type: a.type, ...(a.state !== undefined ? { state: a.state } : {}), ...(a.fields !== undefined ? { fields: a.fields } : {}) })
+  return r.ok ? { ok: true, value: { rows: r.value.records.map(x => handed(x, fields)), complete: r.value.complete } } : r
+}
+
 const GATE: Record<PluginBridgeOp, Handler> = {
   'records.query': (ctx, a) => {
     if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => !QUERY_KEYS.has(k))) return refused()
+    const fields = ctx.fieldsOf(a.type)
+    if (!asksHandedOnly(fields, a)) return refused()
+    // `hands.bridge` written: only from a record the screen reads, one step away (door.ts `asksHandedOnly`).
+    if (ctx.narrowed) {
+      const from = (v: unknown) => (isObj(v) ? v.id : undefined)
+      if (a.linkedTo !== undefined && (!recordOf(ctx, from(a.linkedTo)) || ![undefined, 1].includes((a.linkedTo as { hops?: unknown }).hops as number))) return refused()
+      if (a.link !== undefined && !recordOf(ctx, from(a.link))) return refused()
+    }
     const r = ctx.world.query(ctx.member, a)
-    return r.ok ? { ok: true, value: { status: 200, value: r.value } } : r
+    return r.ok ? { ok: true, value: { status: 200, value: { ...r.value, records: r.value.records.map(x => handed(x, fields)) } } } : r
   },
   'records.get': (ctx, a) => {
     if (Object.keys(a).some(k => k !== 'recordId')) return refused()
     const detail = recordOf(ctx, a.recordId)
     if (!detail) return refused()
-    const links = detail.links.filter(l => l.record !== undefined && ctx.pluginTypes.has(l.record.type))
-    return { ok: true, value: { status: 200, value: { record: detail.record, links } } }
+    const links = detail.links.flatMap(l => (l.record !== undefined && ctx.pluginTypes.has(l.record.type)
+      ? [{ name: l.name, direction: l.direction, record: handed(l.record, ctx.fieldsOf(l.record.type)), ...(l.fixed ? { fixed: true } : {}), ...(l.origin ? { origin: true } : {}) }] : []))
+    return { ok: true, value: { status: 200, value: { record: handed(detail.record, ctx.fieldsOf(detail.record.type)), links } } }
   },
   'records.act': async (ctx, a) => {
     const { recordId, action, ...body } = a
@@ -59,14 +96,19 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const fresh = recordOf(ctx, detail.record.id)
     if (!fresh) return refused()
     if (!r.ok) return r
-    return { ok: true, value: { status: 200, value: { ...(r.value as object), record: fresh.record } } }
+    const fields = ctx.fieldsOf(fresh.record.type)
+    const v = r.value as { entry?: { changes?: Array<{ field: string }> } }
+    const entry = v.entry && Array.isArray(v.entry.changes)
+      ? { ...v.entry, changes: v.entry.changes.filter(c => fields === null || c.field.startsWith('links.') || c.field === 'state' || c.field === 'title' || fields.has(c.field)) }
+      : v.entry
+    return { ok: true, value: { status: 200, value: { ...(r.value as object), record: handed(fresh.record, fields), ...(entry !== undefined ? { entry } : {}) } } }
   },
   'approvals.request': async (ctx, a) => {
     const { recordId, operation, input } = a
     if (typeof operation !== 'string' || Object.keys(a).some(k => !['recordId', 'operation', 'input'].includes(k))) return refused()
     if (input !== undefined && !isObj(input)) return refused()
     const use = ctx.world.manifest.uses ? own(ctx.world.manifest.uses.operations, operation) : undefined
-    if (!use || !viaOf(use).includes('plugin')) return refused()
+    if (!use || !reaches(use, { from: 'plugin', by: 'person' })) return refused()
     let target: string | null = null
     if (recordId !== null && recordId !== undefined) {
       const detail = recordOf(ctx, recordId)
@@ -80,7 +122,83 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (!made.approval || typeof made.approval.id !== 'string') return refused()
     const card = await ctx.world.approvalCard(ctx.member, made.approval.id)
     if (!card.ok) return refused()
+    // `hands.bridge` written: the card is the core's to show; the screen gets its id only.
+    if (ctx.narrowed) return { ok: true, value: { status: 202, value: { ...made, approval: { id: made.approval.id } } } }
     return { ok: true, value: { status: 202, value: { ...made, approval: card.value.approval } } }
+  },
+  // Bridge 2's ops: as door.ts answers them, over the sample.
+  'records.count': (ctx, a) => {
+    const by = typeof a.by === 'string' ? a.by : undefined
+    if (Object.keys(a).some(k => !COUNT_KEYS.has(k)) || (a.by !== undefined && by === undefined)) return refused()
+    const rows = handedRows(ctx, a, by !== undefined ? [by] : [])
+    return rows.ok ? { ok: true, value: { status: 200, value: countRows(rows.value.rows, rows.value.complete, by) } } : rows
+  },
+  'records.sum': (ctx, a) => {
+    const by = typeof a.by === 'string' ? a.by : undefined
+    if (typeof a.field !== 'string' || Object.keys(a).some(k => !SUM_KEYS.has(k)) || (a.by !== undefined && by === undefined)) return refused()
+    const rows = handedRows(ctx, a, [a.field, ...(by !== undefined ? [by] : [])])
+    if (!rows.ok) return rows
+    const def = ctx.world.typeOf(ctx.member, String(a.type))
+    const f = def && Object.prototype.hasOwnProperty.call(def.fields, a.field) ? def.fields[a.field] : undefined
+    if (!def || !f || f.kind !== 'number' || f.source !== 'server') return refused()
+    return { ok: true, value: { status: 200, value: sumRows(rows.value.rows, rows.value.complete, a.field, isMoneyField(def, a.field), by) } }
+  },
+  'people.names': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'ids') || !Array.isArray(a.ids) || a.ids.length === 0 || a.ids.length > 200 || !a.ids.every(x => typeof x === 'string')) return refused()
+    const wanted = [...new Set(a.ids as string[])]
+    const found = new Set<string>()
+    for (const type of ctx.pluginTypes) {
+      const def = ctx.world.typeOf(ctx.member, type)
+      const handedHere = ctx.fieldsOf(type)
+      const persons = def ? Object.entries(def.fields).filter(([n, f]) => f.kind === 'person' && f.source === 'server' && (handedHere === null || handedHere.has(n))).map(([n]) => n) : []
+      for (const field of persons) {
+        const rows = handedRows(ctx, { type, fields: { [field]: { in: wanted } } }, [field])
+        if (rows.ok) for (const r of rows.value.rows) { const v = r.fields[field]; if (typeof v === 'string') found.add(v) }
+      }
+    }
+    return { ok: true, value: { status: 200, value: { people: ctx.world.names(ctx.member, [...found].sort()) } } }
+  },
+  'me.roles': (ctx, a) => {
+    if (Object.keys(a).length > 0) return refused()
+    const roles = Object.keys(ctx.world.manifest.roles).filter(r => ctx.world.holdsRole(ctx.member.companyId, ctx.pluginId, r, ctx.member.userId))
+    return { ok: true, value: { status: 200, value: { roles } } }
+  },
+  'records.create': (ctx, a) => {
+    if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()
+    const declared = ctx.creates.get(a.type)
+    if (!declared) return refused()
+    const fields = isObj(a.fields) ? a.fields : a.fields === undefined ? {} : null
+    const links = isObj(a.links) ? a.links : a.links === undefined ? {} : null
+    if (!fields || !links || (a.folder !== undefined && typeof a.folder !== 'string')) return refused()
+    if (!Object.keys(fields).every(f => declared.fields.includes(f)) || !Object.keys(links).every(l => declared.links.includes(l))) return refused()
+    const def = ctx.world.typeOf(ctx.member, a.type)
+    if (!def) return refused()
+    for (const [name, v] of Object.entries(links)) {
+      const l = Object.prototype.hasOwnProperty.call(def.links, name) ? def.links[name] : undefined
+      const ids = v === null ? [] : Array.isArray(v) ? v : [v]
+      if (!l || (l.cardinality === 'one' && ids.length > 1) || !ids.every(t => recordOf(ctx, t)?.record.type === l.target)) return refused()
+    }
+    const followed = def.placeFollows
+    let place: Record<string, unknown>
+    switch (declared.place) {
+      case 'company': if (a.folder !== undefined) return refused(); place = { place: 'company' }; break
+      case 'folder': if (a.folder === undefined) return refused(); place = { folder: a.folder }; break
+      case 'parent': {
+        const parent = followed ? links[followed] : undefined
+        const one = Array.isArray(parent) ? (parent.length === 1 ? parent[0] : null) : parent
+        if (a.folder !== undefined || typeof one !== 'string' || recordOf(ctx, one) === null) return refused()
+        place = {}
+        break
+      }
+    }
+    // One record per person, plugin, type and request id (the server derives the id from them; the world keeps the table).
+    const id = ctx.world.madeFor([ctx.member.userId, ctx.pluginId, a.type, a.requestId].join('\n'), a.type)
+    const before = recordOf(ctx, id)
+    if (before) return { ok: true, value: { status: 200, value: { record: handed(before.record, ctx.fieldsOf(a.type)), reused: true } } }
+    const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
+    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
+    const fresh = recordOf(ctx, id)
+    return fresh ? { ok: true, value: { status: 200, value: { record: handed(fresh.record, ctx.fieldsOf(a.type)) } } } : refused()
   },
 }
 
@@ -107,19 +225,27 @@ export interface BridgeLogEntry {
 
 export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
   const manifest = world.manifest
-  const pluginTypes = new Set(manifest.types)
-  // The grant: a business plugin's screen with this bridge version (the app shows nothing else).
-  const granted = manifest.role === 'business' && manifest.ui !== null && manifest.ui.bridge === 1
+  const handedToScreen = handedTypes(manifest, 'bridge')
+  const pluginTypes = new Set(handedToScreen.keys())
+  const fieldsOf = (type: string): Fields => {
+    const h = handedToScreen.get(type)
+    return h === undefined ? new Set() : h.fields === null ? null : new Set(h.fields)
+  }
+  const creates = new Map([...handedToScreen].flatMap(([t, h]) => (h.create ? [[t, h.create] as [string, HandedCreate]] : [])))
+  // The grant: a business plugin's screen of a bridge version the server speaks (the app shows nothing else).
+  const bridge = manifest.ui?.bridge ?? 0
+  const granted = manifest.role === 'business' && manifest.ui !== null && Number.isInteger(bridge) && bridge >= 1 && bridge <= PLUGIN_BRIDGE_VERSION
   const log: BridgeLogEntry[] = []
   let viewer = opts.viewer ?? world.data.viewer
 
   /** One server op as the gate answers it (the shape server/src/services/operations/door.ts `bridge` returns). */
   async function call(op: PluginBridgeOp, args: Record<string, unknown>): Promise<Answer> {
-    if (!granted) return refused()
+    // An op newer than the screen's bridge version is not its to call (door.ts).
+    if (!granted || bridgeVersionOf(op) > bridge) return refused()
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, pluginId: manifest.id }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates }, args)
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */

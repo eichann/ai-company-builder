@@ -5,9 +5,10 @@ import { operation } from './operation'
 
 export default operation({
   name: 'works.confirm',
+  source: 'works',
   kind: 'declared-action',
   surfaces: ['phone'],
   input: z.object({ workId: z.string().max(40), version: z.number().int().min(1), place: z.enum(WORK_PLACES).optional() }).strict(),
   output: { status: 200, shape: 'WorkView' },
-  run: (tools, { workId, version, place }) => tools.work('confirm', workId, { version, ...(place ? { place } : {}) }),
+  run: (tools, { workId, version, place }) => tools.confirm(workId, { version, ...(place ? { place } : {}) }),
 })

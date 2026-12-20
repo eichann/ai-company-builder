@@ -255,6 +255,7 @@ const api: ElectronAPI = {
   getMyJobProposals: (companyId: string) => invoke('jobProposals:mine', companyId),
   withdrawJobProposal: (companyId: string, proposalId: string) => invoke('jobProposals:withdraw', companyId, proposalId),
   discardJobCandidate: (companyId: string, candidateId: string) => invoke('jobProposals:discard', companyId, candidateId),
+  createWork: (companyId: string, input: unknown) => invoke('works:create', companyId, input),
   reviseJobCandidate: (companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput) => invoke('jobProposals:revise', companyId, candidateId, fingerprint, input),
   getSetWatchSkills: (companyId: string) => invoke('jobProposals:setWatchSkills', companyId),
   createSetWatchCandidate: (companyId: string, choice: SetWatchChoice) => invoke('jobProposals:createSetWatch', companyId, choice),

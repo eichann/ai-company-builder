@@ -12,7 +12,15 @@
  * - owners and admins only (others get 403 and nothing is shown): every install, connectors too (version, on / off,
  *   why it does not run), and per business plugin the field policies in force and the mapping's problems.
  */
-import { validatePluginPackage, viaOf, type PluginManifest, type TypeDefinition } from './contract'
+import { VIA_READING, validatePluginPackage, viaOf, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
+
+const PLACE_WORDS = { core: '本体の画面', plugin: 'プラグインの画面', run: '無人の実行' } as const
+const CEILING_WORDS = { person: '人だけ', ai: 'AI も可' } as const
+/** Where it may be called from, each place with its ceiling (the core's own reading of `via`). */
+const whereText = (via: readonly string[]): string => via.map(v => {
+  const r = Object.prototype.hasOwnProperty.call(VIA_READING, v) ? VIA_READING[v as keyof typeof VIA_READING] : null
+  return r ? `${PLACE_WORDS[r.from]}（${CEILING_WORDS[r.upto]}）` : v
+}).join('、')
 import type { Req } from './real/api'
 
 export interface InspectReport {
@@ -81,7 +89,7 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
       money: Object.entries(t.fields).filter(([, f]) => (f as { money?: boolean }).money === true).map(([f]) => f),
       actions: Object.fromEntries(Object.entries(t.actions ?? {}).map(([a, d]) => [a, { who: d.who ?? [], via: [...viaOf(d)] }])),
     }]))
-    entry.operations = Object.fromEntries(Object.entries(m.uses?.operations ?? {}).map(([n, o]) => [n, { who: o.who, via: (o as { via?: string[] }).via ?? ['screen', 'run'], decision: o.decision === true }]))
+    entry.operations = Object.fromEntries(Object.entries(m.uses?.operations ?? {}).map(([n, o]) => [n, { who: o.who, via: [...viaOf(o as { via?: ActionVia[] })], decision: o.decision === true }]))
     entry.roles = Object.keys(m.roles)
     entry.settings = Object.fromEntries(Object.entries(m.settings).map(([n, s]) => [n, { kind: s.kind, default: s.default }]))
     entry.steps = Object.fromEntries(Object.entries(m.steps).map(([n, s]) => [n, { for: `${s.for.type}:${s.for.state}`, start: s.start, tools: s.tools }]))
@@ -146,9 +154,9 @@ export function renderInspect(r: InspectReport): string {
     for (const [t, d] of Object.entries(p.types ?? {})) {
       out.push(`  型 ${t}: 状態 ${d.states.join(' → ')}${d.money.length ? `／お金の欄 ${d.money.join(', ')}（いつも承認）` : ''}`)
       // A plugin in ACB only has no operations: its types' actions are how its records move (who, from where).
-      for (const [a, x] of Object.entries(d.actions)) out.push(`    動かし方 ${a}: だれ ${x.who.join(', ')}／どこから ${x.via.join(', ')}`)
+      for (const [a, x] of Object.entries(d.actions)) out.push(`    動かし方 ${a}: だれ ${x.who.join(', ')}／どこから ${whereText(x.via)}`)
     }
-    for (const [o, d] of Object.entries(p.operations ?? {})) out.push(`  操作 ${o}: だれ ${d.who.join(', ')}／どこから ${d.via.join(', ')}${d.decision ? '／理由が要る' : ''}`)
+    for (const [o, d] of Object.entries(p.operations ?? {})) out.push(`  操作 ${o}: だれ ${d.who.join(', ')}／どこから ${whereText(d.via)}${d.decision ? '／理由が要る' : ''}`)
     if (p.roles?.length) out.push(`  役割 ${p.roles.join(', ')}`)
     for (const [s, d] of Object.entries(p.steps ?? {})) out.push(`  手順 ${s}: ${d.for}（${d.start === 'ai_turn' ? 'AI が自動で' : '人が始める'}）道具 ${d.tools.join(', ')}`)
     if (p.settings && Object.keys(p.settings).length) out.push(`  設定 ${Object.keys(p.settings).join(', ')}（いまの本体はまだ値を読みません）`)
