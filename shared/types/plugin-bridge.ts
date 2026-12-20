@@ -47,7 +47,9 @@ export interface PluginBridgeRequest {
    *   `via` lists `plugin`; answer (202) `{ outcome: 'approval-requested', approval, existing }`.
    *   Never runs the operation: approving and sending are the core's cards.
    *
-   * Bridge 2 (a screen declaring `ui.bridge: 2`; only the types and fields the plugin hands its screen, `hands`):
+   * Bridge 2 (a screen declaring `ui.bridge: 2`; only the types and fields the plugin hands its screen, `hands`). The
+   * app reads these from 0.8.11; a server answers them once it lists them (shared/types/operations-contract.json).
+   * The hello still says `bridge: 1` (the message's shape, unchanged):
    * - `records.count`: `{ type, by?, state?, fields? }` — how many records the person reads now, grouped by the
    *   handed field `by` when given; answer `{ total, groups? }` with `groups: [{ value, count }]`, or
    *   `{ tooMany: true }` when there are more than the server reads in one answer (never a partial count)

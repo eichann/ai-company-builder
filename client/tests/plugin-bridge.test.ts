@@ -62,8 +62,20 @@ test('bridge 2\'s ops are read with exactly their keys: counts and sums, names, 
   // A create names no actor, owner, state or place outside the declared ones, and always carries its own id.
   assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠' }), 'BAD_REQUEST')
   assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠', requestId: 'short' }), 'BAD_REQUEST')
-  // Holes in a list are not ids (JSON would send them as null).
+  // Holes in a list are not ids (JSON would send them as null), however the list is dressed.
   assert.equal(bad('people.names', { ids: new Array(1) }), 'BAD_REQUEST')
+  assert.equal(bad('people.names', { ids: Object.assign(new Array(1), { info: true }) }), 'BAD_REQUEST')
+  // Bounds: 200 ids, a request id of 8–64, a title by the engine's rule, field and group names.
+  assert.equal(ok('people.names', { ids: Array.from({ length: 200 }, (_, i) => `u-${i}`) }).ok, true)
+  assert.equal(bad('people.names', { ids: Array.from({ length: 201 }, (_, i) => `u-${i}`) }), 'BAD_REQUEST')
+  const create = (extra: Record<string, unknown>) => ({ type: 'mentor_resource', title: '面談の枠', requestId: 'req-00000001', ...extra })
+  assert.equal(ok('records.create', create({ requestId: 'r'.repeat(64) })).ok, true)
+  assert.equal(bad('records.create', create({ requestId: 'r'.repeat(65) })), 'BAD_REQUEST')
+  for (const title of ['', '   ', '二行の\n件名', 'x'.repeat(201)]) assert.equal(bad('records.create', create({ title })), 'BAD_REQUEST', JSON.stringify(title))
+  assert.equal(ok('records.create', create({ fields: { labels: ['営業', '至急'] } })).ok, true)
+  assert.equal(bad('records.create', create({ fields: { 'Bad-Name': 1 } })), 'BAD_REQUEST')
+  assert.equal(bad('records.create', create({ fields: { nested: { a: 1 } } })), 'BAD_REQUEST')
+  assert.equal(bad('records.count', { type: 'mentor_resource', by: 'Not A Field' }), 'BAD_REQUEST')
   // Each new op's keys, exactly (the server's contract is compared below once it lists them).
   assert.deepEqual(Object.fromEntries(PLUGIN_BRIDGE_V2_OPS.map(op => [op, bridgeArgKeys(op)])), {
     'records.count': { keys: ['type', 'by', 'state', 'fields'], required: ['type'] },

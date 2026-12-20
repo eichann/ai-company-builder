@@ -9,6 +9,7 @@
  * used by the renderer's bridge host and again by main before sending.
  */
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { normalizeRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT } from '../../shared/core/record-types'
 import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_VERSION, type PluginBridgeOp } from '../../shared/types/plugin-bridge'
 
 /**
@@ -63,8 +64,11 @@ type FieldValue = string | number | boolean | null
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 /** A list with no holes, each item passing `ok` (`[].every` skips holes, which JSON then sends as null). */
-const listOf = (v: unknown, max: number, ok: (x: unknown) => boolean, min = 0): boolean =>
-  Array.isArray(v) && v.length >= min && v.length <= max && Object.keys(v).length === v.length && v.every(ok)
+function listOf(v: unknown, max: number, ok: (x: unknown) => boolean, min = 0): boolean {
+  if (!Array.isArray(v) || v.length < min || v.length > max) return false
+  for (let i = 0; i < v.length; i++) if (!(i in v) || !ok(v[i])) return false
+  return true
+}
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
 const isName = (v: unknown): v is string => typeof v === 'string' && NAME_RE.test(v)
 const isRecordId = (v: unknown): v is string => typeof v === 'string' && RECORD_ID_RE.test(v)
@@ -138,9 +142,12 @@ const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
     required: ['type', 'title', 'requestId'],
     checks: {
       type: isName,
-      title: v => str(v, 200),
+      // The one rule for a title (the engine's): NFC, trimmed, 1–200 characters, one line.
+      title: v => !('error' in normalizeRecordTitle(v)),
       requestId: v => typeof v === 'string' && REQUEST_ID_RE.test(v),
-      fields: fieldValues,
+      // A value of each kind, or a list of tags (a tags field).
+      fields: v => isObj(v) && Object.keys(v).length <= 100 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) &&
+        (isFieldValue(x) || listOf(x, TAGS_MAX_COUNT, t => typeof t === 'string' && t.length >= 1 && t.length <= TAG_MAX_LENGTH))),
       links: linkValues,
       folder: isCompanyPath,
     },

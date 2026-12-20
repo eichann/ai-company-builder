@@ -215,7 +215,7 @@ export function settingFindings(manifest: PluginManifest, pkg: PackageFiles): Fi
 /** A `call('op', {...})` in a screen's code: the op and the text of its arguments. */
 interface UiCall { file: string; line: number; op: string | null; args: string }
 
-const CALL_RE = /\bcall\s*\(\s*/g
+const CALL_RE = /\bcall\s*(?:\?\.\s*)?\(\s*/g
 /** The calls a screen's scripts make through `acb.call` (or any `.call(`/`call(` whose first argument is a quoted op). */
 export function uiCalls(file: string, text: string): UiCall[] {
   const out: UiCall[] = []
@@ -256,8 +256,8 @@ export function newerOpProblem(op: string, bridge: number): string | null {
 }
 
 function unnamedOpFindings(file: string, text: string, lines: number[], bridge: number): Finding[] {
-  const declared = OPS_DECLARATION_RE.exec(text)
-  if (declared) {
+  const all = [...text.matchAll(new RegExp(OPS_DECLARATION_RE.source, 'g'))]
+  if (all.length > 0) return all.flatMap(declared => {
     const line = text.slice(0, declared.index).split('\n').length
     const ops = declared[1].split(',').map(o => o.trim())
     return [
@@ -268,7 +268,7 @@ function unnamedOpFindings(file: string, text: string, lines: number[], bridge: 
         return problem ? [{ rule: 'ui-op' as const, severity: 'error' as const, where: `${file}:${line}`, message: problem }] : []
       }),
     ]
-  }
+  })
   if (lines.length === 0) return []
   return [{
     rule: 'ui-op', severity: 'info', where: `${file}:${lines[0]}`,

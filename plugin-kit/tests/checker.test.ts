@@ -108,6 +108,13 @@ test('ui-op: an op of bridge 2 on a screen of bridge 1 (an older app would show 
   assert.ok(!errors(two.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(two.findings))
 })
 
+test('ui-op: a bridge-2 op through an optional call, or in a second ops comment, is flagged too', () => {
+  const optional = variant({ 'ui/index.js': [["window.acb.call('records.query'", "window.acb.call?.('me.roles', {}); window.acb.call('records.query'"]] })
+  assert.ok(errors(optional.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(optional.findings))
+  const twice = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query\n// acb-kit ops: me.roles\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]] })
+  assert.ok(errors(twice.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(twice.findings))
+})
+
 test('ui-op: a screen running an action that is not via plugin', () => {
   const r = variant({ 'ui/index.js': [["action: 'meeting_held'", "action: 'reopen'"]] })
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('reopen')))
