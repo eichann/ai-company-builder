@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3'
 /**
  * Cloud deliveries (クラウド実行 Level 1): the reservation that hands one occurrence of a job allowed to run in the cloud
  * (schema 6) to its responsible person's own cloud runner. Behind ports/cloud-runner.ts. **A new table only**: no column of
@@ -10,8 +11,12 @@
  * code. `night` (company date the night began) and `minutes` (the approved minutes it counts) are what the night's caps
  * count.
  *
- * Invariants the database keeps: one open delivery per occurrence and one per member at a time (partial unique indexes:
- * two dispatchers, a second clock or a restart make no second one); the fixed columns never change; a closed delivery
+ * `reason` (クラウド実行 Level 2–3): `scheduled` (a cloud job's occurrence), `handover` (the PC handed its run over) or
+ * `lease_lost` (the PC vanished): a continuation claims the run that is there, never a new one.
+ *
+ * Invariants the database keeps: one open delivery per occurrence (a partial unique index: two dispatchers, a second clock or
+ * a restart make no second one); how many a member has open at once is the company's limit (`CloudLimits`), counted in the
+ * transaction that makes one (the server's one connection runs them one at a time); the fixed columns never change; a closed delivery
  * (`ended`, `lapsed`, `refused`, `quota_wait`) never opens again (a new try is a new row with the next `attempt`).
  */
 const OPEN = "('reserved', 'started', 'claimed')"
@@ -34,6 +39,7 @@ export const cloudDeliverySchema = `
       run_id TEXT,
       outcome_code TEXT CHECK (outcome_code IS NULL OR (length(outcome_code) BETWEEN 1 AND 60 AND outcome_code NOT GLOB '*[^A-Z0-9_]*')),
       quota_until TEXT,
+      reason TEXT NOT NULL DEFAULT 'scheduled' CHECK (reason IN ('scheduled', 'handover', 'lease_lost')),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (company_id, id),
@@ -41,7 +47,7 @@ export const cloudDeliverySchema = `
       CHECK ((state = 'quota_wait') = (quota_until IS NOT NULL))
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_cloud_deliveries_open_occurrence ON ai_cloud_deliveries(company_id, occurrence_id) WHERE state IN ${OPEN};
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_cloud_deliveries_open_member ON ai_cloud_deliveries(company_id, user_id) WHERE state IN ${OPEN};
+    CREATE INDEX IF NOT EXISTS idx_cloud_deliveries_member ON ai_cloud_deliveries(company_id, user_id, state);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_cloud_deliveries_pass ON ai_cloud_deliveries(pass_hash) WHERE pass_hash IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_cloud_deliveries_run_token ON ai_cloud_deliveries(run_token_hash) WHERE run_token_hash IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_cloud_deliveries_night ON ai_cloud_deliveries(company_id, user_id, night);
@@ -62,5 +68,30 @@ export const cloudDeliverySchema = `
       until TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (company_id, user_id)
+    );
+`
+
+/**
+ * Before クラウド実行 Level 2–3: no `reason` (every delivery was a scheduled one) and one open delivery per member by a unique
+ * index — now the company's limit (`CloudLimits.runsAtOncePerMember`), counted in the transaction. Every startup, idempotent.
+ */
+export function migrateCloudDeliveryReason(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(ai_cloud_deliveries)').all() as Array<{ name: string }>).map(c => c.name))
+  if (cols.size > 0 && !cols.has('reason')) {
+    conn.exec("ALTER TABLE ai_cloud_deliveries ADD COLUMN reason TEXT NOT NULL DEFAULT 'scheduled' CHECK (reason IN ('scheduled', 'handover', 'lease_lost'))")
+  }
+  conn.exec('DROP INDEX IF EXISTS idx_cloud_deliveries_open_member')
+}
+
+/**
+ * A company's cloud limits (owner decision 12/20: one settings place, defaults in shared/core/cloud-run-limits.ts): the
+ * stored JSON holds only what the company changed; a missing row is the defaults. Owners / admins write it.
+ */
+export const cloudLimitsSchema = `
+    CREATE TABLE IF NOT EXISTS ai_cloud_limits (
+      company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      limits TEXT NOT NULL CHECK (json_valid(limits) AND length(limits) <= 2000),
+      updated_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
 `

@@ -19,14 +19,21 @@
  *   `QUOTA_WAIT` → the member's subscription waits until the time the runner said (or the next night), kept apart from the
  *   delivery (an answer that comes after it lapsed still counts): no delivery of theirs is made before it. A throw or no
  *   answer leaves it reserved until its deadline. No starter configured → nothing is ever reserved.
+ * - **Continuations** (クラウド実行 Level 2–3, shared/core/cloud-continue.ts): an `auto` job's run the PC handed over
+ *   (`reserveContinuation` in the hand-over's transaction) or lost (its lease ran out: PR L3's scan) gets a delivery of its own
+ *   reason, at any time of day; the start asks `continueWhyNot` again, and the runner's claim takes that same run.
+ * - **The limits are the company's** (`CloudLimits`, `limitsOf`; today's values by default): the night and whether scheduled
+ *   jobs keep to it, runs at once per member and per company, runs and approved minutes per day per member — the day
+ *   (`cloudDayOf`) counts scheduled runs and continuations together.
  * - **What is not here**: deciding whether the run may go on (the claim's checks, `job-runs.ts`, at the runner's claim),
  *   any retry a person makes (「もう一度」 is the occurrence's), any paid road.
  */
-import { CLOUD_NIGHT, CLOUD_QUOTA_WAIT_MAX_MS, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER, CLOUD_RUNS_AT_ONCE_PER_COMPANY, cloudNightOf, nextCloudNightStart } from '../../../shared/core/cloud-run-limits'
+import { CLOUD_QUOTA_WAIT_MAX_MS, DEFAULT_CLOUD_LIMITS, cloudDayOf, cloudNightOf, cloudRoomFor, nextCloudNightStart, type CloudLimits } from '../../../shared/core/cloud-run-limits'
+import { continueWhyNot, isContinuation, type CloudContinueReason } from '../../../shared/core/cloud-continue'
 import { aiStopCovers } from '../../../shared/core/agent-stop'
 import { addDays } from '../../../shared/core/business-days'
 import { companyNow } from '../../../shared/core/calendar'
-import { isCloudJob, storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
+import { isAutoJob, isCloudJob, storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CloudDeliveryRepository, CloudDeliveryRow, CloudRunnerStarter } from '../../ports/cloud-runner'
@@ -36,7 +43,7 @@ import type { TokenDigest } from '../../ports/key-broker'
 import type { RunSubjectMember } from '../../ports/run-subjects'
 import type { Transactions } from '../../ports/transactions'
 import { logCode, logErrorName, logId, type SafeLog } from '../../lib/error-log'
-import { companyTimeToUtc } from '../job-occurrences'
+import { companyTimeToUtc, pcRunDeadlineMs } from '../job-occurrences'
 
 /** How long a started runner has to claim its delivery (a cold sandbox starts in well under a minute). */
 export const CLOUD_CLAIM_WITHIN_MS = 10 * 60_000
@@ -60,15 +67,20 @@ export interface CloudDispatchDeps {
   memberOf: (companyId: string, userId: string) => RunSubjectMember | null
   /** The stop in force for this member (agent-stops.ts `policyFor`). */
   aiStops: (member: RunSubjectMember) => AgentStopPolicy
+  /** The company's cloud limits now (cloud-limits.ts; absent → today's defaults). Read at each judgement. */
+  limitsOf?: (companyId: string) => CloudLimits
   log: SafeLog
 }
 
 const OPEN_STATES = ['reserved', 'started', 'claimed'] as const
 
 type Go = { code: string } | { code: null; member: RunSubjectMember; definition: JobDefinition; night: string }
+/** Which delivery a judgement is for: a scheduled cloud job's occurrence, or a continuation of an `auto` job's run. */
+type Why = 'scheduled' | CloudContinueReason
 
 export function createCloudDispatch(deps: CloudDispatchDeps) {
   const { companyData, deliveries, clock } = deps
+  const limitsOf = (companyId: string): CloudLimits => deps.limitsOf?.(companyId) ?? { ...DEFAULT_CLOUD_LIMITS, night: { ...DEFAULT_CLOUD_LIMITS.night } }
   const definitionOf = (handle: CompanyData, occ: JobOccurrenceRow): JobDefinition | null => {
     const v = handle.jobs.version(occ.jobId, occ.jobVersion)
     return v ? storedJobDefinition(v) : null
@@ -85,16 +97,27 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
   }
 
   /** The occurrence and its job: why not to hand it out now (a short code), or its definition. */
-  function whyNot(handle: CompanyData, occ: JobOccurrenceRow, nowMs: number): { code: string } | { code: null; definition: JobDefinition } {
+  function whyNot(handle: CompanyData, occ: JobOccurrenceRow, nowMs: number, why: Why): { code: string } | { code: null; definition: JobDefinition } {
     if (occ.state !== 'due' && occ.state !== 'running') return { code: 'NOT_WAITING' }
     if (nowMs >= Date.parse(occ.expiresAt)) return { code: 'EXPIRED' }
     const definition = definitionOf(handle, occ)
-    if (definition === null || !isCloudJob(definition) || occ.eventRecordId) return { code: 'NOT_CLOUD' }
+    if (definition === null || occ.eventRecordId) return { code: 'NOT_CLOUD' }
+    if (why === 'scheduled' ? !isCloudJob(definition) : !isAutoJob(definition)) return { code: 'NOT_CLOUD' }
     const job = handle.jobs.find(occ.jobId)
     const version = handle.jobs.version(occ.jobId, occ.jobVersion)
     if (!job || !version || job.state !== 'active' || job.approvedVersion !== occ.jobVersion) return { code: 'JOB_NOT_RUNNABLE' }
     if (job.acceptedConsent === null || job.acceptedConsent !== version.consentFingerprint) return { code: 'NOT_ACCEPTED' }
     if (handle.jobs.stopped()) return { code: 'COMPANY_STOPPED' }
+    if (why !== 'scheduled') {
+      // A continuation (Level 2–3): the run the occurrence holds, handed over or lost, nothing unsettled, time left.
+      const run = occ.state === 'running' && occ.runId ? handle.aiRuns.byId(occ.runId) : null
+      const code = continueWhyNot({
+        auto: true, occurrenceRunsIt: run !== null, run, reason: why,
+        unsettled: run !== null && handle.aiRuns.operations(run.id).some(o => o.state === 'in_progress' || o.state === 'unknown'),
+        deadlineMs: run ? pcRunDeadlineMs(run, definition) : 0, nowMs,
+      })
+      return code === null ? { code: null, definition } : { code }
+    }
     if (heldNow(handle, occ, nowMs)) return { code: 'HELD' }
     return { code: null, definition }
   }
@@ -105,28 +128,55 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     return until !== null && Date.parse(until) > nowMs
   }
 
-  /** The member's night caps leave room for a run of `minutes` approved minutes (`counted`: the night's deliveries). */
-  function nightRoom(counted: readonly CloudDeliveryRow[], minutes: number): boolean {
-    return counted.length < CLOUD_NIGHT_RUNS_PER_MEMBER && counted.reduce((n, d) => n + d.minutes, 0) + minutes <= CLOUD_NIGHT_MINUTES_PER_MEMBER
-  }
-
   /**
    * Whether an occurrence may go to its member's runner now — asked by the reservation and again by the start. `counting`:
-   * the delivery being started, one of the night's already (not counted twice).
+   * the delivery being started, one of the day's and the member's open ones already (not counted twice). `why`: a scheduled
+   * cloud job's occurrence keeps to the night when the company says so; a continuation runs at any time of day.
    */
-  function mayGo(companyId: string, handle: CompanyData, occ: JobOccurrenceRow, nowMs: number, counting: CloudDeliveryRow | null): Go {
-    const night = cloudNightOf(companyNow(nowMs, deps.timeZoneOf(companyId)))
-    if (night === null) return { code: 'NOT_NIGHT' }
-    const found = whyNot(handle, occ, nowMs)
+  function mayGo(companyId: string, handle: CompanyData, occ: JobOccurrenceRow, nowMs: number, counting: CloudDeliveryRow | null, why: Why = 'scheduled'): Go {
+    const limits = limitsOf(companyId)
+    const local = companyNow(nowMs, deps.timeZoneOf(companyId))
+    if (why === 'scheduled' && limits.scheduledNightOnly && cloudNightOf(local, limits.night) === null) return { code: 'NOT_NIGHT' }
+    const day = cloudDayOf(local, limits.night)
+    const found = whyNot(handle, occ, nowMs, why)
     if (found.code !== null) return { code: found.code }
     const definition = found.definition
     const member = deps.memberOf(companyId, definition.actingUser)
     if (member === null) return { code: 'OWNER_LEFT' }
     if (aiStopCovers(deps.aiStops(member), 'cloud-run')) return { code: 'AI_STOPPED' }
     if (quotaWaits(companyId, member.userId, nowMs)) return { code: 'QUOTA_WAIT' }
-    const counted = deliveries.ofNight(companyId, member.userId, night).filter(d => d.id !== counting?.id)
-    if (!nightRoom(counted, definition.grant.limits.minutes)) return { code: 'NIGHT_LIMIT' }
-    return { code: null, member, definition, night }
+    const open = deliveries.openOfMember(companyId, member.userId).filter(d => d.id !== counting?.id).length
+    const today = deliveries.ofNight(companyId, member.userId, day).filter(d => d.id !== counting?.id)
+    const room = cloudRoomFor(limits, { open, today }, definition.grant.limits.minutes)
+    if (room !== null) return { code: room === 'AT_ONCE' ? 'MEMBER_BUSY' : 'NIGHT_LIMIT' }
+    return { code: null, member, definition, night: day }
+  }
+
+  /**
+   * A continuation's delivery (Level 2–3), in the caller's transaction: the judgement, the company's runs at once, then the
+   * row (`reserved`, claimable within `CLOUD_CLAIM_WITHIN_MS`). The refusal's code, or null when made. The start (asked right
+   * after by the caller, or the clock) asks again.
+   */
+  function reserveContinuation(companyId: string, occurrenceId: string, cause: CloudContinueReason, nowMs: number): string | null {
+    if (!deps.starter) return 'CLOUD_NOT_SET_UP'
+    const handle = companyData.forCompany(companyId)
+    const occ = handle.jobs.occurrence(occurrenceId)
+    if (!occ) return 'NOT_WAITING'
+    const go = mayGo(companyId, handle, occ, nowMs, null, cause)
+    if (go.code !== null) return go.code
+    if (deliveries.open(companyId).length >= limitsOf(companyId).runsAtOncePerCompany) return 'COMPANY_BUSY'
+    const tries = deliveries.ofOccurrence(companyId, occ.id)
+    if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state))) return 'HELD'
+    const at = new Date(nowMs).toISOString()
+    const row: CloudDeliveryRow = {
+      companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: go.member.userId,
+      state: 'reserved', deadlineAt: new Date(nowMs + CLOUD_CLAIM_WITHIN_MS).toISOString(), night: go.night, minutes: go.definition.grant.limits.minutes,
+      runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, reason: cause, createdAt: at, updatedAt: at,
+    }
+    if (!deliveries.insert(row)) return 'HELD'
+    const kind = cause === 'handover' ? 'HANDOVER' : 'LEASE_LOST'
+    deps.log.info('cloud-dispatch', 'continuation reserved', { company: logId(companyId), delivery: logId(row.id), occurrence: logId(occ.id), kind: logCode(kind) })
+    return null
   }
 
   /** Close the company's open deliveries that are over: an occurrence that moved on, a start not claimed in time. */
@@ -134,7 +184,9 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     const at = new Date(nowMs).toISOString()
     for (const d of deliveries.open(companyId)) {
       const occ = handle.jobs.occurrence(d.occurrenceId)
-      const waiting = occ !== null && (occ.state === 'due' || (occ.state === 'running' && (d.state !== 'claimed' || occ.runId === d.runId)))
+      // A claimed delivery whose claim is still being made (its pass spent, its run not bound yet: `runId` null) waits for
+      // the claim — never closed under it (Codex on the L2–3 design, #10).
+      const waiting = occ !== null && (occ.state === 'due' || (occ.state === 'running' && (d.state !== 'claimed' || d.runId === null || occ.runId === d.runId)))
       if (!waiting) { deliveries.move(companyId, d.id, OPEN_STATES, { state: 'ended', outcomeCode: 'OCCURRENCE_MOVED_ON' }, at); continue }
       // A claimed delivery whose run no longer runs (its finish was taken but the process stopped before the delivery
       // ended): over — the next delivery takes the run up again when it may.
@@ -150,14 +202,15 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     const handle = companyData.forCompany(companyId)
     const nowMs = clock.nowMs()
     settle(companyId, handle, nowMs)
-    if (cloudNightOf(companyNow(nowMs, deps.timeZoneOf(companyId))) === null) return 0
+    const limits = limitsOf(companyId)
+    if (limits.scheduledNightOnly && cloudNightOf(companyNow(nowMs, deps.timeZoneOf(companyId)), limits.night) === null) return 0
     const at = new Date(nowMs).toISOString()
     // One transaction: the company's count is read and the reservations written together (another server's scan waits).
     return deps.transactions.run(() => {
       let open = deliveries.open(companyId).length
       let made = 0
       for (const occ of [...handle.jobs.dueOccurrences(SCAN_LIMIT), ...handle.jobs.runningOccurrences(SCAN_LIMIT)]) {
-        if (open >= CLOUD_RUNS_AT_ONCE_PER_COMPANY) break
+        if (open >= limits.runsAtOncePerCompany) break
         const go = mayGo(companyId, handle, occ, nowMs, null)
         if (go.code !== null) continue
         const tries = deliveries.ofOccurrence(companyId, occ.id)
@@ -168,9 +221,9 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
         const row: CloudDeliveryRow = {
           companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: go.member.userId,
           state: 'reserved', deadlineAt: new Date(nowMs + CLOUD_CLAIM_WITHIN_MS).toISOString(), night: go.night, minutes: go.definition.grant.limits.minutes,
-          runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, createdAt: at, updatedAt: at,
+          runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, reason: 'scheduled', createdAt: at, updatedAt: at,
         }
-        // The database's open indexes refuse a second one of the occurrence or the member (another clock got there first).
+        // The database's open index refuses a second one of the occurrence (another clock got there first).
         if (!deliveries.insert(row)) continue
         open++
         made++
@@ -180,7 +233,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     })
   }
 
-  const nextNight = (companyId: string, nowMs: number) => nightAfterQuota(nowMs, deps.timeZoneOf(companyId))
+  const nextNight = (companyId: string, nowMs: number) => nightAfterQuota(nowMs, deps.timeZoneOf(companyId), limitsOf(companyId).night)
 
   /** One reserved delivery: asked again, given its pass (once), started; its answer kept. True when started. */
   async function startOne(starter: CloudRunnerStarter, companyId: string, d: CloudDeliveryRow): Promise<boolean> {
@@ -193,7 +246,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       const nowMs = clock.nowMs()
       const at = new Date(nowMs).toISOString()
       const occ = handle.jobs.occurrence(d.occurrenceId)
-      const go: Go = nowMs >= Date.parse(d.deadlineAt) ? { code: 'NOT_CLAIMED' } : occ ? mayGo(companyId, handle, occ, nowMs, d) : { code: 'OCCURRENCE_MOVED_ON' }
+      const go: Go = nowMs >= Date.parse(d.deadlineAt) ? { code: 'NOT_CLAIMED' } : occ ? mayGo(companyId, handle, occ, nowMs, d, d.reason) : { code: 'OCCURRENCE_MOVED_ON' }
       if (go.code !== null) {
         if (deliveries.closeUnstarted(companyId, d.id, go.code === 'NOT_CLAIMED' ? 'lapsed' : 'ended', go.code, at)) {
           deps.log.info('cloud-dispatch', 'delivery not started', { company: logId(companyId), delivery: logId(d.id), code: logCode(go.code) })
@@ -255,6 +308,12 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
   return {
     scan,
     startReserved,
+    reserveContinuation,
+    /** Whether the cloud continues the occurrence's run now (an open continuation delivery): no PC claims it meanwhile. */
+    continuing(companyId: string, occurrenceId: string): boolean {
+      return deliveries.ofOccurrence(companyId, occurrenceId).some(d => isContinuation(d.reason) && (OPEN_STATES as readonly string[]).includes(d.state))
+    },
+    limitsOf,
     /** Whether cloud runs are set up on this server (a starter is configured). */
     enabled: () => deps.starter !== null,
   }
@@ -264,10 +323,10 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
  * When a subscription whose quota ran out without a time is tried again: the next night's start — the evening after the night
  * it ran out in (UTC ISO).
  */
-export function nightAfterQuota(nowMs: number, zone: string): string {
+export function nightAfterQuota(nowMs: number, zone: string, nightOf: CloudLimits['night'] = DEFAULT_CLOUD_LIMITS.night): string {
   const local = companyNow(nowMs, zone)
-  const night = cloudNightOf(local)
-  const start = night === null ? nextCloudNightStart(local) : `${addDays(night, 1)}T${CLOUD_NIGHT.from}`
+  const night = cloudNightOf(local, nightOf)
+  const start = night === null ? nextCloudNightStart(local, nightOf) : `${addDays(night, 1)}T${nightOf.from}`
   return companyTimeToUtc(start, zone)
 }
 

@@ -302,6 +302,14 @@ const MATRIX: Row[] = [
   // 4b-4 PR3: a correction of a set watch's judgement — the occurrence's responsible person only (anyone else: the one 404).
   r('POST /api/companies/:companyId/me/job-occurrences/:occurrenceId/feedback', w => ({ path: `${C(w)}/me/job-occurrences/${NO_SUCH_OCC}/feedback`, body: { kind: 'too_early' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/job-run-claims', w => ({ path: `${C(w)}/job-run-claims`, body: {} }), [400, 400, 400, 400, 404, 401], 'no occurrence'),
+  // クラウド実行 Level 2–3 (cloud-continue.test.ts): a PC run's confirmed step and its hand-over — the run's own member only
+  // (anyone else's or a missing run: the one 404; no cloud set up on this server: the hand-over is refused before any run is
+  // read, the same for every run) —, an occurrence's progress (its responsible person only), the company's cloud limits.
+  r('POST /api/companies/:companyId/job-runs/:runId/steps', w => ({ path: `${C(w)}/job-runs/no-such-run/steps`, body: { generation: 1, key: 'meeting-1', note: 'x' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/job-runs/:runId/handover', w => ({ path: `${C(w)}/job-runs/no-such-run/handover`, body: { generation: 1 } }), [409, 409, 409, 409, 404, 401], 'no cloud runner on this server'),
+  r('GET /api/companies/:companyId/me/job-occurrences/:occurrenceId/progress', w => ({ path: `${C(w)}/me/job-occurrences/${NO_SUCH_OCC}/progress` }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/cloud-limits', w => ({ path: `${C(w)}/cloud-limits` }), [200, 200, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/cloud-limits', w => ({ path: `${C(w)}/cloud-limits`, body: {} }), [200, 200, 403, 403, 404, 401]),
   // Member proposals (jobs.md "Member proposals"): every member proposes (owner decision Q2) — their own candidates and
   // proposals only (anyone else's: the one 404); owners / admins list and return them; the AI's routes take a record token.
   r('GET /api/companies/:companyId/me/job-set-watch-skills', w => ({ path: `${C(w)}/me/job-set-watch-skills` }), MEMBERS),
@@ -873,6 +881,7 @@ const MATRIX: Row[] = [
   r('POST /api/cloud-runner/finish', () => ({ path: '/api/cloud-runner/finish', body: {} }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
   r('GET /api/cloud-runner/run', () => ({ path: '/api/cloud-runner/run' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
   r('POST /api/cloud-runner/quota-wait', () => ({ path: '/api/cloud-runner/quota-wait', body: { generation: 1 } }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/steps', () => ({ path: '/api/cloud-runner/steps', body: { generation: 1, key: 'meeting-1', note: 'x' } }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
   // Plans of opened lines (agent-browser.md "Plans of opened lines on the server"): as the old path's — a plan and its
   // execution are their member's own, grants and the shape notices' list owner/admin's, the report the secret's.
   r('POST /api/companies/:companyId/browser-line-plans', w => ({ path: `${C(w)}/browser-line-plans`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
@@ -1104,6 +1113,9 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/jobs/:jobId', (w, id) => ({ path: `${C(w)}/jobs/${id}` }), w => w.other.job, NO_SUCH_JOB),
   x('GET /api/companies/:companyId/jobs/:jobId/occurrences', (w, id) => ({ path: `${C(w)}/jobs/${id}/occurrences` }), w => w.other.job, NO_SUCH_JOB),
   x('POST /api/companies/:companyId/me/job-occurrences/:occurrenceId/feedback', (w, id) => ({ path: `${C(w)}/me/job-occurrences/${id}/feedback`, body: { kind: 'too_early' } }), () => OTHER_OCC, NO_SUCH_OCC),
+  x('GET /api/companies/:companyId/me/job-occurrences/:occurrenceId/progress', (w, id) => ({ path: `${C(w)}/me/job-occurrences/${id}/progress` }), () => OTHER_OCC, NO_SUCH_OCC),
+  x('POST /api/companies/:companyId/job-runs/:runId/steps', (w, id) => ({ path: `${C(w)}/job-runs/${id}/steps`, body: { generation: 1, key: 'meeting-1', note: 'x' } }), w => w.other.aiRun),
+  x('POST /api/companies/:companyId/job-runs/:runId/handover', (w, id) => ({ path: `${C(w)}/job-runs/${id}/handover`, body: { generation: 1 } }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/jobs/:jobId/occurrences/:occurrenceId/retry', (w, id) => ({ path: `${C(w)}/jobs/${id}/occurrences/${OTHER_OCC}/retry` }), w => w.other.job, NO_SUCH_JOB),
   x('POST /api/companies/:companyId/jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile', (w, id) => ({ path: `${C(w)}/jobs/${id}/occurrences/${OTHER_OCC}/operations/k1/reconcile`, body: { done: true } }), w => w.other.job, NO_SUCH_JOB),
   x('PUT /api/companies/:companyId/jobs/:jobId', (w, id) => ({ path: `${C(w)}/jobs/${id}`, body: { definition: { schema: 1 } } }), w => w.other.job, NO_SUCH_JOB),

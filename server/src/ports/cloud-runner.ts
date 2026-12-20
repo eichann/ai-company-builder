@@ -4,6 +4,7 @@
  * the runner's login: what goes to the starter is ids, a deadline and the delivery's one-time pass (ACB's own, for the
  * runner's claim) — never a meeting's text, a result or a member's session.
  */
+import type { CloudDeliveryReason } from '../../shared/core/cloud-continue'
 
 /** A delivery's state: open while `reserved` / `started` / `claimed`; every other state is final. */
 export type CloudDeliveryState = 'reserved' | 'started' | 'claimed' | 'ended' | 'lapsed' | 'refused' | 'quota_wait'
@@ -30,6 +31,8 @@ export interface CloudDeliveryRow {
   runId: string | null
   outcomeCode: string | null
   quotaUntil: string | null
+  /** Why it was made: a scheduled cloud job's occurrence, or a continuation of an `auto` job's run (Level 2–3). */
+  reason: CloudDeliveryReason
   createdAt: string
   updatedAt: string
 }
@@ -50,10 +53,15 @@ export interface CloudDeliveryRepository {
   open(companyId: string): CloudDeliveryRow[]
   /** Every delivery of an occurrence, oldest attempt first. */
   ofOccurrence(companyId: string, occurrenceId: string): CloudDeliveryRow[]
-  /** A member's deliveries that count against a night (every state but `refused`). */
+  /** A member's deliveries that count against a day (`cloudDayOf`; every state but `refused`). */
   ofNight(companyId: string, userId: string, night: string): CloudDeliveryRow[]
   /** Close a reserved delivery no start was asked for yet (no pass): false when another server already gave it one. */
   closeUnstarted(companyId: string, id: string, state: 'ended' | 'lapsed', outcomeCode: string, at: string): boolean
+  /** A member's open deliveries (their runs in flight, counted against `CloudLimits.runsAtOncePerMember`). */
+  openOfMember(companyId: string, userId: string): CloudDeliveryRow[]
+  /** The company's stored cloud limits (JSON of what it changed), or null: the defaults. */
+  limits(companyId: string): string | null
+  setLimits(companyId: string, limits: string, by: string, at: string): void
   /** Give a reserved delivery its one-time pass's hash — only once (false: not reserved any more, or a pass was given). */
   issuePass(companyId: string, id: string, passHash: string, at: string): boolean
   /** Until when the member's subscription waits for its quota (ISO), or null. */

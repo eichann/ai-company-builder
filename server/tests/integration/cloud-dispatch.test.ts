@@ -25,6 +25,7 @@ import { sqliteCloudDeliveries } from '../../src/adapters/sqlite/cloud-deliverie
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds, sha256TokenDigest } from '../../src/adapters/system'
+import { companyCloudLimits } from '../../src/services/jobs/cloud-handover'
 import { createCloudDispatch, CLOUD_ATTEMPTS_PER_OCCURRENCE } from '../../src/services/jobs/cloud-dispatch'
 import { CLOUD_NIGHT_RUNS_PER_MEMBER, CLOUD_RUNS_AT_ONCE_PER_COMPANY } from '../../../shared/core/cloud-run-limits'
 import { fakeCloudRunnerStarter } from '../helpers/fake-cloud-runner-starter'
@@ -65,7 +66,7 @@ async function acceptedCloudJob(user: string, minutes = 15): Promise<string> {
 }
 
 const deliveries = sqliteCloudDeliveries(db)
-function dispatchWith(starter: ReturnType<typeof fakeCloudRunnerStarter> | null) {
+function dispatchWith(starter: ReturnType<typeof fakeCloudRunnerStarter> | null, companyLimits = false) {
   const lines: string[] = []
   const line = (tag: string, what: string, fields?: Record<string, unknown>) => { lines.push(`[${tag}] ${what} ${JSON.stringify(fields ?? {})}`) }
   const dispatch = createCloudDispatch({
@@ -73,6 +74,7 @@ function dispatchWith(starter: ReturnType<typeof fakeCloudRunnerStarter> | null)
     tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo',
     memberOf: (co, user) => services.access.memberOf(co, user),
     aiStops: member => services.agentStops.policyFor(member),
+    ...(companyLimits ? { limitsOf: (co: string) => companyCloudLimits(deliveries, co) } : {}),
     log: { info: line, warn: line } as Json,
   })
   return { dispatch, lines }
@@ -108,7 +110,7 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
-  for (const t of ['ai_cloud_deliveries', 'ai_cloud_quota_waits', 'ai_job_occurrences', 'ai_job_versions', 'ai_jobs', 'notifications', 'agent_stops']) db.prepare(`DELETE FROM ${t}`).run()
+  for (const t of ['ai_cloud_deliveries', 'ai_cloud_quota_waits', 'ai_cloud_limits', 'ai_job_occurrences', 'ai_job_versions', 'ai_jobs', 'notifications', 'agent_stops']) db.prepare(`DELETE FROM ${t}`).run()
   db.prepare("DELETE FROM ai_runs WHERE subject_kind = 'occurrence'").run()
 })
 
@@ -160,9 +162,25 @@ describe('クラウドの仕事の回は、夜のあいだだけ本人の実行�
     const { dispatch } = dispatchWith(fakeCloudRunnerStarter())
     expect(dispatch.scan(CO)).toBe(CLOUD_RUNS_AT_ONCE_PER_COMPANY)
     expect(new Set(rows().map(r => r.user_id)).size).toBe(CLOUD_RUNS_AT_ONCE_PER_COMPANY)
-    // A second job of a member who has an open delivery waits (the database refuses a second one per member too).
-    const [d] = rows()
-    expect(deliveries.insert({ ...toRow(d), id: 'cdl.other', occurrenceId: 'occ.' + 'f'.repeat(32), attempt: 1 })).toBe(false)
+  })
+
+  it('1人が同時に持てる数は会社の設定（既定は1件）。2つ目の仕事は1件目が終わるまで待つ', async () => {
+    await dueAtNight(['cd-alice', 'cd-alice'])
+    const { dispatch } = dispatchWith(fakeCloudRunnerStarter())
+    expect(dispatch.scan(CO)).toBe(1)
+    expect(dispatch.scan(CO)).toBe(0)
+    // The company loosens it (no code change): the second goes too.
+    db.prepare('INSERT INTO ai_cloud_limits (company_id, limits, updated_by, updated_at) VALUES (?, ?, ?, ?)').run(CO, JSON.stringify({ runsAtOncePerMember: 2 }), 'cd-owner', new Date().toISOString())
+    expect(dispatchWith(fakeCloudRunnerStarter(), true).dispatch.scan(CO)).toBe(1)
+    expect(rows().filter(r => r.user_id === 'cd-alice')).toHaveLength(2)
+  })
+
+  it('夜だけにするかは会社の設定。外すと昼でも予定の仕事を配る', async () => {
+    await dueAtNight(['cd-alice'])
+    vi.setSystemTime(new Date('2026-12-20T03:00:00Z')) // 12:00 in Tokyo
+    expect(dispatchWith(fakeCloudRunnerStarter(), true).dispatch.scan(CO)).toBe(0)
+    db.prepare('INSERT INTO ai_cloud_limits (company_id, limits, updated_by, updated_at) VALUES (?, ?, ?, ?)').run(CO, JSON.stringify({ scheduledNightOnly: false }), 'cd-owner', new Date().toISOString())
+    expect(dispatchWith(fakeCloudRunnerStarter(), true).dispatch.scan(CO)).toBe(1)
   })
 
   it('起動の答えが来ないまま期限が過ぎれば切れ、次の走査で次の試み。1つの回は3回まで', async () => {
@@ -314,7 +332,7 @@ function base(): Json {
   const at = new Date().toISOString()
   return {
     companyId: CO, id: '', occurrenceId: '', attempt: 1, userId: 'cd-alice', state: 'reserved', deadlineAt: new Date(Date.now() + 60_000).toISOString(),
-    night: '2026-12-20', minutes: 15, runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null,
+    night: '2026-12-20', minutes: 15, runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, reason: 'scheduled',
     createdAt: at, updatedAt: at,
   }
 }

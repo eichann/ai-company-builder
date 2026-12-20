@@ -890,6 +890,11 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
       bindable: async () => (await session('u-bob', 'POST', '/me/record-tokens', { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: run.id, generation: 1 } })).body.code,
       fence: async () => (await ai(token, 'POST', `/item/${id}/actions/set_tags`, { expectedVersion: 1, args: { tags: ['遅い'] } })).body.code,
       writeFence: async () => services.aiRuns.writeFence(bob, { id: run.id, generation: 1 })?.body.code,
+      // クラウド実行 Level 2: an expired claim hands nothing over (and never reaches the continuation's reservation).
+      handOver: async () => {
+        const handed = services.aiRuns.handOver(bob, run.id, { generation: 1 }, () => { throw new Error('reserved for an expired claim') })
+        return handed.ok ? 'handed' : handed.body.code
+      },
       keyed: async () => {
         let sent = 0
         const a = await services.aiRuns.keyed({ ...bob, runId: run.id, generation: 1 }, 'late-1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sent++; return { status: 200, body: {} } })

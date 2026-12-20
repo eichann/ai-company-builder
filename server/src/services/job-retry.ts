@@ -198,8 +198,9 @@ export function createJobRetry(deps: JobRetryDeps) {
     if (job.state !== 'active') return 'JOB_PAUSED'
     if (job.acceptedConsent === null || job.acceptedConsent !== version.consentFingerprint) return 'JOB_NOT_ACCEPTED'
     if (deps.jobs.runnerRefusal(handle.companyId, version) !== null) return 'JOB_GRANT_EXCEEDS'
-    // An AI run (the PC's, or a cloud runner's): the responsible person's stop of unattended runs refuses it too.
-    if (definition.placement === 'a' || definition.placement === 'cloud') {
+    // An AI run (the PC's, a cloud runner's, or the PC's that the cloud continues): the responsible person's stop of
+    // unattended runs refuses it too. Only the server's own operation (`e`) runs no AI.
+    if (definition.placement !== 'e') {
       const acting = memberNow(deps.roleOf, handle.companyId, definition.actingUser)
       if (acting === null) return 'JOB_GRANT_EXCEEDS'
       if (unattendedRunStopped(deps.aiStops(acting))) return 'AI_STOPPED'

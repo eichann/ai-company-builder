@@ -363,10 +363,11 @@ export type JobRun =
 
 /**
  * `e`: the server's own core operation. `a`: the responsible person's PC. `cloud` (schema 6 only, `JOB_CLOUD_SCHEMA`): the
- * responsible person's own cloud runner, a stand-in for their PC (the server still runs no AI). (`b`, `c` stay reserved for
- * what they were set aside for: never this.)
+ * responsible person's own cloud runner, a stand-in for their PC (the server still runs no AI). `auto` (schema 6 only, クラウド実行
+ * Level 2–3, 「自動」): the responsible person's PC first; the cloud runner continues the same run only when the PC hands it over
+ * or vanishes (`shared/core/cloud-continue.ts`). (`b`, `c` stay reserved for what they were set aside for: never this.)
  */
-export const JOB_PLACEMENTS = ['e', 'a', 'cloud'] as const
+export const JOB_PLACEMENTS = ['e', 'a', 'cloud', 'auto'] as const
 export type JobPlacement = typeof JOB_PLACEMENTS[number]
 
 /** A missed occurrence: only the latest one runs (`latest_only`), or none (`skip`); either expires. */
@@ -931,7 +932,8 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   const placement = input.placement as JobPlacement
   // What runs where: a server operation on the server, a procedure on the PC — or, in schema 6 only, in the cloud.
   if (run.kind === 'operation' && placement !== 'e') problems.push('placement.OPERATION_RUNS_ON_SERVER')
-  if (run.kind === 'procedure' && placement !== (cloud ? 'cloud' : 'a')) problems.push(cloud ? 'placement.CLOUD_SCHEMA_RUNS_IN_CLOUD' : 'placement.PROCEDURE_RUNS_ON_PC')
+  // Schema 6: in the cloud (`cloud`), or the PC first and the cloud continuing (`auto`) — both kept to `cloudProblems`'s powers.
+  if (run.kind === 'procedure' && !(cloud ? placement === 'cloud' || placement === 'auto' : placement === 'a')) problems.push(cloud ? 'placement.CLOUD_SCHEMA_RUNS_IN_CLOUD' : 'placement.PROCEDURE_RUNS_ON_PC')
   if (cloud) cloudProblems(trigger, check, run, grant, missed, problems)
   // D6: the clock alone never runs the AI — a procedure needs a check without the AI first.
   if (run.kind === 'procedure' && check.kind === 'none') problems.push('check.REQUIRED_FOR_PROCEDURE')
@@ -1007,6 +1009,15 @@ function cloudProblems(trigger: JobTrigger, check: JobCheck, run: JobRun, grant:
 /** A job allowed to run in the cloud (schema 6, placement `cloud`). */
 export function isCloudJob(definition: Pick<JobDefinition, 'schema' | 'placement'>): boolean {
   return definition.schema === JOB_CLOUD_SCHEMA && definition.placement === 'cloud'
+}
+
+/**
+ * A job whose run the cloud may continue (schema 6, placement `auto`, 「自動」, Level 2–3): started by the PC, continued by
+ * the responsible person's own cloud runner on the same run. Its powers are `cloudProblems`'s (nothing on a PC, nothing
+ * outside): whether a run may continue in the cloud is decided by the definition, never by the AI.
+ */
+export function isAutoJob(definition: Pick<JobDefinition, 'schema' | 'placement'>): boolean {
+  return definition.schema === JOB_CLOUD_SCHEMA && definition.placement === 'auto'
 }
 
 /** The canonical text of a whole definition (its version's fingerprint is sha256 of it). */
@@ -1387,6 +1398,16 @@ export const JOB_CLOUD_STEP = 'job-cloud'
 /** The placement a job run's step belongs to: the PC's step runs placement `a`, the cloud's `cloud`; anything else null. */
 export function jobStepPlacement(step: string): 'a' | 'cloud' | null {
   return step === JOB_PC_STEP ? 'a' : step === JOB_CLOUD_STEP ? 'cloud' : null
+}
+
+/**
+ * Whether a job of this placement runs its procedure under this step: the PC's step a placement-`a` job and an `auto` one
+ * (whose run the cloud continues under the same step — one run, one generation counter), the cloud's step a `cloud` one.
+ */
+export function jobRunsOnStep(placement: JobPlacement, step: string): boolean {
+  if (step === JOB_PC_STEP) return placement === 'a' || placement === 'auto'
+  if (step === JOB_CLOUD_STEP) return placement === 'cloud'
+  return false
 }
 
 /** The outbound-draft routes (only with `grant.outbound: draft_only`). */

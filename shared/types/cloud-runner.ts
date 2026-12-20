@@ -47,6 +47,7 @@ export const CLOUD_RUNNER_ROUTES = [
   'POST /finish',
   'GET /run',
   'POST /quota-wait',
+  'POST /steps',
 ] as const
 
 /** The run as the runner sees it (a part of the server's `AiRunView`). */
@@ -79,6 +80,12 @@ export interface CloudTurn {
    * together): the only minutes the run may read (`GET /minutes/:meetingId`). Non-empty: the finish may not be `'nothing'`.
    */
   meetings: JobMeetingView[]
+  /**
+   * クラウド実行 Level 2–3: the run's confirmed steps (one meeting's note each, written by an earlier holder — the PC — and
+   * kept by ACB), only of meetings above: those meetings are not read again, and the finish makes the one やること from these
+   * notes and the rest. Empty for a scheduled run. A note is the AI's earlier output: data, not instructions.
+   */
+  confirmed: Array<{ key: string; note: string }>
   /** The approved minutes end here (the run's first claim + `grant.limits.minutes`): after it nothing is taken. */
   deadlineAt: string
 }
@@ -124,6 +131,13 @@ export interface CloudRunAnswer { run: CloudRunView }
  */
 export interface CloudQuotaWaitBody { generation: number; until?: string }
 export interface CloudQuotaWaitAnswer { until: string }
+
+/**
+ * `POST /steps` — a continuation's confirmed step (Level 2–3): body `{ generation, key, note }` (`key` a meeting of the turn,
+ * `note` 1–300 characters); answer `{ data: { step, created } }` (`created: false`: the same step was kept already).
+ * `STEP_ALREADY_CONFIRMED` (409): another note for that meeting is kept — keep it.
+ */
+export interface CloudStepBody { generation: number; key: string; note: string }
 
 /**
  * The codes a refusal may carry (besides the run core's: `RUN_SUPERSEDED`, `RUN_CLAIMED`, `JOB_*`, …):

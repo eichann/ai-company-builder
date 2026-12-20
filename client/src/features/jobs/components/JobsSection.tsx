@@ -69,7 +69,7 @@ export function JobsSection({ companyId }: { companyId: string }) {
                     <span className="font-medium">{job.name}</span>
                     {job.trigger && <span className="text-zinc-600 dark:text-zinc-300">{jobTriggerText(job.trigger)}</span>}
                     <span className="text-zinc-600 dark:text-zinc-300">{jobRunsText(job.waiting, job.pausedReason, job.placement)}</span>
-                    {job.nextSlot && job.waiting === null && job.placement !== 'a' && job.placement !== 'cloud' && <span className="text-zinc-500">次は {jobSlotText(job.nextSlot)}</span>}
+                    {job.nextSlot && job.waiting === null && job.placement !== 'a' && job.placement !== 'cloud' && job.placement !== 'auto' && <span className="text-zinc-500">次は {jobSlotText(job.nextSlot)}</span>}
                     {/* A set watch has no slot: it runs when a matching record comes (its occurrences are seen only by attendees). */}
                     {isSetTrigger(job.trigger) && job.waiting === null && <span className="text-text-muted">次は、条件に合う会議が来たとき</span>}
                     {placeLine(job) && <span className="w-full text-small text-zinc-500">{placeLine(job)}</span>}

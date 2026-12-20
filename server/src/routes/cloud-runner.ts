@@ -12,6 +12,7 @@
  *   POST /finish                { generation, outcome, … } once
  *   GET  /run                   the run, after a finish whose answer was lost
  *   POST /quota-wait            { generation, until? } the subscription's limit is used up: wait, never a paid road
+ *   POST /steps                 { generation, key, note } a continuation's confirmed step (クラウド実行 Level 2–3)
  */
 import { Hono, type Context } from 'hono'
 import { CLOUD_RUNNER_HEADERS } from '../../shared/types/cloud-runner'
@@ -50,3 +51,5 @@ cloudRunnerRoute.post('/finish', RUNNER, serviceBody, (c) => answer(c, cloudRuns
 cloudRunnerRoute.get('/run', RUNNER, (c) => answer(c, cloudRuns.run(credentials(c))))
 
 cloudRunnerRoute.post('/quota-wait', RUNNER, serviceBody, (c) => answer(c, cloudRuns.quotaWait(credentials(c), c.var.body)))
+
+cloudRunnerRoute.post('/steps', RUNNER, serviceBody, (c) => answer(c, cloudRuns.steps(credentials(c), c.var.body)))

@@ -21,6 +21,11 @@
  *                                                                           since 4b-1 also the pinned responsible person of an event PC occurrence
  *   GET  /me/job-occurrences           the event PC occurrences the caller ran as responsible person (4b-1, D11)
  *   POST /me/job-occurrences/:occurrenceId/feedback { kind }   a correction of a set watch's judgement (4b-4 PR3)
+ *   クラウド実行 Level 2–3 (services/jobs/cloud-handover.ts):
+ *   POST /job-runs/:runId/steps { generation, key, note }    the PC's run confirms one step (one meeting's note)
+ *   POST /job-runs/:runId/handover { generation }            the PC hands its `auto` job's run over to the member's cloud runner
+ *   GET  /me/job-occurrences/:occurrenceId/progress         where an `auto` job's occurrence stands (its one line)
+ *   GET  /cloud-limits | PUT /cloud-limits { … }           owner/admin: the company's cloud limits (defaults: today's values)
  */
 import { Hono, type Context } from 'hono'
 import { JOB_ACCEPT_HEADER, JOB_ACCEPT_SEPARATE, JOB_NEEDS_NEWER_APP, JOB_SCHEMAS_HEADER, parseJobOccurrenceKinds, parseJobSchemasHeader } from '../../shared/core/jobs'
@@ -29,7 +34,7 @@ import { refusal as respondRefusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const jobsRoute = new Hono()
-const { jobs, jobRuns, jobRetry, aiRuns } = services
+const { jobs, jobRuns, jobRetry, aiRuns, cloudHandover } = services
 
 /** The definition schemas the caller reads (jobs.md "Shapes this build does not know"; absent = schema 1). */
 const reads = (c: Context) => parseJobSchemasHeader(c.req.header(JOB_SCHEMAS_HEADER))
@@ -164,4 +169,34 @@ jobsRoute.post('/job-run-claims', companyMember, serviceBody, async (c) => {
   if (!result.ok) return refusal(c, result)
   const turn = jobRuns.turnOf(m, result.value.run.subject?.id ?? '')
   return c.json({ success: true, data: { ...result.value, turn } }, result.value.created ? 201 : 200)
+})
+
+jobsRoute.post('/job-runs/:runId/steps', companyMember, serviceBody, async (c) => {
+  const result = cloudHandover.writeStep(c.var.member, c.req.param('runId'), c.var.body)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value }, result.value.created ? 201 : 200)
+})
+
+jobsRoute.post('/job-runs/:runId/handover', companyMember, serviceBody, async (c) => {
+  const result = cloudHandover.handOver(c.var.member, c.req.param('runId'), c.var.body)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+jobsRoute.get('/me/job-occurrences/:occurrenceId/progress', companyMember, async (c) => {
+  const result = cloudHandover.progress(c.var.member, c.req.param('occurrenceId'))
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+jobsRoute.get('/cloud-limits', companyMember, async (c) => {
+  const result = cloudHandover.viewLimits(c.var.member)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+jobsRoute.put('/cloud-limits', companyMember, serviceBody, async (c) => {
+  const result = cloudHandover.setLimits(c.var.member, c.var.body)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
 })
