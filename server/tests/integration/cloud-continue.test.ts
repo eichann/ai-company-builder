@@ -324,6 +324,141 @@ describe('クラウドの上限は会社の設定（今の値が既定）', () =
   })
 })
 
+describe('PC が急に消えた（Level 3）：実行権が切れたら、見回りがクラウドで続ける', () => {
+  /** The clock's pass as the server runs it: settle and reserve, then the starts (not awaited by the clock; awaited here). */
+  async function clockPass(c: ReturnType<typeof cloud>) {
+    const made = c.dispatch.scan(CO)
+    await c.dispatch.startReserved(CO)
+    return made
+  }
+
+  it('実行権が切れる前は自動で続けない（短い圏外では何も起きない）', async () => {
+    const { run } = await pcRunning()
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 4 * MINUTE)
+    expect(await clockPass(c)).toBe(0)
+    // The PC comes back within its lease and goes on as if nothing happened.
+    expect((await as('cc-alice', 'POST', `/ai-runs/${run.id}/renew`, { generation: run.generation })).status).toBe(200)
+    expect(openDeliveries()).toHaveLength(0)
+  })
+
+  it('急に閉じたら、昼でも、確定した段の次からクラウドが同じ実行を引き受ける。やることは1つ', async () => {
+    const { run, meetings, occ } = await pcRunning()
+    expect((await as('cc-alice', 'POST', `/job-runs/${run.id}/steps`, { generation: run.generation, key: meetings[0], note: 'A社：予算の上限が未定。' })).status).toBe(201)
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE) // the lid closed right after; its lease ran out (09:21 in Tokyo, daytime)
+    expect(await clockPass(c)).toBe(1)
+    expect(openDeliveries()[0]).toMatchObject({ reason: 'lease_lost', state: 'started' })
+    const claim = await runner('POST', '/claim', c.starter.asked[0].pass)
+    expect(claim.status, JSON.stringify(claim.body)).toBe(200)
+    const { run: cloudRun, runToken, turn } = claim.body.data
+    expect(cloudRun).toMatchObject({ id: run.id, generation: run.generation + 1 })
+    expect(turn.confirmed.map((s: Json) => s.key)).toEqual([meetings[0]])
+    expect((await runner('POST', '/finish', runToken, { generation: cloudRun.generation, outcome: 'done', jobResult: { title: 'A社・B社の確認' } })).status).toBe(200)
+    expect(occState(occ)).toBe('done')
+    expect(db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'task'").get(CO)).toEqual({ n: 1 })
+  })
+
+  it('PC が戻ったら古い世代として断られ、引き受け直せず、最新の進み具合を読む', async () => {
+    const { run, occ } = await pcRunning()
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    expect(await clockPass(c)).toBe(1)
+    // Before the cloud claims and after: the PC's old generation writes nothing, and it does not take the run back.
+    expect(await as('cc-alice', 'POST', `/ai-runs/${run.id}/renew`, { generation: run.generation })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    expect(await as('cc-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: PC, conversationId: 'conv-cc-2', checks: ['new_meetings'] })).toMatchObject({ status: 409, body: { code: 'JOB_CONTINUING_IN_CLOUD' } })
+    expect((await as('cc-alice', 'GET', `/me/job-occurrences/${occ}/progress`)).body.data).toMatchObject({ where: 'handing' })
+    expect((await runner('POST', '/claim', c.starter.asked[0].pass)).status).toBe(200)
+    expect(await as('cc-alice', 'POST', `/ai-runs/${run.id}/finish`, { generation: run.generation, outcome: 'done', jobResult: { title: 'x' } })).toMatchObject({ status: 404 })
+    expect((await as('cc-alice', 'GET', `/me/job-occurrences/${occ}/progress`)).body.data).toMatchObject({ where: 'cloud' })
+  })
+
+  it('実行権の取り合い：切れた直後に PC が先に引き受け直したら、クラウドは始めない', async () => {
+    const { occ } = await pcRunning()
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    const again = await as('cc-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: PC, conversationId: 'conv-cc-2', checks: ['new_meetings'] })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(await clockPass(c)).toBe(0)
+    expect(openDeliveries()).toHaveLength(0)
+  })
+
+  it('実行権の取り合い：予約の後、クラウドが引き受ける前に PC が戻っても、勝つのはクラウドだけ', async () => {
+    const { occ, run } = await pcRunning()
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    expect(await clockPass(c)).toBe(1)
+    // (One request at a time: the claim's check and write are one transaction on the server's one connection.)
+    const pc = await as('cc-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: PC, conversationId: 'conv-cc-2', checks: ['new_meetings'] })
+    const cl = await runner('POST', '/claim', c.starter.asked[0].pass)
+    expect(pc).toMatchObject({ status: 409, body: { code: 'JOB_CONTINUING_IN_CLOUD' } })
+    expect(cl.body.data.run).toMatchObject({ id: run.id, generation: run.generation + 1 })
+  })
+
+  it('本人が止めた（失敗で待つ）実行は、切断扱いで再開しない', async () => {
+    const { run } = await pcRunning()
+    expect((await as('cc-alice', 'POST', `/ai-runs/${run.id}/finish`, { generation: run.generation, outcome: 'failed', failure: { class: 'temporary', code: 'UNFINISHED' } })).status).toBe(200)
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    expect(await clockPass(c)).toBe(0)
+  })
+
+  it('「このPCのみ」の仕事は、切れてもクラウドに移さない', async () => {
+    await pcRunning('a')
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    expect(await clockPass(c)).toBe(0)
+  })
+
+  it('止める指示・使える量の待ち・結果不明の外の操作があれば、自動では続けない', async () => {
+    const { run } = await pcRunning()
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    expect(services.agentStops.stop(owner(), { userId: 'cc-alice', tool: 'write' }).ok).toBe(true)
+    expect(await clockPass(c)).toBe(0)
+    db.prepare('DELETE FROM agent_stops').run()
+    deliveries.waitForQuota(CO, 'cc-alice', new Date(Date.now() + 60 * MINUTE).toISOString(), new Date().toISOString())
+    expect(await clockPass(c)).toBe(0)
+    db.prepare('DELETE FROM ai_cloud_quota_waits').run()
+    const at = new Date().toISOString()
+    companyData.forCompany(CO).aiRuns.insertOperation({ runId: run.id, key: 'op-1', fingerprint: 'f', kind: 'record-create', state: 'unknown', generation: run.generation, refKind: null, refId: null, status: null, reconciledBy: null, createdAt: at, updatedAt: at })
+    expect(await clockPass(c)).toBe(0)
+    expect(openDeliveries()).toHaveLength(0)
+  })
+
+  it('権限が消えたら（会社を離れた）続けない', async () => {
+    await pcRunning()
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'cc-alice')
+    try {
+      expect(await clockPass(c)).toBe(0)
+    } finally {
+      const now = new Date().toISOString()
+      db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${CO}-cc-alice`, 'cc-alice', CO, 'member', now, now)
+    }
+  })
+
+  it('クラウドが寝たら、その予約を閉じ（古い通行証は使えない）、次の見回りで続きを作る。同じ回は3回まで', async () => {
+    const { run } = await pcRunning()
+    const c = cloud()
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    expect(await clockPass(c)).toBe(1)
+    const { runToken, run: first } = (await runner('POST', '/claim', c.starter.asked[0].pass)).body.data
+    vi.setSystemTime(Date.now() + 6 * MINUTE) // the cloud runner slept: its lease ran out
+    expect(await clockPass(c)).toBe(1)
+    expect(await runner('POST', '/renew', runToken, { generation: first.generation })).toMatchObject({ status: 409, body: { code: 'DELIVERY_GONE' } })
+    const second = (await runner('POST', '/claim', c.starter.asked[1].pass)).body.data
+    expect(second.run).toMatchObject({ id: run.id, generation: first.generation + 1 })
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    expect(await clockPass(c)).toBe(1)
+    expect((await runner('POST', '/claim', c.starter.asked[2].pass)).status).toBe(200)
+    vi.setSystemTime(Date.now() + 6 * MINUTE)
+    // Three tries: the run now waits for the PC (its next claim takes it back).
+    expect(await clockPass(c)).toBe(0)
+  })
+})
+
 describe('引き継いだ後の境目（Codex の点検 #1349）', () => {
   async function handedAndClaimed() {
     const p = await pcRunning()
@@ -363,5 +498,36 @@ describe('引き継いだ後の境目（Codex の点検 #1349）', () => {
     await vi.waitFor(() => expect(c.starter.asked).toHaveLength(1))
     vi.setSystemTime(Date.now() + 4 * MINUTE)
     expect((await runner('POST', '/claim', c.starter.asked[0].pass)).status).toBe(409)
+  })
+})
+
+describe('渡したのにクラウドが始まらなかったとき・試みの上限（Codex の点検 #1349）', () => {
+  it('渡した後にクラウドの起動が断られても、見回りがもう一度続けようとする（PC は閉じてよいと言われている）', async () => {
+    const { run } = await pcRunning()
+    const c = cloud(() => ({ accepted: false, code: 'NOT_CONNECTED' }))
+    expect(c.handover.handOver(alice() as Json, run.id, { generation: run.generation }).ok).toBe(true)
+    await vi.waitFor(() => expect(c.starter.asked).toHaveLength(1))
+    await vi.waitFor(() => expect(openDeliveries()).toHaveLength(0))
+    c.starter.script = r => ({ accepted: true, runnerId: 'runner-cc-alice', externalStartId: `start-${r.deliveryId}` })
+    vi.setSystemTime(Date.now() + 5 * MINUTE)
+    expect(c.dispatch.scan(CO)).toBe(1)
+    await c.dispatch.startReserved(CO)
+    expect((await runner('POST', '/claim', c.starter.asked[1].pass)).body.data.run).toMatchObject({ id: run.id, generation: run.generation + 1 })
+  })
+
+  it('同じ回のクラウドの続きは、手渡しを押し直しても3回まで', async () => {
+    const { run, occ } = await pcRunning()
+    const c = cloud(() => ({ accepted: false, code: 'NOT_CONNECTED' }))
+    let generation = run.generation
+    for (let i = 0; i < 3; i++) {
+      expect(c.handover.handOver(alice() as Json, run.id, { generation }).ok, `try ${i + 1}`).toBe(true)
+      await vi.waitFor(() => expect(c.starter.asked).toHaveLength(i + 1))
+      await vi.waitFor(() => expect(openDeliveries()).toHaveLength(0))
+      const again = await as('cc-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: PC, conversationId: 'conv-cc-1', checks: ['new_meetings'] })
+      expect(again.status, JSON.stringify(again.body)).toBe(200)
+      generation = again.body.data.run.generation
+    }
+    expect(c.handover.handOver(alice() as Json, run.id, { generation })).toMatchObject({ ok: false, body: { code: 'HANDOVER_REFUSED', reason: 'TRIES_USED' } })
+    expect((await as('cc-alice', 'POST', `/ai-runs/${run.id}/renew`, { generation })).status).toBe(200)
   })
 })

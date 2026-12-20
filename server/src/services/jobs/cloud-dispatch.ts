@@ -167,6 +167,10 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     if (deliveries.open(companyId).length >= limitsOf(companyId).runsAtOncePerCompany) return 'COMPANY_BUSY'
     const tries = deliveries.ofOccurrence(companyId, occ.id)
     if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state))) return 'HELD'
+    // A few continuations per occurrence, whichever road asks (the clock's, or the PC's hand-over pressed again) — and as many
+    // again after each 「もう一度」 a person pressed. A try that waited for the subscription's quota is not a failed one.
+    const continued = tries.filter(t => t.reason !== 'scheduled' && t.state !== 'quota_wait').length
+    if (continued >= CLOUD_ATTEMPTS_PER_OCCURRENCE * (1 + (occ.retries ?? 0))) return 'TRIES_USED'
     const at = new Date(nowMs).toISOString()
     const row: CloudDeliveryRow = {
       companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: go.member.userId,
@@ -192,6 +196,10 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       // ended): over — the next delivery takes the run up again when it may.
       const run = d.state === 'claimed' && d.runId ? handle.aiRuns.byId(d.runId) : null
       if (run && run.state !== 'running') { deliveries.move(companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: 'RUN_ENDED' }, at); continue }
+      // Its runner stopped renewing (it slept, its sandbox was reclaimed, Level 3's 「クラウドが寝る」): its lease ran out, so the
+      // delivery is over now — its run's pass stops working with it — and the next scan may hand the run out again, rather than
+      // the delivery keeping the occurrence until the approved minutes end (Codex on the L2–3 design, #9).
+      if (run && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) <= nowMs) { deliveries.move(companyId, d.id, ['claimed'], { state: 'lapsed', outcomeCode: 'RUN_LEASE_LOST' }, at); continue }
       if (nowMs >= Date.parse(d.deadlineAt)) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'lapsed', outcomeCode: d.state === 'claimed' ? 'RUN_DEADLINE' : 'NOT_CLAIMED' }, at)
     }
   }
@@ -203,7 +211,9 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     const nowMs = clock.nowMs()
     settle(companyId, handle, nowMs)
     const limits = limitsOf(companyId)
-    if (limits.scheduledNightOnly && cloudNightOf(companyNow(nowMs, deps.timeZoneOf(companyId)), limits.night) === null) return 0
+    // Level 3 first, at any time of day: an `auto` job's run whose lease ran out (its PC — or its cloud runner — vanished).
+    const continued = continueLost(companyId, handle, nowMs)
+    if (limits.scheduledNightOnly && cloudNightOf(companyNow(nowMs, deps.timeZoneOf(companyId)), limits.night) === null) return continued
     const at = new Date(nowMs).toISOString()
     // One transaction: the company's count is read and the reservations written together (another server's scan waits).
     return deps.transactions.run(() => {
@@ -228,6 +238,31 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
         open++
         made++
         deps.log.info('cloud-dispatch', 'delivery reserved', { company: logId(companyId), delivery: logId(row.id), occurrence: logId(occ.id), attempt: row.attempt })
+      }
+      return made + continued
+    })
+  }
+
+  /**
+   * Level 3 (「PC が急に消えた」): each running occurrence of an `auto` job whose run is still `running` with its lease run out
+   * gets a continuation delivery (`reserveContinuation`: the stop, the member, the quota wait, the company's limits, nothing
+   * unsettled, time left — asked again by the start and by the runner's claim). Never before the lease ran out: until then the
+   * PC may still be there (a short offline renews within the lease and nothing happens). A few tries per occurrence, as the
+   * scheduled ones; then the run waits for the PC (its next claim takes it back).
+   */
+  function continueLost(companyId: string, handle: CompanyData, nowMs: number): number {
+    return deps.transactions.run(() => {
+      let made = 0
+      for (const occ of handle.jobs.runningOccurrences(SCAN_LIMIT)) {
+        // Only a quick look here; the judgement is `reserveContinuation`'s. A run still running with its lease run out (its
+        // holder vanished), or a run the PC handed over whose cloud start did not take (refused, lapsed, its quota wait over:
+        // the PC was told it may close — Codex on #1349, #5): nobody else would ever take it up.
+        const run = occ.runId ? handle.aiRuns.byId(occ.runId) : null
+        if (!run) continue
+        const lost = run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) <= nowMs
+        const handed = run.state === 'open' && deliveries.ofOccurrence(companyId, occ.id).some(t => t.reason !== 'scheduled')
+        if (!lost && !handed) continue
+        if (reserveContinuation(companyId, occ.id, lost ? 'lease_lost' : 'handover', nowMs) === null) made++
       }
       return made
     })
