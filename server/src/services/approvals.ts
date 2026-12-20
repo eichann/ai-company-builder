@@ -749,8 +749,10 @@ export function createApprovalService(deps: ApprovalDeps) {
             const t = writer.transition(member.companyId, {
               recordId: c.id, action: next.action, expectedVersion: before.version, to: next.to, fields: { next_actor: null },
               actor: { id: member.userId, kind: 'human' as const, source: null },
-              note: stale.ok ? 'Skill を直して頼み直したため、前のお願いは古くなりました' : 'Skill を直して頼み直したため、前のお願いは取り下げました',
+              note: stale.ok ? 'Skill を直して頼み直したため、前のお願いは古くなりました' : '頼み直したため、前のお願いは取り下げました',
               notify: stale.ok ? [str(before.fields.assignee) ?? ''].filter(u => u && u !== member.userId) : [],
+              // Nobody is told of the withdrawal (its approver decided it already; the new request tells them itself).
+              ...(stale.ok ? {} : { quiet: true }),
             })
             if (!t.ok) { failure = writeFailure(t); throw new Error('not-staled') }
           }

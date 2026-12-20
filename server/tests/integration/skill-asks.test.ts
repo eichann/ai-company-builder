@@ -167,12 +167,16 @@ describe('rewritten, declined, placed', () => {
     expect((await call('POST', co(`/approvals/${first.id}/send-back`), { reason: '説明の欄が足りません' }, 'ak-mgr-a')).status).toBe(200)
     const decide = async () => JSON.stringify((await call('GET', co('/me/decide'), undefined, 'ak-bob')).body)
     expect(await decide()).toContain(first.id)
+    const toldOfFirst = () => db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE record_id = ?').get(first.id) as { n: number }
+    const told = toldOfFirst().n
     const again = await ask('redo', deptA, 'ak-bob', `${SKILL}説明を足しました。\n`)
     expect(again.status, JSON.stringify(again.body)).toBeLessThan(300)
     expect(again.body.data.approval.id).not.toBe(first.id)
     // The earlier one is no longer the requester's turn (it would stay in their 決めること): withdrawn by asking anew.
     expect((await call('GET', co(`/approvals/${first.id}`), undefined, 'ak-bob')).body.data.approval.state).toBe('withdrawn')
     expect(await decide()).not.toContain(first.id)
+    // Nobody is told of that withdrawal: its approver decided it already, and the new request tells them itself.
+    expect(toldOfFirst().n).toBe(told)
     const mine = (await call('GET', co('/skill-asks'), undefined, 'ak-bob')).body.data.asks as Json[]
     expect(mine.find(a => a.name === 'redo')).toMatchObject({ approvalId: again.body.data.approval.id, state: 'pending' })
   })
