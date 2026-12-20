@@ -189,7 +189,7 @@ export function JobsPage() {
                         </p>
                       )}
                       <p className="text-xs text-muted-foreground">
-                        次の回：{job.nextSlot ? jobSlotText(job.nextSlot) : job.approvedVersion === null ? '承認すると決まります'
+                        次の回：{job.nextSlot ? `${jobSlotText(job.nextSlot)}${job.placement === 'cloud' ? '（クラウドの実行係は、そのあとの夜に動かします）' : ''}` : job.approvedVersion === null ? '承認すると決まります'
                           : isRecordTrigger(job.trigger) ? '見張っているやることが、きっかけの状態になったとき'
                           // A set watch (4b-4 PR7): every matching record from now on; its occurrences are shown to attendees only.
                           : isSetTrigger(job.trigger) ? '条件に合うものが来たとき（回は、その会議に出た人にだけ見えます）'

@@ -303,7 +303,7 @@ export function JobFormFields({ initial, baseVersion, fromProposal = false, newJ
         <select aria-label="すること" className={SELECT} value={f.kind}
           onChange={(e) => setF((prev) => switchJobForm(prev, { kind: e.target.value as JobForm['kind'] }, newJob))}>
           <option value="task">やることを作る（サーバーで。AI は使いません）</option>
-          <option value="pc">Skill を AI で動かす（責任者の PC か、責任者専用のクラウドの実行係で）</option>
+          <option value="pc">Skill を AI で動かす</option>
         </select>
       </Row>
       )}

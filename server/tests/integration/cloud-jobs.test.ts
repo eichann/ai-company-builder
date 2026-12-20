@@ -139,4 +139,21 @@ describe('クラウドの仕事の回は時計が作り、PC もサーバーも�
     expect(occurrences(job)[0]).toMatchObject({ state: 'due' })
     expect(db.prepare("SELECT COUNT(*) AS n FROM ai_runs WHERE company_id = ? AND subject_kind = 'occurrence'").get(CO)).toEqual({ n: 0 })
   })
+
+  // Codex review of PR 1: a cloud job runs at night only — 「もう一度」 whose new deadline comes before the next night would only
+  // wait and expire, so it is refused like one too close to the next slot.
+  it('「もう一度」は、新しい期限までに夜が来るときだけ', async () => {
+    const job = await acceptedCloudJob()
+    vi.setSystemTime(new Date('2026-12-20T00:10:00Z')) // 09:10 in Tokyo
+    services.jobOccurrences.makeOccurrences(CO)
+    const [occ] = occurrences(job)
+    db.prepare("UPDATE ai_job_occurrences SET state = 'needs_person', outcome_code = 'RUN_FAILED' WHERE company_id = ? AND id = ?").run(CO, occ.id)
+    // 08:00 the next morning: its next slot (09:00) comes before any night.
+    vi.setSystemTime(new Date('2026-12-20T23:00:00Z'))
+    expect(await as('cj-owner', 'POST', `/jobs/${job}/occurrences/${occ.id}/retry`)).toMatchObject({ status: 409, body: { code: 'NEXT_SLOT_SOON' } })
+    expect(occurrences(job)[0]).toMatchObject({ state: 'needs_person' })
+    // 10:00 the day of the slot: tonight comes before the next slot.
+    vi.setSystemTime(new Date('2026-12-20T01:00:00Z'))
+    expect(await as('cj-owner', 'POST', `/jobs/${job}/occurrences/${occ.id}/retry`)).toMatchObject({ status: 200 })
+  })
 })
