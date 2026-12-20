@@ -1,7 +1,7 @@
 {
   "edges": {
     "approvals→connectors": 1,
-    "approvals→foundation": 6,
+    "approvals→foundation": 8,
     "approvals→mail": 1,
     "approvals→plugins": 2,
     "approvals→records": 4,
@@ -45,7 +45,7 @@
     "permissions→notices": 1,
     "permissions→records": 1,
     "plugins→connectors": 2,
-    "plugins→foundation": 53,
+    "plugins→foundation": 55,
     "plugins→records": 20,
     "records→company": 2,
     "records→foundation": 79,
@@ -364,6 +364,7 @@
     "approvals": [
       "approval-access#concernedReadingOf",
       "approval-access#createApprovalAccess",
+      "approval-batches#createApprovalBatches",
       "approvals#ApprovalRoleHolders",
       "approvals#ApprovalService",
       "approvals#createApprovalService",
@@ -479,6 +480,7 @@
       "createPluginDistribution",
       "createPluginImportService",
       "createPluginMappingCheckService",
+      "createPluginMoneyBatches",
       "createPluginOperationService",
       "createPluginRoleService",
       "createPluginRunGate",
