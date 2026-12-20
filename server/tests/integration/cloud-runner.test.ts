@@ -193,6 +193,29 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
     expect((await runner('POST', '/claim', pass)).status).toBe(201)
   })
 
+  // Independent review of PR 3: the pass is spent before the run core is asked.
+  it('同じ合言葉で同時に2回引き受けても、通るのは1回だけで、その実行は続けられる', async () => {
+    const { pass } = await started()
+    const [a, b] = await Promise.all([runner('POST', '/claim', pass), runner('POST', '/claim', pass)])
+    const won = [a, b].filter(r => r.status === 201)
+    expect(won).toHaveLength(1)
+    expect([a, b].find(r => r.status !== 201)).toMatchObject({ status: 409, body: { code: 'DELIVERY_GONE' } })
+    const { run, runToken } = won[0].body.data
+    expect((await runner('POST', '/renew', runToken, { body: { generation: run.generation } })).status).toBe(200)
+  })
+
+  it('実行の承認された時間を過ぎたら、実行の合言葉でも何も通らない（調べるだけは通る）', async () => {
+    const { pass } = await started()
+    const { run, runToken } = (await runner('POST', '/claim', pass)).body.data
+    for (let i = 0; i < 7; i++) {
+      vi.setSystemTime(Date.now() + 4 * MINUTE)
+      expect((await runner('POST', '/renew', runToken, { body: { generation: run.generation } })).status).toBe(200)
+    }
+    vi.setSystemTime(Date.now() + 3 * MINUTE) // 31 minutes after the claim (approved: 30)
+    expect(await runner('POST', '/renew', runToken, { body: { generation: run.generation } })).toMatchObject({ status: 409, body: { code: 'DELIVERY_GONE' } })
+    expect((await runner('GET', '/run', runToken)).status).toBe(200)
+  })
+
   it('期限を過ぎた予約は引き受けられない', async () => {
     const { pass } = await started()
     vi.setSystemTime(Date.now() + 11 * MINUTE)
