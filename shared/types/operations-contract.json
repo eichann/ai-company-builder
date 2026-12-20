@@ -1,0 +1,143 @@
+{
+  "operations": [
+    {
+      "name": "records.query",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "state": {},
+          "fields": {},
+          "linkedTo": {},
+          "link": {},
+          "sort": {},
+          "text": {},
+          "limit": {},
+          "offset": {},
+          "countOnly": {}
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "RecordQueryResult"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.get",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recordId"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "RecordDetail"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.act",
+      "kind": "declared-action",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "expectedVersion": {},
+          "note": {},
+          "args": {},
+          "links": {},
+          "decision": {}
+        },
+        "required": [
+          "recordId",
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ record, entry }"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "approvals.request",
+      "kind": "approval-request",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 202,
+        "shape": "{ outcome: 'approval-requested', approval, existing }"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    }
+  ]
+}
