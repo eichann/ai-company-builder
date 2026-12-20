@@ -268,6 +268,21 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
     expect(again.body.data.run).toMatchObject({ id: run.id, generation: run.generation + 1 })
   })
 
+  it('終わりは受け付けたのに予約が閉じる前に止まっても、次の走査で予約は閉じ、配り直せる', async () => {
+    const { pass, deliveryId } = await started()
+    const { run } = (await runner('POST', '/claim', pass)).body.data
+    // The run's finish taken (a temporary failure), the process stopped before the delivery was ended.
+    expect(services.aiRuns.finish({ companyId: CO, userId: 'cr-alice', role: 'member' }, run.id, { generation: run.generation, outcome: 'failed', failure: { class: 'temporary' } }, 'cloud-runner').ok).toBe(true)
+    expect(deliveryOf(deliveryId)?.state).toBe('claimed')
+    const dispatch = createCloudDispatch({
+      companyData, deliveries, starter: fakeCloudRunnerStarter(), transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
+      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+      aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
+    })
+    dispatch.scan(CO)
+    expect(deliveryOf(deliveryId)).toMatchObject({ state: 'ended', outcomeCode: 'RUN_ENDED' })
+  })
+
   it('ログに合言葉・実行の合言葉・やることの文を出さない', async () => {
     const out = captureLogOutput()
     try {
