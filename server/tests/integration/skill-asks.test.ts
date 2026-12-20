@@ -162,6 +162,17 @@ describe('rewritten, declined, placed', () => {
     expect((await call('GET', co(`/skill-asks/${first.id}/files`), undefined, 'ak-mgr-a')).status).toBe(409)
   })
 
+  it('断られたお願いは、直して頼み直せる（前のお願いは断られたまま残り、新しいお願いが確かめる人に届く）', async () => {
+    const first = (await ask('redo', deptA, 'ak-bob')).body.data.approval
+    expect((await call('POST', co(`/approvals/${first.id}/send-back`), { reason: '説明の欄が足りません' }, 'ak-mgr-a')).status).toBe(200)
+    const again = await ask('redo', deptA, 'ak-bob', `${SKILL}説明を足しました。\n`)
+    expect(again.status, JSON.stringify(again.body)).toBeLessThan(300)
+    expect(again.body.data.approval.id).not.toBe(first.id)
+    expect((await call('GET', co(`/approvals/${first.id}`), undefined, 'ak-bob')).body.data.approval.state).toBe('sent_back')
+    const mine = (await call('GET', co('/skill-asks'), undefined, 'ak-bob')).body.data.asks as Json[]
+    expect(mine.find(a => a.name === 'redo')).toMatchObject({ approvalId: again.body.data.approval.id, state: 'pending' })
+  })
+
   it('断る reaches the requester with the reason', async () => {
     const made = (await ask('declined', deptA, 'ak-bob')).body.data.approval
     expect((await call('POST', co(`/approvals/${made.id}/send-back`), { reason: '説明の欄が足りません' }, 'ak-mgr-a')).status).toBe(200)
