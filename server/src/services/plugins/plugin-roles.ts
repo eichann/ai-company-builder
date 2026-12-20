@@ -18,20 +18,20 @@
  * on the shelf, a type no installed business plugin owns, a role never
  * assigned, a member who left — none of them holds anything.
  */
-import { holdersOf, parseRoleHolders, ROLE_NAME_RE } from '../../shared/core/plugin-roles'
-import type { PluginManifest } from '../../shared/core/plugins'
-import type { PluginRolesView } from '../../shared/types/plugins'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { Clock } from '../ports/clock'
-import { isSameOrAncestorPath } from '../../shared/core/paths'
-import { RECORD_ID_RE } from '../../shared/core/records'
-import { requireFullAccess, hasFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { holdersOf, parseRoleHolders, ROLE_NAME_RE } from '../../../shared/core/plugin-roles'
+import type { PluginManifest } from '../../../shared/core/plugins'
+import type { PluginRolesView } from '../../../shared/types/plugins'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { Clock } from '../../ports/clock'
+import { isSameOrAncestorPath } from '../../../shared/core/paths'
+import { RECORD_ID_RE } from '../../../shared/core/records'
+import { requireFullAccess, hasFullAccess, type Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 import type { PluginShelf } from './plugin-shelf'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
-import { recordReader } from './record-access'
-import { currentTypes } from './record-index'
-import { implementsInterface } from '../../shared/core/record-types'
+import { recordReader } from '../record-access'
+import { currentTypes } from '../record-index'
+import { implementsInterface } from '../../../shared/core/record-types'
 
 export const ROLE_NOT_FOUND = { error: 'この役割はありません', code: 'ROLE_NOT_FOUND' } as const
 export const ROLE_HOLDERS_INVALID = 'この会社のメンバーを20人まで選んでください'

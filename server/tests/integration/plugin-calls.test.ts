@@ -33,7 +33,7 @@ import { createFakePortal, PORTAL_SCOPES, type FakePortal } from '../fakes/porta
 import { PORTAL_SEED } from '../fakes/portal/seed'
 import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
 import { citeLink } from '../../../shared/core/plugins'
-import { createPluginConnector } from '../../src/services/plugin-connector'
+import { createPluginConnector } from '../../src/services/plugins/plugin-connector'
 import { ACB_USER_AGENT } from '../../src/adapters/upstream-https'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { testSecret } from '../helpers/opened-secret'

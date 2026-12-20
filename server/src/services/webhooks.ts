@@ -37,7 +37,7 @@ import type { WebhookEndpointDirectory, WebhookEndpointRow, WebhookSigner } from
 import { requireFullAccess, type Member } from './access'
 import { webhookSealContext, type BrokerVault } from './broker-vault'
 import { ok, refuse, type Outcome } from './outcome'
-import type { PluginShelf } from './plugin-shelf'
+import type { PluginShelf } from './plugins'
 import { logId, safeLog, type SafeLog } from '../lib/error-log'
 
 /** Events one endpoint takes in a minute. */

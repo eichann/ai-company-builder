@@ -1,7 +1,7 @@
 /**
  * Connector plugins of a company (milestone 3, `.claude/rules/plugins.md`).
  * Mounted at /api/companies/:companyId. Contract: shared/types/plugins.ts;
- * rules: services/plugins.ts. Owner/admin only (403 for others); non-members
+ * rules: services/plugins/plugins.ts. Owner/admin only (403 for others); non-members
  * get 404 like every company route. A plugin this company may not use
  * (`available_to`) is the same 404 as one that exists nowhere.
  *
@@ -22,12 +22,12 @@
  *   POST /plugins/:pluginId/import             bring the outside objects into the company map (one run per company)
  *   POST /plugins/:pluginId/connection/renew   the outside account changed on purpose: a new connection
  *
- * Handing packages to the app (plan C2; any member, services/plugin-distribution.ts):
+ * Handing packages to the app (plan C2; any member, services/plugins/plugin-distribution.ts):
  *   GET  /plugins/:pluginId/package/:version   a version the member's agent policy lists now: its files (base64)
  *   GET  /plugin-trust                         the signed trust documents of the member's own company only
- *                                              (roots, its list, its freshness; services/plugin-trust.ts, plugin-trust.md "P2")
+ *                                              (roots, its list, its freshness; services/plugins/plugin-trust.ts, plugin-trust.md "P2")
  *
- * Business roles (plan C3, services/plugin-roles.ts, plugin-roles.md):
+ * Business roles (plan C3, services/plugins/plugin-roles.ts, plugin-roles.md):
  *   GET  /plugins/:pluginId/roles                              owner/admin: declared roles, the company's assignment, overrides, history
  *   PUT  /plugins/:pluginId/roles/:role                        owner/admin: { userIds } the company's holders
  *   PUT  /plugins/:pluginId/roles/:role/bundles/:recordId      owner/admin or the まとまり's department manager: { userIds | null }

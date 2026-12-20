@@ -5,9 +5,9 @@
  * the mapping's outside properties) and the note / reason. Pure: nothing is
  * read or written here.
  */
-import { acbToExternal, type AcbValue, type CreateContentSlot, type PluginOperation } from '../../shared/core/plugins'
+import { acbToExternal, type AcbValue, type CreateContentSlot, type PluginOperation } from '../../../shared/core/plugins'
 import { isObj, type OperationActor } from './plugin-operation-common'
-import { refuse, type Outcome } from './outcome'
+import { refuse, type Outcome } from '../outcome'
 import type { ActivePlugin } from './plugins'
 
 const NOTE_MAX = 2000

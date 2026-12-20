@@ -18,13 +18,13 @@
 import {
   NO_TRUST_DOCUMENTS, companyTrustToServe, trustServerOf,
   type PluginTrustDocuments, type ServedCompanyTrust,
-} from '../../shared/core/plugin-trust-distribution'
-import { toHex, utf8, type PluginTrustCrypto } from '../../shared/core/plugin-trust-sshsig'
-import type { Clock } from '../ports/clock'
-import type { PluginTrustFiles } from '../ports/plugin-trust'
-import type { Member } from './access'
-import { ok, type Outcome } from './outcome'
-import { logId, safeLog, type SafeLog } from '../lib/error-log'
+} from '../../../shared/core/plugin-trust-distribution'
+import { toHex, utf8, type PluginTrustCrypto } from '../../../shared/core/plugin-trust-sshsig'
+import type { Clock } from '../../ports/clock'
+import type { PluginTrustFiles } from '../../ports/plugin-trust'
+import type { Member } from '../access'
+import { ok, type Outcome } from '../outcome'
+import { logId, safeLog, type SafeLog } from '../../lib/error-log'
 
 export interface PluginTrustDeps {
   files: PluginTrustFiles

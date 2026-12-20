@@ -126,7 +126,7 @@ export interface JobServiceDeps {
   /** Has the company the shared company folder? Without it a Skill is pinned from the Skill shelf (`shelfSkill`). */
   hasCompanyFolder: (companyId: string) => boolean
   /**
-   * A Skill of the Skill shelf as `who` reads it (services/skill-shelf.ts `jobSkill`): null when there is no
+   * A Skill of the Skill shelf as `who` reads it (services/plugins/skill-shelf.ts `jobSkill`): null when there is no
    * such Skill (or the company has the shared folder); `readable` false when it is at a place `who` does not
    * read. Absent → no shelf (every shelf Skill is missing).
    */

@@ -24,7 +24,7 @@ actor	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is ca
 actor	code	server/src/services/identities.ts	actorTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups), and which of them carry the mark 「自動でまとめる」
 actor	code	server/src/services/mail/outbound-mail.ts	counterpartLink	# a mail draft's 相手: the first live, readable linked record whose type claims counterpart
 actor	code	server/src/services/mail/reply-context.ts	isCounterpart	# 返事の下調べ: the counterpart of a reply is a record the 連絡 links whose type claims actor (any link name)
-actor	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
+actor	code	server/src/services/plugins/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
 actor	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
 actor	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
 actor	code	server/src/services/record-find.ts	sameActor	# a counterpart hub in 探す goes on from the other readable counterpart records of its identity
@@ -71,8 +71,8 @@ bundle	code	server/src/services/insights.ts	recordsFor	# 気づき marks each re
 bundle	code	server/src/services/mail/outbound-mail.ts	readable	# a mail draft's source of kind bundle must be a record whose type claims bundle
 bundle	code	server/src/services/mail/reply-context.ts	gather	# 返事の下調べ: the counterpart's まとまり are the records of types claiming bundle that link it
 bundle	code	server/src/services/mail/reply-context.ts	isBundle	# 返事の下調べ: the まとまり a 連絡 is filed under is a record it links whose type claims bundle
-bundle	code	server/src/services/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
-bundle	code	server/src/services/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle
+bundle	code	server/src/services/plugins/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
+bundle	code	server/src/services/plugins/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle
 bundle	code	server/src/services/record-engine/act.ts	prepare	# an action setting a bundle's owner: the new 責任者 must read it (OWNER_CANNOT_READ)
 bundle	code	server/src/services/record-engine/create.ts	aiPlacement	# the AI's new まとまり without a place goes to the member's department
 bundle	code	server/src/services/record-engine/create.ts	create	# a new bundle gets the creator as owner when none is named; a named owner must read it

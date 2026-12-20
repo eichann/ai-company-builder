@@ -1,7 +1,7 @@
 /**
  * A business plugin's steps (plan C5, `.claude/rules/plugin-steps.md`).
  * Mounted at /api/companies/:companyId. Contract: shared/types/plugins.ts;
- * rules: services/plugin-steps.ts. Non-members get 404 like every company
+ * rules: services/plugins/plugin-steps.ts. Non-members get 404 like every company
  * route; another company's record or plugin is the same 404 as none.
  *
  *   GET  /plugins/:pluginId/step-skills                             owner/admin: each step, overridable, the company's Skill

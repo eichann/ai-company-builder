@@ -39,7 +39,7 @@ export const AI_ONLY_OWNER_FIELDS = ['assignee', 'next_actor', 'requested_by'] a
 /**
  * May `member` (acting as `actor`) do an action whose `who` is this, on a record with these values?
  * `holdsRole(name)`: whether `member` holds the business role `role:<name>` on this record (plan C3,
- * services/plugin-roles.ts); without it a `role:` entry matches no one (fails closed).
+ * services/plugins/plugin-roles.ts); without it a `role:` entry matches no one (fails closed).
  * `existing`: false only for a record not made yet (a plugin's create), where nobody's record is touched.
  * `readsLink(name)`: whether `member` reads the record this record's link `name` points to — the
  * who-entry `link:<name>` (task version 13: 「その会議を読める人」); without it such an entry matches

@@ -22,7 +22,7 @@ import type { Role } from '../../../shared/core/roles'
  */
 export type AfterActionListener = (member: Member, actor: ActorInput, done: { recordId: string; type: string; action: string; toState: string | null }) => Promise<void>
 
-/** Who holds a business role on a record (plan C3; services/plugin-roles.ts implements it). */
+/** Who holds a business role on a record (plan C3; services/plugins/plugin-roles.ts implements it). */
 export interface RoleHolders {
   holdsOnRecord(companyId: string, type: string, recordId: string, role: string, userId: string): boolean
 }
@@ -198,7 +198,7 @@ export interface ActorInput {
   runGeneration?: number | null
   /**
    * For a person: the plugin screen the call came through (its bridge, plan 4b B6;
-   * services/plugin-bridge.ts sets it, never a body). The action's `via` must
+   * services/plugins/plugin-bridge.ts sets it, never a body). The action's `via` must
    * then include `plugin`; the ledger keeps it.
    */
   via?: LedgerVia | null

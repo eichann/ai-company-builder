@@ -12,6 +12,7 @@
  *
  *   pnpm tsx tests/helpers/service-areas.ts            # print the summary
  *   pnpm tsx tests/helpers/service-areas.ts --update   # write the baseline (only lower)
+ *   pnpm tsx tests/helpers/service-areas.ts --update --table-changed   # after AREAS itself changed (say why in the PR)
  */
 import ts from 'typescript'
 import { readdirSync, readFileSync, statSync, existsSync, writeFileSync } from 'fs'
@@ -26,7 +27,7 @@ export const BASELINE_FILE = resolve(HERE, '../unit/service-areas-baseline.json'
 export const AREAS = {
   foundation: {
     label: '共通の土台',
-    files: ['access', 'outcome', 'record-access', 'readable-row'],
+    files: ['access', 'outcome', 'record-access', 'readable-row', 'not-in-step'],
   },
   company: {
     label: '会社と人',
@@ -85,13 +86,7 @@ export const AREAS = {
   },
   plugins: {
     label: 'プラグイン',
-    files: ['plugins', 'plugin-ai-tools', 'plugin-audience', 'plugin-bridge', 'plugin-calls', 'plugin-connector',
-      'plugin-distribution', 'plugin-evaluation', 'plugin-import', 'plugin-mapping-check',
-      'plugin-operation-approvals', 'plugin-operation-checks', 'plugin-operation-common', 'plugin-operation-inputs',
-      'plugin-operation-records', 'plugin-operation-sending', 'plugin-operation-similar', 'plugin-operation-undo',
-      'plugin-operations', 'plugin-relay-scope', 'plugin-roles', 'plugin-service-common', 'plugin-shelf',
-      'plugin-steps', 'plugin-trust', 'plugin-users', 'plugin-views', 'skill-shelf',
-      'not-in-step', 'procedure-refusals'],
+    files: ['plugin-mapping-check', 'plugin-operation-checks'], // the rest in its own folder, services/plugins/
   },
   browser: {
     label: 'ブラウザ操作',
@@ -108,7 +103,7 @@ const AREA_NAMES = Object.keys(AREAS) as Area[]
  * Areas moved into services/<area>/ with an entry services/<area>/index.ts. Code outside such an area
  * imports it only through that index (the test fails on a deeper import).
  */
-export const FOLDER_AREAS: readonly Area[] = ['mail']
+export const FOLDER_AREAS: readonly Area[] = ['mail', 'plugins']
 
 /** The area of a service file (path relative to services/, without .ts), or null if no area lists it. */
 export function areaOf(servicePath: string): Area | null {
@@ -318,8 +313,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const sum = summarize(s)
   console.log(printSummary(s, sum))
   if (process.argv.includes('--update')) {
-    if (existsSync(BASELINE_FILE)) {
+    if (existsSync(BASELINE_FILE) && !process.argv.includes('--table-changed')) {
       // Only lower: an import pair counted more, or an area's entry taking more names, is not written.
+      // --table-changed is for a change of AREAS itself (a file given to another area), which moves counts.
       const base = readBaseline()
       const raised = [
         ...Object.entries(sum.edges).filter(([k, v]) => v > (base.edges[k] ?? 0)).map(([k]) => k),

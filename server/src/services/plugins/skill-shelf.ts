@@ -27,25 +27,25 @@
  *   those who may publish at its place, and only while they read that place: anything else is the
  *   same 404 as a request that does not exist.
  */
-import { resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
-import { secretIn } from '../../shared/core/secret-patterns'
-import { skillShareShowProblem, skillShareShowText } from '../../shared/core/approvals'
+import { resolveAccess, type PermissionRepository } from '../../../shared/core/permissions'
+import { secretIn } from '../../../shared/core/secret-patterns'
+import { skillShareShowProblem, skillShareShowText } from '../../../shared/core/approvals'
 import {
   INSTRUCTIONS_NAME, SHELF_LIMITS, SHELF_REQUEST_LIMITS, isShelfKind, isShelfVersion, isValidShelfName, outputLikePaths, shelfChangeProblems, shelfFileNeedsText,
   shelfFilePathProblem, shelfListing, shelfPathClash, shelfRequestProblems, shelfTextFileName, type ShelfAuthority, type ShelfKind,
-} from '../../shared/core/skill-shelf'
-import { autorunFindingsInText } from '../../shared/core/skill-autorun'
-import type { SkillEditing } from '../../shared/core/skill-files'
+} from '../../../shared/core/skill-shelf'
+import { autorunFindingsInText } from '../../../shared/core/skill-autorun'
+import type { SkillEditing } from '../../../shared/core/skill-files'
 import type {
   DeliveredShelfItem, MyShelfRequest, MyShelfView, ShelfItemView, ShelfListView, ShelfPerson, ShelfPublishResult, ShelfRequestContent,
   ShelfRequestDecided, ShelfRequestView, ShelfRequestsView, ShelfVersionContent, ShelfVersionsView,
-} from '../../shared/types/skill-shelf'
-import type { AccountDirectory } from '../ports/accounts'
-import type { Clock, IdGenerator } from '../ports/clock'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { ShelfItemRow, ShelfRequestRow, ShelfStoredFile } from '../ports/skill-shelf'
-import { hasFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome, type Refusal } from './outcome'
+} from '../../../shared/types/skill-shelf'
+import type { AccountDirectory } from '../../ports/accounts'
+import type { Clock, IdGenerator } from '../../ports/clock'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { ShelfItemRow, ShelfRequestRow, ShelfStoredFile } from '../../ports/skill-shelf'
+import { hasFullAccess, type Member } from '../access'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 
 export const SHELF_NOT_HERE = {
   error: 'この会社では、Skill と AI への指示は全社フォルダで共有しています。',

@@ -59,14 +59,14 @@
  *
  * and this module runs, reads, reconciles and recreates.
  */
-import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
-import { acbToExternal, externalToAcb, type AcbValue, type PluginOperation } from '../../shared/core/plugins'
-import type { SimilarRecords } from '../../shared/types/approvals'
-import type { Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
+import { acbToExternal, externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import type { SimilarRecords } from '../../../shared/types/approvals'
+import type { Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 import { createOperationApprovals } from './plugin-operation-approvals'
 import { createOperationSimilar } from './plugin-operation-similar'
-import { createOperationChecks, createPolicy, fieldsAuto, notAuto } from './plugin-operation-checks'
+import { createOperationChecks, createPolicy, fieldsAuto, notAuto } from '../plugin-operation-checks'
 import {
   approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
@@ -319,7 +319,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
     /** Business roles in an operation's `who` (plan C3): bound once by the plugins lane. */
     useRoles: checks.useRoles,
     usePinnedSteps: checks.usePinnedSteps,
-    /** What a contract-3 call shares with an operation (services/plugin-calls.ts). */
+    /** What a contract-3 call shares with an operation (services/plugins/plugin-calls.ts). */
     gate: { callStepRefusal: checks.callStepRefusal, mayRunAt: checks.mayRunAt, precheckFor: checks.precheckFor },
   }
   return service

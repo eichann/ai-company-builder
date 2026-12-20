@@ -437,7 +437,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       })
     },
 
-    /** After the shelf published or put back a version (services/skill-shelf.ts): the publisher and their role. */
+    /** After the shelf published or put back a version (services/plugins/skill-shelf.ts): the publisher and their role. */
     shelfChanged(
       member: Member, item: { kind: string; departmentId: string | null; name: string },
       versions: { before: string | null; written: string; how: 'publish' | 'restore' | 'request' },

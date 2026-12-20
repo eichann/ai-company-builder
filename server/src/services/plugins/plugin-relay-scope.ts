@@ -11,12 +11,12 @@
  * the company's shelf, not by an install, and by the host as well as the service
  * id, so neither an older generic service nor an alias under another id gets past.
  */
-import { PLUGIN_CONTRACT_V3 } from '../../shared/core/plugins'
-import type { PluginManifest } from '../../shared/core/plugin-declaration'
-import type { PluginInstallRow } from '../ports/plugins'
-import { recordReader } from './record-access'
+import { PLUGIN_CONTRACT_V3 } from '../../../shared/core/plugins'
+import type { PluginManifest } from '../../../shared/core/plugin-declaration'
+import type { PluginInstallRow } from '../../ports/plugins'
+import { recordReader } from '../record-access'
 import type { PluginServiceDeps } from './plugin-service-common'
-import type { Role } from '../../shared/core/roles'
+import type { Role } from '../../../shared/core/roles'
 
 /**
  * A contract-3 connector's declaration closes the relay to its service: nothing passes, so it has no read scope. The one
