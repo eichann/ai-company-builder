@@ -54,7 +54,7 @@ test('inspect は、つなぎ先のないプラグインの記録の動かし方
   const report = await inspectCompany(w.as('u-kitano'), w.companyId)
   assert.deepEqual(report.plugins.find(p => p.id === 'sample-time-sheet')?.types?.work_entry.actions.fix_hours.who, ['member', 'role:job_lead', 'admin'])
   const text = renderInspect(report)
-  assert.match(text, /動かし方 fix_hours: だれ member, role:job_lead, admin／どこから screen, plugin/)
+  assert.match(text, /動かし方 fix_hours: だれ member, role:job_lead, admin／どこから 本体の画面（AI も可）、プラグインの画面（人だけ）/)
   assert.match(text, /つなぎ先への操作はありません（ACB の中だけのプラグイン/)
 })
 
