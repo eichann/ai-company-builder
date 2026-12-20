@@ -29,7 +29,6 @@ import type { TokenDigest } from '../../ports/key-broker'
 import type { RunSubjectMember } from '../../ports/run-subjects'
 import { logCode, logId, type SafeLog } from '../../lib/error-log'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
-import type { Role } from '../../../shared/core/roles'
 import type { JobRuns } from '../job-runs'
 import type { RunCaller } from '../ai-runs'
 
@@ -76,7 +75,8 @@ export interface CloudRunsDeps {
   tokenDigest: TokenDigest
   /** The deployment's runner key (`CLOUD_RUNNER_KEY`); null → no runner is taken. Read at each call. */
   runnerKey: () => string | null
-  roleOf: (companyId: string, userId: string) => Role | null
+  /** The member as they are in the company now (services/access.ts `memberOf`), or null when they left. */
+  memberOf: (companyId: string, userId: string) => RunSubjectMember | null
   aiStops: (member: RunSubjectMember) => AgentStopPolicy
   /** A meeting's minutes as outside text, read now with the member's own permission (services/minutes.ts `text`). */
   minutesText: (member: RunSubjectMember, meetingId: string, current: () => RunSubjectMember | null) => Promise<Outcome<MinutesText>>
@@ -125,9 +125,9 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     if (!states.includes(delivery.state)) return GONE()
     // Its deadline (the claim's; once claimed, the run's approved minutes): past it nothing more — but the lookup.
     if (!lookUp && clock.nowMs() >= Date.parse(delivery.deadlineAt)) return GONE()
-    const role = deps.roleOf(delivery.companyId, delivery.userId)
-    if (role === null) return GONE()
-    return makeCaller(delivery, { companyId: delivery.companyId, userId: delivery.userId, role })
+    const member = deps.memberOf(delivery.companyId, delivery.userId)
+    if (member === null) return GONE()
+    return makeCaller(delivery, member)
   }
 
   /** The stop in force for the caller's member stops every call of its runner. */

@@ -110,7 +110,7 @@ async function started(): Promise<{ job: string; occ: string; meetingId: string;
   const starter = fakeCloudRunnerStarter()
   const dispatch = createCloudDispatch({
     companyData, deliveries, starter, transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
-    tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+    tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', memberOf: (co, user) => services.access.memberOf(co, user),
     aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
   })
   expect(dispatch.scan(CO)).toBe(1)
@@ -280,7 +280,7 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
     const starter = fakeCloudRunnerStarter()
     const dispatch = createCloudDispatch({
       companyData, deliveries, starter, transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
-      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', memberOf: (co, user) => services.access.memberOf(co, user),
       aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
     })
     expect(dispatch.scan(CO)).toBe(1)
@@ -299,7 +299,7 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
     expect(deliveryOf(deliveryId)?.state).toBe('claimed')
     const dispatch = createCloudDispatch({
       companyData, deliveries, starter: fakeCloudRunnerStarter(), transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
-      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', memberOf: (co, user) => services.access.memberOf(co, user),
       aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
     })
     dispatch.scan(CO)

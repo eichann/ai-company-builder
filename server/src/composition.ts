@@ -1051,7 +1051,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
   const cloudRuns = createCloudRuns({
     ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     aiStops: member => agentStops.policyFor(member),
     minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
     shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
