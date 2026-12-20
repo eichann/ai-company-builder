@@ -49,6 +49,7 @@ import type {
   PluginAudiencePreview,
   PluginAudienceView,
   PluginMappingCheck,
+  PluginMoneyBatchesView,
   PluginRolesView,
   PluginStepSkillsView,
 } from '../../../shared/types/plugins'
@@ -508,6 +509,7 @@ export const pluginMappingCheckSchema = topLevel<PluginMappingCheck>({ reachable
 export const importReportSchema = topLevel<ImportReport>({ status: str, reason: nullableStr, objects: obj, startedAt: str, finishedAt: str })
 export const connectionRenewSchema = topLevel<{ connectionId: string }>({ connectionId: str })
 export const pluginRolesSchema = topLevel<PluginRolesView>({ pluginId: str, label: str, roles: list, overrides: list, history: list })
+export const pluginMoneyBatchesSchema = topLevel<PluginMoneyBatchesView>({ pluginId: str, fields: list })
 export const pluginStepSkillsSchema = topLevel<PluginStepSkillsView>({ steps: list })
 export const googleSchema = topLevel<GoogleAdminView>({
   vaultEnabled: bool, configured: bool, clientId: nullableStr, secretLast4: nullableStr, domain: nullableStr,
