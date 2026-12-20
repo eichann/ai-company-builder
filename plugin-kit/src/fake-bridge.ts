@@ -4,9 +4,10 @@
  * Three layers, each matched to the real one:
  * 1. the frame's message — read with the app's own `parseBridgeMessage` (client/shared/plugin-bridge.ts), so a
  *    message the app would refuse is refused here with the same code (`BAD_REQUEST`, `UNKNOWN_OP`);
- * 2. the server's gate — the same scope as server/src/services/operations/door.ts (only the plugin's types, the
- *    same keys, an action only `via: plugin`, an operation only as an approval request, one refusal for all of
- *    it), checked against the real gate by tests/server-contract.test.ts on a table of calls;
+ * 2. the server's gate — the same scope as server/src/services/operations/door.ts (only the types and fields the
+ *    plugin hands its screen — `hands`, read by the same `handedTypes` —, the same keys, an action only
+ *    `via: plugin`, an operation only as an approval request, one refusal for all of it), checked against the real
+ *    gate by tests/server-contract.test.ts on a table of calls;
  * 3. the answer — turned into what the frame receives the way the app's main process does
  *    (client/electron/features/plugins/bridge-ipc.ts): `{ ok, data }` or `{ ok: false, error: { code, message } }`.
  *
@@ -14,8 +15,8 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, parseBridgeMessage, viaOf,
-  type PluginBridgeAnswer, type PluginBridgeOp,
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, handedTypes, parseBridgeMessage, viaOf,
+  type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
 
@@ -27,7 +28,17 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 
 type Answer = Outcome<{ status: 200 | 202; value: unknown }>
-interface GateContext { world: World; member: Member; actor: Actor; pluginTypes: Set<string>; pluginId: string }
+/** The fields a type hands the screen (null: every field). */
+type Fields = ReadonlySet<string> | null
+interface GateContext { world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; pluginId: string }
+
+/** A record as the screen gets it: its own facts, and only the handed fields (server: operations/handed.ts). */
+const handed = (r: RecordSummary, fields: Fields): RecordSummary =>
+  ({ ...r, fields: Object.fromEntries(Object.entries(r.fields).filter(([k]) => fields === null || fields.has(k))) })
+/** A query names only handed fields to filter or sort by. */
+const asksHandedOnly = (fields: Fields, a: Record<string, unknown>): boolean => fields === null || [
+  ...(isObj(a.fields) ? Object.keys(a.fields) : []), ...(isObj(a.sort) && typeof a.sort.field === 'string' ? [a.sort.field] : []),
+].every(n => fields.has(n))
 type Handler = (ctx: GateContext, a: Record<string, unknown>) => Answer | Promise<Answer>
 
 const recordOf = (ctx: GateContext, recordId: unknown) => {
@@ -39,15 +50,18 @@ const recordOf = (ctx: GateContext, recordId: unknown) => {
 const GATE: Record<PluginBridgeOp, Handler> = {
   'records.query': (ctx, a) => {
     if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => !QUERY_KEYS.has(k))) return refused()
+    const fields = ctx.fieldsOf(a.type)
+    if (!asksHandedOnly(fields, a)) return refused()
     const r = ctx.world.query(ctx.member, a)
-    return r.ok ? { ok: true, value: { status: 200, value: r.value } } : r
+    return r.ok ? { ok: true, value: { status: 200, value: { ...r.value, records: r.value.records.map(x => handed(x, fields)) } } } : r
   },
   'records.get': (ctx, a) => {
     if (Object.keys(a).some(k => k !== 'recordId')) return refused()
     const detail = recordOf(ctx, a.recordId)
     if (!detail) return refused()
-    const links = detail.links.filter(l => l.record !== undefined && ctx.pluginTypes.has(l.record.type))
-    return { ok: true, value: { status: 200, value: { record: detail.record, links } } }
+    const links = detail.links.flatMap(l => (l.record !== undefined && ctx.pluginTypes.has(l.record.type)
+      ? [{ name: l.name, direction: l.direction, record: handed(l.record, ctx.fieldsOf(l.record.type)), ...(l.fixed ? { fixed: true } : {}), ...(l.origin ? { origin: true } : {}) }] : []))
+    return { ok: true, value: { status: 200, value: { record: handed(detail.record, ctx.fieldsOf(detail.record.type)), links } } }
   },
   'records.act': async (ctx, a) => {
     const { recordId, action, ...body } = a
@@ -59,7 +73,12 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const fresh = recordOf(ctx, detail.record.id)
     if (!fresh) return refused()
     if (!r.ok) return r
-    return { ok: true, value: { status: 200, value: { ...(r.value as object), record: fresh.record } } }
+    const fields = ctx.fieldsOf(fresh.record.type)
+    const v = r.value as { entry?: { changes?: Array<{ field: string }> } }
+    const entry = v.entry && Array.isArray(v.entry.changes)
+      ? { ...v.entry, changes: v.entry.changes.filter(c => fields === null || c.field.startsWith('links.') || c.field === 'state' || c.field === 'title' || fields.has(c.field)) }
+      : v.entry
+    return { ok: true, value: { status: 200, value: { ...(r.value as object), record: handed(fresh.record, fields), ...(entry !== undefined ? { entry } : {}) } } }
   },
   'approvals.request': async (ctx, a) => {
     const { recordId, operation, input } = a
@@ -107,7 +126,12 @@ export interface BridgeLogEntry {
 
 export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
   const manifest = world.manifest
-  const pluginTypes = new Set(manifest.types)
+  const handedToScreen = handedTypes(manifest, 'bridge')
+  const pluginTypes = new Set(handedToScreen.keys())
+  const fieldsOf = (type: string): Fields => {
+    const h = handedToScreen.get(type)
+    return h === undefined ? new Set() : h.fields === null ? null : new Set(h.fields)
+  }
   // The grant: a business plugin's screen with this bridge version (the app shows nothing else).
   const granted = manifest.role === 'business' && manifest.ui !== null && manifest.ui.bridge === 1
   const log: BridgeLogEntry[] = []
@@ -119,7 +143,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, pluginId: manifest.id }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, pluginId: manifest.id }, args)
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */

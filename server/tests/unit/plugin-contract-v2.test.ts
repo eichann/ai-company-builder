@@ -25,6 +25,7 @@
  */
 import { createHash } from 'crypto'
 import { describe, expect, it } from 'vitest'
+import { handedTypes } from '../../shared/core/plugin-hands-declaration'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, relative } from 'path'
 import {
@@ -234,6 +235,39 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     const step = m.steps.prepare_proposal
     expect(stepToolsFor(step)).toEqual(step.tools)
     expect(stepToolsFor(step, ['records', 'web_research', 'outbound_draft', 'files_write'])).toEqual(['records', 'files_write'])
+  })
+})
+
+const UPGRADE_LINE = '\nupgrade:'
+const withHands = (hands: string) => flowWith([UPGRADE_LINE, `\nhands:\n${hands}${UPGRADE_LINE}`])
+
+describe('what a plugin hands to each entrance (hands, design 「業務の操作の口をひとつに」 PR ②)', () => {
+  it('without hands the screen gets every type and field as before; with it, only the types and fields written', () => {
+    expect(valid(FLOW).manifest.hands).toBeUndefined()
+    expect([...handedTypes(valid(FLOW).manifest, 'bridge')]).toEqual([['deal', { fields: null, create: null }], ['customer', { fields: null, create: null }]])
+    // Entrances not built yet get nothing unless written.
+    expect([...handedTypes(valid(FLOW).manifest, 'mcp')]).toEqual([])
+    const m = valid(withHands('  bridge:\n    deal:\n      fields: [stage, next_step, assignee]\n      create: { fields: [stage, assignee], place: folder }\n  mcp:\n    customer: {}\n')).manifest
+    expect([...handedTypes(m, 'bridge')]).toEqual([['deal', { fields: ['stage', 'next_step', 'assignee'], create: { fields: ['stage', 'assignee'], links: [], state: null, place: 'folder' } }]])
+    expect([...handedTypes(m, 'mcp')]).toEqual([['customer', { fields: null, create: null }]])
+  })
+
+  it('names only its own types and their fields; a create fills only handed server fields that are not money, and asks no approval yet', () => {
+    const bridgeHands = (deal: string) => errors(withHands(`  bridge:\n    deal: ${deal}\n`))
+    expect(errors(withHands('  bridge:\n    task: {}\n'))).toMatch(/型「task」は、このプラグインの types にありません/)
+    expect(errors(withHands('  screen:\n    deal: {}\n'))).toMatch(/hands: 知らない項目「screen」/)
+    expect(bridgeHands('{ fields: [nope] }')).toMatch(/欄「nope」は型にありません/)
+    expect(bridgeHands('{ create: { fields: [amount], place: folder } }')).toMatch(/「amount」はお金の欄です/)
+    expect(bridgeHands('{ create: { fields: [title], place: folder } }')).toMatch(/「title」は型のサーバーの欄ではありません/)
+    expect(bridgeHands('{ fields: [stage], create: { fields: [next_step], place: folder } }')).toMatch(/「next_step」は渡す欄（fields）にありません/)
+    expect(bridgeHands('{ create: { fields: [stage], place: folder, approval: prior } }')).toMatch(/承認が要る作成は、まだ書けません/)
+    expect(bridgeHands('{ create: { fields: [stage], place: anywhere } }')).toMatch(/place は company \/ folder \/ parent/)
+    expect(bridgeHands('{ create: { fields: [stage], place: parent } }')).toMatch(/親に従う型（place_follows）だけ/)
+    expect(bridgeHands('{ create: { fields: [stage], place: folder, state: won } }')).toMatch(/「won」は作る時に始められる状態ではありません/)
+    expect(bridgeHands('{ create: { fields: [stage], place: folder, links: [customer] } }')).toMatch(/つながる先の型「customer」を渡していません/)
+    expect(errors(withHands('  mcp:\n    deal: { create: { fields: [stage], place: folder } }\n'))).toMatch(/create は bridge（プラグインの画面）だけ/)
+    // Contract 1 has no hands (as every flow key).
+    expect(errors({ ...SALES, manifest: `${SALES.manifest}hands: {}\n` })).toMatch(/contract: 2 の包みだけ/)
   })
 })
 

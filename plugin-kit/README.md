@@ -52,6 +52,22 @@ fixtures が ES module なので、これがないと tests/ui を読めませ�
   書かないときは、確かめられない呼び出しをファイルごとに1回だけ案内します。
   `Object.prototype.hasOwnProperty.call(…)` のような橋でない `call` は数えません。
 
+## 画面に渡す型と欄（hands）
+
+`plugin.yaml` に `hands` を書くと、画面（橋）に渡す型と欄を絞れます。書かなければ今までどおり、自分の型の全部の欄が渡ります。
+
+```yaml
+hands:
+  bridge:
+    mentor_resource:
+      fields: [mentor, hours, cost]   # 書かなければ全部の欄
+```
+
+- 渡していない欄は、答え（一覧・1件・操作の答えの前後）に出ません。その欄で探す・並べると、断り（`PLUGIN_BRIDGE_REFUSED`）になります。
+- 書いていない型は、画面から読めません。
+- 偽の橋（preview・test-ui）も本物のサーバーと同じに絞ります。
+- `hands` を書いたプラグインは、それを読めない古いアプリ（0.8.10 まで）では画面が出ません。
+
 ## 画面のテスト
 
 `test-ui` はどの画面も開き、橋に断られる呼び出し・外への通信・エラーのほか、画面に「null」「undefined」と

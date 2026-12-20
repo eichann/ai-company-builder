@@ -16,10 +16,11 @@ import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import type { PluginBridgeOp } from '../src/contract'
+import type { PluginBridgeOp, PluginHands } from '../src/contract'
 
-function realGate() {
+function realGate(hands?: PluginHands) {
   const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  if (hands) world.manifest.hands = hands
   const m = world.manifest
   const fingerprint = check.fingerprint ?? ''
   const gate = createOperationsDoor({
@@ -36,8 +37,9 @@ function realGate() {
   return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.bridge(asked as never, { pluginId: m.id, version: m.version, op, args })
 }
 
-function kitGate() {
+function kitGate(hands?: PluginHands) {
   const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  if (hands) world.manifest.hands = hands
   const bridge = createFakeBridge(world)
   return (op: PluginBridgeOp, args: Record<string, unknown>) => bridge.call(op, args)
 }
@@ -76,6 +78,30 @@ test('the kit fake answers each call as the server gate does', async () => {
   for (const [op, args] of CALLS) {
     assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${op} ${JSON.stringify(args)}`)
   }
+})
+
+/** The sample handing its screen only some fields of `deal` and not `customer` (`hands`). */
+const HANDS: PluginHands = { bridge: { deal: { fields: ['next_step', 'assignee', 'close_date'], create: null } } }
+const HANDED_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+  ['records.query', { type: 'deal' }],
+  ['records.query', { type: 'deal', sort: { field: 'close_date' } }],
+  ['records.query', { type: 'deal', fields: { confidence: 'a' } }],
+  ['records.query', { type: 'deal', sort: { field: 'amount' } }],
+  ['records.query', { type: 'customer' }],
+  ['records.get', { recordId: 'deal-000001' }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_confidence', expectedVersion: 0, args: { confidence: 'a' } }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '見積もりを送る' } }],
+]
+
+test('the kit fake hands the screen only what the plugin hands it, as the server gate does', async () => {
+  const real = realGate(HANDS)
+  const kit = kitGate(HANDS)
+  for (const [op, args] of HANDED_CALLS) {
+    assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${op} ${JSON.stringify(args)}`)
+  }
+  const got = await kit('records.get', { recordId: 'deal-000001' })
+  assert.ok(got.ok)
+  assert.deepEqual(Object.keys((got.value.value as { record: { fields: object } }).record.fields).every(f => ['next_step', 'assignee', 'close_date'].includes(f)), true)
 })
 
 test('the server shelf reads the kit sample as the kit does', async () => {

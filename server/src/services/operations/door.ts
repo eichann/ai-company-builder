@@ -11,8 +11,11 @@
  *      business plugin, turned on, on the shelf for this company, not stopped by the operator, the fingerprint the
  *      company chose — `pluginsFor`, the same list the app keeps packages by) and its package declares a screen with
  *      this bridge version (`ui.bridge`);
- *    - the plugin's own types; an action only when its type says `via: [… plugin …]` (the engine's rule), a plugin
- *      operation only when the business plugin's use says so — and then only as an approval request;
+ *    - the plugin's own types, as it hands them to this entrance (`hands`, shared/core/plugin-hands-declaration.ts:
+ *      the types and fields; without it every type and field, as before) — a read answers with records built from
+ *      the handed fields only (handed.ts), and a field not handed is never searched or sorted by;
+ *    - an action only when its type says `via: [… plugin …]` (the engine's rule), a plugin operation only when the
+ *      business plugin's use says so — and then only as an approval request;
  *    - the person's own rights: every call runs as the member (their session), through the same services as the
  *      core's screens (read filters, `who`…);
  * 4. that this still holds: after any await, before anything is answered, the grant, the membership and the record
@@ -28,10 +31,12 @@ import { PLUGIN_BRIDGE_VERSION } from '../../../shared/types/plugin-bridge'
 import type { DistributedPlugin } from '../../../shared/types/plugins'
 import type { RecordDetail, RecordQueryResult } from '../../../shared/types/records'
 import { viaOf } from '../../../shared/core/record-types'
+import { handedTypes } from '../../../shared/core/plugin-hands-declaration'
 import type { Member } from '../access'
 import { ok, type Outcome } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { ActorInput } from '../record-engine'
+import { handedLink, handedRecord, isHanded, type HandedFields } from './handed'
 import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type Surface } from './operation'
 import { OPERATIONS } from './registry'
 
@@ -74,7 +79,10 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     if (!found) return null
     const m = found.pkg.manifest
     if (m.role !== 'business' || m.ui === null || m.ui.bridge !== PLUGIN_BRIDGE_VERSION) return null
-    return { manifest: m, types: new Set(m.types), fingerprint: listed.fingerprint }
+    const handed = handedTypes(m, 'bridge')
+    // The fields handed of each type handed (null: every field).
+    const fields = new Map<string, HandedFields>([...handed].map(([t, h]) => [t, h.fields === null ? null : new Set(h.fields)]))
+    return { manifest: m, types: new Set(handed.keys()), fields, fingerprint: listed.fingerprint }
   }
 
   /** Run one listed operation with the tools of its kind (no other way to call `run`). A read answers with no await. */
@@ -133,14 +141,37 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         if (typeof value !== 'string') return false
         return value.split(',').every(id => recordOf(id, as) !== null)
       }
+      /** The handed fields of a type of the scope (null: every field). */
+      const fieldsOf = (type: string): HandedFields => {
+        const f = plugin.fields.get(type)
+        return f === undefined ? new Set() : f
+      }
+      /** A query names only handed fields: to filter by, or to sort by (else its matches or their order would tell). */
+      const asksHandedOnly = (body: Record<string, unknown>): boolean => {
+        const fields = fieldsOf(String(body.type))
+        if (fields === null) return true
+        const named = [
+          ...(body.fields && typeof body.fields === 'object' && !Array.isArray(body.fields) ? Object.keys(body.fields) : []),
+          ...(body.sort && typeof body.sort === 'object' && typeof (body.sort as { field?: unknown }).field === 'string' ? [(body.sort as { field: string }).field] : []),
+        ]
+        return named.every(n => isHanded(fields, n))
+      }
       // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
       const read: ReadTools = {
-        query: body => (plugin.types.has(body.type) ? deps.records.query(caller.member, body) : refused()),
-        // Only what the screen's scope covers: links to records of the plugin's types (no files).
+        query(body) {
+          if (!plugin.types.has(body.type) || !asksHandedOnly(body)) return refused()
+          const r = deps.records.query(caller.member, body)
+          if (!r.ok) return r
+          const fields = fieldsOf(body.type)
+          return ok({ ...r.value, records: r.value.records.map(x => handedRecord(x, fields)) })
+        },
+        // Only what the screen's scope covers: links to records of the handed types (no files), each as handed.
         record(recordId) {
           const detail = recordOf(recordId)
           if (!detail) return null
-          return { record: detail.record, links: detail.links.filter(l => 'record' in l && l.record !== undefined && plugin.types.has(l.record.type)) }
+          const links = detail.links.flatMap(l => (l.record !== undefined && plugin.types.has(l.record.type)
+            ? [handedLink({ ...l, record: l.record }, fieldsOf(l.record.type))] : []))
+          return { record: handedRecord(detail.record, fieldsOf(detail.record.type)), links }
         },
       }
       const act: DeclaredActionTools = {
@@ -161,10 +192,14 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
           const v = r.value as { record?: { fields?: Record<string, unknown> }; entry?: { changes?: Array<{ field: string; before?: unknown; after?: unknown }> } }
           const before = Object.keys(v.record?.fields ?? {})
           const hidden = new Set(before.filter(k => !(k in (freshRecord.fields ?? {}))))
+          // A field the plugin does not hand to the screen is left out of the answer too, before and after alike.
+          const fields = fieldsOf(freshRecord.type)
           const shownLine = (ch: { field: string; before?: unknown; after?: unknown }) => !hidden.has(ch.field)
-            && (!ch.field.startsWith('links.') || (linksShown(ch.before, freshNow.member) && linksShown(ch.after, freshNow.member)))
+            && (ch.field.startsWith('links.')
+              ? linksShown(ch.before, freshNow.member) && linksShown(ch.after, freshNow.member)
+              : fields === null || ch.field === 'state' || ch.field === 'title' || fields.has(ch.field))
           const entry = v.entry && Array.isArray(v.entry.changes) ? { ...v.entry, changes: v.entry.changes.filter(shownLine) } : v.entry
-          return ok({ ...v, record: freshRecord, ...(entry !== undefined ? { entry } : {}) })
+          return ok({ ...v, record: handedRecord(freshRecord, fields), ...(entry !== undefined ? { entry } : {}) })
         },
       }
       const ask: ApprovalRequestTools = {
