@@ -24,7 +24,13 @@ import type { WorkInput } from '../../../shared/core/works'
  */
 export const SURFACES = ['bridge', 'phone'] as const
 export type Surface = typeof SURFACES[number]
-export type OperationKind = 'read' | 'declared-action' | 'approval-request'
+/**
+ * The kinds of operation, an open list: a new kind (later, say, asking a person and waiting for their press, an event
+ * for the screen, a pure computation, an outside search) is one more name here and its tools in `ToolsOf` — no
+ * existing operation or entrance is rewritten, and the door's tool builders fail to compile until they hand it.
+ */
+export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request'] as const
+export type OperationKind = typeof OPERATION_KINDS[number]
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
 // cannot read now, or an operation the caller's declaration does not let this entrance ask for is the one refusal.
@@ -72,13 +78,25 @@ export interface WorkActionTools {
   stop(workId: string): Promise<Outcome<unknown>>
 }
 
-/** Each source's tools, by kind. A source without a kind's tools has no operation of that kind. */
+/**
+ * Each source's tools, by kind — the registry the door dispatches on (by source, then kind; nothing else). A source
+ * without a kind's tools has no operation of that kind. A new source (the company folder's files, a connected
+ * service) is one more key here and one tool builder in the door.
+ */
 export interface ToolsOf {
   records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
 }
 export type OperationSource = keyof ToolsOf
 export type KindOf<S extends OperationSource> = keyof ToolsOf[S] & OperationKind
+/**
+ * The list and the tools agree both ways (compile errors otherwise): every kind a source has tools for is listed (else
+ * its operations could not be declared), and every listed kind has some source's tools (else it names nothing).
+ */
+type OnlyNever<T extends never> = T
+type KindsWithTools = { [S in OperationSource]: keyof ToolsOf[S] }[OperationSource]
+export type UnlistedKinds = OnlyNever<Exclude<KindsWithTools, OperationKind>>
+export type KindsWithoutTools = OnlyNever<Exclude<OperationKind, KindsWithTools>>
 
 export interface Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType> {
   /** The contract's name: once released, never removed and never given another meaning. */
