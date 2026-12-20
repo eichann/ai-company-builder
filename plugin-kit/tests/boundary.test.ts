@@ -40,7 +40,7 @@ test('no core package imports the kit', () => {
   assert.deepEqual(bad, [])
 })
 
-const ALLOWED = [/^\.\.?\//, /^node:/, /^@playwright\/test$/, /^tsx\/esm\/api$/]
+const ALLOWED = [/^\.\.?\//, /^node:/, /^@playwright\/test$/, /^tsx\/esm\/api$/, /^esbuild$/]
 const CORE_ALLOWED = ['shared/core/', 'shared/types/', 'client/shared/plugin-bridge.ts', 'client/shared/plugin-bridge-ops.ts']
 
 test('the kit imports only the core\'s public contracts', () => {

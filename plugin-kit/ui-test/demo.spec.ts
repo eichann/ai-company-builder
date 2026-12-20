@@ -1,0 +1,123 @@
+/**
+ * The demo's script (`demo/script.yaml`) as a screen test: `acb-kit test-ui` exports the demo HTML and plays it
+ * in Chromium the way a client would open it (a file, no server), so a script that no longer matches the plugin's
+ * screens fails the plugin's CI instead of failing in front of a client.
+ */
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { expect, test, type Page } from '@playwright/test'
+import { buildDemo } from '../src/demo/export'
+import { readDemoScript } from '../src/demo/script'
+import { loadPlugin } from '../src/load'
+import { slotsOf } from '../src/preview-server'
+import { pluginUnderTest } from './fixtures'
+
+const script = process.env.ACB_KIT_DEMO
+if (!script) throw new Error('ACB_KIT_DEMO が要ります（acb-kit test-ui から動かしてください）')
+const { dir, data } = pluginUnderTest()
+const read = (() => { const loaded = loadPlugin(dir, data); return readDemoScript(script, loaded, slotsOf(loaded)) })()
+if (!read.ok) throw new Error(read.problems.join('\n'))
+const steps = read.script.steps.length
+const hasAi = read.script.steps.some(s => s.ai)
+
+/** Export the demo to a file and open it as a client would; every request and console error is kept. */
+async function openDemo(page: Page, from = { dir, data }) {
+  const out = join(mkdtempSync(join(tmpdir(), 'acb-kit-demo-')), 'demo.html')
+  writeFileSync(out, await buildDemo({ ...from, script: script! }))
+  const requests: string[] = []
+  const errors: string[] = []
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  page.on('pageerror', e => errors.push(e.message))
+  // Every request the browser really tries to send (one the page's policy refuses never gets here), kept and stopped.
+  await page.route('**/*', route => {
+    const url = route.request().url()
+    if (/^(?:file|data|about|blob):/.test(url)) return route.continue()
+    requests.push(url)
+    return route.abort()
+  })
+  await page.goto(pathToFileURL(out).href)
+  return { requests, errors }
+}
+
+const stepIs = async (page: Page, i: number) => {
+  await expect(page.locator('#step-count')).toHaveText(`${i + 1} / ${steps}`)
+  await expect(page.locator('#check')).toHaveAttribute('data-state', 'ok', { timeout: 10_000 })
+}
+
+test('台本どおりに［次へ］だけで最後まで進み、どの手順でも画面が台本と合う', async ({ page }) => {
+  const { requests, errors } = await openDemo(page)
+  for (let i = 0; i < steps; i++) {
+    await stepIs(page, i)
+    await page.getByRole('button', { name: i === steps - 1 ? 'おしまい' : '次へ' }).click()
+  }
+  await expect(page.locator('#step-title')).toHaveText('おしまい')
+  expect(errors).toEqual([])
+  expect(requests).toEqual([])
+})
+
+test('光っているボタンを見る人が自分で押しても、台本どおりに進む', async ({ page }) => {
+  const { requests, errors } = await openDemo(page)
+  const frame = page.frameLocator('#frame')
+  for (let i = 0; i < steps; i++) {
+    await stepIs(page, i)
+    const target = frame.locator('[data-acb-demo-target]')
+    if (await target.count() > 0) {
+      await target.click()
+      await expect(page.locator('#check')).toHaveText(/台本どおりです/, { timeout: 10_000 })
+    }
+    await page.getByRole('button', { name: i === steps - 1 ? 'おしまい' : '次へ' }).click()
+  }
+  await expect(page.locator('#step-title')).toHaveText('おしまい')
+  expect(errors).toEqual([])
+  expect(requests).toEqual([])
+})
+
+test('AI の出力（記録）を使う手順は、記録だと分かる印をつけて見せる', async ({ page }) => {
+  test.skip(!hasAi, '台本に AI の出力（記録）を使う手順がありません')
+  await openDemo(page)
+  for (let i = 0; i < steps; i++) {
+    await stepIs(page, i)
+    if (await page.locator('#ai').isVisible()) { await expect(page.locator('#ai .badge')).toHaveText('AI の出力（記録）'); return }
+    await page.getByRole('button', { name: '次へ' }).click()
+  }
+  throw new Error('AI の出力（記録）の印が一度も出ませんでした')
+})
+
+test('感想は画面ごとに残り、JSON のファイルとして手元に書き出される（どこにも送らない）', async ({ page }) => {
+  const { requests } = await openDemo(page)
+  await stepIs(page, 0)
+  await page.getByLabel('ここが分かりにくい').fill('このボタンで何が起きるのか分からない')
+  await page.getByRole('button', { name: 'この画面の感想を残す' }).click()
+  await page.getByRole('button', { name: '次へ' }).click()
+  await stepIs(page, 1)
+  await page.getByLabel('ここが分かりにくい').fill('AI の案がどこから来たのか知りたい')
+  await page.getByRole('button', { name: 'この画面の感想を残す' }).click()
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'ファイルに書き出す' }).click()])
+  const body = JSON.parse(readFileSync(await download.path(), 'utf8'))
+  expect(body.kind).toBe('acb-kit/demo-feedback')
+  expect(body.notes.map((n: { step: number; text: string }) => [n.step, n.text])).toEqual([
+    [1, 'このボタンで何が起きるのか分からない'],
+    [2, 'AI の案がどこから来たのか知りたい'],
+  ])
+  expect(body.notes.every((n: { screen: string }) => n.screen.length > 0)).toBe(true)
+  expect(requests).toEqual([])
+})
+
+test('画面が外へつなごうとしても、デモの決まりが止めて外には何も出ない', async ({ page }) => {
+  // Break it once: a copy of the plugin whose first screen fetches, loads an outside image and an outside script.
+  const work = mkdtempSync(join(tmpdir(), 'acb-kit-demo-leak-'))
+  const copy = join(work, basename(dir))
+  cpSync(dir, copy, { recursive: true })
+  copyFileSync(data, join(work, basename(data)))
+  const entry = readFileSync(join(copy, 'plugin.yaml'), 'utf8').match(/entry:\s*(ui\/[\w./-]+\.html)/)![1]
+  writeFileSync(join(copy, 'ui', 'leak.js'), "fetch('https://leak.example/fetch').catch(() => {}); const i = new Image(); i.src = 'https://leak.example/img.png'\n")
+  const html = readFileSync(join(copy, entry), 'utf8')
+  writeFileSync(join(copy, entry), html.replace('</head>', '<script src="./leak.js"></script><script src="https://leak.example/x.js"></script></head>'))
+  const { requests, errors } = await openDemo(page, { dir: copy, data: join(work, basename(data)) })
+  await stepIs(page, 0)
+  await page.waitForTimeout(500)
+  expect(requests).toEqual([])
+  expect(errors.filter(e => /Content Security Policy/i.test(e)).length).toBeGreaterThanOrEqual(3)
+})
