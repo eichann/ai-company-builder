@@ -1,0 +1,128 @@
+/**
+ * The cloud runner's contract with ACB's server (クラウド実行 Level 1, owner decisions 2026-12-19/20) — the one file both sides
+ * read: the server's runner route (server/src/routes/cloud-runner.ts) and the runner program (runner/). A member's own runner
+ * is a stand-in for their PC: it runs ONE occurrence of a job allowed to run in the cloud (schema 6) at a time, on the member's
+ * own subscription. The server still runs no AI and never sees the runner's login; the runner never sees the member's session.
+ *
+ * How a run goes:
+ * 1. ACB's dispatch reserves a delivery and asks the cloud to start the member's runner (server/src/ports/cloud-runner.ts
+ *    `CloudRunnerStartRequest`): the delivery's id, the occurrence's, a deadline and a **one-time pass** (`pass`).
+ * 2. The runner claims with that pass (`POST /claim`). The server resolves the company, the member and the occurrence from the
+ *    delivery alone (nothing the runner sends names them), checks everything the PC's claim checks (the stop, the job, the
+ *    member's rights, the pinned Skill, the turn) and answers the run, the turn and the run's own pass (`runToken`). The
+ *    claim's pass is spent: a second claim with it is refused.
+ * 3. With the run's pass: `GET /stop` (every minute and right before the finish), `POST /renew` (every minute; refused → stop
+ *    the AI, send nothing), `GET /skill` (the pinned Skill's files, at its pinned version only), `GET /minutes/:meetingId`
+ *    (only a meeting the turn named), `POST /finish` (once, at the claim's
+ *    generation), `GET /run` (when the finish's answer was lost: never a second finish), `POST /quota-wait` (the
+ *    subscription's limit is used up: the occurrence waits for the next window; nothing is counted as a failure).
+ * Nothing else: no 「もう一度」 or reconciliation (a person's), no record token, no key broker, no member route.
+ *
+ * Every request carries the runner's identity (`CLOUD_RUNNER_HEADERS`): the deployment's runner key (set on both sides,
+ * never in a sandbox the AI reads) and the runner's id — the one the start's answer named. A refusal answers
+ * `{ error, code }` (codes below); a 503 or no answer is 分からない for a send (`shared/core/send-outcome.ts`).
+ */
+import type { JobGrant, JobProcedure } from '../core/jobs'
+import type { JobMeetingView } from './jobs'
+
+/** Where the runner's route lives (not under a company: the server finds the company from the pass). */
+export const CLOUD_RUNNER_BASE = '/api/cloud-runner'
+
+/** The runner's identity on every request. `authorization` carries `Bearer <pass>` (the claim's, then the run's). */
+export const CLOUD_RUNNER_HEADERS = {
+  /** The deployment's runner key (`CLOUD_RUNNER_KEY` on the server). */
+  key: 'X-ACB-Runner-Key',
+  /** The runner's id (one per member; the start's `runnerId`). */
+  runner: 'X-ACB-Runner-Id',
+  authorization: 'Authorization',
+} as const
+
+/** Every route of the runner, and nothing else (a test lists the server's). */
+export const CLOUD_RUNNER_ROUTES = [
+  'POST /claim',
+  'GET /stop',
+  'POST /renew',
+  'GET /skill',
+  'GET /minutes/:meetingId',
+  'POST /finish',
+  'GET /run',
+  'POST /quota-wait',
+] as const
+
+/** The run as the runner sees it (a part of the server's `AiRunView`). */
+export interface CloudRunView {
+  id: string
+  generation: number
+  state: string
+  /** The lease: renew before it. */
+  claimExpiresAt: string | null
+  /** The run's first claim: its approved minutes count from here (`deadlineAt`). */
+  createdAt: string
+}
+
+/** `POST /claim` — body `{}`; answer 200/201 `{ data: CloudClaimAnswer }`. */
+export interface CloudClaimAnswer {
+  run: CloudRunView
+  /** The run's own pass for every later call (the claim's pass is spent). Only its sha256 is kept. Never logged. */
+  runToken: string
+  turn: CloudTurn
+}
+
+/** What the run is to do: the occurrence, the pinned Skill and grant, and the meetings it may read — nothing more. */
+export interface CloudTurn {
+  occurrenceId: string
+  /** The pinned Skill (a shelf Skill at its version): its files come from `GET /skill`, never from a member route. */
+  procedure: JobProcedure
+  grant: JobGrant
+  /** The meetings the check found (oldest first, at most 10): the only minutes the run may read (`GET /minutes/:meetingId`). */
+  meetings: JobMeetingView[]
+  /** The approved minutes end here (the run's first claim + `grant.limits.minutes`): after it nothing is taken. */
+  deadlineAt: string
+}
+
+/** `GET /stop` — answer `{ data: { stopped } }`: the server's judgement (`aiStopCovers(…, 'cloud-run')`), never the policy. */
+export interface CloudStopAnswer { stopped: boolean }
+
+/** `POST /renew` — body `{ generation }`; answer `{ data: { run } }`. Refused while stopped too (stop the AI). */
+export interface CloudRenewBody { generation: number }
+
+/**
+ * `GET /skill` — answer `{ data: CloudSkillAnswer }`: the pinned shelf Skill's files at the pinned version (`version` is the
+ * procedure's `fingerprint`, sha256 of the shelf listing: check it before use). Anything else is refused.
+ */
+export interface CloudSkillAnswer {
+  name: string
+  version: string
+  files: Array<{ path: string; base64: string }>
+}
+
+/** `GET /minutes/:meetingId` — answer `{ data: { text } }`: the minutes as outside text (never stored or logged by ACB). */
+export interface CloudMinutesAnswer { text: string }
+
+/**
+ * `POST /finish` — once, at the claim's generation: `done` with `jobResult` (`'nothing'` only when the turn had no meetings,
+ * else `{ title, summary? }`: the one やること only its member sees, made by the server), or `failed` with a class and a short
+ * code (`bad-input` / `permission` → a person looks; `temporary` → tried again later, a few times). Answer `{ data: { run } }`.
+ */
+export type CloudFinishBody =
+  | { generation: number; outcome: 'done'; jobResult: 'nothing' | { title: string; summary?: string | null } }
+  | { generation: number; outcome: 'failed'; failure: { class: 'temporary' | 'permission' | 'bad-input'; code?: string } }
+
+/** `GET /run` — answer `{ data: { run } }`: whether a finish whose answer was lost was taken (state `done` at its generation). */
+export interface CloudRunAnswer { run: CloudRunView }
+
+/**
+ * `POST /quota-wait` — the subscription's limit is used up (the CLI said so). Body `{ generation, until? }` (`until`: when the
+ * provider said it comes back, ISO; absent = the next night). The run ends without a failure, the occurrence waits, and no
+ * occurrence of this member is handed out before `until`; never a paid road. Answer `{ data: { until } }`.
+ */
+export interface CloudQuotaWaitBody { generation: number; until?: string }
+export interface CloudQuotaWaitAnswer { until: string }
+
+/**
+ * The codes a refusal may carry (besides the run core's: `RUN_SUPERSEDED`, `RUN_CLAIMED`, `JOB_*`, …):
+ * `RUNNER_NOT_SET_UP` (404: this server takes no runner), `RUNNER_UNKNOWN` (401: key, id or pass not ours), `DELIVERY_GONE`
+ * (409: the delivery is over — lapsed, ended, claimed already), `AI_STOPPED` (503), `MEETING_NOT_IN_TURN` (403).
+ */
+export const CLOUD_RUNNER_CODES = ['RUNNER_NOT_SET_UP', 'RUNNER_UNKNOWN', 'DELIVERY_GONE', 'AI_STOPPED', 'MEETING_NOT_IN_TURN'] as const
+export type CloudRunnerCode = typeof CLOUD_RUNNER_CODES[number]
