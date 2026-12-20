@@ -48,7 +48,7 @@ const memberOf = (companyId: string, userId: string) => services.access.memberOf
 let dispatch: ReturnType<typeof createCloudDispatch>
 const works = createWorkService({
   works: sqliteWorks(db), memberships: sqliteMembershipRepository(db), companyData: sqliteCompanyData(db), clock, ids: randomIds,
-  aiStops, placeExists: async () => true, log: log as never,
+  aiStops, placeExists: async () => true, log: log as never, memberOf,
   handoff: { connected: () => true, offer: o => dispatch.offerWork(o) },
 })
 dispatch = createCloudDispatch({

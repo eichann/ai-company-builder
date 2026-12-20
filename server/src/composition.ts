@@ -570,6 +570,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // The hand-over to the cloud (ports/works.ts), through the cloud dispatch (services/jobs/cloud-dispatch.ts `offerWork`):
     // only where cloud runs are set up. The member's own connection is the runner's to know (its start answers
     // `NOT_CONNECTED`); ACB keeps no mark of it, so here it is the deployment's. Bound late: the dispatch is built below.
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     handoff: options.cloudRunnerStarter ? {
       connected: () => true,
       offer: offer => cloudDispatch.offerWork(offer),

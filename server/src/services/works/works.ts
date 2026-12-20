@@ -70,6 +70,8 @@ export interface WorkServiceDeps {
    * work to the cloud (a work then runs on the PC only, and says why).
    */
   handoff?: WorkCloudHandoff | null
+  /** The member as they are in the company now (services/access.ts `memberOf`): whose rights a cloud turn's folders are read with. */
+  memberOf?: (companyId: string, userId: string) => Member | null
   log: SafeLog
 }
 
@@ -398,9 +400,9 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (!row || !mayGoToCloud(row)) return null
       // The folders as the requester reads them now (a private folder they lost is never named to the runner): one they no
       // longer read means the work cannot be done as asked — no turn (Codex on the dispatch's wiring, #3).
-      const role = deps.memberships.roleOf(companyId, row.userId)
-      if (role === null) return null
-      const seen = view(row, { companyId, userId: row.userId, role } as Member)
+      const member = deps.memberOf?.(companyId, row.userId) ?? null
+      if (member === null) return null
+      const seen = view(row, member)
       if (seen.inputsHidden > 0) return null
       const progress = row.progressDone === null ? null : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
       return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress }
