@@ -175,7 +175,8 @@ afterEach(() => {
   db.prepare('UPDATE records SET audience_id = NULL WHERE company_id = ?').run(CO)
   db.prepare('DELETE FROM plugin_audiences WHERE company_id = ?').run(CO)
   db.prepare('DELETE FROM record_audiences WHERE company_id = ?').run(CO)
-  db.prepare("UPDATE record_state SET state = 'withdrawn' WHERE company_id = ? AND record_id LIKE 'approval-%'").run(CO)
+  // Open requests only: a decided one stays as it is (an approval moves only as its machine allows, the database too).
+  db.prepare("UPDATE record_state SET state = 'withdrawn' WHERE company_id = ? AND record_id LIKE 'approval-%' AND state IN ('pending', 'sent_back')").run(CO)
 })
 
 let writer: Json
