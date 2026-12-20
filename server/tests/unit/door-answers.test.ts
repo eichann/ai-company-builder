@@ -1,0 +1,184 @@
+/**
+ * The door's answers, entrance by entrance, in one small world (the snapshot next to this file). Written before the
+ * door was split into 「入口 → 本人と範囲 → 出どころごとの道具」 (design 組み直し 12/20, step 1) and kept after it: a
+ * reshaping of the door changes no answer, and a change of an answer shows here as a snapshot diff to explain.
+ *
+ * The world is the door's deps, faked: one company, a plugin version that hands two types narrowly (`hands.bridge`)
+ * and one older version that declares nothing on a bridge-1 screen, a record of a type no plugin hands, and a grant
+ * or membership that can be taken away while a write is awaited.
+ */
+import { describe, expect, it } from 'vitest'
+import { createOperationsDoor, type OperationsDoorDeps } from '../../src/services/operations/door'
+import type { RecordSummary } from '../../shared/types/records'
+import type { TypeDefinition } from '../../shared/core/record-types'
+import type { Member } from '../../src/services/access'
+
+const rec = (id: string, type: string, fields: Record<string, string | number | null>, state = 'open'): RecordSummary =>
+  ({ id, type, typeVersion: 1, title: `${type} ${id}`, summary: '', path: null, state, fields, version: 1, updatedAt: '2026-12-20T00:00:00.000Z' })
+
+const DEAL: TypeDefinition = {
+  fields: {
+    stage: { label: '段階', kind: 'choice', source: 'server', options: ['a', 'b'] },
+    amount: { label: '金額', kind: 'number', source: 'server', money: true },
+    score: { label: '点', kind: 'number', source: 'server' },
+    owner: { label: '担当', kind: 'person', source: 'server' },
+    secret: { label: '内緒', kind: 'text', source: 'server' },
+  },
+  links: { task: { label: '作業', target: 'task', cardinality: 'many' } },
+} as unknown as TypeDefinition
+const TASK: TypeDefinition = { fields: { note: { label: 'メモ', kind: 'text', source: 'server' } }, links: { deal: { label: '案件', target: 'deal', cardinality: 'one' } }, placeFollows: 'deal' } as unknown as TypeDefinition
+
+function world() {
+  const log: string[] = []
+  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false }
+  const records = new Map<string, RecordSummary>([
+    ['d1', rec('d1', 'deal', { stage: 'a', amount: 300, score: 2, owner: 'u-me', secret: 's1' })],
+    ['d2', rec('d2', 'deal', { stage: 'b', amount: 500, score: 5, owner: 'u-other', secret: 's2' })],
+    ['t1', rec('t1', 'task', { note: 'n1' })],
+    ['m1', rec('m1', 'memo', { body: 'x' })],
+  ])
+  const links: Record<string, Array<{ name: string; direction: 'out' | 'in'; to: string }>> = { d1: [{ name: 'task', direction: 'out', to: 't1' }, { name: 'memo', direction: 'out', to: 'm1' }], t1: [{ name: 'deal', direction: 'out', to: 'd1' }] }
+  const manifest = (version: string) => version === '1.0.0'
+    ? {
+        role: 'business', ui: { bridge: 2 }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
+        uses: { operations: { 'svc.update': { via: ['screen', 'plugin'] }, 'svc.gone': { via: ['plugin'] }, 'svc.delete': {} } },
+        hands: { bridge: { deal: { fields: ['stage', 'amount', 'score', 'owner'], create: { fields: ['stage'], links: ['task'], state: null, place: 'company' } }, task: { fields: ['note'], create: { fields: ['note'], links: ['deal'], state: 'open', place: 'parent' } } } },
+      }
+    : { role: 'business', ui: { bridge: 1 }, types: ['deal'], roles: {}, uses: { operations: { 'svc.update': { via: ['plugin'] } } } }
+  const me: Member = { companyId: 'co', userId: 'u-me', role: 'member' } as Member
+  // A read of the membership turns stale at the next await: a read past it (on what the membership allowed) is logged.
+  const fresh = (what: string) => { if (state.stale) log.push(`${what} read after an await since the membership was read`) }
+  const readable = (as: Member, id: string) => { fresh('record'); return as.userId === 'u-me' && records.has(id) }
+  const writeDone = () => { if (state.revokeOnWrite) state.listed = false; if (state.demoteOnWrite) state.member = false; if (state.unshelveOnWrite) state.shelved = false }
+  const deps: OperationsDoorDeps = {
+    listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' }] : []),
+    // The grant can end right after a check of it (before the next await resolves): only a check with no await
+    // between it and the read sees that.
+    listedNow: () => { const now = state.listed; if (state.endGrantAfterCheck) queueMicrotask(() => { state.listed = false }); return now },
+    shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifest(v) } } : null) } as never,
+    records: {
+      query: (_m, body) => {
+        fresh('query')
+        const b = body as { type: string; sort?: unknown }
+        const rows = [...records.values()].filter(r => r.type === b.type)
+        return { ok: true, value: { total: rows.length, records: rows, asked: Object.keys(b).sort() } } as never
+      },
+      get: (m, id) => {
+        if (!readable(m, id)) return { ok: false, kind: 'not-found', body: { error: 'ない', code: 'RECORD_NOT_FOUND' } } as never
+        return { ok: true, value: { record: records.get(id)!, links: (links[id] ?? []).map(l => ({ name: l.name, direction: l.direction, record: records.get(l.to)! })).concat(id === 'd1' ? [{ name: 'file', direction: 'out', path: 'a.md' } as never] : []) } } as never
+      },
+      all: (_m, body) => {
+        fresh('records')
+        const b = body as { type: string; fields?: Record<string, { in?: string[] }> }
+        const rows = [...records.values()].filter(r => r.type === b.type && Object.entries(b.fields ?? {}).every(([f, c]) => !c.in || c.in.includes(String(r.fields[f]))))
+        return { ok: true, value: { records: rows, complete: true } }
+      },
+      typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : null),
+    },
+    names: (_m, ids) => (fresh('names'), Object.fromEntries(ids.filter(i => i.startsWith('u-')).map(i => [i, `name of ${i}`]))),
+    holdsRole: (_c, _p, role) => (fresh('roles'), role === 'lead'),
+    checkPlace: async (_m, body) => { log.push(`checkPlace ${JSON.stringify(body)}`); writeDone(); return (body as { folder?: string }).folder === 'nope' ? { ok: false, kind: 'invalid', body: { error: 'その場所には置けません', code: 'BAD_PLACE' } } as never : { ok: true, value: null } },
+    create: (m, actor, body, chosen) => {
+      log.push(`create ${JSON.stringify({ actor, body, id: chosen.id })}`)
+      writeDone()
+      const b = body as { type: string; title: string; fields: Record<string, string> }
+      const r = { ...rec(chosen.id, b.type, b.fields), title: b.title }
+      records.set(chosen.id, r)
+      return { ok: true, value: { record: r } }
+    },
+    memberNow: () => { state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null },
+    act: async (_m, actor, id, action, body) => {
+      log.push(`act ${JSON.stringify({ actor, id, action, body })}`)
+      writeDone()
+      if (action === 'nope') return { ok: false, kind: 'forbidden', body: { error: 'x', code: 'NOT_VIA' } } as never
+      if (action === 'conflict') return { ok: false, kind: 'conflict', body: { error: '先に変わりました', code: 'VERSION_CONFLICT' } } as never
+      return { ok: true, value: { record: records.get(id)!, entry: { changes: [{ field: 'stage', before: 'a', after: 'b' }, { field: 'secret', before: 's', after: 't' }, { field: 'links.task', before: '', after: 't1' }, { field: 'links.memo', before: '', after: 'm1' }, { field: 'state', before: 'open', after: 'open' }] } } }
+    },
+    requestApproval: async (_m, actor, pluginId, target, operation, body) => {
+      log.push(`requestApproval ${JSON.stringify({ actor, pluginId, target, operation, body })}`)
+      writeDone()
+      if (operation === 'svc.gone') return { ok: false, kind: 'not-found', body: { error: 'x', code: 'OPERATION_NOT_FOUND' } } as never
+      return { ok: true, value: { outcome: 'approval-requested', approval: { id: 'ap1', before: 'stale card' }, existing: false } }
+    },
+    approvalCard: async () => ({ ok: true, value: { approval: { id: 'ap1', card: 'as seen now' } } }),
+    works: {
+      list: (m, view) => { fresh('works'); return { ok: true, value: { works: [], view, as: m.userId } } },
+      create: async (m, body) => { log.push(`works.create ${JSON.stringify(body)}`); return { ok: true, value: { id: 'wk1', as: m.userId } } },
+      confirm: async (_m, id, body) => { log.push(`works.confirm ${id} ${JSON.stringify(body)}`); return { ok: true, value: { id, state: 'waiting' } } },
+      drop: (_m, id, body) => { log.push(`works.drop ${id} ${JSON.stringify(body)}`); return { ok: true, value: { id, state: 'dropped' } } },
+      stop: (_m, id) => { log.push(`works.stop ${id}`); return { ok: true, value: { id, state: 'stopped' } } },
+    },
+  }
+  return { door: createOperationsDoor(deps), me, state, log }
+}
+
+type Call = { via: 'bridge'; version?: string; op: string; args: Record<string, unknown>; before?: (s: ReturnType<typeof world>['state']) => void } | { via: 'phone'; op: string; args: unknown; before?: (s: ReturnType<typeof world>['state']) => void }
+
+const CALLS: Record<string, Call> = {
+  'query a handed type': { via: 'bridge', op: 'records.query', args: { type: 'deal' } },
+  'query a type not handed': { via: 'bridge', op: 'records.query', args: { type: 'memo' } },
+  'query filtering by a field not handed': { via: 'bridge', op: 'records.query', args: { type: 'deal', fields: { secret: 's1' } } },
+  'query sorting by a field not handed': { via: 'bridge', op: 'records.query', args: { type: 'deal', sort: { field: 'secret' } } },
+  'query linked to a readable record, one hop': { via: 'bridge', op: 'records.query', args: { type: 'task', linkedTo: { id: 'd1' } } },
+  'query linked two hops': { via: 'bridge', op: 'records.query', args: { type: 'task', linkedTo: { id: 'd1', hops: 2 } } },
+  'query linked to a record of another type': { via: 'bridge', op: 'records.query', args: { type: 'task', link: { id: 'm1' } } },
+  'query on the old version (every field)': { via: 'bridge', version: '0.9.0', op: 'records.query', args: { type: 'deal', fields: { secret: 's1' } } },
+  'get a handed record': { via: 'bridge', op: 'records.get', args: { recordId: 'd1' } },
+  'get a record of another type': { via: 'bridge', op: 'records.get', args: { recordId: 'm1' } },
+  'get a missing record': { via: 'bridge', op: 'records.get', args: { recordId: 'zz' } },
+  'get on the old version': { via: 'bridge', version: '0.9.0', op: 'records.get', args: { recordId: 'd1' } },
+  'count by a handed field': { via: 'bridge', op: 'records.count', args: { type: 'deal', by: 'stage' } },
+  'count by a field not handed': { via: 'bridge', op: 'records.count', args: { type: 'deal', by: 'secret' } },
+  'count on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'records.count', args: { type: 'deal' } },
+  'sum money': { via: 'bridge', op: 'records.sum', args: { type: 'deal', field: 'amount', by: 'stage' } },
+  'sum a plain number': { via: 'bridge', op: 'records.sum', args: { type: 'deal', field: 'score' } },
+  'sum a choice': { via: 'bridge', op: 'records.sum', args: { type: 'deal', field: 'stage' } },
+  'names': { via: 'bridge', op: 'people.names', args: { ids: ['u-me', 'u-other', 'u-nobody'] } },
+  'roles': { via: 'bridge', op: 'me.roles', args: {} },
+  'act': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'go', args: { x: 1 }, expectedVersion: 1 } },
+  'act not via plugin': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'nope' } },
+  'act with the engine\'s own refusal': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'conflict' } },
+  'act on a record of another type': { via: 'bridge', op: 'records.act', args: { recordId: 'm1', action: 'go' } },
+  'act, the grant taken away meanwhile': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'go' }, before: s => { s.revokeOnWrite = true } },
+  // Still listed, but the package left the shelf: only asking the grant again (not the listing alone) sees it.
+  'act, the package off the shelf meanwhile': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'go' }, before: s => { s.unshelveOnWrite = true } },
+  'act, the member removed meanwhile': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'go' }, before: s => { s.demoteOnWrite = true } },
+  'create as declared': { via: 'bridge', op: 'records.create', args: { type: 'deal', title: '新しい案件', requestId: 'req-00001', fields: { stage: 'a' }, links: { task: ['t1'] } } },
+  'create with a field not declared': { via: 'bridge', op: 'records.create', args: { type: 'deal', title: 'x', requestId: 'req-00002', fields: { secret: 'a' } } },
+  'create with a folder on a company place': { via: 'bridge', op: 'records.create', args: { type: 'deal', title: 'x', requestId: 'req-00003', folder: 'f' } },
+  'create under a readable parent': { via: 'bridge', op: 'records.create', args: { type: 'task', title: '子', requestId: 'req-00004', fields: { note: 'n' }, links: { deal: 'd1' } } },
+  'create under a parent of another type': { via: 'bridge', op: 'records.create', args: { type: 'task', title: '子', requestId: 'req-00005', links: { deal: 'm1' } } },
+  'create, the grant taken away meanwhile': { via: 'bridge', op: 'records.create', args: { type: 'deal', title: 'x', requestId: 'req-00006' }, before: s => { s.revokeOnWrite = true } },
+  'approval request': { via: 'bridge', op: 'approvals.request', args: { recordId: 'd1', operation: 'svc.update', input: { a: 1 } } },
+  'approval request not via plugin': { via: 'bridge', op: 'approvals.request', args: { operation: 'svc.delete' } },
+  'approval request for a gone operation': { via: 'bridge', op: 'approvals.request', args: { operation: 'svc.gone' } },
+  'approval request on the old version (whole card)': { via: 'bridge', version: '0.9.0', op: 'approvals.request', args: { recordId: 'd1', operation: 'svc.update' } },
+  'approval request, the member removed meanwhile': { via: 'bridge', op: 'approvals.request', args: { operation: 'svc.update' }, before: s => { s.demoteOnWrite = true } },
+  'a work through the bridge': { via: 'bridge', op: 'works.list', args: {} },
+  'an unknown op': { via: 'bridge', op: 'records.delete', args: { recordId: 'd1' } },
+  'the grant ended right after it was checked': { via: 'bridge', op: 'records.get', args: { recordId: 'd1' }, before: s => { s.endGrantAfterCheck = true } },
+  'the grant gone': { via: 'bridge', op: 'records.get', args: { recordId: 'd1' }, before: s => { s.listed = false } },
+  'no longer a member': { via: 'bridge', op: 'records.get', args: { recordId: 'd1' }, before: s => { s.member = false } },
+  'phone: works mine': { via: 'phone', op: 'works.list', args: {} },
+  'phone: works check': { via: 'phone', op: 'works.list', args: { view: 'check' } },
+  'phone: request': { via: 'phone', op: 'works.request', args: { words: '競合を調べて\n詳しく', doneWhen: '一覧がある', ref: 'r1' } },
+  'phone: request with a source': { via: 'phone', op: 'works.request', args: { words: 'x', doneWhen: 'y', ref: 'r2', source: 'chat' } },
+  'phone: confirm': { via: 'phone', op: 'works.confirm', args: { workId: 'wk1', version: 1, place: 'cloud' } },
+  'phone: drop': { via: 'phone', op: 'works.drop', args: { workId: 'wk1', version: 1 } },
+  'phone: stop': { via: 'phone', op: 'works.stop', args: { workId: 'wk1' } },
+  'phone: a record': { via: 'phone', op: 'records.get', args: { recordId: 'd1' } },
+  'phone: no args': { via: 'phone', op: 'works.list', args: undefined },
+  'phone: no longer a member': { via: 'phone', op: 'works.list', args: {}, before: s => { s.member = false } },
+}
+
+describe('口の答えは、口の作りを変えても同じ（入口ごとの答えの写し）', () => {
+  it.each(Object.keys(CALLS))('%s', async name => {
+    const c = CALLS[name]
+    const w = world()
+    c.before?.(w.state)
+    const answer = c.via === 'bridge'
+      ? await w.door.bridge(w.me, { pluginId: 'p', version: c.version ?? '1.0.0', op: c.op, args: c.args })
+      : await w.door.phone(w.me, { op: c.op, args: c.args })
+    expect({ answer, wrote: w.log }).toMatchSnapshot()
+  })
+})
