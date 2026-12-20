@@ -198,7 +198,7 @@ describe('承認のお願いの型は、会社やプラグインが広げても�
       'shared/core/record-types.ts': 'parseTypeFile / validateTypeDefinition themselves',
       'shared/core/core-types.ts': 'the core definitions, and checkTypeFile (parse + serviceMachineProblems)',
       'server/src/services/record-index.ts': 'company type files through checkTypeFile; the core types as shipped',
-      'server/src/services/plugin-service-common.ts': 'plugin types, only from shelf packages validatePluginPackage accepted (no core type name; acb-kit runs the same check)',
+      'server/src/services/plugins/plugin-service-common.ts': 'plugin types, only from shelf packages validatePluginPackage accepted (no core type name; acb-kit runs the same check)',
       'shared/core/plugin-package.ts': 'a plugin package\'s types; a core type\'s name is refused first (plugin-business-declaration.ts)',
       'server/src/lib/push-check/check.ts': 'compares before / after for breaking changes only; the index decides what is stored',
       'server/src/adapters/sqlite/records.ts': 'the repository write itself, and the startup move to a core version (the core definition)',
