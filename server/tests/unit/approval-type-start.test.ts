@@ -90,6 +90,7 @@ const BAD: Record<string, string> = {
   '最初の状態が承認済み': companyApproval(t => t.replace('initial: pending', 'initial: approved')),
   '最初の状態が差し戻し': companyApproval(t => t.replace('initial: pending', 'initial: sent_back')),
   '差し戻しから作れる': companyApproval(t => t.replace('initial: pending', 'initial: pending\ncreate_states: [sent_back]')),
+  '案として作れる': companyApproval(t => t.replace('initial: pending', 'initial: pending\nproposal_states: [sent_back]')),
   '自分で承認済みにする操作': companyApproval(t => t.replace('---\n# 承認のお願い', 'actions:\n  self_approve: { label: 承認する, from: [pending], to: approved, who: [requested_by] }\n---\n# 承認のお願い')),
   '会社の状態から承認済みへ': companyApproval(t => t.replace('states: [pending, approved, sent_back, stale, withdrawn, failed]', 'states: [pending, approved, sent_back, stale, withdrawn, failed, on_hold]')
     .replace('---\n# 承認のお願い', 'actions:\n  resume: { label: 再開, from: [on_hold], to: approved, who: [assignee] }\n---\n# 承認のお願い')),
