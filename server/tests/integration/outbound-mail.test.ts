@@ -591,7 +591,7 @@ describe('outbound mail', () => {
 
 describe('retention (fake clock)', () => {
   it('the body is deleted 30 days after sent / discarded; the hash, recipients, subject and Gmail id stay', async () => {
-    const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+    const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
     const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
@@ -1096,7 +1096,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect(bytesOf(d.id, sha(drop))).toBeNull()
     expect(bytesOf(d.id, sha(keep))).not.toBeNull()
     // 30 days later the rest goes with the body; the name, size and sha256 stay.
-    const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+    const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
     const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
@@ -1127,7 +1127,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       db.prepare('UPDATE outbound_mail_versions SET created_at = ? WHERE company_id = ? AND message_id = ?').run(new Date(Date.now() - days * DAY).toISOString(), CO, id)
     const deletedAt = (co: string, id: string) => (db.prepare('SELECT bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ?').all(co, id) as Json[]).map(r => r.bytes_deleted_at)
     async function retentionAt(nowMs: number) {
-      const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+      const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
       const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
       const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
       const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
@@ -1521,7 +1521,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   const store = { fixed: null as Json }
 
   beforeAll(async () => {
-    const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+    const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
     const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')

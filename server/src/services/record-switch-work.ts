@@ -19,7 +19,7 @@ import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import type { PluginShelf } from './plugin-shelf'
+import type { PluginShelf } from './plugins'
 
 /** Every automatic path that makes or acts on a record for a member — each asks `decide` (the enumerating test's keys). */
 export const AUTOMATIC_WORK_PATHS = [

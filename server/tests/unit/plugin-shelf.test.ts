@@ -1,5 +1,5 @@
 /**
- * The plugin shelf (adapters/plugin-shelf.ts + services/plugin-shelf.ts,
+ * The plugin shelf (adapters/plugin-shelf.ts + services/plugins/plugin-shelf.ts,
  * `.claude/rules/plugins.md`): only packages that are data and pass the core's
  * rules are used; anything else on the shelf is refused with the folder name
  * and a reason (never the file's content). The fingerprint changes with any
@@ -15,7 +15,7 @@ import { createHash } from 'crypto'
 import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { diskPluginShelf } from '../../src/adapters/plugin-shelf'
-import { createPluginShelf } from '../../src/services/plugin-shelf'
+import { createPluginShelf } from '../../src/services/plugins/plugin-shelf'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const FIXTURES = join(__dirname, '../fixtures/plugins')

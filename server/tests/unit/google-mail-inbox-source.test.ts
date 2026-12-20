@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MailListQuery, MailRead, MailSummary } from '../../src/ports/mail'
 import { googleMailInboxSource, INBOX_POLL_MAX, mailSummaryOf } from '../../src/services/google-mail'
-import { threadPointerOf } from '../../src/services/threads'
+import { threadPointerOf } from '../../src/services/mail/threads'
 
 function summary(k: number, over: Partial<MailSummary> = {}): MailSummary {
   return {

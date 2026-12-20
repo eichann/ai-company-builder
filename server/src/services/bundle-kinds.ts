@@ -24,7 +24,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { currentTypes } from './record-index'
 import { recordReader, type RecordReader } from './record-access'
 import { RECORDS_DISABLED } from './records'
-import type { PluginShelf } from './plugin-shelf'
+import type { PluginShelf } from './plugins'
 import { implementsInterface } from '../../shared/core/record-types'
 
 export interface BundleKindDeps {

@@ -1,5 +1,5 @@
 /**
- * Outbound mail's retention (services/outbound-mail.ts `cleanupBodies`: bodies and files
+ * Outbound mail's retention (services/mail/outbound-mail.ts `cleanupBodies`: bodies and files
  * 30 days after sent / discarded, files of drafts unchanged for 90 days;
  * `.claude/rules/outbound-mail.md`): once a few seconds after the server
  * starts, then every day — one run per server, each company through its own

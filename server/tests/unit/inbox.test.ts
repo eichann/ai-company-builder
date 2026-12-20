@@ -1,5 +1,5 @@
 /**
- * The inbox (来た連絡, `.claude/rules/inbox.md`): services/inbox.ts over the
+ * The inbox (来た連絡, `.claude/rules/inbox.md`): services/mail/inbox.ts over the
  * real SQLite handle and the engine's service writer, with a fake mail
  * connector registered for the core `mail` role (no Google, no Slack).
  *
@@ -51,7 +51,7 @@ import type { InboxSource } from '../../src/ports/inbox'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, type RecordChange, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, NEEDS_REPLY_NOTE, REPLY_NOT_PICKED_NOTE, SOURCE_GONE_CLOSED_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/inbox'
+import { createInboxService, NEEDS_REPLY_NOTE, REPLY_NOT_PICKED_NOTE, SOURCE_GONE_CLOSED_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/mail/inbox'
 import type { ThreadUnavailableReason } from '../../shared/types/threads'
 import { createOwnAiMakes } from '../../src/services/own-ai-makes'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'

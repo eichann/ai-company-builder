@@ -8,7 +8,7 @@
  *
  * One copy for the push checker (`server/src/lib/push-check/rules.ts`
  * `autorunFindings`, which decodes git's blob as UTF-8 and asks this) and the
- * server's Skill shelf (`server/src/services/skill-shelf.ts`, a company without
+ * server's Skill shelf (`server/src/services/plugins/skill-shelf.ts`, a company without
  * the shared folder), so both refuse exactly the same files.
  *
  * Pure: imports nothing.

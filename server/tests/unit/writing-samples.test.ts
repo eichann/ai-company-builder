@@ -1,5 +1,5 @@
 /**
- * 「返事の下書きを、わたしの書き方に合わせる」 on the server (services/writing-samples.ts, google-writing.ts;
+ * 「返事の下書きを、わたしの書き方に合わせる」 on the server (services/mail/writing-samples.ts, google-writing.ts;
  * shared/core/writing-style.ts). What it protects:
  * - the core asks the role, never a tool: only the connector serving `mail` / `chat` in the member's company now,
  *   and only when it declares the capability `sent_samples` — another registered connector, one serving another
@@ -20,9 +20,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { memberSaid, sendOutcomeOf, type SendOutcome } from '../../shared/core/send-outcome'
 import { resolveRole, type RoleCandidate, type RoleServing } from '../../shared/core/connector-roles'
 import { audienceOfAddresses, createGoogleSentSamples, ownWords } from '../../src/services/google-writing'
-import { createWritingSamples } from '../../src/services/writing-samples'
+import { createWritingSamples } from '../../src/services/mail/writing-samples'
 import { createSlackSentSamples, notASample, parseSlackRef, slackSampleText } from '../../src/services/slack-writing'
-import { createAcbSends, sentByAcb } from '../../src/services/acb-sends'
+import { createAcbSends, sentByAcb } from '../../src/services/mail/acb-sends'
 import type { AcbSend } from '../../src/ports/sent-samples'
 import type { MailMessage, MailReader, MailSummary } from '../../src/ports/mail'
 import type { SentSamplesReader } from '../../src/ports/sent-samples'

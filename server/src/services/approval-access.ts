@@ -20,7 +20,7 @@ import type { Member } from './access'
 import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
 import { BY_PLACE, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
-import { mailReadingOf, NARROWEST_MAIL_READING, type MailReadingDeps } from './mail-reading'
+import { mailReadingOf, NARROWEST_MAIL_READING, type MailReadingDeps } from './mail'
 
 export const APPROVAL_TYPE = 'approval'
 

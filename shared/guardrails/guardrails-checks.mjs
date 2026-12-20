@@ -211,13 +211,13 @@ test('the counter finds the app main process\'s raw console uses; its logger and
  * that). A new file that reads mail adds to the ratchet's count instead (unguarded-calls.mjs).
  */
 const MAIL_READ_FILES = {
-  'server/src/services/contact-threads.ts': 0,
-  'server/src/services/threads.ts': 0,
-  'server/src/services/mail-reading.ts': 0,
+  'server/src/services/mail/contact-threads.ts': 0,
+  'server/src/services/mail/threads.ts': 0,
+  'server/src/services/mail/mail-reading.ts': 0,
   // continueThread's `mayName` and receive's `reporterReads`: whether someone else's 返事のお願い / やりとり may be moved by
   // a message they reported — a decision of the intake, nothing of it is shown or returned.
   // 理由: the intake's own decision, not a read shown to anyone 期限: 2027-03-19 承認: 未
-  'server/src/services/inbox.ts': 2,
+  'server/src/services/mail/inbox.ts': 2,
 }
 
 test('メールの読み出しのファイルに true/false の読み方を足すと落ちる（読み出しは確かめた行を返す関数を通す）', () => {
