@@ -7,7 +7,8 @@
 import type Database from 'better-sqlite3'
 import type { CloudDeliveryRepository, CloudDeliveryRow, CloudDeliveryState } from '../../ports/cloud-runner'
 
-const COLUMNS = 'company_id, id, occurrence_id, attempt, user_id, state, deadline_at, night, minutes, runner_id, external_start_id, pass_hash, run_token_hash, run_id, outcome_code, quota_until, created_at, updated_at'
+const INSERTED = 'id, occurrence_id, attempt, user_id, state, deadline_at, night, minutes, runner_id, external_start_id, pass_hash, run_token_hash, run_id, outcome_code, quota_until, created_at, updated_at'
+const COLUMNS = `company_id, ${INSERTED}`
 type DbRow = {
   company_id: string; id: string; occurrence_id: string; attempt: number; user_id: string; state: CloudDeliveryState; deadline_at: string; night: string; minutes: number
   runner_id: string | null; external_start_id: string | null; pass_hash: string | null; run_token_hash: string | null; run_id: string | null
@@ -34,7 +35,7 @@ export function sqliteCloudDeliveries(conn: Database.Database): CloudDeliveryRep
       // The open indexes (one per occurrence, one per member) and the attempt's uniqueness say "already there" (false); any
       // other constraint (a bad state, a bad code) is a bug and throws.
       try {
-        return conn.prepare(`INSERT INTO ai_cloud_deliveries (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        return conn.prepare(`INSERT INTO ai_cloud_deliveries (company_id, ${INSERTED}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
           row.companyId, row.id, row.occurrenceId, row.attempt, row.userId, row.state, row.deadlineAt, row.night, row.minutes, row.runnerId,
           row.externalStartId, row.passHash, row.runTokenHash, row.runId, row.outcomeCode, row.quotaUntil, row.createdAt, row.updatedAt,
         ).changes === 1
