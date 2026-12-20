@@ -127,6 +127,9 @@ export class AiRunMove<R> {
     // Nothing of it changes afterwards: the row stored is the row the machine made.
     if (before) Object.freeze(before)
     Object.freeze(after)
+    // Its nested values (the run's subject) are the move's own copies, frozen too: a caller's object changed later
+    // does not change what is stored.
+    for (const v of Object.values(after as object)) if (typeof v === 'object' && v !== null) Object.freeze(v)
     Object.freeze(this)
   }
 
@@ -166,8 +169,13 @@ export type AiRunHappening =
   | { kind: 'server_done'; at: string }
 
 export type AiRunNext<R> = { ok: true; move: AiRunMove<R> } | { ok: false; refused: AiRunRefusal }
+/** A run after a move: its own fields kept, its state any of the table's (not the state it was narrowed to before). */
+export type AiRunAfter<R> = Omit<R, AiRunPhaseKey> & AiRunPhase
 
 const refused = <R>(why: AiRunRefusal): AiRunNext<R> => ({ ok: false, refused: why })
+/** A row with its nested plain values copied (a move freezes its own copies, never the caller's objects). */
+const copied = <T extends object>(row: T): T =>
+  Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'object' && v !== null && !Array.isArray(v) ? { ...v } : v])) as T
 
 /** The claim is held now: running, at this generation, and its lease not run out (server time). */
 export function heldAt(run: AiRunPhase & { generation: number }, generation: number, nowMs: number): boolean {
@@ -187,13 +195,13 @@ export function startRun<R extends RunLike>(
     ...fields, state: 'running', deviceId: holder.deviceId, claimExpiresAt: holder.expiresAt, failureClass: null, retryAt: null, closedAt: null,
     generation: 1, attempts: 0, failureCode: null, updatedAt: at,
   } as unknown as R
-  return makeMove(null, row)
+  return makeMove(null, copied(row))
 }
 
 /** The one transition of a run: from its state and what happened, the row it becomes — or why it does not move. */
-export function nextRun<R extends RunLike>(run: R, e: AiRunHappening): AiRunNext<R> {
-  const to = (after: AiRunPhase, more: Partial<AiRunMoving> & Partial<AiRunTake> = {}): AiRunNext<R> =>
-    ({ ok: true, move: makeMove({ generation: run.generation, state: run.state }, { ...run, ...more, ...after, updatedAt: e.at } as R) })
+export function nextRun<R extends RunLike>(run: R, e: AiRunHappening): AiRunNext<AiRunAfter<R>> {
+  const to = (after: AiRunPhase, more: Partial<AiRunMoving> & Partial<AiRunTake> = {}): AiRunNext<AiRunAfter<R>> =>
+    ({ ok: true, move: makeMove({ generation: run.generation, state: run.state }, copied({ ...run, ...more, ...after, updatedAt: e.at }) as AiRunAfter<R>) })
   const givenBack = () => to({ state: 'open', deviceId: null, claimExpiresAt: null, failureClass: null, retryAt: null, closedAt: null }, { attempts: 0, failureCode: null })
   const reconcile = (code: string | null) => to({ state: 'waiting_reconcile', deviceId: null, claimExpiresAt: null, failureClass: 'unknown-result', retryAt: run.retryAt, closedAt: null }, { failureCode: code })
 

@@ -271,7 +271,7 @@ describe('実行の状態を書く道は、遷移の関数を通るものだけ'
     // exported): the files that call them are every writer of a run's state.
     const writes = files(SRC).filter(f => {
       const text = fs.readFileSync(f, 'utf8')
-      return /from '[^']*\/ai-run-machine'/.test(text) && /\b(?:startRun|nextRun)\(/.test(text)
+      return /from '[^']*\/ai-run-machine'/.test(text) && /\b(?:startRun|nextRun)\s*[<(]/.test(text)
     }).map(rel).sort()
     expect(writes).toEqual(['services/ai-runs.ts', 'services/job-occurrences.ts', 'services/job-retry.ts'])
     const machine = fs.readFileSync(path.resolve(SRC, '../../shared/core/ai-run-machine.ts'), 'utf8')
