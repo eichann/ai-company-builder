@@ -1,4 +1,4 @@
-// これを外すと起きる事故：決まった承認のお願いがもう一度承認され、一度だけのはずの外への書き込みが二度走る（N7「一度だけ使う」）
+// これを外すと起きる事故：決まった承認のお願いが表にない状態へ動き、断られたお願いの頼み直しが止まる（#1333）
 /**
  * The state machine of an approval request (承認のお願い): its closed set of states, what a person (or the server
  * after the approved operation) does to it, and the one transition function. Before, the approvals service compared
