@@ -11,9 +11,9 @@
  * (tests/unit/door-paths.test.ts).
  */
 import type { z } from 'zod'
-import type { RecordDetail, RecordQueryResult } from '../../../shared/types/records'
 import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
+import type { HandedDetail, HandedQueryResult } from './handed'
 
 /** The entrances that call the door. The phone page and the official AI join with their own PRs. */
 export type Surface = 'bridge'
@@ -21,11 +21,13 @@ export type OperationKind = 'read' | 'declared-action' | 'approval-request'
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
 // cannot read now, or an operation the caller's declaration does not let this entrance ask for is the one refusal.
+// A read answers with records built from the handed fields only (handed.ts): a field the plugin does not hand to
+// this entrance is neither in an answer nor usable to search or sort by.
 export interface ReadTools {
   /** Records of one type of the scope, through the core's query (its read filters, as the caller). */
-  query(body: { type: string }): Outcome<RecordQueryResult>
+  query(body: { type: string }): Outcome<HandedQueryResult>
   /** A record of the scope the caller can read now, with only its links to records of the scope (no file links); else null. */
-  record(recordId: string): RecordDetail | null
+  record(recordId: string): HandedDetail | null
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
