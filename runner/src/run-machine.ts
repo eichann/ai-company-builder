@@ -19,7 +19,7 @@
 import { parseJobRunResult } from '../../shared/core/jobs'
 import { secretIn } from '../../shared/core/secret-patterns'
 import type { RunnerCli, RunnerEnd } from '../../shared/types/cloud-runs'
-import { answerValue, inputFiles, readCliAnswer, runPrompt, RUN_SKILL_DIR } from './cli'
+import { answerValue, continuationInputs, inputFiles, readCliAnswer, runPrompt, RUN_SKILL_DIR } from './cli'
 import { toBase64, utf8 } from './bytes'
 import { checkPinnedSkill } from './skill'
 import type { AcbApi, CliProvider, FinishBody, RunnerLog, Workspace } from './ports'
@@ -174,6 +174,8 @@ export function createRunMachine(deps: MachineDeps) {
       log.line('runner.claimed', { run: run.runId, generation: run.generation, inputs: c.inputs.length, minutes })
 
       if (c.inputs.length === 0) return finishOnce(run, { outcome: 'done', jobResult: 'nothing' }, 'nothing-found')
+      // A continuation (Level 2–3): the confirmed meetings are read as their notes, never again; the rest as they are.
+      const inputs = continuationInputs(c.inputs, c.confirmed)
       if (nowMs >= run.deadlineMs) return ended('out-of-time', run.runId, 'TIME_LIMIT')
 
       // The procedure, at the version the job was approved with, or the AI is not started.
@@ -186,7 +188,7 @@ export function createRunMachine(deps: MachineDeps) {
       try {
         await workspace.prepare([
           ...files.map(f => ({ path: `${RUN_SKILL_DIR}/${f.path}`, bytes: f.bytes })),
-          ...inputFiles(c.inputs).map(f => ({ path: f.path, bytes: utf8(f.text) })),
+          ...inputFiles(inputs).map(f => ({ path: f.path, bytes: utf8(f.text) })),
         ])
       } catch {
         return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')
@@ -206,7 +208,7 @@ export function createRunMachine(deps: MachineDeps) {
       // never by claiming again while an earlier CLI may still be writing into the folder.
       await deps.save(started)
       try {
-        await workspace.start(deps.cli.command(runPrompt(c.inputs.length), (run.deadlineMs - launchMs) / 1000))
+        await workspace.start(deps.cli.command(runPrompt(inputs.length), (run.deadlineMs - launchMs) / 1000))
       } catch {
         await workspace.stop().catch(() => undefined)
         return finishOnce(started, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')

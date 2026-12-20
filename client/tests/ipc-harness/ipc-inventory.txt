@@ -37,6 +37,8 @@ contract.invoke afterMeeting:read
 contract.invoke agent-interaction:list
 contract.invoke agent-interaction:respond
 contract.invoke aiTurns:claim
+contract.invoke aiTurns:jobContinuable
+contract.invoke aiTurns:jobHandOver
 contract.invoke aiTurns:jobTurns
 contract.invoke aiTurns:outsideWorkTurns
 contract.invoke aiTurns:pluginTurns
@@ -697,6 +699,7 @@ contract.type ElectronAPI.gitRevertFile = gitRevertFile: Invoke<'git:revertFile'
 contract.type ElectronAPI.gitSetupCompanyRemote = gitSetupCompanyRemote: Invoke<'git:setupCompanyRemote'>
 contract.type ElectronAPI.gitSync = gitSync: Invoke<'git:sync'>
 contract.type ElectronAPI.gitUnsharedLargeFiles = gitUnsharedLargeFiles: Invoke<'git:unsharedLargeFiles'>
+contract.type ElectronAPI.handJobRunToCloud = handJobRunToCloud: Invoke<'aiTurns:jobHandOver'>
 contract.type ElectronAPI.handTomariReview = handTomariReview: Invoke<'tomari:reviewHandOff'>
 contract.type ElectronAPI.hasApiKey = hasApiKey: Invoke<'config:hasApiKey'>
 contract.type ElectronAPI.inviteToRecord = inviteToRecord: Invoke<'minutes:invite'>
@@ -707,6 +710,7 @@ contract.type ElectronAPI.linkMinutesBundle = linkMinutesBundle: Invoke<'minutes
 contract.type ElectronAPI.linkRecordToRecord = linkRecordToRecord: Invoke<'tasks:linkRecord'>
 contract.type ElectronAPI.listBrowserPlans = listBrowserPlans: Invoke<'browserPlans:list'>
 contract.type ElectronAPI.listChatWindows = listChatWindows: Invoke<'chatWindow:list'>
+contract.type ElectronAPI.listContinuableJobRuns = listContinuableJobRuns: Invoke<'aiTurns:jobContinuable'>
 contract.type ElectronAPI.listJobTurns = listJobTurns: Invoke<'aiTurns:jobTurns'>
 contract.type ElectronAPI.listOutsideWorkTurns = listOutsideWorkTurns: Invoke<'aiTurns:outsideWorkTurns'>
 contract.type ElectronAPI.listOwnBrokerKeys = listOwnBrokerKeys: Invoke<'brokerKeys:list'>
@@ -1056,6 +1060,8 @@ contract.type IpcInvokeChannels.'afterMeeting:read' = 'afterMeeting:read': { arg
 contract.type IpcInvokeChannels.'agent-interaction:list' = 'agent-interaction:list': { args: []; result: AgentInteractionRequest[] }
 contract.type IpcInvokeChannels.'agent-interaction:respond' = 'agent-interaction:respond': { args: [id: string, response: AgentInteractionResponse]; result: boolean }
 contract.type IpcInvokeChannels.'aiTurns:claim' = 'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string]; result: AiTurnClaimResult }
+contract.type IpcInvokeChannels.'aiTurns:jobContinuable' = 'aiTurns:jobContinuable': { args: [companyId: string]; result: Array<{ jobId: string; occurrenceId: string }> }
+contract.type IpcInvokeChannels.'aiTurns:jobHandOver' = 'aiTurns:jobHandOver': { args: [companyId: string, occurrenceId: string]; result: { ok: true } | { ok: false; reason: string } }
 contract.type IpcInvokeChannels.'aiTurns:jobTurns' = 'aiTurns:jobTurns': { args: [companyId: string]; result: QueuedJobTurn[] }
 contract.type IpcInvokeChannels.'aiTurns:outsideWorkTurns' = 'aiTurns:outsideWorkTurns': { args: [companyId: string]; result: QueuedOutsideWork[] }
 contract.type IpcInvokeChannels.'aiTurns:pluginTurns' = 'aiTurns:pluginTurns': { args: [companyId: string]; result: QueuedPluginStep[] }
@@ -1504,6 +1510,8 @@ main.handle afterMeeting:read @ features/after-meeting/ipc.ts (companyId, rootPa
 main.handle agent-interaction:list @ features/agent-interactions/ipc.ts ()
 main.handle agent-interaction:respond @ features/agent-interactions/ipc.ts (id: string, response: AgentInteractionResponse)
 main.handle aiTurns:claim @ features/ai-turns/ipc.ts (companyId, recordId, expectedVersion, conversationId, companyRoot)
+main.handle aiTurns:jobContinuable @ features/ai-turns/ipc.ts (companyId)
+main.handle aiTurns:jobHandOver @ features/ai-turns/ipc.ts (companyId, occurrenceId)
 main.handle aiTurns:jobTurns @ features/ai-turns/ipc.ts (companyId)
 main.handle aiTurns:outsideWorkTurns @ features/ai-turns/ipc.ts (companyId)
 main.handle aiTurns:pluginTurns @ features/ai-turns/ipc.ts (companyId)
@@ -2290,6 +2298,8 @@ preload gitSync -> invoke git:sync($0, $1, $2)
 preload gitSync : (repoPath: string, companyId: string, commitMessage: string) => Promise<GitResult>
 preload gitUnsharedLargeFiles -> invoke git:unsharedLargeFiles($0)
 preload gitUnsharedLargeFiles : (repoPath: string) => Promise<{ success: boolean; files: string[]; }>
+preload handJobRunToCloud -> invoke aiTurns:jobHandOver($0, $1)
+preload handJobRunToCloud : (companyId: string, occurrenceId: string) => Promise<{ ok: true; } | { ok: false; reason: string; }>
 preload handTomariReview -> invoke tomari:reviewHandOff($0, $1, $2, $3)
 preload handTomariReview : (companyId: string, document: string, words: string, markId: string) => Promise<TomariReviewResult>
 preload hasApiKey -> invoke config:hasApiKey()
@@ -2310,6 +2320,8 @@ preload listBrowserPlans -> invoke browserPlans:list($0)
 preload listBrowserPlans : (companyId: string) => Promise<BrowserPlanListResult>
 preload listChatWindows -> invoke chatWindow:list()
 preload listChatWindows : () => Promise<ChatWindowInfo[]>
+preload listContinuableJobRuns -> invoke aiTurns:jobContinuable($0)
+preload listContinuableJobRuns : (companyId: string) => Promise<{ jobId: string; occurrenceId: string; }[]>
 preload listJobTurns -> invoke aiTurns:jobTurns($0)
 preload listJobTurns : (companyId: string) => Promise<QueuedJobTurn[]>
 preload listOutsideWorkTurns -> invoke aiTurns:outsideWorkTurns($0)

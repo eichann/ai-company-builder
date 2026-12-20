@@ -39,7 +39,7 @@ const turn = (over: Record<string, unknown> = {}) => ({
   checkSince: '2026-11-10T00:00:00.000Z', procedure: { source: 'company_skill', skill: 'interview-report', fingerprint: 'b'.repeat(40) }, grant: GRANT, ...over,
 })
 
-function fakeServer(opts: { claim?: number; claimCode?: string; renew?: number; finish?: number; createdAt?: string; serverNow?: string; serverAheadMs?: number; noServerTime?: boolean; claimAnswerDelayMs?: number; renewAfterStart?: number; autoRun?: boolean; turnOver?: Record<string, unknown> } = {}) {
+function fakeServer(opts: { claim?: number; claimCode?: string; renew?: number; finish?: number; createdAt?: string; serverNow?: string; serverAheadMs?: number; noServerTime?: boolean; claimAnswerDelayMs?: number; renewAfterStart?: number; autoRun?: boolean; turnOver?: Record<string, unknown>; handover?: number } = {}) {
   const calls: Array<{ method: string; path: string; body: Record<string, unknown> }> = []
   let renews = 0
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -63,6 +63,9 @@ function fakeServer(opts: { claim?: number; claimCode?: string; renew?: number; 
     if (p === '/ai-runs/run-j1/renew' && opts.renewAfterStart && renews++ > 0) return json(opts.renewAfterStart, {})
     if (p === '/ai-runs/run-j1/renew') return (opts.renew ?? 200) === 200 ? json(200, { data: { run: { id: 'run-j1', generation: 1 } } }) : json(opts.renew as number, {})
     if (p === '/ai-runs/run-j1/finish') return json(opts.finish ?? 200, opts.finish ? { code: 'RUN_SUPERSEDED' } : { data: {} })
+    // クラウド実行 Level 2: a step and the hand-over (the server's rules are its own tests: cloud-continue.test.ts).
+    if (p === '/job-runs/run-j1/steps') return json(201, { data: { step: { key: body.key, note: body.note }, created: true } })
+    if (p === '/job-runs/run-j1/handover') return (opts.handover ?? 200) === 200 ? json(200, { data: { run: { id: 'run-j1', state: 'open' } } }) : json(opts.handover as number, { code: 'HANDOVER_REFUSED' })
     return json(404, { code: 'NOT_FOUND' })
   }) as typeof fetch
   return { calls, fetch }
@@ -786,4 +789,53 @@ test('a job turn gets no broker variables: no one is there, so no pass to the re
   } finally {
     server.server.close()
   }
+})
+
+// クラウド実行 Level 2 (「自動」の仕事): the run keeps each meeting's note on ACB, and ［クラウドで続ける］ hands it over.
+const MEETING_GRANT: JobGrant = {
+  tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 30, runsPerDay: 1 },
+}
+const autoTurn = { cloudContinue: true, check: { kind: 'new_meetings', titleWords: [] }, grant: MEETING_GRANT, meetings: [{ id: 'meeting-0000000000000001', title: '商談', at: '2026-11-10T01:00:00.000Z' }] }
+
+test('「自動」の仕事の実行だけが会議のまとめを残せ、引き受けた世代を添えて送る（ほかの仕事には道具が無い）', async () => {
+  const server = fakeServer({ turnOver: autoTurn })
+  const { claims } = claimsFor(server)
+  await claims.jobTurns(COMPANY)
+  assert.ok((await claims.claim(COMPANY, OCC, 1, 'conv-job-00001')).claimed)
+  const step = claims.jobStepper('conv-job-00001')
+  assert.ok(step)
+  assert.equal(await step({ meetingId: 'meeting-0000000000000001', note: 'A社：予算の上限が未定。' }), null)
+  assert.deepEqual(server.calls.filter(c => c.path === '/job-runs/run-j1/steps').map(c => c.body), [{ generation: 1, key: 'meeting-0000000000000001', note: 'A社：予算の上限が未定。' }])
+  assert.equal(claims.jobStepper('conv-other-0001'), null)
+
+  const plain = fakeServer()
+  const other = claimsFor(plain).claims
+  await other.jobTurns(COMPANY)
+  assert.ok((await other.claim(COMPANY, OCC, 1, 'conv-job-00002')).claimed)
+  assert.equal(other.jobStepper('conv-job-00002'), null)
+  assert.deepEqual(other.jobContinuable(COMPANY), [])
+})
+
+test('［クラウドで続ける］：持っている世代で頼み、通ったら AI を止め、この PC からは何も終わらせない。断られたらこの PC のまま', async () => {
+  const server = fakeServer({ turnOver: autoTurn })
+  const { claims, stopped } = claimsFor(server)
+  await claims.jobTurns(COMPANY)
+  assert.ok((await claims.claim(COMPANY, OCC, 1, 'conv-job-00001')).claimed)
+  assert.deepEqual(claims.jobContinuable(COMPANY), [{ jobId: `job.${'2'.repeat(32)}`, occurrenceId: OCC }])
+  assert.deepEqual(await claims.jobHandOver(COMPANY, OCC), { ok: true })
+  assert.deepEqual(server.calls.filter(c => c.path === '/job-runs/run-j1/handover').map(c => c.body), [{ generation: 1 }])
+  assert.deepEqual(stopped, ['conv-job-00001'])
+  assert.deepEqual(claims.jobContinuable(COMPANY), [])
+  assert.deepEqual(await claims.settle(COMPANY, OCC), { outcome: 'put-back' })
+  assert.deepEqual(finishes(server), [])
+
+  const refusing = fakeServer({ turnOver: autoTurn, handover: 409 })
+  const second = claimsFor(refusing)
+  await second.claims.jobTurns(COMPANY)
+  assert.ok((await second.claims.claim(COMPANY, OCC, 1, 'conv-job-00002')).claimed)
+  const r = await second.claims.jobHandOver(COMPANY, OCC)
+  assert.equal(r.ok, false)
+  assert.deepEqual(second.stopped, [])
+  assert.deepEqual(await second.claims.settle(COMPANY, OCC), { outcome: 'put-back' })
+  assert.deepEqual(finishes(refusing), [{ generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'UNFINISHED' } }])
 })

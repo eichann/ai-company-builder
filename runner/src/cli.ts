@@ -30,6 +30,18 @@ export function inputFiles(inputs: readonly RunInput[]): Array<{ path: string; t
   }))
 }
 
+/**
+ * A continuation's inputs (クラウド実行 Level 2–3): the meetings not confirmed yet, then each confirmed meeting as its note (what
+ * the earlier holder wrote, still outside data) — so the one result covers every meeting, and a run whose meetings were all
+ * confirmed still makes it from the notes (never 「nothing」).
+ */
+export function continuationInputs(inputs: readonly RunInput[], confirmed: ReadonlyArray<{ key: string; note: string }> = []): RunInput[] {
+  const done = new Map(confirmed.map(s => [s.key, s.note]))
+  const left = inputs.filter(m => !done.has(m.id))
+  const notes = inputs.filter(m => done.has(m.id)).map(m => ({ id: m.id, title: `${m.title}（まとめ済み）`, at: m.at, text: `この会議は前の実行でまとめ済みです。まとめ：\n${done.get(m.id) as string}` }))
+  return [...left, ...notes]
+}
+
 export function runPrompt(inputCount: number): string {
   return [
     `あなたは担当者の代わりに、決まった手順を1回だけ実行します。人はいません。質問や確認はできません。`,

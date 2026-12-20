@@ -6,7 +6,7 @@ import { createDriveTools, type DrivePicking } from '../features/google/drive'
 import { createInboxTools } from '../features/inbox/tools'
 import { createFreeSlotsTools } from '../features/calendar/free-slots-tool'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
-import { createJobReportTools } from '../features/ai-turns/job-report-tool'
+import { createJobReportTools, createJobStepTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
 import type { PathGuard } from '../features/ports'
 import type { PrivateFolderGuards } from '../features/private-folders/guards'
@@ -29,6 +29,8 @@ export interface RecordToolProviderDeps {
   privateFolders: Pick<PrivateFolderGuards, 'readable'>
   /** A scheduled job's run held for this consultation: its `job_report` (main's claim); null for any other consultation. */
   jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
+  /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
+  jobStep?: (conversationId: string) => ((input: { meetingId: string; note: string }) => Promise<string | null>) | null
   /** A scheduled job's run held for this consultation: its write area (drive_put reads only from there); null otherwise. */
   jobWriteArea?: (conversationId: string) => JobWriteArea | null
   /** A set watch's run held for this consultation (4b-4 PR5): its `proposal_folder` and `job_report`; null otherwise. */
@@ -139,6 +141,9 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // A scheduled job's run (jobs.md): its one report, only in the consultation main holds the run for.
   const report = turn.conversationId ? deps.jobReport?.(turn.conversationId) ?? null : null
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))
+  // An `auto` job's run (クラウド実行 Level 2–3): one meeting's note at a time, kept on ACB for whoever continues the run.
+  const step = turn.conversationId ? deps.jobStep?.(turn.conversationId) ?? null : null
+  if (step) providers.push(() => Promise.resolve(createJobStepTools(step)))
   // A set watch's run (4b-4 PR5): its folder and its judgement, only in the consultation main holds that run for.
   const setTools = turn.conversationId ? deps.jobSetTools?.(turn.conversationId) ?? null : null
   if (setTools) providers.push(() => Promise.resolve(setTools))

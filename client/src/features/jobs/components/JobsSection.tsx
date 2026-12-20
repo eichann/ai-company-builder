@@ -4,6 +4,7 @@
 import { Suspense, lazy, useState } from 'react'
 import { SpinnerGap } from '@phosphor-icons/react'
 import { Button, Callout, Card, SectionHeader, SubHeading } from '../../../shared/ui/primitives'
+import { CloudHandOver } from './CloudHandOver'
 import { JobOccurrences } from './JobOccurrences'
 import { JobProposals } from './JobProposals'
 import { RewatchPicker } from './RewatchPicker'
@@ -73,6 +74,8 @@ export function JobsSection({ companyId }: { companyId: string }) {
                     {/* A set watch has no slot: it runs when a matching record comes (its occurrences are seen only by attendees). */}
                     {isSetTrigger(job.trigger) && job.waiting === null && <span className="text-text-muted">次は、条件に合う会議が来たとき</span>}
                     {placeLine(job) && <span className="w-full text-small text-zinc-500">{placeLine(job)}</span>}
+                    {/* クラウド実行 Level 2: a 「自動」 job whose run this PC holds now can be handed to the member's cloud runner. */}
+                    {job.placement === 'auto' && job.waiting === null && <CloudHandOver companyId={companyId} jobId={job.id} />}
                     {/* Said before resuming too: what came while paused never runs afterwards (jobs.md "Paused / stopped"). */}
                     {job.state === 'paused' && <span data-paused-note className="w-full text-small text-text-muted">{jobPausedText(job.trigger)}</span>}
                     {job.chainStopped && (

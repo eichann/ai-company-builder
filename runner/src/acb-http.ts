@@ -88,6 +88,9 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { authorization():
         claimExpiresAt: typeof run.claimExpiresAt === 'string' ? run.claimExpiresAt : null,
         minutes: typeof limits.minutes === 'number' ? limits.minutes : 0,
         procedure: isObj(turn.procedure) ? turn.procedure as unknown as JobProcedure : null,
+        confirmed: Array.isArray(turn.confirmed)
+          ? turn.confirmed.filter(isObj).filter(s => typeof s.key === 'string' && typeof s.note === 'string').map(s => ({ key: s.key as string, note: s.note as string })).slice(0, 50)
+          : [],
         inputs: meetings.map(m => ({
           id: String(m.id ?? ''), title: String(m.title ?? ''), at: typeof m.at === 'string' ? m.at : null,
           text: typeof m.text === 'string' ? m.text : null,
