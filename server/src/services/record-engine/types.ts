@@ -198,7 +198,7 @@ export interface ActorInput {
   runGeneration?: number | null
   /**
    * For a person: the plugin screen the call came through (its bridge, plan 4b B6;
-   * services/plugins/plugin-bridge.ts sets it, never a body). The action's `via` must
+   * services/operations/door.ts sets it, never a body). The action's `via` must
    * then include `plugin`; the ledger keeps it.
    */
   via?: LedgerVia | null

@@ -1,7 +1,8 @@
 /**
  * A plugin screen's bridge, the server end (plan 4b B6 「橋の関所」,
  * `.claude/rules/plugin-frame.md`). Mounted at /api/companies/:companyId.
- * Contract: shared/types/plugin-bridge.ts; rules: services/plugins/plugin-bridge.ts.
+ * Contract: shared/types/plugin-bridge.ts; rules: the operations' one door (services/operations/door.ts).
+ * An entrance only calls the door (tests/unit/door-paths.test.ts).
  *
  *   POST /plugin-bridge   { pluginId, version, op, args }   any member, with their session
  *
@@ -17,7 +18,7 @@ import { body, companyMember } from './guards'
 import { refusal } from './respond'
 
 export const pluginBridgeRoute = new Hono()
-const { pluginBridge } = services
+const { operationsDoor } = services
 
 const BridgeCall = z.object({
   pluginId: z.string().min(1).max(40),
@@ -27,7 +28,7 @@ const BridgeCall = z.object({
 }).strict()
 
 pluginBridgeRoute.post('/plugin-bridge', companyMember, body(BridgeCall), async (c) => {
-  const result = await pluginBridge.call(c.var.member, c.var.body)
+  const result = await operationsDoor.bridge(c.var.member, c.var.body)
   if (!result.ok) return refusal(c, result)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: result.value.value }, result.value.status)
