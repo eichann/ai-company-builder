@@ -605,6 +605,9 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/approvals/:approvalId/send-back', w => ({ path: `${C(w)}/approvals/approval-nosuch001/send-back`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/approvals/:approvalId/withdraw', w => ({ path: `${C(w)}/approvals/approval-nosuch001/withdraw`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/approvals/:approvalId/same-as', w => ({ path: `${C(w)}/approvals/approval-nosuch001/same-as`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/approval-batches', w => ({ path: `${C(w)}/approval-batches` }), [200, 200, 200, 200, 404, 401]),
+  r('POST /api/companies/:companyId/approval-batches/:key/approve', w => ({ path: `${C(w)}/approval-batches/day:2026-12-21/approve`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/approval-batches/:key/send-back', w => ({ path: `${C(w)}/approval-batches/day:2026-12-21/send-back`, body: {} }), [400, 400, 400, 400, 404, 401]),
   // 「管理する人に頼む」 (approvals.md "Skills asked to be shared"): any member asks and reads their own; the files only for whoever may approve.
   r('GET /api/companies/:companyId/skill-asks', w => ({ path: `${C(w)}/skill-asks` }), [200, 200, 200, 200, 404, 401]),
   r('POST /api/companies/:companyId/skill-asks', w => ({ path: `${C(w)}/skill-asks`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -814,6 +817,8 @@ const MATRIX: Row[] = [
   // Business roles (plan C3, plugin-roles.md): the company's assignment is owner/admin; a まとまり's override
   // also its department's manager (the plugin and the まとまり are looked up first: 404 for everyone here).
   r('GET /api/companies/:companyId/plugins/:pluginId/roles', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles` }), [404, 404, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/plugins/:pluginId/money-batches', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches` }), [404, 404, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches/amount`, body: {} }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles/approver`, body: {} }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role/bundles/:recordId', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles/approver/bundles/deal-nosuch01`, body: {} }), [404, 404, 404, 404, 404, 401]),
   // A business plugin's steps (plan C5, plugin-steps.md): the company's Skill per step is owner/admin; a member's
@@ -1134,6 +1139,8 @@ const CROSS: CrossRow[] = [
   // lane C ▼
   x('GET /api/companies/:companyId/plugins/:pluginId/package/:version', (w, id) => ({ path: `${C(w)}/plugins/${id}/package/0.1.0` }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/plugins/:pluginId/roles', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles` }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/money-batches', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches` }), w => w.other.plugin, 'no-such-plugin'),
+  x('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches/amount`, body: { thresholdYen: 1000, window: 'day' } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles/approver`, body: { userIds: [] } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role/bundles/:recordId', (w, id) => ({ path: `${C(w)}/plugins/other-sales/roles/approver/bundles/${id}`, body: { userIds: [] } }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/plugins/:pluginId/step-skills', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills` }), w => w.other.plugin, 'no-such-plugin'),
@@ -1203,6 +1210,8 @@ const CROSS: CrossRow[] = [
  * other route with a parameter beyond the company must have a CROSS row.
  */
 const NOT_OBJECT_IDS: Record<string, string> = {
+  'POST /api/companies/:companyId/approval-batches/:key/approve': 'a window key (day:2026-12-21), not an object: each item is read through this company\'s approvals (approval-batches.test.ts)',
+  'POST /api/companies/:companyId/approval-batches/:key/send-back': 'a window key (day:2026-12-21), not an object: each item is read through this company\'s approvals (approval-batches.test.ts)',
   'GET /api/cloud-runner/minutes/:meetingId': 'the cloud runner: the company, member and occurrence come from its pass, and only a meeting its turn found is read (cloud-runner.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/history': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/samples': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
