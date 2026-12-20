@@ -37,7 +37,7 @@ import { RECORD_ID_RE } from './records'
  * that announced it reads that schema (`JOB_SCHEMAS_HEADER`): the screens announce what they can show (`ADMIN_JOB_SCHEMAS` /
  * `APP_JOB_SCHEMAS`), never this list.
  */
-export const JOB_SCHEMAS = [1, 2, 3, 4, 5] as const
+export const JOB_SCHEMAS = [1, 2, 3, 4, 5, 6] as const
 export type JobSchema = typeof JOB_SCHEMAS[number]
 /** The schema of a job a member proposed (jobs.md "Member proposals"): schema 1's content plus `origin`. */
 export const JOB_PROPOSAL_SCHEMA = 4
@@ -45,6 +45,22 @@ export const JOB_PROPOSAL_SCHEMA = 4
 export const JOB_PROPOSAL_ORIGIN = 'member_proposal'
 /** The schema of a set watch (「これから来る、条件に合うもの全部」, jobs.md "The set watch (schema 5)"). */
 export const JOB_SET_WATCH_SCHEMA = 5
+/**
+ * The schema of a job allowed to run in the cloud (クラウド実行 Level 1, owner decisions 2026-12-19/20): schema 1's time of day,
+ * the `new_meetings` check, a Skill of the Skill shelf pinned at its version, run by **the responsible person's own cloud
+ * runner** (placement `cloud`) on **their own subscription** (`subscription: 'member'`), and nothing but the one やること only
+ * they see. Every other power is refused here (`parseJobDefinition`): files on a PC (`new_files`, reads, writes), sending or
+ * drafting outside, a place outside, a browser, a plugin's code, any route but the found meetings' minutes. A job of any other
+ * schema never runs in the cloud (its placement stays what it was: `a` is the member's PC).
+ */
+export const JOB_CLOUD_SCHEMA = 6
+/**
+ * Whose subscription a cloud run uses (part of what the responsible person consents to): `member` — their own (ACB never
+ * collects or sees its login; the runner holds it). When it runs out, the run waits for it to come back: it never moves to a
+ * paid road by itself. A company's own API is a later value here (and a new consent); none is opened today.
+ */
+export const JOB_CLOUD_SUBSCRIPTIONS = ['member'] as const
+export type JobCloudSubscription = typeof JOB_CLOUD_SUBSCRIPTIONS[number]
 
 /** A job's state: a draft until first approved; paused / retired keep it from running. */
 export type JobState = 'draft' | 'active' | 'paused' | 'retired'
@@ -340,8 +356,12 @@ export type JobRun =
   | { kind: 'operation'; operation: 'create_task'; title: string; dueBusinessDays: number | null }
   | { kind: 'procedure'; procedure: JobProcedure }
 
-/** `e`: the server's own core operation. `a`: the responsible person's PC. (`b`, `c` later.) */
-export const JOB_PLACEMENTS = ['e', 'a'] as const
+/**
+ * `e`: the server's own core operation. `a`: the responsible person's PC. `cloud` (schema 6 only, `JOB_CLOUD_SCHEMA`): the
+ * responsible person's own cloud runner, a stand-in for their PC (the server still runs no AI). (`b`, `c` stay reserved for
+ * what they were set aside for: never this.)
+ */
+export const JOB_PLACEMENTS = ['e', 'a', 'cloud'] as const
 export type JobPlacement = typeof JOB_PLACEMENTS[number]
 
 /** A missed occurrence: only the latest one runs (`latest_only`), or none (`skip`); either expires. */
@@ -403,6 +423,8 @@ export interface JobDefinition {
   grant: JobGrant
   /** Schema 4 only (and required there): the job came from a member's proposal (jobs.md "Member proposals"). */
   origin?: typeof JOB_PROPOSAL_ORIGIN
+  /** Schema 6 only (and required there): whose subscription the cloud run uses (`JOB_CLOUD_SUBSCRIPTIONS`). */
+  subscription?: JobCloudSubscription
   /**
    * Schema 5 only (and required there): the reasons the procedure's Skill declares for its judgement (`decision.json`, read by
    * the server from the pinned tree when the version is made — never the caller's). A run's report names one of them (PR3).
@@ -881,8 +903,11 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   const proposal = input.schema === JOB_PROPOSAL_SCHEMA
   // Schema 5 (the set watch) carries its Skill's reasons, and only schema 5 may.
   const setWatch = input.schema === JOB_SET_WATCH_SCHEMA
-  const keys = ['schema', 'name', 'actingUser', 'trigger', 'check', 'run', 'placement', 'missed', 'grant', ...(proposal ? ['origin'] : []), ...(setWatch ? ['decision'] : [])]
+  // Schema 6 (a cloud run) carries whose subscription it uses, and only schema 6 may.
+  const cloud = input.schema === JOB_CLOUD_SCHEMA
+  const keys = ['schema', 'name', 'actingUser', 'trigger', 'check', 'run', 'placement', 'missed', 'grant', ...(proposal ? ['origin'] : []), ...(setWatch ? ['decision'] : []), ...(cloud ? ['subscription'] : [])]
   keysExactly(input, keys, 'definition', problems)
+  if (cloud && Object.prototype.hasOwnProperty.call(input, 'subscription') && !(JOB_CLOUD_SUBSCRIPTIONS as readonly unknown[]).includes(input.subscription)) problems.push('subscription.BAD')
   if (proposal && Object.prototype.hasOwnProperty.call(input, 'origin') && input.origin !== JOB_PROPOSAL_ORIGIN) problems.push('origin.BAD')
   const decision = setWatch && Object.prototype.hasOwnProperty.call(input, 'decision') ? parseJobDecision(input.decision) : null
   if (setWatch && Object.prototype.hasOwnProperty.call(input, 'decision') && !decision) problems.push('decision.BAD')
@@ -899,9 +924,10 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   const grant = parseGrant(input.grant, problems)
   if (problems.length > 0 || !trigger || !check || !run || !missed || !grant) return { ok: false, problems: problems.length ? problems : ['BAD'] }
   const placement = input.placement as JobPlacement
-  // What runs where: a server operation on the server, a procedure on the PC.
+  // What runs where: a server operation on the server, a procedure on the PC — or, in schema 6 only, in the cloud.
   if (run.kind === 'operation' && placement !== 'e') problems.push('placement.OPERATION_RUNS_ON_SERVER')
-  if (run.kind === 'procedure' && placement !== 'a') problems.push('placement.PROCEDURE_RUNS_ON_PC')
+  if (run.kind === 'procedure' && placement !== (cloud ? 'cloud' : 'a')) problems.push(cloud ? 'placement.CLOUD_SCHEMA_RUNS_IN_CLOUD' : 'placement.PROCEDURE_RUNS_ON_PC')
+  if (cloud) cloudProblems(trigger, check, run, grant, problems)
   // D6: the clock alone never runs the AI — a procedure needs a check without the AI first.
   if (run.kind === 'procedure' && check.kind === 'none') problems.push('check.REQUIRED_FOR_PROCEDURE')
   // The server's operation runs no AI: it needs no AI powers, reads nothing on a PC (and so puts nothing outside:
@@ -946,8 +972,34 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
     definition: {
       schema: input.schema as JobSchema, name, actingUser: input.actingUser as string, trigger, check, run, placement, missed, grant,
       ...(proposal ? { origin: JOB_PROPOSAL_ORIGIN } : {}), ...(setWatch && decision ? { decision } : {}),
+      ...(cloud ? { subscription: input.subscription as JobCloudSubscription } : {}),
     },
   }
+}
+
+/**
+ * What a cloud run may be (schema 6, クラウド実行 Level 1): the first and only kind is the 「新しい会議」 check at a time of
+ * day, a Skill of the Skill shelf pinned at its version, the found meetings' minutes as its only read, and the one やること
+ * only the responsible person sees as its only result. Refused: anything that needs the member's PC (`new_files`, files read
+ * or written there), anything that goes outside (a mail draft, a place outside), any other route or tool (a browser, a
+ * plugin's code or call), a company Skill of the shared folder (read from a PC's checkout).
+ */
+function cloudProblems(trigger: JobTrigger, check: JobCheck, run: JobRun, grant: JobGrant, problems: string[]): void {
+  if (!isTimeTrigger(trigger)) problems.push('trigger.CLOUD_TIME_ONLY')
+  if (check.kind !== 'new_meetings') problems.push('check.CLOUD_NEW_MEETINGS_ONLY')
+  if (run.kind !== 'procedure' || run.procedure.source !== 'shelf_skill') problems.push('run.CLOUD_SHELF_SKILL_ONLY')
+  if (grant.tools.length !== 1 || grant.tools[0] !== 'records') problems.push('grant.tools.CLOUD_RECORDS_ONLY')
+  if (grant.routes.length !== 1 || grant.routes[0] !== JOB_MINUTES_ROUTE) problems.push('grant.routes.CLOUD_MINUTES_ONLY')
+  if (grant.creates.length !== 1 || grant.creates[0] !== 'task') problems.push('grant.creates.CLOUD_TASK_ONLY')
+  if (grant.reads.paths.length > 0 || grant.reads.skills !== undefined) problems.push('grant.reads.CLOUD_NONE')
+  if (grant.writes.area !== 'none') problems.push('grant.writes.CLOUD_NONE')
+  if (grant.outbound !== 'none') problems.push('grant.outbound.CLOUD_NONE')
+  if (grant.deliverTo) problems.push('grant.deliverTo.CLOUD_NONE')
+}
+
+/** A job allowed to run in the cloud (schema 6, placement `cloud`). */
+export function isCloudJob(definition: Pick<JobDefinition, 'schema' | 'placement'>): boolean {
+  return definition.schema === JOB_CLOUD_SCHEMA && definition.placement === 'cloud'
 }
 
 /** The canonical text of a whole definition (its version's fingerprint is sha256 of it). */
@@ -968,6 +1020,14 @@ export function jobConsentCanonical(definition: JobDefinition): string {
     return canonicalJson({
       actingUser: definition.actingUser, run: definition.run, placement: definition.placement, grant: definition.grant,
       trigger: definition.trigger, check: definition.check, decision: definition.decision ?? null,
+    })
+  }
+  // A cloud run (schema 6): where it runs, whose subscription, and which meetings it reads (the check's words) are consented
+  // to with who, what and the grant — a change to any of them is a new 受け取る (and running it on the PC again is too).
+  if (definition.schema === JOB_CLOUD_SCHEMA) {
+    return canonicalJson({
+      actingUser: definition.actingUser, run: definition.run, placement: definition.placement, grant: definition.grant,
+      check: definition.check, subscription: definition.subscription ?? null,
     })
   }
   // Schema 1: byte for byte what it always was (a time job's name or time change needs no new acceptance).

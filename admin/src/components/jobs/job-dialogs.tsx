@@ -26,7 +26,7 @@ import {
 import { useQuery } from '@/lib/use-query'
 import { JOB_NEEDS_NEWER_SCREEN, isRecordTrigger, isSetTrigger, type JobDefinition, type JobWeekday } from '../../../../shared/core/jobs'
 import {
-  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, SET_WATCH_SEEN_NOTE, jobCheckText, jobEventStateText, jobGrantLines, jobMissedText, jobPlacementText, jobRecordTriggerText,
+  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, SET_WATCH_SEEN_NOTE, jobCheckText, jobCloudLines, jobEventStateText, jobGrantLines, jobMissedText, jobPlacementText, jobRecordTriggerText,
   jobRunText, jobRunsText, jobTriggerText, setWatchConditionLines, setWatchGrantLines, setWatchSummaryLines, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels,
 } from '../../../../shared/core/job-words'
 
@@ -351,6 +351,8 @@ export function JobVersionWords({ definition, members }: { definition: JobDefini
   const reasons = setWatch ? setWatchReasonLabels(definition) : []
   // A set watch says three lines first and keeps every line below behind ［くわしく］ (使い心地のメモ #37: too long to read).
   const summary = setWatchSummaryLines(definition, 'other')
+  // A job allowed to run in the cloud (schema 6): where, whose subscription, what it reads, its limits and how it stops.
+  const cloud = jobCloudLines(definition)
   const [open, setOpen] = useState(false)
   const full = (
     <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5 text-sm">
@@ -366,7 +368,7 @@ export function JobVersionWords({ definition, members }: { definition: JobDefini
           </dd>
         </>
       )}
-      <dt className="text-muted-foreground">すること</dt><dd>{jobRunText(definition.run)}</dd>
+      <dt className="text-muted-foreground">すること</dt><dd>{jobRunText(definition.run, definition.placement)}</dd>
       {readSkills && (<><dt className="text-muted-foreground">読む Skill</dt><dd>{readSkills}</dd></>)}
       {setWatch && (
         <>
@@ -381,6 +383,12 @@ export function JobVersionWords({ definition, members }: { definition: JobDefini
       )}
       {check && (<><dt className="text-muted-foreground">確かめること</dt><dd>{check}</dd></>)}
       <dt className="text-muted-foreground">動く場所</dt><dd>{jobPlacementText(definition.placement)}</dd>
+      {cloud.length > 0 && (
+        <>
+          <dt className="text-muted-foreground">クラウドで動かす</dt>
+          <dd aria-label="クラウドで動かす"><ul className="list-disc pl-4">{cloud.map((l) => <li key={l}>{l}</li>)}</ul></dd>
+        </>
+      )}
       <dt className="text-muted-foreground">できること</dt>
       <dd><ul className="list-disc pl-4">
         {(setWatch ? setWatchGrantLines(definition.grant) : jobGrantLines(definition.grant, definition.trigger)).map((l) => <li key={l}>{l}</li>)}

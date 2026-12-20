@@ -205,6 +205,31 @@ describe('the page', () => {
     expect(calls.some((c) => c.url.includes('/me/jobs/'))).toBe(false)
   })
 
+  // クラウド実行 Level 1 (owner decisions 2026-12-19/20): a job allowed to run in the cloud is approved only after the screen says
+  // where it runs, whose subscription, what it reads, its limits and how it stops.
+  it('クラウドで動く仕事の承認は、動く場所・だれの契約か・読むもの・決まり・止め方を見せてから', async () => {
+    const cloud = def({
+      schema: 6, placement: 'cloud', subscription: 'member', check: { kind: 'new_meetings', titleWords: [] },
+      run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item1', skill: 'meeting-points', fingerprint: '0'.repeat(64) } },
+      grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 15, runsPerDay: 1 } },
+    })
+    const pending = jobView({ latestVersion: 1, approvedVersion: null, accepted: false, waiting: 'NOT_APPROVED', placement: 'cloud' })
+    mockApi({
+      ...companyRoutes(),
+      [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [pending] }) },
+      [`GET ${base}/jobs/${JOB_ID}`]: { body: ok({ ...pending, versions: [version(1, cloud, 'c1')] }) },
+    })
+    renderInCompany(<JobsRoute />)
+    const row = await screen.findByRole('listitem', { name: '週の報告' })
+    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    const dialog = await screen.findByRole('dialog')
+    const lines = await within(dialog).findByLabelText('クラウドで動かす')
+    for (const head of ['動く場所：', 'だれの契約で：', '使える量が尽きたとき：', '読むもの：', '時間の決まり：', '止め方：']) {
+      expect(lines).toHaveTextContent(head)
+    }
+    expect(dialog).toHaveTextContent('クラウドの実行係の AI が動かします')
+  })
+
   it('approving one\'s own job is not accepting it: 承認する sends the approval only; 受け取る is a press of its own', async () => {
     const mine = jobView({ actingUserId: 'u_owner', approvedVersion: null, accepted: false, state: 'draft', waiting: 'NOT_APPROVED' })
     const approvedMine = { ...mine, approvedVersion: 1, state: 'active', waiting: 'NOT_ACCEPTED', you: { named: true, controls: true, mustAccept: true } }
@@ -444,7 +469,7 @@ describe('a definition of a shape this console does not read', () => {
     renderInCompany(<JobsRoute />)
     await screen.findByRole('listitem', { name: '週の報告' })
     const job = calls.find((c) => c.url.endsWith('/jobs'))!
-    expect(job.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5')
+    expect(job.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
   })
 
   it('the list says 「画面を新しくしてください」 instead of a time, offers no edit, and a trigger of an unknown shape never crashes it', async () => {
@@ -554,7 +579,7 @@ describe('an event job', () => {
     const query = calls.find((c) => c.url.endsWith('/records/query'))!
     expect(query.body).toMatchObject({ type: 'task', fields: { assignee: 'u_member' }, offset: 0 })
     const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/jobs'))!
-    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5')
+    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
     expect((post.body as { definition: JobDefinition }).definition).toMatchObject({ schema: 2, trigger: { startRecord: START, to: 'done', followMadeTask: true } })
   })
 
@@ -735,7 +760,7 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/jobs'))).toHaveLength(1))
     const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/jobs'))!
-    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5')
+    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
     expect((post.body as { definition: JobDefinition }).definition).toMatchObject({
       schema: 3, placement: 'a', trigger: { startRecord: START, to: 'done' }, check: { kind: 'source_record', doneMark: 'file_linked' },
       missed: { expiresAfterMinutes: 1440 }, grant: { creates: ['task'] },
@@ -998,7 +1023,7 @@ describe('a set watch — 「これから来る、条件に合うもの全部」
     await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/jobs'))).toHaveLength(1))
     const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/jobs'))!
-    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5')
+    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
     expect((post.body as { definition: JobDefinition }).definition).toMatchObject({
       schema: 5, trigger: OPENED(), check: { kind: 'matched_record' },
       run: { procedure: { source: 'department_skill', place: '営業部', skill: 'proposal-auto' } },

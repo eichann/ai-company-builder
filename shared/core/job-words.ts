@@ -6,7 +6,8 @@
  * Words only: no rule is decided here (the parser is `jobs.ts`, the slots `job-schedule.ts`). Pure
  * (server/tests/unit/core-purity.test.ts).
  */
-import { JOB_MINUTES_ROUTE, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
+import { CLOUD_NIGHT, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER } from './cloud-run-limits'
+import { JOB_MINUTES_ROUTE, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
 
 /** A weekday as people say it (also the card's choices, UX 段3 #13). */
 export const JOB_WEEKDAY_WORDS: Record<JobWeekday, string> = { mon: '月曜', tue: '火曜', wed: '水曜', thu: '木曜', fri: '金曜', sat: '土曜', sun: '日曜' }
@@ -84,8 +85,8 @@ export function jobPausedText(trigger: JobTrigger | null): string {
   return '止めている間の回は、再開してもあとから動きません。'
 }
 
-/** What runs, in one sentence. */
-export function jobRunText(run: JobRun): string {
+/** What runs, in one sentence (a cloud job's Skill is run by the responsible person's cloud runner, not their PC). */
+export function jobRunText(run: JobRun, placement?: JobDefinition['placement']): string {
   if (run.kind === 'operation') {
     const due = run.dueBusinessDays === null ? '期限なし' : run.dueBusinessDays === 0 ? '期限はその日' : `期限は${run.dueBusinessDays}営業日後`
     return `責任者に、やること「${run.title}」を作ります（${due}）。AI は使いません`
@@ -93,7 +94,7 @@ export function jobRunText(run: JobRun): string {
   const p = run.procedure
   const skill = p.source === 'shelf_skill' ? `会社の Skill の棚の「${p.skill}」`
     : p.source === 'department_skill' ? `「${p.place}」の Skill「${p.skill}」` : `会社の Skill「${p.skill}」`
-  return `${skill}を、責任者の PC の AI が動かします`
+  return placement === 'cloud' ? `${skill}を、責任者のクラウドの実行係の AI が動かします` : `${skill}を、責任者の PC の AI が動かします`
 }
 
 /** The check before running, or null when there is none. */
@@ -163,7 +164,26 @@ export function jobGrantLines(grant: JobGrant, trigger?: JobTrigger): string[] {
 
 /** Where it runs. */
 export function jobPlacementText(placement: JobDefinition['placement']): string {
+  if (placement === 'cloud') return '責任者専用のクラウドの実行係（PC を閉じていても動きます）'
   return placement === 'e' ? 'サーバー（AI は使いません）' : '責任者の PC'
+}
+
+/**
+ * What a job allowed to run in the cloud (schema 6) says on the approval and on 受け取る, line by line, beside the usual
+ * lines: where it runs, whose subscription, what it reads, its limits and how it is stopped (owner decisions 2026-12-19/20).
+ * Empty for any other job. One copy: the admin approves and the responsible person accepts the same sentences.
+ */
+export function jobCloudLines(d: JobDefinition): string[] {
+  if (!isCloudJob(d)) return []
+  return [
+    '動く場所：責任者専用のクラウドの実行係です。PC を閉じていても動きます（会社のサーバーは AI を動かしません）',
+    'だれの契約で：責任者自身の AI の契約で動きます。ログインは実行係の中だけにあり、ACB は預からず、見ません',
+    '使える量が尽きたとき：戻るまで待ちます。会社の契約や有料の別の道には切り替えません',
+    '読むもの：確かめで見つかった、責任者が出た会議の議事録だけです。PC のファイルは読みません',
+    'できること：責任者だけが見るやることを1つ作るだけです。メールや外への送信・ブラウザ・プラグインは使いません',
+    `時間の決まり：夜 ${CLOUD_NIGHT.from}〜翌 ${CLOUD_NIGHT.until} にだけ動きます。1晩 ${CLOUD_NIGHT_RUNS_PER_MEMBER}回・${jobMinutesText(CLOUD_NIGHT_MINUTES_PER_MEMBER)}まで、同時に動くのは1件だけです`,
+    '止め方：この仕事を止めるか、管理者が「AI を止める」を使うと、次の回から動きません。動いている回も、次の確かめ（1分ほど）で止まります',
+  ]
 }
 
 /** Why a job is paused (`pausedReason`). */
@@ -195,6 +215,7 @@ export function jobWaitingText(waiting: 'NOT_APPROVED' | 'NOT_ACCEPTED' | 'PAUSE
  */
 export function jobRunsText(waiting: 'NOT_APPROVED' | 'NOT_ACCEPTED' | 'PAUSED' | 'COMPANY_STOPPED' | null, pausedReason: JobPauseReason | null, placement: JobDefinition['placement'] | undefined | null): string {
   if (waiting === null && placement === 'a') return '動いています（責任者のアプリが開いていて「自動で進める」が入っているときに動きます）'
+  if (waiting === null && placement === 'cloud') return `動いています（夜 ${CLOUD_NIGHT.from}〜翌 ${CLOUD_NIGHT.until} に、責任者のクラウドの実行係が動かします）`
   return jobWaitingText(waiting, pausedReason)
 }
 

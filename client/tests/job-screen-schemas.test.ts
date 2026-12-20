@@ -46,6 +46,13 @@ const SAMPLES: Record<number, unknown[]> = {
     const d = setWatchProposalDefinition({ trigger: JSON.parse(JSON.stringify(JOB_SET_WATCH_OPENED[0])), skill: { place: '法人ソリューション', skill: 'sales-proposal-auto' }, readSkills }, 'me')
     return { ...d, decision: { reasons: [{ code: 'requested', label: '提案を求められた' }] } }
   }),
+  // A job allowed to run in the cloud (クラウド実行 Level 1): the new meetings check, a shelf Skill, the member's own subscription.
+  6: [{
+    ...base, schema: 6, placement: 'cloud', subscription: 'member', trigger: { every: 'day', at: '18:00', businessDaysOnly: true },
+    check: { kind: 'new_meetings', titleWords: ['商談'] },
+    run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item1', skill: 'meeting-points', fingerprint: 'd'.repeat(64) } },
+    grant: { ...NONE_GRANT, tools: ['records'], routes: ['GET /minutes/:recordId/text'], limits: { minutes: 15, runsPerDay: 1 } },
+  }],
 }
 
 test('every schema this app announces has definitions it shows in words', () => {
@@ -83,7 +90,7 @@ function api(definition: unknown, headers: Array<Record<string, string>> = []) {
 }
 
 test('a definition of a shape this app does not announce is shown as one it cannot show, also when the server sends it', async () => {
-  const later = { ...(SAMPLES[2][0] as object), schema: 6, trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', ai: true } }
+  const later = { ...(SAMPLES[2][0] as object), schema: 7, trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', ai: true } }
   const r = await api(later).mine('c1')
   assert.ok(r.success)
   assert.equal(r.jobs[0].toAccept?.definition, null)
@@ -109,14 +116,14 @@ test('a definition of a shape this app does not announce is shown as one it cann
 test('every job call announces exactly this app’s shapes (whatever the shared parser reads)', async () => {
   const headers: Array<Record<string, string>> = []
   await api(null, headers).mine('c1')
-  assert.ok(headers.length > 0 && headers.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5'))
+  assert.ok(headers.length > 0 && headers.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6'))
   // Taken from this app's own list, not the core's: a schema added to the list (as a later app will) is what is sent.
   const list = APP_JOB_SCHEMAS as number[]
   list.push(9)
   try {
     const later: Array<Record<string, string>> = []
     await api(null, later).mine('c1')
-    assert.ok(later.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,9'))
+    assert.ok(later.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6,9'))
   } finally {
     list.pop()
   }
