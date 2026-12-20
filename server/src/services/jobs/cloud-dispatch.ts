@@ -136,6 +136,10 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       const occ = handle.jobs.occurrence(d.occurrenceId)
       const waiting = occ !== null && (occ.state === 'due' || (occ.state === 'running' && (d.state !== 'claimed' || occ.runId === d.runId)))
       if (!waiting) { deliveries.move(companyId, d.id, OPEN_STATES, { state: 'ended', outcomeCode: 'OCCURRENCE_MOVED_ON' }, at); continue }
+      // A claimed delivery whose run no longer runs (its finish was taken but the process stopped before the delivery
+      // ended): over — the next delivery takes the run up again when it may.
+      const run = d.state === 'claimed' && d.runId ? handle.aiRuns.byId(d.runId) : null
+      if (run && run.state !== 'running') { deliveries.move(companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: 'RUN_ENDED' }, at); continue }
       if (nowMs >= Date.parse(d.deadlineAt)) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'lapsed', outcomeCode: d.state === 'claimed' ? 'RUN_DEADLINE' : 'NOT_CLAIMED' }, at)
     }
   }
