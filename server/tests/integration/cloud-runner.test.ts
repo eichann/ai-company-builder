@@ -234,12 +234,38 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
   it('古い世代や切れた実行権での終わりは受けない。読めるのはその回で見つかった会議の議事録だけ', async () => {
     const { pass } = await started()
     const { run, runToken } = (await runner('POST', '/claim', pass)).body.data
-    expect(await runner('POST', '/finish', runToken, { body: { generation: run.generation + 1, outcome: 'done', jobResult: 'nothing' } })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    expect(await runner('POST', '/finish', runToken, { body: { generation: run.generation + 1, outcome: 'done', jobResult: { title: 'x' } } })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
     expect(await runner('GET', `/minutes/${'meeting-0000000000000000'}`, runToken)).toMatchObject({ status: 403, body: { code: 'MEETING_NOT_IN_TURN' } })
     // A failure the runner reports is never "unknown outside result": it reached nothing outside.
     expect(await runner('POST', '/finish', runToken, { body: { generation: run.generation, outcome: 'failed', failure: { class: 'unknown-result' } } })).toMatchObject({ status: 400 })
     vi.setSystemTime(Date.now() + 6 * MINUTE)
     expect(await runner('POST', '/finish', runToken, { body: { generation: run.generation, outcome: 'done', jobResult: { title: 'x' } } })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+  })
+
+  // Codex review of PR 3.
+  it('一時的な失敗で終えると、その配る予約は終わり、再試行の時刻のあと次の予約で同じ実行を引き受け直せる', async () => {
+    const { occ, pass, deliveryId } = await started()
+    const { run, runToken } = (await runner('POST', '/claim', pass)).body.data
+    // Meetings were found: 「nothing」 is not an answer.
+    expect(await runner('POST', '/finish', runToken, { body: { generation: run.generation, outcome: 'done', jobResult: 'nothing' } })).toMatchObject({ status: 400, body: { code: 'JOB_NOTHING_REFUSED' } })
+    // A refusal of the run core carries a code too.
+    expect((await runner('POST', '/renew', runToken, { body: {} })).body.code).toBe('BAD_REQUEST')
+    expect((await runner('POST', '/finish', runToken, { body: { generation: run.generation, outcome: 'failed', failure: { class: 'temporary', code: 'CLI_TIMEOUT' } } })).status).toBe(200)
+    expect(deliveryOf(deliveryId)).toMatchObject({ state: 'ended', outcomeCode: 'FINISHED_FAILED' })
+    expect(occState(occ)).toBe('running')
+    vi.setSystemTime(Date.now() + 6 * MINUTE) // past the first retry's 5 minutes
+    const starter = fakeCloudRunnerStarter()
+    const dispatch = createCloudDispatch({
+      companyData, deliveries, starter, transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
+      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+      aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
+    })
+    expect(dispatch.scan(CO)).toBe(1)
+    await dispatch.startReserved(CO)
+    expect(deliveries.ofOccurrence(CO, occ).at(-1)?.attempt).toBe(2)
+    const again = await runner('POST', '/claim', starter.asked[0].pass)
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(again.body.data.run).toMatchObject({ id: run.id, generation: run.generation + 1 })
   })
 
   it('ログに合言葉・実行の合言葉・やることの文を出さない', async () => {

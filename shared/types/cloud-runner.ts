@@ -74,7 +74,10 @@ export interface CloudTurn {
   /** The pinned Skill (a shelf Skill at its version): its files come from `GET /skill`, never from a member route. */
   procedure: JobProcedure
   grant: JobGrant
-  /** The meetings the check found (oldest first, at most 10): the only minutes the run may read (`GET /minutes/:meetingId`). */
+  /**
+   * The meetings the check found (oldest first; ten per run — more only when they were recorded at the same moment, kept
+   * together): the only minutes the run may read (`GET /minutes/:meetingId`). Non-empty: the finish may not be `'nothing'`.
+   */
   meetings: JobMeetingView[]
   /** The approved minutes end here (the run's first claim + `grant.limits.minutes`): after it nothing is taken. */
   deadlineAt: string
