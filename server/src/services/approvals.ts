@@ -740,13 +740,17 @@ export function createApprovalService(deps: ApprovalDeps) {
             if (!before || !fp || !isSkillSharePayload(fp.payload) || fp.payload.place !== ask.place || fp.payload.name !== ask.name) continue
             if (before.state === 'pending' && fp.hash === hashNow) { existing = c.id; return }
             // Asked again (rewritten, or after 「断る」): the earlier request can no longer be approved.
+            // A pending one goes stale (its approver is told); a sent-back one — the requester's turn, and stale is not a move
+            // it has — is withdrawn by them asking anew, so it leaves their 決めること (its approver decided it already).
             const stale = approvalNext(before.state, 'mark_stale')
-            // A sent-back one is not made stale (it waits for its requester): as before, only a pending one moves.
-            if (!stale.ok) continue
+            const withdrawn = stale.ok ? null : approvalNext(before.state, 'withdraw')
+            const next = stale.ok ? { action: 'mark_stale', to: stale.to } : withdrawn?.ok ? { action: 'withdraw', to: withdrawn.to } : null
+            if (!next) continue
             const t = writer.transition(member.companyId, {
-              recordId: c.id, action: 'mark_stale', expectedVersion: before.version, to: stale.to, fields: { next_actor: null },
-              actor: { id: member.userId, kind: 'human' as const, source: null }, note: 'Skill を直して頼み直したため、前のお願いは古くなりました',
-              notify: [str(before.fields.assignee) ?? ''].filter(u => u && u !== member.userId),
+              recordId: c.id, action: next.action, expectedVersion: before.version, to: next.to, fields: { next_actor: null },
+              actor: { id: member.userId, kind: 'human' as const, source: null },
+              note: stale.ok ? 'Skill を直して頼み直したため、前のお願いは古くなりました' : 'Skill を直して頼み直したため、前のお願いは取り下げました',
+              notify: stale.ok ? [str(before.fields.assignee) ?? ''].filter(u => u && u !== member.userId) : [],
             })
             if (!t.ok) { failure = writeFailure(t); throw new Error('not-staled') }
           }

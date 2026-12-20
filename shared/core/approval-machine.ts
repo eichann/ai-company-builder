@@ -103,9 +103,14 @@ export function approvalTransitions(): Array<{ from: ApprovalState[]; to: Approv
   return [...byTo].map(([to, from]) => ({ from, to }))
 }
 
-/** The same table as SQL over a change of an approval's state (`OLD` / `NEW` in a trigger): true when it is allowed. */
+/**
+ * The same table as SQL over a change of an approval's state (`OLD` / `NEW` in a trigger): true when it is allowed —
+ * the same state (a change of fields only), a move the table has, or a change that involves a state outside the six
+ * (a company's own type file may add one: not this table's to judge, and the service never writes one).
+ */
 export function approvalMoveSql(oldState: string, newState: string): string {
   const q = (s: string) => `'${s}'`
+  const six = `(${APPROVAL_STATES.map(q).join(', ')})`
   const pairs = approvalTransitions().flatMap(t => t.from.map(f => `(${oldState} = ${q(f)} AND ${newState} = ${q(t.to)})`))
-  return `COALESCE(${newState} IN (${APPROVAL_STATES.map(q).join(', ')}) AND (${oldState} IS ${newState} OR ${pairs.join(' OR ')}), 0)`
+  return `COALESCE(${oldState} IS ${newState} OR ${oldState} IS NULL OR ${newState} IS NULL OR ${oldState} NOT IN ${six} OR ${newState} NOT IN ${six} OR ${pairs.join(' OR ')}, 0)`
 }

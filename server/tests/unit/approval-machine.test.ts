@@ -59,7 +59,7 @@ describe('記録の仕組みの一覧とデータベースは、同じ表から'
     }
   })
 
-  it('データベースは、表にない動き（承認済みをもう一度承認待ちに、など）と知らない状態を断る', () => {
+  it('データベースは、6つの状態の間で表にない動き（承認済みをもう一度承認待ちに、など）を断る（会社が足した状態には口を出さない）', () => {
     const conn = new Database(':memory:')
     initDatabase(conn)
     conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('a', 'a', 'a', 'u', TS, TS)
@@ -75,13 +75,14 @@ describe('記録の仕組みの一覧とデータベースは、同じ表から'
     for (const from of APPROVAL_STATES) {
       for (const to of [...APPROVAL_STATES, 'paused']) {
         const id = request(from)
-        const allowed = to === from || APPROVAL_ACTIONS.some(a => moved(from, a) === to)
+        const allowed = to === from || to === 'paused' || APPROVAL_ACTIONS.some(a => moved(from, a) === to)
         let db = true
         try { move(id, to) } catch (e) { expect(String(e)).toMatch(/an approval request does not move so/); db = false }
         expect(db, `${from} → ${to}`).toBe(allowed)
       }
     }
-    expect(() => request('paused')).toThrow(/not a state of an approval request/)
+    // A state a company's type added moves on as before (and back): not this table's.
+    move(request('paused'), 'pending')
     // Another type's states are not this table's.
     move(request('todo', 'task'), 'done')
   })
