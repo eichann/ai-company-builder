@@ -1,4 +1,4 @@
-// これを外すと起きる事故：クラウドの実行係が会社・本人・回を自分で名乗れて、ほかの人の回を引き受けたり、人の「もう一度」や本人の画面の道に入れたりする（クラウド実行 Level 1）
+// これを外すと起きる事故：クラウドの実行係が会社・本人・回を自分で名乗れて、ほかの人の回を引き受けたり、人の「もう一度」や本人の画面の道に入れたりする（#1338）
 /**
  * The cloud runner's way in (クラウド実行 Level 1, owner decisions 2026-12-19/20; the contract: shared/types/cloud-runner.ts). A
  * member's own runner — a stand-in for their PC on their own subscription — reaches the server only here, never with the
@@ -45,7 +45,7 @@ let makeCaller: (delivery: CloudDeliveryRow, member: RunSubjectMember) => CloudR
 
 /**
  * A runner the server resolved: its delivery, and the member it runs for — made only by `callerOf` (a checked type: casting
- * into one is a lint error, shared/guardrails/gates/cloud-runner.mjs).
+ * into one is a lint error, shared/guardrails/gates/cloud-runs.mjs).
  */
 export class CloudRunnerCaller {
   private declare readonly checked: true
