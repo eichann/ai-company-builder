@@ -127,7 +127,7 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
     db.prepare("UPDATE ai_works SET state = 'running', runner = 'cloud', progress_done = 8, progress_total = 30, progress_unit = '社', version = version + 1 WHERE company_id = ? AND id = ?").run(CO, w.id)
     const seen = ok(works.get(bob, w.id))
     expect(seen).toMatchObject({ runner: null, progress: null, cloud: null, inputs: [], conversationId: null })
-    expect(seen.line).not.toContain('8社')
+    expect(seen.line).toBe('任せた人のもとで進んでいます。できあがると、確認のお願いが届きます。')
     expect(ok(works.get(alice, w.id))).toMatchObject({ runner: 'cloud', progress: { done: 8, total: 30, unit: '社' } })
     connected = new Set()
   })
@@ -143,6 +143,9 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
     const a = ok(await works.create(alice, input({ ref: 'card-123' })))
     const b = ok(await works.create(alice, input({ ref: 'card-123' })))
     expect(b.id).toBe(a.id)
+    // Retried after a folder went away: still the work it made, never a refusal of a press that worked.
+    EXISTS.delete('営業部')
+    try { expect(ok(await works.create(alice, input({ ref: 'card-123' }))).id).toBe(a.id) } finally { EXISTS.add('営業部') }
     expect((db.prepare('SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND ref = ?').get(CO, 'card-123') as Json).n).toBe(1)
     // Another member's same ref is their own press.
     expect(ok(await works.create(bob, input({ ref: 'card-123' }))).id).not.toBe(a.id)
@@ -183,9 +186,9 @@ describe('任せた仕事が読むのは、任せた人が読めるフォルダ�
   })
 
   it('形の正しくない入力は、値を返さずに欄の名前だけで断る', async () => {
-    const r = await works.create(alice, input({ title: '一行目\n二行目', place: 'server', extra: 'x', source: 'phone', due: '2026-02-31', inputs: ['/'] }))
+    const r = await works.create(alice, input({ title: '一行目\n二行目', place: 'server', extra: 'x', source: 'phone', due: '2026-02-31', inputs: ['/'], goal: '\u0000目的' }))
     expect(code(r)).toBe('BAD_WORK')
-    expect((r as Json).body.problems).toEqual(expect.arrayContaining(['title', 'place', 'unknown:extra', 'conversationId', 'due', 'inputs']))
+    expect((r as Json).body.problems).toEqual(expect.arrayContaining(['title', 'place', 'unknown:extra', 'conversationId', 'due', 'inputs', 'goal']))
     expect(JSON.stringify(r)).not.toContain('一行目')
   })
 })

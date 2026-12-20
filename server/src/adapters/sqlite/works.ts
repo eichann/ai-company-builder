@@ -50,9 +50,9 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
       return r ? toRow(r) : null
     },
     ofUser: (companyId, userId, limit) =>
-      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`, companyId, userId, limit),
+      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND user_id = ? ORDER BY state IN ('done', 'stopped', 'dropped'), created_at DESC, rowid DESC LIMIT ?`, companyId, userId, limit),
     ofChecker: (companyId, userId, limit) =>
-      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND checker_id = ? AND user_id <> ? AND state NOT IN ('draft', 'dropped') ORDER BY created_at DESC, rowid DESC LIMIT ?`, companyId, userId, userId, limit),
+      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND checker_id = ? AND user_id <> ? AND state NOT IN ('draft', 'dropped') ORDER BY state IN ('done', 'stopped'), created_at DESC, rowid DESC LIMIT ?`, companyId, userId, userId, limit),
     openCount(companyId, userId) {
       return (conn.prepare("SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND user_id = ? AND state IN ('draft', 'waiting', 'running', 'check')").get(companyId, userId) as { n: number }).n
     },

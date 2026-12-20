@@ -173,6 +173,9 @@ export function createWorkService(deps: WorkServiceDeps) {
       const parsed = parseWorkInput(raw)
       if (!parsed.ok) return BAD_INPUT(parsed.problems)
       const { input, confirm } = parsed
+      // A press retried: the work it made, whatever changed since (it was checked when it was made).
+      const made = input.ref ? works.byRef(member.companyId, member.userId, input.ref) : null
+      if (made) return ok(view(made, member))
       const checker = input.checker ?? member.userId
       const fits = await handable(member, input.inputs, checker)
       if (!fits.ok) return fits

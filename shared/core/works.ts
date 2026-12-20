@@ -101,7 +101,8 @@ export interface WorkInput {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max
+// eslint-disable-next-line no-control-regex -- a NUL is refused here, not stored
+const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max && !/\u0000/.test(v)
 const KEYS = new Set(['title', 'goal', 'inputs', 'doneWhen', 'due', 'checker', 'place', 'kind', 'source', 'conversationId', 'ref', 'confirm'])
 /** A folder as kept: no slash at either end; '' (the whole company) is not a folder a work names. */
 const folderOf = (p: string) => p.trim().replace(/^\/+|\/+$/g, '')
@@ -201,7 +202,7 @@ export interface WorkLineFacts {
   progress: WorkProgress | null
   /** Why the cloud cannot take it (null: it can). */
   cloud: WorkCloudReason | null
-  /** The reader is the checker (and not the requester). */
+  /** The reader is the checker (and not the requester): told the state only, never where or how far it runs. */
   readerChecks: boolean
 }
 
@@ -219,6 +220,7 @@ function progressWords(p: WorkProgress | null): string {
  * state code; a stop is said as a stop.
  */
 export function workLine(f: WorkLineFacts): string {
+  if (f.readerChecks && (f.state === 'waiting' || f.state === 'running')) return '任せた人のもとで進んでいます。できあがると、確認のお願いが届きます。'
   const done = progressWords(f.progress)
   const saved = f.progress && f.progress.done > 0 ? `保存済みの${f.progress.done}${f.progress.unit}分` : null
   switch (f.state) {
