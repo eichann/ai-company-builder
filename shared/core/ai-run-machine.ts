@@ -272,7 +272,8 @@ export function nextRun<R extends RunLike>(run: R, e: AiRunHappening): AiRunNext
       return unreachable(phase)
     case 'hand_over':
       if (!heldAt(run, e.generation, e.nowMs)) return refused('superseded')
-      return e.unsettled ? reconcile('RESULT_UNKNOWN') : givenBack()
+      // The lease returned; the run's temporary failures still count (a hand-over is not a person's 「もう一度」).
+      return e.unsettled ? reconcile('RESULT_UNKNOWN') : to({ state: 'open', deviceId: null, claimExpiresAt: null, failureClass: null, retryAt: null, closedAt: null })
     case 'asked_again':
       switch (phase.state) {
         case 'waiting_person':

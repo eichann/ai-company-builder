@@ -167,6 +167,10 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     if (deliveries.open(companyId).length >= limitsOf(companyId).runsAtOncePerCompany) return 'COMPANY_BUSY'
     const tries = deliveries.ofOccurrence(companyId, occ.id)
     if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state))) return 'HELD'
+    // A few continuations per occurrence, whichever road asks (the clock's, or the PC's hand-over pressed again) — and as many
+    // again after each 「もう一度」 a person pressed. A try that waited for the subscription's quota is not a failed one.
+    const continued = tries.filter(t => t.reason !== 'scheduled' && t.state !== 'quota_wait').length
+    if (continued >= CLOUD_ATTEMPTS_PER_OCCURRENCE * (1 + (occ.retries ?? 0))) return 'TRIES_USED'
     const at = new Date(nowMs).toISOString()
     const row: CloudDeliveryRow = {
       companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: go.member.userId,
@@ -250,12 +254,15 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     return deps.transactions.run(() => {
       let made = 0
       for (const occ of handle.jobs.runningOccurrences(SCAN_LIMIT)) {
-        // Only a quick look here (a run still running with its lease run out); the judgement is `reserveContinuation`'s.
+        // Only a quick look here; the judgement is `reserveContinuation`'s. A run still running with its lease run out (its
+        // holder vanished), or a run the PC handed over whose cloud start did not take (refused, lapsed, its quota wait over:
+        // the PC was told it may close — Codex on #1349, #5): nobody else would ever take it up.
         const run = occ.runId ? handle.aiRuns.byId(occ.runId) : null
-        if (!run || run.state !== 'running' || run.claimExpiresAt === null || Date.parse(run.claimExpiresAt) > nowMs) continue
-        const tries = deliveries.ofOccurrence(companyId, occ.id).filter(t => t.reason !== 'scheduled' && t.state !== 'quota_wait')
-        if (tries.length >= CLOUD_ATTEMPTS_PER_OCCURRENCE * (1 + (occ.retries ?? 0))) continue
-        if (reserveContinuation(companyId, occ.id, 'lease_lost', nowMs) === null) made++
+        if (!run) continue
+        const lost = run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) <= nowMs
+        const handed = run.state === 'open' && deliveries.ofOccurrence(companyId, occ.id).some(t => t.reason !== 'scheduled')
+        if (!lost && !handed) continue
+        if (reserveContinuation(companyId, occ.id, lost ? 'lease_lost' : 'handover', nowMs) === null) made++
       }
       return made
     })

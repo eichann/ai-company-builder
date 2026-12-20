@@ -458,3 +458,76 @@ describe('PC が急に消えた（Level 3）：実行権が切れたら、見回
     expect(await clockPass(c)).toBe(0)
   })
 })
+
+describe('引き継いだ後の境目（Codex の点検 #1349）', () => {
+  async function handedAndClaimed() {
+    const p = await pcRunning()
+    const c = cloud()
+    expect(c.handover.handOver(alice() as Json, p.run.id, { generation: p.run.generation }).ok).toBe(true)
+    await vi.waitFor(() => expect(c.starter.asked).toHaveLength(1))
+    const claim = (await runner('POST', '/claim', c.starter.asked[0].pass)).body.data
+    return { ...p, ...claim, c }
+  }
+
+  it('続きの途中で使える量が尽きても、実行は残り（承認された時間はそのまま）、PC が同じ実行を引き受け直せる', async () => {
+    const { run, occ, runToken, run: _x } = await handedAndClaimed()
+    const cloudRun = (await runner('GET', '/run', runToken)).body.data.run
+    expect((await runner('POST', '/quota-wait', runToken, { generation: cloudRun.generation })).status).toBe(200)
+    expect(occState(occ)).toBe('running')
+    const again = await as('cc-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: PC, conversationId: 'conv-cc-3', checks: ['new_meetings'] })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(again.body.data.run).toMatchObject({ id: run.id, createdAt: run.createdAt })
+    void _x
+  })
+
+  it('クラウドが終えた後に答えが失われても、実行係は自分の実行を調べられる（二度は送らない）', async () => {
+    const { runToken, run: cloudRun } = await handedAndClaimed()
+    expect((await runner('POST', '/finish', runToken, { generation: cloudRun.generation, outcome: 'done', jobResult: { title: 'A社・B社の確認' } })).status).toBe(200)
+    expect(await runner('GET', '/run', runToken)).toMatchObject({ status: 200, body: { data: { run: { id: cloudRun.id, state: 'done', generation: cloudRun.generation } } } })
+  })
+
+  it('実行係の引き受けが遅れて時間が残り少なくなっていたら、引き受けない', async () => {
+    const { run } = await pcRunning()
+    for (let i = 0; i < 6; i++) {
+      vi.setSystemTime(Date.now() + 4 * MINUTE)
+      expect((await as('cc-alice', 'POST', `/ai-runs/${run.id}/renew`, { generation: run.generation })).status).toBe(200)
+    }
+    // 24 minutes of 30 used: handed over with 6 left; the runner claims 4 minutes later (2 left).
+    const c = cloud()
+    expect(c.handover.handOver(alice() as Json, run.id, { generation: run.generation }).ok).toBe(true)
+    await vi.waitFor(() => expect(c.starter.asked).toHaveLength(1))
+    vi.setSystemTime(Date.now() + 4 * MINUTE)
+    expect((await runner('POST', '/claim', c.starter.asked[0].pass)).status).toBe(409)
+  })
+})
+
+describe('渡したのにクラウドが始まらなかったとき・試みの上限（Codex の点検 #1349）', () => {
+  it('渡した後にクラウドの起動が断られても、見回りがもう一度続けようとする（PC は閉じてよいと言われている）', async () => {
+    const { run } = await pcRunning()
+    const c = cloud(() => ({ accepted: false, code: 'NOT_CONNECTED' }))
+    expect(c.handover.handOver(alice() as Json, run.id, { generation: run.generation }).ok).toBe(true)
+    await vi.waitFor(() => expect(c.starter.asked).toHaveLength(1))
+    await vi.waitFor(() => expect(openDeliveries()).toHaveLength(0))
+    c.starter.script = r => ({ accepted: true, runnerId: 'runner-cc-alice', externalStartId: `start-${r.deliveryId}` })
+    vi.setSystemTime(Date.now() + 5 * MINUTE)
+    expect(c.dispatch.scan(CO)).toBe(1)
+    await c.dispatch.startReserved(CO)
+    expect((await runner('POST', '/claim', c.starter.asked[1].pass)).body.data.run).toMatchObject({ id: run.id, generation: run.generation + 1 })
+  })
+
+  it('同じ回のクラウドの続きは、手渡しを押し直しても3回まで', async () => {
+    const { run, occ } = await pcRunning()
+    const c = cloud(() => ({ accepted: false, code: 'NOT_CONNECTED' }))
+    let generation = run.generation
+    for (let i = 0; i < 3; i++) {
+      expect(c.handover.handOver(alice() as Json, run.id, { generation }).ok, `try ${i + 1}`).toBe(true)
+      await vi.waitFor(() => expect(c.starter.asked).toHaveLength(i + 1))
+      await vi.waitFor(() => expect(openDeliveries()).toHaveLength(0))
+      const again = await as('cc-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: PC, conversationId: 'conv-cc-1', checks: ['new_meetings'] })
+      expect(again.status, JSON.stringify(again.body)).toBe(200)
+      generation = again.body.data.run.generation
+    }
+    expect(c.handover.handOver(alice() as Json, run.id, { generation })).toMatchObject({ ok: false, body: { code: 'HANDOVER_REFUSED', reason: 'TRIES_USED' } })
+    expect((await as('cc-alice', 'POST', `/ai-runs/${run.id}/renew`, { generation })).status).toBe(200)
+  })
+})
