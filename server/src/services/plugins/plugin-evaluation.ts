@@ -7,15 +7,15 @@
  * server's: members, no private folder) and the acknowledged automatic
  * fields. Re-decided on every call; reads only, writes nothing.
  */
-import { findPrivateScope } from '../../shared/core/permissions'
+import { findPrivateScope } from '../../../shared/core/permissions'
 import {
   combineUse, effectiveFieldPolicy, effectiveOperationPolicy, parsePluginMapping, withCompanyChoices, type PluginManifest, type PluginMapping, type PluginPackage,
-} from '../../shared/core/plugins'
-import type { PluginProblem } from '../../shared/types/plugins'
-import type { PluginInstallRow } from '../ports/plugins'
+} from '../../../shared/core/plugins'
+import type { PluginProblem } from '../../../shared/types/plugins'
+import type { PluginInstallRow } from '../../ports/plugins'
 import { AUTO_CREATE_PREFIX, type ActivePlugin, type PluginServiceDeps } from './plugin-service-common'
 import type { ShelfPackage } from './plugin-shelf'
-import { currentTypes } from './record-index'
+import { currentTypes } from '../record-index'
 
 /** A plugin that runs with nothing to connect (a connector by itself, a business plugin inside ACB only): `active` is null. */
 type Evaluated = { problem: PluginProblem; active: null } | { problem: null; active: ActivePlugin | null }

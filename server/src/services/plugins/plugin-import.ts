@@ -19,24 +19,24 @@
  *   Values seen are observations of the outside system: who changed them
  *   there is not known (`receipt.kind: observed`).
  */
-import { externalToAcb, type ExternalProperties } from '../../shared/core/plugins'
-import type { ExternalReceipt, LedgerValue } from '../../shared/core/record-ledger'
-import { RECORD_ID_RE } from '../../shared/core/records'
-import type { Clock, IdGenerator } from '../ports/clock'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { ConnectorWire, WireFilter } from '../ports/connector-wire'
-import type { Transactions } from '../ports/transactions'
-import { hasFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { externalToAcb, type ExternalProperties } from '../../../shared/core/plugins'
+import type { ExternalReceipt, LedgerValue } from '../../../shared/core/record-ledger'
+import { RECORD_ID_RE } from '../../../shared/core/records'
+import type { Clock, IdGenerator } from '../../ports/clock'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { ConnectorWire, WireFilter } from '../../ports/connector-wire'
+import type { Transactions } from '../../ports/transactions'
+import { hasFullAccess, type Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type ConnectorCall, type ConnectorResult, type Precheck, type PluginConnector } from './plugin-connector'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin, PluginService } from './plugins'
-import { readsRecordNow, recordReader } from './record-access'
-import type { ExternalRecordWriter } from './record-engine'
-import { actorGone } from './record-engine/types'
-import { RECORD_NOT_FOUND } from './records'
+import { readsRecordNow, recordReader } from '../record-access'
+import type { ExternalRecordWriter } from '../record-engine'
+import { actorGone } from '../record-engine/types'
+import { RECORD_NOT_FOUND } from '../records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
-import { outsideName, outsideWords } from './outside-words'
+import { outsideName, outsideWords } from '../outside-words'
 
 export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
 const PAGE = 100
@@ -58,8 +58,8 @@ export interface PluginImportDeps {
 }
 
 // The report's shape is part of the API contract (the admin page shows it).
-import type { ImportObjectReport, ImportReport } from '../../shared/types/plugins'
-import type { Role } from '../../shared/core/roles'
+import type { ImportObjectReport, ImportReport } from '../../../shared/types/plugins'
+import type { Role } from '../../../shared/core/roles'
 export type { ImportObjectReport, ImportReport }
 
 export function createPluginImportService(deps: PluginImportDeps) {

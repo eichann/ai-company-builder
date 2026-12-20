@@ -32,29 +32,29 @@
  * Read by the server, never taken from the app. Pins of open work keep their
  * versions listed for the apps (`pinnedVersions` → C2's distribution).
  */
-import { isValidSkillName } from '../../shared/core/names'
-import { parseAiRunProcedure } from '../../shared/core/ai-runs'
+import { isValidSkillName } from '../../../shared/core/names'
+import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
   PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions,
   type PluginManifest, type PluginStep, type PluginStepProcedurePin,
-} from '../../shared/core/plugins'
-import { MEETING_BUNDLE_LINKED_ACTION } from '../../shared/core/minutes'
-import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../shared/core/plugin-step-runs'
-import { RECORD_ID_RE } from '../../shared/core/records'
-import { isGate, isSameOrAncestorPath } from '../../shared/core/permissions'
-import type { PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../shared/types/plugins'
-import type { Clock } from '../ports/clock'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { RecordRow } from '../ports/records'
-import type { ActorInput } from './record-engine/types'
-import { requireFullAccess, type Member } from './access'
-import type { AiTurnCheck } from './run-subjects'
-import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { parsePluginRunStep, stepOf } from './plugin-operation-checks'
+} from '../../../shared/core/plugins'
+import { MEETING_BUNDLE_LINKED_ACTION } from '../../../shared/core/minutes'
+import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { RECORD_ID_RE } from '../../../shared/core/records'
+import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
+import type { PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
+import type { Clock } from '../../ports/clock'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { RecordRow } from '../../ports/records'
+import type { ActorInput } from '../record-engine/types'
+import { requireFullAccess, type Member } from '../access'
+import type { AiTurnCheck } from '../run-subjects'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { parsePluginRunStep, stepOf } from '../plugin-operation-checks'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
-import { recordReader } from './record-access'
-import { currentTypes } from './record-index'
+import { recordReader } from '../record-access'
+import { currentTypes } from '../record-index'
 
 export const PLUGIN_STEP_NOT_FOUND = { error: 'この手順はありません', code: 'PLUGIN_STEP_NOT_FOUND' } as const
 export const NOT_AT_STEP = { error: 'この記録はいま、この手順の状態ではありません', code: 'NOT_AT_STEP' } as const

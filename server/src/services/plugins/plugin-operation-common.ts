@@ -5,22 +5,22 @@
  * serialisation, and small value helpers. The service is composed in
  * `plugin-operations.ts`.
  */
-import type { AcbValue, ExternalProperties } from '../../shared/core/plugins'
-import type { LedgerVia } from '../../shared/core/record-ledger'
-import type { PluginOperationRecordView } from '../../shared/types/plugins'
-import type { AgentStopPolicy } from '../../shared/types/agent-stop'
-import type { Clock, IdGenerator } from '../ports/clock'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { ConnectorWire } from '../ports/connector-wire'
-import type { Transactions } from '../ports/transactions'
-import type { Member } from './access'
-import { refuse } from './outcome'
+import type { AcbValue, ExternalProperties } from '../../../shared/core/plugins'
+import type { LedgerVia } from '../../../shared/core/record-ledger'
+import type { PluginOperationRecordView } from '../../../shared/types/plugins'
+import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
+import type { Clock, IdGenerator } from '../../ports/clock'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { ConnectorWire } from '../../ports/connector-wire'
+import type { Transactions } from '../../ports/transactions'
+import type { Member } from '../access'
+import { refuse } from '../outcome'
 import type { PluginConnector } from './plugin-connector'
 import type { PluginImportService } from './plugin-import'
 import type { PluginService } from './plugins'
-import type { ExternalRecordWriter } from './record-engine'
-import { RECORD_NOT_FOUND } from './records'
-import type { Role } from '../../shared/core/roles'
+import type { ExternalRecordWriter } from '../record-engine'
+import { RECORD_NOT_FOUND } from '../records'
+import type { Role } from '../../../shared/core/roles'
 
 /**
  * The words for an undo, on the screens and to the AI (review §5.4 / §6.4). What the notice beside

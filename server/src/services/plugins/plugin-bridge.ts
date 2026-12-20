@@ -20,14 +20,14 @@
  * read and a missing one look the same. A change made through it is recorded as
  * the person's, with `via` = the plugin and version (ledger cause `plugin`).
  */
-import { PLUGIN_BRIDGE_VERSION, PLUGIN_BRIDGE_REFUSED, type PluginBridgeOp } from '../../shared/types/plugin-bridge'
-import type { DistributedPlugin } from '../../shared/types/plugins'
-import type { RecordDetail, RecordQueryResult } from '../../shared/types/records'
-import { viaOf } from '../../shared/core/record-types'
-import type { Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { PLUGIN_BRIDGE_VERSION, PLUGIN_BRIDGE_REFUSED, type PluginBridgeOp } from '../../../shared/types/plugin-bridge'
+import type { DistributedPlugin } from '../../../shared/types/plugins'
+import type { RecordDetail, RecordQueryResult } from '../../../shared/types/records'
+import { viaOf } from '../../../shared/core/record-types'
+import type { Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 import type { PluginShelf } from './plugin-shelf'
-import type { ActorInput } from './record-engine'
+import type { ActorInput } from '../record-engine'
 
 /** Query keys a plugin screen may use (no `implements`, no file links, no old connections). */
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
@@ -35,7 +35,7 @@ const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
 
 export interface PluginBridgeDeps {
-  /** What the company's apps may keep now (services/plugin-distribution.ts `pluginsFor`). */
+  /** What the company's apps may keep now (services/plugins/plugin-distribution.ts `pluginsFor`). */
   listed: (companyId: string) => Promise<DistributedPlugin[]>
   /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
   listedNow: (companyId: string, pluginId: string, version: string, fingerprint: string) => boolean

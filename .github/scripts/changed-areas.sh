@@ -147,7 +147,7 @@ MODEL=(
 # The FDE's plugin kit (plugin-kit/): its own code and sample, the public contracts it imports, and the server's
 # bridge gate and shelf reader its contract test runs the fake against (check-areas.mjs follows the imports), and
 # the core trees its boundary test reads from disk (no core file may import the kit) — a Linux job of ~2 minutes.
-# "Plugin kit" is a required check, so every plugin contract / bridge file (server/src/services/plugin-bridge.ts,
+# "Plugin kit" is a required check, so every plugin contract / bridge file (server/src/services/plugins/plugin-bridge.ts,
 # the app's bridge helpers, host and frame, shared/core/plugin*, shared/types/plugin-bridge.ts) must stay in this
 # list: check-areas.mjs fails when one is not, even if no kit test imports it. The test company (src/real/) runs the
 # server, the practice HubSpot and the sample connector as they are on disk, so those are listed too.

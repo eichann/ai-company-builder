@@ -5,10 +5,10 @@
  * versions, effective field policies, mapping errors, labels, history and
  * the relay read scope. Reads only.
  */
-import { effectiveFieldPolicy } from '../../shared/core/plugins'
-import { outsideWebhookPossible } from '../../shared/core/outside-events'
-import type { PluginDetail, PluginFieldPolicyView, PluginInstallView, PluginListItem, PluginPackageView, PluginReadScopeView } from '../../shared/types/plugins'
-import type { PluginInstallRow, PluginReadScopeEntry } from '../ports/plugins'
+import { effectiveFieldPolicy } from '../../../shared/core/plugins'
+import { outsideWebhookPossible } from '../../../shared/core/outside-events'
+import type { PluginDetail, PluginFieldPolicyView, PluginInstallView, PluginListItem, PluginPackageView, PluginReadScopeView } from '../../../shared/types/plugins'
+import type { PluginInstallRow, PluginReadScopeEntry } from '../../ports/plugins'
 import type { PluginEvaluation } from './plugin-evaluation'
 import { connectorRequired, type PluginServiceDeps } from './plugin-service-common'
 import { closesRelay } from './plugin-relay-scope'

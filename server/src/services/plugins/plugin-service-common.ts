@@ -4,17 +4,17 @@
  * service's dependencies, a business plugin's running use of its connector
  * (`ActivePlugin`), and storing a business plugin's types.
  */
-import { companyExtensionConflicts, type PluginManifest, type PluginMapping } from '../../shared/core/plugins'
-import { canonicalTypeJson, compareTypeDefinitions, storedTypeDefinition, type TypeDefinition } from '../../shared/core/record-types'
-import { retiredTypeWords, reusedRetiredNames } from '../../shared/core/record-type-retired'
-import type { PluginProblem } from '../../shared/types/plugins'
-import type { Clock, IdGenerator } from '../ports/clock'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { Transactions } from '../ports/transactions'
-import type { Member } from './access'
+import { companyExtensionConflicts, type PluginManifest, type PluginMapping } from '../../../shared/core/plugins'
+import { canonicalTypeJson, compareTypeDefinitions, storedTypeDefinition, type TypeDefinition } from '../../../shared/core/record-types'
+import { retiredTypeWords, reusedRetiredNames } from '../../../shared/core/record-type-retired'
+import type { PluginProblem } from '../../../shared/types/plugins'
+import type { Clock, IdGenerator } from '../../ports/clock'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { Transactions } from '../../ports/transactions'
+import type { Member } from '../access'
 import type { PluginShelf } from './plugin-shelf'
-import { typeHistory } from './record-index'
-import type { Role } from '../../shared/core/roles'
+import { typeHistory } from '../record-index'
+import type { Role } from '../../../shared/core/roles'
 
 export const PLUGINS_FORBIDDEN = 'つなぎ先のプラグインを設定できるのは、オーナーと管理者だけです'
 

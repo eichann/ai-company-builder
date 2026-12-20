@@ -122,7 +122,7 @@ beforeAll(async () => {
   expect(loaded.refused).toEqual([])
 
   // The same service on the same database, its shelf's stop-file read held when the test asks.
-  const { createPluginService } = await import('../../src/services/plugins')
+  const { createPluginService } = await import('../../src/services/plugins/plugins')
   const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
   const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
   const { sqliteKeyBrokerRepository } = await import('../../src/adapters/sqlite/key-broker')

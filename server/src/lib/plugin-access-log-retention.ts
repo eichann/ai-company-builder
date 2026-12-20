@@ -1,5 +1,5 @@
 /**
- * The access log's retention (services/plugin-calls.ts `cleanupAccessLog`,
+ * The access log's retention (services/plugins/plugin-calls.ts `cleanupAccessLog`,
  * plugins.md "Contract 3"): once a few seconds after the server starts, then every
  * day, so a year's limit holds for a connector nobody reads through any more. One
  * run per server, each company through its own handle. Timers are unref'd; a failed

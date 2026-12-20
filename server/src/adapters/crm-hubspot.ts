@@ -22,7 +22,7 @@
  *   `externalOptions`; the mapping's `people` translates them).
  * - Contacts: the `contacts` association; `email`, `firstname`, `lastname`.
  *
- * Pace (`services/plugin-connector.ts`): HubSpot allows 100 requests per 10 s
+ * Pace (`services/plugins/plugin-connector.ts`): HubSpot allows 100 requests per 10 s
  * per key on Free / Starter and 5 searches per second, and does not say how
  * long to wait after a 429; the connector keeps below both.
  */

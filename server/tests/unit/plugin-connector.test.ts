@@ -1,5 +1,5 @@
 /**
- * The connector's calls (services/plugin-connector.ts, `.claude/rules/plugins.md`
+ * The connector's calls (services/plugins/plugin-connector.ts, `.claude/rules/plugins.md`
  * "The connector"): only declared calls with a plain outside id; reads retried
  * with a capped backoff (Retry-After honoured), writes never re-sent — a lost
  * answer to a write is `unknown`, never "failed" or "done"; the precheck runs
@@ -10,9 +10,9 @@ import { describe, expect, it } from 'vitest'
 import { parsePluginManifest } from '../../shared/core/plugins'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { withNow, createPluginConnector } from '../../src/services/plugin-connector'
+import { withNow, createPluginConnector } from '../../src/services/plugins/plugin-connector'
 import type { UpstreamClient, UpstreamRequest } from '../../src/ports/upstream'
-import type { ActivePlugin } from '../../src/services/plugins'
+import type { ActivePlugin } from '../../src/services/plugins/plugins'
 import { testSecret } from '../helpers/opened-secret'
 
 const KEY = 'pat-fake-NOT-REAL-connector-0123'

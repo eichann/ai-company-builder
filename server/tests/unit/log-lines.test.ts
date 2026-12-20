@@ -106,7 +106,7 @@ const REVIEWED: Record<string, string> = {
   'services/browser-frames.ts: body': 'the report\'s outcome word (done / refused / not_sent) read from the body, through logCode',
   'services/member-oauth.ts: exchanged.reason': 'the code exchange\'s refusal code, through logCode',
   'services/member-oauth.ts: why': 'a fixed refusal code (other-account, no-refresh-token, …), through logCode',
-  'services/plugin-trust.ts: text': 'only the hours of "runs out in N h", as a number; the note itself is not printed',
+  'services/plugins/plugin-trust.ts: text': 'only the hours of "runs out in N h", as a number; the note itself is not printed',
   'services/slack-notices.ts: r.reason': 'the DM sender\'s refusal code, through logCode',
   'services/approvals.ts: r.body': 'String(r.body.code ?? r.kind): the decisions service\'s refusal code, never the approver\'s reason',
   'services/approvals.ts: t.reason ×4': 'the service writer\'s refusal code (stale, assignee-cannot-read, …), never the approver\'s reason',
@@ -119,7 +119,7 @@ const REVIEWED: Record<string, string> = {
   'services/mail/outbound-mail.ts: made.reason': 'a refusal code of the record writer',
   'services/mail/outbound-mail.ts: moved.reason ×4': 'a refusal code of the send state\'s move',
   'services/mail/outbound-mail.ts: reason': 'the key of a count of interrupted sends by their code',
-  'services/plugin-calls.ts: d.reason': 'the stage of a failed call (a fixed word)',
+  'services/plugins/plugin-calls.ts: d.reason': 'the stage of a failed call (a fixed word)',
   'services/mail/reply-schedules.ts: r.reason': 'a refusal code of the record writer',
   'services/mail/reply-schedules.ts: reason': 'CalendarWriteFailure (a fixed code)',
 }

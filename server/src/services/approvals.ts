@@ -65,7 +65,7 @@ import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, t
 import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
-import { titleWords } from './plugin-operation-similar'
+import { titleWords } from './plugins'
 import { createSourceSlots, type SourceSlots } from './source-slots'
 import type { OutsideWords } from './outside-words'
 import { implementsInterface } from '../../shared/core/record-types'
@@ -96,7 +96,7 @@ export const SKILL_ASK_NEEDS_APP = { code: 'SKILL_ASK_NEEDS_APP', error: 'この
 export const SKILL_ASK_SUPERSEDED = { code: 'SKILL_ASK_SUPERSEDED', error: 'この Skill には、あとから頼まれた別の中身が承認されています。この中身は置きません。' }
 export const SKILL_ASK_PLACED = { code: 'SKILL_ASK_PLACED', error: 'この Skill はもう置いてあります。' }
 
-/** What the approvals service needs of the plugin operations (services/plugin-operations.ts, the approval seam). */
+/** What the approvals service needs of the plugin operations (services/plugins/plugin-operations.ts, the approval seam). */
 export interface ApprovalOperations {
   run(member: Member, actor: ActorInput, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>>
   createRecord(member: Member, actor: ActorInput, pluginId: string, operation: string, body: unknown): Promise<Outcome<unknown>>
@@ -175,7 +175,7 @@ export function changePercent(before: PluginFieldValue, after: PluginFieldValue)
   return Math.round(((after - before) / Math.abs(before)) * 1000) / 10
 }
 
-/** Who holds a business role (plan C3; services/plugin-roles.ts), bound by the plugins lane. */
+/** Who holds a business role (plan C3; services/plugins/plugin-roles.ts), bound by the plugins lane. */
 export type { ApprovalRoleHolders } from './approval-access'
 export { createSourceOf } from './approval-access'
 

@@ -59,7 +59,7 @@ const NAMES_SOURCE_FIELDS: Record<string, string> = {
   'services/source-fields.ts': 'the one rule',
   'services/decisions.ts': 'writes source_key (internal dedup key); answers through recordSummaries with the reader',
   'services/approvals.ts': 'the approval\'s own fixed payload `basis` (the requester\'s quote, approvals.md): not the task field; the meeting\'s title only to its readers',
-  'services/plugin-operation-approvals.ts': 'builds that payload `basis` from the request',
+  'services/plugins/plugin-operation-approvals.ts': 'builds that payload `basis` from the request',
   'adapters/sqlite/outbound-mail.ts': 'outbound_sends.source_key: a send\'s internal key, never answered',
   'db/schema/outbound-mail.ts': 'that column',
   // 「返事の下調べ」 (owner decision 2026-12-18): a draft's `basis` is the AI's own list of what it looked up — not the task field.
@@ -79,15 +79,15 @@ const RUN_REFS: Record<string, string> = {
 /** Services that answer about a record after awaiting the outside, and their read after the await. */
 const READ_AFTER_AWAIT: Record<string, string> = {
   'services/record-access.ts': 'readsRecordNow: the role and the record read again, recordReader decides',
-  'services/plugin-import.ts': 'refreshRecord: before each request (precheck) and after each await',
-  'services/plugin-operation-records.ts': 'answerFor: every operation answer after its sends; refusalNow: a refusal built from the outside system',
-  'services/plugin-operation-similar.ts': 'similar records found around an outside search: each read again before it is listed',
+  'services/plugins/plugin-import.ts': 'refreshRecord: before each request (precheck) and after each await',
+  'services/plugins/plugin-operation-records.ts': 'answerFor: every operation answer after its sends; refusalNow: a refusal built from the outside system',
+  'services/plugins/plugin-operation-similar.ts': 'similar records found around an outside search: each read again before it is listed',
   'services/approvals.ts': 'approve: the operation answered only while the approver reads its record after the send',
 }
 
 /** Outside reads that hand back the right they were made with (`still`), and who asks it after the last await. */
 const RIGHTS_ASKED_LATER: Record<string, string> = {
-  'services/plugin-import.ts': 'recordContacts hands back mayStill (the connector\'s read scope and the record)',
+  'services/plugins/plugin-import.ts': 'recordContacts hands back mayStill (the connector\'s read scope and the record)',
   'services/mail/outbound-mail.ts': 'collect asks every source\'s still after the last await; the calendar\'s is minutes.ts attendsNow',
 }
 
@@ -97,7 +97,7 @@ const RIGHTS_ASKED_LATER: Record<string, string> = {
  * its run key never frees a write that happened (a second send).
  */
 const EFFECTS: Record<string, string> = {
-  'services/plugin-operation-records.ts': 'answerFor: a sent operation whose record the caller no longer reads; refusalNow keeps it',
+  'services/plugins/plugin-operation-records.ts': 'answerFor: a sent operation whose record the caller no longer reads; refusalNow keeps it',
   'services/record-engine/act.ts': 'an action written, then no longer readable by its writer',
   'services/ai-runs.ts': 'keyed: the effect settles the key (done / unknown), never freed',
   'routes/record-ai-auth.ts': 'noteEffect → keyedWrite hands it to keyed',
@@ -143,20 +143,20 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
 
   it('every typed connector call gets a precheck with a synchronous part, or is listed with why', () => {
     const CALLERS: Record<string, string> = {
-      'services/plugin-import.ts': 'precheckFor (withNow) and checks built on it',
+      'services/plugins/plugin-import.ts': 'precheckFor (withNow) and checks built on it',
       'services/plugin-mapping-check.ts': 'withNow: the role asked again after the host lookup',
-      'services/plugin-operation-sending.ts': 'the caller\'s precheckFor; the read-back after a write (`async () => null`) reads what was just written for the server itself',
-      'services/plugin-operation-similar.ts': 'the caller\'s precheckFor',
-      'services/plugin-operation-undo.ts': 'the caller\'s precheckFor',
+      'services/plugins/plugin-operation-sending.ts': 'the caller\'s precheckFor; the read-back after a write (`async () => null`) reads what was just written for the server itself',
+      'services/plugins/plugin-operation-similar.ts': 'the caller\'s precheckFor',
+      'services/plugins/plugin-operation-undo.ts': 'the caller\'s precheckFor',
     }
-    const using = files().filter(f => f !== 'services/plugin-connector.ts' && /connector\.call\(/.test(text(f)))
+    const using = files().filter(f => f !== 'services/plugins/plugin-connector.ts' && /connector\.call\(/.test(text(f)))
     expect(using.filter(f => !(f in CALLERS)), 'pass a Precheck built with withNow, then list it').toEqual([])
     expect(Object.keys(CALLERS).filter(f => !using.includes(f))).toEqual([])
     expect(text('services/plugin-mapping-check.ts')).toMatch(/withNow\(/)
   })
 
   it('every declared (contract-3) call that acts for a person passes a Precheck built with withNow (Codex follow-up round 2)', () => {
-    const src = text('services/plugin-calls.ts')
+    const src = text('services/plugins/plugin-calls.ts')
     const prechecks = src.match(/const precheck = [^\n]*/g) ?? []
     expect(prechecks.length).toBeGreaterThan(0)
     expect(prechecks.filter(l => !l.includes('withNow(')), 'build it with withNow(awaited, now)').toEqual([])
@@ -175,7 +175,7 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
   })
 
   it('the plugin bridge asks its grant again after every write it awaits', () => {
-    const bridge = text('services/plugin-bridge.ts')
+    const bridge = text('services/plugins/plugin-bridge.ts')
     const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval)\(/g)].length
     expect(awaited).toBeGreaterThan(0)
     expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write is followed by stillNow').toBe(awaited)
@@ -223,7 +223,7 @@ describe('a check made before an await is asked again after it (authorization re
       'services/plugin-operation-checks.ts': /function precheckFor\([\s\S]*?actorGone\(actor\)/,
       'services/google-drive.ts': /const runStillHolds = \(\) => \{[\s\S]{0,700}actorGone\(actor\)/,
       'services/record-engine/act.ts': /write: \(\) => \{[\s\S]{0,400}actorGone\(actor\)/,
-      'services/plugin-import.ts': /const readsNow = \(\) => !actorGone\(actor\)/,
+      'services/plugins/plugin-import.ts': /const readsNow = \(\) => !actorGone\(actor\)/,
       'services/mail/outbound-mail.ts': /function draftAfterAwait\([\s\S]{0,200}actorGone\(actor\)/,
       'services/approvals.ts': /deps\.transactions\.run\(\(\) => \{[\s\S]{0,400}actorGone\(actor\)/,
     }
@@ -236,18 +236,18 @@ describe('a check made before an await is asked again after it (authorization re
   })
 
   it('every precheck\'s synchronous part compares the installs with the ones it was prepared on (installsAsPrepared)', () => {
-    const builders = files().filter(f => f !== 'services/plugin-connector.ts' && /function precheckFor\(|withNow\(/.test(text(f)) && f.startsWith('services/'))
+    const builders = files().filter(f => f !== 'services/plugins/plugin-connector.ts' && /function precheckFor\(|withNow\(/.test(text(f)) && f.startsWith('services/'))
     const WITHOUT: Record<string, string> = {
-      'services/plugin-calls.ts': 'contract-3 calls: built on plugin-operation-checks precheckFor (installsAsPrepared there)',
-      'services/plugin-operation-approvals.ts': 'asApproved wraps the precheckFor of plugin-operation-checks',
+      'services/plugins/plugin-calls.ts': 'contract-3 calls: built on plugin-operation-checks precheckFor (installsAsPrepared there)',
+      'services/plugins/plugin-operation-approvals.ts': 'asApproved wraps the precheckFor of plugin-operation-checks',
     }
     expect(builders.filter(f => !(f in WITHOUT) && !/installsAsPrepared\(/.test(text(f))), 'ask installsAsPrepared in its now').toEqual([])
     expect(Object.keys(WITHOUT).filter(f => !builders.includes(f))).toEqual([])
-    expect(text('services/plugin-import.ts')).toMatch(/const mayStill = \(\) => installsAsPrepared\(/)
+    expect(text('services/plugins/plugin-import.ts')).toMatch(/const mayStill = \(\) => installsAsPrepared\(/)
   })
 
   it('an approved operation asks the approver again before it is sent', () => {
-    const src = text('services/plugin-operation-approvals.ts')
+    const src = text('services/plugins/plugin-operation-approvals.ts')
     const start = src.indexOf('async executeApproved(')
     expect(start).toBeGreaterThan(0)
     const body = src.slice(start)
@@ -258,7 +258,7 @@ describe('a check made before an await is asked again after it (authorization re
   })
 
   it('an import writes an object only after asking its run\'s right again (stillWrites)', () => {
-    const src = text('services/plugin-import.ts')
+    const src = text('services/plugins/plugin-import.ts')
     const writes = callsOf(src, /applyOne\(/g).filter(i => !/function applyOne\($/.test(src.slice(i - 9, i + 9)))
     expect(writes.length).toBeGreaterThan(0)
     const before = (i: number) => src.slice(0, i).split('\n').slice(-3).join('\n') + src.slice(i, src.indexOf('\n', i))
@@ -284,7 +284,7 @@ describe('a check made before an await is asked again after it (authorization re
   })
 
   it('the bridge answers an approval with the card read for the person now, and link lines only of records they read', () => {
-    const bridge = text('services/plugin-bridge.ts')
+    const bridge = text('services/plugins/plugin-bridge.ts')
     const cards = callsOf(bridge, /await deps\.approvalCard\(/g)
     expect(cards.length).toBeGreaterThan(0)
     expect(cards.filter(i => !/holdsNow\(/.test(after(bridge, i, 2)))).toEqual([])
@@ -292,7 +292,7 @@ describe('a check made before an await is asked again after it (authorization re
   })
 
   it('a plugin package is handed out only while still listed and the caller still a member, after its files are read', () => {
-    const src = text('services/plugin-distribution.ts')
+    const src = text('services/plugins/plugin-distribution.ts')
     const reads = callsOf(src, /await shelf\.files\(/g)
     expect(reads.length).toBeGreaterThan(0)
     expect(reads.filter(i => !(/listedNow\(/.test(after(src, i, 5)) && /deps\.isMember\(/.test(after(src, i, 6))))).toEqual([])
@@ -310,19 +310,19 @@ describe('a check made before an await is asked again after it (authorization re
     expect(callsOf(drive, /askBeforeOverwrite\(h\./g).length).toBe(2)
     expect(before(drive, /askBeforeOverwrite\(h\./g, /if \(!runStillHolds\(\)\) return fence\.refused/, 2)).toEqual([])
     // An import: the account's first bind and the run's types only after `stillWrites`.
-    const imp = text('services/plugin-import.ts')
+    const imp = text('services/plugins/plugin-import.ts')
     expect(before(imp, /repo\.bindAccount\(/g, /stillWrites\(precheck\)/, 6)).toEqual([])
     expect(before(imp, /storeBusinessTypes\(companyData/g, /const stop = account\.ok \? stillWrites\(precheck\)/, 12)).toEqual([])
     // An approval request: the requester asked in the creating transaction — the token, the operation's own precheck
     const approvals = text('services/approvals.ts')
     // (the operation's own precheck: role, `who`, record), and the approver chosen again for the people as they are now.
     expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,120}if \(still\(\)\)[\s\S]{0,200}resolveApprover\(member, rule, place, [^\n]*\) !== approver[\s\S]{0,1600}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
-    expect(text('services/plugin-operation-approvals.ts').match(/folder: place, still: \(\) => precheck\.now\?\.\(\) \?\? null/g)).toHaveLength(3)
+    expect(text('services/plugins/plugin-operation-approvals.ts').match(/folder: place, still: \(\) => precheck\.now\?\.\(\) \?\? null/g)).toHaveLength(3)
     // 「同じ」: the person's standing asked again after the plugin's await, the record read and the meeting linked as they are now.
     expect(approvals).toMatch(/async sameAs\([\s\S]{0,3000}await deps\.plugin\([\s\S]{0,900}standing\(now, again\)[\s\S]{0,600}recordReader\(now,/)
     expect(approvals).toMatch(/meetingLink \? await meetingLink\(now, a\.meeting/)
     // A declared call's first account bind: its precheck asked again first.
-    expect(before(text('services/plugin-calls.ts'), /repo\.bindAccount\(/g, /if \(precheck\.now\?\.\(\)\)/, 4)).toEqual([])
+    expect(before(text('services/plugins/plugin-calls.ts'), /repo\.bindAccount\(/g, /if \(precheck\.now\?\.\(\)\)/, 4)).toEqual([])
     // A Drive read: what lets the member's AI read the file asked again after the last Google call, on both answers.
     const reads = callsOf(drive, /renewFilePick\(member, fileId\)\n\s*return ok\(\{/g)
     expect(reads.length).toBe(2)
@@ -332,7 +332,7 @@ describe('a check made before an await is asked again after it (authorization re
     expect(drive).toMatch(/runId: null, held \}/)
     // A typed operation: a refresh asks the operation's own `who` (its precheck); an update writes the outside read only
     // while its precheck still holds.
-    const ops = text('services/plugin-operations.ts')
+    const ops = text('services/plugins/plugin-operations.ts')
     expect(ops).toMatch(/importer\.refreshRecord\(member, pluginId, recordId, precheckFor\(member, actor, plugin, op\.who/)
     expect(before(ops, /importer\.applyOne\(/g, /const stop = precheck\.now\?\.\(\)\n\s*if \(stop\) return conflict\(/, 4)).toEqual([])
     // A Drive put's link to its record: for the member read again after the upload.
@@ -343,7 +343,7 @@ describe('a check made before an await is asked again after it (authorization re
     // A route that reads its own body (the size limit first): the body guards' one re-read right after it.
     expect(text('routes/agent-events.ts')).toMatch(/await c\.req\.text\(\)\n[^\n]*\n\s*const gone = await standingAfterAwait\(c\)/)
     // A declared call: its checks asked again after the outside answered.
-    expect(text('services/plugin-calls.ts')).toMatch(/\}, precheck\)\n(\s*\/\/[^\n]*\n)*\s*if \(!stopped && !permit\) nowCheck\(\)/)
+    expect(text('services/plugins/plugin-calls.ts')).toMatch(/\}, precheck\)\n(\s*\/\/[^\n]*\n)*\s*if \(!stopped && !permit\) nowCheck\(\)/)
     // A mail: placed by its context read again; a reply's thread recipients carry the mail-read right.
     const mail = text('services/mail/outbound-mail.ts')
     expect(mail).toMatch(/const again = contextOf\(member, body\)[\s\S]{0,2500}draftPlace\(member, again\)/)

@@ -4,19 +4,19 @@
  * carries, and how its record's readers see it (`OperationView`, the answer
  * of every operation route).
  */
-import type { AcbValue } from '../../shared/core/plugins'
-import type { ExternalReceipt } from '../../shared/core/record-ledger'
-import type { PluginOperationRow } from '../ports/plugins'
-import type { Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
-import type { OperationChecks } from './plugin-operation-checks'
+import type { AcbValue } from '../../../shared/core/plugins'
+import type { ExternalReceipt } from '../../../shared/core/record-ledger'
+import type { PluginOperationRow } from '../../ports/plugins'
+import type { Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
+import type { OperationChecks } from '../plugin-operation-checks'
 import {
   CREATE_UNDO_LABEL, notFound, UNDO_LABEL,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import type { ActivePlugin } from './plugins'
-import { readsRecordNow } from './record-access'
-import { currentTypes } from './record-index'
+import { readsRecordNow } from '../record-access'
+import { currentTypes } from '../record-index'
 
 /** Update rows always store the raw previous values of the properties written; creates and archives store none. */
 export const kindOf = (o: PluginOperationRow): OperationView['kind'] => (o.operation === 'undo' ? 'undo' : o.previous === '{}' ? 'create' : 'update')

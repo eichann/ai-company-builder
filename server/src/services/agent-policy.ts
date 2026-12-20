@@ -39,12 +39,12 @@ export interface AgentPolicyDeps {
   log?: Pick<SafeLog, 'warn'>
 }
 
-/** The packages a company's apps keep (services/plugin-distribution.ts). */
+/** The packages a company's apps keep (services/plugins/plugin-distribution.ts). */
 export interface PolicyPluginSource {
   pluginsFor(companyId: string): Promise<DistributedPlugin[]>
 }
 
-/** The marker of a company's plugin trust documents (services/plugin-trust.ts; plugin-trust.md "P2"). */
+/** The marker of a company's plugin trust documents (services/plugins/plugin-trust.ts; plugin-trust.md "P2"). */
 export interface PolicyTrustSource {
   digestFor(companyId: string): Promise<string | null>
 }
