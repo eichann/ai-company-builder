@@ -13,6 +13,8 @@
  *   GET  /run                   the run, after a finish whose answer was lost
  *   POST /quota-wait            { generation, until? } the subscription's limit is used up: wait, never a paid road
  *   POST /steps                 { generation, key, note } a continuation's confirmed step (クラウド実行 Level 2–3)
+ *   GET  /files?path=&depth=    a 任せた仕事's runner: a folder the work names, as the member reads it now
+ *   GET  /file?path=&offset=    the same: one file's text (lines from `offset`)
  */
 import { Hono, type Context } from 'hono'
 import { CLOUD_RUNNER_HEADERS } from '../../shared/types/cloud-runner'
@@ -53,3 +55,7 @@ cloudRunnerRoute.get('/run', RUNNER, (c) => answer(c, cloudRuns.run(credentials(
 cloudRunnerRoute.post('/quota-wait', RUNNER, serviceBody, (c) => answer(c, cloudRuns.quotaWait(credentials(c), c.var.body)))
 
 cloudRunnerRoute.post('/steps', RUNNER, serviceBody, (c) => answer(c, cloudRuns.steps(credentials(c), c.var.body)))
+
+cloudRunnerRoute.get('/files', RUNNER, async (c) => answerNoStore(c, await cloudRuns.workFiles(credentials(c), 'tree', c.req.query('path'), Number(c.req.query('depth') ?? '2') || 2)))
+
+cloudRunnerRoute.get('/file', RUNNER, async (c) => answerNoStore(c, await cloudRuns.workFiles(credentials(c), 'content', c.req.query('path'), Number(c.req.query('offset') ?? '1') || 1)))

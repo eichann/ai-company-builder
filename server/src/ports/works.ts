@@ -29,12 +29,14 @@ export interface WorkRow {
   progressTotal: number | null
   progressUnit: string | null
   progressStep: string | null
+  /** What the cloud made (クラウド実行; `WORK_RESULT_MAX`), or null. Kept on the work: the server never writes the repository. */
+  result?: string | null
   version: number
   createdAt: string
   updatedAt: string
 }
 
-export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep'>>
+export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result'>>
 
 export interface WorkRepository {
   insert(row: WorkRow): void

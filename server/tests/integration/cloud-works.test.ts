@@ -25,6 +25,13 @@ import { createCloudDispatch } from '../../src/services/jobs/cloud-dispatch'
 import { createCloudRuns } from '../../src/services/jobs/cloud-runs'
 import { companyCloudLimits } from '../../src/services/jobs/cloud-handover'
 import { fakeCloudRunnerStarter } from '../helpers/fake-cloud-runner-starter'
+import { Hono, type Context } from 'hono'
+import { createAcbHttp } from '../../../runner/src/acb-http'
+import { claudeProvider } from '../../../runner/src/cli'
+import { createRunnerLog } from '../../../runner/src/log'
+import { createRunMachine, type Step } from '../../../runner/src/run-machine'
+import type { Workspace } from '../../../runner/src/ports'
+import { CLOUD_RUNNER_HEADERS } from '../../../shared/types/cloud-runner'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -56,13 +63,21 @@ dispatch = createCloudDispatch({
   timeZoneOf: () => 'Asia/Tokyo', memberOf, aiStops: aiStops as never, limitsOf: co => companyCloudLimits(deliveries, co),
   workHeld: (co, id, lease) => works.cloudHolds(co, id, lease), log,
 })
+// eslint-disable-next-line prefer-const
 const runs = createCloudRuns({
   deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
   memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
   nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
   works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d) },
   transactions: sqliteTransactions(db), log,
+  // The member's own view of the company files is lib/company-files.ts's (tested there); here what it would answer.
+  companyFiles: {
+    tree: async (_m, path) => { filesAsked.push(`tree:${path}`); return { commit: 'c', path, entries: FOLDER_FILES.filter(f => f.startsWith(`${path}/`)).map(f => ({ name: f.split('/').pop(), path: f, type: 'file', size: 10 })), truncated: false } },
+    content: async (_m, path) => { filesAsked.push(`file:${path}`); return { commit: 'c', path, size: 10, startLine: 1, endLine: 1, hasMore: false, truncated: false, content: `${path} の本文` } },
+  },
 })
+const filesAsked: string[] = []
+const FOLDER_FILES = ['営業部/競合/A社.md', '営業部/競合/B社.md']
 const creds = (pass: string) => ({ key: KEY, runnerId: 'runner-cw-alice', authorization: `Bearer ${pass}` })
 
 const ok = <T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T => {
@@ -101,7 +116,7 @@ describe('任せた仕事は、クラウドへ配る仕組みに乗って本人�
     expect(claim).toMatchObject({ kind: 'work', work: { workId: w.id, goal: '競合30社を調べて比較表にする', doneWhen: '30社の比較表がある' } })
     expect(ok(runs.renew(creds(claim.runToken), { generation: 1 }))).toMatchObject({ run: { id: w.id, generation: 1 } })
     expect(ok(runs.stop(creds(claim.runToken)))).toEqual({ stopped: false })
-    expect(ok(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', progress: { done: 30, total: 30, unit: '社', step: '比較表' } }))).toMatchObject({ run: { state: 'done' } })
+    expect(ok(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '30社の比較表', progress: { done: 30, total: 30, unit: '社', step: '比較表' } }))).toMatchObject({ run: { state: 'done' } })
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', runner: null })
     expect(workDeliveries()[0]).toMatchObject({ state: 'ended', outcome_code: 'FINISHED' })
     // A lost answer is looked up, never sent twice.
@@ -140,7 +155,7 @@ describe('任せた仕事は、クラウドへ配る仕組みに乗って本人�
     ok(works.stop(alice, w.id))
     expect(runs.renew(creds(claim.runToken), { generation: 1 })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
     expect(ok(runs.stop(creds(claim.runToken)))).toEqual({ stopped: true })
-    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '結果' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
     dispatch.scan(CO)
     expect(workDeliveries()[0]).toMatchObject({ state: 'ended', outcome_code: 'WORK_MOVED_ON' })
   })
@@ -172,7 +187,7 @@ describe('配る予約と仕事の受け持ちの境目（Codex の点検）', (
     const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
     nowMs += 16 * 60_000 // the work's cloud hold (15 minutes) lapsed; no sweep yet
     expect(runs.renew(creds(claim.runToken), { generation: 1 })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
-    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '結果' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
   })
 
@@ -234,5 +249,78 @@ describe('読めなくなったフォルダは、実行係に名前を出さな�
     const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
     expect(claim.work.inputs).toEqual(['人事部/秘密'])
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+  })
+})
+
+describe('実行係は、仕事が名指した会社のフォルダだけを、本人の読める範囲で読み、仕事を終わりまで運ぶ', () => {
+  it('仕事のフォルダの外・「..」・別のフォルダは読めない', async () => {
+    await work({ inputs: ['営業部/競合'] })
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect((await runs.workFiles(creds(claim.runToken), 'tree', '営業部/競合', 2)).ok).toBe(true)
+    expect((await runs.workFiles(creds(claim.runToken), 'content', '営業部/競合/A社.md', 1)).ok).toBe(true)
+    for (const path of ['営業部', '経理部/給与', '営業部/競合/../../経理部', '営業部/競合2/x.md', '']) {
+      expect(await runs.workFiles(creds(claim.runToken), 'content', path, 1), path).toMatchObject({ ok: false, body: { code: 'MEETING_NOT_IN_TURN' } })
+    }
+  })
+
+  it('端から端まで：実行係の本物の中身が、仕事のフォルダを読み、できたものを仕事に残し、確かめる人の確認待ちになる（会社のフォルダには書かない）', async () => {
+    const w = await work({ inputs: ['営業部/競合'] })
+    await works.sweep(CO)
+    filesAsked.length = 0
+    const app = new Hono()
+    const cr = (c: Context) => ({ key: c.req.header(CLOUD_RUNNER_HEADERS.key) ?? null, runnerId: c.req.header(CLOUD_RUNNER_HEADERS.runner) ?? null, authorization: c.req.header(CLOUD_RUNNER_HEADERS.authorization) ?? null })
+    const send = (c: Context, r: Json, status = 200) => (r.ok ? c.json({ success: true, data: r.value }, status as 200) : c.json({ success: false, ...r.body }, 409))
+    app.post('/api/cloud-runner/claim', async c => send(c, await runs.claim(cr(c)), 201))
+    app.get('/api/cloud-runner/stop', c => send(c, runs.stop(cr(c))))
+    app.post('/api/cloud-runner/renew', async c => send(c, runs.renew(cr(c), await c.req.json())))
+    app.get('/api/cloud-runner/files', async c => send(c, await runs.workFiles(cr(c), 'tree', c.req.query('path'), 5)))
+    app.get('/api/cloud-runner/file', async c => send(c, await runs.workFiles(cr(c), 'content', c.req.query('path'), 1)))
+    app.post('/api/cloud-runner/finish', async c => send(c, runs.finish(cr(c), await c.req.json())))
+    app.get('/api/cloud-runner/run', c => send(c, runs.run(cr(c))))
+    const put: string[] = []
+    const workspace: Workspace = {
+      async prepare(files) { for (const f of files) put.push(`${f.path}\n${new TextDecoder().decode(f.bytes)}`) },
+      async start() {},
+      async poll() { return { state: 'exited', exitCode: 0, stdout: JSON.stringify({ type: 'result', is_error: false, result: '{"result": "A社とB社の比較表：価格はA社が安い。"}' }), answer: null, stderrHead: '' } },
+      async stop() {},
+    }
+    const acb = createAcbHttp({ origin: 'http://acb.local', runnerKey: KEY, runnerId: 'runner-cw-alice', pass: starter.asked[0].pass, fetch: ((url: string, init: RequestInit) => app.request(String(url).replace('http://acb.local', ''), init)) as never })
+    const machine = createRunMachine({ acb, workspace, cli: claudeProvider('t'.repeat(40)), deviceId: 'runner-cw-alice', nowMs: () => nowMs, log: createRunnerLog(() => {}), save: async () => {} })
+    let step: Step = await machine.begin(w.id)
+    for (let i = 0; i < 3 && step.kind === 'working'; i++) step = await machine.tick(step.run)
+    expect(step).toMatchObject({ kind: 'ended', end: 'finished' })
+    expect(filesAsked).toEqual(['tree:営業部/競合', 'file:営業部/競合/A社.md', 'file:営業部/競合/B社.md'])
+    expect(put.some(p => p.startsWith('inputs/files/営業部/競合/A社.md') && p.includes('営業部/競合/A社.md の本文'))).toBe(true)
+    expect(put.some(p => p.startsWith('inputs/00-work.md') && p.includes('競合30社を調べて比較表にする'))).toBe(true)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', result: 'A社とB社の比較表：価格はA社が安い。' })
+  })
+
+  it('できたものの無い「終わった」は受けない（仕事は動いたまま）', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', result: null })
+  })
+})
+
+describe('できたものを読める人', () => {
+  it('確かめる人は、仕事のフォルダを今読めるときだけ、できたものを読める（頼んだ人はいつでも）', async () => {
+    db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-bob', 'u-cw-bob', ?, 'member', ?, ?)`).run(CO, TS, TS)
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('cw-r-secret', 'cw-r-secret-bob')`).run(CO)
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret', 'cw-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    const w = await work({ inputs: ['人事部/秘密'], checker: 'u-cw-bob' })
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(ok(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '秘密の資料のまとめ' }))).toBeTruthy()
+    const bob = { companyId: CO, userId: 'u-cw-bob', role: 'member' as const }
+    expect(ok(works.get(alice, w.id))).toMatchObject({ result: '秘密の資料のまとめ' })
+    expect(ok(works.get(bob, w.id))).toMatchObject({ state: 'check', result: null })
+    // Bob is let into the folder: now he reads what was made from it.
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret-bob', 'cw-s-secret', 'user', 'u-cw-bob', 1, 0, ?)`).run(CO, TS)
+    expect(ok(works.get(bob, w.id))).toMatchObject({ result: '秘密の資料のまとめ' })
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('cw-r-secret', 'cw-r-secret-bob')`).run(CO)
   })
 })

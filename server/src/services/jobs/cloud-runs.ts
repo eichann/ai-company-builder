@@ -20,6 +20,7 @@
 import { aiStopCovers } from '../../../shared/core/agent-stop'
 import { CLOUD_QUOTA_WAIT_CODE, CLOUD_QUOTA_WAIT_MAX_MS } from '../../../shared/core/cloud-run-limits'
 import { isContinuation } from '../../../shared/core/cloud-continue'
+import { pathKey } from '../../../shared/core/paths'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { CloudClaimAnswer, CloudRunView, CloudSkillAnswer, CloudWorkClaimAnswer, CloudWorkTurn } from '../../../shared/types/cloud-runner'
@@ -94,9 +95,17 @@ export interface CloudRunsDeps {
   works?: {
     cloudMayContinue(companyId: string, workId: string, leaseId: string): boolean
     cloudTurn(companyId: string, workId: string, leaseId: string): CloudWorkTurn | null
-    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown): boolean
+    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown, result?: unknown): boolean
     /** Its delivery may still be claimed now (cloud-dispatch.ts `workClaimable`: the window, the caps, the same day). */
     claimable(delivery: CloudDeliveryRow): boolean
+  }
+  /**
+   * The company folders a work's runner reads (#1348 the work's inputs), as the member reads them now — the member's own view
+   * of the company files (lib/company-files.ts: what they cannot read is not there, its name included). Absent → none.
+   */
+  companyFiles?: {
+    tree(member: RunSubjectMember, path: string, depth: number): Promise<unknown>
+    content(member: RunSubjectMember, path: string, offset: number): Promise<unknown>
   }
   /** One transaction for a work's end and its delivery's (and the member's quota wait). Absent → run as they come. */
   transactions?: Transactions
@@ -344,7 +353,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       const w = workRunning(c)
       if (w !== null) {
         if (!isWork(w)) return w
-        const b = (typeof body === 'object' && body !== null ? body : {}) as { outcome?: unknown; progress?: unknown; failure?: { code?: unknown } }
+        const b = (typeof body === 'object' && body !== null ? body : {}) as { outcome?: unknown; progress?: unknown; result?: unknown; failure?: { code?: unknown } }
         if (b.outcome !== 'done' && b.outcome !== 'failed') return refuse('bad-request', 'outcome is done or failed', { code: 'BAD_REQUEST' })
         // A failure that says the subscription's quota ran out is the quota wait itself (as an occurrence's: never a plain give-back).
         if (b.outcome === 'failed' && b.failure?.code === CLOUD_QUOTA_WAIT_CODE) {
@@ -353,7 +362,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
         }
         const outcome = b.outcome === 'done' ? 'finished' as const : 'gave_back' as const
         const returned = inOne(() => {
-          if (!deps.works?.cloudReturned(w.caller.delivery.companyId, w.workId, w.leaseId, outcome, b.progress)) return false
+          if (!deps.works?.cloudReturned(w.caller.delivery.companyId, w.workId, w.leaseId, outcome, b.progress, b.result)) return false
           if (!ended(w.caller, outcome === 'finished' ? 'FINISHED' : 'FINISHED_FAILED')) throw new Error('work finish: the delivery moved')
           return true
         })
@@ -414,6 +423,31 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       const r = running(c)
       if ('ok' in r) return r
       return coded(deps.jobRuns.writeStep(r.caller.member, r.runId, body, 'cloud-runner'))
+    },
+
+    /**
+     * GET /files?path=&depth= and GET /file?path=&offset= — a work's runner reads the company folders its work names, and only
+     * those (a path inside one of the turn's inputs), as the member reads them now. Asked of a work's delivery only, while the
+     * cloud holds the work (its hold renewed); a folder the member no longer reads is not there (nor its name), and a work
+     * naming one gets no turn at all (works `cloudTurn`). The server only reads: it never writes the repository.
+     */
+    async workFiles(c: CloudRunnerCredentials, kind: 'tree' | 'content', rawPath: unknown, n: number): Promise<Outcome<unknown>> {
+      const w = workRunning(c)
+      if (w === null) return GONE()
+      if (!isWork(w)) return w
+      if (!deps.companyFiles) return refuse('not-found', 'Not found', { code: 'NO_COMPANY_FOLDER' })
+      const d = w.caller.delivery
+      if (!deps.works?.cloudMayContinue(d.companyId, w.workId, w.leaseId)) return refuse('conflict', 'この仕事は、もうこの実行係のものではありません。', { code: 'RUN_SUPERSEDED' })
+      const turn = deps.works.cloudTurn(d.companyId, w.workId, w.leaseId)
+      const path = typeof rawPath === 'string' ? rawPath.normalize('NFC').replace(/^\/+|\/+$/g, '') : ''
+      if (!turn || path.length === 0 || path.length > 500 || path.split('/').some(s => s === '' || s === '.' || s === '..')) return NOT_IN_TURN()
+      const key = pathKey(path)
+      if (!turn.inputs.some(i => key === pathKey(i) || key.startsWith(`${pathKey(i)}/`))) return NOT_IN_TURN()
+      try {
+        return ok(kind === 'tree' ? await deps.companyFiles.tree(w.caller.member, path, Math.min(Math.max(1, n), 5)) : await deps.companyFiles.content(w.caller.member, path, Math.max(1, n)))
+      } catch {
+        return refuse('not-found', 'このフォルダやファイルは読めません。', { code: 'FILE_NOT_READABLE' })
+      }
     },
 
     /** GET /run — whether a finish whose answer was lost was taken (never a second finish). */
