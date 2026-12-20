@@ -16,7 +16,7 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 export type AiTurnCheck = 'yes' | 'not-ai-turn' | 'not-found' | 'disabled'
 
 /**
- * A business plugin's steps as runs (plan C5, services/plugin-steps.ts; bound
+ * A business plugin's steps as runs (plan C5, services/plugins/plugin-steps.ts; bound
  * once by the plugins lane): a run named `<pluginId>__<step>` is claimable
  * when the record is at the step for the member (instead of a type's AI-only
  * action), and its claim carries the procedure the work is pinned to.

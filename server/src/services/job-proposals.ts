@@ -84,7 +84,7 @@ export interface JobProposalDeps {
   /** The git tree id of a company Skill now, or null. */
   skillTree: (companyId: string, name: string) => Promise<string | null>
   hasCompanyFolder: (companyId: string) => boolean
-  /** A Skill of the Skill shelf as `who` reads it (services/skill-shelf.ts `jobSkill`). Absent → no shelf. */
+  /** A Skill of the Skill shelf as `who` reads it (services/plugins/skill-shelf.ts `jobSkill`). Absent → no shelf. */
   shelfSkill?: (who: Member, itemId: string) => { name: string; current: string | null; readable: boolean } | null
   /** Is `path` an existing folder of the company (its repository, a private folder's, or — without the shared folder — a department's place)? */
   placeExists: (companyId: string, path: string) => Promise<boolean>

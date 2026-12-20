@@ -46,6 +46,7 @@ import { hashCanonical } from '../../src/lib/content-hash'
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import { isEventOccurrenceSlot, JOB_PC_STEP, jobConsentCanonical, parseJobOccurrenceKinds, parseJobSchemasHeader, storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
 import { collectLines } from '../helpers/log-output'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -429,7 +430,7 @@ describe('4-0.1\'s event occurrences as 4a reads them', () => {
     const at = new Date().toISOString()
     const runOf = (occ: string) => {
       const id = `run-${occ.slice(-8)}`
-      companyData.forCompany(CO).aiRuns.insert({
+      insertRun(companyData.forCompany(CO).aiRuns, {
         id, subject: { kind: 'occurrence', id: occ }, step: JOB_PC_STEP, userId: 'js-alice', state: 'running', generation: 1, deviceId: 'device-alice-1',
         conversationId: 'conv-ev', claimExpiresAt: new Date(Date.now() + 10 * MINUTE).toISOString(), failureClass: null, failureCode: null, retryAt: null,
         attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,

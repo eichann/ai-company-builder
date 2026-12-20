@@ -32,8 +32,8 @@
 import {
   PLUGIN_CONTRACT_V2, comparePluginVersions, parsePluginSignature, pluginAvailableTo, validatePluginPackage,
   type PluginPackage, type PluginSignature,
-} from '../../shared/core/plugins'
-import type { PluginShelfSource } from '../ports/plugins'
+} from '../../../shared/core/plugins'
+import type { PluginShelfSource } from '../../ports/plugins'
 
 export interface ShelfPackage {
   pkg: PluginPackage

@@ -184,7 +184,7 @@ describe('the agent policy lists the packages the app keeps', () => {
   })
 
   it('pinned older versions are kept while pinned; the operator\'s stop and turning off override pins', async () => {
-    const { createPluginDistribution } = await import('../../src/services/plugin-distribution')
+    const { createPluginDistribution } = await import('../../src/services/plugins/plugin-distribution')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     let pins = [{ version: '0.1.0', fingerprint: fingerprintOf('0.1.0') }]
     const pinned = createPluginDistribution({ companyData: sqliteCompanyData(db), shelf: services.pluginShelf, pinnedVersions: () => pins, isMember: () => true })
@@ -276,7 +276,7 @@ describe('a newer plugin version is checked like a company\'s own type change (2
     expect((await services.plugins.install(upgOwner, 'sample-flow', { version: '0.4.0', keyId: null })).ok).toBe(true)
     expect(await services.plugins.setEnabled(upgOwner, 'sample-flow', { enabled: true })).toMatchObject({ ok: false, body: { code: 'TYPE_EXTENSION_CONFLICT' } })
     // The import's storing (storeBusinessTypes) skips it the same way.
-    const { storeBusinessTypes } = await import('../../src/services/plugin-service-common')
+    const { storeBusinessTypes } = await import('../../src/services/plugins/plugin-service-common')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const pkg = services.pluginShelf.find(UPG, 'sample-flow', '0.4.0').pkg
     expect(storeBusinessTypes(sqliteCompanyData(db), UPG, pkg.types, ts()).length).toBeGreaterThan(0)

@@ -42,6 +42,7 @@ import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow, JobVersionRow } from '../ports/jobs'
 import type { Transactions } from '../ports/transactions'
 import type { AiRunRow } from '../ports/ai-runs'
+import { nextRun, startRun } from '../../shared/core/ai-run-machine'
 import { hasFullAccess, memberNow } from './access'
 import type { JobService } from './jobs'
 import { companyNow } from './notifications'
@@ -131,12 +132,10 @@ export function endPcRun(handle: CompanyData, runId: string | null, code: string
   // As a finish does (ai-runs.ts `inFlightToUnknown`): an outside operation still in flight may have happened.
   for (const o of handle.aiRuns.operations(run.id)) if (o.state === 'in_progress') handle.aiRuns.updateOperation(run.id, o.key, ['in_progress'], { state: 'unknown' }, at)
   const unknown = handle.aiRuns.operations(run.id).some(o => o.state === 'unknown')
-  // One whose outside result nobody knows waits for a person's reconciliation, as a finish would leave it.
-  const ended: AiRunRow = unknown
-    ? { ...run, state: 'waiting_reconcile', deviceId: null, claimExpiresAt: null, failureClass: 'unknown-result', failureCode: code, retryAt: null, updatedAt: at }
-    : { ...run, state: 'waiting_person', deviceId: null, claimExpiresAt: null, failureClass: 'bad-input', failureCode: code, retryAt: null, updatedAt: at }
-  if (handle.aiRuns.update(ended, { generation: run.generation, state: run.state })) {
-    handle.aiRuns.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: ended.state, code, at })
+  // One whose outside result nobody knows waits for a person's reconciliation, as a finish would leave it (the machine's).
+  const moved = nextRun(run, { kind: 'ended', at, code, unknown })
+  if (moved.ok && handle.aiRuns.update(moved.move)) {
+    handle.aiRuns.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: moved.move.after.state, code, at })
   }
 }
 
@@ -455,12 +454,12 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
         if (refused) return end('needs_person', refused.reason === 'records-off' ? 'RECORDS_OFF' : 'TASK_NOT_CREATED', 'job_failed', job, acting)
         // The run: opened and closed here, with its events and the operation by its key.
         const runs = handle.aiRuns
-        const run = {
-          id: runId, subject: { kind: 'occurrence' as const, id: occ.id }, step: JOB_SERVER_STEP, userId: definition.actingUser, state: 'running' as const,
-          generation: 1, deviceId: 'server', conversationId: null, claimExpiresAt: null, failureClass: null, failureCode: null, retryAt: null, attempts: 0,
-          pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
-        }
-        runs.insert(run)
+        const started = startRun<AiRunRow>({
+          id: runId, subject: { kind: 'occurrence' as const, id: occ.id }, step: JOB_SERVER_STEP, userId: definition.actingUser,
+          conversationId: null, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at,
+        }, { deviceId: 'server', expiresAt: null }, at)
+        runs.insert(started)
+        const run = started.after
         runs.appendEvent({ runId, event: 'claimed', generation: 1, stateAfter: 'running', code: null, at })
         const key = 'create_task'
         runs.insertOperation({
@@ -479,7 +478,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
           if (isRecordTrigger(definition.trigger) && definition.trigger.followMadeTask) handle.jobs.moveWatch(job.id, occ.eventRecordId, made.record.id, at, occ.watchGeneration ?? null)
           else handle.jobs.clearChainStop(job.id, occ.eventRecordId, occ.watchGeneration ?? null)
         }
-        if (!runs.update({ ...run, state: 'done', updatedAt: at, closedAt: at }, { generation: 1, state: 'running' })) throw new Error('run changed')
+        const done = nextRun(run, { kind: 'server_done', at })
+        if (!done.ok || !runs.update(done.move)) throw new Error('run changed')
         runs.appendEvent({ runId, event: 'finished', generation: 1, stateAfter: 'done', code: 'DONE', at })
         if (!handle.jobs.moveOccurrence(occ.id, ['due'], 'done', { runId, outcomeCode: null }, at)) throw new Error('occurrence changed')
         return 'done'

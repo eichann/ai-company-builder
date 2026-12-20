@@ -36,12 +36,12 @@ import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { notInStep } from './not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import type { CallActor, CallActAnswer, PluginCallService, WorkReadPermit } from './plugin-calls'
-import { notActive, type OperationActor } from './plugin-operation-common'
-import type { PluginOperationService } from './plugin-operations'
+import type { CallActor, CallActAnswer, PluginCallService, WorkReadPermit } from './plugins'
+import { notActive, type OperationActor } from './plugins'
+import type { PluginOperationService } from './plugins'
 import type { PluginService } from './plugins'
-import type { ActivePlugin } from './plugin-service-common'
-import { PROCEDURE_UNAVAILABLE } from './procedure-refusals'
+import type { ActivePlugin } from './plugins'
+import { PROCEDURE_UNAVAILABLE } from './plugins'
 
 const NOT_FOUND = { error: 'この仕事はありません', code: 'WORK_NOT_FOUND' }
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/

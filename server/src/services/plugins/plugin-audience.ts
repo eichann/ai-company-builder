@@ -12,19 +12,19 @@
  * The audience only narrows: a person it names who cannot read the records' folder still does not see them
  * (`cannotReadFolder` says who, for the screen).
  */
-import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
-import type { PluginAudiencePreview, PluginAudienceSubject, PluginAudienceView } from '../../shared/types/plugins'
-import type { Clock, IdGenerator } from '../ports/clock'
-import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { MembershipRepository } from '../ports/memberships'
-import type { RecordAccessRow, RecordAudience } from '../ports/records'
-import type { Transactions } from '../ports/transactions'
-import { requireFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
+import type { PluginAudiencePreview, PluginAudienceSubject, PluginAudienceView } from '../../../shared/types/plugins'
+import type { Clock, IdGenerator } from '../../ports/clock'
+import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
+import type { MembershipRepository } from '../../ports/memberships'
+import type { RecordAccessRow, RecordAudience } from '../../ports/records'
+import type { Transactions } from '../../ports/transactions'
+import { requireFullAccess, type Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginService } from './plugins'
-import { asksRule, audienceUserIds, BY_PLACE, recordReader, recordReaders, type ConcernedReading } from './record-access'
-import { recordsMadeFrom } from './record-engine'
+import { asksRule, audienceUserIds, BY_PLACE, recordReader, recordReaders, type ConcernedReading } from '../record-access'
+import { recordsMadeFrom } from '../record-engine'
 
 const SUBJECTS_MAX = 200
 const PAGE = 500

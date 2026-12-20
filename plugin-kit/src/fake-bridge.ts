@@ -4,7 +4,7 @@
  * Three layers, each matched to the real one:
  * 1. the frame's message — read with the app's own `parseBridgeMessage` (client/shared/plugin-bridge.ts), so a
  *    message the app would refuse is refused here with the same code (`BAD_REQUEST`, `UNKNOWN_OP`);
- * 2. the server's gate — the same scope as server/src/services/plugin-bridge.ts (only the plugin's types, the
+ * 2. the server's gate — the same scope as server/src/services/plugins/plugin-bridge.ts (only the plugin's types, the
  *    same keys, an action only `via: plugin`, an operation only as an approval request, one refusal for all of
  *    it), checked against the real gate by tests/server-contract.test.ts on a table of calls;
  * 3. the answer — turned into what the frame receives the way the app's main process does
@@ -113,7 +113,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
   const log: BridgeLogEntry[] = []
   let viewer = opts.viewer ?? world.data.viewer
 
-  /** One server op as the gate answers it (the shape server/src/services/plugin-bridge.ts `call` returns). */
+  /** One server op as the gate answers it (the shape server/src/services/plugins/plugin-bridge.ts `call` returns). */
   async function call(op: PluginBridgeOp, args: Record<string, unknown>): Promise<Answer> {
     if (!granted) return refused()
     const member = world.memberOf(viewer)

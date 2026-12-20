@@ -84,7 +84,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
   /** Files that send outside for an AI and do not ask themselves, each with where it is asked instead. */
   const ASKED_ELSEWHERE: Record<string, string> = {
     // Its sends take plugin-operation-checks.ts' precheck (asked before and right before the send).
-    'services/plugin-operation-sending.ts': 'plugin-operation-checks.ts precheckFor',
+    'services/plugins/plugin-operation-sending.ts': 'plugin-operation-checks.ts precheckFor',
   }
 
   it('AI のために外のサービスへ送る所は、判定を通る（通らない所は、どこで通るかを書いてある）', () => {
@@ -150,8 +150,8 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/broker-relay.ts': 4,         // key-broker: person relay hand-over, after the token, before the call, while the host resolves
     'services/google-drive.ts': 6,         // drive-put / drive-read: the wrapper (both), the put before anything and right before each write leaves (its fence), a read, a put's lookup
     'services/google-relay.ts': 7,         // google-relay(-write): the wrapper (a read's and a write's), both stops, the owner lookup and the call (before and inside the client)
-    'services/plugin-calls.ts': 8,         // connector-read: the judgement in `aiStop`, asked by each read before every attempt
-    'services/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)
+    'services/plugins/plugin-calls.ts': 8,         // connector-read: the judgement in `aiStop`, asked by each read before every attempt
+    'services/plugins/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)
     'services/plugin-operation-checks.ts': 3,    // plugin-operation: precheck before every send, both entrances
     'services/record-ai-tokens.ts': 1,     // consultation-token
   }

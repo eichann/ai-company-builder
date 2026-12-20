@@ -36,14 +36,14 @@
  * headers, and the pace of its `limits`; an error answer gives only its top-level
  * `code`, the rest is dropped as above.
  */
-import type { SendFailureKind } from '../../shared/core/send-outcome'
-import { checkUpstreamPath } from '../../shared/core/upstream-path'
-import { EXTERNAL_ID_RE, type PluginEndpoint, type PluginEndpointName } from '../../shared/core/plugins'
-import type { PluginInstallRow } from '../ports/plugins'
-import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
+import type { SendFailureKind } from '../../../shared/core/send-outcome'
+import { checkUpstreamPath } from '../../../shared/core/upstream-path'
+import { EXTERNAL_ID_RE, type PluginEndpoint, type PluginEndpointName } from '../../../shared/core/plugins'
+import type { PluginInstallRow } from '../../ports/plugins'
+import type { UpstreamClient, UpstreamFailure } from '../../ports/upstream'
 import type { ActivePlugin } from './plugins'
-import { readLimited } from '../lib/read-limited'
-import { withSecretHeader, type OpenedSecret } from '../ports/opened-secret'
+import { readLimited } from '../../lib/read-limited'
+import { withSecretHeader, type OpenedSecret } from '../../ports/opened-secret'
 
 /** One outside id as it may appear in a path (a plain id: `EXTERNAL_ID_RE`). */
 

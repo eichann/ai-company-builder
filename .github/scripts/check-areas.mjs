@@ -110,7 +110,7 @@ const contractFiles = execFileSync('git', ['ls-files'], { cwd: root, encoding: '
   .filter(f => PLUGIN_CONTRACT.test(f) && !/(^|\/)tests?\//.test(f) && !f.startsWith('plugin-kit/'))
 const uncoveredContracts = contractFiles.filter(f => !kitCovered.has(f)).sort()
 console.log(`kit: ${contractFiles.length} plugin contract / bridge files${uncoveredContracts.length ? `, ${uncoveredContracts.length} not covered` : ''}`)
-if (contractFiles.length === 0 || !contractFiles.includes('server/src/services/plugin-bridge.ts')) {
+if (contractFiles.length === 0 || !contractFiles.includes('server/src/services/plugins/plugin-bridge.ts')) {
   failed = true
   console.error('::error::check-areas.mjs: no plugin contract files found (did the bridge move? update PLUGIN_CONTRACT)')
 }

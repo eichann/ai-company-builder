@@ -3,6 +3,7 @@
  * Part of the one schema run by db/index.ts initDatabase (tables before every migration).
  */
 import type Database from 'better-sqlite3'
+import { aiRunShapeSql } from '../../../shared/core/ai-run-machine'
 
 export const aiRunSchema = `
     -- One run per AI step of a record (shared/core/ai-runs.ts). Behind the company
@@ -32,6 +33,13 @@ export const aiRunSchema = `
       closed_at TEXT,
       PRIMARY KEY (company_id, id)
     );
+    -- A run's state and the columns that go with it agree (AI_RUN_SHAPES, shared/core/ai-run-machine.ts — the one
+    -- table the TS type and the reader are made from too): done is the only closed state, only a running run has a
+    -- holder's lease, a waiting run keeps the failure that sent it there. A new shape is a new trigger name (_v2).
+    CREATE TRIGGER IF NOT EXISTS ai_runs_shape_v1_insert BEFORE INSERT ON ai_runs
+      WHEN NOT (${aiRunShapeSql('NEW')}) BEGIN SELECT RAISE(ABORT, 'ai_runs: the state and its columns disagree'); END;
+    CREATE TRIGGER IF NOT EXISTS ai_runs_shape_v1_update BEFORE UPDATE ON ai_runs
+      WHEN NOT (${aiRunShapeSql('NEW')}) BEGIN SELECT RAISE(ABORT, 'ai_runs: the state and its columns disagree'); END;
     -- At most one open run per record and step: two app instances cannot both start one.
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runs_open ON ai_runs(company_id, record_id, step) WHERE closed_at IS NULL;
     CREATE INDEX IF NOT EXISTS idx_ai_runs_user ON ai_runs(company_id, user_id, closed_at);

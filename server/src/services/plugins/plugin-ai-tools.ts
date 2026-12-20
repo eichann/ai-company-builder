@@ -4,13 +4,13 @@
  * the fields it may write now or a create's policy and content slots. What
  * the member may do on a record is still decided per call (P6).
  */
-import { effectiveFieldPolicy, effectiveOperationPolicy } from '../../shared/core/plugins'
-import type { PluginCall, PluginCallRequest, PluginManifest, PluginStep } from '../../shared/core/plugins'
-import type { PluginAiCall, PluginAiField, PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
-import type { Member } from './access'
-import { ok, type Outcome } from './outcome'
+import { effectiveFieldPolicy, effectiveOperationPolicy } from '../../../shared/core/plugins'
+import type { PluginCall, PluginCallRequest, PluginManifest, PluginStep } from '../../../shared/core/plugins'
+import type { PluginAiCall, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
+import type { Member } from '../access'
+import { ok, type Outcome } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
-import { boundStepOf, inRunConversation, parsePluginRunStep, stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation, stepOf, type RunStepOf } from './plugin-operation-checks'
+import { boundStepOf, inRunConversation, parsePluginRunStep, stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation, stepOf, type RunStepOf } from '../plugin-operation-checks'
 import type { PluginServiceDeps } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 

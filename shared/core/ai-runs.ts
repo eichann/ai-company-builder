@@ -77,16 +77,6 @@ export type AiRunOperationState = 'in_progress' | 'done' | 'unknown' | 'not_done
 export const AI_RUN_FAILURE_CLASSES = ['temporary', 'permission', 'bad-input', 'unknown-result'] as const
 export type AiRunFailureClass = typeof AI_RUN_FAILURE_CLASSES[number]
 
-/** Where a failure of each class goes (the owner's table, 現行の仕様 §5-2). */
-export function failureDestination(cls: AiRunFailureClass): AiRunState {
-  switch (cls) {
-    case 'temporary': return 'retry_later'
-    case 'permission': return 'waiting_setup'
-    case 'bad-input': return 'waiting_person'
-    case 'unknown-result': return 'waiting_reconcile'
-  }
-}
-
 /** Wait before the next try after the `attempt`-th temporary failure in a row: 5, 10, 20 … minutes, at most 60. */
 export function retryDelayMs(attempt: number): number {
   const n = Math.max(1, Math.floor(attempt))

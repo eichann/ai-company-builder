@@ -11,19 +11,19 @@
  *    its records. Owners and admins see everything, so only being named counts for them.
  * Nobody chose who sees its records either: everyone, as before.
  */
-import type { PluginAudienceSubject, PluginUsersView } from '../../shared/types/plugins'
-import type { Clock, IdGenerator } from '../ports/clock'
-import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { MembershipRepository } from '../ports/memberships'
-import type { RecordAudience } from '../ports/records'
-import type { Transactions } from '../ports/transactions'
-import { requireFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import type { PluginAudienceSubject, PluginUsersView } from '../../../shared/types/plugins'
+import type { Clock, IdGenerator } from '../../ports/clock'
+import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
+import type { MembershipRepository } from '../../ports/memberships'
+import type { RecordAudience } from '../../ports/records'
+import type { Transactions } from '../../ports/transactions'
+import { requireFullAccess, type Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 import { parseAudienceSubjects, pluginAudience } from './plugin-audience'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginService } from './plugins'
 import type { PluginShelf } from './plugin-shelf'
-import { audienceUserIds, inAudience } from './record-access'
+import { audienceUserIds, inAudience } from '../record-access'
 
 const CONFLICT = { error: 'ほかの人が使う人を変えました。画面を読み直してから、もう一度ためしてください', code: 'PLUGIN_USERS_CHANGED' } as const
 

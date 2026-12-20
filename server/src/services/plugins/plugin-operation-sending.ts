@@ -7,14 +7,14 @@
  * update is read back (`observed` when the intended values are there), a lost
  * create is looked up by its correlation value, a lost archive by its `get`.
  */
-import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
-import { externalToAcb, moneyPropertiesNotWholeYen, type AcbValue, type PluginOperation } from '../../shared/core/plugins'
-import type { LedgerValue } from '../../shared/core/record-ledger'
-import type { PluginOperationRow } from '../ports/plugins'
-import type { Member } from './access'
-import type { Outcome } from './outcome'
+import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
+import { externalToAcb, moneyPropertiesNotWholeYen, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import type { LedgerValue } from '../../../shared/core/record-ledger'
+import type { PluginOperationRow } from '../../ports/plugins'
+import type { Member } from '../access'
+import type { Outcome } from '../outcome'
 import { EXTERNAL_ID_RE } from './plugin-connector'
-import type { OperationChecks } from './plugin-operation-checks'
+import type { OperationChecks } from '../plugin-operation-checks'
 import {
   CREATE_SEARCH_DELAY_MS, conflict, rawOf, same, stripTitle,
   type OperationActor, type PluginOperationDeps, type RunAnswer,
@@ -22,7 +22,7 @@ import {
 import { actorOf, receiptFor, type OperationRecords } from './plugin-operation-records'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
-import type { ExternalRecordWriter } from './record-engine'
+import type { ExternalRecordWriter } from '../record-engine'
 
 export function createOperationSending(
   deps: Pick<PluginOperationDeps, 'companyData' | 'transactions' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer' | 'wire'>

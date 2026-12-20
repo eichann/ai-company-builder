@@ -19,10 +19,10 @@ import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { refuse } from './outcome'
-import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugin-operation-common'
-import { installsAsPrepared, withNow } from './plugin-connector'
-import { pluginAudience } from './plugin-audience'
-import type { ActivePlugin } from './plugins'
+import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugins/plugin-operation-common'
+import { installsAsPrepared, withNow } from './plugins/plugin-connector'
+import { pluginAudience } from './plugins/plugin-audience'
+import type { ActivePlugin } from './plugins/plugins'
 import { recordReader } from './record-access'
 import { actorGone, callVia, mayAct, NOT_VIA } from './record-engine'
 import { notInStep } from './not-in-step'
@@ -151,7 +151,7 @@ export const placeOf = (row: RecordRow) => row.path ?? row.folder ?? ''
 export type OperationRoleHolds = (companyId: string, pluginId: string, recordId: string | null, role: string, userId: string) => boolean
 
 /**
- * The step a run may use (plan C5, services/plugin-steps.ts `stepOfRun`): the
+ * The step a run may use (plan C5, services/plugins/plugin-steps.ts `stepOfRun`): the
  * installed step narrowed by the work's pinned version; false when the pinned
  * version may not run now (the operator stopped it, it is gone). Bound once by
  * the plugins lane; until then the installed step decides alone.

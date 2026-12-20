@@ -1,7 +1,7 @@
 /**
  * A plugin screen's bridge, the server end (plan 4b B6 「橋の関所」,
  * `.claude/rules/plugin-frame.md`). Mounted at /api/companies/:companyId.
- * Contract: shared/types/plugin-bridge.ts; rules: services/plugin-bridge.ts.
+ * Contract: shared/types/plugin-bridge.ts; rules: services/plugins/plugin-bridge.ts.
  *
  *   POST /plugin-bridge   { pluginId, version, op, args }   any member, with their session
  *

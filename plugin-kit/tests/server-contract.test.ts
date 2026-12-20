@@ -1,5 +1,5 @@
 /**
- * The fake bridge against the real one: the server's gate (server/src/services/plugin-bridge.ts) and the kit's
+ * The fake bridge against the real one: the server's gate (server/src/services/plugins/plugin-bridge.ts) and the kit's
  * answer the same table of calls the same way, over two copies of the same sample company. If the server's gate
  * changes what it lets through or how it refuses, this fails until the kit's fake follows. The shelf reader
  * (server/src/adapters/plugin-shelf.ts) also reads the kit's sample the way the kit does.
@@ -11,7 +11,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createPluginBridge } from '../../server/src/services/plugin-bridge'
+import { createPluginBridge } from '../../server/src/services/plugins/plugin-bridge'
 import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'

@@ -38,18 +38,18 @@
  *
  * and this module installs, turns on / off, sets the read scope and saves mappings.
  */
-import type { PluginPackage } from '../../shared/core/plugins'
-import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../shared/core/plugin-mapping'
-import { normalizeRepoPath } from '../../shared/core/paths'
-import { isYamlMap, parseYamlLite } from '../../shared/core/yaml-lite'
-import type { PluginDetail, PluginListItem, PluginProblem } from '../../shared/types/plugins'
-import type { PluginInstallRow, PluginInstallSeen, PluginHistoryRow } from '../ports/plugins'
-import { requireFullAccess, type Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import type { PluginPackage } from '../../../shared/core/plugins'
+import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../../shared/core/plugin-mapping'
+import { normalizeRepoPath } from '../../../shared/core/paths'
+import { isYamlMap, parseYamlLite } from '../../../shared/core/yaml-lite'
+import type { PluginDetail, PluginListItem, PluginProblem } from '../../../shared/types/plugins'
+import type { PluginInstallRow, PluginInstallSeen, PluginHistoryRow } from '../../ports/plugins'
+import { requireFullAccess, type Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 import { createPluginAiTools } from './plugin-ai-tools'
 import { activeOf, createPluginEvaluation } from './plugin-evaluation'
 import { createPluginRelayScope } from './plugin-relay-scope'
-import { OUTSIDE_FALLBACK, notAConnectorText, outsideName, outsideNameOfService, outsideWords } from './outside-words'
+import { OUTSIDE_FALLBACK, notAConnectorText, outsideName, outsideNameOfService, outsideWords } from '../outside-words'
 import {
   CONNECTOR_PROBLEMS, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
   TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,

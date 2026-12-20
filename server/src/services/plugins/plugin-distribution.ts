@@ -20,11 +20,11 @@
  * Nothing here writes. The operator's stop file is read on every call, like
  * every other plugin call.
  */
-import { PLUGIN_CONTRACT_V2, comparePluginVersions } from '../../shared/core/plugins'
-import type { DistributedPlugin, PluginPackageDownload } from '../../shared/types/plugins'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { Member } from './access'
-import { ok, refuse, type Outcome } from './outcome'
+import { PLUGIN_CONTRACT_V2, comparePluginVersions } from '../../../shared/core/plugins'
+import type { DistributedPlugin, PluginPackageDownload } from '../../../shared/types/plugins'
+import type { CompanyDataSource } from '../../ports/company-data'
+import type { Member } from '../access'
+import { ok, refuse, type Outcome } from '../outcome'
 import type { PluginShelf } from './plugin-shelf'
 import { PLUGIN_NOT_FOUND } from './plugin-service-common'
 

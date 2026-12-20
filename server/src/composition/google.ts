@@ -31,7 +31,7 @@ import { createGoogleDriveService, type GoogleDriveDeps } from '../services/goog
 import { createDriveViewService } from '../services/google-drive-view'
 import { createGoogleRelay, GOOGLE_RELAY_TOOL } from '../services/google-relay'
 import { createMemberOAuth, oauthCallbackPath } from '../services/member-oauth'
-import type { PluginShelf } from '../services/plugin-shelf'
+import type { PluginShelf } from '../services/plugins'
 import type { RecordEngine } from '../services/record-engine'
 import type { TaskSettingsService } from '../services/task-settings'
 import type { WorkSwitches } from '../services/work-switches'
