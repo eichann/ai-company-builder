@@ -32,6 +32,10 @@
  *   PUT  /plugins/:pluginId/roles/:role                        owner/admin: { userIds } the company's holders
  *   PUT  /plugins/:pluginId/roles/:role/bundles/:recordId      owner/admin or the まとまり's department manager: { userIds | null }
  *
+ * 「見込みの金額はまとめて承認」 (services/plugins/plugin-money-batches.ts; owner / admin):
+ *   GET  /plugins/:pluginId/money-batches                      each money field and its batch setting (none = one by one)
+ *   PUT  /plugins/:pluginId/money-batches/:field               { thresholdYen, window: day | week } or { setting: null }
+ *
  * Typed operations (P6; any member — the record, the operation's `who` and the
  * field policies decide; the member's AI uses routes/records-ai.ts):
  *   POST /plugins/:pluginId/records/:recordId/operations/:operation   { expectedVersion, fields, note?, basis?, conversationId?, proposedBy? } / {}
@@ -55,7 +59,7 @@ import { answerNoStore, refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const pluginsRoute = new Hono()
-const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers } = services
+const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers, pluginMoneyBatches } = services
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
 const HUMAN = { kind: 'human' } as const
 
@@ -105,6 +109,15 @@ pluginsRoute.put('/plugins/:pluginId/roles/:role', companyMember, serviceBody, a
 pluginsRoute.put('/plugins/:pluginId/roles/:role/bundles/:recordId', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   return answerNoStore(c, pluginRoles.setBundleOverride(member, c.req.param('pluginId'), c.req.param('role'), c.req.param('recordId'), c.var.body))
+})
+
+// 「見込みの金額はまとめて承認」 (owner / admin): per money field, the threshold and window of its batch card.
+pluginsRoute.get('/plugins/:pluginId/money-batches', companyMember, async (c) => {
+  return answerNoStore(c, pluginMoneyBatches.get(c.var.member, c.req.param('pluginId')))
+})
+
+pluginsRoute.put('/plugins/:pluginId/money-batches/:field', companyMember, serviceBody, async (c) => {
+  return answerNoStore(c, pluginMoneyBatches.update(c.var.member, c.req.param('pluginId'), c.req.param('field'), c.var.body))
 })
 
 // Any member: their company's signed plugin trust documents (P2; another company's never — the company is the member's).

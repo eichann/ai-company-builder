@@ -513,3 +513,22 @@ export interface PluginPackageDownload {
   /** Every file of the package (`signature.yaml` too; it is not part of the fingerprint), bytes as base64. */
   files: Array<{ path: string; base64: string }>
 }
+
+/**
+ * GET / PUT …/plugins/:pluginId/money-batches (owner/admin): 「見込みの金額はまとめて承認」 — per money field of a business
+ * plugin, the threshold (whole yen) under which its changes are approved together, and the window of one card. A field
+ * with `setting: null` is approved one by one (the default). Rules: shared/core/money-batch.ts.
+ */
+export interface PluginMoneyBatchesView {
+  pluginId: string
+  fields: Array<{
+    field: string
+    /** The field's label in the plugin's type (「金額」). */
+    label: string
+    /** The record type's label (「案件」). */
+    typeLabel: string
+    setting: { thresholdYen: number; window: 'day' | 'week' } | null
+    updatedAt: string | null
+    updatedBy: string | null
+  }>
+}
