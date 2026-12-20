@@ -155,7 +155,8 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       if (b.until !== undefined && (typeof b.until !== 'string' || b.until.length > 40)) return refuse('bad-request', 'until is an ISO time', { code: 'BAD_REQUEST' })
       const nowMs = clock.nowMs()
       const told = typeof b.until === 'string' ? Date.parse(b.until) : NaN
-      const until = Number.isFinite(told) && told > nowMs
+      // The provider's time as given (one already past: nothing waits), capped; the next night only when it gave none.
+      const until = Number.isFinite(told)
         ? new Date(Math.min(told, nowMs + CLOUD_QUOTA_WAIT_MAX_MS)).toISOString()
         : deps.nextNightAfterQuota(r.caller.delivery.companyId, nowMs)
       // All in the run's transaction: the run closed, the occurrence waiting, the member's wait and the delivery's state —

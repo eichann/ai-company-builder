@@ -223,8 +223,11 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       const until = Number.isFinite(told) ? new Date(Math.min(told, clock.nowMs() + CLOUD_QUOTA_WAIT_MAX_MS)).toISOString() : nextNight(companyId, clock.nowMs())
       // The member's wait is kept whatever became of this delivery meanwhile (an answer that came after it lapsed too) — but
       // not once its runner claimed it (the runner works: the answer was a stale one).
-      if (deliveries.byId(companyId, d.id)?.state !== 'claimed') deliveries.waitForQuota(companyId, d.userId, until, now)
-      deliveries.move(companyId, d.id, ['reserved'], { state: 'quota_wait', outcomeCode: code, quotaUntil: until }, now)
+      // One transaction: the member's wait and the delivery's state together.
+      deps.transactions.run(() => {
+        if (deliveries.byId(companyId, d.id)?.state !== 'claimed') deliveries.waitForQuota(companyId, d.userId, until, now)
+        deliveries.move(companyId, d.id, ['reserved'], { state: 'quota_wait', outcomeCode: code, quotaUntil: until }, now)
+      })
     } else {
       deliveries.move(companyId, d.id, ['reserved'], { state: 'refused', outcomeCode: code }, now)
     }
