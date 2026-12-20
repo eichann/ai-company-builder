@@ -14,7 +14,7 @@
 import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import {
   WORK_MOVES, WORK_OPEN_PER_MEMBER, WORK_PLACES, isWorkId, newWorkId, parseWorkInput, workCloudReason, workLine, workMoveAllowed,
-  type WorkCloudReason, type WorkMove, type WorkPlace,
+  type WorkCloudReason, type WorkMove, type WorkRunPlace,
 } from '../../../shared/core/works'
 import type { WorkView } from '../../../shared/types/works'
 import type { SafeLog } from '../../lib/error-log'
@@ -134,7 +134,7 @@ export function createWorkService(deps: WorkServiceDeps) {
   }
 
   /** A requester's move, compare-and-set at `version` (null: the version read now). */
-  function moveOwn(member: Member, workId: string, move: WorkMove, version: number | null, place?: WorkPlace): Outcome<WorkView> {
+  function moveOwn(member: Member, workId: string, move: WorkMove, version: number | null, place?: WorkRunPlace): Outcome<WorkView> {
     const row = visible(member, workId)
     if (!row) return NOT_FOUND()
     if (row.userId !== member.userId) return NOT_YOURS()
@@ -207,7 +207,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         const fits = await handable(member, row.inputs, row.checkerId)
         if (!fits.ok) return fits
       }
-      return moveOwn(member, workId, 'confirm', version, place as WorkPlace | undefined)
+      return moveOwn(member, workId, 'confirm', version, place as WorkRunPlace | undefined)
     },
 
     drop(member: Member, workId: string, body: unknown): Outcome<WorkView> {

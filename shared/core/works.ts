@@ -13,9 +13,9 @@ import { parseCompanyDay } from './company-day'
 
 /** Where a work may run (§3.1). `auto` (the default): this PC first, the cloud when the PC is closed — only if allowed. */
 export const WORK_PLACES = ['auto', 'pc', 'cloud'] as const
-export type WorkPlace = typeof WORK_PLACES[number]
-export const WORK_PLACE_DEFAULT: WorkPlace = 'auto'
-export const WORK_PLACE_WORDS: Record<WorkPlace, string> = {
+export type WorkRunPlace = typeof WORK_PLACES[number]
+export const WORK_PLACE_DEFAULT: WorkRunPlace = 'auto'
+export const WORK_PLACE_WORDS: Record<WorkRunPlace, string> = {
   auto: '自動（このPC、閉じたらクラウド）',
   pc: 'このPCのみ',
   cloud: 'クラウド',
@@ -91,7 +91,7 @@ export interface WorkInput {
   due: string | null
   /** The member who checks the result (the requester when not said). */
   checker: string | null
-  place: WorkPlace
+  place: WorkRunPlace
   kind: WorkKind
   source: WorkSource
   /** The conversation it was cut out of (`chat` only). */
@@ -138,7 +138,7 @@ export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; conf
     input: {
       title: (raw.title as string).trim(), goal: (raw.goal as string).trim(), inputs: [...new Set((inputs as string[]).map(folderOf))],
       doneWhen: (raw.doneWhen as string).trim(), due: (raw.due as string | null | undefined) ?? null, checker: (raw.checker as string | null | undefined) ?? null,
-      place: place as WorkPlace, kind: kind as WorkKind, source: raw.source as WorkSource, conversationId: conversationId as string | null,
+      place: place as WorkRunPlace, kind: kind as WorkKind, source: raw.source as WorkSource, conversationId: conversationId as string | null,
       ref: (raw.ref as string | null | undefined) ?? null,
     },
   }
@@ -152,7 +152,7 @@ export type WorkCloudReason = 'FINISHED' | 'PC_ONLY' | 'NEEDS_THIS_PC' | 'NOT_OF
 
 export interface WorkCloudFacts {
   state: WorkState
-  place: WorkPlace
+  place: WorkRunPlace
   kind: WorkKind
   /** This server hands works to the cloud at all (the dispatch's contract is wired). */
   offered: boolean
@@ -195,7 +195,7 @@ export interface WorkProgress {
 /** What the one-liner reads of a work (as the member who reads it sees it). */
 export interface WorkLineFacts {
   state: WorkState
-  place: WorkPlace
+  place: WorkRunPlace
   kind: WorkKind
   runner: WorkRunner | null
   progress: WorkProgress | null

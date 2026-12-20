@@ -3,7 +3,7 @@
  * compare-and-set on the state and the version the caller read (`changes === 1`); the database's own triggers refuse a
  * finished work changing again.
  */
-import type { WorkKind, WorkPlace, WorkRunner, WorkSource, WorkState } from '../../shared/core/works'
+import type { WorkKind, WorkRunPlace, WorkRunner, WorkSource, WorkState } from '../../shared/core/works'
 
 export interface WorkRow {
   companyId: string
@@ -15,7 +15,7 @@ export interface WorkRow {
   doneWhen: string
   due: string | null
   checkerId: string
-  place: WorkPlace
+  place: WorkRunPlace
   kind: WorkKind
   source: WorkSource
   conversationId: string | null

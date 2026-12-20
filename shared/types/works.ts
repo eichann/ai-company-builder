@@ -11,7 +11,7 @@
  *   POST /me/works/:workId/drop { version }              ［やめる］ on a draft
  *   POST /me/works/:workId/stop                          ［止める］: the requester, from any unfinished state; never resumed
  */
-import type { WorkCloudReason, WorkKind, WorkPlace, WorkProgress, WorkRunner, WorkSource, WorkState } from '../core/works'
+import type { WorkCloudReason, WorkKind, WorkRunPlace, WorkProgress, WorkRunner, WorkSource, WorkState } from '../core/works'
 
 export interface WorkView {
   id: string
@@ -24,7 +24,7 @@ export interface WorkView {
   due: string | null
   requesterId: string
   checkerId: string
-  place: WorkPlace
+  place: WorkRunPlace
   kind: WorkKind
   source: WorkSource
   /** The conversation it was cut out of (the requester only; null for the checker and for a phone request). */
