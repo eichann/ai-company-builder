@@ -58,7 +58,7 @@ function nameList(where: string, v: YamlValue | undefined, err: (m: string) => v
 }
 
 function parseCreate(where: string, v: YamlValue, err: (m: string) => void): HandedCreate | null {
-  if (!isYamlMap(v)) { err(`${where}は { fields, place, state?, links? } の形で書いてください`); return null }
+  if (!isYamlMap(v)) { err(`${where}は { place, fields?, state?, links? } の形で書いてください`); return null }
   unknownKeys(`${where}: `, v, ['fields', 'place', 'state', 'links'], err, {
     approval: '承認が要る作成は、まだ書けません。つなぎ先の作る操作なら operations の via: [plugin] で承認をお願いできます',
     who: '作れる人は、その記録を置く場所に書ける人です（本体が決めます）',
@@ -130,7 +130,6 @@ export function handsProblems(hands: PluginHands | undefined, owned: Readonly<Re
         else if (!Object.prototype.hasOwnProperty.call(handed ?? {}, link.target)) errors.push(`${where}の create の links: 「${l}」のつながる先の型「${link.target}」を渡していません`)
       }
       if (c.state !== null && c.state !== def.initial && !(def.createStates ?? []).includes(c.state)) errors.push(`${where}の create の state: 「${c.state}」は作る時に始められる状態ではありません`)
-      if (def.initial === null && c.state === null) errors.push(`${where}の create: 型に始めの状態（initial）がありません`)
       if (c.place === 'parent') {
         if (!def.placeFollows) errors.push(`${where}の create の place: parent は、親に従う型（place_follows）だけです`)
         else if (!c.links.includes(def.placeFollows)) errors.push(`${where}の create の place: parent には links に「${def.placeFollows}」が要ります`)

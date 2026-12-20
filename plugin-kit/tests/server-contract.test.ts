@@ -90,7 +90,7 @@ const HANDED_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
   ['records.query', { type: 'customer' }],
   ['records.get', { recordId: 'deal-000001' }],
   ['records.act', { recordId: 'deal-000001', action: 'set_confidence', expectedVersion: 0, args: { confidence: 'a' } }],
-  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '見積もりを送る' } }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '提案書を送る' } }],
 ]
 
 test('the kit fake hands the screen only what the plugin hands it, as the server gate does', async () => {
@@ -99,6 +99,10 @@ test('the kit fake hands the screen only what the plugin hands it, as the server
   for (const [op, args] of HANDED_CALLS) {
     assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${op} ${JSON.stringify(args)}`)
   }
+  // The last call changed the record: its answer has the handed line (not an unchanged correction's empty entry).
+  const acted = await kit('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 2, args: { next_step: '契約書を送る' } })
+  assert.ok(acted.ok)
+  assert.deepEqual((acted.value.value as { entry: { changes: Array<{ field: string }> } }).entry.changes.map(c => c.field), ['next_step'])
   const got = await kit('records.get', { recordId: 'deal-000001' })
   assert.ok(got.ok)
   assert.deepEqual(Object.keys((got.value.value as { record: { fields: object } }).record.fields).every(f => ['next_step', 'assignee', 'close_date'].includes(f)), true)

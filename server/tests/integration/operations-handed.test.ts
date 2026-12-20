@@ -134,8 +134,14 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     }
     changeTheUnseen(1)
     const first = await ask()
-    // The answers really read something (not one refusal for all).
-    expect((first['records.query {"type":"deal"}'] as Json).value.value.total).toBe(3)
+    // The answers really read something (not one refusal for all), and what the screen may read.
+    const value = (k: string) => (first[k] as Json).value.value
+    expect(value('records.query {"type":"deal"}').records.map((r: Json) => r.id).sort()).toEqual([...shown].sort())
+    expect(value('records.query {"type":"deal","countOnly":true}')).toEqual({ total: 3, records: [] })
+    expect(value('records.query {"type":"deal","fields":{"stage":"proposal"}}').total).toBe(2)
+    expect(value('records.query {"type":"deal","limit":1,"offset":1}').records).toHaveLength(1)
+    expect(value(`records.get {"recordId":"${shown[0]}"}`).record.id).toBe(shown[0])
+    expect(first[`records.get {"recordId":"${hidden}"}`]).toEqual(REFUSED)
     changeTheUnseen(2)
     expect(await ask()).toEqual(first)
     changeTheUnseen(3)
