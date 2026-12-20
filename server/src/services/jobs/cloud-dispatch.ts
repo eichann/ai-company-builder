@@ -24,6 +24,7 @@
  */
 import { CLOUD_NIGHT, CLOUD_QUOTA_WAIT_MAX_MS, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER, CLOUD_RUNS_AT_ONCE_PER_COMPANY, cloudNightOf, nextCloudNightStart } from '../../../shared/core/cloud-run-limits'
 import { aiStopCovers } from '../../../shared/core/agent-stop'
+import { addDays } from '../../../shared/core/business-days'
 import { companyNow } from '../../../shared/core/calendar'
 import { isCloudJob, storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
@@ -36,7 +37,6 @@ import type { RunSubjectMember } from '../../ports/run-subjects'
 import type { Transactions } from '../../ports/transactions'
 import { logCode, logErrorName, logId, type SafeLog } from '../../lib/error-log'
 import { companyTimeToUtc } from '../job-occurrences'
-import type { Role } from '../../../shared/core/roles'
 
 /** How long a started runner has to claim its delivery (a cold sandbox starts in well under a minute). */
 export const CLOUD_CLAIM_WITHIN_MS = 10 * 60_000
@@ -56,7 +56,8 @@ export interface CloudDispatchDeps {
   /** sha256 (hex) of a pass: only that is stored. */
   tokenDigest: TokenDigest
   timeZoneOf: (companyId: string) => string
-  roleOf: (companyId: string, userId: string) => Role | null
+  /** The member as they are in the company now (services/access.ts `memberOf`), or null when they left. */
+  memberOf: (companyId: string, userId: string) => RunSubjectMember | null
   /** The stop in force for this member (agent-stops.ts `policyFor`). */
   aiStops: (member: RunSubjectMember) => AgentStopPolicy
   log: SafeLog
@@ -119,9 +120,8 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     const found = whyNot(handle, occ, nowMs)
     if (found.code !== null) return { code: found.code }
     const definition = found.definition
-    const role = deps.roleOf(companyId, definition.actingUser)
-    if (role === null) return { code: 'OWNER_LEFT' }
-    const member: RunSubjectMember = { companyId, userId: definition.actingUser, role }
+    const member = deps.memberOf(companyId, definition.actingUser)
+    if (member === null) return { code: 'OWNER_LEFT' }
     if (aiStopCovers(deps.aiStops(member), 'cloud-run')) return { code: 'AI_STOPPED' }
     if (quotaWaits(companyId, member.userId, nowMs)) return { code: 'QUOTA_WAIT' }
     const counted = deliveries.ofNight(companyId, member.userId, night).filter(d => d.id !== counting?.id)
@@ -264,14 +264,9 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
 export function nightAfterQuota(nowMs: number, zone: string): string {
   const local = companyNow(nowMs, zone)
   const night = cloudNightOf(local)
-  const start = night === null ? nextCloudNightStart(local) : `${addDay(night, 1)}T${CLOUD_NIGHT.from}`
+  const start = night === null ? nextCloudNightStart(local) : `${addDays(night, 1)}T${CLOUD_NIGHT.from}`
   return companyTimeToUtc(start, zone)
 }
 
-function addDay(day: string, n: number): string {
-  const d = new Date(`${day}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + n)
-  return d.toISOString().slice(0, 10)
-}
 
 export type CloudDispatch = ReturnType<typeof createCloudDispatch>

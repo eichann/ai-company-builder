@@ -1044,14 +1044,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const cloudDispatch = createCloudDispatch({
     ...shared, deliveries: cloudDeliveries, starter: options.cloudRunnerStarter ?? null, tokenDigest: sha256TokenDigest,
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     aiStops: member => agentStops.policyFor(member),
     log: safeLog,
   })
   // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
   const cloudRuns = createCloudRuns({
     ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     aiStops: member => agentStops.policyFor(member),
     minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
     shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),

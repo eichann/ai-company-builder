@@ -110,7 +110,7 @@ async function started(): Promise<{ job: string; occ: string; meetingId: string;
   const starter = fakeCloudRunnerStarter()
   const dispatch = createCloudDispatch({
     companyData, deliveries, starter, transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
-    tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+    tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', memberOf: (co, user) => services.access.memberOf(co, user),
     aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
   })
   expect(dispatch.scan(CO)).toBe(1)
@@ -280,7 +280,7 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
     const starter = fakeCloudRunnerStarter()
     const dispatch = createCloudDispatch({
       companyData, deliveries, starter, transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
-      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', memberOf: (co, user) => services.access.memberOf(co, user),
       aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
     })
     expect(dispatch.scan(CO)).toBe(1)
@@ -299,7 +299,7 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
     expect(deliveryOf(deliveryId)?.state).toBe('claimed')
     const dispatch = createCloudDispatch({
       companyData, deliveries, starter: fakeCloudRunnerStarter(), transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
-      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+      tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', memberOf: (co, user) => services.access.memberOf(co, user),
       aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
     })
     dispatch.scan(CO)
@@ -324,7 +324,7 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
 describe('使える量が尽きたら待つ（クラウド実行 Level 1 PR 4）', () => {
   const dispatchNow = () => createCloudDispatch({
     companyData, deliveries, starter: fakeCloudRunnerStarter(), transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
-    tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+    tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', memberOf: (co, user) => services.access.memberOf(co, user),
     aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
   })
 
@@ -357,6 +357,18 @@ describe('使える量が尽きたら待つ（クラウド実行 Level 1 PR 4）
       deliveries.move(CO, `cdl.quota${i}`, ['reserved'], { state: 'quota_wait', quotaUntil: '2026-12-21T00:00:00.000Z' }, new Date().toISOString())
     }
     expect(again.scan(CO)).toBe(1)
+  })
+
+  // The runner of #1339 says it as a finish (`failure.code: 'QUOTA_WAIT'`): the same wait, never a temporary failure.
+  it('実行係が「枠切れ」を終わりの報告で言っても、同じ待ちになる（一時的な失敗に数えない）', async () => {
+    const { occ, pass, deliveryId } = await started()
+    const { run, runToken } = (await runner('POST', '/claim', pass)).body.data
+    const done = await runner('POST', '/finish', runToken, { body: { generation: run.generation, outcome: 'failed', failure: { class: 'temporary', code: 'QUOTA_WAIT' } } })
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect(db.prepare('SELECT state, failure_class, attempts FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, run.id)).toEqual({ state: 'done', failure_class: null, attempts: 0 })
+    expect(occState(occ)).toBe('due')
+    expect(deliveryOf(deliveryId)).toMatchObject({ state: 'quota_wait' })
+    expect(deliveries.quotaWaitUntil(CO, 'cr-alice')).toBe('2026-12-21T13:00:00.000Z')
   })
 
   it('提供元が言った時刻まで待つ（7日より先は7日まで）', async () => {

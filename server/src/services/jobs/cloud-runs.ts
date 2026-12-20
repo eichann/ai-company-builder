@@ -1,4 +1,4 @@
-// これを外すと起きる事故：クラウドの実行係が会社・本人・回を自分で名乗れて、ほかの人の回を引き受けたり、人の「もう一度」や本人の画面の道に入れたりする（クラウド実行 Level 1）
+// これを外すと起きる事故：クラウドの実行係が会社・本人・回を自分で名乗れて、ほかの人の回を引き受けたり、人の「もう一度」や本人の画面の道に入れたりする（#1338）
 /**
  * The cloud runner's way in (クラウド実行 Level 1, owner decisions 2026-12-19/20; the contract: shared/types/cloud-runner.ts). A
  * member's own runner — a stand-in for their PC on their own subscription — reaches the server only here, never with the
@@ -18,7 +18,7 @@
  *   too, so its AI stops within a minute.
  */
 import { aiStopCovers } from '../../../shared/core/agent-stop'
-import { CLOUD_QUOTA_WAIT_MAX_MS } from '../../../shared/core/cloud-run-limits'
+import { CLOUD_QUOTA_WAIT_CODE, CLOUD_QUOTA_WAIT_MAX_MS } from '../../../shared/core/cloud-run-limits'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { CloudClaimAnswer, CloudRunView, CloudSkillAnswer } from '../../../shared/types/cloud-runner'
@@ -30,7 +30,6 @@ import type { TokenDigest } from '../../ports/key-broker'
 import type { RunSubjectMember } from '../../ports/run-subjects'
 import { logCode, logId, type SafeLog } from '../../lib/error-log'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
-import type { Role } from '../../../shared/core/roles'
 import type { JobRuns } from '../job-runs'
 import type { RunCaller } from '../ai-runs'
 
@@ -47,7 +46,7 @@ let makeCaller: (delivery: CloudDeliveryRow, member: RunSubjectMember) => CloudR
 
 /**
  * A runner the server resolved: its delivery, and the member it runs for — made only by `callerOf` (a checked type: casting
- * into one is a lint error, shared/guardrails/gates/cloud-runner.mjs).
+ * into one is a lint error, shared/guardrails/gates/cloud-runs.mjs).
  */
 export class CloudRunnerCaller {
   private declare readonly checked: true
@@ -77,7 +76,8 @@ export interface CloudRunsDeps {
   tokenDigest: TokenDigest
   /** The deployment's runner key (`CLOUD_RUNNER_KEY`); null → no runner is taken. Read at each call. */
   runnerKey: () => string | null
-  roleOf: (companyId: string, userId: string) => Role | null
+  /** The member as they are in the company now (services/access.ts `memberOf`), or null when they left. */
+  memberOf: (companyId: string, userId: string) => RunSubjectMember | null
   aiStops: (member: RunSubjectMember) => AgentStopPolicy
   /** A meeting's minutes as outside text, read now with the member's own permission (services/minutes.ts `text`). */
   minutesText: (member: RunSubjectMember, meetingId: string, current: () => RunSubjectMember | null) => Promise<Outcome<MinutesText>>
@@ -129,9 +129,9 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     if (!states.includes(delivery.state)) return GONE()
     // Its deadline (the claim's; once claimed, the run's approved minutes): past it nothing more — but the lookup.
     if (!lookUp && clock.nowMs() >= Date.parse(delivery.deadlineAt)) return GONE()
-    const role = deps.roleOf(delivery.companyId, delivery.userId)
-    if (role === null) return GONE()
-    return makeCaller(delivery, { companyId: delivery.companyId, userId: delivery.userId, role })
+    const member = deps.memberOf(delivery.companyId, delivery.userId)
+    if (member === null) return GONE()
+    return makeCaller(delivery, member)
   }
 
   /** The stop in force for the caller's member stops every call of its runner. */
@@ -148,6 +148,29 @@ export function createCloudRuns(deps: CloudRunsDeps) {
 
   const runView = (r: AiRunView, createdAt?: string): CloudRunView =>
     ({ id: r.id, generation: r.generation, state: r.state, claimExpiresAt: r.claimExpiresAt, createdAt: createdAt ?? r.createdAt })
+  /** The quota wait of a run the caller holds (`POST /quota-wait`, and a finish that says `QUOTA_WAIT`). */
+  function quotaWait(r: { caller: CloudRunnerCaller; runId: string }, body: unknown): Outcome<{ until: string }> {
+      const b = (typeof body === 'object' && body !== null ? body : {}) as { generation?: unknown; until?: unknown }
+      if (typeof b.generation !== 'number' || !Number.isInteger(b.generation) || b.generation < 1) return refuse('bad-request', 'generation is a whole number ≥ 1', { code: 'BAD_REQUEST' })
+      if (b.until !== undefined && (typeof b.until !== 'string' || b.until.length > 40)) return refuse('bad-request', 'until is an ISO time', { code: 'BAD_REQUEST' })
+      const nowMs = clock.nowMs()
+      const told = typeof b.until === 'string' ? Date.parse(b.until) : NaN
+      const until = Number.isFinite(told) && told > nowMs
+        ? new Date(Math.min(told, nowMs + CLOUD_QUOTA_WAIT_MAX_MS)).toISOString()
+        : deps.nextNightAfterQuota(r.caller.delivery.companyId, nowMs)
+      // All in the run's transaction: the run closed, the occurrence waiting, the member's wait and the delivery's state —
+      // a stop halfway never leaves a closed run whose delivery a scan would count as a failed try.
+      const refused = deps.jobRuns.cloud.quotaWait(r.caller.member, r.runId, b.generation, (at) => {
+        deliveries.waitForQuota(r.caller.delivery.companyId, r.caller.member.userId, until, at)
+        if (!deliveries.move(r.caller.delivery.companyId, r.caller.delivery.id, ['claimed'], { state: 'quota_wait', outcomeCode: 'QUOTA_WAIT', quotaUntil: until }, at)) {
+          throw new Error('quota wait: the delivery moved')
+        }
+      })
+      if (refused) return refused
+      deps.log.info('cloud-runner', 'quota wait', { company: logId(r.caller.delivery.companyId), run: logId(r.runId) })
+      return ok({ until })
+  }
+
   const ended = (caller: CloudRunnerCaller, code: string) => deliveries.move(caller.delivery.companyId, caller.delivery.id, ['claimed'], { state: 'ended', outcomeCode: code }, clock.now())
 
   return {
@@ -228,6 +251,15 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     finish(c: CloudRunnerCredentials, body: unknown): Outcome<{ run: CloudRunView }> {
       const r = running(c)
       if ('ok' in r) return r
+      // A finish that says the subscription's quota ran out (`failure.code: 'QUOTA_WAIT'`, as the runner of #1339 sends it) is
+      // the quota wait itself — never a temporary failure counted toward a person.
+      const fb = typeof body === 'object' && body !== null ? body as { generation?: unknown; failure?: { code?: unknown } } : {}
+      if (fb.failure?.code === CLOUD_QUOTA_WAIT_CODE) {
+        const waited = quotaWait(r, { generation: fb.generation })
+        if (!waited.ok) return waited
+        const got = deps.runs.get(r.caller.member, r.runId, 'cloud-runner')
+        return got.ok ? ok({ run: runView(got.value.run) }) : coded(got)
+      }
       // A failure the runner reports is never `unknown-result`: nothing it did reached outside (it has no outside power).
       if (typeof body === 'object' && body !== null && (body as { failure?: { class?: unknown } }).failure?.class === 'unknown-result') {
         return refuse('bad-request', 'failure.class is temporary, permission or bad-input', { code: 'BAD_REQUEST' })
@@ -254,25 +286,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     quotaWait(c: CloudRunnerCredentials, body: unknown): Outcome<{ until: string }> {
       const r = running(c)
       if ('ok' in r) return r
-      const b = (typeof body === 'object' && body !== null ? body : {}) as { generation?: unknown; until?: unknown }
-      if (typeof b.generation !== 'number' || !Number.isInteger(b.generation) || b.generation < 1) return refuse('bad-request', 'generation is a whole number ≥ 1', { code: 'BAD_REQUEST' })
-      if (b.until !== undefined && (typeof b.until !== 'string' || b.until.length > 40)) return refuse('bad-request', 'until is an ISO time', { code: 'BAD_REQUEST' })
-      const nowMs = clock.nowMs()
-      const told = typeof b.until === 'string' ? Date.parse(b.until) : NaN
-      const until = Number.isFinite(told) && told > nowMs
-        ? new Date(Math.min(told, nowMs + CLOUD_QUOTA_WAIT_MAX_MS)).toISOString()
-        : deps.nextNightAfterQuota(r.caller.delivery.companyId, nowMs)
-      // All in the run's transaction: the run closed, the occurrence waiting, the member's wait and the delivery's state —
-      // a stop halfway never leaves a closed run whose delivery a scan would count as a failed try.
-      const refused = deps.jobRuns.cloud.quotaWait(r.caller.member, r.runId, b.generation, (at) => {
-        deliveries.waitForQuota(r.caller.delivery.companyId, r.caller.member.userId, until, at)
-        if (!deliveries.move(r.caller.delivery.companyId, r.caller.delivery.id, ['claimed'], { state: 'quota_wait', outcomeCode: 'QUOTA_WAIT', quotaUntil: until }, at)) {
-          throw new Error('quota wait: the delivery moved')
-        }
-      })
-      if (refused) return refused
-      deps.log.info('cloud-runner', 'quota wait', { company: logId(r.caller.delivery.companyId), run: logId(r.runId) })
-      return ok({ until })
+      return quotaWait(r, body)
     },
 
     /** GET /run — whether a finish whose answer was lost was taken (never a second finish). */
