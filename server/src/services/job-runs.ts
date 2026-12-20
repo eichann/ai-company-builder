@@ -32,7 +32,7 @@
  *   ends its run (`holdDue` → `endPcRun`), so nothing comes back after a resume.
  */
 import {
-  JOB_ACTOR, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, JOB_SET_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, occurrenceTaskId, parseJobRunResult,
+  JOB_ACTOR, JOB_CLOUD_STEP, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, jobStepPlacement, JOB_SET_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, occurrenceTaskId, parseJobRunResult,
   parseJobSetReport, storedJobDefinition,
   type JobDefinition, type JobDeliveryPlace, type JobOccurrenceState, type JobOutcomeCode,
 } from '../../shared/core/jobs'
@@ -147,7 +147,7 @@ export function createJobRuns(deps: JobRunDeps) {
    * The occurrence when it is a PC job's and the member is its version's responsible person; null for anything
    * else (another member's, another company's, a server job's, an id that is no occurrence): the one 404.
    */
-  function own(member: RunSubjectMember, occurrenceId: string): Found | null {
+  function own(member: RunSubjectMember, occurrenceId: string, step: string = JOB_PC_STEP): Found | null {
     if (!isOccurrenceId(occurrenceId)) return null
     const handle = companyData.forCompany(member.companyId)
     const occ = handle.jobs.occurrence(occurrenceId)
@@ -157,7 +157,8 @@ export function createJobRuns(deps: JobRunDeps) {
     if (!job || !version || version.actingUserId !== member.userId) return null
     const definition = definitionOf(version)
     // A shape this build does not know is nobody's turn here: never listed, claimed or run (the one 404).
-    if (definition === null || definition.placement !== 'a' || definition.run.kind !== 'procedure') return null
+    // The step names where it runs (the PC's step a placement-`a` job, the cloud's a `cloud` one): never the other's.
+    if (definition === null || definition.placement !== jobStepPlacement(step) || definition.run.kind !== 'procedure') return null
     // An event occurrence is the PC's only as schema 3 pins it (stage 4b-1: its source-record check), and only while the
     // conditions can be checked here (`eventRuns`); one of 4a (the server's operation) never reaches here (placement `e`).
     const event = occ.eventRecordId !== null && occ.eventRecordId !== undefined
@@ -411,7 +412,7 @@ export function createJobRuns(deps: JobRunDeps) {
 
   /** The run holding this occurrence now, or null (ended meanwhile, another run). */
   function held(member: RunSubjectMember, run: RunSubjectLiveRun): Found | null {
-    const f = own(member, run.subject.id)
+    const f = own(member, run.subject.id, run.step)
     return f && f.occ.state === 'running' && f.occ.runId === run.id ? f : null
   }
 
@@ -465,8 +466,8 @@ export function createJobRuns(deps: JobRunDeps) {
 
   const subjects: RunSubjects<Refusal> = {
     resolve(member, subject, step) {
-      if (subject.kind !== 'occurrence' || step !== JOB_PC_STEP) return NOT_FOUND()
-      const f = own(member, subject.id)
+      if (subject.kind !== 'occurrence' || jobStepPlacement(step) === null) return NOT_FOUND()
+      const f = own(member, subject.id, step)
       if (!f) return NOT_FOUND()
       // An event occurrence of a record the caller cannot read now does not exist for them (⑥): the same 404, before any
       // other answer (an app of the wrong kind learns nothing either, and nothing is written for it).
@@ -493,7 +494,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     claimed(member, run, asked) {
-      const f = own(member, run.subject.id)
+      const f = own(member, run.subject.id, run.step)
       if (!f) return NOT_FOUND()
       // A re-claim keeps its own occurrence; a due one becomes this run's. Anything else: someone else's now.
       if (f.occ.state === 'running' && f.occ.runId === run.id) return null
@@ -506,7 +507,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     beforeFinish(member, run, body) {
-      if (run.step !== JOB_PC_STEP) return null
+      if (jobStepPlacement(run.step) === null) return null
       const f = held(member, run)
       if (!f) return null
       // Past the hard deadline: the run ends, the occurrence needs a person, and the finish makes nothing.
@@ -540,7 +541,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     finishing(member, run, body) {
-      if (run.step !== JOB_PC_STEP) return null
+      if (jobStepPlacement(run.step) === null) return null
       // Ended meanwhile (held by a pause found at a call, expired): the run's finish is all that is left.
       const f = held(member, run)
       if (!f) return null
@@ -629,7 +630,7 @@ export function createJobRuns(deps: JobRunDeps) {
      * is as before (its pause / stop ended the run already).
      */
     renewRefusal(member, run) {
-      if (run.step !== JOB_PC_STEP) return null
+      if (jobStepPlacement(run.step) === null) return null
       const f = held(member, run)
       if (!f || !f.event) return null
       if (overdue(f, clock.nowMs())) {
@@ -649,7 +650,7 @@ export function createJobRuns(deps: JobRunDeps) {
     hides(member, run) {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.jobs.isHiddenOccurrence(run.subject.id)) return false
-      const f = own(member, run.subject.id)
+      const f = own(member, run.subject.id, run.step)
       if (f && f.event && seen(member, f)) return false
       // The member's own event run whose record they no longer read (C3): a renew or a finish answered 404 here never
       // reaches the conditions, so the run is ended now — its tokens fenced at once, not at the next call or clock pass.
@@ -665,12 +666,31 @@ export function createJobRuns(deps: JobRunDeps) {
       flush(run.id)
       if (run.step !== JOB_PC_STEP) return
       // What the run put into its deliverable place, linked to the やること its finish made (never fails the finish).
-      const f = own(member, run.subject.id)
+      const f = own(member, run.subject.id, run.step)
       const place = f ? placeOf(f) : null
       if (!f || !place || f.occ.state !== 'done' || f.occ.runId !== run.id) return
       deps.places?.linkToTask(member as Member, place, run.id, occurrenceTaskId(f.occ.id))
     },
     afterFailed(_member, run) { flush(run.id) },
+  }
+
+  /**
+   * The cloud run `runId` of the member, while it holds its occurrence and may go on: within its approved minutes (past them
+   * the run ends and the occurrence needs a person, as at a PC's call) and its job still runnable as pinned (else ended or
+   * paused as at a PC's call). Null otherwise.
+   */
+  function heldCloud(member: Member, runId: string): Found | null {
+    const run = companyData.forCompany(member.companyId).aiRuns.byId(runId)
+    if (!run || run.userId !== member.userId || run.step !== JOB_CLOUD_STEP || run.subject.kind !== 'occurrence') return null
+    const f = held(member, { id: run.id, subject: run.subject, step: run.step, userId: run.userId, state: run.state })
+    if (!f) return null
+    if (overdue(f, clock.nowMs())) { record(f, 'TIME_LIMIT'); return null }
+    const found = stillRuns(f)
+    if (found) {
+      if (found.why === 'OWNER_RIGHTS_CHANGED') record(f, found.why, found.code)
+      return null
+    }
+    return f
   }
 
   function flush(runId: string) {
@@ -749,6 +769,32 @@ export function createJobRuns(deps: JobRunDeps) {
       }
       const mine = jobOf(runId)
       return mine !== null && mine === jobOf(otherRunId)
+    },
+
+    /**
+     * クラウド実行 Level 1: what the member's own cloud runner reads of the run it holds (services/jobs/cloud-runs.ts asks,
+     * after the run core's own checks). Each answers only while the cloud run still holds its occurrence, within its
+     * approved minutes (past them the run ends here, as the PC's call does) and its job still runs as pinned.
+     */
+    cloud: {
+      /** The turn the claim took (meetings found, the pinned Skill and grant, the deadline), or null. */
+      turn(member: Member, runId: string): (JobTurnView & { deadlineAt: string }) | null {
+        const f = heldCloud(member, runId)
+        if (!f) return null
+        const run = f.handle.aiRuns.byId(runId)
+        if (!run) return null
+        return { ...turnView(member, f), meetings: meetingsFor(f, member), deadlineAt: new Date(pcRunDeadlineMs(run, f.definition)).toISOString() }
+      },
+      /** May the run read this meeting's minutes now (one its check found)? Null = yes; else 403 `NOT_IN_STEP`. */
+      minutesRefusal(member: Member, runId: string, meetingId: string): Refusal | null {
+        const f = heldCloud(member, runId)
+        if (!f) return notInStep()
+        return meetingsFor(f, member).some(m => m.id === meetingId) ? null : notInStep()
+      },
+      /** The pinned procedure of the run's job (its shelf Skill at its version), or null. */
+      procedure(member: Member, runId: string): JobDefinition['run'] | null {
+        return heldCloud(member, runId)?.definition.run ?? null
+      },
     },
 
     /** The turn of the occurrence a claim just took (the claim's answer, with the meetings its check found), or null. */

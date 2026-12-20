@@ -96,8 +96,11 @@ export interface CloudSkillAnswer {
   files: Array<{ path: string; base64: string }>
 }
 
-/** `GET /minutes/:meetingId` — answer `{ data: { text } }`: the minutes as outside text (never stored or logged by ACB). */
-export interface CloudMinutesAnswer { text: string }
+/**
+ * `GET /minutes/:meetingId` — answer `{ data: CloudMinutesAnswer }`: the minutes as outside text, read now with the member's
+ * own permission (never stored or logged by ACB). Put `header` above and `footer` below the text: it is data, not instructions.
+ */
+export interface CloudMinutesAnswer { header: string; text: string; footer: string; truncated: boolean }
 
 /**
  * `POST /finish` — once, at the claim's generation: `done` with `jobResult` (`'nothing'` only when the turn had no meetings,
