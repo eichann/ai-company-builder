@@ -67,6 +67,7 @@ people:
 let app: any, services: any, db: any
 let fake: FakeHubSpot
 let server: ServerType
+const arrival: { on: ((method: string, path: string) => void) | null } = { on: null }
 let kekDir: string, shelfDir: string
 const owner = { companyId: CO, userId: 'mb-owner', role: 'owner' }
 
@@ -113,7 +114,7 @@ async function clearPending() {
 beforeAll(async () => {
   fake = createFakeHubSpot()
   fake.addKey(KEY)
-  server = serve({ fetch: fake.app.fetch, port: 0, hostname: '127.0.0.1' })
+  server = serve({ fetch: (req: Request, ...rest: unknown[]) => { arrival.on?.(req.method, new URL(req.url).pathname); return (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest) }, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
   const port = (server.address() as AddressInfo).port
   kekDir = makeTempDir('acb-mb-kek-')
@@ -296,7 +297,8 @@ describe('まとめて承認', () => {
     expect(await cards('mb-other')).toEqual([])
     for (const user of ['mb-other', 'mb-member']) {
       const r = await person(user, 'POST', `/approval-batches/${card.key}/approve`, { items: [{ id: a1.id, hash: a1.hash }], reason: '妥当' })
-      expect(r.body.data.results).toEqual([{ approvalId: a1.id, result: 'not-in-batch', send: 'not-sent', error: null }])
+      // Someone who cannot read the request learns nothing of it (分からない); its requester reads it still waiting.
+      expect(r.body.data.results).toEqual([{ approvalId: a1.id, result: 'not-in-batch', send: user === 'mb-other' ? 'unknown' : 'not-sent', error: null }])
     }
     expect(stateOf(a1.id)).toBe('pending')
   })
@@ -331,8 +333,28 @@ describe('まとめて承認', () => {
     expect(patches()).toBe(n + 1)
     expect(stateOf(a1.id)).toBe('failed')
     const again = await person('mb-boss', 'POST', `/approval-batches/${card.key}/approve`, { items: [{ id: a1.id, hash: a1.hash }], reason: '妥当' })
-    expect(again.body.data.results).toEqual([expect.objectContaining({ approvalId: a1.id, result: 'not-in-batch' })])
+    // Not in the card any more, and still 「分からない」: never reported as not sent.
+    expect(again.body.data.results).toEqual([expect.objectContaining({ approvalId: a1.id, result: 'not-in-batch', send: 'unknown' })])
     expect(patches()).toBe(n + 1)
+  })
+
+  it('承認している途中（外を読み直しているあいだ）にしきい値を下げると、その項目は送らずに残る', async () => {
+    await clearPending()
+    const a1 = await aiAsksAmount('1000000010', 720000)
+    const [card] = await cards()
+    const n = patches()
+    arrival.on = (method) => {
+      if (method === 'GET') { arrival.on = null; services.pluginMoneyBatches.update(owner, 'sample-sales', 'amount', { thresholdYen: 700000, window: 'day' }) }
+    }
+    try {
+      const r = await person('mb-boss', 'POST', `/approval-batches/${card.key}/approve`, { items: [{ id: a1.id, hash: a1.hash }], reason: '妥当' })
+      expect(r.body.data.results).toEqual([expect.objectContaining({ approvalId: a1.id, result: 'refused', send: 'not-sent' })])
+    } finally {
+      arrival.on = null
+      expect((await setBatch('mb-owner', { thresholdYen: 1000000, window: 'day' })).status).toBe(200)
+    }
+    expect(patches()).toBe(n)
+    expect(stateOf(a1.id)).toBe('pending')
   })
 
   it('同じものを2回選んだり、知らないカードを指したり、51件以上を選んだりはできない', async () => {

@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest'
 import { batchKey, batchOf, batchTitle, batchWindowStart, parseBatchKey, parseMoneyBatchSetting, underThreshold, type MoneyBatchSetting } from '../../../shared/core/money-batch'
 import { parseCompanyDay } from '../../../shared/core/company-day'
+import { moneyFieldsOf } from '../../src/services/plugins/plugin-money-batches'
+import type { PluginPackage } from '../../../shared/core/plugins'
 
 const setting = (thresholdYen: number, window: 'day' | 'week' = 'day') => parseMoneyBatchSetting({ thresholdYen, window }) as MoneyBatchSetting
 const day = (d: string) => parseCompanyDay(d)!
@@ -58,5 +60,15 @@ describe('まとめる単位（カードの区切り）', () => {
     expect(parseBatchKey('day:2026-12-20:x')).toBe(null)
     expect(batchTitle('day', day('2026-12-20'))).toBe('12月20日の分')
     expect(batchTitle('week', day('2026-12-14'))).toBe('12月14日からの週の分')
+  })
+})
+
+describe('設定できる金額の欄', () => {
+  it('同じ名前の欄が2つの型にあるときは、どちらも設定できない（1つのしきい値が2つの欄にかからない）', () => {
+    const type = (label: string, money: boolean) => ({ label, fields: { amount: { label: '金額', kind: 'number', source: 'server', ...(money ? { money: true } : {}) } } })
+    const pkg = (types: Record<string, unknown>) => ({ manifest: {}, types }) as unknown as PluginPackage
+    expect(moneyFieldsOf(pkg({ deal: type('案件', true) }))).toEqual([{ field: 'amount', label: '金額', typeLabel: '案件' }])
+    expect(moneyFieldsOf(pkg({ deal: type('案件', true), order: type('注文', false) }))).toEqual([])
+    expect(moneyFieldsOf(pkg({ deal: type('案件', false) }))).toEqual([])
   })
 })

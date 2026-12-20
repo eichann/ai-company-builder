@@ -19,6 +19,7 @@ import { companyDayOf } from '../../shared/core/company-day'
 import { sendOutcomeOf, type SendOutcome } from '../../shared/core/send-outcome'
 import type { ApprovalBatchCard, ApprovalBatchItem, ApprovalBatchResult, ApprovalView } from '../../shared/types/approvals'
 import type { PluginOperationRecordView } from '../../shared/types/plugins'
+import type { PluginApprovalPayload } from '../../shared/core/approvals'
 import type { Member } from './access'
 import { STALE_CODES } from './approvals'
 import { ok, refuse, type Outcome } from './outcome'
@@ -29,9 +30,10 @@ export const BATCH_NOT_FOUND = { error: 'まとめて承認するものはあり
 
 /** What the batches need of the approvals service (services/approvals.ts). */
 export interface BatchApprovals {
-  list(member: Member, query: { scope?: string; state?: string }): Promise<Outcome<{ approvals: Array<{ id: string }> }>>
+  list(member: Member, query: { scope?: string; state?: string; all?: boolean }): Promise<Outcome<{ approvals: Array<{ id: string }> }>>
   get(member: Member, id: string): Promise<Outcome<{ approval: ApprovalView }>>
-  approve(member: Member, id: string, body: unknown): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>>
+  /** `route.batch`: asked with the fixed content right before it leaves (inside the approval's own serialised step). */
+  approve(member: Member, id: string, body: unknown, route: { batch: (payload: PluginApprovalPayload) => boolean }): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>>
   sendBack(member: Member, id: string, body: unknown): Promise<Outcome<{ approval: ApprovalView }>>
 }
 
@@ -83,9 +85,26 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
   const result = (approvalId: string, r: ApprovalBatchResult['result'], send: SendOutcome, error: string | null = null): ApprovalBatchResult =>
     ({ approvalId, result: r, send: send.state, error })
 
+  /**
+   * What is known now of a request this press did not settle (or whose answer could not be built): read again.
+   * Pending → nothing left. Approved → it went out. Failed → it may have (never 「送れていない」 from here). Stale, sent
+   * back, withdrawn → nothing left. Unreadable now → 分からない.
+   */
+  async function outcomeNow(member: Member, id: string): Promise<{ state: string | null; send: SendOutcome }> {
+    const got = await approvals.get(member, id)
+    if (!got.ok) return { state: null, send: outcomeOfOperation(null) }
+    const state = got.value.approval.state
+    if (state === 'approved') return { state, send: outcomeOfOperation('applied') }
+    if (state === 'failed') return { state, send: outcomeOfOperation(null) }
+    return { state, send: NOTHING_LEFT }
+  }
+
   /** Approve one item already checked to be in the card: through the one approve, its outcome as it recorded it. */
-  async function approveOne(member: Member, id: string, hash: string, reason: string): Promise<ApprovalBatchResult> {
-    const r = await approvals.approve(member, id, { hash, reason })
+  async function approveOne(member: Member, key: string, id: string, hash: string, reason: string): Promise<ApprovalBatchResult> {
+    const window = parseBatchKey(key)!.window
+    // Asked again right before it leaves (the approval's approverNow): a threshold lowered or removed meanwhile stops it.
+    const stillSmall = (p: PluginApprovalPayload) => batchOf(p.changes, field => deps.settingOf(member.companyId, p.plugin.id, field)) === window
+    const r = await approvals.approve(member, id, { hash, reason }, { batch: stillSmall })
     if (r.ok) {
       const op = r.value.operation ?? null
       if (r.value.approval.state === 'approved') return result(id, 'approved', outcomeOfOperation(op?.state ?? 'applied'))
@@ -94,18 +113,20 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
     }
     const code = typeof r.body.code === 'string' ? r.body.code : ''
     const error = typeof r.body.error === 'string' ? r.body.error : null
-    if (STALE_CODES.has(code)) return result(id, 'stale', NOTHING_LEFT, error)
     const op = isObj(r.body.operation) ? r.body.operation as { state?: unknown } : null
     if (op) return result(id, 'failed', outcomeOfOperation(typeof op.state === 'string' ? op.state : null), error)
-    // A write that failed without its operation shown: never read as 「送れていない」.
-    if (code === 'WRITE_FAILED') return result(id, 'failed', outcomeOfOperation(null), error)
-    return result(id, 'refused', NOTHING_LEFT, error)
+    // Any other refusal is judged by the request as it is now, never by the refusal's words alone.
+    const now = await outcomeNow(member, id)
+    if (now.state === 'pending') return result(id, 'refused', now.send, error)
+    if (now.state === 'stale' || (now.state !== null && STALE_CODES.has(code))) return result(id, 'stale', now.send, error)
+    if (now.state === 'approved') return result(id, 'approved', now.send, error)
+    return result(id, now.state === 'failed' || now.state === null ? 'failed' : 'refused', now.send, error)
   }
 
   return {
     /** GET /approval-batches: the viewer's cards, newest window first; items oldest first. */
     async cards(member: Member): Promise<Outcome<{ cards: ApprovalBatchCard[] }>> {
-      const listed = await approvals.list(member, { scope: 'to-me', state: 'pending' })
+      const listed = await approvals.list(member, { scope: 'to-me', state: 'pending', all: true })
       if (!listed.ok) return listed
       const byKey = new Map<string, ApprovalBatchItem[]>()
       for (const { id } of listed.value.approvals) {
@@ -118,7 +139,7 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
       const cards: ApprovalBatchCard[] = [...byKey].map(([key, items]) => {
         const k = parseBatchKey(key)!
         items.sort((x, y) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : 0))
-        return { key, title: batchTitle(k.window, k.start), items }
+        return { key, title: batchTitle(k.window, k.start), items: items.slice(0, BATCH_MAX), total: items.length }
       })
       cards.sort((x, y) => (x.key.slice(x.key.indexOf(':')) < y.key.slice(y.key.indexOf(':')) ? 1 : -1))
       return ok({ cards })
@@ -142,8 +163,8 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
       const results: ApprovalBatchResult[] = []
       for (const { id, hash } of items as Array<{ id: string; hash: string }>) {
         const v = await inCard(member, key, id)
-        if (!v) { results.push(result(id, 'not-in-batch', NOTHING_LEFT)); continue }
-        results.push(await approveOne(member, id, hash, typeof b.reason === 'string' ? b.reason : ''))
+        if (!v) { results.push(result(id, 'not-in-batch', (await outcomeNow(member, id)).send)); continue }
+        results.push(await approveOne(member, key, id, hash, typeof b.reason === 'string' ? b.reason : ''))
       }
       return ok({ results })
     },
@@ -158,7 +179,7 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
       }
       const results: ApprovalBatchResult[] = []
       for (const id of ids as string[]) {
-        if (!(await inCard(member, key, id))) { results.push(result(id, 'not-in-batch', NOTHING_LEFT)); continue }
+        if (!(await inCard(member, key, id))) { results.push(result(id, 'not-in-batch', (await outcomeNow(member, id)).send)); continue }
         const r = await approvals.sendBack(member, id, { reason: b.reason })
         results.push(result(id, r.ok ? 'sent-back' : 'refused', NOTHING_LEFT, r.ok ? null : typeof r.body.error === 'string' ? r.body.error : null))
       }

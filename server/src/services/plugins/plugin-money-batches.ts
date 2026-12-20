@@ -33,13 +33,17 @@ export interface PluginMoneyBatchDeps {
 /** A money field of a business plugin: `money: true` on a type it owns. */
 type MoneyField = { field: string; label: string; typeLabel: string }
 
+/**
+ * The money fields a setting may name: a field name that is a field of two of the plugin's types is left out (its
+ * changes are approved one by one) — the setting is kept by field name, and one threshold must never cover two fields.
+ */
 export function moneyFieldsOf(pkg: PluginPackage): MoneyField[] {
+  const types = Object.values(pkg.types)
   const out: MoneyField[] = []
-  const seen = new Set<string>()
-  for (const type of Object.values(pkg.types)) {
+  for (const type of types) {
     for (const [field, def] of Object.entries(type.fields)) {
-      if (!isMoneyField(type, field) || seen.has(field)) continue
-      seen.add(field)
+      if (!isMoneyField(type, field)) continue
+      if (types.filter(t => Object.prototype.hasOwnProperty.call(t.fields, field)).length > 1) continue
       out.push({ field, label: def.label, typeLabel: type.label })
     }
   }

@@ -888,7 +888,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     },
 
     /** `scope`: mine (I asked) | to-me (I may approve, or I am the one asked); `state`: pending or any. */
-    async list(member: Member, query: { scope?: string; state?: string }, kinds: ApprovalKinds = NO_KINDS): Promise<Outcome<{ approvals: ApprovalListItem[]; total: number }>> {
+    async list(member: Member, query: { scope?: string; state?: string; all?: boolean }, kinds: ApprovalKinds = NO_KINDS): Promise<Outcome<{ approvals: ApprovalListItem[]; total: number }>> {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const scope = query.scope ?? 'to-me'
@@ -917,7 +917,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         })
       }
       items.sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : 0))
-      return ok({ approvals: items.slice(0, LIST_MAX), total: items.length })
+      // `all`: the batch cards read every one (approval-batches.ts; never from the route's query).
+      return ok({ approvals: query.all === true ? items : items.slice(0, LIST_MAX), total: items.length })
     },
 
     /**
@@ -926,7 +927,7 @@ export function createApprovalService(deps: ApprovalDeps) {
      * asked to be shared — the plain route refuses it (409 SKILL_ASK_NEEDS_APP), so an app that cannot place it
      * never uses the approval up; and that route approves nothing else.
      */
-    async approve(member: Member, id: string, body: unknown, route: { skillShare?: boolean } = {}): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>> {
+    async approve(member: Member, id: string, body: unknown, route: { skillShare?: boolean; batch?: (payload: PluginApprovalPayload) => boolean } = {}): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>> {
       return serialised(`${member.companyId}|${id}`, async () => {
         const a = load(member, id)
         if (!a) return notFound()
@@ -984,6 +985,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           const asNow = { ...member, role }
           const again = load(asNow, a.row.id)
           if (!again || !approvalNext(again.state, 'approve').ok || !standing(asNow, again).ok) return false
+          // Approved from a batch card (approval-batches.ts): still small enough under the company's setting as it is now.
+          if (route.batch && !route.batch(payload)) return false
           return !payload.record || readsNow(asNow, companyData.forCompany(member.companyId), payload.record.id)
         }
         const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow)

@@ -55,13 +55,15 @@ describe('お金の欄を外へ書く道は、どれも人の承認を通る（�
     expect(approve.indexOf('if (!shownOk.ok) return refuse(')).toBeGreaterThan(gate)
     expect(approve.indexOf('operations.executeApproved(')).toBeGreaterThan(gate)
     expect(approve).toMatch(/JSON\.parse\(approvedText\(shownOk\.approved, member\.companyId\)\)/)
+    // From a batch card, the threshold is asked again right before it leaves (inside approverNow).
+    expect(approve).toMatch(/const approverNow = \(\): boolean => \{[\s\S]*?if \(route\.batch && !route\.batch\(payload\)\) return false[\s\S]*?\n {8}\}/)
   })
 
   it('まとめての承認は、1件ずつ同じ承認を呼ぶだけ（自分では送らず、承認の前に毎回しきい値を確かめ直す）', () => {
     const batches = text('services/approval-batches.ts')
     expect(batches).not.toMatch(/executeApproved|sendAndSettle|plugin-operation|services\/plugins/)
     const approveOne = batches.slice(batches.indexOf('async function approveOne('), batches.indexOf('return {', batches.indexOf('async function approveOne(')))
-    expect(approveOne).toMatch(/await approvals\.approve\(member, id, \{ hash, reason \}\)/)
+    expect(approveOne).toMatch(/await approvals\.approve\(member, id, \{ hash, reason \}, \{ batch: stillSmall \}\)/)
     const batchApprove = batches.slice(batches.indexOf('async approve(member: Member, key: string'), batches.indexOf('async sendBack(member: Member, key: string'))
     expect(batchApprove).toMatch(/const v = await inCard\(member, key, id\)\n\s*if \(!v\) \{ results\.push\(result\(id, 'not-in-batch'/)
     expect(batches).toMatch(/const window = batchOf\(v\.changes, field => deps\.settingOf\(member\.companyId, v\.pluginId, field\)\)/)

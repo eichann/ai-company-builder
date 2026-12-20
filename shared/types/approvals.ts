@@ -267,7 +267,9 @@ export interface ApprovalBatchCard {
   key: string
   /** 「12月20日の分」. */
   title: string
+  /** The oldest 50 (one press decides at most 50); `total` says how many are waiting in all. */
   items: ApprovalBatchItem[]
+  total: number
 }
 
 /** What happened to one item of a batch: approved and sent, or why not. `send`: 送れた / 送れていない / 分からない. */
