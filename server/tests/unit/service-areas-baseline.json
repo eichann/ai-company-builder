@@ -393,6 +393,7 @@
       "jobs#JobService",
       "jobs#JobServiceDeps",
       "jobs#createJobService",
+      "jobs/cloud-dispatch#createCloudDispatch",
       "second-opinion-setting#createSecondOpinionSettingService"
     ],
     "meetings": [
