@@ -33,6 +33,12 @@ export interface CloudDeliveryRow {
   quotaUntil: string | null
   /** Why it was made: a scheduled cloud job's occurrence, or a continuation of an `auto` job's run (Level 2–3). */
   reason: CloudDeliveryReason
+  /**
+   * What it hands out (#1348): a job's occurrence (`occurrenceId` its id), or a 任せた仕事 (`occurrenceId` holds the work's id —
+   * the subject's id — and `leaseId` the work's hold id for this offer). Absent on a row written before: an occurrence.
+   */
+  kind?: 'occurrence' | 'work'
+  leaseId?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -57,6 +63,8 @@ export interface CloudDeliveryRepository {
   ofNight(companyId: string, userId: string, night: string): CloudDeliveryRow[]
   /** Close a reserved delivery no start was asked for yet (no pass): false when another server already gave it one. */
   closeUnstarted(companyId: string, id: string, state: 'ended' | 'lapsed', outcomeCode: string, at: string): boolean
+  /** The delivery a work's offer made, by its hold id (the offer is idempotent per hold id). */
+  byLease(companyId: string, leaseId: string): CloudDeliveryRow | null
   /** A member's open deliveries (their runs in flight, counted against `CloudLimits.runsAtOncePerMember`). */
   openOfMember(companyId: string, userId: string): CloudDeliveryRow[]
   /** The company's stored cloud limits (JSON of what it changed), or null: the defaults. */
@@ -76,6 +84,8 @@ export interface CloudRunnerStartRequest {
   companyId: string
   userId: string
   occurrenceId: string
+  /** `work`: `occurrenceId` is a 任せた仕事's id (#1348). Absent: an occurrence. */
+  kind?: 'work'
   attempt: number
   /** The runner must claim by then (else the delivery lapses and the next scan may try again). */
   deadlineAt: string

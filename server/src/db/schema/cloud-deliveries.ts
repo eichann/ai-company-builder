@@ -40,6 +40,8 @@ export const cloudDeliverySchema = `
       outcome_code TEXT CHECK (outcome_code IS NULL OR (length(outcome_code) BETWEEN 1 AND 60 AND outcome_code NOT GLOB '*[^A-Z0-9_]*')),
       quota_until TEXT,
       reason TEXT NOT NULL DEFAULT 'scheduled' CHECK (reason IN ('scheduled', 'handover', 'lease_lost')),
+      subject_kind TEXT NOT NULL DEFAULT 'occurrence' CHECK (subject_kind IN ('occurrence', 'work')),
+      lease_id TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (company_id, id),
@@ -81,6 +83,12 @@ export function migrateCloudDeliveryReason(conn: Database.Database): void {
     conn.exec("ALTER TABLE ai_cloud_deliveries ADD COLUMN reason TEXT NOT NULL DEFAULT 'scheduled' CHECK (reason IN ('scheduled', 'handover', 'lease_lost'))")
   }
   conn.exec('DROP INDEX IF EXISTS idx_cloud_deliveries_open_member')
+  // 任せた仕事 (#1348): a delivery may hand out a work — its id in `occurrence_id` (the subject's id; a work id never looks like
+  // an occurrence's), its kind in `subject_kind`, the work's hold id for this offer in `lease_id`.
+  if (cols.size > 0 && !cols.has('subject_kind')) {
+    conn.exec("ALTER TABLE ai_cloud_deliveries ADD COLUMN subject_kind TEXT NOT NULL DEFAULT 'occurrence' CHECK (subject_kind IN ('occurrence', 'work'))")
+  }
+  if (cols.size > 0 && !cols.has('lease_id')) conn.exec('ALTER TABLE ai_cloud_deliveries ADD COLUMN lease_id TEXT')
 }
 
 /**

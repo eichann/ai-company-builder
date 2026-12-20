@@ -569,6 +569,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
+    // The hand-over to the cloud (ports/works.ts), through the cloud dispatch (services/jobs/cloud-dispatch.ts `offerWork`):
+    // only where cloud runs are set up. The member's own connection is the runner's to know (its start answers
+    // `NOT_CONNECTED`); ACB keeps no mark of it, so here it is the deployment's. Bound late: the dispatch is built below.
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    handoff: options.cloudRunnerStarter ? {
+      connected: () => true,
+      offer: offer => cloudDispatch.offerWork(offer),
+    } : null,
   })
   const notifications = createNotificationService({
     ...shared,
@@ -1084,6 +1092,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStops: member => agentStops.policyFor(member),
     // The company's own limits (one settings place, owner decision 12/20; today's values by default).
     limitsOf: companyId => companyCloudLimits(cloudDeliveries, companyId),
+    // 任せた仕事 (#1348): whether the cloud still holds a work under an offer's hold id (read only).
+    workHeld: (companyId, workId, leaseId) => works.cloudHolds(companyId, workId, leaseId),
     log: safeLog,
   })
   // クラウド実行 Level 2: the PC's ［クラウドで続ける］, and the company's cloud limits (services/jobs/cloud-handover.ts).
@@ -1100,6 +1110,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
     shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
     nextNightAfterQuota: (companyId, nowMs) => nightAfterQuota(nowMs, DEFAULT_COMPANY_TIME_ZONE, companyCloudLimits(cloudDeliveries, companyId).night),
+    // 任せた仕事 (#1348): a work's delivery goes back to the works service (its hold, what it is, its end).
+    works: {
+      cloudMayContinue: (companyId, workId, leaseId) => works.cloudMayContinue(companyId, workId, leaseId),
+      cloudTurn: (companyId, workId, leaseId) => works.cloudTurn(companyId, workId, leaseId),
+      cloudReturned: (companyId, workId, leaseId, outcome, progress) => works.cloudReturned(companyId, workId, leaseId, outcome, progress),
+      claimable: delivery => cloudDispatch.workClaimable(delivery),
+    },
     log: safeLog,
   })
 
