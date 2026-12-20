@@ -186,7 +186,7 @@
  * is always a core type (`server/tests/unit/core-types-interfaces.test.ts`).
  */
 import { addBusinessDays } from './business-days'
-import { parseTypeFile, type TypeDefinition } from './record-types'
+import { parseTypeFile, type TypeDefinition, type TypeParseResult } from './record-types'
 
 export const CORE_TYPE_FILES: Record<string, string> = {
   task: `---
@@ -1059,6 +1059,55 @@ export function serviceCreateStateAllowed(type: string, initial: string | null, 
 export function serviceTransitionAllowed(type: string, from: string | null, to: string): boolean {
   const table = Object.prototype.hasOwnProperty.call(SERVICE_TRANSITIONS, type) ? SERVICE_TRANSITIONS[type] : undefined
   return !!table && from !== null && table.some(t => t.to === to && t.from.includes(from))
+}
+
+/**
+ * Where a machine the core runs (`SERVICE_STATE_TYPES`: 承認のお願い, 送るもの) starts: the core's own initial state,
+ * whatever a company's or a plugin's definition of the type says. The service writer creates there (PR #1333's
+ * finding: a company's `approval` file with `initial: approved` made requests nobody approved). Other types: theirs.
+ */
+export function serviceMachineInitial(type: string, initial: string | null): string | null {
+  return SERVICE_STATE_TYPES.includes(type) ? coreDefinition(type).initial : initial
+}
+
+/**
+ * Why a definition of a type whose machine the core runs (`SERVICE_STATE_TYPES`) is refused, in plain Japanese (for the
+ * admin who wrote it); empty for every other type. Such a definition may add fields, links and states of its
+ * own, but not decide the machine: it starts where the core's does (no other `initial`, no `create_states` /
+ * `proposal_states`), and no action of its own moves a record into one of the core's states (承認済み among them:
+ * only the approval screen, through its service, moves those). Checked wherever a definition comes in
+ * (`checkTypeFile`; a plugin may not name a core type at all, and a type migration never makes their records); the
+ * generic routes refuse these types' actions anyway (`SERVICE_STATE_TYPES`).
+ */
+export function serviceMachineProblems(def: TypeDefinition): string[] {
+  if (!SERVICE_STATE_TYPES.includes(def.name)) return []
+  const core = coreDefinition(def.name)
+  const out: string[] = []
+  const who = `「${core.label}」`
+  if (def.initial !== core.initial) out.push(`${who}は「${core.initial}」から始まります。initial は ${core.initial} のままにしてください（どこから始まるかは ACB が決めます）`)
+  if ((def.createStates ?? []).length > 0) out.push(`${who}には create_states を書けません（いつも「${core.initial}」から始まります）`)
+  if ((def.proposalStates ?? []).length > 0) out.push(`${who}には proposal_states を書けません（いつも「${core.initial}」から始まります）`)
+  for (const [name, a] of Object.entries(def.actions)) {
+    if (a.to !== null && core.states.includes(a.to)) out.push(`操作「${name}」: ${who}を「${a.to}」にする操作は書けません（この状態へは、ACB の決まった画面からしか動かせません）`)
+  }
+  return out
+}
+
+/**
+ * A company's type file (`.acb/types/<name>.md`) read and checked: `parseTypeFile` plus the rule
+ * that the core's machines stay the core's (`serviceMachineProblems`). The index stores only what this accepts.
+ */
+export function checkTypeFile(name: string, text: string): TypeParseResult {
+  const r = parseTypeFile(name, text)
+  if (!r.ok) return r
+  const problems = serviceMachineProblems(r.definition)
+  return problems.length > 0 ? { ok: false, errors: problems } : r
+}
+
+let coreDefinitions: Map<string, TypeDefinition> | null = null
+function coreDefinition(name: string): TypeDefinition {
+  coreDefinitions ??= new Map(coreTypeDefinitions().map(d => [d.name, d]))
+  return coreDefinitions.get(name) as TypeDefinition
 }
 
 /** The core's ordinary 束ねるもの (records.md "Bundle kinds"): what a department with no business plugin's kind makes. */
