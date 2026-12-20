@@ -402,6 +402,7 @@ contract.invoke voice:start
 contract.invoke voice:stop
 contract.invoke workSwitches:get
 contract.invoke workSwitches:set
+contract.invoke works:create
 contract.invoke writeAccess:get
 contract.invoke writingStyle:rebuild
 contract.invoke writingStyle:remove
@@ -557,6 +558,7 @@ contract.type ElectronAPI.createPrivateFolder = createPrivateFolder: Invoke<'pri
 contract.type ElectronAPI.createReplyDraft = createReplyDraft: Invoke<'outboundMail:createReply'>
 contract.type ElectronAPI.createSetWatchCandidate = createSetWatchCandidate: Invoke<'jobProposals:createSetWatch'>
 contract.type ElectronAPI.createTask = createTask: Invoke<'tasks:create'>
+contract.type ElectronAPI.createWork = createWork: Invoke<'works:create'>
 contract.type ElectronAPI.decideBrowserStop = decideBrowserStop: Invoke<'browserLines:decide'>
 contract.type ElectronAPI.decideDriveOverwrite = decideDriveOverwrite: Invoke<'google:decideDriveOverwrite'>
 contract.type ElectronAPI.declineMinutesBundle = declineMinutesBundle: Invoke<'minutes:noBundle'>
@@ -1421,6 +1423,7 @@ contract.type IpcInvokeChannels.'voice:start' = 'voice:start': { args: [requestI
 contract.type IpcInvokeChannels.'voice:stop' = 'voice:stop': { args: [requestId: string]; result: void }
 contract.type IpcInvokeChannels.'workSwitches:get' = 'workSwitches:get': { args: [companyId: string]; result: WorkSwitchesResult }
 contract.type IpcInvokeChannels.'workSwitches:set' = 'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
+contract.type IpcInvokeChannels.'works:create' = 'works:create': { args: [companyId: string, input: unknown]; result: WorkCreateResult }
 contract.type IpcInvokeChannels.'writeAccess:get' = 'writeAccess:get': { args: [companyId: string, refresh?: boolean]; result: WriteAccess | null }
 contract.type IpcInvokeChannels.'writingStyle:rebuild' = 'writingStyle:rebuild': { args: [companyId: string]; result: WritingStyleResult }
 contract.type IpcInvokeChannels.'writingStyle:remove' = 'writingStyle:remove': { args: [companyId: string, connectorId?: string | null, audience?: WritingAudience | null]; result: WritingStyleResult }
@@ -1869,6 +1872,7 @@ main.handle voice:start @ voice-input.ts (id: unknown, deviceId?: unknown)
 main.handle voice:stop @ voice-input.ts (id: string)
 main.handle workSwitches:get @ features/work-switches/ipc.ts (companyId)
 main.handle workSwitches:set @ features/work-switches/ipc.ts (companyId, which, on)
+main.handle works:create @ features/works/ipc.ts (companyId, input)
 main.handle writeAccess:get @ features/sync/ipc.ts (companyId: string, refresh?: boolean)
 main.handle writingStyle:rebuild @ features/writing-style/ipc.ts (companyId)
 main.handle writingStyle:remove @ features/writing-style/ipc.ts (companyId, connectorId, audience)
@@ -2010,6 +2014,8 @@ preload createSetWatchCandidate -> invoke jobProposals:createSetWatch($0, $1)
 preload createSetWatchCandidate : (companyId: string, choice: SetWatchChoice) => Promise<SetWatchCandidateResult>
 preload createTask -> invoke tasks:create($0, $1)
 preload createTask : (companyId: string, input: TaskCreateInput) => Promise<TaskWriteResult>
+preload createWork -> invoke works:create($0, $1)
+preload createWork : (companyId: string, input: unknown) => Promise<WorkCreateResult>
 preload decideBrowserStop -> invoke browserLines:decide($0, $1, $2)
 preload decideBrowserStop : (companyId: string, cardId: string, choice: "proceed" | "stop") => Promise<{ ok: true; } | { ok: false; message: string; }>
 preload decideDriveOverwrite -> invoke google:decideDriveOverwrite($0, $1, $2, $3)

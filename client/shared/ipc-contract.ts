@@ -58,6 +58,7 @@ import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
 import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
+import type { WorkCreateResult } from './work-proposals'
 import type { NoticesActionResult, NoticesState } from './notifications-app'
 import type { NudgeOutcome } from './nudge-proposals'
 import type { FindHomeResult, FindResult, MakePrivatePlanResult, RecordCardResult, RecordListResult } from './record-views'
@@ -695,6 +696,9 @@ export interface IpcInvokeChannels {
   'jobProposals:setWatchSkills': { args: [companyId: string]; result: SetWatchSkillsResult }
   /** 「見張りを足す」: a set watch's candidate from the member's choices (the server builds the rest), shown before 「管理者に出す」. */
   'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
+  // 「任せた仕事」 (shared/core/works.ts): the 「任せる案」 card's ［任せる］, the member's own press with their session only.
+  /** Makes the one 任せた仕事 from the card as shown and the place chosen (`POST /me/works`, handed over at once). */
+  'works:create': { args: [companyId: string, input: unknown]; result: WorkCreateResult }
   // 「AI から定期の仕事を提案してもらう」 (jobs.md "Asking after repeats (PR D)"): this PC's own setting per member and company.
   /** Whether the AI may ask once, after the same Skill was used on 3 days, to make it a time job. */
   'jobRepeatAsks:get': { args: [companyId: string]; result: JobRepeatAskSetting }
@@ -1470,6 +1474,7 @@ export interface ElectronAPI {
   getMyJobProposals: Invoke<'jobProposals:mine'>
   withdrawJobProposal: Invoke<'jobProposals:withdraw'>
   discardJobCandidate: Invoke<'jobProposals:discard'>
+  createWork: Invoke<'works:create'>
   reviseJobCandidate: Invoke<'jobProposals:revise'>
   getSetWatchSkills: Invoke<'jobProposals:setWatchSkills'>
   createSetWatchCandidate: Invoke<'jobProposals:createSetWatch'>
