@@ -86,6 +86,11 @@ export interface ServerClockDeps {
    * outside. Run for every company first, records on or off. The number made or expired.
    */
   makeOccurrences?: (companyId: string) => number
+  /**
+   * Cloud jobs (クラウド実行 Level 1): after the company's occurrences, reserve the ones its members' own cloud runners take
+   * now and ask the starts without waiting for them — fast, nothing awaited. The number reserved.
+   */
+  dispatchCloud?: (companyId: string) => number
   /** Holding tickets past their expiry (private-folders.md "Access removed: holding tickets"): the number expired. Every company. */
   expireHoldingTickets?: (companyId: string) => number
   /** 「ブラウザ操作」 recordings past their 30 days (agent-browser.md "Recording"): the number deleted. Every company. */
@@ -121,6 +126,8 @@ export interface ClockRun {
   alerts: number
   /** Scheduled jobs' occurrences made or expired. */
   occurrences: number
+  /** Cloud jobs' occurrences handed to their members' own runners (deliveries reserved). */
+  cloudReserved: number
   /** Sends left `sending` by a stopped process, made `unknown`. */
   interrupted: number
   /** Holding tickets past their expiry, closed. */
@@ -213,6 +220,7 @@ export function createServerClock(deps: ServerClockDeps) {
         for (const companyId of deps.companyIds()) {
           try {
             run.occurrences += deps.makeOccurrences(companyId)
+            if (deps.dispatchCloud) run.cloudReserved += deps.dispatchCloud(companyId)
           } catch (error) {
             run.failedCompanies++
             log('server-clock', 'company jobs failed', { company: logId(companyId), error: logErrorName(error) })
@@ -233,7 +241,7 @@ export function createServerClock(deps: ServerClockDeps) {
      * jobs' part (`ran: false`).
      */
     async runOnce(): Promise<ClockRun> {
-      const run: ClockRun = { ran: false, moved: 0, notices: 0, expired: 0, mailRead: 0, meetingsFound: 0, alerts: 0, occurrences: 0, interrupted: 0, ticketsExpired: 0, holdingSwept: 0, recordingsDeleted: 0, draftsDeleted: 0, failedCompanies: 0 }
+      const run: ClockRun = { ran: false, moved: 0, notices: 0, expired: 0, mailRead: 0, meetingsFound: 0, alerts: 0, occurrences: 0, cloudReserved: 0, interrupted: 0, ticketsExpired: 0, holdingSwept: 0, recordingsDeleted: 0, draftsDeleted: 0, failedCompanies: 0 }
       // Scheduled jobs first, with their own guard: a pass whose slow work (mail, calendar) still hangs
       // never keeps a later run from making occurrences or starting the runner.
       await jobsPass(run)

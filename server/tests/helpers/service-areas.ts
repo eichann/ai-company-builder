@@ -98,6 +98,10 @@ export const AREAS = {
       'browser-plans', 'browser-recordings', 'browser-runs', 'browser-site-grants', 'browser-skill-drafts',
       'browser-skills'],
   },
+  operations: {
+    label: '業務の操作の口',
+    files: [], // its own folder, services/operations/
+  },
 } as const satisfies Record<string, { label: string; files: readonly string[] }>
 
 export type Area = keyof typeof AREAS
@@ -107,7 +111,7 @@ const AREA_NAMES = Object.keys(AREAS) as Area[]
  * Areas moved into services/<area>/ with an entry services/<area>/index.ts. Code outside such an area
  * imports it only through that index (the test fails on a deeper import).
  */
-export const FOLDER_AREAS: readonly Area[] = ['mail', 'plugins', 'works']
+export const FOLDER_AREAS: readonly Area[] = ['mail', 'plugins', 'operations', 'works']
 
 /** The area of a service file (path relative to services/, without .ts), or null if no area lists it. */
 export function areaOf(servicePath: string): Area | null {

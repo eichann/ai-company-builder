@@ -12,6 +12,7 @@
  * they are. What is built later in createServices is reached through the closures composition.ts
  * passes, called only after construction.
  */
+import { nextCloudNightStart } from '../../shared/core/cloud-run-limits'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import { latestJobSlot, nextJobSlot } from '../../shared/core/job-schedule'
 import { isTimeTrigger } from '../../shared/core/jobs'
@@ -143,6 +144,8 @@ export function wireJobRetry(deps: JobRetryWiringDeps) {
       const next = nextJobSlot(definition.trigger, now, holidays)
       return { latest: latestJobSlot(definition.trigger, now, holidays), nextAt: next ? companyTimeToUtc(next, DEFAULT_COMPANY_TIME_ZONE) : null }
     },
+    // A cloud job runs at night only (shared/core/cloud-run-limits.ts): when the next one begins.
+    nextCloudNightAt: () => companyTimeToUtc(nextCloudNightStart(companyNow(shared.clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE)), DEFAULT_COMPANY_TIME_ZONE),
   })
 
   return { jobRetry }

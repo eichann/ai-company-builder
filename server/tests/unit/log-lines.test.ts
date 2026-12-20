@@ -108,6 +108,7 @@ const REVIEWED: Record<string, string> = {
   'services/member-oauth.ts: why': 'a fixed refusal code (other-account, no-refresh-token, …), through logCode',
   'services/plugins/plugin-trust.ts: text': 'only the hours of "runs out in N h", as a number; the note itself is not printed',
   'services/slack-notices.ts: r.reason': 'the DM sender\'s refusal code, through logCode',
+  'services/jobs/cloud-runs.ts: claimed.body': 'claimed.body.code, the run core\'s refusal code, printed through logCode (a code shape only)',
   'services/approvals.ts: r.body': 'String(r.body.code ?? r.kind): the decisions service\'s refusal code, never the approver\'s reason',
   'services/approvals.ts: t.reason ×4': 'the service writer\'s refusal code (stale, assignee-cannot-read, …), never the approver\'s reason',
   'services/mail/outbound-mail.ts: built.reason': 'approved-content.ts\'s fixed code (file-changed / not-a-mail), only to choose which fixed sentence is logged',
