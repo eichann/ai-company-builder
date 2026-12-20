@@ -169,6 +169,16 @@ describe("the operation's scope", () => {
     expect(got.value.value.record.id).toBe(deal)
   })
 
+  it("a record's links reach only records of the plugin's types: a linked record of another type is left out", async () => {
+    const linked = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: '案件のやること', fields: { assignee: member.userId }, links: { bundle: [deal] } })
+    expect(linked.ok, JSON.stringify(linked)).toBe(true)
+    const core = services.records.detailNow(member, deal)
+    expect(core.value.links.map((l: Json) => l.record?.id), 'the core screen shows the link').toContain(linked.value.record.id)
+    const got = await bridge(member, 'records.get', { recordId: deal })
+    expect(got.ok, JSON.stringify(got)).toBe(true)
+    expect(got.value.value.links.map((l: Json) => l.record?.id)).not.toContain(linked.value.record.id)
+  })
+
   it("an action only where its type's via names plugin; the default does not", async () => {
     const v = versionOf(deal)
     expect(await bridge(member, 'records.act', { recordId: deal, action: 'win', expectedVersion: v })).toEqual(REFUSED)

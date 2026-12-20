@@ -10,8 +10,6 @@ export default operation({
   output: { status: 200, shape: 'RecordDetail' },
   run: (tools, { recordId }) => {
     const detail = tools.record(recordId)
-    if (!detail) return refused()
-    const links = detail.links.filter(l => 'record' in l && l.record !== undefined && tools.inScope(l.record.type))
-    return ok({ record: detail.record, links })
+    return detail ? ok(detail) : refused()
   },
 })

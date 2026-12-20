@@ -3,7 +3,7 @@
  * The door: the one function every entrance calls to reach the company's business operations (design
  * 「業務の操作の口をひとつに」 12/20; plan 4b B6 「橋の関所」 for the bridge). It does five things only:
  *
- * 1. who calls, through which entrance (`DoorCaller`, made only here, one function per entrance);
+ * 1. who calls, through which entrance (one function per entrance; the bridge's is `bridge`);
  * 2. whether the operation is listed for that entrance (registry.ts, the operation's `surfaces`) and its arguments
  *    have the operation's shape;
  * 3. the call's scope, put into the tools of the operation's kind (operation.ts). For the bridge it is the overlap of
@@ -58,10 +58,6 @@ export interface OperationsDoorDeps {
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
 }
 
-declare const madeByTheDoor: unique symbol
-/** Who calls, through which entrance: made only in this file (a guarded type, shared/guardrails/gates/door.mjs). */
-export type DoorCaller = { surface: Surface; member: Member; actor: ActorInput } & { readonly [madeByTheDoor]: true }
-
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 
 export function createOperationsDoor(deps: OperationsDoorDeps) {
@@ -81,7 +77,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     return { manifest: m, types: new Set(m.types), fingerprint: listed.fingerprint }
   }
 
-  /** Run one listed operation with the tools of its kind (no other way to call `run`). */
+  /** Run one listed operation with the tools of its kind (no other way to call `run`). A read answers with no await. */
   function run(op: AnyOperation, input: unknown, tools: { read: ReadTools; act: DeclaredActionTools; ask: ApprovalRequestTools }) {
     switch (op.kind) {
       case 'read': return op.run(tools.read, input)
@@ -101,7 +97,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       // The membership as it is after that await: a member removed or demoted meanwhile reads with what they have now.
       const member = deps.memberNow(asked.companyId, asked.userId)
       if (!member) return refused()
-      const caller = { surface: 'bridge', member, actor: { kind: 'human', via: { plugin: req.pluginId, version: req.version } } } as DoorCaller
+      const caller: { member: Member; actor: ActorInput } = { member, actor: { kind: 'human', via: { plugin: req.pluginId, version: req.version } } }
       /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
       const recordOf = (recordId: unknown, as: Member = caller.member) => {
         if (typeof recordId !== 'string') return null
@@ -137,11 +133,17 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         if (typeof value !== 'string') return false
         return value.split(',').every(id => recordOf(id, as) !== null)
       }
-      const scope = { record: (recordId: unknown) => recordOf(recordId), inScope: (type: string) => plugin.types.has(type) }
-
-      const read: ReadTools = { ...scope, query: body => deps.records.query(caller.member, body) }
+      // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
+      const read: ReadTools = {
+        query: body => (plugin.types.has(body.type) ? deps.records.query(caller.member, body) : refused()),
+        // Only what the screen's scope covers: links to records of the plugin's types (no files).
+        record(recordId) {
+          const detail = recordOf(recordId)
+          if (!detail) return null
+          return { record: detail.record, links: detail.links.filter(l => 'record' in l && l.record !== undefined && plugin.types.has(l.record.type)) }
+        },
+      }
       const act: DeclaredActionTools = {
-        ...scope,
         async act(recordId, action, body) {
           const detail = recordOf(recordId)
           if (!detail) return refused()
@@ -166,13 +168,16 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         },
       }
       const ask: ApprovalRequestTools = {
-        ...scope,
-        // The business plugin's use of the operation, in the version the frame runs: it must name `plugin` in `via`.
-        declares(operation) {
+        async request(recordId, operation, input) {
+          // The business plugin's use of the operation, in the version the frame runs: it must name `plugin` in `via`.
           const use = plugin.manifest.uses ? own(plugin.manifest.uses.operations, operation) : undefined
-          return use !== undefined && viaOf(use).includes('plugin')
-        },
-        async request(target, operation, input) {
+          if (!use || !viaOf(use).includes('plugin')) return refused()
+          let target: string | null = null
+          if (recordId !== null) {
+            const detail = recordOf(recordId)
+            if (!detail) return refused()
+            target = detail.record.id
+          }
           // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
           const r = await deps.requestApproval(caller.member, caller.actor, req.pluginId, target, operation, input)
           if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
@@ -189,7 +194,10 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         },
       }
 
-      const r = await run(op, parsed.data, { read, act, ask })
+      // A read's answer is handed back in the same synchronous stretch as its read check (no await in between:
+      // records.ts `detailNow`); a write's tool asked everything again after its last await (`stillNow` / `holdsNow`).
+      const ran = run(op, parsed.data, { read, act, ask })
+      const r = ran instanceof Promise ? await ran : ran
       return r.ok ? ok({ status: op.output.status, value: r.value }) : r
     },
   }

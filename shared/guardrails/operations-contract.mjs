@@ -3,7 +3,8 @@
 // kind, entrances, input, answer and refusal codes, written from the operations list — server/tests/helpers/
 // operations-contract.ts) only grows in ways the apps and plugins already released can read. Against the base
 // commit's copy, CI fails when an operation is gone, its kind or answer changed, an entrance dropped, a refusal code
-// dropped, or its input lost a key, changed a key's type, became required, or now refuses keys it accepted.
+// dropped, or its input lost a key, changed a key's type, became required, or now refuses keys it accepted. What JSON
+// Schema cannot show (a zod `refine`) is not compared: such a check stays out of an operation's input.
 // (The copy matching the operations list is server/tests/unit/operations-contract.test.ts.)
 //
 //   node shared/guardrails/operations-contract.mjs --base <ref>
@@ -30,7 +31,8 @@ export function contractBreaks(base, now) {
     for (const r of was.refusals) if (!is.refusals.includes(r)) breaks.push(`${was.name}: refusal ${r} dropped`)
     const wi = was.input, ii = is.input
     for (const [k, schema] of Object.entries(wi.properties ?? {})) {
-      if (!(k in (ii.properties ?? {}))) { if (ii.additionalProperties === false) breaks.push(`${was.name}: input ${k} removed`); continue }
+      // A key gone is a break even when unknown keys are ignored: what a released caller sends would silently stop counting.
+      if (!(k in (ii.properties ?? {}))) { breaks.push(`${was.name}: input ${k} removed`); continue }
       if (!same(ii.properties[k], schema)) breaks.push(`${was.name}: input ${k} changed`)
     }
     for (const k of ii.required ?? []) if (!(wi.required ?? []).includes(k)) breaks.push(`${was.name}: input ${k} now required`)
@@ -44,6 +46,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const base = argv.includes('--base') ? argv[argv.indexOf('--base') + 1] : undefined
   if (!base) { console.error('usage: node shared/guardrails/operations-contract.mjs --base <ref>'); process.exit(2) }
   const now = JSON.parse(fs.readFileSync(path.join(ROOT, CONTRACT_PATH), 'utf8'))
+  try {
+    execFileSync('git', ['cat-file', '-e', `${base}^{commit}`], { cwd: ROOT, stdio: 'ignore' })
+  } catch {
+    console.error(`::error::operations contract: the base ${base} is not a commit here (fetch it): nothing was compared`)
+    process.exit(1)
+  }
   let baseText
   try {
     baseText = execFileSync('git', ['show', `${base}:${CONTRACT_PATH}`], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })

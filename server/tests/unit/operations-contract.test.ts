@@ -14,6 +14,8 @@ import { contractBreaks } from '../../shared/guardrails/operations-contract.mjs'
 type Contract = ReturnType<typeof contractNow>
 const copy = (): Contract => JSON.parse(contractText())
 const breaksOf = (change: (c: Contract) => void): string[] => { const c = copy(); change(c); return contractBreaks(copy(), c) }
+const named = (c: Contract, name: string) => c.operations.find(o => o.name === name)!
+const input = (c: Contract, name: string) => named(c, name).input as { properties: Record<string, unknown>; required: string[]; additionalProperties?: unknown }
 
 describe('出したアプリが読む操作の契約は、操作の一覧と同じで、読めない形には変わらない', () => {
   it('契約の写しは、操作の一覧から作った物と同じ（変えたら写しも書き直す）', () => {
@@ -26,18 +28,20 @@ describe('出したアプリが読む操作の契約は、操作の一覧と同�
 
   it('消す・種類や答えを変える・入口や断りを減らす・引数を必須にする／消す／型を変えると、変更元の版と比べて落ちる', () => {
     expect(contractBreaks(copy(), copy())).toEqual([])
-    expect(breaksOf(c => { c.operations.pop() })).toEqual(['approvals.request: removed'])
-    expect(breaksOf(c => { c.operations[0].kind = 'declared-action' })).toEqual(['records.query: kind read → declared-action'])
-    expect(breaksOf(c => { c.operations[0].surfaces = [] })).toEqual(['records.query: entrance bridge dropped'])
-    expect(breaksOf(c => { c.operations[3].output = { status: 200, shape: 'x' } })).toEqual(['approvals.request: answer changed'])
-    expect(breaksOf(c => { c.operations[0].refusals = [] })).toEqual(['records.query: refusal PLUGIN_BRIDGE_REFUSED dropped'])
-    const input = (c: Contract, i: number) => c.operations[i].input as { properties: Record<string, unknown>; required: string[] }
-    expect(breaksOf(c => { input(c, 0).required.push('state') })).toEqual(['records.query: input state now required'])
-    expect(breaksOf(c => { delete input(c, 0).properties.text })).toEqual(['records.query: input text removed'])
-    expect(breaksOf(c => { input(c, 1).properties.recordId = { type: 'number' } })).toEqual(['records.get: input recordId changed'])
+    expect(breaksOf(c => { c.operations = c.operations.filter(o => o.name !== 'records.get') })).toEqual(['records.get: removed'])
+    expect(breaksOf(c => { named(c, 'records.query').kind = 'declared-action' })).toEqual(['records.query: kind read → declared-action'])
+    expect(breaksOf(c => { named(c, 'records.query').surfaces = [] })).toEqual(['records.query: entrance bridge dropped'])
+    expect(breaksOf(c => { named(c, 'approvals.request').output = { status: 200, shape: 'x' } })).toEqual(['approvals.request: answer changed'])
+    expect(breaksOf(c => { named(c, 'records.query').refusals = [] })).toEqual(['records.query: refusal PLUGIN_BRIDGE_REFUSED dropped'])
+    expect(breaksOf(c => { input(c, 'records.query').required.push('state') })).toEqual(['records.query: input state now required'])
+    expect(breaksOf(c => { delete input(c, 'records.query').properties.text })).toEqual(['records.query: input text removed'])
+    // Removed even when unknown keys are then ignored: the released caller's `text` would silently stop counting.
+    expect(breaksOf(c => { delete input(c, 'records.query').properties.text; delete input(c, 'records.query').additionalProperties }))
+      .toEqual(['records.query: input text removed'])
+    expect(breaksOf(c => { input(c, 'records.get').properties.recordId = { type: 'number' } })).toEqual(['records.get: input recordId changed'])
   })
 
   it('答えを変えずに、省いてよい引数を足すのは読める形（落ちない）', () => {
-    expect(breaksOf(c => { (c.operations[0].input as { properties: Record<string, unknown> }).properties.extra = {} })).toEqual([])
+    expect(breaksOf(c => { input(c, 'records.query').properties.extra = {} })).toEqual([])
   })
 })

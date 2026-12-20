@@ -31,8 +31,10 @@ function filesUnder(dir: string): string[] {
 }
 const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
 const sources = filesUnder(SRC).map(f => ({ file: relative(SRC, f), text: strip(readFileSync(f, 'utf8')) }))
-const importsOf = (text: string) => [...text.matchAll(/\bfrom\s+'([^']+)'|\bimport\s*\(\s*'([^']+)'\s*\)/g)].map(m => m[1] ?? m[2])
-const opFiles = () => readdirSync(OPS).filter(f => f.endsWith('.ts') && !DOOR_FILES.includes(f)).sort()
+const importsOf = (text: string) => [...text.matchAll(/\bfrom\s+['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s+['"]([^'"]+)['"]/gm)]
+  .map(m => m[1] ?? m[2] ?? m[3])
+/** Every file under services/operations/ (subfolders too) but the door's own: each must be one listed operation. */
+const opFiles = () => filesUnder(OPS).map(f => relative(OPS, f)).filter(f => !DOOR_FILES.includes(f)).sort()
 
 describe('業務の操作は、ひとつの口と一覧だけを通る（口を通らない受け口や、一覧に無い操作を足すと落ちる）', () => {
   it('操作のフォルダのファイルはどれも一覧に載り、一覧の操作はどれも自分の名前のファイルにある', async () => {
@@ -46,6 +48,9 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     for (const o of OPERATIONS) {
       expect(['read', 'declared-action', 'approval-request'], `${o.name}: one kind`).toContain(o.kind)
       expect(o.surfaces.length, `${o.name}: at least one entrance`).toBeGreaterThan(0)
+      const file = `${o.name.replace(/\./g, '-')}.ts`
+      expect((await import(join(OPS, file))).default, `${o.name} is the default export of ${file}`).toBe(o)
+      expect([...strip(readFileSync(join(OPS, file), 'utf8')).matchAll(/\boperation\(/g)].length, `${file}: one operation`).toBe(1)
     }
   })
 
@@ -63,6 +68,7 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     for (const [file, { surface }] of Object.entries(ENTRANCES)) {
       const text = sources.find(s => s.file === file)?.text
       expect(text, file).toBeDefined()
+      expect([...text!.matchAll(/\bservices\b/g)].length, `${file}: names the services only to import them and take the door`).toBe(2)
       expect([...text!.matchAll(/\bservices\.(\w+)|\{\s*([\w\s,]+)\}\s*=\s*services\b/g)].flatMap(m => (m[1] ?? m[2]).split(',').map(s => s.trim())).filter(Boolean),
         `${file}: takes only the door from the services`).toEqual(['operationsDoor'])
       expect([...text!.matchAll(/\boperationsDoor\.(\w+)\(/g)].map(m => m[1]), `${file}: calls the door once, for its own surface`).toEqual([surface])
@@ -75,7 +81,7 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     const outside = sources.filter(s => !s.file.startsWith('services/operations/'))
     const callers = outside.filter(s => /\boperationsDoor\.\w+\(/.test(s.text)).map(s => s.file)
     expect(callers.filter(f => !(f in ENTRANCES)), 'a new entrance: add it to ENTRANCES (and, for an AI, to the stop paths)').toEqual([])
-    const named = outside.flatMap(s => OPERATIONS.filter(o => s.text.includes(`'${o.name}'`)).map(o => `${s.file}: '${o.name}'`))
+    const named = outside.flatMap(s => OPERATIONS.filter(o => ['\'', '"', '`'].some(q => s.text.includes(`${q}${o.name}${q}`))).map(o => `${s.file}: ${o.name}`))
     expect(named, 'an operation is handled only by its file in services/operations/').toEqual([])
     const bridgeRoutes = outside.filter(s => /PLUGIN_BRIDGE_OPS|'\/plugin-bridge'/.test(s.text)).map(s => s.file)
     expect(bridgeRoutes.filter(f => !(f in ENTRANCES)), 'the bridge is reached only through its registered entrance').toEqual([])

@@ -19,23 +19,20 @@ import { ok, refuse, type Outcome } from '../outcome'
 export type Surface = 'bridge'
 export type OperationKind = 'read' | 'declared-action' | 'approval-request'
 
-interface ScopeTools {
-  /** A record of the call's scope the caller can read now (with its record links), else null. */
-  record(recordId: unknown): RecordDetail | null
-  /** Whether records of this type are in the call's scope. */
-  inScope(type: string): boolean
+// Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
+// cannot read now, or an operation the caller's declaration does not let this entrance ask for is the one refusal.
+export interface ReadTools {
+  /** Records of one type of the scope, through the core's query (its read filters, as the caller). */
+  query(body: { type: string }): Outcome<RecordQueryResult>
+  /** A record of the scope the caller can read now, with only its links to records of the scope (no file links); else null. */
+  record(recordId: string): RecordDetail | null
 }
-export interface ReadTools extends ScopeTools {
-  query(body: unknown): Outcome<RecordQueryResult>
-}
-export interface DeclaredActionTools extends ScopeTools {
+export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
-  act(recordId: unknown, action: string, body: Record<string, unknown>): Promise<Outcome<unknown>>
+  act(recordId: string, action: string, body: Record<string, unknown>): Promise<Outcome<unknown>>
 }
-export interface ApprovalRequestTools extends ScopeTools {
-  /** Whether the caller's declaration lets this entrance ask for an approval of this operation. */
-  declares(operation: string): boolean
-  /** Make (never run) an approval request; the answer is the card as the caller sees it now. */
+export interface ApprovalRequestTools {
+  /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */
   request(recordId: string | null, operation: string, input: Record<string, unknown>): Promise<Outcome<unknown>>
 }
 interface ToolsOf { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
