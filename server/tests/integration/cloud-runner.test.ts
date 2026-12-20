@@ -393,7 +393,7 @@ describe('実行係の道は契約のとおり、ほかには無い', () => {
   })
   it('受け口は人の「もう一度」・照合・記録のトークン・鍵の代理人に触れず、実行の芯は実行係の道として呼ぶ', () => {
     const route = readFileSync(resolve(SRC, 'routes/cloud-runner.ts'), 'utf8')
-    const service = readFileSync(resolve(SRC, 'services/jobs/cloud-runs.ts'), 'utf8')
+    const service = readFileSync(resolve(__dirname, '../../src/services/jobs/cloud-runs.ts'), 'utf8')
     for (const text of [route, service]) expect(text).not.toMatch(/\.retry\(|\.reconcile|reconcileFor|recordTokens|brokerTokens|companyMember/)
     expect(service.match(/deps\.runs\.(?:renew|finish|get)\([^)]*\)/g)?.every(call => call.includes("'cloud-runner'"))).toBe(true)
   })
