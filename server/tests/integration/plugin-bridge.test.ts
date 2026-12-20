@@ -477,7 +477,8 @@ describe('⑤ 相談の AI と口の答えを並べる（同じ人・同じ記�
     // sit in a handed person field of a record the person reads (operations-handed.test.ts, people.names).
     expect(await bridge(member, 'people.names', { ids: [member.userId, colleague.userId] })).toEqual(REFUSED)
     const viaDoor = await bridge(member, 'records.get', { recordId: rec })
-    expect(viaDoor.ok && 'people' in viaDoor.value.value, 'the door adds no names to a read').toBe(false)
+    expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
+    expect('people' in viaDoor.value.value, 'the door adds no names to a read').toBe(false)
   })
 
   it('違う③：同じ操作でも、⑤は「本体の画面」、口（橋）は「プラグイン」として via で分かれる', async () => {
