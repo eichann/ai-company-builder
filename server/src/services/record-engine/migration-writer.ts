@@ -233,6 +233,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       if (!opened.ok) return opened
       const { run } = opened
       if (!run.newTypes.includes(input.type)) return refuse('type-not-in-run')
+      if (SERVICE_STATE_TYPES.includes(input.type)) return refuse('service-machine-type', input.type)
       // Only the run's own new types while it switches: never one opened by 済み (people may be changing it) or withdrawn.
       if (deps.retirement(companyId, input.type) !== 'moving') return refuse('type-not-moving')
       const oldIds = [...new Set(input.oldIds)]

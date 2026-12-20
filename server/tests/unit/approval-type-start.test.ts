@@ -91,6 +91,11 @@ const BAD: Record<string, string> = {
   '最初の状態が差し戻し': companyApproval(t => t.replace('initial: pending', 'initial: sent_back')),
   '差し戻しから作れる': companyApproval(t => t.replace('initial: pending', 'initial: pending\ncreate_states: [sent_back]')),
   '案として作れる': companyApproval(t => t.replace('initial: pending', 'initial: pending\nproposal_states: [sent_back]')),
+  '承認待ちを終わりにする（だれの番でもなくなる）': companyApproval(t => t.replace('final: [approved', 'final: [pending, approved')),
+  '承認済みを終わりでなくする': companyApproval(t => t.replace('final: [approved, stale', 'final: [stale')),
+  'AI が承認待ちから動かす': companyApproval(t => t.replace('states: [pending, approved, sent_back, stale, withdrawn, failed]', 'states: [pending, approved, sent_back, stale, withdrawn, failed, on_hold]')
+    .replace('---\n# 承認のお願い', 'actions:\n  park: { label: 置いておく, from: [pending], to: on_hold, who: [ai] }\n---\n# 承認のお願い')),
+  'どの状態からでも動かせる欄の操作': companyApproval(t => t.replace('---\n# 承認のお願い', 'actions:\n  set_reason: { label: 理由を直す, who: [requested_by], args: { reason: long_text } }\n---\n# 承認のお願い')),
   '自分で承認済みにする操作': companyApproval(t => t.replace('---\n# 承認のお願い', 'actions:\n  self_approve: { label: 承認する, from: [pending], to: approved, who: [requested_by] }\n---\n# 承認のお願い')),
   '会社の状態から承認済みへ': companyApproval(t => t.replace('states: [pending, approved, sent_back, stale, withdrawn, failed]', 'states: [pending, approved, sent_back, stale, withdrawn, failed, on_hold]')
     .replace('---\n# 承認のお願い', 'actions:\n  resume: { label: 再開, from: [on_hold], to: approved, who: [assignee] }\n---\n# 承認のお願い')),
@@ -143,12 +148,39 @@ describe('承認のお願いの型は、会社やプラグインが広げても�
       companyData: source, transactions: sqliteTransactions(conn),
       clock: { now: () => TS, nowMs: () => 0 },
       ids: { newId: () => 'x', newToken: () => Math.random().toString(16).slice(2).padEnd(64, '0') },
-      roleOf: () => 'owner', isMember: () => true, retirement: () => null,
+      roleOf: () => 'owner', isMember: () => true, retirement: (_co, type) => (type === 'task' ? 'retired' : type === 'approval' ? 'moving' : null),
     })
     for (const type of ['approval', 'outbound_message']) {
       const r = migration.start('a', { oldType: 'task', newTypes: [type], packageFingerprint: 'sha256:test', oldIds: [], approvedBy: 'u-owner', approvedAt: TS })
       expect(r.ok ? 'ok' : r.reason, type).toBe('service-machine-type')
     }
+    // A run started before this rule (resumed by the command without `start`) makes none either.
+    source.forCompany('a').recordMigrations.startRun({
+      id: 'mig.before', oldType: 'task', newTypes: ['approval'], state: 'switching', packageFingerprint: 'sha256:test',
+      oldIds: [], approvedBy: 'u-owner', approvedAt: TS, startedAt: TS, updatedAt: TS,
+    })
+    const made = migration.make('a', 'mig.before', { oldIds: [], role: 'request', groupKey: 'g', type: 'approval', title: '承認', state: 'approved', fields: {}, links: {} })
+    expect(made.ok ? 'ok' : made.reason).toBe('service-machine-type')
+  })
+
+  it('承認のお願いは、作るときに状態を指定しても承認待ちからしか作れない（送るものも下書きから）', () => {
+    for (const state of ['approved', 'sent_back', 'stale', 'withdrawn', 'failed']) {
+      const r = writer.create('a', {
+        type: 'approval', title: '金額の変更', folder: null, state,
+        fields: { requested_by: 'u-alice', assignee: 'u-bob', operation: 'deals.update', payload_hash: 'sha256:aa', payload_version: 1 },
+        actor: { id: 'u-alice', kind: 'human', source: null },
+      })
+      expect(r.ok ? 'ok' : r.reason, state).toBe('transition-not-allowed')
+    }
+    for (const state of ['sent', 'unknown']) {
+      const r = writer.create('a', {
+        type: 'outbound_message', title: '返事', folder: null, state,
+        fields: { requested_by: 'u-alice', assignee: 'u-alice', subject: '', payload_hash: 'sha256:aa', payload_version: 1 },
+        actor: { id: 'u-alice', kind: 'human', source: null },
+      })
+      expect(r.ok ? 'ok' : r.reason, state).toBe('transition-not-allowed')
+    }
+    expect(askApproval('a').ok).toBe(true)
   })
 
   it('前から残っている定義（この決まりより前に入ったもの）でも、承認待ちから始まる', () => {

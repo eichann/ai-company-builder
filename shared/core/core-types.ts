@@ -1051,6 +1051,9 @@ export const SERVICE_CREATE_STATES: Readonly<Record<string, readonly string[]>> 
  */
 export function serviceCreateStateAllowed(type: string, initial: string | null, state: string, createOnly = false): boolean {
   if (state === initial) return true
+  // A machine the core runs is created only where it starts (`serviceMachineInitial`): 承認済み / 送った are reached by
+  // its service's moves, never by a create.
+  if (SERVICE_STATE_TYPES.includes(type)) return false
   const listed = createOnly && Object.prototype.hasOwnProperty.call(SERVICE_CREATE_STATES, type) ? SERVICE_CREATE_STATES[type] : []
   return listed.includes(state) || serviceTransitionAllowed(type, initial, state)
 }
@@ -1074,8 +1077,9 @@ export function serviceMachineInitial(type: string, initial: string | null): str
  * Why a definition of a type whose machine the core runs (`SERVICE_STATE_TYPES`) is refused, in plain Japanese (for the
  * admin who wrote it); empty for every other type. Such a definition may add fields, links and states of its
  * own, but not decide the machine: it starts where the core's does (no other `initial`, no `create_states` /
- * `proposal_states`), and no action of its own moves a record into one of the core's states (承認済み among them:
- * only the approval screen, through its service, moves those). Checked wherever a definition comes in
+ * `proposal_states`), the core's states stay final or not as the core's are (承認待ち never leaves the approver's
+ * turn), and no action of its own moves a record into or out of one of the core's states (承認済み among them: only
+ * the approval screen, through its service, moves those). Checked wherever a definition comes in
  * (`checkTypeFile`; a plugin may not name a core type at all, and a type migration never makes their records); the
  * generic routes refuse these types' actions anyway (`SERVICE_STATE_TYPES`).
  */
@@ -1087,8 +1091,14 @@ export function serviceMachineProblems(def: TypeDefinition): string[] {
   if (def.initial !== core.initial) out.push(`${who}は「${core.initial}」から始まります。initial は ${core.initial} のままにしてください（どこから始まるかは ACB が決めます）`)
   if ((def.createStates ?? []).length > 0) out.push(`${who}には create_states を書けません（いつも「${core.initial}」から始まります）`)
   if ((def.proposalStates ?? []).length > 0) out.push(`${who}には proposal_states を書けません（いつも「${core.initial}」から始まります）`)
+  for (const s of core.states) {
+    if (def.final.includes(s) !== core.final.includes(s)) out.push(`${who}の「${s}」を final に${core.final.includes(s) ? '入れたままにしてください' : '入れられません'}（だれの番かは ACB が決めます）`)
+  }
   for (const [name, a] of Object.entries(def.actions)) {
+    // `from` left out = from any state, the core's included.
+    const fromCore = a.from === null || a.from.some(s => core.states.includes(s))
     if (a.to !== null && core.states.includes(a.to)) out.push(`操作「${name}」: ${who}を「${a.to}」にする操作は書けません（この状態へは、ACB の決まった画面からしか動かせません）`)
+    else if (fromCore) out.push(`操作「${name}」: ${who}の「${core.states.join('・')}」から動かす操作は書けません（会社で足した状態の間だけで書いてください）`)
   }
   return out
 }
