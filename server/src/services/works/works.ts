@@ -23,7 +23,7 @@ import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { MembershipRepository } from '../../ports/memberships'
 import type { WorkRepository, WorkRow } from '../../ports/works'
-import type { Member } from '../access'
+import { memberNow, type Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { recordReader } from '../record-access'
 
@@ -125,9 +125,9 @@ export function createWorkService(deps: WorkServiceDeps) {
       try { exists = await deps.placeExists(member.companyId, p) } catch { exists = false }
       if (!exists) return PLACE_REFUSED()
     }
-    const now = deps.memberships.roleOf(member.companyId, member.userId)
+    const now = memberNow((c, u) => deps.memberships.roleOf(c, u), member.companyId, member.userId)
     if (now === null) return NOT_FOUND()
-    const reads = readerOf({ ...member, role: now })
+    const reads = readerOf(now)
     if (!inputs.every(p => reads.file(p))) return PLACE_REFUSED()
     if (checker !== member.userId && deps.memberships.roleOf(member.companyId, checker) === null) return CHECKER_REFUSED()
     return ok(true)
