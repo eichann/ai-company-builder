@@ -126,7 +126,8 @@ UNIVERSAL=(client/scripts/universal-git.mjs client/package.json)
 # token CSS and the app bridge) and ADMIN (globals.css imports the tokens and the admin bridge):
 # keep it covered there if those lists ever narrow `shared/`.
 # staging/: the staging kit's helpers, tested by server/tests/unit/staging-kit.test.ts.
-SERVER=(server/ shared/ staging/ admin/Dockerfile docker-compose.yml docs/self-hosting/docker-compose.production.yml manual/ manual-admin/)
+# runner/: the cloud runner's core and its Cloudflare host (their tests are server/tests/unit/cloud-runner*.test.ts).
+SERVER=(server/ shared/ runner/ staging/ admin/Dockerfile docker-compose.yml docs/self-hosting/docker-compose.production.yml manual/ manual-admin/)
 # manual-admin/ and the app's screens (client/src, client/shared): admin-guide-pages.test.ts checks the
 # administrator guide's pictures and the ［names］ it cites against the admin console and the app.
 ADMIN=(admin/ shared/ manual-admin/ client/src/ client/shared/)

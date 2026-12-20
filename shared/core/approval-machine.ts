@@ -19,6 +19,12 @@
 export const APPROVAL_STATES = ['pending', 'approved', 'sent_back', 'stale', 'withdrawn', 'failed'] as const
 export type ApprovalState = typeof APPROVAL_STATES[number]
 
+/**
+ * Where every request starts (承認待ち): the core's approval type says it (`initial`, core-types.ts), and the service
+ * writer creates there whatever a company's own definition says (`serviceMachineInitial`, `serviceMachineProblems`).
+ */
+export const APPROVAL_INITIAL: ApprovalState = 'pending'
+
 /** What happens to a request (the record ledger's action names). */
 export const APPROVAL_ACTIONS = ['approve', 'send_back', 'mark_stale', 'withdraw', 'same_as_existing', 'mark_failed'] as const
 export type ApprovalAction = typeof APPROVAL_ACTIONS[number]

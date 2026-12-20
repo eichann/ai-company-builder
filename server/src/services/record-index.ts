@@ -34,11 +34,11 @@
  * `folderMoves`), so links to a folder follow it by the same rules. A deleted
  * file's links stay (services/records.ts says they are broken).
  */
-import { coreTypeDefinitions } from '../../shared/core/core-types'
+import { checkTypeFile, coreTypeDefinitions } from '../../shared/core/core-types'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { findPrivateScope } from '../../shared/core/permissions'
 import {
-  canonicalTypeJson, compareTypeDefinitions, parseTypeFile, storedTypeDefinition, typeNameOfPath, type TypeDefinition,
+  canonicalTypeJson, compareTypeDefinitions, storedTypeDefinition, typeNameOfPath, type TypeDefinition,
 } from '../../shared/core/record-types'
 import { retiredTypeWords, reusedRetiredNames, type StoredTypeVersion } from '../../shared/core/record-type-retired'
 import { fileLinkPath, parseRecordFile, RECORD_ID_RE, type ParsedRecordFile } from '../../shared/core/records'
@@ -182,7 +182,7 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
       continue
     }
     if (input.retiredType?.(name)) { problem(c.path, 'retired_type', retiredTypeWords(name)); continue }
-    const parsed = parseTypeFile(name, c.text)
+    const parsed = checkTypeFile(name, c.text)
     if (!parsed.ok) { problem(c.path, 'invalid_type', parsed.errors.slice(0, 5).join(' / ')); continue }
     const def = parsed.definition
     if (cur) {
