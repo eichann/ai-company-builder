@@ -67,8 +67,9 @@ function sumOf(rows: readonly Row[], field: string, money: boolean): { total: nu
     } else if (typeof v !== 'number' || !Number.isFinite(v)) continue
     total += v as number
     count++
+    // Checked at every step: a total past the safe integers is not exact even if later values bring it back.
+    if (money ? !Number.isSafeInteger(total) : !Number.isFinite(total)) return null
   }
-  if (money && !Number.isSafeInteger(total)) return null
   return { total, count }
 }
 

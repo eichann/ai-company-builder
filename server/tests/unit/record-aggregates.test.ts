@@ -28,5 +28,8 @@ describe('件数と合計は、全部を読めた時だけ、全部として返�
     expect(sumRows(rows, true, 'yen', true, 'who')).toEqual({ total: 450, count: 3, groups: [{ value: 'b', total: 300, count: 1 }, { value: 'a', total: 100, count: 1 }, { value: null, total: 50, count: 1 }] })
     expect(sumRows([{ fields: { yen: 1.5 } }], true, 'yen', true)).toEqual({ tooMany: true })
     expect(sumRows([{ fields: { yen: Number.MAX_SAFE_INTEGER } }, { fields: { yen: 1 } }], true, 'yen', true)).toEqual({ tooMany: true })
+    // Past the safe integers and back: not exact on the way, so no total.
+    expect(sumRows([{ fields: { yen: Number.MAX_SAFE_INTEGER } }, { fields: { yen: 2 } }, { fields: { yen: -2 } }], true, 'yen', true)).toEqual({ tooMany: true })
+    expect(sumRows([{ fields: { n: Number.MAX_VALUE } }, { fields: { n: Number.MAX_VALUE } }], true, 'n', false)).toEqual({ tooMany: true })
   })
 })

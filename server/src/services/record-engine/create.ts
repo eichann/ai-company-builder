@@ -396,7 +396,7 @@ export function creating(ctx: EngineContext) {
       let id = chosen?.id ?? newRecordId(def.name, deps.ids.newToken().slice(0, 16))
       // A chosen id already there (removed or not, whoever's): nothing is made. Nothing here awaits, so no second create
       // can come between this check and the write.
-      if (chosen !== undefined && records.byIds([id]).length > 0) return bad('This record was already made', 'ID_TAKEN')
+      if (chosen !== undefined && records.find(id) !== null) return bad('This record was already made', 'ID_TAKEN')
       for (const [name, value] of Object.entries(rawLinks)) {
         const l = def.links[name]
         if (!l) return bad(`${name} is not a link of ${def.name}`)

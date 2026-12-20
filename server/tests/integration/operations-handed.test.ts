@@ -238,3 +238,15 @@ describe('作るのは、プラグインが宣言した作り方だけ（records
     expect(dealCount()).toBe(n)
   })
 })
+
+describe('作った記録が消された後に、同じ頼みの番号でもう一度呼んでも', () => {
+  it('作り直さず、同じ断りを返す（消えた記録があるとは言わない）', async () => {
+    const args = { type: 'deal', title: '消される案件', requestId: 'req-create-0009', fields: { stage: 'proposal' } }
+    const made = await bridge(member, 'records.create', args)
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(ts(), CO, made.value.value.record.id)
+    const n = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n
+    expect(await bridge(member, 'records.create', args)).toEqual(REFUSED)
+    expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n).toBe(n)
+  })
+})

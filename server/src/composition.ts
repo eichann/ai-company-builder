@@ -1009,6 +1009,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       names: (m, ids) => peopleNames.namesIn(m, ids),
       // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
       holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
+      checkPlace: (m, b) => recordEngine.checkPlace(m, b),
       create: (m, actor, b, chosen) => recordEngine.create(m, actor, b, chosen),
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),

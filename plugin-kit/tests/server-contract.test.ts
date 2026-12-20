@@ -31,6 +31,7 @@ function realGate(hands?: PluginHands, bridge?: number) {
     records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), typeOf: (mem, t) => world.typeOf(mem, t) },
     names: (mem, ids) => world.names(mem, ids),
     holdsRole: (companyId, pluginId, role, userId) => world.holdsRole(companyId, pluginId, role, userId),
+    checkPlace: async () => ({ ok: true, value: null }),
     create: (mem, actor, body, chosen) => world.create(mem, actor as never, body, chosen),
     memberNow: (_c, userId) => world.memberOf(userId) as never,
     act: (mem, actor, id, action, body) => world.act(mem, actor as never, id, action, body),

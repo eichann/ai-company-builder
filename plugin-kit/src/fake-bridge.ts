@@ -36,8 +36,6 @@ type Fields = ReadonlySet<string> | null
 interface GateContext {
   world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; narrowed: boolean; pluginId: string
   creates: ReadonlyMap<string, HandedCreate>
-  /** The records a screen's creates made, by person, plugin, type and request id. */
-  made: Map<string, string>
 }
 
 /** A record as the screen gets it: its own facts, and only the handed fields (server: operations/handed.ts). */
@@ -58,6 +56,8 @@ const recordOf = (ctx: GateContext, recordId: unknown) => {
 /** The records of one handed type the person reads, as handed; filters and `also` on handed fields only (door.ts `handedRows`). */
 function handedRows(ctx: GateContext, a: Record<string, unknown>, also: readonly string[]): Outcome<{ rows: RecordSummary[]; complete: boolean }> {
   if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type)) return refused()
+  // The query service's own refusal of a state that is not a list (records.ts `parseQuery`).
+  if (a.state !== undefined && !Array.isArray(a.state)) return { ok: false, kind: 'bad-request', body: { error: 'state must be a list of state names' } }
   const fields = ctx.fieldsOf(a.type)
   if (!asksHandedOnly(fields, a) || !also.every(n => fields === null || fields.has(n))) return refused()
   const r = ctx.world.all(ctx.member, { type: a.type, ...(a.state !== undefined ? { state: a.state } : {}), ...(a.fields !== undefined ? { fields: a.fields } : {}) })
@@ -171,23 +171,32 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const links = isObj(a.links) ? a.links : a.links === undefined ? {} : null
     if (!fields || !links || (a.folder !== undefined && typeof a.folder !== 'string')) return refused()
     if (!Object.keys(fields).every(f => declared.fields.includes(f)) || !Object.keys(links).every(l => declared.links.includes(l))) return refused()
-    const targets = Object.values(links).flatMap(v => (Array.isArray(v) ? v : [v])).filter(v => v !== null)
-    if (!targets.every(t => recordOf(ctx, t) !== null)) return refused()
-    const followed = ctx.world.typeOf(ctx.member, a.type)?.placeFollows
+    const def = ctx.world.typeOf(ctx.member, a.type)
+    if (!def) return refused()
+    for (const [name, v] of Object.entries(links)) {
+      const l = Object.prototype.hasOwnProperty.call(def.links, name) ? def.links[name] : undefined
+      const ids = v === null ? [] : Array.isArray(v) ? v : [v]
+      if (!l || (l.cardinality === 'one' && ids.length > 1) || !ids.every(t => recordOf(ctx, t)?.record.type === l.target)) return refused()
+    }
+    const followed = def.placeFollows
     let place: Record<string, unknown>
     switch (declared.place) {
       case 'company': if (a.folder !== undefined) return refused(); place = { place: 'company' }; break
       case 'folder': if (a.folder === undefined) return refused(); place = { folder: a.folder }; break
-      case 'parent': if (a.folder !== undefined || !followed || links[followed] == null) return refused(); place = {}; break
+      case 'parent': {
+        const parent = followed ? links[followed] : undefined
+        const one = Array.isArray(parent) ? (parent.length === 1 ? parent[0] : null) : parent
+        if (a.folder !== undefined || typeof one !== 'string' || recordOf(ctx, one) === null) return refused()
+        place = {}
+        break
+      }
     }
-    // One record per request id (the server derives the id from it; here a table of the ones made).
-    const key = [ctx.member.userId, ctx.pluginId, a.type, a.requestId].join('\n')
-    const id = ctx.made.get(key) ?? `${a.type}-k${String(ctx.made.size + 1).padStart(6, '0')}`
+    // One record per person, plugin, type and request id (the server derives the id from them; the world keeps the table).
+    const id = ctx.world.madeFor([ctx.member.userId, ctx.pluginId, a.type, a.requestId].join('\n'), a.type)
     const before = recordOf(ctx, id)
     if (before) return { ok: true, value: { status: 200, value: { record: handed(before.record, ctx.fieldsOf(a.type)), reused: true } } }
     const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
     if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
-    ctx.made.set(key, id)
     const fresh = recordOf(ctx, id)
     return fresh ? { ok: true, value: { status: 200, value: { record: handed(fresh.record, ctx.fieldsOf(a.type)) } } } : refused()
   },
@@ -223,7 +232,6 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     return h === undefined ? new Set() : h.fields === null ? null : new Set(h.fields)
   }
   const creates = new Map([...handedToScreen].flatMap(([t, h]) => (h.create ? [[t, h.create] as [string, HandedCreate]] : [])))
-  const made = new Map<string, string>()
   // The grant: a business plugin's screen of a bridge version the server speaks (the app shows nothing else).
   const bridge = manifest.ui?.bridge ?? 0
   const granted = manifest.role === 'business' && manifest.ui !== null && Number.isInteger(bridge) && bridge >= 1 && bridge <= PLUGIN_BRIDGE_VERSION
@@ -237,7 +245,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates, made }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates }, args)
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */

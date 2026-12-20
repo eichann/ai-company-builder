@@ -747,8 +747,11 @@ export function createRecordService(deps: RecordServiceDeps) {
       && (!q.sort || MAIL_STUB_FIELDS.includes(q.sort.field))
     // The whole budget is read for `total`: an exact count of what the caller reads, or — the budget spent — 「続きあり」
     // (`more`) with `total` only what was found within it. Counts and limits after the rule.
+    // A whole read (a count or a sum) reads every candidate and stops only past `SCAN_CAP` readable ones, so records the
+    // caller cannot read never decide whether the answer is complete (operations rule 1).
     const { rows: visible, capped } = readableCandidates(records, filter, keepPrimed(reader,
-      r => (reader.record(r) || (stubFound && reader.stub(r))) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget))), Infinity)
+      r => (reader.record(r) || (stubFound && reader.stub(r))) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget))),
+    whole ? SCAN_CAP : Infinity, whole ? Number.MAX_SAFE_INTEGER - 1 : SCAN_CAP)
     const more = capped || linksCut ? { more: true as const } : {}
     if (q.countOnly && !whole) return ok({ total: visible.length, records: [], ...more })
     const page = whole ? visible : visible.slice(q.offset, q.offset + q.limit)

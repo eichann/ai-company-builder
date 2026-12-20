@@ -63,6 +63,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   const now = input.now ?? (() => '2026-12-17T09:00:00.000Z')
   const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: structuredClone(r), version: 0, updatedAt: now() }]))
   const approvals = new Map<string, ApprovalRequest>()
+  /** A screen's create's request key → the record it makes (the server derives the id from the key). */
+  const madeIds = new Map<string, string>()
   let approvalSeq = 0
 
   const memberOf = (userId: string): Member | null => {
@@ -253,12 +255,13 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const titled = normalizeRecordTitle(b.title)
     if ('error' in titled) return refuse('bad-request', titled.error)
     if (rows.has(chosen.id)) return refuse('bad-request', 'This record was already made', 'ID_TAKEN')
+    const isPerson = (v: unknown) => typeof v === 'string' && data.people.some(p => p.id === v)
     const fields: Record<string, string | number | boolean | null> = {}
     for (const [name, value] of Object.entries((b.fields ?? {}) as Record<string, unknown>)) {
       const f = own(def.fields, name)
       if (!f || f.source !== 'server') return refuse('bad-request', `${name} is not a server field of ${def.name}`)
       if (f.money) return refuse('bad-request', `「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
-      const v = value === null ? null : argValue(f.kind, value, f.options)
+      const v = value === null ? null : f.kind === 'person' ? (isPerson(value) ? value as string : null) : argValue(f.kind, value, f.options)
       if (value !== null && v === null) return refuse('bad-request', `${name}: a ${f.kind} value`, 'BAD_VALUE')
       fields[name] = v
     }
@@ -283,6 +286,16 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
 
   return {
     manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create,
+    /** The id of the record a screen's create makes for this request key (one per key, never one already taken). */
+    madeFor: (key: string, type: string): string => {
+      const known = madeIds.get(key)
+      if (known) return known
+      let n = madeIds.size + 1
+      while (rows.has(`${type}-k${String(n).padStart(6, '0')}`)) n++
+      const id = `${type}-k${String(n).padStart(6, '0')}`
+      madeIds.set(key, id)
+      return id
+    },
     /** Every record of a query (records.ts `queryAll`): the sample is read whole. */
     all: (member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }> => {
       const r = query(member, body, true)

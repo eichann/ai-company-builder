@@ -9,7 +9,7 @@
 *	code	server/src/services/record-engine/migration-writer.ts	linkRows	# a migrated record's interface link takes only live records whose type claims the interface (else bad-link)
 *	code	server/src/services/record-engine/record-links.ts	recordLink	# linking a record later: the target fits an interface link when its type claims the interface
 *	code	server/src/services/records.ts	parseQuery	# a query's implements naming a retired interface is refused with the new name (interfaceNameProblem)
-*	code	server/src/services/records.ts	query	# POST /records/query { implements }: the types claiming the asked interface
+*	code	server/src/services/records.ts	runQuery	# POST /records/query { implements } (and a count or sum through queryAll): the types claiming the asked interface
 *	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names as written
 *	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under their name
 *	code	shared/core/plugin-flow-declaration.ts	parseUi	# a plugin's ui.peek.implements must be an interface (isInterfaceName; the message lists interfaceNames)

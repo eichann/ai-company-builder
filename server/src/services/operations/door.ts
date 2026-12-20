@@ -65,6 +65,8 @@ export interface OperationsDoorDeps {
   names(member: Member, ids: string[]): Record<string, string>
   /** Whether the member holds a role of `pluginId` by the company's assignment (services/plugins/plugin-roles.ts `holders`). */
   holdsRole(companyId: string, pluginId: string, role: string, userId: string): boolean
+  /** The core's place check before a create (record-engine/create.ts `checkPlace`: a folder that is there and placeable). */
+  checkPlace(member: Member, body: unknown): Promise<Outcome<null>>
   /** The core's create as `member`, with the id chosen here (record-engine/create.ts `create`). */
   create(member: Member, actor: ActorInput, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }>
   /** The membership now (null = no longer a member): read again after the grant's await (second authorization review #3). */
@@ -284,33 +286,51 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         },
         // The one way a screen makes a record: the create its plugin declares for the type, nothing more (a field, a link
         // or a place it does not declare is the one refusal), as the person, through the core's create.
-        create(body) {
+        async create(body) {
           const declared = plugin.creates.get(body.type)
-          if (!declared) return refused()
+          const def = deps.records.typeOf(caller.member, body.type)
+          if (!declared || !def) return refused()
           const fields = body.fields ?? {}
           const links = body.links ?? {}
           if (!Object.keys(fields).every(f => declared.fields.includes(f)) || !Object.keys(links).every(l => declared.links.includes(l))) return refused()
-          // Each record linked is one the screen may read (of a handed type).
-          const targets = Object.values(links).flatMap(v => (Array.isArray(v) ? v : [v])).filter(v => v !== null)
-          if (!targets.every(t => recordOf(t) !== null)) return refused()
-          const followed = deps.records.typeOf(caller.member, body.type)?.placeFollows
+          // Each link: records the screen may read, of the link's type, one for a link of one (the engine's rules for an action's links).
+          for (const [name, v] of Object.entries(links)) {
+            const l = Object.prototype.hasOwnProperty.call(def.links, name) ? def.links[name] : undefined
+            const ids = v === null ? [] : Array.isArray(v) ? v : [v]
+            if (!l || (l.cardinality === 'one' && ids.length > 1) || !ids.every(t => recordOf(t)?.record.type === l.target)) return refused()
+          }
+          const followed = def.placeFollows
           let place: Record<string, unknown>
           switch (declared.place) {
             case 'company': if (body.folder !== undefined) return refused(); place = { place: 'company' }; break
             case 'folder': if (body.folder === undefined) return refused(); place = { folder: body.folder }; break
-            case 'parent': if (body.folder !== undefined || !followed || links[followed] == null) return refused(); place = {}; break
+            // Exactly one parent the screen reads: never none (the engine would fall back to another place).
+            case 'parent': {
+              const parent = followed ? links[followed] : undefined
+              const one = Array.isArray(parent) ? (parent.length === 1 ? parent[0] : null) : parent
+              if (body.folder !== undefined || typeof one !== 'string' || recordOf(one) === null) return refused()
+              place = {}
+              break
+            }
           }
           // The record's id from the screen's request id: the same request again finds it instead of making another.
           const id = newRecordId(body.type, sha256Hex(new TextEncoder().encode([caller.member.companyId, caller.member.userId, req.pluginId, body.type, body.requestId].join('\n'))).slice(0, 24))
           const before = recordOf(id)
           if (before) return ok({ record: handedRecord(before.record, fieldsOf(body.type)), reused: true as const })
-          const made = deps.create(caller.member, caller.actor, {
-            type: body.type, title: body.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}),
-          }, { id })
+          const engineBody = { type: body.type, title: body.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }
+          // The core's place check, as the core's create route does (a folder that is there and may hold records).
+          const placed = await deps.checkPlace(caller.member, engineBody)
+          if (!placed.ok) return placed
+          // That was awaited: the grant and the membership asked again, and the create made as the person is now.
+          const held = await stillNow(null)
+          if (!held) return refused()
+          const again = recordOf(id, held.member)
+          if (again) return ok({ record: handedRecord(again.record, fieldsOf(body.type)), reused: true as const })
+          const made = deps.create(held.member, caller.actor, engineBody, { id })
           // Already there but not the screen's to read (or removed): nothing made, nothing told.
           if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
-          // Nothing was awaited since the grant and the membership were read: the record as the person reads it now.
-          const fresh = recordOf(id)
+          // Nothing was awaited since the grant and the membership were read again: the record as the person reads it now.
+          const fresh = recordOf(id, held.member)
           return fresh ? ok({ record: handedRecord(fresh.record, fieldsOf(body.type)) }) : refused()
         },
       }
