@@ -17,16 +17,20 @@
  *   acb-kit real reset [--home d]                      back to the test company's start (a few seconds)
  *   acb-kit real call <person> <METHOD> <path> [json] [--home d]   a request as that person ({company}, {record:<id>} …)
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
- *   acb-kit test-ui <version folder> --data f [--specs dir]
+ *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script]
+ *                                                    the demo's script (demo/script.yaml) runs too, when there is one
+ *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f]
+ *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkFolder, type Finding } from './checker'
+import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
 import { PLUGIN_KINDS, createPlugin, syncParts, type PluginKind } from './create'
 import { loadPlugin } from './load'
 import { renderPreview } from './preview'
@@ -50,7 +54,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['as', 'base', 'cases', 'company', 'data', 'dir', 'home', 'kind', 'label', 'port', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['as', 'base', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'out', 'port', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -202,12 +206,37 @@ async function main(): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit test-ui <版のフォルダ> [--data 見本.json] [--specs フォルダ]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      const demo = typeof flags.demo === 'string' ? flags.demo : demoScriptFor(pos[0], existsSync)
+      if (demo) console.log(`デモの台本も画面のテストとして動かします: ${demo}`)
       const cli = createRequire(join(KIT, 'package.json')).resolve('@playwright/test/cli')
       const r = spawnSync(process.execPath, [cli, 'test', '--config', join(KIT, 'ui-test', 'playwright.config.ts')], {
         stdio: 'inherit',
-        env: { ...process.env, ACB_KIT_PLUGIN: resolve(pos[0]), ACB_KIT_DATA: resolve(data), ...(typeof flags.specs === 'string' ? { ACB_KIT_SPECS: resolve(flags.specs) } : {}) },
+        env: {
+          ...process.env, ACB_KIT_PLUGIN: resolve(pos[0]), ACB_KIT_DATA: resolve(data),
+          ...(typeof flags.specs === 'string' ? { ACB_KIT_SPECS: resolve(flags.specs) } : {}),
+          ...(demo ? { ACB_KIT_DEMO: resolve(demo) } : {}),
+        },
       })
       return r.status ?? 1
+    }
+    case 'export-demo': {
+      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html]'); return 2 }
+      const data = dataFor(pos[0], flags.data)
+      if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      const script = typeof flags.script === 'string' ? flags.script : demoScriptFor(pos[0], existsSync)
+      if (!script) { console.error('デモの台本がありません: demo/script.yaml を書くか、--script で渡してください'); return 2 }
+      const folder = resolve(pos[0]).split(sep).pop()!
+      const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
+      try {
+        const html = await buildDemo({ dir: pos[0], data, script })
+        mkdirSync(dirname(resolve(out)), { recursive: true })
+        writeFileSync(out, html)
+      } catch (err) {
+        if (err instanceof DemoRefused) { console.error(err.message); return 1 }
+        throw err
+      }
+      console.log(`デモを書き出しました: ${out}\nブラウザで開くだけで動きます（どこにもつながりません）。台本: ${script}`)
+      return 0
     }
     case 'cases': {
       const dir = casesDirOf(undefined, flags.cases ?? 'acceptance')
@@ -275,7 +304,7 @@ async function main(): Promise<number> {
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | test | cases | test-ui | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | test | cases | test-ui | export-demo | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }

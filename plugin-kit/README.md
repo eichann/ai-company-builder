@@ -50,3 +50,23 @@ fixtures が ES module なので、これがないと tests/ui を読めませ�
 `test-ui` はどの画面も開き、橋に断られる呼び出し・外への通信・エラーのほか、画面に「null」「undefined」と
 出ていないことを確かめます（値のない欄は null で届きます）。プラグイン自身のテストでも、
 `strayEmptyValues(await frame.locator('body').innerText())` で同じことを確かめられます。
+
+## ACB なしで見せるデモ（export-demo）
+
+```bash
+node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
+```
+
+プラグインの画面・偽の橋・見本の会社・台本を、1枚の HTML にします。ブラウザ（スマホでも）で開くだけで動き、
+どこにもつながりません（ページの決まり（CSP）がネットワークを断ります）。
+
+- **台本**は `demo/script.yaml` に書きます（書き方は `src/demo/script.ts` の先頭、見本は
+  `sample/demo/sample-corporate-sales/`）。見る人は［次へ］で進み、画面のボタンを自分で押すこともできます。
+- 同じ台本は `test-ui` が画面のテストとして動かします（`demo/script.yaml` があれば自動で）。画面が変わって
+  台本と合わなくなると、プラグインの CI が落ちます。
+- **AI の出力（記録）**: 手順の `ai:` に、テスト会社（`preview --real`）で AI が出した答えを写したファイルか、
+  手で書いたファイルを置きます。デモでは「AI の出力（記録）」の印をつけて再生します。
+- **感想**: 見る人は画面ごとに「ここが分かりにくい」を書き、［ファイルに書き出す］で JSON のファイルにできます
+  （どこにも送りません）。
+- **見本のデータだけ**: 見本データ（`<id>.sample.json`）以外からは書き出しません。台本・AI の出力・画面に、
+  見本にない本物らしいメールアドレスや電話番号があれば断ります（例には `example.com` などを使います）。
