@@ -217,7 +217,7 @@ const MAIL_READ_FILES = {
   // continueThread's `mayName` and receive's `reporterReads`: whether someone else's 返事のお願い / やりとり may be moved by
   // a message they reported — a decision of the intake, nothing of it is shown or returned.
   // 理由: the intake's own decision, not a read shown to anyone 期限: 2027-03-19 承認: 未
-  'server/src/services/mail/inbox.ts': 2,
+  'server/src/services/mail/inbox-intake.ts': 2,
 }
 
 test('メールの読み出しのファイルに true/false の読み方を足すと落ちる（読み出しは確かめた行を返す関数を通す）', () => {

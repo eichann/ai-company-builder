@@ -2,18 +2,20 @@
   "name": "@ai-company-builder/plugin-kit",
   "version": "0.1.0",
   "private": true,
-  "description": "The FDE's kit for a business plugin, without touching the core: checker, preview on a fake bridge, sample data, screen tests",
+  "description": "The FDE's kit for a business plugin, without touching the core: checker, preview on a fake bridge, sample data, screen tests, a one-file demo",
   "type": "module",
   "bin": {
     "acb-kit": "./bin/acb-kit.mjs"
   },
   "scripts": {
     "test": "tsx --test tests/*.test.ts",
-    "test:ui": "node bin/acb-kit.mjs test-ui sample/sample-corporate-sales@0.1.0 --data sample/sample-corporate-sales.sample.json && node bin/acb-kit.mjs test-ui sample/sample-team-requests@0.1.0 --data sample/sample-team-requests.sample.json",
+    "test:ui": "node bin/acb-kit.mjs test-ui sample/sample-corporate-sales@0.1.0 --data sample/sample-corporate-sales.sample.json && node bin/acb-kit.mjs test-ui sample/sample-team-requests@0.1.0 --data sample/sample-team-requests.sample.json && node bin/acb-kit.mjs test-ui sample-acb-only/sample-time-sheet@0.1.0",
+    "test:demo": "node bin/acb-kit.mjs export-demo sample/sample-corporate-sales@0.1.0 --out .acb-kit/sample-corporate-sales.demo.html && node bin/acb-kit.mjs export-demo sample-acb-only/sample-time-sheet@0.1.0 --out .acb-kit/sample-time-sheet.demo.html",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@playwright/test": "1.64.1",
+    "esbuild": "0.28.2",
     "tsx": "4.23.15"
   },
   "devDependencies": {

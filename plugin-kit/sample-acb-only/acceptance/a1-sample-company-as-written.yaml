@@ -1,0 +1,13 @@
+name: テスト会社は見本どおりの案件・作業の記録で始まり、つなぎ先がなくても動かせる
+kind: example
+why: つなぎ先のない形でも、本物のサーバーで見本の会社が作られ、数・状態・つながりが見本どおりであること
+steps:
+  - { as: u-aoyama, list: job, expect: { status: 200, total: 2 } }
+  - { as: u-kitano, count: work_entry, expect: { status: 200, total: 4 } }
+  # 聞き取り → 作っている → 確かめている → 終えた の3つの段を経て、見本の状態になっている。
+  - { as: u-aoyama, read: job-000002, expect: { status: 200, state: done } }
+  - { as: u-aoyama, screen: { op: records.query, args: { type: work_entry, link: { name: job, id: "{record:job-000001}" } } }, expect: { status: 200, total: 2 } }
+  - { as: u-aoyama, act: start_checking, record: job-000001, expect: { status: 200, state: checking } }
+  - { sink: writes, expect: { writes: 0 } }
+approved:
+  - { by: キットの見本（架空の承認。人の判断ではありません）, on: 2026-12-20, fingerprint: "sha256:7f9549480e313a57abae537699ccdfe79178d737519d837551915f63a7df0ffe" }
