@@ -176,8 +176,9 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
     const { pass } = await started()
     expect((await runner('POST', '/claim', pass)).status).toBe(201)
     expect(await runner('POST', '/claim', pass)).toMatchObject({ status: 409, body: { code: 'DELIVERY_GONE' } })
-    // The claim's pass is not the run's: nothing else takes it.
-    expect(await runner('GET', '/stop', pass)).toMatchObject({ status: 401, body: { code: 'RUNNER_UNKNOWN' } })
+    // The claim's pass is not the run's: once spent, nothing takes it (the stop is asked with it only before the claim).
+    expect(await runner('GET', '/stop', pass)).toMatchObject({ status: 409, body: { code: 'DELIVERY_GONE' } })
+    expect(await runner('POST', '/renew', pass, { body: { generation: 1 } })).toMatchObject({ status: 401, body: { code: 'RUNNER_UNKNOWN' } })
   })
 
   it('配備の鍵・実行係の id・合言葉のどれかが違えば断る。鍵が設定されていなければ受け口は無い', async () => {

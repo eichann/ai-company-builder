@@ -78,6 +78,12 @@ export interface CloudDispatchDeps {
 }
 
 const OPEN_STATES = ['reserved', 'started', 'claimed'] as const
+/**
+ * Whether a closed try counts toward an occurrence's few tries: not one that waited for the subscription's quota, and not
+ * one the runner could not take now (`BUSY`: its member's other run; `CAPACITY`: the account's runners at once) — those
+ * say nothing about this occurrence (Codex on the runner's wiring: three such refusals used up every try).
+ */
+const countsAsTry = (t: CloudDeliveryRow) => t.state !== 'quota_wait' && !(t.state === 'refused' && (t.outcomeCode === 'BUSY' || t.outcomeCode === 'CAPACITY' || t.outcomeCode === 'DAILY_LIMIT'))
 
 type Go = { code: string } | { code: null; member: RunSubjectMember; definition: JobDefinition; night: string }
 /** Which delivery a judgement is for: a scheduled cloud job's occurrence, or a continuation of an `auto` job's run. */
@@ -239,7 +245,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state))) return 'HELD'
     // A few continuations per occurrence, whichever road asks (the clock's, or the PC's hand-over pressed again) — and as many
     // again after each 「もう一度」 a person pressed. A try that waited for the subscription's quota is not a failed one.
-    const continued = tries.filter(t => t.reason !== 'scheduled' && t.state !== 'quota_wait').length
+    const continued = tries.filter(t => t.reason !== 'scheduled' && countsAsTry(t)).length
     if (continued >= CLOUD_ATTEMPTS_PER_OCCURRENCE * (1 + (occ.retries ?? 0))) return 'TRIES_USED'
     const at = new Date(nowMs).toISOString()
     const row: CloudDeliveryRow = {
@@ -304,7 +310,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
         const tries = deliveries.ofOccurrence(companyId, occ.id)
         // A few tries per occurrence — and as many again after each 「もう一度」 a person pressed on it.
         // A try that waited for the subscription's quota is not a failed one: it is not counted.
-        const failed = tries.filter(t => t.state !== 'quota_wait').length
+        const failed = tries.filter(countsAsTry).length
         if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state)) || failed >= CLOUD_ATTEMPTS_PER_OCCURRENCE * (1 + (occ.retries ?? 0))) continue
         const row: CloudDeliveryRow = {
           companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: go.member.userId,
@@ -338,7 +344,8 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
         const run = occ.runId ? handle.aiRuns.byId(occ.runId) : null
         if (!run) continue
         const lost = run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) <= nowMs
-        const handed = run.state === 'open' && deliveries.ofOccurrence(companyId, occ.id).some(t => t.reason !== 'scheduled')
+        const waitsAgain = run.state === 'open' || (run.state === 'retry_later' && run.retryAt !== null && Date.parse(run.retryAt) <= nowMs)
+        const handed = waitsAgain && deliveries.ofOccurrence(companyId, occ.id).some(t => t.reason !== 'scheduled')
         if (!lost && !handed) continue
         if (reserveContinuation(companyId, occ.id, lost ? 'lease_lost' : 'handover', nowMs) === null) made++
       }

@@ -308,6 +308,9 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/job-runs/:runId/steps', w => ({ path: `${C(w)}/job-runs/no-such-run/steps`, body: { generation: 1, key: 'meeting-1', note: 'x' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/job-runs/:runId/handover', w => ({ path: `${C(w)}/job-runs/no-such-run/handover`, body: { generation: 1 } }), [409, 409, 409, 409, 404, 401], 'no cloud runner on this server'),
   r('GET /api/companies/:companyId/me/job-occurrences/:occurrenceId/progress', w => ({ path: `${C(w)}/me/job-occurrences/${NO_SUCH_OCC}/progress` }), [404, 404, 404, 404, 404, 401]),
+  // 「自分の契約をつなぐ」: every member, their own runner only (no runner set up on this server: said as not set up / 503).
+  r('GET /api/companies/:companyId/me/cloud-runner', w => ({ path: `${C(w)}/me/cloud-runner` }), MEMBERS),
+  r('POST /api/companies/:companyId/me/cloud-runner/connect', w => ({ path: `${C(w)}/me/cloud-runner/connect` }), [503, 503, 503, 503, 404, 401], 'no cloud runner on this server'),
   r('GET /api/companies/:companyId/cloud-limits', w => ({ path: `${C(w)}/cloud-limits` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/cloud-limits', w => ({ path: `${C(w)}/cloud-limits`, body: {} }), [200, 200, 403, 403, 404, 401]),
   // Member proposals (jobs.md "Member proposals"): every member proposes (owner decision Q2) — their own candidates and

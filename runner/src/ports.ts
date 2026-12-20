@@ -57,6 +57,8 @@ export interface AcbApi {
   lookup(runId: string): Promise<AcbAnswer<{ state: string; generation: number }> | null>
   /** The pinned procedure's files at its version (null: this contract cannot hand that kind). */
   skillFiles(procedure: JobProcedure): Promise<SkillFile[] | null>
+  /** One meeting's minutes the turn named, read now (null: not read). Absent: the inputs carry their text already. */
+  minutes?(meetingId: string): Promise<string | null>
 }
 
 /** A command the workspace runs in the background, under a hard time limit. */

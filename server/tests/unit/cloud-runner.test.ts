@@ -15,8 +15,8 @@ import { shelfListing } from '../../../shared/core/skill-shelf'
 
 const MINUTE = 60_000
 const T0 = Date.parse('2026-12-20T13:00:00.000Z')
-const CO = 'co-1'
-const START = 'Bearer acbrt1.start-token-of-the-runner'
+const START = 'delivery-one-time-pass-0000000000000000'
+const RUNNER_KEY = 'k'.repeat(40)
 const CLAUDE_TOKEN = 'sk-ant-oat01-only-in-the-runner-0123456789abcdef'
 const MINUTES_TEXT = '架空商事との定例。予算は来月に決める。'
 
@@ -31,7 +31,7 @@ async function fingerprintOf(files: typeof SKILL): Promise<string> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 
-/** The fake ACB: the routes of #1311's contract, every call written down, each answer scriptable. */
+/** The fake ACB: the runner's own route (shared/types/cloud-runner.ts), every call written down, each answer scriptable. */
 function fakeAcb() {
   const s = {
     now: T0,
@@ -48,43 +48,54 @@ function fakeAcb() {
     finishLost: false,
     lookupLost: false,
     finishes: [] as Json[],
-    calls: [] as Array<{ method: string; path: string; auth: string | null }>,
+    calls: [] as Array<{ method: string; path: string; auth: string | null; key: string | null; runner: string | null }>,
+    minutesRead: [] as string[],
+    minutesStatus: 200,
+    truncated: false,
+    renewLostOnce: false,
     runToken: null as string | null,
   }
   const app = new Hono()
   const runView = () => ({ id: 'run-1', generation: s.generation, state: s.state, createdAt: new Date(T0).toISOString(), claimExpiresAt: new Date(s.now + 5 * MINUTE).toISOString() })
   app.use('*', async (c, next) => {
-    s.calls.push({ method: c.req.method, path: c.req.path.replace(`/api/companies/${CO}`, ''), auth: c.req.header('Authorization') ?? null })
+    s.calls.push({ method: c.req.method, path: c.req.path.replace('/api/cloud-runner', ''), auth: c.req.header('Authorization') ?? null, key: c.req.header('X-ACB-Runner-Key') ?? null, runner: c.req.header('X-ACB-Runner-Id') ?? null })
     await next()
   })
-  app.get(`/api/companies/${CO}/me/agent-policy`, c => c.json({ success: true, data: { stop: s.stop } }))
-  app.post(`/api/companies/${CO}/job-run-claims`, async c => {
+  app.get('/api/cloud-runner/stop', c => c.json({ success: true, data: { stopped: s.stop.all || s.stop.tools.some(t => ['mcp-external', 'web', 'write'].includes(t)) } }))
+  app.get('/api/cloud-runner/minutes/:meetingId', c => {
+    s.minutesRead.push(c.req.param('meetingId'))
+    if (s.minutesStatus !== 200) return c.json({ success: false, code: 'GOOGLE_UNAVAILABLE' }, s.minutesStatus as 503)
+    const m = s.meetings.find(x => x.id === c.req.param('meetingId'))
+    return m ? c.json({ success: true, data: { header: 'h', text: m.text, footer: 'f', truncated: s.truncated } }) : c.json({ success: false, code: 'MEETING_NOT_IN_TURN' }, 403)
+  })
+  app.post('/api/cloud-runner/claim', async c => {
     if (s.claimStatus >= 300) return c.json({ success: false, code: 'JOB_NOT_YOURS' }, s.claimStatus as 403)
     return c.json({ success: true, data: {
       run: runView(), created: true, ...(s.runToken ? { runToken: s.runToken } : {}),
-      turn: { occurrenceId: 'occ-1', procedure: { source: 'shelf_skill', item: 'item-1', skill: 'kakunin', fingerprint: s.fingerprint }, grant: { limits: { minutes: s.minutes } }, meetings: s.meetings },
+      turn: { occurrenceId: 'occ-1', procedure: { source: 'shelf_skill', item: 'item-1', skill: 'kakunin', fingerprint: s.fingerprint }, grant: { limits: { minutes: s.minutes } }, meetings: s.meetings.map(m => ({ id: m.id, title: m.title, at: m.at })), confirmed: [] },
     } }, 201)
   })
-  app.post(`/api/companies/${CO}/ai-runs/:runId/renew`, async c => {
+  app.post('/api/cloud-runner/renew', async c => {
     const body = await c.req.json() as Json
+    if (s.renewLostOnce) { s.renewLostOnce = false; throw new Error('answer lost') }
     if (s.renewStatus !== 200) return c.json({ success: false, code: 'CLAIM_LOST' }, s.renewStatus as 409)
     // A server that answers with the generation it holds now (another runner took the run over).
     if (s.renewGenerationBump) { s.generation += 1; return c.json({ success: true, data: { run: runView() } }) }
     if (body.generation !== s.generation) return c.json({ success: false, code: 'GENERATION_MISMATCH' }, 409)
     return c.json({ success: true, data: { run: runView() } })
   })
-  app.post(`/api/companies/${CO}/ai-runs/:runId/finish`, async c => {
+  app.post('/api/cloud-runner/finish', async c => {
     const body = await c.req.json() as Json
     s.finishes.push(body)
     s.state = body.outcome === 'done' ? 'done' : 'retry_later'
     if (s.finishLost) throw new Error('answer lost')
     return c.json({ success: true, data: { run: runView() } })
   })
-  app.get(`/api/companies/${CO}/ai-runs/:runId`, c => {
+  app.get('/api/cloud-runner/run', c => {
     if (s.lookupLost) throw new Error('answer lost')
     return c.json({ success: true, data: { run: runView() } })
   })
-  app.get(`/api/companies/${CO}/skill-shelf/:item/versions/:version`, c =>
+  app.get('/api/cloud-runner/skill', c =>
     c.json({ success: true, data: { files: s.served.map(f => ({ path: f.path, base64: toBase64(f.bytes) })) } }))
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     try {
@@ -117,7 +128,7 @@ function setup(polls: WorkState[], opts: { cli?: CliProvider } = {}) {
   const sandbox = fakeWorkspace(polls)
   const lines: string[] = []
   const saved: ActiveRun[] = []
-  const http = createAcbHttp({ origin: 'https://acb.example', companyId: CO, authorization: START, fetch: acb.fetchFn })
+  const http = createAcbHttp({ origin: 'https://acb.example', runnerKey: RUNNER_KEY, runnerId: 'runner-alice-01', pass: START, fetch: acb.fetchFn })
   const machine = createRunMachine({
     acb: http, workspace: sandbox.workspace, cli: opts.cli ?? claudeProvider(CLAUDE_TOKEN), deviceId: 'runner-alice-01',
     nowMs: () => acb.s.now, log: createRunnerLog(l => lines.push(l)), save: async r => { saved.push(r) },
@@ -158,11 +169,10 @@ describe('the cloud runner: one occurrence from the claim to the finish', () => 
     const t = setup([GOOD])
     t.acb.fingerprint = fp
     await t.runToEnd()
-    const routes = new Set(t.acb.calls.map(c => `${c.method} ${c.path.replace(/run-1/, ':runId').replace(/item-1\/versions\/[0-9a-f]+/, ':item/versions/:version')}`))
-    expect([...routes].sort()).toEqual([
-      'GET /me/agent-policy', 'GET /skill-shelf/:item/versions/:version',
-      'POST /ai-runs/:runId/finish', 'POST /ai-runs/:runId/renew', 'POST /job-run-claims',
-    ])
+    const routes = new Set(t.acb.calls.map(c => `${c.method} ${c.path.replace(/\/minutes\/.+$/, '/minutes/:meetingId')}`))
+    expect([...routes].sort()).toEqual(['GET /minutes/:meetingId', 'GET /skill', 'GET /stop', 'POST /claim', 'POST /finish', 'POST /renew'])
+    // Every call carries the deployment's key and the runner's id: never a member's session.
+    expect(t.acb.calls.every(c => c.key === RUNNER_KEY && c.runner === 'runner-alice-01')).toBe(true)
   })
 
   it('a Skill whose files do not match its pinned fingerprint is never run: the run goes to a person', async () => {
@@ -220,7 +230,7 @@ describe('the cloud runner: one occurrence from the claim to the finish', () => 
   })
 
   it('a policy that cannot be read counts as stopped', async () => {
-    const raw = createAcbHttp({ origin: 'https://acb.example', companyId: CO, authorization: START, fetch: (async () => new Response('{}', { status: 500 })) as typeof fetch })
+    const raw = createAcbHttp({ origin: 'https://acb.example', runnerKey: RUNNER_KEY, runnerId: 'runner-alice-01', pass: START, fetch: (async () => new Response('{}', { status: 500 })) as typeof fetch })
     expect(await raw.stopped()).toBe(true)
   })
 
@@ -327,12 +337,12 @@ describe('the cloud runner: one occurrence from the claim to the finish', () => 
     expect(t.acb.finishes).toEqual([])
   })
 
-  it('a run token handed by the claim is used for every later call instead of the start token', async () => {
+  it('a run token handed by the claim is used for every later call instead of the delivery\'s one-time pass', async () => {
     const t = setup([GOOD])
     t.acb.fingerprint = fp
     t.acb.runToken = 'run-token-for-this-run-only'
     await t.runToEnd()
-    const after = t.acb.calls.slice(t.acb.calls.findIndex(c => c.path === '/job-run-claims') + 1)
+    const after = t.acb.calls.slice(t.acb.calls.findIndex(c => c.path === '/claim') + 1)
     expect(after.length).toBeGreaterThan(0)
     expect(after.every(c => c.auth === 'Bearer run-token-for-this-run-only')).toBe(true)
   })
@@ -375,5 +385,62 @@ describe('the cloud runner: reading the CLIs', () => {
     const argv = claudeProvider(CLAUDE_TOKEN).command('p', 600).argv
     expect(argv[argv.indexOf('--allowedTools') + 1]).toBe('Read,Glob,Grep')
     expect(argv[argv.indexOf('--disallowedTools') + 1]).toContain('Bash')
+  })
+})
+
+describe('実行係の本当の通り道：議事録は回が名指した会議だけ、その場で読む（クラウド実行 Level 1 の残り）', () => {
+  it('引き受けた後、会議ごとに議事録を実行係の道から読み、その本文で AI を動かす', async () => {
+    const t = setup([GOOD])
+    t.acb.fingerprint = fp
+    expect((await t.runToEnd()).end).toBe('finished')
+    expect(t.acb.minutesRead).toEqual(['rec-m1'])
+    expect([...t.sandbox.files.values()].some(v => v.includes(MINUTES_TEXT))).toBe(true)
+  })
+
+  it('議事録が読めなければ AI を始めず、一時的な失敗として返す（本文なしで動かさない）', async () => {
+    const t = setup([GOOD])
+    t.acb.fingerprint = fp
+    t.acb.minutesStatus = 503
+    const end = await t.runToEnd()
+    expect(end.end).toBe('temporary-failure')
+    expect(t.sandbox.started).toEqual([])
+    expect(t.acb.finishes).toEqual([{ generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'MINUTES_NOT_READ' } }])
+  })
+})
+
+describe('議事録を読む間も実行権を保ち、長い議事録は途中までと伝える', () => {
+  it('会議を1件読むたびに実行権を延ばす（読む時間で切れない）', async () => {
+    const t = setup([GOOD])
+    t.acb.fingerprint = fp
+    await t.runToEnd()
+    const order = t.acb.calls.map(c => c.path)
+    const read = order.findIndex(p => p.startsWith('/minutes/'))
+    expect(order[read + 1]).toBe('/renew')
+  })
+
+  it('途中で切られた議事録は、そのことを本文に添えて AI に渡す', async () => {
+    const t = setup([GOOD])
+    t.acb.fingerprint = fp
+    t.acb.truncated = true
+    await t.runToEnd()
+    expect([...t.sandbox.files.values()].some(v => v.includes('ここまでしか渡されていません'))).toBe(true)
+  })
+})
+
+describe('終わりの直前の延長に答えが無くても、結果を捨てない（Codex の点検）', () => {
+  it('実行権がまだ十分あれば次の段でもう一度確かめ、終わりは1回だけ送る', async () => {
+    const t = setup([GOOD])
+    t.acb.fingerprint = fp
+    const first = await t.machine.begin('occ-1')
+    if (first.kind !== 'working') throw new Error(`not working: ${JSON.stringify(first)}`)
+    t.acb.renewLostOnce = true
+    t.acb.now += 20_000
+    const retry = await t.machine.tick(first.run)
+    expect(retry.kind).toBe('working')
+    expect(t.acb.finishes).toEqual([])
+    t.acb.now += 20_000
+    const end = await t.machine.tick((retry as Extract<Step, { kind: 'working' }>).run)
+    expect(end).toMatchObject({ kind: 'ended', end: 'finished' })
+    expect(t.acb.finishes).toHaveLength(1)
   })
 })

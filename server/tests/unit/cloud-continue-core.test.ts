@@ -108,3 +108,24 @@ describe('実行係の続き：確定した会議は読み直さず、まとめ�
     expect(continuationInputs(inputs)).toEqual(inputs)
   })
 })
+
+describe('Codex の点検（実行係の本当の通り道）', () => {
+  it('続きが一時的な失敗で待っていて、その時刻が来たら、クラウドがまた引き受けてよい（PC は閉じているかもしれない）', () => {
+    const due = { state: 'retry_later', claimExpiresAt: null, retryAt: new Date(NOW - MIN).toISOString() }
+    const later = { state: 'retry_later', claimExpiresAt: null, retryAt: new Date(NOW + MIN).toISOString() }
+    expect(continueWhyNot({ ...base, run: due, reason: 'handover' })).toBeNull()
+    expect(continueWhyNot({ ...base, run: later, reason: 'handover' })).toBe('NOT_LOST')
+    expect(continueWhyNot({ ...base, run: due, reason: 'lease_lost' })).toBe('NOT_LOST')
+  })
+
+  it('承認された時間が3分未満のクラウドの仕事は作れない（実行係が始められない）', () => {
+    const d = {
+      schema: 6, name: '商談の確認', actingUser: 'u-alice', trigger: { every: 'day', at: '09:00', businessDaysOnly: false },
+      check: { kind: 'new_meetings', titleWords: [] }, run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'shelf-1', skill: 'meeting-points', fingerprint: 'a'.repeat(64) } },
+      placement: 'cloud', subscription: 'member', missed: { policy: 'latest_only', expiresAfterMinutes: 1440 },
+      grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 2, runsPerDay: 1 } },
+    }
+    expect(parseJobDefinition(d)).toMatchObject({ ok: false, problems: ['grant.limits.CLOUD_TOO_SHORT'] })
+    expect(parseJobDefinition({ ...d, grant: { ...d.grant, limits: { minutes: 3, runsPerDay: 1 } } }).ok).toBe(true)
+  })
+})

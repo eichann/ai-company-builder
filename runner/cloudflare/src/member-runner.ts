@@ -34,12 +34,14 @@ const CODEX_AUTH = '/root/.codex/auth.json'
 const CODEX_AUTH_CAP = 64 * 1024
 const CLAUDE_TOKEN_LIFE_MS = 365 * 24 * 60 * 60_000
 const LOGIN_RE = /^[\x21-\x7e]{20,4096}$/
+/** A delivery's one-time pass, as ACB makes it (`newToken`). */
+const PASS_RE = /^[A-Za-z0-9_-]{32,200}$/
 
 interface RunRecord {
   occurrenceId: string
   company: string
-  /** The credential the runner calls ACB with (provisional: the start token, or the run token the claim handed). */
-  authorization: string
+  /** The pass the runner calls ACB's runner route with: the delivery's one-time pass, then the run's own (never logged). */
+  pass: string
   cli: RunnerCli
   acceptedMs: number
   /** false while the account-wide slot is asked (a reservation): never run until true. */
@@ -113,7 +115,9 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
    * `start`: accept ONE occurrence now, or say why not. The claim happens in the alarm (the dispatch does not wait).
    * The run is recorded before the first await after the checks, so two starts at once cannot both be accepted.
    */
-  async start(runner: string, token: string): Promise<RunnerStartAnswer> {
+  async start(runner: string, token: string, pass: unknown): Promise<RunnerStartAnswer> {
+    if (typeof pass !== 'string' || !PASS_RE.test(pass)) return { accepted: false, code: 'BAD_REQUEST' }
+    if (!this.env.CLOUD_RUNNER_KEY) return { accepted: false, code: 'RUNNER_NOT_SET_UP' }
     const v = await this.#verify(token, 'start', runner)
     if (!v.ok) return { accepted: false, code: v.code }
     const nowMs = Date.now()
@@ -131,7 +135,7 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     // Reserved (not yet accepted) while the account-wide slot is asked: a reservation an interruption left behind is
     // dropped by the alarm set here, never run.
     const run: RunRecord = {
-      occurrenceId: v.claims.occurrence as string, company: v.claims.company, authorization: `Bearer ${token}`,
+      occurrenceId: v.claims.occurrence as string, company: v.claims.company, pass,
       cli, acceptedMs: nowMs, accepted: false, active: null, beginAttempts: 0,
     }
     this.#put('run', run)
@@ -299,7 +303,7 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     }
     if (run.cleaning) return this.#endRun(runner, run, run.cleaning)
     let step: Step
-    let authorization = run.authorization
+    let pass = run.pass
     try {
       const made = await this.#machine(runner, run)
       if (made === null) {
@@ -308,14 +312,14 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       } else if (run.active) {
         step = await made.machine.tick(run.active)
       } else {
-        // A claim always starts in a fresh sandbox: nothing of an earlier, interrupted start may write into this run.
+        // A claim always starts in a fresh sandbox: nothing of an earlier, interrupted start may write into this run. It is
+        // started when the run's files are put into it (`#machine`'s workspace), not before the claim: reading the minutes
+        // takes time, and an idle sandbox sleeps.
         if (this.#c.running) await this.#c.destroy()
-        await this.#ensureContainer()
-        if (run.cli === 'codex') await this.#restoreCodex(runner)
         if (!this.#isCurrent(run)) return
         step = await made.machine.begin(run.occurrenceId)
       }
-      if (made) authorization = made.authorization()
+      if (made) pass = made.pass()
     } catch (cause) {
       if (!this.#isCurrent(run)) return
       this.#log.line('runner.step-failed', { runner, error: cause instanceof Error ? cause.name : 'unknown' })
@@ -334,7 +338,7 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       return
     }
     if (step.kind === 'working') {
-      this.#put('run', { ...(this.#get<RunRecord>('run') as RunRecord), active: step.run, authorization })
+      this.#put('run', { ...(this.#get<RunRecord>('run') as RunRecord), active: step.run, pass })
       await this.ctx.storage.setAlarm(Date.now() + TICK_MS)
       return
     }
@@ -352,10 +356,10 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     if (!root || !sealed) return null
     const login = await openLogin(root, runner, run.cli, sealed)
     if (login === null) return null
-    const acb = createAcbHttp({ origin: this.env.ACB_ORIGIN, companyId: run.company, authorization: run.authorization, fetch: (i, init) => fetch(i, init) })
+    const acb = createAcbHttp({ origin: this.env.ACB_ORIGIN, runnerKey: this.env.CLOUD_RUNNER_KEY ?? '', runnerId: runner, pass: run.pass, fetch: (i, init) => fetch(i, init) })
     const machine = createRunMachine({
       acb,
-      workspace: containerWorkspace(this.#c),
+      workspace: this.#freshWorkspace(runner, run),
       cli: run.cli === 'claude' ? claudeProvider(login) : codexProvider(login),
       deviceId: runner,
       nowMs: () => Date.now(),
@@ -363,10 +367,23 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       // Throws when the run was revoked meanwhile: nothing is started or finished after a revoke.
       save: async active => {
         if (!this.#isCurrent(run)) throw new Error('RUN_REVOKED')
-        this.#put('run', { ...(this.#get<RunRecord>('run') as RunRecord), active, authorization: acb.authorization() })
+        this.#put('run', { ...(this.#get<RunRecord>('run') as RunRecord), active, pass: acb.pass() })
       },
     })
-    return { machine, authorization: () => acb.authorization() }
+    return { machine, pass: () => acb.pass() }
+  }
+
+  /** The container's workspace, its sandbox started (and Codex's login restored) right before the run's files go in. */
+  #freshWorkspace(runner: string, run: RunRecord) {
+    const inner = containerWorkspace(this.#c)
+    return {
+      ...inner,
+      prepare: async (files: Parameters<typeof inner.prepare>[0]) => {
+        await this.#ensureContainer()
+        if (run.cli === 'codex') await this.#restoreCodex(runner)
+        return inner.prepare(files)
+      },
+    }
   }
 
   async #restoreCodex(runner: string): Promise<void> {

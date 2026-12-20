@@ -20,7 +20,7 @@
     "connectors→plugins": 13,
     "connectors→records": 1,
     "jobs→browser": 1,
-    "jobs→foundation": 34,
+    "jobs→foundation": 36,
     "jobs→meetings": 2,
     "jobs→notices": 5,
     "jobs→permissions": 1,
@@ -402,6 +402,7 @@
       "jobs/cloud-dispatch#createCloudDispatch",
       "jobs/cloud-handover#companyCloudLimits",
       "jobs/cloud-handover#createCloudHandover",
+      "jobs/cloud-runner-connection#createCloudRunnerConnection",
       "jobs/cloud-dispatch#nightAfterQuota",
       "jobs/cloud-runs#createCloudRuns",
       "second-opinion-setting#createSecondOpinionSettingService"

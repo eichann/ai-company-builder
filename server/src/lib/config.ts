@@ -84,6 +84,17 @@ export function cloudRunnerKey(): string | null {
   return key.length >= 32 ? key : null
 }
 
+/**
+ * The member runners' Worker (クラウド実行, runner/cloudflare): its URL and ACB's Ed25519 signing key (PKCS#8 DER, base64;
+ * the Worker holds the public key). Both set: the dispatch starts runners; either missing: cloud runs are not set up.
+ */
+export function cloudRunnerSetup(): { url: string; signingKey: string; acbOrigin: string } | null {
+  const url = process.env.CLOUD_RUNNER_URL?.trim() ?? ''
+  const signingKey = process.env.CLOUD_RUNNER_SIGNING_KEY?.trim() ?? ''
+  if (!/^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/?$/.test(url) || signingKey.length < 40 || cloudRunnerKey() === null) return null
+  return { url, signingKey, acbOrigin: publicUrl() }
+}
+
 /** The relay's largest request body in MB (default 100; key-broker.md). */
 export const BROKER_MAX_REQUEST_MB = Number(process.env.BROKER_MAX_REQUEST_MB) || 100
 

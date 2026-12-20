@@ -288,7 +288,9 @@ export function createCloudRuns(deps: CloudRunsDeps) {
 
     /** GET /stop — the server's judgement only (a work's: also stopped once the cloud no longer holds it). */
     stop(c: CloudRunnerCredentials): Outcome<{ stopped: boolean }> {
-      const caller = callerOf(c, 'run')
+      // Asked before the claim too (with the delivery's one-time pass, which it does not spend), and with the run's own after.
+      const asRun = callerOf(c, 'run')
+      const caller = asRun instanceof CloudRunnerCaller ? asRun : callerOf(c, 'claim')
       if (!(caller instanceof CloudRunnerCaller)) return caller
       if (caller.delivery.kind === 'work') {
         const held = !!caller.delivery.leaseId && !!deps.works?.cloudMayContinue(caller.delivery.companyId, caller.delivery.occurrenceId, caller.delivery.leaseId)

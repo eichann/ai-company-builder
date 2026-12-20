@@ -1,48 +1,59 @@
 /**
- * ACB over HTTP, as the runner calls it: the PC's run contract that PR #1311's mock runner proved, and nothing more —
+ * ACB over HTTP, as the member's runner calls it: the runner's own route only (shared/types/cloud-runner.ts, the one
+ * contract both sides read) — never a member's session or route.
  *
- *   GET  /me/agent-policy                       the stop in force (`aiStopCovers(…, 'unattended-run')`)
- *   POST /job-run-claims                        claim the ONE reserved occurrence
- *   POST /ai-runs/:runId/renew                  keep the lease
- *   POST /ai-runs/:runId/finish                 hand back the checked result at the claim's generation
- *   GET  /ai-runs/:runId                        look a finish up when its answer was lost
- *   GET  /skill-shelf/:item/versions/:version   the pinned Skill's files at its version
+ *   POST /api/cloud-runner/claim                 the reserved delivery, once, with its one-time pass → the run's own pass
+ *   GET  /api/cloud-runner/stop                  the server's judgement (stopped?)
+ *   POST /api/cloud-runner/renew                 keep the lease
+ *   GET  /api/cloud-runner/skill                 the pinned Skill's files at its version
+ *   GET  /api/cloud-runner/minutes/:meetingId    a meeting its turn named, read now with the member's own permission
+ *   POST /api/cloud-runner/finish                the checked result, once, at the claim's generation
+ *   GET  /api/cloud-runner/run                   a finish whose answer was lost, looked up
  *
- * PROVISIONAL (shared/types/cloud-runs.ts): the runner's own routes and identity are written on the server side
- * separately; when they land, this adapter is the one file that changes. A claim's answer may carry `runToken` (a
- * credential for this run only): the adapter then uses it for every later call instead of the one it started with.
- * Bodies are never logged; the caller sees statuses and codes.
+ * Every call carries the deployment's runner key (the Worker's secret: never in the sandbox the AI reads), the runner's id
+ * and a pass: the delivery's one-time pass for the claim, then the run's own pass the claim answered. Bodies are never
+ * logged; the caller sees statuses and codes.
  */
-import { aiStopCovers, type AiStopPolicyLike } from '../../shared/core/agent-stop'
+import { CLOUD_RUNNER_BASE, CLOUD_RUNNER_HEADERS } from '../../shared/types/cloud-runner'
 import type { JobProcedure } from '../../shared/core/jobs'
 import { fromBase64 } from './bytes'
 import type { AcbAnswer, AcbApi, ClaimedRun, FinishBody, SkillFile } from './ports'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const CALL_TIMEOUT_MS = 20_000
+/** A meeting's minutes can take longer to read (the member's own Google permission, read now). */
+const MINUTES_TIMEOUT_MS = 60_000
 
 export interface AcbHttpOptions {
-  /** ACB's origin (checked against the start token). */
+  /** ACB's origin (the one the runner was set up with). */
   origin: string
-  companyId: string
-  /** The credential the runner starts with (`Bearer …`). */
-  authorization: string
+  /** The deployment's runner key (`X-ACB-Runner-Key`). */
+  runnerKey: string
+  /** This runner's id (`X-ACB-Runner-Id`): the one the start named. */
+  runnerId: string
+  /** The pass the runner holds now: the delivery's one-time pass until the claim, then the run's own. */
+  pass: string
   fetch: typeof fetch
 }
 
-/** `authorization()`: the credential in use now (the host keeps it with the run, so a resumed step goes on with it). */
-export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { authorization(): string } {
-  const base = `${opts.origin}/api/companies/${encodeURIComponent(opts.companyId)}`
-  let authorization = opts.authorization
+/** `pass()`: the pass in use now (the host keeps it with the run, so a resumed step goes on with it). */
+export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { pass(): string; minutes(meetingId: string): Promise<string | null> } {
+  const base = `${opts.origin.replace(/\/+$/, '')}${CLOUD_RUNNER_BASE}`
+  let pass = opts.pass
 
   /** One call; null when no answer came (it may or may not have arrived). */
-  async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> } | null> {
+  async function call(method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<{ status: number; json: Record<string, unknown> } | null> {
     try {
       const res = await opts.fetch(`${base}${path}`, {
         method,
-        headers: { Authorization: authorization, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        headers: {
+          [CLOUD_RUNNER_HEADERS.key]: opts.runnerKey,
+          [CLOUD_RUNNER_HEADERS.runner]: opts.runnerId,
+          [CLOUD_RUNNER_HEADERS.authorization]: `Bearer ${pass}`,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       })
       const json = await res.json().catch(() => null)
       return { status: res.status, json: isObj(json) ? json : {} }
@@ -61,23 +72,26 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { authorization():
   }
 
   return {
-    authorization: () => authorization,
+    pass: () => pass,
 
     async stopped() {
-      const a = await call('GET', '/me/agent-policy')
-      const stop = a ? dataOf(a.json).stop : undefined
-      if (!a || a.status !== 200 || !isObj(stop)) return true
-      return aiStopCovers(stop as unknown as AiStopPolicyLike, 'unattended-run')
+      const a = await call('GET', '/stop')
+      // Not answered, or refused (the delivery is over, the runner unknown): stopped (fail closed).
+      if (!a || a.status !== 200) return true
+      return dataOf(a.json).stopped !== false
     },
 
-    async claim(occurrenceId, deviceId) {
-      const a = await call('POST', '/job-run-claims', { occurrenceId, deviceId, conversationId: `cloud-${deviceId}`, checks: ['new_meetings'] })
+    async claim() {
+      const a = await call('POST', '/claim', {})
       if (!a) return { status: 0, code: 'NO_ANSWER', data: null }
       const d = dataOf(a.json)
       const run = isObj(d.run) ? d.run : null
       const turn = isObj(d.turn) ? d.turn : null
-      if ((a.status !== 200 && a.status !== 201) || !run || !turn || typeof run.id !== 'string' || !Number.isInteger(run.generation)) return answer<ClaimedRun>(a, null)
-      if (typeof d.runToken === 'string' && d.runToken.length > 0) authorization = `Bearer ${d.runToken}`
+      if ((a.status !== 200 && a.status !== 201) || !run || typeof run.id !== 'string' || !Number.isInteger(run.generation)) return answer<ClaimedRun>(a, null)
+      // The claim's pass is spent: every later call uses the run's own.
+      if (typeof d.runToken === 'string' && d.runToken.length > 0) pass = d.runToken
+      // A 任せた仕事 (#1348) is not run by this runner yet: refused as such (its hold lapses and it waits again).
+      if (d.kind === 'work' || !turn) return { status: 409, code: 'WORK_NOT_SUPPORTED', data: null }
       const grant = isObj(turn.grant) ? turn.grant : {}
       const limits = isObj(grant.limits) ? grant.limits : {}
       const meetings = Array.isArray(turn.meetings) ? turn.meetings.filter(isObj) : []
@@ -91,28 +105,26 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { authorization():
         confirmed: Array.isArray(turn.confirmed)
           ? turn.confirmed.filter(isObj).filter(s => typeof s.key === 'string' && typeof s.note === 'string').map(s => ({ key: s.key as string, note: s.note as string })).slice(0, 50)
           : [],
-        inputs: meetings.map(m => ({
-          id: String(m.id ?? ''), title: String(m.title ?? ''), at: typeof m.at === 'string' ? m.at : null,
-          text: typeof m.text === 'string' ? m.text : null,
-        })),
+        // The minutes are read one by one after the claim (`minutes`): never handed in the claim's answer.
+        inputs: meetings.map(m => ({ id: String(m.id ?? ''), title: String(m.title ?? ''), at: typeof m.at === 'string' ? m.at : null, text: null })),
       }
       return answer(a, claimed)
     },
 
-    async renew(runId, generation) {
-      const a = await call('POST', `/ai-runs/${encodeURIComponent(runId)}/renew`, { generation })
+    async renew(_runId, generation) {
+      const a = await call('POST', '/renew', { generation })
       if (!a) return null
       const r = runOf(dataOf(a.json))
       return answer(a, r ? { generation: r.generation, claimExpiresAt: r.claimExpiresAt } : null)
     },
 
-    async finish(runId, generation, body: FinishBody) {
-      const a = await call('POST', `/ai-runs/${encodeURIComponent(runId)}/finish`, { generation, ...body })
+    async finish(_runId, generation, body: FinishBody) {
+      const a = await call('POST', '/finish', { generation, ...body })
       return a ? answer(a, null) : null
     },
 
-    async lookup(runId) {
-      const a = await call('GET', `/ai-runs/${encodeURIComponent(runId)}`)
+    async lookup() {
+      const a = await call('GET', '/run')
       if (!a) return null
       const r = runOf(dataOf(a.json))
       return answer(a, r ? { state: r.state, generation: r.generation } : null)
@@ -120,7 +132,7 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { authorization():
 
     async skillFiles(procedure): Promise<SkillFile[] | null> {
       if (procedure.source !== 'shelf_skill') return null
-      const a = await call('GET', `/skill-shelf/${encodeURIComponent(procedure.item)}/versions/${encodeURIComponent(procedure.fingerprint)}`)
+      const a = await call('GET', '/skill')
       if (!a || a.status !== 200) return null
       const files = dataOf(a.json).files
       if (!Array.isArray(files)) return null
@@ -132,6 +144,15 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { authorization():
         out.push({ path: f.path, bytes })
       }
       return out
+    },
+
+    /** One meeting's minutes (only one the turn named), or null when they could not be read now. */
+    async minutes(meetingId: string): Promise<string | null> {
+      const a = await call('GET', `/minutes/${encodeURIComponent(meetingId)}`, undefined, MINUTES_TIMEOUT_MS)
+      if (!a || a.status !== 200) return null
+      const d = dataOf(a.json)
+      if (typeof d.text !== 'string') return null
+      return d.truncated === true ? `${d.text}\n\n（議事録が長いため、ここまでしか渡されていません。この先の内容は分かりません）` : d.text
     },
   }
 }

@@ -207,3 +207,32 @@ describe('配る予約と仕事の受け持ちの境目（Codex の点検）', (
     expect(workDeliveries()[0]).toMatchObject({ state: 'quota_wait' })
   })
 })
+
+describe('読めなくなったフォルダは、実行係に名前を出さない', () => {
+  it('頼んだ後で本人がそのフォルダを読めなくなったら、クラウドは仕事を引き受けず、フォルダの名前も渡さない', async () => {
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret', 'cw-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    const w = await work({ inputs: ['人事部/秘密'] })
+    await works.sweep(CO)
+    expect(workDeliveries()).toHaveLength(1)
+    // She loses the folder before her runner claims.
+    db.prepare(`UPDATE scope_rules SET can_read = 0 WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+    const claim = await runs.claim(creds(starter.asked[0].pass))
+    expect(claim).toMatchObject({ ok: false, body: { code: 'DELIVERY_GONE' } })
+    expect(JSON.stringify(claim)).not.toContain('秘密')
+    expect(works.cloudTurn(CO, w.id, workDeliveries()[0].lease_id)).toBeNull()
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+  })
+
+  it('読めるうちは、そのフォルダが仕事の中身として渡る', async () => {
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret', 'cw-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    await work({ inputs: ['人事部/秘密'] })
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(claim.work.inputs).toEqual(['人事部/秘密'])
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+  })
+})

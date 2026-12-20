@@ -9,6 +9,8 @@ export interface RunnerEnv {
   ACB_ORIGIN: string
   /** ACB's Ed25519 public key (raw, base64). Public: it only checks ACB's signatures. */
   ACB_PUBLIC_KEY: string
+  /** SECRET. The deployment's runner key (`X-ACB-Runner-Key`, the same as ACB's `CLOUD_RUNNER_KEY`): never in a sandbox. */
+  CLOUD_RUNNER_KEY?: string
   /** SECRET. The root the members' login keys are derived from (≥ 32 bytes, base64). ACB never holds it. */
   RUNNER_CREDENTIAL_ROOT?: string
   /** Members' runners working at once, account-wide. */

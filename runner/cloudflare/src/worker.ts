@@ -2,7 +2,8 @@
  * The cloud runner on Cloudflare (クラウド実行 Level 1): a Worker in front of one Durable Object per member
  * (`MemberRunner`, named by the runner id, owning that member's one sandbox) and one account-wide cap (`RunnerCaps`).
  *
- *   POST /start                 { token }               ACB's dispatch: run the reserved occurrence (signed, one-time)
+ *   POST /start                 { token, pass, delivery }  ACB's dispatch: run the reserved delivery (signed, one-time; `pass` the
+ *                                                         delivery's one-time pass for ACB's runner route — never logged)
  *   POST /status                { token }               ACB's screen: connected / until when (signed)
  *   POST /revoke                { token }               ACB: forget the member's login, end the sandbox (signed, one-time)
  *   GET  /connect                                       the member's page (token in the URL fragment)
@@ -75,7 +76,7 @@ export default {
       const stub = env.MEMBER_RUNNER.getByName(runner)
       const token = body.token as string
       switch (url.pathname) {
-        case '/start': return json(await stub.start(runner, token))
+        case '/start': return json(await stub.start(runner, token, body.pass))
         case '/status': return json(await stub.status(runner, token))
         case '/revoke': return json(await stub.revoke(runner, token))
         case '/connect/claude': return json(await stub.connectClaude(runner, token, body.login))
