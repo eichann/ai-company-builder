@@ -1,4 +1,4 @@
-// これを外すと起きる事故：しきい値を超える金額の変更がまとめて承認され、大きな金額が1件ずつ見られないまま外へ出る（#0）
+// これを外すと起きる事故：しきい値を超える金額の変更がまとめて承認され、大きな金額が1件ずつ見られないまま外へ出る（#1343）
 /**
  * 「見込みの金額はまとめて承認」 (owner decisions 2026-12-17 and 2026-12-20): a money field is always approved by a
  * person, but a company may let the small changes of one money field of a business plugin be approved together, in one
