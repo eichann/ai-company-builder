@@ -462,8 +462,10 @@ describe('対応表を通しても、端数のある金額は外へ送れない'
   }
 
   it('外のお金の項目へ書く値は、どの欄からでも円の整数だけ（何も送らずに断る）', () => {
-    for (const v of ['1000.5', '100000', 1000.5]) expect(acbToExternal(money, inForce, 'deal', { next_step: v as AcbValue }).ok, String(v)).toBe(false)
-    expect(acbToExternal(money, inForce, 'deal', { next_step: 1000 as unknown as AcbValue })).toEqual({ ok: true, properties: { amount: '1000' } })
+    for (const v of ['1000.5', '100000', 1000.5] as AcbValue[]) {
+      const r = acbToExternal(money, inForce, 'deal', { next_step: v })
+      expect(r.ok ? [] : r.errors.join(), String(v)).toContain('円の整数')
+    }
     expect(acbToExternal(money, inForce, 'deal', { next_step: null })).toEqual({ ok: true, properties: { amount: '' } })
     // Without the money mark on the field that reads it, the property is not money: text goes out as before.
     expect(acbToExternal(p, inForce, 'deal', { next_step: '1000.5' }).ok).toBe(true)

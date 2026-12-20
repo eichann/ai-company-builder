@@ -10,8 +10,10 @@ import {
   type SimilarRule,
 } from './plugin-declaration'
 import { parsePluginManifest } from './plugin-manifest'
+import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
 import { isMoneyField, parseTypeFile, type TypeDefinition } from './record-types'
+import { isYamlMap, parseYamlLite } from './yaml-lite'
 
 /**
  * A whole package as found on the shelf: the declaration and the type files
@@ -80,8 +82,29 @@ export function validatePluginPackage(input: {
       }
     }
     errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned))
+    if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned } }
+}
+
+/**
+ * The one mapping rule a package can be checked against without its connector (#1268): no field that is not money
+ * writes back into the outside property a money field reads (`moneyPropertyProblems`). The whole mapping is checked
+ * against the combined use (`parsePluginMapping`); one that does not read is left to that check.
+ */
+function mappingMoneyProblems(manifest: PluginManifest, owned: Record<string, TypeDefinition>, text: string): string[] {
+  const yaml = parseYamlLite(text)
+  if (!yaml.ok || !isYamlMap(yaml.value)) return []
+  const errors: string[] = []
+  for (const [oname, o] of Object.entries(yaml.value)) {
+    const recordType = MAPPING_SECTIONS.includes(oname) ? null : manifest.uses?.objects[oname]?.recordType ?? null
+    const type = recordType !== null && Object.prototype.hasOwnProperty.call(owned, recordType) ? owned[recordType] : undefined
+    if (!type || !isYamlMap(o) || !isYamlMap(o.fields)) continue
+    const fields = Object.fromEntries(Object.entries(o.fields).flatMap(([f, r]) =>
+      isYamlMap(r) && typeof r.from === 'string' ? [[f, { from: r.from, write: r.write === true }]] : []))
+    errors.push(...moneyPropertyProblems(oname, type, fields))
+  }
+  return errors
 }
 
 /** `role:<name>` naming a role the business plugin declares (contract 2). */

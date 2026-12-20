@@ -2,7 +2,8 @@
  * The checker: what an FDE's plugin would get wrong before it reaches a company, made visible before
  * merge (design 12-17 §6 ③ 「確かめる道具」). Every rule says what it found in plain Japanese and where.
  *
- * - `package`           the core's own rules (validatePluginPackage) and the shelf's folder rules — the
+ * - `package`           the core's own rules (validatePluginPackage, with the mapping's money rule: no field that is
+ *                       not money writes back the outside amount a money field reads) and the shelf's folder rules — the
  *                       same code the server runs, so a pass here is a pass on the shelf.
  * - `dead-end`          a state that is not final but no action leaves (work would stop there for good);
  *                       a state nothing reaches (warning).

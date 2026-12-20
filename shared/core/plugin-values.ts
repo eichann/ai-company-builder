@@ -5,7 +5,7 @@
  * nothing).
  */
 import type { PluginManifest } from './plugin-declaration'
-import { mappableField, type PluginMapping } from './plugin-mapping'
+import { mappableField, moneyProperties, type MappingField, type PluginMapping } from './plugin-mapping'
 import { isMoneyField, type FieldDef, type TypeDefinition } from './record-types'
 import { parseYen } from './money'
 
@@ -77,11 +77,17 @@ export function externalToAcb(
 }
 
 /**
- * The money fields (`money: true`) of `changes` whose new value is not whole yen (#1268). An approval request made before
- * this check, or kept from an older server, is read again with it before anything is sent.
+ * The fields of `changes` writing money — a money field (`money: true`), or any field into an outside money property
+ * (`moneyProperties`) — whose new value is not whole yen (#1268). An approval request made before this check, or kept
+ * from an older server, is read again with it before anything is sent.
  */
-export function moneyNotWholeYen(type: Pick<TypeDefinition, 'fields'> | undefined, changes: ReadonlyArray<{ field: string; after: AcbValue }>): string[] {
-  return changes.filter(c => isMoneyField(type, c.field) && c.after !== null && parseYen(c.after) === null).map(c => c.field)
+export function moneyNotWholeYen(
+  type: Pick<TypeDefinition, 'fields'> | undefined, fields: Readonly<Record<string, Pick<MappingField, 'from'>>>,
+  changes: ReadonlyArray<{ field: string; property?: string; after: AcbValue }>,
+): string[] {
+  const money = moneyProperties(type, fields)
+  const intoMoney = (c: { field: string; property?: string }) => isMoneyField(type, c.field) || money.has(c.property ?? fields[c.field]?.from ?? '')
+  return changes.filter(c => intoMoney(c) && c.after !== null && parseYen(c.after) === null).map(c => c.field)
 }
 
 /**
@@ -99,9 +105,13 @@ export function acbToExternal(
   if (!obj || !type) return { ok: false, errors: [`「${objectName}」は読み替え表にありません`] }
   const properties: Record<string, string> = {}
   const errors: string[] = []
+  // Money leaves ACB as whole yen only (#1268), judged by where it goes: a money field's own property, and any other
+  // field written into a property a money field reads (a mapping saved before that pairing was refused).
+  const money = moneyProperties(type, obj.fields)
   for (const [field, value] of Object.entries(changes)) {
     const rule = obj.fields[field]
     if (!rule?.write) { errors.push(`欄「${field}」は書き戻さない欄です`); continue }
+    if (money.has(rule.from) && value !== null && parseYen(value) === null) { errors.push(`欄「${field}」: 金額は円の整数で書いてください（何も送っていません）`); continue }
     const def = mappableField(type, field)!
     if (rule.values) {
       const ext = Object.entries(rule.values).find(([, acb]) => acb === value)?.[0]
@@ -116,8 +126,7 @@ export function acbToExternal(
       continue
     }
     const kindOk = value === null
-      // A money field (`money: true`) leaves ACB as whole yen only (#1268): a fraction is refused before anything is sent.
-      || (def.kind === 'number' ? (def.money ? parseYen(value) !== null : typeof value === 'number' && Number.isFinite(value))
+      || (def.kind === 'number' ? typeof value === 'number' && Number.isFinite(value)
         : def.kind === 'boolean' ? typeof value === 'boolean'
           : def.kind === 'date' ? typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
             : typeof value === 'string')
