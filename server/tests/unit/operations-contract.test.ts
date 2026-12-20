@@ -22,10 +22,9 @@ describe('出したアプリが読む操作の契約は、操作の一覧と同�
     expect(committedText(), 'run `pnpm tsx tests/helpers/operations-contract.ts --update` in server/').toBe(contractText())
   })
 
-  it('橋から呼べる操作は、どれも出したアプリが確かめる名前の一覧（PLUGIN_BRIDGE_OPS）にある', () => {
-    // The app may know an op before the server answers it (it ships first: design 2-8); never the other way round.
-    const named = OPERATIONS.filter(o => o.surfaces.includes('bridge')).map(o => o.name)
-    expect(named.filter(n => !(PLUGIN_BRIDGE_OPS as readonly string[]).includes(n))).toEqual([])
+  it('橋から呼べる操作は、出したアプリが確かめる名前の一覧（PLUGIN_BRIDGE_OPS）と同じ', () => {
+    // The app learns an op first (design 2-8: it ships first); once the server answers it, the two lists are one.
+    expect(OPERATIONS.filter(o => o.surfaces.includes('bridge')).map(o => o.name)).toEqual([...PLUGIN_BRIDGE_OPS])
   })
 
   it('消す・種類や答えを変える・入口や断りを減らす・引数を必須にする／消す／型を変えると、変更元の版と比べて落ちる', () => {

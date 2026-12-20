@@ -26,7 +26,7 @@ const CO = 'oh-co'
 const ts = () => new Date().toISOString()
 const FIXTURES = join(__dirname, '../fixtures/plugins')
 const REFUSED = { ok: false, kind: 'forbidden', body: { code: 'PLUGIN_BRIDGE_REFUSED', error: 'この画面からはできない操作です' } }
-const HANDED = ['stage', 'next_step', 'assignee', 'closed']
+const HANDED = ['stage', 'next_step', 'assignee', 'closed', 'amount']
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let services: any, db: any
@@ -34,13 +34,15 @@ let shelfDir: string
 const owner = { companyId: CO, userId: 'oh-owner', role: 'owner' }
 const member = { companyId: CO, userId: 'oh-member', role: 'member' }
 const colleague = { companyId: CO, userId: 'oh-colleague', role: 'member' }
-let shown: string[] = []
+const shown: string[] = []
 let hidden: string
 
 const HANDS = `
 hands:
   bridge:
-    deal: { fields: [${HANDED.join(', ')}] }
+    deal:
+      fields: [${HANDED.join(', ')}]
+      create: { fields: [stage, next_step, assignee], place: company }
 `
 const ACTIONS = `actions:
   set_next:    { label: 次のアクションを決める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin, run] }
@@ -58,14 +60,24 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
     { type: 'deal', link: { name: 'customer', id: hidden } },
   ],
   'records.get': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  'records.count': () => [
+    { type: 'deal' }, { type: 'deal', by: 'stage' }, { type: 'deal', by: 'assignee', state: ['open'] }, { type: 'deal', fields: { stage: 'proposal' } },
+    { type: 'deal', by: 'confidence' }, { type: 'deal', fields: { purpose: 'x' } }, { type: 'customer' },
+  ],
+  'records.sum': () => [
+    { type: 'deal', field: 'amount' }, { type: 'deal', field: 'amount', by: 'stage' }, { type: 'deal', field: 'amount', fields: { stage: 'quote' } },
+    { type: 'deal', field: 'amount', by: 'owner' }, { type: 'deal', field: 'stage' },
+  ],
+  'people.names': () => [{ ids: [member.userId, colleague.userId, owner.userId, 'oh-nobody'] }, { ids: [colleague.userId] }],
+  'me.roles': () => [{}],
 }
 
 /** Change what the screen may not see: hidden fields of the deals the person reads, everything of the one they cannot. */
 function changeTheUnseen(round: number): void {
   const fieldsOf = (id: string) => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields)
   const setFields = (id: string, f: Json) => db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(JSON.stringify(f), CO, id)
-  for (const id of shown) setFields(id, { ...fieldsOf(id), confidence: round % 2 ? 'a' : 'c', amount: 1000 * round, purpose: `見せない目的${round}`, close_date: `2027-0${round}-01` })
-  setFields(hidden, { ...fieldsOf(hidden), stage: round % 2 ? 'proposal' : 'final', next_step: `見えない一歩${round}`, assignee: member.userId, confidence: 'a' })
+  for (const id of shown) setFields(id, { ...fieldsOf(id), confidence: round % 2 ? 'a' : 'c', purpose: `見せない目的${round}`, close_date: `2027-0${round}-01`, owner: round % 2 ? colleague.userId : owner.userId })
+  setFields(hidden, { ...fieldsOf(hidden), stage: round % 2 ? 'proposal' : 'final', next_step: `見えない一歩${round}`, assignee: round % 2 ? member.userId : colleague.userId, confidence: 'a', amount: 7_000_000 * round })
   db.prepare('UPDATE records SET title = ?, summary = ? WHERE company_id = ? AND id = ?').run(`見えない案件${round}`, `見えない${round}`, CO, hidden)
 }
 
@@ -73,7 +85,7 @@ beforeAll(async () => {
   shelfDir = makeTempDir('acb-oh-shelf-')
   const dir = join(shelfDir, 'sample-flow@0.5.0')
   cpSync(join(FIXTURES, 'sample-flow'), dir, { recursive: true })
-  const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', 'version: 0.5.0').replace('\nupgrade:', `${HANDS}\nupgrade:`)
+  const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', 'version: 0.5.0').replace('\nupgrade:', `${HANDS}\nupgrade:`).replace('  bridge: 1\n', '  bridge: 2\n')
   writeFileSync(join(dir, 'plugin.yaml'), yaml)
   const dealFile = join(dir, 'types', 'deal.md')
   writeFileSync(dealFile, readFileSync(dealFile, 'utf8').replace(/\nfinal: \[won, lost\]\n---/, `\nfinal: [won, lost]\n${ACTIONS}`))
@@ -113,7 +125,12 @@ beforeAll(async () => {
   const h = services.recordEngine.create(colleague, { kind: 'human' }, { type: 'deal', title: '見えない案件', folder: '営業部', fields: { assignee: colleague.userId, stage: 'proposal' } })
   expect(h.ok, JSON.stringify(h)).toBe(true)
   hidden = h.value.record.id
-  shown = [...shown]
+  // Amounts (money is never written by a create: set as the import would).
+  shown.forEach((id, i) => {
+    const f = JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields)
+    db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(JSON.stringify({ ...f, amount: [100_000, 250_000, null][i] }), CO, id)
+  })
+  expect((await services.pluginRoles.assign(owner, 'sample-flow', 'sales_manager', { userIds: [member.userId] })).ok).toBe(true)
 })
 
 afterAll(() => {
@@ -143,6 +160,14 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     expect(value('records.query {"type":"deal","limit":1,"offset":1}').records).toHaveLength(1)
     expect(value(`records.get {"recordId":"${shown[0]}"}`).record.id).toBe(shown[0])
     expect(first[`records.get {"recordId":"${hidden}"}`]).toEqual(REFUSED)
+    // Counts, sums, names and roles from what the screen reads only.
+    expect(value('records.count {"type":"deal","by":"stage"}')).toEqual({ total: 3, groups: [{ value: 'proposal', count: 2 }, { value: 'quote', count: 1 }] })
+    expect(value('records.sum {"type":"deal","field":"amount"}')).toEqual({ total: 350_000, count: 2 })
+    expect(value('records.sum {"type":"deal","field":"amount","by":"stage"}')).toEqual({ total: 350_000, count: 2, groups: [{ value: 'quote', total: 250_000, count: 1 }, { value: 'proposal', total: 100_000, count: 1 }] })
+    expect(value(`people.names {"ids":["${member.userId}","${colleague.userId}","${owner.userId}","oh-nobody"]}`)).toEqual({ people: { [member.userId]: `名前-${member.userId}` } })
+    expect(value('me.roles {}')).toEqual({ roles: ['sales_manager'] })
+    for (const k of ['records.count {"type":"deal","by":"confidence"}', 'records.count {"type":"deal","fields":{"purpose":"x"}}', 'records.count {"type":"customer"}',
+      'records.sum {"type":"deal","field":"amount","by":"owner"}', 'records.sum {"type":"deal","field":"stage"}']) expect(first[k], k).toEqual(REFUSED)
     changeTheUnseen(2)
     expect(await ask()).toEqual(first)
     changeTheUnseen(3)
@@ -154,7 +179,7 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     for (const r of all.value.value.records) expect(Object.keys(r.fields).every((f: string) => HANDED.includes(f)), JSON.stringify(r.fields)).toBe(true)
     expect(JSON.stringify(all)).not.toContain('見せない目的')
     const got = await bridge(member, 'records.get', { recordId: shown[0] })
-    expect(Object.keys(got.value.value.record.fields).sort()).toEqual(['assignee', 'stage'])
+    expect(Object.keys(got.value.value.record.fields).sort()).toEqual(['amount', 'assignee', 'stage'])
     expect(await bridge(member, 'records.query', { type: 'deal', fields: { confidence: 'b' } })).toEqual(REFUSED)
     expect(await bridge(member, 'records.query', { type: 'deal', sort: { field: 'close_date' } })).toEqual(REFUSED)
     expect(await bridge(member, 'records.query', { type: 'customer' })).toEqual(REFUSED)
@@ -167,5 +192,63 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     expect(JSON.stringify(r)).not.toContain('見せない目的')
     expect(r.value.value.entry.changes.map((c: Json) => c.field)).toEqual(['next_step'])
     expect(Object.keys(r.value.value.record.fields).every((f: string) => HANDED.includes(f))).toBe(true)
+  })
+})
+
+describe('作るのは、プラグインが宣言した作り方だけ（records.create）', () => {
+  const dealCount = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n as number
+  const make = (m: Json, args: Json) => bridge(m, 'records.create', { type: 'deal', title: '画面から作った案件', requestId: 'req-create-0001', ...args })
+
+  it('宣言した欄だけで、本人として会社全体に作り、画面に渡す欄だけを答える', async () => {
+    const n = dealCount()
+    const r = await make(member, { fields: { stage: 'proposal', assignee: member.userId } })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(dealCount()).toBe(n + 1)
+    const rec = r.value.value.record
+    expect(Object.keys(rec.fields).every((f: string) => HANDED.includes(f))).toBe(true)
+    expect(rec.fields.stage).toBe('proposal')
+    const row = db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, rec.id) as Json
+    expect(row).toEqual({ folder: null, personal_owner: null })
+    // The ledger says the person made it from the plugin's screen.
+    const ledger = db.prepare("SELECT actor_id, via FROM record_ledger WHERE company_id = ? AND record_id = ? AND action = 'create'").get(CO, rec.id) as Json
+    expect(ledger.actor_id).toBe(member.userId)
+    expect(String(ledger.via)).toContain('sample-flow')
+  })
+
+  it('同じ頼みの番号でもう一度呼んでも、2件目は作らずに同じ記録を返す（別の人の同じ番号は別の頼み）', async () => {
+    // Made here or by the test above: either way, the second call below is a retry.
+    expect((await make(member, { fields: { stage: 'proposal', assignee: member.userId } })).ok).toBe(true)
+    const n = dealCount()
+    const again = await make(member, { fields: { stage: 'proposal', assignee: member.userId } })
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect(again.value.value.reused).toBe(true)
+    expect(dealCount()).toBe(n)
+    const other = await make(owner, { fields: { stage: 'quote' } })
+    expect(other.ok, JSON.stringify(other)).toBe(true)
+    expect(other.value.value.reused).toBeUndefined()
+    expect(dealCount()).toBe(n + 1)
+  })
+
+  it('宣言にない欄・つながり・置き場所、宣言の無い型は、何も作らずに同じ断り', async () => {
+    const n = dealCount()
+    expect(await make(member, { requestId: 'req-create-0002', fields: { confidence: 'a' } })).toEqual(REFUSED)
+    expect(await make(member, { requestId: 'req-create-0003', fields: { amount: 5 } })).toEqual(REFUSED)
+    expect(await make(member, { requestId: 'req-create-0004', links: { customer: shown[0] } })).toEqual(REFUSED)
+    expect(await make(member, { requestId: 'req-create-0005', folder: '営業部' })).toEqual(REFUSED)
+    expect(await bridge(member, 'records.create', { type: 'customer', title: '顧客', requestId: 'req-create-0006' })).toEqual(REFUSED)
+    expect(await bridge(member, 'records.create', { type: 'deal', title: '番号なし' })).toEqual(REFUSED)
+    expect(dealCount()).toBe(n)
+  })
+})
+
+describe('作った記録が消された後に、同じ頼みの番号でもう一度呼んでも', () => {
+  it('作り直さず、同じ断りを返す（消えた記録があるとは言わない）', async () => {
+    const args = { type: 'deal', title: '消される案件', requestId: 'req-create-0009', fields: { stage: 'proposal' } }
+    const made = await bridge(member, 'records.create', args)
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(ts(), CO, made.value.value.record.id)
+    const n = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n
+    expect(await bridge(member, 'records.create', args)).toEqual(REFUSED)
+    expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n).toBe(n)
   })
 })

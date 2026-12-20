@@ -7,5 +7,10 @@ import recordsQuery from './records-query'
 import recordsGet from './records-get'
 import recordsAct from './records-act'
 import approvalsRequest from './approvals-request'
+import recordsCount from './records-count'
+import recordsSum from './records-sum'
+import peopleNames from './people-names'
+import meRoles from './me-roles'
+import recordsCreate from './records-create'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate]
