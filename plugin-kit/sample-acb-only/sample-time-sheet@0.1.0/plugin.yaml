@@ -1,0 +1,18 @@
+# 見本の案件の作業時間: the kit's ACB-only sample for the test company (`preview --real`, `test`, `inspect`) and the
+# one-file demo, kept small. Modelled on the FDE cost plugin (a private plugin repository, not copied here): two types
+# linked to each other, person / number / date fields, a state moved in several steps, a role. No connector, no
+# operations on an outside system, no mapping.yaml: the records live in ACB. Fictional names only.
+id: sample-time-sheet
+label: 見本の案件の作業時間
+version: 0.1.0
+kind: official
+contract: 2
+description: 案件ごとに、だれが何時間かけたかを残して合計を見る（見本）
+types: [job, work_entry]
+
+roles:
+  job_lead: { label: 案件のまとめ役, description: どの案件の作業の記録も直せる人 }
+
+ui:
+  bridge: 1
+  tab: { label: 作業時間, icon: Clock, entry: ui/index.html }

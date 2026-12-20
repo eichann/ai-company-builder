@@ -143,7 +143,11 @@ export function renderInspect(r: InspectReport): string {
   for (const p of r.plugins) {
     out.push('', `■ ${p.label ?? p.id} ${p.id}@${p.version}（${p.use === 'pinned' ? '進行中の仕事が使う前の版' : '使っている版'}）${p.connector ? ` つなぎ先 ${p.connector}` : ''}`)
     for (const e of p.problems ?? []) out.push(`  ✗ ${e}`)
-    for (const [t, d] of Object.entries(p.types ?? {})) out.push(`  型 ${t}: 状態 ${d.states.join(' → ')}${d.money.length ? `／お金の欄 ${d.money.join(', ')}（いつも承認）` : ''}`)
+    for (const [t, d] of Object.entries(p.types ?? {})) {
+      out.push(`  型 ${t}: 状態 ${d.states.join(' → ')}${d.money.length ? `／お金の欄 ${d.money.join(', ')}（いつも承認）` : ''}`)
+      // A plugin in ACB only has no operations: its types' actions are how its records move (who, from where).
+      for (const [a, x] of Object.entries(d.actions)) out.push(`    動かし方 ${a}: だれ ${x.who.join(', ')}／どこから ${x.via.join(', ')}`)
+    }
     for (const [o, d] of Object.entries(p.operations ?? {})) out.push(`  操作 ${o}: だれ ${d.who.join(', ')}／どこから ${d.via.join(', ')}${d.decision ? '／理由が要る' : ''}`)
     if (p.roles?.length) out.push(`  役割 ${p.roles.join(', ')}`)
     for (const [s, d] of Object.entries(p.steps ?? {})) out.push(`  手順 ${s}: ${d.for}（${d.start === 'ai_turn' ? 'AI が自動で' : '人が始める'}）道具 ${d.tools.join(', ')}`)
@@ -152,7 +156,10 @@ export function renderInspect(r: InspectReport): string {
   }
   out.push('', 'あなたの AI ができること（承認なし = auto、承認のお願い = prior）:')
   if (!r.aiLimits) out.push('  （読めませんでした）')
-  else if (r.aiLimits.length === 0) out.push('  なし')
+  else if (r.aiLimits.length === 0) {
+    const acbOnly = r.plugins.length > 0 && r.plugins.every(p => !p.connector && Object.keys(p.operations ?? {}).length === 0)
+    out.push(acbOnly ? '  つなぎ先への操作はありません（ACB の中だけのプラグイン。記録は上の型の動かし方で動きます）' : '  なし')
+  }
   else for (const l of r.aiLimits) out.push(`  ${l.plugin}.${l.operation}（${l.kind}${l.decision ? '・理由が要る' : ''}）${Object.entries(l.fields).map(([f, p]) => `${f}=${p}`).join(' ')}${l.policy ? ` 作る=${l.policy}` : ''}`)
   if (r.installs) {
     out.push('', '会社に入っているもの（オーナー・管理者だけに見える）:')

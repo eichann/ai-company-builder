@@ -447,13 +447,20 @@ jobs:
         working-directory: plugin-kit
       - run: pnpm test:ui
         working-directory: plugin-kit
-      # The 法人営業 sample's one-file demo (its script was played in test:ui): exported, sample data only, for anyone to open.
+      # The samples' one-file demos (their scripts were played in test:ui): the 法人営業 (connector) and the
+      # 作業時間 (ACB only, sample-acb-only/) form. Exported, sample data only, for anyone to open.
       - run: pnpm test:demo
+        working-directory: plugin-kit
+      # The ACB-only form as a plugin repository runs it: its approved acceptance cases on a test company (no connector).
+      # (The private FDE cost plugin is not cloned here: this public repository's token cannot read it.)
+      - run: node bin/acb-kit.mjs test sample-acb-only/sample-time-sheet@0.1.0
         working-directory: plugin-kit
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: plugin-kit-sample-demo
-          path: plugin-kit/.acb-kit/sample-corporate-sales.demo.html
+          path: |
+            plugin-kit/.acb-kit/sample-corporate-sales.demo.html
+            plugin-kit/.acb-kit/sample-time-sheet.demo.html
           retention-days: 7
 
   model-browser-plan:
