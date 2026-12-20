@@ -158,7 +158,9 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
         if (go.code !== null) continue
         const tries = deliveries.ofOccurrence(companyId, occ.id)
         // A few tries per occurrence — and as many again after each 「もう一度」 a person pressed on it.
-        if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state)) || tries.length >= CLOUD_ATTEMPTS_PER_OCCURRENCE * (1 + (occ.retries ?? 0))) continue
+        // A try that waited for the subscription's quota is not a failed one: it is not counted.
+        const failed = tries.filter(t => t.state !== 'quota_wait').length
+        if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state)) || failed >= CLOUD_ATTEMPTS_PER_OCCURRENCE * (1 + (occ.retries ?? 0))) continue
         const row: CloudDeliveryRow = {
           companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: go.member.userId,
           state: 'reserved', deadlineAt: new Date(nowMs + CLOUD_CLAIM_WITHIN_MS).toISOString(), night: go.night, minutes: go.definition.grant.limits.minutes,
@@ -174,15 +176,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     })
   }
 
-  /** The next night's start after a quota ran out without a time (company time → UTC). */
-  function nextNight(companyId: string, nowMs: number): string {
-    const zone = deps.timeZoneOf(companyId)
-    const local = companyNow(nowMs, zone)
-    // Inside a night now: the next one, the evening after the one the quota ran out in began.
-    const night = cloudNightOf(local)
-    const start = night === null ? nextCloudNightStart(local) : `${addDay(night, 1)}T${CLOUD_NIGHT.from}`
-    return companyTimeToUtc(start, zone)
-  }
+  const nextNight = (companyId: string, nowMs: number) => nightAfterQuota(nowMs, deps.timeZoneOf(companyId))
 
   /** One reserved delivery: asked again, given its pass (once), started; its answer kept. True when started. */
   async function startOne(starter: CloudRunnerStarter, companyId: string, d: CloudDeliveryRow): Promise<boolean> {
@@ -256,6 +250,17 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     /** Whether cloud runs are set up on this server (a starter is configured). */
     enabled: () => deps.starter !== null,
   }
+}
+
+/**
+ * When a subscription whose quota ran out without a time is tried again: the next night's start — the evening after the night
+ * it ran out in (UTC ISO).
+ */
+export function nightAfterQuota(nowMs: number, zone: string): string {
+  const local = companyNow(nowMs, zone)
+  const night = cloudNightOf(local)
+  const start = night === null ? nextCloudNightStart(local) : `${addDay(night, 1)}T${CLOUD_NIGHT.from}`
+  return companyTimeToUtc(start, zone)
 }
 
 function addDay(day: string, n: number): string {

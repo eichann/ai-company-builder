@@ -44,6 +44,7 @@ import type { RunSubjectLiveRun, RunSubjectMember, RunSubjects } from '../ports/
 import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import { endPcRun, isEventPcOccurrence, pcRunDeadlineMs, type JobOccurrences } from './job-occurrences'
+import { heldAt, nextRun } from '../../shared/core/ai-run-machine'
 import { eventShown, shownSlot } from './job-events'
 import { madeBefore } from './job-retry'
 import { isSetWatchOccurrence, setWatchAppLock, setWatchMakesTask, setWatchTaskInput } from './job-set-watch'
@@ -790,6 +791,29 @@ export function createJobRuns(deps: JobRunDeps) {
         const f = heldCloud(member, runId)
         if (!f) return notInStep()
         return meetingsFor(f, member).some(m => m.id === meetingId) ? null : notInStep()
+      },
+      /**
+       * The subscription's quota ran out (the runner's CLI said so), at the claim's generation: the run is closed without a
+       * failure (event `QUOTA_WAIT`: never counted as a try, never a person's) and the occurrence waits again (`due`, a new
+       * run at the next claim, with its approved minutes anew). Its check's window stays as the claim fixed it. Null = done;
+       * else the refusal (`RUN_SUPERSEDED`: not this claim any more, or an outside result is unsettled).
+       */
+      quotaWait(member: Member, runId: string, generation: number): Refusal | null {
+        const f = heldCloud(member, runId)
+        const superseded = () => refuse('conflict', 'この実行はほかの実行係が引き受け直したか、もう終わっています。', { code: 'RUN_SUPERSEDED' })
+        if (!f) return superseded()
+        let refused: Refusal | null = null
+        transactions.run(() => {
+          const runs = f.handle.aiRuns
+          const run = runs.byId(runId)
+          const at = clock.now()
+          if (!run || !heldAt(run, generation, clock.nowMs()) || runs.operations(run.id).some(o => o.state === 'in_progress' || o.state === 'unknown')) { refused = superseded(); return }
+          const moved = nextRun(run, { kind: 'closed', at })
+          if (!moved.ok || !runs.update(moved.move)) { refused = superseded(); return }
+          runs.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: moved.move.after.state, code: 'QUOTA_WAIT', at })
+          if (!f.handle.jobs.moveOccurrence(f.occ.id, ['running'], 'due', { runId: null, outcomeCode: null }, at)) throw new Error('quota wait: the occurrence moved')
+        })
+        return refused
       },
       /** The pinned procedure of the run's job (its shelf Skill at its version), or null. */
       procedure(member: Member, runId: string): JobDefinition['run'] | null {

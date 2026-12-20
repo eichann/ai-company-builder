@@ -11,6 +11,7 @@
  *   GET  /minutes/:meetingId    a meeting the turn named, read now
  *   POST /finish                { generation, outcome, … } once
  *   GET  /run                   the run, after a finish whose answer was lost
+ *   POST /quota-wait            { generation, until? } the subscription's limit is used up: wait, never a paid road
  */
 import { Hono, type Context } from 'hono'
 import { CLOUD_RUNNER_HEADERS } from '../../shared/types/cloud-runner'
@@ -47,3 +48,5 @@ cloudRunnerRoute.get('/minutes/:meetingId', RUNNER, async (c) => answerNoStore(c
 cloudRunnerRoute.post('/finish', RUNNER, serviceBody, (c) => answer(c, cloudRuns.finish(credentials(c), c.var.body)))
 
 cloudRunnerRoute.get('/run', RUNNER, (c) => answer(c, cloudRuns.run(credentials(c))))
+
+cloudRunnerRoute.post('/quota-wait', RUNNER, serviceBody, (c) => answer(c, cloudRuns.quotaWait(credentials(c), c.var.body)))

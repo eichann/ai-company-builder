@@ -82,8 +82,13 @@ export interface CloudRunsDeps {
   minutesText: (member: RunSubjectMember, meetingId: string, current: () => RunSubjectMember | null) => Promise<Outcome<MinutesText>>
   /** A shelf item's files at a version, as the member reads them (services/plugins/skill-shelf.ts `content`). */
   shelfContent: (member: RunSubjectMember, itemId: string, version: string) => Outcome<ShelfVersionContent>
+  /** When a quota that ran out without a time is tried again (cloud-dispatch.ts `nightAfterQuota`, the company's zone). */
+  nextNightAfterQuota: (companyId: string, nowMs: number) => string
   log: SafeLog
 }
+
+/** A provider's reset time further than this is not taken as given (a week: a subscription's longest window). */
+export const QUOTA_WAIT_MAX_MS = 7 * 24 * 60 * 60_000
 
 const UNKNOWN = () => refuse('unauthorized', 'この実行係は確かめられませんでした。', { code: 'RUNNER_UNKNOWN' })
 const NOT_SET_UP = () => refuse('not-found', 'Not found', { code: 'RUNNER_NOT_SET_UP' })
@@ -221,6 +226,31 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       if (finished.value.run.state === 'done') ended(r.caller, 'FINISHED')
       deps.log.info('cloud-runner', 'finished', { company: logId(r.caller.delivery.companyId), run: logId(r.runId), state: logCode(finished.value.run.state) })
       return ok({ run: runView(finished.value.run) })
+    },
+
+    /**
+     * POST /quota-wait { generation, until? } — the subscription's limit is used up (the CLI said so): the run ends without a
+     * failure, the occurrence waits for the next window, and no delivery of this member is made before `until` (the
+     * provider's time, at most `QUOTA_WAIT_MAX_MS` ahead; absent or not a time = the next night). Never a paid road.
+     */
+    quotaWait(c: CloudRunnerCredentials, body: unknown): Outcome<{ until: string }> {
+      const r = running(c)
+      if ('ok' in r) return r
+      const b = (typeof body === 'object' && body !== null ? body : {}) as { generation?: unknown; until?: unknown }
+      if (typeof b.generation !== 'number' || !Number.isInteger(b.generation) || b.generation < 1) return refuse('bad-request', 'generation is a whole number ≥ 1', { code: 'BAD_REQUEST' })
+      if (b.until !== undefined && (typeof b.until !== 'string' || b.until.length > 40)) return refuse('bad-request', 'until is an ISO time', { code: 'BAD_REQUEST' })
+      const nowMs = clock.nowMs()
+      const told = typeof b.until === 'string' ? Date.parse(b.until) : NaN
+      const until = Number.isFinite(told) && told > nowMs
+        ? new Date(Math.min(told, nowMs + QUOTA_WAIT_MAX_MS)).toISOString()
+        : deps.nextNightAfterQuota(r.caller.delivery.companyId, nowMs)
+      const refused = deps.jobRuns.cloud.quotaWait(r.caller.member, r.runId, b.generation)
+      if (refused) return refused
+      const at = clock.now()
+      deliveries.waitForQuota(r.caller.delivery.companyId, r.caller.member.userId, until, at)
+      deliveries.move(r.caller.delivery.companyId, r.caller.delivery.id, ['claimed'], { state: 'quota_wait', outcomeCode: 'QUOTA_WAIT', quotaUntil: until }, at)
+      deps.log.info('cloud-runner', 'quota wait', { company: logId(r.caller.delivery.companyId), run: logId(r.runId) })
+      return ok({ until })
     },
 
     /** GET /run — whether a finish whose answer was lost was taken (never a second finish). */

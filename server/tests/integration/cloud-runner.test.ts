@@ -257,12 +257,63 @@ describe('クラウドの実行係は、配る予約の1回きりの合言葉で
   })
 })
 
+describe('使える量が尽きたら待つ（クラウド実行 Level 1 PR 4）', () => {
+  const dispatchNow = () => createCloudDispatch({
+    companyData, deliveries, starter: fakeCloudRunnerStarter(), transactions: sqliteTransactions(db), clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
+    tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', roleOf: (co, user) => sqliteMembershipRepository(db).roleOf(co, user),
+    aiStops: member => services.agentStops.policyFor(member), log: { info: () => {}, warn: () => {} },
+  })
+
+  it('失敗には数えず人にも回さない。実行は閉じ、回は次の夜まで待ち、その人にはそれまで配らない', async () => {
+    const { occ, pass, deliveryId } = await started()
+    const { run, runToken } = (await runner('POST', '/claim', pass)).body.data
+    expect(await runner('POST', '/quota-wait', runToken, { body: { generation: run.generation + 1 } })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    const waited = await runner('POST', '/quota-wait', runToken, { body: { generation: run.generation } })
+    expect(waited.status, JSON.stringify(waited.body)).toBe(200)
+    // No time from the provider: the next night (22:00 on the 21st in Tokyo).
+    expect(waited.body.data.until).toBe('2026-12-21T13:00:00.000Z')
+    const row = db.prepare('SELECT state, failure_class, attempts FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, run.id) as Json
+    expect(row).toEqual({ state: 'done', failure_class: null, attempts: 0 })
+    expect(db.prepare('SELECT code FROM ai_run_events WHERE company_id = ? AND run_id = ? ORDER BY seq DESC LIMIT 1').get(CO, run.id)).toEqual({ code: 'QUOTA_WAIT' })
+    expect(occState(occ)).toBe('due')
+    expect(deliveryOf(deliveryId)).toMatchObject({ state: 'quota_wait', quotaUntil: '2026-12-21T13:00:00.000Z' })
+    expect(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND kind = 'job_failed'").get(CO)).toEqual({ n: 0 })
+    // The run's pass reaches nothing more.
+    expect(await runner('POST', '/renew', runToken, { body: { generation: run.generation } })).toMatchObject({ status: 409, body: { code: 'DELIVERY_GONE' } })
+    // Not handed out again this night.
+    vi.setSystemTime(new Date('2026-12-20T16:00:00Z'))
+    expect(dispatchNow().scan(CO)).toBe(0)
+    // The next night: a new try (not counted as a failed one), and the claim makes a new run with its minutes anew.
+    db.prepare("UPDATE ai_job_occurrences SET expires_at = '2026-12-23T00:00:00.000Z' WHERE company_id = ?").run(CO)
+    vi.setSystemTime(new Date('2026-12-21T13:30:00Z'))
+    const again = dispatchNow()
+    for (let i = 0; i < 3; i++) {
+      // Earlier quota waits of the same occurrence never use up its tries.
+      deliveries.insert({ companyId: CO, id: `cdl.quota${i}`, occurrenceId: occ, attempt: 10 + i, userId: 'cr-alice', state: 'reserved', deadlineAt: new Date(Date.now() + MINUTE).toISOString(), night: '2026-12-19', minutes: 1, runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })
+      deliveries.move(CO, `cdl.quota${i}`, ['reserved'], { state: 'quota_wait', quotaUntil: '2026-12-21T00:00:00.000Z' }, new Date().toISOString())
+    }
+    expect(again.scan(CO)).toBe(1)
+  })
+
+  it('提供元が言った時刻まで待つ（7日より先は7日まで）', async () => {
+    const { pass } = await started()
+    const { run, runToken } = (await runner('POST', '/claim', pass)).body.data
+    const waited = await runner('POST', '/quota-wait', runToken, { body: { generation: run.generation, until: '2026-12-20T18:00:00Z' } })
+    expect(waited.body.data.until).toBe('2026-12-20T18:00:00.000Z')
+    expect(deliveries.quotaWaitUntil(CO, 'cr-alice')).toBe('2026-12-20T18:00:00.000Z')
+    for (const t of ['ai_cloud_deliveries', 'ai_cloud_quota_waits', 'ai_job_occurrences']) db.prepare(`DELETE FROM ${t}`).run()
+    const far = await started()
+    const second = (await runner('POST', '/claim', far.pass)).body.data
+    const capped = await runner('POST', '/quota-wait', second.runToken, { body: { generation: second.run.generation, until: '2027-06-01T00:00:00Z' } })
+    expect(Date.parse(capped.body.data.until) - Date.now()).toBe(7 * 24 * 60 * MINUTE)
+  })
+})
+
 describe('実行係の道は契約のとおり、ほかには無い', () => {
   const SRC = resolve(__dirname, '../../src')
   it('受け口の道は契約の一覧と同じ（足すなら契約に書く）', () => {
     const routes = cloudRunnerRoute.routes.map(r => `${r.method} ${r.path}`).filter((v, i, a) => a.indexOf(v) === i)
-    // `POST /quota-wait` comes with the quota wait (PR 4).
-    expect(routes.sort()).toEqual(CLOUD_RUNNER_ROUTES.filter(r => r !== 'POST /quota-wait').sort())
+    expect(routes.sort()).toEqual([...CLOUD_RUNNER_ROUTES].sort())
   })
   it('受け口は人の「もう一度」・照合・記録のトークン・鍵の代理人に触れず、実行の芯は実行係の道として呼ぶ', () => {
     const route = readFileSync(resolve(SRC, 'routes/cloud-runner.ts'), 'utf8')
