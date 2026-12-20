@@ -30,7 +30,7 @@ const TASK: TypeDefinition = { fields: { note: { label: 'メモ', kind: 'text', 
 
 function world() {
   const log: string[] = []
-  const state = { listed: true, member: true, revokeOnWrite: false, demoteOnWrite: false }
+  const state = { listed: true, member: true, shelved: true, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false }
   const records = new Map<string, RecordSummary>([
     ['d1', rec('d1', 'deal', { stage: 'a', amount: 300, score: 2, owner: 'u-me', secret: 's1' })],
     ['d2', rec('d2', 'deal', { stage: 'b', amount: 500, score: 5, owner: 'u-other', secret: 's2' })],
@@ -47,11 +47,11 @@ function world() {
     : { role: 'business', ui: { bridge: 1 }, types: ['deal'], roles: {}, uses: { operations: { 'svc.update': { via: ['plugin'] } } } }
   const me: Member = { companyId: 'co', userId: 'u-me', role: 'member' } as Member
   const readable = (as: Member, id: string) => as.userId === 'u-me' && records.has(id)
-  const writeDone = () => { if (state.revokeOnWrite) state.listed = false; if (state.demoteOnWrite) state.member = false }
+  const writeDone = () => { if (state.revokeOnWrite) state.listed = false; if (state.demoteOnWrite) state.member = false; if (state.unshelveOnWrite) state.shelved = false }
   const deps: OperationsDoorDeps = {
     listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' }] : []),
     listedNow: () => state.listed,
-    shelf: { find: (_c: string, _p: string, v: string) => ({ pkg: { manifest: manifest(v) } }) } as never,
+    shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifest(v) } } : null) } as never,
     records: {
       query: (_m, body) => {
         const b = body as { type: string; sort?: unknown }
@@ -134,6 +134,8 @@ const CALLS: Record<string, Call> = {
   'act with the engine\'s own refusal': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'conflict' } },
   'act on a record of another type': { via: 'bridge', op: 'records.act', args: { recordId: 'm1', action: 'go' } },
   'act, the grant taken away meanwhile': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'go' }, before: s => { s.revokeOnWrite = true } },
+  // Still listed, but the package left the shelf: only asking the grant again (not the listing alone) sees it.
+  'act, the package off the shelf meanwhile': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'go' }, before: s => { s.unshelveOnWrite = true } },
   'act, the member removed meanwhile': { via: 'bridge', op: 'records.act', args: { recordId: 'd1', action: 'go' }, before: s => { s.demoteOnWrite = true } },
   'create as declared': { via: 'bridge', op: 'records.create', args: { type: 'deal', title: '新しい案件', requestId: 'req-00001', fields: { stage: 'a' }, links: { task: ['t1'] } } },
   'create with a field not declared': { via: 'bridge', op: 'records.create', args: { type: 'deal', title: 'x', requestId: 'req-00002', fields: { secret: 'a' } } },

@@ -41,6 +41,7 @@ const opFiles = () => filesUnder(OPS).map(f => relative(OPS, f)).filter(f => !DO
 describe('業務の操作は、ひとつの口と一覧だけを通る（口を通らない受け口や、一覧に無い操作を足すと落ちる）', () => {
   it('操作のフォルダのファイルはどれも一覧に載り、一覧の操作はどれも自分の名前のファイルにある', async () => {
     const { OPERATIONS } = await import('../../src/services/operations/registry')
+    const { OPERATION_KINDS } = await import('../../src/services/operations/operation')
     const registry = strip(readFileSync(join(OPS, 'registry.ts'), 'utf8'))
     const listed = importsOf(registry).filter(s => s.startsWith('./') && s !== './operation').map(s => `${s.slice(2)}.ts`).sort()
     expect(listed, 'registry.ts imports each operation file once').toEqual(opFiles())
@@ -48,7 +49,7 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     expect(new Set(names).size, 'an operation name is listed once').toBe(names.length)
     expect(names.map(n => `${n.replace(/\./g, '-')}.ts`).sort(), 'each operation lives in the file named after it').toEqual(opFiles())
     for (const o of OPERATIONS) {
-      expect(['read', 'declared-action', 'approval-request'], `${o.name}: one kind`).toContain(o.kind)
+      expect(OPERATION_KINDS, `${o.name}: one kind of the list`).toContain(o.kind)
       expect(o.surfaces.length, `${o.name}: at least one entrance`).toBeGreaterThan(0)
       const file = `${o.name.replace(/\./g, '-')}.ts`
       expect((await import(join(OPS, file))).default, `${o.name} is the default export of ${file}`).toBe(o)
@@ -75,6 +76,20 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
       return names.filter(n => ['\'', '"', '`'].some(q => body.includes(`${q}${n}${q}`))).map(n => `${f}: ${n}`)
     })
     expect(offenders, 'an operation names an entrance only in `surfaces`; the door sets where a call came from').toEqual([])
+  })
+
+  it('口の入口は「だれが・どの入口から・何として来たか」を渡すだけで、道具も範囲も作らない', async () => {
+    const { SURFACES } = await import('../../src/services/operations/operation')
+    const door = strip(readFileSync(join(OPS, 'door.ts'), 'utf8'))
+    const at = door.indexOf('\n  return {\n')
+    expect(at, 'the door ends by returning its entrances').toBeGreaterThan(0)
+    const entrances = door.slice(at).split('\n  }\n}')[0]
+    const methods = [...entrances.matchAll(/\n {4}(\w+)\([^)]*\)[^{]*\{\n([\s\S]*?)\n {4}\},?/g)].map(m => ({ name: m[1], body: m[2].trim() }))
+    expect(methods.map(m => m.name).sort(), 'one entrance per surface').toEqual([...SURFACES].sort())
+    for (const m of methods) {
+      expect(m.body, `${m.name}: one statement, handing who came to \`call\``).toMatch(new RegExp(`^return call\\(\\{ surface: '${m.name}', member: \\w+, who: \\w+[^\\n]*\\)$`))
+      expect(m.body, `${m.name}: no dep, tool or scope of its own`).not.toMatch(/\bdeps\.|Tools\b|scopeOf|granted|refused/)
+    }
   })
 
   it('受け口は、自分の入口の口を呼ぶ以外に何もしない', () => {
