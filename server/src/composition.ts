@@ -133,7 +133,7 @@ import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
 import { logError, logId, logWarn, safeLog } from './lib/error-log'
 import { sqliteWorks } from './adapters/sqlite/works'
-import { createWorkService } from './services/works'
+import { createPhoneDoor, createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginShelf } from './services/plugins'
 import { createPluginService } from './services/plugins'
@@ -523,6 +523,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const peopleNames = createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts })
   // The Skill shelf and 定期の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
   // occurrences and the server's operation below (PR 3b).
+  // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in; the member's session only.
+  // The cloud is not offered to works until the dispatch's contract is wired (a work then runs on the PC only). Built below
+  // the folders' check it shares with job proposals.
   // The existing folders a member's choice may name (job proposals, 任せた仕事's inputs).
   // Without the shared folder only a department or a place set up inside one (what the listing offers) exists — never any
   // text below a department (`folderExists` answers that, for permission rules): its parent's listing names it.
@@ -550,6 +553,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     occurrenceRetry: (member, occ) => jobRetry.viewFor(member, occ),
     // Event-triggered jobs (jobs.md): the states a business plugin runs as 「AI の番」 (never a trigger's); built below.
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
+  })
+  const works = createWorkService({
+    ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
   })
   const notifications = createNotificationService({
     ...shared,
@@ -1292,11 +1298,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // 見える人のまとまり (server.md "Groups"): owners/admins keep them; rules name them.
     groups: createGroupService({ ...repos, ...shared }),
-    // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in; the member's session only.
-    // The cloud is not offered to works until the dispatch's contract is wired (a work then runs on the PC only).
-    works: createWorkService({
-      ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
-    }),
+    // 「任せた仕事」 (built above).
+    works,
+    // The phone page's one door to the 任せた仕事 operations (services/works/operations/): session only, never an approval.
+    phoneDoor: createPhoneDoor({ works, log: safeLog }),
     jobs,
     jobProposals,
     jobRuns,

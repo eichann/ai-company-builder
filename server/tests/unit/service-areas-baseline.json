@@ -50,7 +50,7 @@
     "records→mail": 1,
     "records→permissions": 1,
     "records→plugins": 2,
-    "works→foundation": 3
+    "works→foundation": 7
   },
   "usedByAreas": {
     "foundation": [
@@ -487,6 +487,7 @@
       "parsePluginRunStep"
     ],
     "works": [
+      "createPhoneDoor",
       "createWorkService"
     ],
     "browser": [
