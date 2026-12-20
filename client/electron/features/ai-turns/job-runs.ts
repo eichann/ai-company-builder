@@ -492,7 +492,7 @@ export function createJobRuns(deps: JobRunDeps) {
       const deadlineMs = (started ?? claimedAt - skew) + skew + turn.grant.limits.minutes * 60_000
       const left = deadlineMs - JOB_STOP_BEFORE_MS - now()
       if (left <= 0) { dropSet(); return giveUp({ class: 'bad-input', code: 'TIME_LIMIT' }) }
-      held.access = jobToolAccess(turn.grant, turn.check, turn.deliverTo)
+      held.access = jobToolAccess(turn.grant, turn.check, turn.deliverTo, held.cloudContinue)
       held.deliversWith = turn.deliverTo?.connector ?? null
       held.area = set ? setWriteArea(set, turn.grant) : jobWriteArea(turn.grant)
       if (set) held.set = set

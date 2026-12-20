@@ -802,6 +802,8 @@ test('「自動」の仕事の実行だけが会議のまとめを残せ、引�
   const { claims } = claimsFor(server)
   await claims.jobTurns(COMPANY)
   assert.ok((await claims.claim(COMPANY, OCC, 1, 'conv-job-00001')).claimed)
+  // The chat server's ceiling lets the tool through only in this run (Codex on #1351: it was registered but not allowed).
+  assert.equal(claims.jobTools('conv-job-00001', 'job-procedure')?.allowsRecordTool('job_step'), true)
   const step = claims.jobStepper('conv-job-00001')
   assert.ok(step)
   assert.equal(await step({ meetingId: 'meeting-0000000000000001', note: 'A社：予算の上限が未定。' }), null)
@@ -813,6 +815,7 @@ test('「自動」の仕事の実行だけが会議のまとめを残せ、引�
   await other.jobTurns(COMPANY)
   assert.ok((await other.claim(COMPANY, OCC, 1, 'conv-job-00002')).claimed)
   assert.equal(other.jobStepper('conv-job-00002'), null)
+  assert.equal(other.jobTools('conv-job-00002', 'job-procedure')?.allowsRecordTool('job_step'), false)
   assert.deepEqual(other.jobContinuable(COMPANY), [])
 })
 

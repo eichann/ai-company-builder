@@ -230,13 +230,15 @@ export interface JobToolAccess {
   builtinTools: string[]
 }
 
-export function jobToolAccess(grant: JobGrant, check: JobCheck, deliverTo?: JobDeliveryPlace): JobToolAccess {
+export function jobToolAccess(grant: JobGrant, check: JobCheck, deliverTo?: JobDeliveryPlace, cloudContinue = false): JobToolAccess {
   // The meeting check's meetings, or a set watch's one meeting (the server checks which at every call).
   const minutes = check.kind === 'new_meetings' || check.kind === JOB_SET_CHECK_KIND
   const allowed = new Set(JOB_RECORD_TOOLS
     .filter(t => grant.tools.includes(t.group) && jobRunRouteAllowed(grant, t.route, () => minutes))
     .map(t => t.name))
   allowed.add(JOB_REPORT_TOOL)
+  // クラウド実行 Level 2–3: an 「自動」 job's run keeps each meeting's note (the server takes it from this claim only).
+  if (cloudContinue) allowed.add(JOB_STEP_TOOL)
   // A set watch's run folder (4b-4 PR5): made by the app, the only place its run writes.
   if (check.kind === JOB_SET_CHECK_KIND) allowed.add(PROPOSAL_FOLDER_TOOL)
   // The deliverable place's own tools (its connector declares them), only once its responsible person chose it.
