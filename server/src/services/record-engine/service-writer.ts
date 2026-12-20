@@ -1,4 +1,4 @@
-import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE_TRANSITIONS, serviceCreateStateAllowed, serviceTransitionAllowed } from '../../../shared/core/core-types'
+import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE_TRANSITIONS, serviceCreateStateAllowed, serviceMachineInitial, serviceTransitionAllowed } from '../../../shared/core/core-types'
 import { findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import { implementsInterface, normalizeRecordTitle, titleOnOneLine, type TypeDefinition } from '../../../shared/core/record-types'
@@ -313,8 +313,11 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       memberSets = [...(input.memberSets ?? [])]
       if ((folder !== null && !input.audience) || personalOwner !== null || members.length > MEMBERS_MAX || !members.every(m => deps.isMember(companyId, m))) return fail('bad-place')
     }
-    const state = input.state ?? def.initial
-    if (input.state !== undefined && input.state !== def.initial && (!def.states.includes(input.state) || !serviceCreateStateAllowed(def.name, def.initial, input.state, input.createOnlyState === true))) {
+    // A machine the core runs starts where the core says, whatever a stored definition says (`serviceMachineInitial`).
+    const initial = serviceMachineInitial(def.name, def.initial)
+    const state = input.state ?? initial
+    if (state !== null && !def.states.includes(state)) return fail('transition-not-allowed')
+    if (input.state !== undefined && input.state !== initial && !serviceCreateStateAllowed(def.name, initial, input.state, input.createOnlyState === true)) {
       return fail('transition-not-allowed')
     }
     const checked = checkFields(companyId, def, input.fields)

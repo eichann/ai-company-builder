@@ -22,7 +22,7 @@
  * run table); this writer takes that answer (`retirement`) and does not go through the engine's closed-type checks:
  * it writes only while the old type is `retired` and the new type is `moving` (the run it writes for is switching).
  */
-import { MIGRATION_ACTOR } from '../../../shared/core/core-types'
+import { MIGRATION_ACTOR, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import type { LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { implementsInterface, normalizeRecordTitle, type TypeDefinition } from '../../../shared/core/record-types'
 import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
@@ -113,6 +113,7 @@ export type MigrationRefusal =
   | 'records-off' | 'run-not-found' | 'run-not-switching' | 'already-switching' | 'type-unknown' | 'not-server-type' | 'same-type'
   | 'old-type-not-read-only' | 'type-not-moving' | 'type-not-in-run' | 'not-in-package' | 'old-record-missing'
   | 'clock-behind' | 'bad-value' | 'bad-link' | 'wider-than-old' | 'wider-than-parent' | 'group-type-differs' | 'destination-differs'
+  | 'service-machine-type'
 
 export type MigrationOutcome<T> = ({ ok: true } & T) | { ok: false; reason: MigrationRefusal; detail?: string }
 
@@ -205,6 +206,9 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
         // The first moves are of server types only: a file record can be changed from Git, out of the read-only's reach.
         if (def.storage !== 'server') return refuse('not-server-type', t)
       }
+      // A move writes records in any state and tells nobody: never of a machine only its service moves (承認のお願い in
+      // 承認済み without anyone approving; a 送るもの 送った without sending).
+      for (const t of newTypes) if (SERVICE_STATE_TYPES.includes(t)) return refuse('service-machine-type', t)
       const oldIds = [...new Set(input.oldIds)]
       const rows = records.byIds(oldIds)
       if (rows.length !== oldIds.length || rows.some(r => r.removedAt !== null || r.type !== input.oldType || r.path !== null)) return refuse('old-record-missing')
@@ -229,6 +233,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
       if (!opened.ok) return opened
       const { run } = opened
       if (!run.newTypes.includes(input.type)) return refuse('type-not-in-run')
+      if (SERVICE_STATE_TYPES.includes(input.type)) return refuse('service-machine-type', input.type)
       // Only the run's own new types while it switches: never one opened by 済み (people may be changing it) or withdrawn.
       if (deps.retirement(companyId, input.type) !== 'moving') return refuse('type-not-moving')
       const oldIds = [...new Set(input.oldIds)]
