@@ -16,17 +16,23 @@ import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import type { PluginBridgeOp } from '../src/contract'
+import { PLUGIN_BRIDGE_V2_OPS, type PluginBridgeOp, type PluginHands } from '../src/contract'
 
-function realGate() {
+function realGate(hands?: PluginHands, bridge?: number) {
   const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  if (hands) world.manifest.hands = hands
+  if (bridge !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridge
   const m = world.manifest
   const fingerprint = check.fingerprint ?? ''
   const gate = createOperationsDoor({
     listed: async () => [{ id: m.id, version: m.version, fingerprint, use: 'current' }],
     listedNow: () => true,
     shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types } } : null) } as never,
-    records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never },
+    records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), typeOf: (mem, t) => world.typeOf(mem, t) },
+    names: (mem, ids) => world.names(mem, ids),
+    holdsRole: (companyId, pluginId, role, userId) => world.holdsRole(companyId, pluginId, role, userId),
+    checkPlace: async () => ({ ok: true, value: null }),
+    create: (mem, actor, body, chosen) => world.create(mem, actor as never, body, chosen),
     memberNow: (_c, userId) => world.memberOf(userId) as never,
     act: (mem, actor, id, action, body) => world.act(mem, actor as never, id, action, body),
     requestApproval: (mem, actor, pluginId, id, op, body) => world.requestApproval(mem, actor as never, pluginId, id, op, body),
@@ -36,8 +42,10 @@ function realGate() {
   return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.bridge(asked as never, { pluginId: m.id, version: m.version, op, args })
 }
 
-function kitGate() {
+function kitGate(hands?: PluginHands, bridgeVersion?: number) {
   const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  if (hands) world.manifest.hands = hands
+  if (bridgeVersion !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridgeVersion
   const bridge = createFakeBridge(world)
   return (op: PluginBridgeOp, args: Record<string, unknown>) => bridge.call(op, args)
 }
@@ -75,6 +83,109 @@ test('the kit fake answers each call as the server gate does', async () => {
   const kit = kitGate()
   for (const [op, args] of CALLS) {
     assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${op} ${JSON.stringify(args)}`)
+  }
+})
+
+/** The sample handing its screen only some fields of `deal` and not `customer` (`hands`). */
+const HANDS: PluginHands = { bridge: { deal: { fields: ['next_step', 'assignee', 'close_date'], create: null } } }
+// (Set directly on the loaded declaration: its package check — the actions using `confidence` — is the shelf's, tested in the server.)
+const HANDED_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+  ['records.query', { type: 'deal' }],
+  ['records.query', { type: 'deal', sort: { field: 'close_date' } }],
+  ['records.query', { type: 'deal', fields: { confidence: 'a' } }],
+  ['records.query', { type: 'deal', sort: { field: 'amount' } }],
+  ['records.query', { type: 'customer' }],
+  ['records.get', { recordId: 'deal-000001' }],
+  ['records.query', { type: 'deal', linkedTo: { id: 'deal-000001' } }],
+  ['records.query', { type: 'deal', linkedTo: { id: 'customer-000001' } }],
+  ['records.query', { type: 'deal', linkedTo: { id: 'deal-000001', hops: 2 } }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 1 } } }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_confidence', expectedVersion: 0, args: { confidence: 'a' } }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '提案書を送る' } }],
+]
+
+test('the kit fake hands the screen only what the plugin hands it, as the server gate does', async () => {
+  const real = realGate(HANDS)
+  const kit = kitGate(HANDS)
+  for (const [op, args] of HANDED_CALLS) {
+    assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${op} ${JSON.stringify(args)}`)
+  }
+  // The last call changed the record: its answer has the handed line (not an unchanged correction's empty entry).
+  const acted = await kit('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 2, args: { next_step: '契約書を送る' } })
+  assert.ok(acted.ok)
+  assert.deepEqual((acted.value.value as { entry: { changes: Array<{ field: string }> } }).entry.changes.map(c => c.field), ['next_step'])
+  // An approval request's answer names the request only (its card is the core's to show).
+  const asked = await real('approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 2, fields: { amount: 2 } } })
+  assert.ok(asked.ok, JSON.stringify(asked))
+  assert.deepEqual(Object.keys((asked.value.value as { approval: object }).approval), ['id'])
+  const got = await kit('records.get', { recordId: 'deal-000001' })
+  assert.ok(got.ok)
+  assert.deepEqual(Object.keys((got.value.value as { record: { fields: object } }).record.fields).every(f => ['next_step', 'assignee', 'close_date'].includes(f)), true)
+})
+
+const V2_ARGS: Record<(typeof PLUGIN_BRIDGE_V2_OPS)[number], Record<string, unknown>> = {
+  'records.count': { type: 'deal' }, 'records.sum': { type: 'deal', field: 'amount' }, 'people.names': { ids: ['u-tamura'] }, 'me.roles': {},
+  // No create is declared without hands: it is the one refusal on either version; the declared create is below.
+  'records.create': { type: 'deal', title: '作らない', requestId: 'req-00000001' },
+}
+
+/** The sample at bridge 2, handing `deal` with some fields and a create. */
+const HANDS_V2: PluginHands = { bridge: { deal: { fields: ['next_step', 'assignee', 'amount', 'close_date', 'confidence'], create: { fields: ['next_step', 'assignee', 'confidence'], links: [], state: null, place: 'company' } } } }
+const V2_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+  ['records.count', { type: 'deal' }],
+  ['records.count', { type: 'deal', by: 'assignee' }],
+  ['records.count', { type: 'deal', by: 'confidence', state: ['open', 'won'] }],
+  ['records.count', { type: 'deal', by: 'owner' }],
+  ['records.count', { type: 'customer' }],
+  ['records.sum', { type: 'deal', field: 'amount' }],
+  ['records.sum', { type: 'deal', field: 'amount', by: 'assignee' }],
+  ['records.sum', { type: 'deal', field: 'next_step' }],
+  ['records.sum', { type: 'deal', field: 'amount', fields: { purpose: 'x' } }],
+  ['people.names', { ids: ['u-tamura', 'u-mori', 'u-ogawa', 'u-nobody'] }],
+  ['me.roles', {}],
+  ['records.create', { type: 'deal', title: '画面から作った案件', requestId: 'req-00000001', fields: { next_step: '連絡する', assignee: 'u-tamura' } }],
+  ['records.create', { type: 'deal', title: '画面から作った案件', requestId: 'req-00000001', fields: { next_step: '連絡する', assignee: 'u-tamura' } }],
+  ['records.create', { type: 'deal', title: '欄が多い', requestId: 'req-00000002', fields: { purpose: 'x' } }],
+  ['records.create', { type: 'deal', title: '場所つき', requestId: 'req-00000003', folder: '営業部' }],
+  ['records.create', { type: 'customer', title: '顧客', requestId: 'req-00000004' }],
+  ['records.count', { type: 'deal' }],
+]
+
+test('bridge 2: counts, sums, names, roles and the declared create answer as the server gate does', async () => {
+  const real = realGate(HANDS_V2, 2)
+  const kit = kitGate(HANDS_V2, 2)
+  for (const [op, args] of V2_CALLS) {
+    const k = shape(await kit(op, args))
+    const r = shape(await real(op, args))
+    // The made record's id: the server's comes from the request id, the kit's from its own table.
+    const strip = (x: typeof k) => JSON.parse(JSON.stringify(x).replace(/"deal-[0-9a-z]{6,32}"/g, (m: string) => (/deal-00000\d/.test(m) ? m : '"deal-made"')))
+    assert.deepEqual(strip(k), strip(r), `${op} ${JSON.stringify(args)}`)
+  }
+  const sum = await real('records.sum', { type: 'deal', field: 'amount' })
+  assert.ok(sum.ok)
+  assert.deepEqual(sum.value.value, { total: 2_000_000, count: 3 })
+  const names = await real('people.names', { ids: ['u-tamura', 'u-ogawa'] })
+  assert.ok(names.ok)
+  // 小川 holds no person field of a deal: no name, though a member.
+  assert.deepEqual(names.value.value, { people: { 'u-tamura': '田村（営業）' } })
+})
+
+test('a screen of bridge 2 is let through as one of bridge 1; an op newer than the screen\'s bridge is refused (server and kit alike)', async () => {
+  const atBridge = (version: number) => (gate: (h?: PluginHands, b?: number) => ReturnType<typeof realGate>) => gate(undefined, version)
+  for (const make of [realGate, kitGate]) {
+    const two = atBridge(2)(make)
+    const one = atBridge(1)(make)
+    assert.equal((await two('records.query', { type: 'deal' })).ok, true, make.name)
+    assert.equal((await one('records.query', { type: 'deal' })).ok, true, make.name)
+    const three = atBridge(3)(make)
+    assert.equal((await three('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
+    // Each with arguments a bridge-2 screen may send (the same call passes there).
+    for (const op of PLUGIN_BRIDGE_V2_OPS) {
+      const args = V2_ARGS[op]
+      const r = await one(op, args)
+      assert.equal(r.ok ? null : r.body.code, 'PLUGIN_BRIDGE_REFUSED', `${make.name} ${op}`)
+      if (op !== 'records.create') assert.equal((await atBridge(2)(make)(op, args)).ok, true, `${make.name} ${op} on bridge 2`)
+    }
   }
 })
 

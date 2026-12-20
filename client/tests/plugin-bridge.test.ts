@@ -7,8 +7,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBridgeMessage, pluginFrameNavigationAllowed } from '../shared/plugin-bridge'
 import { createPluginBridgeApi } from '../electron/features/plugins/bridge-ipc'
-import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED } from '../../shared/types/plugin-bridge'
-import { BRIDGE_OPS } from '../shared/plugin-bridge-ops'
+import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_V2_OPS } from '../../shared/types/plugin-bridge'
+import { BRIDGE_OPS, bridgeArgKeys } from '../shared/plugin-bridge-ops'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const quiet = { warn: () => {} }
 const REC = 'program_plan-abc123'
@@ -43,6 +45,63 @@ test('only bridge 1\'s ops with exactly their keys are read; anything else is re
   assert.equal(refused({ id: 8, op: 'records.query', args: { text: 'x'.repeat(70_000) } }).code, 'BAD_REQUEST')
   // No usable id: no answer at all.
   for (const bad of [null, [], 'x', { op: 'records.get' }, { id: {}, op: 'records.get' }, { id: 'a b', op: 'records.get' }]) assert.equal(refused(bad).id, null)
+})
+
+test('bridge 2\'s ops are read with exactly their keys: counts and sums, names, my roles, a declared create', () => {
+  const ok = (op: string, args: unknown) => parseBridgeMessage({ id: 1, op, args })
+  const bad = (op: string, args: unknown) => { const r = parseBridgeMessage({ id: 1, op, args }); assert.equal(r.ok, false, `${op} ${JSON.stringify(args)}`); return (r as { code: string }).code }
+  assert.equal(ok('records.count', { type: 'mentor_resource', by: 'mentor', state: ['open'], fields: { kind: 'a' } }).ok, true)
+  assert.equal(ok('records.sum', { type: 'mentor_resource', field: 'hours', by: 'mentor' }).ok, true)
+  assert.equal(ok('people.names', { ids: ['u-1', 'u_2'] }).ok, true)
+  assert.equal(ok('me.roles', {}).ok, true)
+  assert.equal(ok('records.create', { type: 'mentor_resource', title: '面談の枠', requestId: 'req-00000001', fields: { hours: 2 }, links: { mentor: REC }, folder: '営業部' }).ok, true)
+  assert.equal(bad('records.sum', { type: 'mentor_resource' }), 'BAD_REQUEST')
+  assert.equal(bad('people.names', { ids: [] }), 'BAD_REQUEST')
+  assert.equal(bad('people.names', { ids: ['../x'] }), 'BAD_REQUEST')
+  assert.equal(bad('me.roles', { userId: 'someone-else' }), 'BAD_REQUEST')
+  // A create names no actor, owner, state or place outside the declared ones, and always carries its own id.
+  assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠' }), 'BAD_REQUEST')
+  assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠', requestId: 'short' }), 'BAD_REQUEST')
+  // Holes in a list are not ids (JSON would send them as null), however the list is dressed.
+  assert.equal(bad('people.names', { ids: new Array(1) }), 'BAD_REQUEST')
+  assert.equal(bad('people.names', { ids: Object.assign(new Array(1), { info: true }) }), 'BAD_REQUEST')
+  // Bounds: 200 ids, a request id of 8–64, a title by the engine's rule, field and group names.
+  assert.equal(ok('people.names', { ids: Array.from({ length: 200 }, (_, i) => `u-${i}`) }).ok, true)
+  assert.equal(bad('people.names', { ids: Array.from({ length: 201 }, (_, i) => `u-${i}`) }), 'BAD_REQUEST')
+  const create = (extra: Record<string, unknown>) => ({ type: 'mentor_resource', title: '面談の枠', requestId: 'req-00000001', ...extra })
+  assert.equal(ok('records.create', create({ requestId: 'r'.repeat(64) })).ok, true)
+  assert.equal(bad('records.create', create({ requestId: 'r'.repeat(65) })), 'BAD_REQUEST')
+  for (const title of ['', '   ', '二行の\n件名', 'x'.repeat(201)]) assert.equal(bad('records.create', create({ title })), 'BAD_REQUEST', JSON.stringify(title))
+  assert.equal(ok('records.create', create({ fields: { labels: ['営業', '至急'] } })).ok, true)
+  assert.equal(bad('records.create', create({ fields: { 'Bad-Name': 1 } })), 'BAD_REQUEST')
+  assert.equal(bad('records.create', create({ fields: { nested: { a: 1 } } })), 'BAD_REQUEST')
+  assert.equal(bad('records.count', { type: 'mentor_resource', by: 'Not A Field' }), 'BAD_REQUEST')
+  // Each new op's keys, exactly (the server's contract is compared below once it lists them).
+  assert.deepEqual(Object.fromEntries(PLUGIN_BRIDGE_V2_OPS.map(op => [op, bridgeArgKeys(op)])), {
+    'records.count': { keys: ['type', 'by', 'state', 'fields'], required: ['type'] },
+    'records.sum': { keys: ['type', 'field', 'by', 'state', 'fields'], required: ['type', 'field'] },
+    'people.names': { keys: ['ids'], required: ['ids'] },
+    'me.roles': { keys: [], required: [] },
+    'records.create': { keys: ['type', 'title', 'requestId', 'fields', 'links', 'folder'], required: ['type', 'title', 'requestId'] },
+  })
+  for (const extra of [{ state: 'done' }, { personal: true }, { members: ['u-1'] }, { place: 'company' }, { actor: { kind: 'ai' } }, { folder: '../x' }, { owner: 'u-1' }, { pluginId: 'other' }]) {
+    assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠', requestId: 'req-00000001', ...extra }), 'BAD_REQUEST', JSON.stringify(extra))
+  }
+})
+
+test('the app reads each server op with the keys the server\'s released contract lists (none more, at least its required ones)', () => {
+  const contract = JSON.parse(readFileSync(join(import.meta.dirname, '../../shared/types/operations-contract.json'), 'utf8')) as {
+    operations: Array<{ name: string; surfaces: string[]; input: { properties?: Record<string, unknown>; required?: string[] } }>
+  }
+  const bridgeOps = contract.operations.filter(o => o.surfaces.includes('bridge'))
+  // Every op the server answers on the bridge is one this app reads (an op it does not know would be refused here).
+  for (const o of bridgeOps) assert.ok((PLUGIN_BRIDGE_OPS as readonly string[]).includes(o.name), o.name)
+  for (const o of bridgeOps) {
+    const app = bridgeArgKeys(o.name as (typeof PLUGIN_BRIDGE_OPS)[number])
+    assert.deepEqual([...app.keys].sort(), Object.keys(o.input.properties ?? {}).sort(), `${o.name}: keys`)
+    // What the server requires, the app requires too (the app may ask more: records.act's expectedVersion, the engine's).
+    for (const k of o.input.required ?? []) assert.ok(app.required.includes(k), `${o.name}: ${k} required`)
+  }
 })
 
 function bridge(answer: { status: number; body: unknown } | 'down', kept = true) {

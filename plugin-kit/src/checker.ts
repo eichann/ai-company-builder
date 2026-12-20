@@ -22,7 +22,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, roleOfWho, validatePluginPackage, viaOf,
+  BRIDGE_OPS, PLUGIN_BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, viaOf,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
@@ -215,7 +215,7 @@ export function settingFindings(manifest: PluginManifest, pkg: PackageFiles): Fi
 /** A `call('op', {...})` in a screen's code: the op and the text of its arguments. */
 interface UiCall { file: string; line: number; op: string | null; args: string }
 
-const CALL_RE = /\bcall\s*\(\s*/g
+const CALL_RE = /\bcall\s*(?:\?\.\s*)?\(\s*/g
 /** The calls a screen's scripts make through `acb.call` (or any `.call(`/`call(` whose first argument is a quoted op). */
 export function uiCalls(file: string, text: string): UiCall[] {
   const out: UiCall[] = []
@@ -249,13 +249,26 @@ export function uiCalls(file: string, text: string): UiCall[] {
  */
 export const OPS_DECLARATION_RE = /acb-kit ops:\s*([a-z.]+(?:\s*,\s*[a-z.]+)*)/
 
-function unnamedOpFindings(file: string, text: string, lines: number[]): Finding[] {
-  const declared = OPS_DECLARATION_RE.exec(text)
-  if (declared) {
+/** An op newer than the screen's bridge version (`ui.bridge`): an app that shows the screen may not know it. */
+export function newerOpProblem(op: string, bridge: number): string | null {
+  const server = (PLUGIN_BRIDGE_OPS as readonly string[]).includes(op) ? bridgeVersionOf(op as (typeof PLUGIN_BRIDGE_OPS)[number]) : 1
+  return server > bridge ? `「${op}」は ui の bridge: ${server} の画面だけで使えます（この画面は bridge: ${bridge}。古いアプリが画面を出し、呼び出しで断られます）` : null
+}
+
+function unnamedOpFindings(file: string, text: string, lines: number[], bridge: number): Finding[] {
+  const all = [...text.matchAll(new RegExp(OPS_DECLARATION_RE.source, 'g'))]
+  if (all.length > 0) return all.flatMap(declared => {
     const line = text.slice(0, declared.index).split('\n').length
-    return declared[1].split(',').map(o => o.trim()).filter(o => !BRIDGE_OPS.includes(o))
-      .map(o => ({ rule: 'ui-op' as const, severity: 'error' as const, where: `${file}:${line}`, message: `宣言した「${o}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` }))
-  }
+    const ops = declared[1].split(',').map(o => o.trim())
+    return [
+      ...ops.filter(o => !BRIDGE_OPS.includes(o))
+        .map(o => ({ rule: 'ui-op' as const, severity: 'error' as const, where: `${file}:${line}`, message: `宣言した「${o}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })),
+      ...ops.filter(o => BRIDGE_OPS.includes(o)).flatMap(o => {
+        const problem = newerOpProblem(o, bridge)
+        return problem ? [{ rule: 'ui-op' as const, severity: 'error' as const, where: `${file}:${line}`, message: problem }] : []
+      }),
+    ]
+  })
   if (lines.length === 0) return []
   return [{
     rule: 'ui-op', severity: 'info', where: `${file}:${lines[0]}`,
@@ -287,6 +300,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     pluginActionsViaPlugin.set(an, (pluginActionsViaPlugin.get(an) ?? false) || (viaOf(a).includes('plugin') && a.approval !== 'prior'))
   }
   const opUses = manifest.uses?.operations ?? {}
+  const screenBridge = manifest.ui?.bridge ?? 1
   for (const f of pkg.files) {
     if (!f.path.startsWith('ui/')) continue
     const isScript = /\.(?:js|mjs)$/.test(f.path)
@@ -325,6 +339,8 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         out.push({ rule: 'ui-op', severity: 'error', where, message: `「${c.op}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })
         continue
       }
+      const newer = newerOpProblem(c.op, screenBridge)
+      if (newer) out.push({ rule: 'ui-op', severity: 'error', where, message: newer })
       // `key: 'x'`, `'key': 'x'` and `"key":"x"` alike.
       const lit = (key: string) => new RegExp(`(?:^|[\\s{,])['"]?${key}['"]?\\s*:\\s*['"\`]([A-Za-z0-9_]+)['"\`]`).exec(c.args)?.[1] ?? null
       if (c.op === 'records.query') {
@@ -350,7 +366,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         }
       }
     }
-    out.push(...unnamedOpFindings(f.path, text, unnamed))
+    out.push(...unnamedOpFindings(f.path, text, unnamed, screenBridge))
   }
   return out
 }
