@@ -1,0 +1,205 @@
+/**
+ * One occurrence, from the claim to the finish, as steps the host calls: `begin` once, then `tick` every few seconds
+ * (the Cloudflare host's alarm: the same call keeps the sandbox awake, stage 0 12-19) until it ends. Every step's state
+ * is `ActiveRun`, saved by the host between steps, so a Durable Object that is evicted resumes where it was.
+ *
+ * Rules (each in a test, server/tests/unit/cloud-runner.test.ts):
+ * - the stop: asked before the claim, every `stopEveryMs` while the AI works and right before the finish; stopped →
+ *   the AI is ended and nothing is finished;
+ * - the lease: renewed every `renewEveryMs`; a refused renew, or one that answers another generation, ends the AI and
+ *   nothing is finished (old results are never reported);
+ * - the deadline: the approved minutes from the run's first claim, less a minute, and never more than `maxMinutes`;
+ *   the CLI also runs under a hard `timeout` in the sandbox;
+ * - the procedure: the pinned Skill's files must match its fingerprint, or the AI is not started (a person looks);
+ * - the result: only a checked `{ title, summary }` goes back, never one that repeats a login; the subscription's
+ *   limit finishes as a temporary failure `QUOTA_WAIT` (the host then refuses starts until it passes);
+ * - the finish: once, at the claim's generation; an answer that was lost is looked up, never sent again (a step that
+ *   resumes after a finish was sent only looks up).
+ */
+import { parseJobRunResult } from '../../shared/core/jobs'
+import { secretIn } from '../../shared/core/secret-patterns'
+import type { RunnerCli, RunnerEnd } from '../../shared/types/cloud-runs'
+import { answerValue, inputFiles, readCliAnswer, runPrompt, RUN_SKILL_DIR } from './cli'
+import { utf8 } from './bytes'
+import { checkPinnedSkill } from './skill'
+import type { AcbApi, CliProvider, FinishBody, RunnerLog, Workspace } from './ports'
+
+/** The code ACB gets when the member's subscription has used up its limit (a temporary failure that waits). */
+export const QUOTA_WAIT_CODE = 'QUOTA_WAIT'
+
+export interface RunnerLimits {
+  /** The AI's minutes at most, whatever the grant says. */
+  maxMinutes: number
+  renewEveryMs: number
+  stopEveryMs: number
+}
+export const DEFAULT_LIMITS: RunnerLimits = { maxMinutes: 120, renewEveryMs: 60_000, stopEveryMs: 20_000 }
+/** The PC's app stops its AI a minute before the approved minutes run out; the runner does the same. */
+const DEADLINE_MARGIN_MS = 60_000
+/** A renew that got no answer is tried again at the next step while the lease has this much left. */
+const LEASE_SAFETY_MS = 90_000
+
+export interface ActiveRun {
+  occurrenceId: string
+  runId: string
+  generation: number
+  cli: RunnerCli
+  deadlineMs: number
+  leaseUntilMs: number
+  lastRenewMs: number
+  lastStopCheckMs: number
+  /** `finish-sent`: a finish left (its answer may have been lost) — from here only a lookup. */
+  phase: 'working' | 'finish-sent'
+  doneEnd?: RunnerEnd
+}
+
+export type Step =
+  | { kind: 'working'; run: ActiveRun }
+  | { kind: 'ended'; end: RunnerEnd; code: string | null; runId: string | null }
+
+export interface MachineDeps {
+  acb: AcbApi
+  workspace: Workspace
+  cli: CliProvider
+  deviceId: string
+  nowMs(): number
+  log: RunnerLog
+  /** Saves the run before a finish leaves (the host's storage), so a resumed step never sends it twice. */
+  save(run: ActiveRun): Promise<void>
+  limits?: Partial<RunnerLimits>
+}
+
+export function createRunMachine(deps: MachineDeps) {
+  const { acb, workspace, log } = deps
+  const limits = { ...DEFAULT_LIMITS, ...deps.limits }
+
+  function ended(end: RunnerEnd, runId: string | null, code: string | null = null): Step {
+    log.line('runner.run-ended', { end, run: runId, code })
+    return { kind: 'ended', end, code, runId }
+  }
+
+  /** The AI ended (whatever it was doing), then the end. */
+  async function stopWork(end: RunnerEnd, runId: string, code: string): Promise<Step> {
+    await workspace.stop().catch(() => undefined)
+    return ended(end, runId, code)
+  }
+
+  function carriesSecret(text: string): boolean {
+    return secretIn(text) !== null || deps.cli.secrets().some(v => v.length >= 12 && text.includes(v))
+  }
+
+  /** A finish already sent: what became of it, by its generation. Never a second send. */
+  async function lookUp(run: ActiveRun): Promise<Step> {
+    const looked = await acb.lookup(run.runId)
+    const now = looked && looked.status === 200 ? looked.data : null
+    return now && now.generation === run.generation && now.state === 'done'
+      ? ended(run.doneEnd ?? 'finished', run.runId, 'LOOKED_UP')
+      : ended('unknown', run.runId, 'FINISH_NOT_CONFIRMED')
+  }
+
+  /**
+   * The one way a finish leaves: a renew (the server's finish does not look at the lease, so a runner that slept past
+   * it must find out here) at the same generation, the stop, and — with no await after them — the deadline and the
+   * lease the renew answered; then the run is saved as sent, and one send.
+   */
+  async function finishOnce(run: ActiveRun, body: FinishBody, done: RunnerEnd): Promise<Step> {
+    const renewed = await acb.renew(run.runId, run.generation)
+    if (!renewed || renewed.status !== 200 || !renewed.data) return ended('lease-lost', run.runId, renewed?.code ?? 'NO_ANSWER')
+    if (renewed.data.generation !== run.generation) return ended('lease-lost', run.runId, 'GENERATION_CHANGED')
+    if (await acb.stopped()) return ended('stopped', run.runId, 'AI_STOPPED')
+    const nowMs = deps.nowMs()
+    if (nowMs >= run.deadlineMs) return ended('out-of-time', run.runId, 'TIME_LIMIT')
+    const lease = Date.parse(renewed.data.claimExpiresAt ?? '')
+    if (!(lease > nowMs)) return ended('lease-lost', run.runId, 'LEASE_RAN_OUT')
+    const sent: ActiveRun = { ...run, phase: 'finish-sent', doneEnd: done }
+    await deps.save(sent)
+    const answer = await acb.finish(run.runId, run.generation, body)
+    if (answer && answer.status >= 200 && answer.status < 300) return ended(done, run.runId)
+    if (answer && answer.status >= 400 && answer.status < 500) return ended('refused', run.runId, answer.code)
+    return lookUp(sent)
+  }
+
+  const toPerson = (run: ActiveRun, code: string) =>
+    finishOnce(run, { outcome: 'failed', failure: { class: 'bad-input', code } }, 'handed-to-person')
+
+  return {
+    /** Claim the occurrence the dispatch reserved and start the AI on it (or finish at once when there is nothing). */
+    async begin(occurrenceId: string): Promise<Step> {
+      if (await acb.stopped()) return ended('stopped', null, 'AI_STOPPED')
+      const claimed = await acb.claim(occurrenceId, deps.deviceId)
+      if (!claimed || (claimed.status !== 200 && claimed.status !== 201) || !claimed.data) return ended('refused', null, claimed?.code ?? 'NO_ANSWER')
+      const c = claimed.data
+      const nowMs = deps.nowMs()
+      const minutes = Math.min(limits.maxMinutes, Math.max(0, c.minutes))
+      const run: ActiveRun = {
+        occurrenceId, runId: c.runId, generation: c.generation, cli: deps.cli.cli,
+        deadlineMs: Date.parse(c.createdAt) + minutes * 60_000 - DEADLINE_MARGIN_MS,
+        leaseUntilMs: Date.parse(c.claimExpiresAt ?? '') || nowMs, lastRenewMs: nowMs, lastStopCheckMs: nowMs, phase: 'working',
+      }
+      log.line('runner.claimed', { run: run.runId, generation: run.generation, inputs: c.inputs.length, minutes })
+
+      if (c.inputs.length === 0) return finishOnce(run, { outcome: 'done', jobResult: 'nothing' }, 'nothing-found')
+      if (nowMs >= run.deadlineMs) return ended('out-of-time', run.runId, 'TIME_LIMIT')
+
+      // The procedure, at the version the job was approved with, or the AI is not started.
+      if (!c.procedure || c.procedure.source !== 'shelf_skill') return toPerson(run, 'SKILL_SOURCE_NOT_SUPPORTED')
+      const files = await acb.skillFiles(c.procedure)
+      if (!files) return toPerson(run, 'SKILL_NOT_AVAILABLE')
+      const skill = await checkPinnedSkill(c.procedure, files)
+      if (!skill.ok) return toPerson(run, skill.code)
+
+      try {
+        await workspace.prepare([
+          ...files.map(f => ({ path: `${RUN_SKILL_DIR}/${f.path}`, bytes: f.bytes })),
+          ...inputFiles(c.inputs).map(f => ({ path: f.path, bytes: utf8(f.text) })),
+        ])
+        await workspace.start(deps.cli.command(runPrompt(c.inputs.length), (run.deadlineMs - deps.nowMs()) / 1000))
+      } catch {
+        await workspace.stop().catch(() => undefined)
+        return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')
+      }
+      log.line('runner.ai-started', { run: run.runId, cli: run.cli })
+      return { kind: 'working', run }
+    },
+
+    /** One step while the AI works: the deadline, the stop, the lease, then whether the AI has answered. */
+    async tick(current: ActiveRun): Promise<Step> {
+      if (current.phase === 'finish-sent') return lookUp(current)
+      const run = { ...current }
+      const nowMs = deps.nowMs()
+      if (nowMs >= run.deadlineMs) return stopWork('out-of-time', run.runId, 'TIME_LIMIT')
+      if (nowMs - run.lastStopCheckMs >= limits.stopEveryMs) {
+        if (await acb.stopped()) return stopWork('stopped', run.runId, 'AI_STOPPED')
+        run.lastStopCheckMs = nowMs
+      }
+      if (nowMs - run.lastRenewMs >= limits.renewEveryMs) {
+        const renewed = await acb.renew(run.runId, run.generation)
+        if (renewed === null) {
+          if (run.leaseUntilMs - nowMs < LEASE_SAFETY_MS) return stopWork('lease-lost', run.runId, 'NO_ANSWER')
+        } else if (renewed.status !== 200 || !renewed.data) {
+          return stopWork('lease-lost', run.runId, renewed.code ?? 'RENEW_REFUSED')
+        } else if (renewed.data.generation !== run.generation) {
+          return stopWork('lease-lost', run.runId, 'GENERATION_CHANGED')
+        } else {
+          run.lastRenewMs = nowMs
+          run.leaseUntilMs = Date.parse(renewed.data.claimExpiresAt ?? '') || nowMs
+        }
+        // A renew that answered late may have crossed the deadline.
+        if (deps.nowMs() >= run.deadlineMs) return stopWork('out-of-time', run.runId, 'TIME_LIMIT')
+      }
+
+      const work = await workspace.poll()
+      if (work.state === 'running') return { kind: 'working', run }
+      if (work.state === 'lost') return ended('work-lost', run.runId, 'WORK_LOST')
+
+      const answer = readCliAnswer(run.cli, work)
+      if (answer.kind === 'quota') return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: QUOTA_WAIT_CODE } }, 'quota-wait')
+      if (answer.kind === 'failed') return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: answer.code } }, 'temporary-failure')
+      // Only the checked shape goes back, never one that repeats a login. Inputs were found: 「nothing」 is not an answer.
+      const result = parseJobRunResult(answerValue(answer.text))
+      if (result === null || result === 'nothing') return toPerson(run, 'RESULT_NOT_A_RESULT')
+      if (carriesSecret(`${result.title}\n${result.summary ?? ''}`)) return toPerson(run, 'RESULT_HAS_SECRET')
+      return finishOnce(run, { outcome: 'done', jobResult: result }, 'finished')
+    },
+  }
+}
