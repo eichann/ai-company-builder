@@ -1300,6 +1300,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     groups: createGroupService({ ...repos, ...shared }),
     // 「任せた仕事」 (built above).
     works,
+    // 任せた仕事's hand-over, one sweep per company (lib/work-handover-schedule.ts): never runs a work here.
+    worksSweep: async () => { for (const id of repos.companies.allIds()) await works.sweep(id) },
     // The phone page's one door to the 任せた仕事 operations (services/works/operations/): session only, never an approval.
     phoneDoor: createPhoneDoor({ works, log: safeLog }),
     jobs,

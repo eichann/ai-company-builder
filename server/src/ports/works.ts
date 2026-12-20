@@ -44,6 +44,8 @@ export interface WorkRepository {
   ofUser(companyId: string, userId: string, limit: number): WorkRow[]
   /** The works a member checks that are not theirs, newest first (at most `limit`). */
   ofChecker(companyId: string, userId: string, limit: number): WorkRow[]
+  /** A company's works in one of `states` (the hand-over's sweep), oldest first, at most `limit`. */
+  inStates(companyId: string, states: readonly WorkState[], limit: number): WorkRow[]
   /** How many of a member's works are not finished. */
   openCount(companyId: string, userId: string): number
   /**
@@ -51,4 +53,30 @@ export interface WorkRepository {
    * someone moved it first.
    */
   move(companyId: string, id: string, version: number | null, from: readonly WorkState[], change: WorkChange, at: string): boolean
+}
+
+/**
+ * The hand-over to the cloud (the contract the dispatch implements; クラウド実行). ACB hands a 任せた仕事 to the member's own
+ * cloud runner **through the dispatch** — the server itself never runs it. Asked only for a work the member allowed in the
+ * cloud, connected for, whose kind may leave the PC, when no PC holds it, and while their unattended AI is not stopped.
+ *
+ * `offer` must be idempotent per (`workId`, `version`): asked twice (a lost answer, two servers), the same answer. A throw
+ * counts as not taken (the next sweep asks again). `taken: false` carries a short code (`BUSY`, `QUOTA_WAIT`,
+ * `NOT_CONNECTED`, `OUTSIDE_WINDOW`, …) — never words, never the work's text.
+ */
+export interface WorkCloudOffer {
+  companyId: string
+  userId: string
+  workId: string
+  /** The work's version when offered: the dispatch's claim names it, and a work moved since is not run. */
+  version: number
+}
+export type WorkCloudAnswer = { taken: true } | { taken: false; code: string }
+// The way back (the dispatch's runner route calls the works service, never this port): `cloudMayContinue(companyId, workId)`
+// before each step and before the result — false once stopped, the member's AI stopped, or the work moved — and
+// `cloudReturned(companyId, workId, 'finished' | 'gave_back', progress?)` at the end.
+export interface WorkCloudHandoff {
+  /** Does the member have their own subscription connected to their runner? (ACB knows only that, never the login.) */
+  connected(companyId: string, userId: string): boolean
+  offer(offer: WorkCloudOffer): Promise<WorkCloudAnswer>
 }

@@ -145,6 +145,25 @@ export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; conf
   }
 }
 
+/** How long a PC's hold on a running work lasts without a word from it (its report renews it). */
+export const WORK_PC_LEASE_MS = 2 * 60_000
+/**
+ * How long an 「自動」 work that no PC has taken yet waits for the member's PC before the cloud may take it (a work the PC
+ * held and let go — closed, or ［クラウドで続行］ — goes at once; a 「クラウド」 work goes at once).
+ */
+export const WORK_PC_GRACE_MS = 10 * 60_000
+
+/** A runner's progress report, checked (null: not one). */
+export function parseWorkProgress(raw: unknown): WorkProgress | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const p = raw as Record<string, unknown>
+  const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000
+  if (!count(p.done) || !(p.total === null || p.total === undefined || count(p.total))) return null
+  if (typeof p.unit !== 'string' || p.unit.length < 1 || p.unit.length > 4 || /[\r\n\u0000]/.test(p.unit)) return null
+  if (!(p.step === null || p.step === undefined || (typeof p.step === 'string' && p.step.length >= 1 && p.step.length <= 10 && !/[\r\n\u0000]/.test(p.step)))) return null
+  return { done: p.done as number, total: (p.total as number | null | undefined) ?? null, unit: p.unit, step: (p.step as string | null | undefined) ?? null }
+}
+
 /**
  * Why the cloud cannot take a work now (a code; the words are `WORK_CLOUD_REASON_WORDS`), or null when it may. Checked in
  * this order, so the member reads the first thing to do.
