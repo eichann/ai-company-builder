@@ -4,7 +4,7 @@
 // use of the connector runs now (named by the connector's label), its roles, its steps, and — when its
 // use has records — its 読み替え表 and import, then the history. A business has no key or readers of its
 // own: those are its connector's, on 「つなぎ先」 (the dependency points one way: business → connector).
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { ArrowsClockwise } from '@phosphor-icons/react'
@@ -116,12 +116,9 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
   // A version no longer usable (not on the shelf) is not among current.versions: start from the newest usable one,
   // or the select shows that one while saving would send the unusable version back (12/20, 法人営業 0.4.1 → 0.4.3).
   const usableInstalled = install && current.versions.some((v) => v.version === install.version) ? install.version : undefined
-  const [version, setVersion] = useState<string>(usableInstalled ?? latest?.version ?? '')
-  useEffect(() => {
-    if (version && current.versions.some((v) => v.version === version)) return
-    const next = usableInstalled ?? latest?.version
-    if (next && next !== version) setVersion(next)
-  }, [current.versions, usableInstalled, latest?.version, version])
+  const [chosenVersion, setVersion] = useState<string>(usableInstalled ?? latest?.version ?? '')
+  // What is shown is what is saved: a choice no longer among the versions falls back to a usable one.
+  const version = current.versions.some((v) => v.version === chosenVersion) ? chosenVersion : (usableInstalled ?? latest?.version ?? '')
   // 仕事: a kind of work an event starts, as the version declares it (an older server does not say: shown when it uses a connector).
   const startsWorks = uses !== null && (pkg?.works === undefined || pkg.works.some((w) => w.startOn.length > 0))
   const tabs = businessTabs(mapped && !!install, startsWorks, audienceKey(companyId, current) !== null)
