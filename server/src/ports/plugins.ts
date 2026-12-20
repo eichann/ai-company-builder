@@ -133,6 +133,16 @@ export interface PluginPolicyAckRow {
   acknowledgedAt: string
 }
 
+/** A company's batch setting of one money field (plugin_money_batches); kept values, read through `parseMoneyBatchSetting`. */
+export interface PluginMoneyBatchRow {
+  pluginId: string
+  field: string
+  thresholdYen: number
+  window: string
+  updatedBy: string
+  updatedAt: string
+}
+
 export type PluginOperationState = 'pending' | 'sent-unknown' | 'external-ok' | 'applied' | 'observed' | 'failed'
 
 /** 操作の控え: one write of a typed operation, recorded before it is sent. */
@@ -308,6 +318,10 @@ export interface PluginRepository {
   policyAcks(pluginId: string): PluginPolicyAckRow[]
   /** Record acknowledgements (replacing a field's earlier one) and a history row (one transaction). */
   addPolicyAcks(rows: PluginPolicyAckRow[], history: PluginHistoryRow): void
+  /** The batch settings of the plugin's money fields (「見込みの金額はまとめて承認」). */
+  moneyBatches(pluginId: string): PluginMoneyBatchRow[]
+  /** Set (`row`) or clear (null) one field's batch setting and add a history row (one transaction). */
+  saveMoneyBatch(pluginId: string, field: string, row: PluginMoneyBatchRow | null, history: PluginHistoryRow): void
   insertOperation(row: PluginOperationRow): void
   /**
    * Move an operation on (only its state, reason, record version, undone_by,

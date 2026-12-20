@@ -58,6 +58,7 @@ import { hashCanonical as fixedHash } from '../lib/content-hash'
 import { logError, logId, logCode } from '../lib/error-log'
 import type { Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
+import { approveShown, approvedText } from './approved-content'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
@@ -81,7 +82,7 @@ export const APPROVER_CANNOT_READ = { error: '承認する人がこの記録を�
 /** The ledger note when a create is found to be the same as an existing record (never names it: the link holds it). */
 export const SAME_AS_NOTE = 'すでにある記録と同じため、作りませんでした'
 /** Codes of executeApproved meaning "what was approved no longer matches": the request is used up as stale. */
-const STALE_CODES = new Set(['CHANGED_OUTSIDE', 'APPROVAL_STALE', 'VERSION_CONFLICT', 'ACCOUNT_CHANGED', 'NOT_LINKED'])
+export const STALE_CODES: ReadonlySet<string> = new Set(['CHANGED_OUTSIDE', 'APPROVAL_STALE', 'VERSION_CONFLICT', 'ACCOUNT_CHANGED', 'NOT_LINKED'])
 const LIST_MAX = 50
 const PRECEDENTS_SHOWN = 5
 const SCAN_MAX = 2000
@@ -937,10 +938,12 @@ export function createApprovalService(deps: ApprovalDeps) {
         const reason = (b.reason as string).normalize('NFC')
         const approving = approvalNext(a.state, 'approve')
         if (!approving.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
-        const match = fixed.matches(member.companyId, 'approval', a.row.id, b.hash)
-        if (!match.ok) return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' })
+        // The approved-content gate (approved-content.ts): the hash the approver was shown must be the newest version's,
+        // and what runs is built from that version's text alone — one approval or each item of a batch (approval-batches.ts).
+        const shownOk = approveShown(fixed, member.companyId, 'approval', a.row.id, b.hash)
+        if (!shownOk.ok) return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' })
         let fixedPayload: ApprovalPayload
-        try { fixedPayload = JSON.parse(match.row.canonical) as ApprovalPayload } catch { return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' }) }
+        try { fixedPayload = JSON.parse(approvedText(shownOk.approved, member.companyId)) as ApprovalPayload } catch { return refuse('conflict', CONTENT_CHANGED_TEXT, { code: 'CONTENT_CHANGED' }) }
         if (isSkillSharePayload(fixedPayload) !== (route.skillShare === true)) {
           return route.skillShare === true
             ? refuse('bad-request', 'Skill のお願いではありません', { code: 'NOT_A_SKILL_SHARE' })

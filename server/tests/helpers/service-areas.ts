@@ -56,7 +56,7 @@ export const AREAS = {
   },
   approvals: {
     label: '承認',
-    files: ['approvals', 'approval-access', 'approved-content', 'fixed-payloads'],
+    files: ['approvals', 'approval-access', 'approval-batches', 'approved-content', 'fixed-payloads'],
   },
   notices: {
     label: '知らせ',

@@ -239,3 +239,47 @@ export interface MySkillAsk {
   reason: string | null
   at: string
 }
+
+/**
+ * 「見込みの金額はまとめて承認」 (shared/core/money-batch.ts; services/approval-batches.ts): the small money changes waiting
+ * for the viewer, one card per window (a day, a week). Each item is an ordinary approval request; the card only lets the
+ * approver decide several at once with one reason.
+ *   GET  /approval-batches                         the viewer's cards
+ *   POST /approval-batches/:key/approve   { items: [{ id, hash }], reason }   approve all or some (each its own hash)
+ *   POST /approval-batches/:key/send-back { ids, reason }                     send some back
+ */
+export interface ApprovalBatchItem {
+  approvalId: string
+  /** The hash the card shows: approving sends it back, so only what was shown is approved. */
+  hash: string
+  recordId: string | null
+  recordTitle: string | null
+  changes: ApprovalFieldView[]
+  requestedBy: string
+  requestedByAi: boolean
+  /** The requester's (or their AI's) reason, as written. */
+  proposedReason: string | null
+  createdAt: string
+}
+
+export interface ApprovalBatchCard {
+  /** `day:2026-12-20` / `week:2026-12-14` (the window and its first day). */
+  key: string
+  /** 「12月20日の分」. */
+  title: string
+  items: ApprovalBatchItem[]
+}
+
+/** What happened to one item of a batch: approved and sent, or why not. `send`: 送れた / 送れていない / 分からない. */
+export interface ApprovalBatchResult {
+  approvalId: string
+  /**
+   * approved — approved, and it went out; failed — approved, but it did not go out or it is not known whether it did (never
+   * sent again by ACB); stale — what was approved no longer matched (nothing sent); not-in-batch — no longer small enough or
+   * not this card's (nothing done: approve it on its own); refused — nothing done (the reason in `error`, still pending
+   * when it was); sent-back — sent back to the requester.
+   */
+  result: 'approved' | 'failed' | 'stale' | 'not-in-batch' | 'refused' | 'sent-back'
+  send: 'sent' | 'not-sent' | 'unknown'
+  error: string | null
+}
