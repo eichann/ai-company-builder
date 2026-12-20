@@ -69,7 +69,8 @@ export type WorkCreateResult =
   | { success: true; work: { id: string; state: string; line: string } }
   | { success: false; offline: boolean; code: string | null; error: string }
 
-export const WORKS_OFFLINE_TEXT = 'サーバーにつながりませんでした。何も任せていません。もう一度お試しください。'
+/** An answer that did not come: whether it was handed is not known; the same card pressed again makes no second work. */
+export const WORKS_OFFLINE_TEXT = '任せられたか確かめられませんでした。少し待ってから、同じカードでもう一度押してください（2つにはなりません）。'
 
 /** 「任せる案」. It waits for the member's ［任せる］ or ［やめる］. */
 export const WORK_PROPOSAL_CARD = appCardKind({ partType: WORK_PROPOSAL_PART_TYPE, idPrefix: 'work-proposal', field: 'workProposals', read: readWorkProposalCard, awaitsAnswer: true, askedName: '任せる案' })

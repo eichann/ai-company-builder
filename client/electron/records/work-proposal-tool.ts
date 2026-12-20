@@ -10,7 +10,8 @@ import {
 import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import { recordToolDisplay } from '../../shared/acb-tool-displays'
 import { MEMBER_ID_RE } from '../../shared/ask-proposals'
-import { WORK_PROPOSAL_CARD, type WorkProposalCardRef } from '../../shared/work-proposals'
+import { WORK_PROPOSAL_CARD, workInputOfCard, type WorkProposalCardRef } from '../../shared/work-proposals'
+import { parseWorkInput } from '../../../shared/core/works'
 import type { RecordToolDescriptor, RecordToolProvider } from './tools'
 
 export const WORK_PROPOSAL_TOOL_NAME = 'works_propose'
@@ -62,6 +63,8 @@ export function workProposalProvider(companyId: string, ctx: WorkProposalContext
       instructions: WORK_PROPOSAL_INSTRUCTIONS,
       async execute(name, raw) {
         if (name !== SPEC.name) return JSON.stringify({ error: 'この道具はありません。' })
+        // A token renewed after the member's turn (no longer their own words): no card any more.
+        if (access.memberTurn !== true) return JSON.stringify({ error: 'メンバーが頼んだときだけ使えます。', code: 'NOT_ASKED' })
         const parsed = SPEC.schema.safeParse(raw ?? {})
         if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。', code: 'BAD_INPUT' })
         const input = parsed.data as Input
@@ -70,6 +73,8 @@ export function workProposalProvider(companyId: string, ctx: WorkProposalContext
           inputs: [...new Set(input.inputs.map(p => p.trim()).filter(p => p.length > 0))], doneWhen: input.doneWhen.trim(), due: input.due,
           checker: input.checker, place: input.place ?? WORK_PLACE_DEFAULT, kind: input.kind, at: now().toISOString(),
         }
+        // Exactly what the press will send must parse (blank words, an impossible date, an empty folder): else no card.
+        if (!parseWorkInput(workInputOfCard(card)).ok) return JSON.stringify({ error: '入力が正しくありません。', code: 'BAD_INPUT' })
         onAppCard(appCardPart(WORK_PROPOSAL_CARD, card))
         return JSON.stringify({
           proposed: true,

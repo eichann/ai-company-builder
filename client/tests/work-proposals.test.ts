@@ -54,7 +54,18 @@ test('AI は案を出すだけで、何も作らない（サーバーを呼ば�
   assert.deepEqual(cards[0], { id: 'card-1', companyId: 'co', conversationId: 'conv-1', ...INPUT, at: '2026-12-20T10:00:00.000Z' })
   assert.equal((await run({ ...INPUT, title: '一行目\n二行目' })).code, 'BAD_INPUT')
   assert.equal((await run({ ...INPUT, place: 'server' })).code, 'BAD_INPUT')
+  // What the press would send must parse too: blank words, an impossible date, a folder that is only slashes.
+  for (const bad of [{ title: '   ' }, { due: '2026-02-31' }, { inputs: ['/'] }]) assert.equal((await run({ ...INPUT, ...bad })).code, 'BAD_INPUT', JSON.stringify(bad))
   assert.equal(cards.length, 1)
+})
+
+test('通行証が本人の言葉でなくなった後（作り直された後）は、出した道具でもカードを出さない', async () => {
+  const { access } = fakeAccess()
+  const cards: unknown[] = []
+  const made = await workProposalProvider('co', { conversationId: 'conv-1', onAppCard: p => { cards.push(p) } })(access)
+  ;(access as { memberTurn?: boolean }).memberTurn = false
+  assert.equal((JSON.parse(await made!.execute('works_propose', INPUT)) as { code?: string }).code, 'NOT_ASKED')
+  assert.equal(cards.length, 0)
 })
 
 test('保存されたカードは厳しく読む（形の違うものは描かない・残さない）', () => {
@@ -80,7 +91,7 @@ test('［任せる］は本人のセッションで、カードどおりの内�
   assert.equal(sent[0].cookie, 's=1')
   assert.deepEqual(sent[0].body, { ...INPUT, place: 'pc', source: 'chat', conversationId: 'conv-1', ref: 'card-1', confirm: true })
   // Never from here: a phone draft, a press that does not hand over, a bad shape, another company id's shape.
-  for (const bad of [{ ...workInputOfCard(card), source: 'phone', conversationId: null }, { ...workInputOfCard(card), confirm: false }, { ...workInputOfCard(card), place: 'server' }]) {
+  for (const bad of [{ ...workInputOfCard(card), source: 'phone', conversationId: null }, { ...workInputOfCard(card), confirm: false }, { ...workInputOfCard(card), place: 'server' }, { ...workInputOfCard(card), ref: null }]) {
     assert.equal((await api.create('co', bad)).success, false)
   }
   assert.equal((await api.create('../co', workInputOfCard(card))).success, false)

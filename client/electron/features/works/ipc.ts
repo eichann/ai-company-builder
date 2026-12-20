@@ -25,7 +25,7 @@ export function createWorksApi(deps: WorksDeps) {
     /** The card's ［任せる］: checked here for shape first (nothing else is sent); the server decides the rest. */
     async create(companyId: unknown, input: unknown): Promise<WorkCreateResult> {
       const parsed = parseWorkInput(input)
-      if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || !parsed.ok || parsed.input.source !== 'chat' || !parsed.confirm) return BAD_INPUT
+      if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || !parsed.ok || parsed.input.source !== 'chat' || !parsed.confirm || parsed.input.ref === null) return BAD_INPUT
       const base = deps.baseUrl().replace(/\/+$/, '')
       const cookies = deps.cookies()
       if (!base || cookies.length === 0) return OFFLINE
@@ -51,7 +51,7 @@ export function createWorksApi(deps: WorksDeps) {
       log.warn('[works] answered', { status, code: logAnswerCode(code) })
       // A server before 任せた仕事: said as such, never as an error code.
       if (status === 404 && code === null) return { success: false, offline: false, code: 'WORKS_NOT_SUPPORTED', error: 'この会社のサーバーでは、まだ仕事を任せられません（サーバーの更新が必要です）。' }
-      if (status >= 500) return { success: false, offline: true, code, error: `サーバーでエラーが起きました（HTTP ${status}）。何も任せていません。` }
+      if (status >= 500) return { success: false, offline: true, code, error: WORKS_OFFLINE_TEXT }
       // The server's own refusal is plain Japanese already (its words, never a value the card sent).
       const error = typeof json?.error === 'string' && json.error.length <= 300 ? json.error : '任せられませんでした。'
       return { success: false, offline: false, code, error }
