@@ -1,0 +1,329 @@
+{
+  "operations": [
+    {
+      "name": "records.query",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "state": {},
+          "fields": {},
+          "linkedTo": {},
+          "link": {},
+          "sort": {},
+          "text": {},
+          "limit": {},
+          "offset": {},
+          "countOnly": {}
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "RecordQueryResult"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.get",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recordId"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "RecordDetail"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.act",
+      "kind": "declared-action",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "expectedVersion": {},
+          "note": {},
+          "args": {},
+          "links": {},
+          "decision": {}
+        },
+        "required": [
+          "recordId",
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ record, entry }"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "approvals.request",
+      "kind": "approval-request",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 202,
+        "shape": "{ outcome: 'approval-requested', approval, existing }"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "works.list",
+      "kind": "read",
+      "surfaces": [
+        "phone"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "mine",
+              "check"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "WorkListAnswer"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "works.request",
+      "kind": "declared-action",
+      "surfaces": [
+        "phone"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "words": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "doneWhen": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "due": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "place": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "pc",
+              "cloud"
+            ]
+          },
+          "ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,100}$"
+          }
+        },
+        "required": [
+          "words",
+          "doneWhen",
+          "ref"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "WorkView"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "works.confirm",
+      "kind": "declared-action",
+      "surfaces": [
+        "phone"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "workId": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "place": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "pc",
+              "cloud"
+            ]
+          }
+        },
+        "required": [
+          "workId",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "WorkView"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "works.drop",
+      "kind": "declared-action",
+      "surfaces": [
+        "phone"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "workId": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "workId",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "WorkView"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "works.stop",
+      "kind": "declared-action",
+      "surfaces": [
+        "phone"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "workId": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "workId"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "WorkView"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    }
+  ]
+}

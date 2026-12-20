@@ -160,6 +160,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/jobs/cloud-dispatch.ts': 1,
     'services/jobs/cloud-handover.ts': 2,  // cloud-handover (the PC's ［クラウドで続ける］), job-step (the PC's run confirms a step)
     'services/jobs/cloud-runs.ts': 1,      // cloud-run: every call of the runner's own route (claim, stop, renew, skill, minutes, finish)  // cloud-run: a member whose unattended runs are stopped is never handed an occurrence
+    'services/works/works.ts': 2,          // unattended-run: a 任せた仕事's cloud reason, and the PC's take / report and the hand-over (stoppedNow)
   }
   it('判定を聞く所は、ファイルごとに数えて決めたとおり（1つでも外すと落ちる）', () => {
     const asks = /aiStopCovers\(|\baiStopped\(|\bstoppedForAi\(|\baiStop\(/

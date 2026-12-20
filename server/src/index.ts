@@ -8,6 +8,7 @@ import { scheduleAgentEventRetention } from './lib/agent-event-retention'
 import { scheduleMailBodyRetention } from './lib/mail-body-retention'
 import { scheduleAccessLogRetention } from './lib/plugin-access-log-retention'
 import { scheduleServerClock } from './lib/server-clock-schedule'
+import { scheduleWorkHandover } from './lib/work-handover-schedule'
 import { startLoadLog } from './lib/load-log'
 import { services } from './composition'
 import { CLOCK_INTERVAL_MS } from './services/server-clock'
@@ -153,6 +154,8 @@ scheduleAccessLogRetention(() => services.pluginCalls.cleanupAccessLog())
 void services.indexCompaniesWithoutFolder()
 // The server clock (notifications.md "The server clock"): one per server process; it never runs the AI.
 scheduleServerClock(() => services.serverClock.runOnce(), { intervalMs: CLOCK_INTERVAL_MS })
+// 任せた仕事's hand-over (services/works): a lapsed PC hold waits again; the cloud is offered what it may take (never run here).
+scheduleWorkHandover(() => services.worksSweep())
 // One `[load]` line a minute: event-loop delay, CPU, requests, memory, db / git / ext time
 // (lib/load-log.ts, server.md "Request log"). Its timer is unref'd.
 startLoadLog()

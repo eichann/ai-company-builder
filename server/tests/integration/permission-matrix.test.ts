@@ -191,6 +191,9 @@ const REVISE_INPUT = {
   readRecords: false, mailDrafts: false, minutes: 15, missed: { policy: 'skip', expiresAfterMinutes: 1440 },
 }
 const OTHER_PROPOSAL = `jp.${'e'.repeat(32)}`
+/** A 任せた仕事 of the other company, asked by this company's owner (who is also there): the cross axis's worst case. */
+const OTHER_WORK = `wk_${'e'.repeat(32)}`
+const NO_SUCH_WORK = `wk_${'0'.repeat(32)}`
 const OTHER_PLAN = `bp_${'e'.repeat(32)}`
 const OTHER_EXECUTION = `bx_${'e'.repeat(32)}`
 const NO_SUCH_LINE_PLAN = `bl_${'0'.repeat(32)}`
@@ -316,6 +319,18 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/job-candidates/:candidateId/revise', w => ({ path: `${C(w)}/me/job-candidates/${NO_SUCH_CANDIDATE}/revise`, body: {} }), [400, 400, 400, 400, 404, 401], 'no fingerprint'),
   r('POST /api/companies/:companyId/me/job-candidates/:candidateId/submit', w => ({ path: `${C(w)}/me/job-candidates/${NO_SUCH_CANDIDATE}/submit`, body: {} }), [400, 400, 400, 400, 404, 401], 'no fingerprint'),
   r('GET /api/companies/:companyId/me/job-proposals', w => ({ path: `${C(w)}/me/job-proposals` }), MEMBERS),
+  // 「任せた仕事」 (routes/works.ts): every member's own; anyone else's is the one 404; the session only.
+  r('POST /api/companies/:companyId/phone/ops/:name', w => ({ path: `${C(w)}/phone/ops/works.stop`, body: { workId: NO_SUCH_WORK } }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works` }), MEMBERS),
+  r('POST /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works`, body: {} }), [400, 400, 400, 400, 404, 401], 'no title'),
+  r('GET /api/companies/:companyId/me/works/:workId', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/confirm', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/confirm`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/drop', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/drop`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/stop', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/stop` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/claim', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/claim`, body: { leaseId: 'x' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/report', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/report`, body: { leaseId: 'x' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/finish', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/finish`, body: { leaseId: 'x' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/release', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/release`, body: { leaseId: 'x' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/job-proposals/:proposalId/withdraw', w => ({ path: `${C(w)}/me/job-proposals/${NO_SUCH_PROPOSAL}/withdraw` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/job-proposals', w => ({ path: `${C(w)}/job-proposals` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/job-proposals/:proposalId/return', w => ({ path: `${C(w)}/job-proposals/${NO_SUCH_PROPOSAL}/return`, body: {} }), [400, 400, 403, 403, 404, 401], 'no reason'),
@@ -719,6 +734,9 @@ const MATRIX: Row[] = [
   // The outsider owns another company: an owner / admin anywhere reads the guide (it is the same for every company).
   r('GET /manual-admin', () => ({ path: '/manual-admin' }), [301, 301, 404, 404, 301, 401], 'the administrator guide, for owners and admins of any company; anyone else signed in gets the 404 of a path that names nothing; /manual-admin → /manual-admin/index.html'),
   r('GET /manual-admin/*', () => ({ path: '/manual-admin/index.html' }), [200, 200, 404, 404, 200, 401], 'the administrator guide (built from manual-admin/ for this test): owners and admins of this or another company (the outsider owns one); a member or 部署の管理役 gets 404, as for a page that does not exist; none without a session'),
+  // The phone page (routes/phone.ts): any signed-in account opens its files (what it shows is each company's own, by session).
+  r('GET /m', () => ({ path: '/m' }), [200, 200, 200, 200, 200, 401], 'the phone page, for any signed-in account; none without a session'),
+  r('GET /m/*', () => ({ path: '/m/phone.js' }), [200, 200, 200, 200, 200, 401], 'the phone page\'s fixed files, for any signed-in account; none without a session'),
   r('GET /api/google-picker', () => ({ path: '/api/google-picker' }), [200, 200, 200, 200, 200, 200], 'public: the static Picker page; it holds no secret (the pick ticket is in the URL fragment)'),
   r('POST /api/google-picker/config', () => ({ path: '/api/google-picker/config', body: {} }), [410, 410, 410, 410, 410, 410], 'public: the one-time pick ticket is the proof; no ticket, nothing'),
   r('POST /api/google-picker/result', () => ({ path: '/api/google-picker/result', body: {} }), [410, 410, 410, 410, 410, 410], 'public: the one-time pick ticket is the proof; no ticket, nothing'),
@@ -1100,6 +1118,14 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/jobs/:jobId/pause', (w, id) => ({ path: `${C(w)}/jobs/${id}/pause` }), w => w.other.job, NO_SUCH_JOB),
   x('POST /api/companies/:companyId/jobs/:jobId/resume', (w, id) => ({ path: `${C(w)}/jobs/${id}/resume` }), w => w.other.job, NO_SUCH_JOB),
   x('POST /api/companies/:companyId/me/jobs/:jobId/accept', (w, id) => ({ path: `${C(w)}/me/jobs/${id}/accept`, body: { version: 1 } }), w => w.other.job, NO_SUCH_JOB),
+  x('GET /api/companies/:companyId/me/works/:workId', (w, id) => ({ path: `${C(w)}/me/works/${id}` }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/confirm', (w, id) => ({ path: `${C(w)}/me/works/${id}/confirm`, body: { version: 1 } }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/drop', (w, id) => ({ path: `${C(w)}/me/works/${id}/drop`, body: { version: 1 } }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/stop', (w, id) => ({ path: `${C(w)}/me/works/${id}/stop` }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/claim', (w, id) => ({ path: `${C(w)}/me/works/${id}/claim`, body: { leaseId: 'x' } }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/report', (w, id) => ({ path: `${C(w)}/me/works/${id}/report`, body: { leaseId: 'x' } }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/finish', (w, id) => ({ path: `${C(w)}/me/works/${id}/finish`, body: { leaseId: 'x' } }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/release', (w, id) => ({ path: `${C(w)}/me/works/${id}/release`, body: { leaseId: 'x' } }), () => OTHER_WORK, NO_SUCH_WORK),
   x('GET /api/companies/:companyId/me/job-candidates/:candidateId', (w, id) => ({ path: `${C(w)}/me/job-candidates/${id}` }), () => OTHER_CANDIDATE, NO_SUCH_CANDIDATE),
   x('POST /api/companies/:companyId/me/job-candidates/:candidateId/discard', (w, id) => ({ path: `${C(w)}/me/job-candidates/${id}/discard` }), () => OTHER_CANDIDATE, NO_SUCH_CANDIDATE),
   x('POST /api/companies/:companyId/me/job-candidates/:candidateId/revise', (w, id) => ({ path: `${C(w)}/me/job-candidates/${id}/revise`, body: { fingerprint: 'sha256:f', input: REVISE_INPUT } }), () => OTHER_CANDIDATE, NO_SUCH_CANDIDATE),
@@ -1215,6 +1241,7 @@ const CROSS: CrossRow[] = [
  * other route with a parameter beyond the company must have a CROSS row.
  */
 const NOT_OBJECT_IDS: Record<string, string> = {
+  'POST /api/companies/:companyId/phone/ops/:name': 'an operation\'s name from the operations list (services/operations/registry.ts), not an object; the works it names in the body are checked as GET /me/works/:workId is (its CROSS rows)',
   'GET /api/cloud-runner/minutes/:meetingId': 'the cloud runner: the company, member and occurrence come from its pass, and only a meeting its turn found is read (cloud-runner.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/history': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/samples': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
@@ -1557,6 +1584,9 @@ async function seed(): Promise<World> {
     .run(other, OTHER_CANDIDATE, USER.owner, expires, '2999-01-01T00:00:00.000Z')
   db.prepare(`INSERT INTO ai_job_proposals (company_id, id, job_id, proposer_id, candidate_id, submitted_version, submitted_fingerprint, state, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 1, 'sha256:f', 'submitted', ?, ?)`).run(other, OTHER_PROPOSAL, OTHER_JOB, USER.owner, OTHER_CANDIDATE, expires, expires)
+  // A draft 任せた仕事 of the other company asked there by this company's owner (a row as adapters/sqlite/works.ts writes it).
+  db.prepare(`INSERT INTO ai_works (company_id, id, user_id, title, goal, inputs, done_when, checker_id, place, kind, source, state, version, created_at, updated_at)
+    VALUES (?, ?, ?, '他社の仕事', '他社の目的', '[]', '他社の条件', ?, 'auto', 'company', 'phone', 'draft', 1, ?, ?)`).run(other, OTHER_WORK, USER.owner, USER.owner, expires, expires)
   // A holding ticket and a receiving item of the other company's member (rows as adapters/sqlite/holding.ts writes them).
   db.prepare(`INSERT INTO holding_tickets (id, company_id, user_id, scope_id, repo_id, folder_path, cause, state, created_at, updated_at, expires_at, by_user)
     VALUES ('holding-ticket-other-1', ?, ?, ?, NULL, '機密', 'readers', 'open', ?, ?, '2999-01-01T00:00:00.000Z', ?)`).run(other, otherMember, otherPf.scopeId, expires, expires, USER.outsider)
