@@ -15,13 +15,16 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, handedTypes, parseBridgeMessage, viaOf,
-  type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, countRows, handedTypes, isMoneyField, parseBridgeMessage, sumRows, viaOf,
+  type HandedCreate, type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
 
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
+const COUNT_KEYS = new Set(['type', 'by', 'state', 'fields'])
+const SUM_KEYS = new Set(['type', 'field', 'by', 'state', 'fields'])
+const CREATE_KEYS = new Set(['type', 'title', 'requestId', 'fields', 'links', 'folder'])
 
 const refused = (): Refusal => ({ ok: false, kind: 'forbidden', body: { error: PLUGIN_BRIDGE_REFUSED.error, code: PLUGIN_BRIDGE_REFUSED.code } })
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -30,7 +33,12 @@ const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.proto
 type Answer = Outcome<{ status: 200 | 202; value: unknown }>
 /** The fields a type hands the screen (null: every field). */
 type Fields = ReadonlySet<string> | null
-interface GateContext { world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; narrowed: boolean; pluginId: string }
+interface GateContext {
+  world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; narrowed: boolean; pluginId: string
+  creates: ReadonlyMap<string, HandedCreate>
+  /** The records a screen's creates made, by person, plugin, type and request id. */
+  made: Map<string, string>
+}
 
 /** A record as the screen gets it: its own facts, and only the handed fields (server: operations/handed.ts). */
 const handed = (r: RecordSummary, fields: Fields): RecordSummary =>
@@ -45,6 +53,15 @@ const recordOf = (ctx: GateContext, recordId: unknown) => {
   if (typeof recordId !== 'string') return null
   const got = ctx.world.get(ctx.member, recordId)
   return got.ok && ctx.pluginTypes.has(got.value.record.type) ? got.value : null
+}
+
+/** The records of one handed type the person reads, as handed; filters and `also` on handed fields only (door.ts `handedRows`). */
+function handedRows(ctx: GateContext, a: Record<string, unknown>, also: readonly string[]): Outcome<{ rows: RecordSummary[]; complete: boolean }> {
+  if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type)) return refused()
+  const fields = ctx.fieldsOf(a.type)
+  if (!asksHandedOnly(fields, a) || !also.every(n => fields === null || fields.has(n))) return refused()
+  const r = ctx.world.all(ctx.member, { type: a.type, ...(a.state !== undefined ? { state: a.state } : {}), ...(a.fields !== undefined ? { fields: a.fields } : {}) })
+  return r.ok ? { ok: true, value: { rows: r.value.records.map(x => handed(x, fields)), complete: r.value.complete } } : r
 }
 
 const GATE: Record<PluginBridgeOp, Handler> = {
@@ -109,12 +126,71 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (ctx.narrowed) return { ok: true, value: { status: 202, value: { ...made, approval: { id: made.approval.id } } } }
     return { ok: true, value: { status: 202, value: { ...made, approval: card.value.approval } } }
   },
-  // Bridge 2's ops: the server answers them from PR ④ of 「業務の操作の口をひとつに」; until then, the one refusal.
-  'records.count': () => refused(),
-  'records.sum': () => refused(),
-  'people.names': () => refused(),
-  'me.roles': () => refused(),
-  'records.create': () => refused(),
+  // Bridge 2's ops: as door.ts answers them, over the sample.
+  'records.count': (ctx, a) => {
+    const by = typeof a.by === 'string' ? a.by : undefined
+    if (Object.keys(a).some(k => !COUNT_KEYS.has(k)) || (a.by !== undefined && by === undefined)) return refused()
+    const rows = handedRows(ctx, a, by !== undefined ? [by] : [])
+    return rows.ok ? { ok: true, value: { status: 200, value: countRows(rows.value.rows, rows.value.complete, by) } } : rows
+  },
+  'records.sum': (ctx, a) => {
+    const by = typeof a.by === 'string' ? a.by : undefined
+    if (typeof a.field !== 'string' || Object.keys(a).some(k => !SUM_KEYS.has(k)) || (a.by !== undefined && by === undefined)) return refused()
+    const rows = handedRows(ctx, a, [a.field, ...(by !== undefined ? [by] : [])])
+    if (!rows.ok) return rows
+    const def = ctx.world.typeOf(ctx.member, String(a.type))
+    const f = def && Object.prototype.hasOwnProperty.call(def.fields, a.field) ? def.fields[a.field] : undefined
+    if (!def || !f || f.kind !== 'number' || f.source !== 'server') return refused()
+    return { ok: true, value: { status: 200, value: sumRows(rows.value.rows, rows.value.complete, a.field, isMoneyField(def, a.field), by) } }
+  },
+  'people.names': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'ids') || !Array.isArray(a.ids) || a.ids.length === 0 || a.ids.length > 200 || !a.ids.every(x => typeof x === 'string')) return refused()
+    const wanted = [...new Set(a.ids as string[])]
+    const found = new Set<string>()
+    for (const type of ctx.pluginTypes) {
+      const def = ctx.world.typeOf(ctx.member, type)
+      const handedHere = ctx.fieldsOf(type)
+      const persons = def ? Object.entries(def.fields).filter(([n, f]) => f.kind === 'person' && f.source === 'server' && (handedHere === null || handedHere.has(n))).map(([n]) => n) : []
+      for (const field of persons) {
+        const rows = handedRows(ctx, { type, fields: { [field]: { in: wanted } } }, [field])
+        if (rows.ok) for (const r of rows.value.rows) { const v = r.fields[field]; if (typeof v === 'string') found.add(v) }
+      }
+    }
+    return { ok: true, value: { status: 200, value: { people: ctx.world.names(ctx.member, [...found].sort()) } } }
+  },
+  'me.roles': (ctx, a) => {
+    if (Object.keys(a).length > 0) return refused()
+    const roles = Object.keys(ctx.world.manifest.roles).filter(r => ctx.world.holdsRole(ctx.member.companyId, ctx.pluginId, r, ctx.member.userId))
+    return { ok: true, value: { status: 200, value: { roles } } }
+  },
+  'records.create': (ctx, a) => {
+    if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()
+    const declared = ctx.creates.get(a.type)
+    if (!declared) return refused()
+    const fields = isObj(a.fields) ? a.fields : a.fields === undefined ? {} : null
+    const links = isObj(a.links) ? a.links : a.links === undefined ? {} : null
+    if (!fields || !links || (a.folder !== undefined && typeof a.folder !== 'string')) return refused()
+    if (!Object.keys(fields).every(f => declared.fields.includes(f)) || !Object.keys(links).every(l => declared.links.includes(l))) return refused()
+    const targets = Object.values(links).flatMap(v => (Array.isArray(v) ? v : [v])).filter(v => v !== null)
+    if (!targets.every(t => recordOf(ctx, t) !== null)) return refused()
+    const followed = ctx.world.typeOf(ctx.member, a.type)?.placeFollows
+    let place: Record<string, unknown>
+    switch (declared.place) {
+      case 'company': if (a.folder !== undefined) return refused(); place = { place: 'company' }; break
+      case 'folder': if (a.folder === undefined) return refused(); place = { folder: a.folder }; break
+      case 'parent': if (a.folder !== undefined || !followed || links[followed] == null) return refused(); place = {}; break
+    }
+    // One record per request id (the server derives the id from it; here a table of the ones made).
+    const key = [ctx.member.userId, ctx.pluginId, a.type, a.requestId].join('\n')
+    const id = ctx.made.get(key) ?? `${a.type}-k${String(ctx.made.size + 1).padStart(6, '0')}`
+    const before = recordOf(ctx, id)
+    if (before) return { ok: true, value: { status: 200, value: { record: handed(before.record, ctx.fieldsOf(a.type)), reused: true } } }
+    const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
+    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
+    ctx.made.set(key, id)
+    const fresh = recordOf(ctx, id)
+    return fresh ? { ok: true, value: { status: 200, value: { record: handed(fresh.record, ctx.fieldsOf(a.type)) } } } : refused()
+  },
 }
 
 const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409 }
@@ -146,6 +222,8 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     const h = handedToScreen.get(type)
     return h === undefined ? new Set() : h.fields === null ? null : new Set(h.fields)
   }
+  const creates = new Map([...handedToScreen].flatMap(([t, h]) => (h.create ? [[t, h.create] as [string, HandedCreate]] : [])))
+  const made = new Map<string, string>()
   // The grant: a business plugin's screen of a bridge version the server speaks (the app shows nothing else).
   const bridge = manifest.ui?.bridge ?? 0
   const granted = manifest.role === 'business' && manifest.ui !== null && Number.isInteger(bridge) && bridge >= 1 && bridge <= PLUGIN_BRIDGE_VERSION
@@ -159,7 +237,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates, made }, args)
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */

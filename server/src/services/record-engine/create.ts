@@ -275,8 +275,12 @@ export function creating(ctx: EngineContext) {
     /**
      * A record that lives on the server (types with storage `server` or
      * `either`; a company's own file-backed type is created by writing its file).
+     *
+     * `chosen.id` (a plugin screen's declared create, services/operations): the record's id, derived from the screen's
+     * own request id so that the same request again finds this record instead of making a second one. An id already
+     * taken makes nothing (`ID_TAKEN`): the write's transaction refuses it.
      */
-    create(member: Member, actor: ActorInput, body: unknown): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string }): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { records, reader } = opened
@@ -388,7 +392,11 @@ export function creating(ctx: EngineContext) {
       const links: RecordLinkRow[] = []
       const rawLinks = (b.links ?? {}) as Record<string, unknown>
       if (typeof rawLinks !== 'object' || rawLinks === null || Array.isArray(rawLinks)) return bad('links must be an object')
-      let id = newRecordId(def.name, deps.ids.newToken().slice(0, 16))
+      if (chosen !== undefined && !(RECORD_ID_RE.test(chosen.id) && chosen.id.startsWith(`${def.name}-`))) return bad('id: a record id of this type', 'BAD_ID')
+      let id = chosen?.id ?? newRecordId(def.name, deps.ids.newToken().slice(0, 16))
+      // A chosen id already there (removed or not, whoever's): nothing is made. Nothing here awaits, so no second create
+      // can come between this check and the write.
+      if (chosen !== undefined && records.byIds([id]).length > 0) return bad('This record was already made', 'ID_TAKEN')
       for (const [name, value] of Object.entries(rawLinks)) {
         const l = def.links[name]
         if (!l) return bad(`${name} is not a link of ${def.name}`)
@@ -592,6 +600,8 @@ export function creating(ctx: EngineContext) {
         recordId: id, version: 1, action: 'create', fromState: null, toState: initial, actorId: member.userId, actorKind: actor.kind,
         actorSource: actor.source ?? null, at, note: '', changes, attachments: [], decision: null, isDecision: false,
         typeVersion: def.version, reversesVersion: null, ...provenance(actor),
+        // Made from a plugin's screen (its declared create, services/operations): the ledger names the plugin, as for an action.
+        ...(actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
       }
       const fenced = transactions.run(() => {
         // The run's fence again, in the write's transaction (the route awaited the place check since the token's).

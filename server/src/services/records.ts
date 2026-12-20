@@ -11,7 +11,7 @@
  */
 import type { RecordSwitch } from '../../shared/core/record-switches'
 import { findPrivateScope, type ScopeWithRules } from '../../shared/core/permissions'
-import { aiTurnStates, implementsInterface, interfaceNameProblem, isInterfaceName, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, RETIRED_INTERFACE_NAMES, type FieldKind } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, interfaceNameProblem, isInterfaceName, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, RETIRED_INTERFACE_NAMES, type FieldKind, type TypeDefinition } from '../../shared/core/record-types'
 import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPath, RECORD_ID_RE } from '../../shared/core/records'
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
@@ -621,6 +621,141 @@ export function createRecordService(deps: RecordServiceDeps) {
     return { detail, filePaths }
   }
 
+  /** A records query as the member reads it now: a page of it, or (`whole`) every record it finds (`queryAll`). */
+  function runQuery(member: Member, body: unknown, whole: boolean): Outcome<RecordQueryResult> {
+    const records = handleOf(member).records
+    if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+    const q = parseQuery(body)
+    if (typeof q === 'string') return refuse('bad-request', q)
+    const types = currentTypes(records)
+    const filter: RecordCandidateFilter = {}
+    if (q.type) filter.types = [q.type]
+    if (q.implements) {
+      const implementing = [...types].filter(([, t]) => implementsInterface(t.definition, q.implements!)).map(([n]) => n)
+      filter.types = filter.types ? filter.types.filter(t => implementing.includes(t)) : implementing
+    }
+    // A source's value is shown only to the source's readers: never a predicate (records.md "Values from a source").
+    const sourceField = q.fields.find(f => SOURCE_FIELD_NAMES.has(f.name))
+    if (sourceField) return refuse('bad-request', `Field ${sourceField.name} cannot be searched`)
+    if (q.type && types.has(q.type)) {
+      const def = types.get(q.type)!.definition
+      for (const f of q.fields) {
+        if (def.fields[f.name]?.source !== 'server') return refuse('bad-request', `Field ${f.name} is not a server field of ${q.type}`)
+        if (def.fields[f.name].kind === 'tags') return refuse('bad-request', `Field ${f.name} holds tags: use { contains: tag }`)
+      }
+      if (q.state && !q.state.every(s => def.states.includes(s))) return refuse('bad-request', `Unknown state of ${q.type}`)
+    }
+    if (q.contains.length > 0) {
+      // Only types whose field of that name holds tags (a text field that happens to look like a list is never searched).
+      const withTags = [...types].filter(([, t]) => q.contains.every(c => t.definition.fields[c.name]?.kind === 'tags')).map(([n]) => n)
+      if (q.type && types.has(q.type) && !withTags.includes(q.type)) {
+        return refuse('bad-request', `contains: ${q.contains.map(c => c.name).join(', ')} must be tags fields of ${q.type}`)
+      }
+      filter.types = filter.types ? filter.types.filter(t => withTags.includes(t)) : withTags
+      filter.contains = q.contains
+    }
+    // Ranges and sorting: only types whose field of that name is ordered (date, date and time, number).
+    const orderedFields = [...q.ranges.map(r => r.name), ...(q.sort ? [q.sort.field] : [])]
+    if (orderedFields.length > 0) {
+      const fit = [...types].filter(([, t]) => orderedFields.every(n => t.definition.fields[n]?.source === 'server' && ORDERED_KINDS.includes(t.definition.fields[n].kind))).map(([n]) => n)
+      if (q.type && types.has(q.type) && !fit.includes(q.type)) return refuse('bad-request', `${orderedFields.join(', ')} must be date, date-and-time or number fields of ${q.type}`)
+      filter.types = filter.types ? filter.types.filter(t => fit.includes(t)) : fit
+      if (q.ranges.length > 0) filter.ranges = q.ranges
+      if (q.sort) filter.sort = q.sort
+    }
+    if (q.finishedSince) {
+      // Final states differ per type: the pairs (type, final state); a type without any is never finished.
+      const finals = [...types].flatMap(([n, t]) => t.definition.final.map(s => ({ type: n, state: s })))
+      const withFinal = new Set(finals.map(f => f.type))
+      filter.types = (filter.types ?? [...types.keys()]).filter(t => withFinal.has(t))
+      filter.finishedSince = { since: q.finishedSince, finals }
+    }
+    if (q.state) filter.states = q.state
+    if (q.fields.length > 0) filter.fields = q.fields
+    if (q.text) filter.text = q.text
+    // Only these records — read access is applied below as for every query, so an id the caller cannot read is simply absent.
+    if (q.ids) filter.ids = q.ids
+
+    const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
+    /** The linked records were cut (more than `MAX_NEIGHBOURS`, or the scan budget spent): 「続きあり」. */
+    let linksCut = false
+    /** The rows of these ids the member reads: where a query starts from (linkedTo, actor, link). */
+    const readable = (ids: string[]) => records.byIds(ids).filter(r => reader.record(r))
+    const liveActors = (ids: string[]) => readable(ids).filter(r => r.removedAt === null && implementsInterface(types.get(r.type)?.definition, 'actor'))
+    if (q.linkedTo) {
+      const start = readable([q.linkedTo.id])
+      if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      const hop1 = linkedReadable(records, reader, start)
+      const reached = new Map(hop1.rows.map(r => [r.id, r]))
+      linksCut = hop1.more
+      if (q.linkedTo.hops === 2) {
+        const hop2 = linkedReadable(records, reader, hop1.rows)
+        for (const r of hop2.rows) reached.set(r.id, r)
+        linksCut ||= hop2.more
+      }
+      reached.delete(q.linkedTo.id)
+      filter.ids = [...reached.keys()]
+    }
+    if (q.actor) {
+      // A 相手 across 案件 (design 2026-12-13 §4-2): what links to it or to any record of its 名寄せ the caller is told
+      // about — each start a live, readable 相手 (else the missing record's answer, as linkedTo), each record found
+      // readable as every answer here; an unreadable one is neither listed nor counted.
+      const start = liveActors([q.actor])
+      if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      // Records of an earlier connection neither join the group nor tie two others (as 探す's hub), unless asked for;
+      // one named itself answers nothing (it is left out of every default query too).
+      const leaveOut: ReadonlySet<string> = q.includeOldConnection ? new Set() : oldConnectionIds(member)
+      if (leaveOut.has(q.actor)) return ok({ total: 0, records: [] })
+      const others = (deps.sameActor?.(member, [q.actor], leaveOut) ?? []).filter(id => id !== q.actor)
+      const group = [...start, ...liveActors(others)]
+      const linked = linkedReadable(records, reader, group)
+      linksCut = linked.more
+      const groupIds = new Set(group.map(r => r.id))
+      filter.ids = linked.rows.map(r => r.id).filter(id => !groupIds.has(id))
+    }
+    if (q.linkedToFile) {
+      // Only for a file the caller reads; a link into a private folder counts only from inside that folder
+      // (linkAllowed). Otherwise the answer is the same empty one as for a file nothing links to.
+      const path = q.linkedToFile
+      if (!reader.file(path)) return ok({ total: 0, records: [] })
+      const target = { scopeId: findPrivateScope(handleOf(member).scopes.listWithRules(), path)?.id ?? null }
+      const linksTo = records.fileLinksTo([path])
+      const sourceIds = [...new Set(linksTo.map(l => l.sourceId))]
+      // A `.personal/` path counts only where the caller made the link (records.md "Links into .personal/"); cut after
+      // the read check, so an unreadable source never takes a readable one's place.
+      const first = firstShown(records, sourceIds, r => reader.record(r) && linkAllowed(r, target)
+        && linksTo.some(l => l.sourceId === r.id && fileLinkShown(member.userId, r, l)), MAX_NEIGHBOURS)
+      filter.ids = first.rows.map(r => r.id)
+      linksCut = first.more
+    }
+    // By a link (a task's bundle): the target must be one the member reads, as linkedTo; a link that
+    // may not be followed (public → private) never matches.
+    let linkTarget: RecordAccessRow | undefined
+    if (q.link) {
+      linkTarget = readable([q.link.id])[0]
+      if (!linkTarget) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      filter.link = q.link
+    }
+    if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [], ...(linksCut ? { more: true as const } : {}) })
+
+    const old = oldConnectionIds(member)
+    // 「送ったことだけ」 is found only by what it shows (outbound-mail.md "Who reads a sent mail"): never by its subject's
+    // words or a field it does not show, so neither a hit nor a count tells what was hidden.
+    // (A typed text never finds one: the candidates were matched on the title and summary it does not show.)
+    const stubFound = !q.text
+      && [...q.fields, ...q.contains, ...q.ranges].every(f => MAIL_STUB_FIELDS.includes(f.name))
+      && (!q.sort || MAIL_STUB_FIELDS.includes(q.sort.field))
+    // The whole budget is read for `total`: an exact count of what the caller reads, or — the budget spent — 「続きあり」
+    // (`more`) with `total` only what was found within it. Counts and limits after the rule.
+    const { rows: visible, capped } = readableCandidates(records, filter, keepPrimed(reader,
+      r => (reader.record(r) || (stubFound && reader.stub(r))) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget))), Infinity)
+    const more = capped || linksCut ? { more: true as const } : {}
+    if (q.countOnly && !whole) return ok({ total: visible.length, records: [], ...more })
+    const page = whole ? visible : visible.slice(q.offset, q.offset + q.limit)
+    const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r), reader)
+    return ok({ total: visible.length, records: page.map(r => byId.get(r.id)).filter((s): s is RecordSummary => !!s), ...more })
+  }
+
   /** What `member` may read now (read once per answer). */
   function readView(member: Member): ReadView {
     const records = handleOf(member).records
@@ -699,137 +834,22 @@ export function createRecordService(deps: RecordServiceDeps) {
     },
 
     query(member: Member, body: unknown): Outcome<RecordQueryResult> {
-      const records = handleOf(member).records
-      if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const q = parseQuery(body)
-      if (typeof q === 'string') return refuse('bad-request', q)
-      const types = currentTypes(records)
-      const filter: RecordCandidateFilter = {}
-      if (q.type) filter.types = [q.type]
-      if (q.implements) {
-        const implementing = [...types].filter(([, t]) => implementsInterface(t.definition, q.implements!)).map(([n]) => n)
-        filter.types = filter.types ? filter.types.filter(t => implementing.includes(t)) : implementing
-      }
-      // A source's value is shown only to the source's readers: never a predicate (records.md "Values from a source").
-      const sourceField = q.fields.find(f => SOURCE_FIELD_NAMES.has(f.name))
-      if (sourceField) return refuse('bad-request', `Field ${sourceField.name} cannot be searched`)
-      if (q.type && types.has(q.type)) {
-        const def = types.get(q.type)!.definition
-        for (const f of q.fields) {
-          if (def.fields[f.name]?.source !== 'server') return refuse('bad-request', `Field ${f.name} is not a server field of ${q.type}`)
-          if (def.fields[f.name].kind === 'tags') return refuse('bad-request', `Field ${f.name} holds tags: use { contains: tag }`)
-        }
-        if (q.state && !q.state.every(s => def.states.includes(s))) return refuse('bad-request', `Unknown state of ${q.type}`)
-      }
-      if (q.contains.length > 0) {
-        // Only types whose field of that name holds tags (a text field that happens to look like a list is never searched).
-        const withTags = [...types].filter(([, t]) => q.contains.every(c => t.definition.fields[c.name]?.kind === 'tags')).map(([n]) => n)
-        if (q.type && types.has(q.type) && !withTags.includes(q.type)) {
-          return refuse('bad-request', `contains: ${q.contains.map(c => c.name).join(', ')} must be tags fields of ${q.type}`)
-        }
-        filter.types = filter.types ? filter.types.filter(t => withTags.includes(t)) : withTags
-        filter.contains = q.contains
-      }
-      // Ranges and sorting: only types whose field of that name is ordered (date, date and time, number).
-      const orderedFields = [...q.ranges.map(r => r.name), ...(q.sort ? [q.sort.field] : [])]
-      if (orderedFields.length > 0) {
-        const fit = [...types].filter(([, t]) => orderedFields.every(n => t.definition.fields[n]?.source === 'server' && ORDERED_KINDS.includes(t.definition.fields[n].kind))).map(([n]) => n)
-        if (q.type && types.has(q.type) && !fit.includes(q.type)) return refuse('bad-request', `${orderedFields.join(', ')} must be date, date-and-time or number fields of ${q.type}`)
-        filter.types = filter.types ? filter.types.filter(t => fit.includes(t)) : fit
-        if (q.ranges.length > 0) filter.ranges = q.ranges
-        if (q.sort) filter.sort = q.sort
-      }
-      if (q.finishedSince) {
-        // Final states differ per type: the pairs (type, final state); a type without any is never finished.
-        const finals = [...types].flatMap(([n, t]) => t.definition.final.map(s => ({ type: n, state: s })))
-        const withFinal = new Set(finals.map(f => f.type))
-        filter.types = (filter.types ?? [...types.keys()]).filter(t => withFinal.has(t))
-        filter.finishedSince = { since: q.finishedSince, finals }
-      }
-      if (q.state) filter.states = q.state
-      if (q.fields.length > 0) filter.fields = q.fields
-      if (q.text) filter.text = q.text
-      // Only these records — read access is applied below as for every query, so an id the caller cannot read is simply absent.
-      if (q.ids) filter.ids = q.ids
+      return runQuery(member, body, false)
+    },
 
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
-      /** The linked records were cut (more than `MAX_NEIGHBOURS`, or the scan budget spent): 「続きあり」. */
-      let linksCut = false
-      /** The rows of these ids the member reads: where a query starts from (linkedTo, actor, link). */
-      const readable = (ids: string[]) => records.byIds(ids).filter(r => reader.record(r))
-      const liveActors = (ids: string[]) => readable(ids).filter(r => r.removedAt === null && implementsInterface(types.get(r.type)?.definition, 'actor'))
-      if (q.linkedTo) {
-        const start = readable([q.linkedTo.id])
-        if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-        const hop1 = linkedReadable(records, reader, start)
-        const reached = new Map(hop1.rows.map(r => [r.id, r]))
-        linksCut = hop1.more
-        if (q.linkedTo.hops === 2) {
-          const hop2 = linkedReadable(records, reader, hop1.rows)
-          for (const r of hop2.rows) reached.set(r.id, r)
-          linksCut ||= hop2.more
-        }
-        reached.delete(q.linkedTo.id)
-        filter.ids = [...reached.keys()]
-      }
-      if (q.actor) {
-        // A 相手 across 案件 (design 2026-12-13 §4-2): what links to it or to any record of its 名寄せ the caller is told
-        // about — each start a live, readable 相手 (else the missing record's answer, as linkedTo), each record found
-        // readable as every answer here; an unreadable one is neither listed nor counted.
-        const start = liveActors([q.actor])
-        if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-        // Records of an earlier connection neither join the group nor tie two others (as 探す's hub), unless asked for;
-        // one named itself answers nothing (it is left out of every default query too).
-        const leaveOut: ReadonlySet<string> = q.includeOldConnection ? new Set() : oldConnectionIds(member)
-        if (leaveOut.has(q.actor)) return ok({ total: 0, records: [] })
-        const others = (deps.sameActor?.(member, [q.actor], leaveOut) ?? []).filter(id => id !== q.actor)
-        const group = [...start, ...liveActors(others)]
-        const linked = linkedReadable(records, reader, group)
-        linksCut = linked.more
-        const groupIds = new Set(group.map(r => r.id))
-        filter.ids = linked.rows.map(r => r.id).filter(id => !groupIds.has(id))
-      }
-      if (q.linkedToFile) {
-        // Only for a file the caller reads; a link into a private folder counts only from inside that folder
-        // (linkAllowed). Otherwise the answer is the same empty one as for a file nothing links to.
-        const path = q.linkedToFile
-        if (!reader.file(path)) return ok({ total: 0, records: [] })
-        const target = { scopeId: findPrivateScope(handleOf(member).scopes.listWithRules(), path)?.id ?? null }
-        const linksTo = records.fileLinksTo([path])
-        const sourceIds = [...new Set(linksTo.map(l => l.sourceId))]
-        // A `.personal/` path counts only where the caller made the link (records.md "Links into .personal/"); cut after
-        // the read check, so an unreadable source never takes a readable one's place.
-        const first = firstShown(records, sourceIds, r => reader.record(r) && linkAllowed(r, target)
-          && linksTo.some(l => l.sourceId === r.id && fileLinkShown(member.userId, r, l)), MAX_NEIGHBOURS)
-        filter.ids = first.rows.map(r => r.id)
-        linksCut = first.more
-      }
-      // By a link (a task's bundle): the target must be one the member reads, as linkedTo; a link that
-      // may not be followed (public → private) never matches.
-      let linkTarget: RecordAccessRow | undefined
-      if (q.link) {
-        linkTarget = readable([q.link.id])[0]
-        if (!linkTarget) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-        filter.link = q.link
-      }
-      if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [], ...(linksCut ? { more: true as const } : {}) })
+    /**
+     * Every record of a query the member reads now, not a page (`limit` / `offset` / `countOnly` do not apply), for a
+     * count or a sum (services/operations, `records.count` / `records.sum`). `complete` is false when the scan budget
+     * ran out or the linked records were cut: then `records` is not all of them, and nothing may be counted as a whole.
+     */
+    queryAll(member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }> {
+      const r = runQuery(member, body, true)
+      return r.ok ? ok({ records: r.value.records, complete: r.value.more !== true }) : r
+    },
 
-      const old = oldConnectionIds(member)
-      // 「送ったことだけ」 is found only by what it shows (outbound-mail.md "Who reads a sent mail"): never by its subject's
-      // words or a field it does not show, so neither a hit nor a count tells what was hidden.
-      // (A typed text never finds one: the candidates were matched on the title and summary it does not show.)
-      const stubFound = !q.text
-        && [...q.fields, ...q.contains, ...q.ranges].every(f => MAIL_STUB_FIELDS.includes(f.name))
-        && (!q.sort || MAIL_STUB_FIELDS.includes(q.sort.field))
-      // The whole budget is read for `total`: an exact count of what the caller reads, or — the budget spent — 「続きあり」
-      // (`more`) with `total` only what was found within it. Counts and limits after the rule.
-      const { rows: visible, capped } = readableCandidates(records, filter, keepPrimed(reader,
-        r => (reader.record(r) || (stubFound && reader.stub(r))) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget))), Infinity)
-      const more = capped || linksCut ? { more: true as const } : {}
-      if (q.countOnly) return ok({ total: visible.length, records: [], ...more })
-      const page = visible.slice(q.offset, q.offset + q.limit)
-      const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r), reader)
-      return ok({ total: visible.length, records: page.map(r => byId.get(r.id)).filter((s): s is RecordSummary => !!s), ...more })
+    /** The current definition of a type in the member's company, or null (its field kinds, which hold money). */
+    typeOf(member: Member, type: string): TypeDefinition | null {
+      return currentTypes(handleOf(member).records).get(type)?.definition ?? null
     },
 
     /**

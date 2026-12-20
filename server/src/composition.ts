@@ -1005,7 +1005,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
       listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
       shelf: pluginShelf,
-      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id) },
+      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), typeOf: (m, t) => records.typeOf(m, t) },
+      names: (m, ids) => peopleNames.namesIn(m, ids),
+      // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
+      holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
+      create: (m, actor, b, chosen) => recordEngine.create(m, actor, b, chosen),
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),

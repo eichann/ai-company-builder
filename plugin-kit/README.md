@@ -67,6 +67,34 @@ hands:
 - 書いていない型は、画面から読めません。
 - 偽の橋（preview・test-ui）も本物のサーバーと同じに絞ります。
 - `hands` を書いたプラグインは、それを読めない古いアプリ（0.8.10 まで）では画面が出ません。
+- `hands.bridge` を書くと、全部をこの宣言に合わせます: 画面から呼ぶ型の操作（`via: [… plugin …]`）や承認をお願いする操作が
+  渡していない欄を使うと check で断られます。`linkedTo` / `link` は画面が読める記録から1段だけ。承認のお願いの答えは id だけです。
+
+## 橋の2版（ui.bridge: 2）: 件数・合計・名前・役割・作る
+
+`ui` に `bridge: 2` と書いた画面だけが使えます（古いアプリは画面を出しません。アプリ 0.8.11 から）。bridge: 1 の画面で使うと check が断ります。
+
+| 操作 | 引数 | 答え |
+|---|---|---|
+| `records.count` | `{ type, by?, state?, fields? }` | `{ total, groups?: [{ value, count }] }`、読み切れない時は `{ tooMany: true }` |
+| `records.sum` | `{ type, field, by?, state?, fields? }` | `{ total, count, groups?: [{ value, total, count }] }`（お金の欄は円の整数）、または `{ tooMany: true }` |
+| `people.names` | `{ ids }`（1〜200） | `{ people: { id: 名前 } }`。本人が読める記録の、渡している人の欄に入っている人だけ |
+| `me.roles` | `{}` | `{ roles: [役割の名前] }`。見せ方のためだけ（できるかどうかはサーバーが決めます） |
+| `records.create` | `{ type, title, requestId, fields?, links?, folder? }` | `{ record, reused? }` |
+
+- 数える・足す・分ける（`by`）欄は、渡している欄だけです。空の欄は合計に入りません。
+- `records.create` は `hands.bridge.<型>.create` に宣言した作り方だけです。宣言にない欄・つながり・置き場所は断られます。
+
+```yaml
+hands:
+  bridge:
+    mentor_resource:
+      fields: [mentor, hours, cost]
+      create: { fields: [mentor, hours], place: company }   # place: company / folder（画面が folder を渡す）/ parent（親と同じ場所）
+```
+
+- `requestId`（英数字と _ -、8〜64文字）は画面がつける頼みの番号です。同じ番号でもう一度呼ぶと、2件目は作らずに最初の記録を返します（`reused: true`）。
+- お金の欄は作る時に書けません（承認のお願いを通します）。承認が要る作成は、まだ宣言できません。
 
 ## 画面のテスト
 
