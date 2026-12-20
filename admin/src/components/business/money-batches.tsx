@@ -87,7 +87,7 @@ function FieldBatch({ pluginId, field, nameOf, onSaved }: {
         <span>円</span>
         <label className="flex items-center gap-1">
           まとめる単位
-          <select className="h-9 rounded-md border bg-transparent px-2 text-sm" value={window} onChange={(e) => setWindow(e.target.value as Window)}>
+          <select className="h-9 rounded-control border bg-transparent px-2 text-body" value={window} onChange={(e) => setWindow(e.target.value as Window)}>
             {(Object.keys(WINDOW_LABELS) as Window[]).map((w) => <option key={w} value={w}>{WINDOW_LABELS[w]}</option>)}
           </select>
         </label>
