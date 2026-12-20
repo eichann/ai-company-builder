@@ -52,7 +52,8 @@
     "records→jobs": 1,
     "records→mail": 1,
     "records→permissions": 1,
-    "records→plugins": 2
+    "records→plugins": 2,
+    "works→foundation": 3
   },
   "usedByAreas": {
     "foundation": [
@@ -216,6 +217,7 @@
       "notActive",
       "titleWords"
     ],
+    "works": [],
     "browser": [
       "agent-browser#AgentBrowserService"
     ],
@@ -490,6 +492,9 @@
       "createPluginUsersService",
       "createSkillShelfService",
       "parsePluginRunStep"
+    ],
+    "works": [
+      "createWorkService"
     ],
     "browser": [
       "agent-browser#createAgentBrowserService",

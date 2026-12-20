@@ -144,6 +144,8 @@ const LATER_TABLES = [
   'inbox_message_reached',
   // inbox.md "A meeting time settled by her reply": the calendar event a reply's time became.
   'inbox_schedules',
+  // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in.
+  'ai_works',
   // 「見込みの金額はまとめて承認」: a company's threshold and window per money field (services/plugins/plugin-money-batches.ts).
   'plugin_money_batches',
 ]

@@ -1,0 +1,250 @@
+/**
+ * 「任せた仕事」 (owner 12/20, design 2026-12-19 §3.1–§3.3): when a consultation turns from talk into a task (「30社を調べて
+ * 比較表に」), the task is cut out as one record — what it is for, what it may read, when it is done, by when, who checks —
+ * with a link back to the conversation. That record is the one place the task lives: the chat, the phone and the PC all
+ * read the same one, and no second ticket is made for it.
+ *
+ * This module is the one copy of its rules: the input's shape, the moves between states, where it may run, and the plain
+ * one-liners a member reads (§3.1). The server, the app and the phone page use it. Pure: imports only the core's own stop
+ * words.
+ */
+import { AI_STOPPED_WORDS } from './agent-stop'
+import { parseCompanyDay } from './company-day'
+
+/** Where a work may run (§3.1). `auto` (the default): this PC first, the cloud when the PC is closed — only if allowed. */
+export const WORK_PLACES = ['auto', 'pc', 'cloud'] as const
+export type WorkRunPlace = typeof WORK_PLACES[number]
+export const WORK_PLACE_DEFAULT: WorkRunPlace = 'auto'
+export const WORK_PLACE_WORDS: Record<WorkRunPlace, string> = {
+  auto: '自動（このPC、閉じたらクラウド）',
+  pc: 'このPCのみ',
+  cloud: 'クラウド',
+}
+
+/**
+ * What a work needs (the "kind" the cloud may take): `company` reads only the company's folders and records, so another
+ * place can carry it on; `this_pc` needs something only the member's PC has (a file not shared, their browser) and never
+ * leaves it.
+ */
+export const WORK_KINDS = ['company', 'this_pc'] as const
+export type WorkKind = typeof WORK_KINDS[number]
+
+/**
+ * A work's states. `draft` is not handed yet (a phone request, before the member's ［任せる］); `waiting` is handed and not
+ * running; `running` is held by the PC or the cloud; `check` waits for its checker; `done`, `stopped` and `dropped` are
+ * final. A `stopped` work is never resumed (a stop is not a disconnection, §3.1).
+ */
+export const WORK_STATES = ['draft', 'waiting', 'running', 'check', 'done', 'stopped', 'dropped'] as const
+export type WorkState = typeof WORK_STATES[number]
+export const WORK_FINAL_STATES: readonly WorkState[] = ['done', 'stopped', 'dropped']
+export const WORK_OPEN_STATES: readonly WorkState[] = ['draft', 'waiting', 'running', 'check']
+
+/** Where it was asked from. */
+export const WORK_SOURCES = ['chat', 'phone'] as const
+export type WorkSource = typeof WORK_SOURCES[number]
+
+/** Who holds a running work. */
+export const WORK_RUNNERS = ['pc', 'cloud'] as const
+export type WorkRunner = typeof WORK_RUNNERS[number]
+
+/** A person's acts on a work, and the states each may start from (the one table of moves). */
+export const WORK_MOVES = {
+  /** ［任せる］: the requester hands a draft over. */
+  confirm: { from: ['draft'], to: 'waiting' },
+  /** ［やめる］ on a draft: never handed. */
+  drop: { from: ['draft'], to: 'dropped' },
+  /** ［止める］: the requester stops it for good, wherever it is. */
+  stop: { from: ['waiting', 'running', 'check'], to: 'stopped' },
+} as const satisfies Record<string, { from: readonly WorkState[]; to: WorkState }>
+export type WorkMove = keyof typeof WORK_MOVES
+
+/** May `move` start from `state`? */
+export function workMoveAllowed(move: WorkMove, state: WorkState): boolean {
+  return (WORK_MOVES[move].from as readonly WorkState[]).includes(state)
+}
+
+export const WORK_TITLE_MAX = 80
+export const WORK_GOAL_MAX = 2000
+export const WORK_DONE_WHEN_MAX = 1000
+export const WORK_INPUTS_MAX = 10
+export const WORK_INPUT_MAX = 500
+/** A member's works not finished yet (drafts included): a ceiling against a runaway proposer, not a quota. */
+export const WORK_OPEN_PER_MEMBER = 50
+const WORK_ID_RE = /^wk_[0-9a-f]{32}$/
+/** The app's conversation id (a chat's own id; the link back). */
+const CONVERSATION_RE = /^[A-Za-z0-9_-]{1,200}$/
+const USER_ID_RE = /^[A-Za-z0-9_-]{1,100}$/
+/** The press's own id (the chat card's): the same ref twice makes one work. */
+const REF_RE = /^[A-Za-z0-9_-]{1,100}$/
+
+export const isWorkId = (v: unknown): v is string => typeof v === 'string' && WORK_ID_RE.test(v)
+export const newWorkId = (hex32: string): string => `wk_${hex32}`
+
+/** What a member (or their AI's card, pressed by them) hands over. */
+export interface WorkInput {
+  title: string
+  goal: string
+  /** Folders of the company it may read (each the member's to read; checked by the server). */
+  inputs: string[]
+  doneWhen: string
+  /** YYYY-MM-DD, company date, or null. */
+  due: string | null
+  /** The member who checks the result (the requester when not said). */
+  checker: string | null
+  place: WorkRunPlace
+  kind: WorkKind
+  source: WorkSource
+  /** The conversation it was cut out of (`chat` only). */
+  conversationId: string | null
+  /** The press's own id (the chat card's id): pressed twice, one work. Null: none. */
+  ref: string | null
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+// eslint-disable-next-line no-control-regex -- a NUL is refused here, not stored
+const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max && !/\u0000/.test(v)
+const KEYS = new Set(['title', 'goal', 'inputs', 'doneWhen', 'due', 'checker', 'place', 'kind', 'source', 'conversationId', 'ref', 'confirm'])
+/** A folder as kept: no slash at either end; '' (the whole company) is not a folder a work names. */
+const folderOf = (p: string) => p.trim().replace(/^\/+|\/+$/g, '')
+
+/**
+ * The input as sent, checked for shape only (the server checks the places and the checker against the member). Returns the
+ * input, or the names of the fields that are wrong (never their values).
+ */
+export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; confirm: boolean } | { ok: false; problems: string[] } {
+  if (!isObject(raw)) return { ok: false, problems: ['body'] }
+  const problems = Object.keys(raw).filter(k => !KEYS.has(k)).map(k => `unknown:${k.slice(0, 40).replace(/[^A-Za-z0-9_]/g, '')}`)
+  if (!text(raw.title, WORK_TITLE_MAX) || /[\r\n]/.test(raw.title as string)) problems.push('title')
+  if (!text(raw.goal, WORK_GOAL_MAX)) problems.push('goal')
+  if (!text(raw.doneWhen, WORK_DONE_WHEN_MAX)) problems.push('doneWhen')
+  const inputs = raw.inputs ?? []
+  if (!Array.isArray(inputs) || inputs.length > WORK_INPUTS_MAX || !inputs.every(p => text(p, WORK_INPUT_MAX) && !/[\r\n]/.test(p) && folderOf(p) !== '')) problems.push('inputs')
+  if (raw.due !== undefined && raw.due !== null && parseCompanyDay(raw.due) === null) problems.push('due')
+  if (raw.ref !== undefined && raw.ref !== null && !(typeof raw.ref === 'string' && REF_RE.test(raw.ref))) problems.push('ref')
+  if (raw.checker !== undefined && raw.checker !== null && !(typeof raw.checker === 'string' && USER_ID_RE.test(raw.checker))) problems.push('checker')
+  const place = raw.place ?? WORK_PLACE_DEFAULT
+  if (!(WORK_PLACES as readonly unknown[]).includes(place)) problems.push('place')
+  const kind = raw.kind ?? 'company'
+  if (!(WORK_KINDS as readonly unknown[]).includes(kind)) problems.push('kind')
+  if (!(WORK_SOURCES as readonly unknown[]).includes(raw.source)) problems.push('source')
+  const conversationId = raw.conversationId ?? null
+  if (conversationId !== null && !(typeof conversationId === 'string' && CONVERSATION_RE.test(conversationId))) problems.push('conversationId')
+  // A conversation's link is the chat's alone; a phone request has none.
+  if (raw.source === 'phone' && conversationId !== null) problems.push('conversationId')
+  if (raw.confirm !== undefined && typeof raw.confirm !== 'boolean') problems.push('confirm')
+  if (problems.length > 0) return { ok: false, problems }
+  return {
+    ok: true,
+    confirm: raw.confirm === true,
+    input: {
+      title: (raw.title as string).trim(), goal: (raw.goal as string).trim(), inputs: [...new Set((inputs as string[]).map(folderOf))],
+      doneWhen: (raw.doneWhen as string).trim(), due: (raw.due as string | null | undefined) ?? null, checker: (raw.checker as string | null | undefined) ?? null,
+      place: place as WorkRunPlace, kind: kind as WorkKind, source: raw.source as WorkSource, conversationId: conversationId as string | null,
+      ref: (raw.ref as string | null | undefined) ?? null,
+    },
+  }
+}
+
+/**
+ * Why the cloud cannot take a work now (a code; the words are `WORK_CLOUD_REASON_WORDS`), or null when it may. Checked in
+ * this order, so the member reads the first thing to do.
+ */
+export type WorkCloudReason = 'FINISHED' | 'PC_ONLY' | 'NEEDS_THIS_PC' | 'NOT_OFFERED' | 'NOT_CONNECTED' | 'STOPPED'
+
+export interface WorkCloudFacts {
+  state: WorkState
+  place: WorkRunPlace
+  kind: WorkKind
+  /** This server hands works to the cloud at all (the dispatch's contract is wired). */
+  offered: boolean
+  /** The member connected their own subscription to their cloud runner. */
+  connected: boolean
+  /** The member's unattended AI is stopped now (`aiStopCovers(…, 'unattended-run')`). */
+  stopped: boolean
+}
+
+/** May this work run in the cloud? Cloud only when the member chose a place that allows it, connected, and the kind is allowed. */
+export function workCloudReason(f: WorkCloudFacts): WorkCloudReason | null {
+  if (WORK_FINAL_STATES.includes(f.state)) return 'FINISHED'
+  if (f.place === 'pc') return 'PC_ONLY'
+  if (f.kind !== 'company') return 'NEEDS_THIS_PC'
+  if (!f.offered) return 'NOT_OFFERED'
+  if (!f.connected) return 'NOT_CONNECTED'
+  if (f.stopped) return 'STOPPED'
+  return null
+}
+
+export const WORK_CLOUD_REASON_WORDS: Record<WorkCloudReason, string> = {
+  FINISHED: 'この仕事は終わっています。',
+  PC_ONLY: 'このPCだけで動かす設定です。',
+  NEEDS_THIS_PC: 'このPCにあるものを使うため、クラウドでは動かせません。',
+  NOT_OFFERED: 'この会社では、まだクラウドで動かせません。',
+  NOT_CONNECTED: 'クラウドで動かす準備がまだです（自分の契約をつなぐと使えます）。',
+  STOPPED: AI_STOPPED_WORDS,
+}
+
+/** How far a running work got (the runner reports it; §3.1 「30社中8社」). */
+export interface WorkProgress {
+  done: number
+  total: number | null
+  /** The counting word (社, 件, ページ…), ≤ 4 characters. */
+  unit: string
+  /** What each step is (調査, 下書き…), ≤ 10 characters; null = 作業. */
+  step: string | null
+}
+
+/** What the one-liner reads of a work (as the member who reads it sees it). */
+export interface WorkLineFacts {
+  state: WorkState
+  place: WorkRunPlace
+  kind: WorkKind
+  runner: WorkRunner | null
+  progress: WorkProgress | null
+  /** Why the cloud cannot take it (null: it can). */
+  cloud: WorkCloudReason | null
+  /** The reader is the checker (and not the requester): told the state only, never where or how far it runs. */
+  readerChecks: boolean
+}
+
+function progressWords(p: WorkProgress | null): string {
+  if (!p || p.done <= 0) return ''
+  const step = p.step ?? '作業'
+  if (p.total !== null && p.total > 0) {
+    return p.done >= p.total ? `${p.total}${p.unit}すべての${step}が完了しました。` : `${p.total}${p.unit}中${p.done}${p.unit}の${step}が完了しました。`
+  }
+  return `${p.done}${p.unit}の${step}が完了しました。`
+}
+
+/**
+ * The plain one-liner of a work (§3.1): what is finished and what comes next, before where it runs. Never 「必ず」, never a
+ * state code; a stop is said as a stop.
+ */
+export function workLine(f: WorkLineFacts): string {
+  if (f.readerChecks && (f.state === 'waiting' || f.state === 'running')) return '任せた人のもとで進んでいます。できあがると、確認のお願いが届きます。'
+  const done = progressWords(f.progress)
+  const saved = f.progress && f.progress.done > 0 ? `保存済みの${f.progress.done}${f.progress.unit}分` : null
+  switch (f.state) {
+    case 'draft':
+      return 'まだ任せていません。内容を確かめて［任せる］を押してください。'
+    case 'waiting':
+      if (f.cloud === null) {
+        return saved ? `接続が切れました。${saved}を確認し、再開を準備しています。` : '始まるのを待っています。PCを閉じていても、クラウドで始められます。'
+      }
+      if (f.place === 'cloud') return `${saved ? `${saved}は残っています。` : ''}クラウドでは始められません。${WORK_CLOUD_REASON_WORDS[f.cloud]}`
+      if (f.kind === 'this_pc') return `${saved ? `${saved}は残っています。` : ''}このPCにあるものを使います。PCでアプリを開くと始まります。`
+      return saved ? `接続が切れました。${saved}は残っています。PCでアプリを開くと続きから始めます。` : 'PCでアプリを開くと始まります。'
+    case 'running':
+      if (f.runner === 'cloud') return `${done}クラウドで続けています。PCを閉じていても進みます。`
+      if (f.kind === 'this_pc') return `${done}このPCにあるものを使っています。閉じると、次に開くまで待ちます。`
+      if (f.cloud === null) return `${done}PCを閉じても続けられます。`
+      return `${done}このPCで動いています。閉じると、次に開くまで待ちます。`
+    case 'check':
+      return f.readerChecks ? 'できあがりました。確認をお願いします。' : 'できあがりました。確認を待っています。'
+    case 'done':
+      return '確認が済みました。'
+    case 'stopped':
+      return '止めました。この仕事は、もう動きません。'
+    case 'dropped':
+      return '任せずにやめました。'
+  }
+}

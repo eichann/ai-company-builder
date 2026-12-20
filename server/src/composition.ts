@@ -136,6 +136,8 @@ import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
 import { logError, logId, logWarn, safeLog } from './lib/error-log'
+import { sqliteWorks } from './adapters/sqlite/works'
+import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginMoneyBatches } from './services/plugins'
 import { createPluginShelf } from './services/plugins'
@@ -532,19 +534,21 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const peopleNames = createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts })
   // The Skill shelf and 定期の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
   // occurrences and the server's operation below (PR 3b).
+  // The existing folders a member's choice may name (job proposals, 任せた仕事's inputs).
+  // Without the shared folder only a department or a place set up inside one (what the listing offers) exists — never any
+  // text below a department (`folderExists` answers that, for permission rules): its parent's listing names it.
+  const placeExists = async (companyId: string, path: string) => {
+    if (companyFolders.has(companyId)) return permissionEditor.folderExists(companyId, path, permissionEditor.privatePlaceOf(companyId, path))
+    const cut = path.lastIndexOf('/')
+    const names = await permissionEditor.subfolders(companyId, cut < 0 ? '' : path.slice(0, cut))
+    return names !== null && names.includes(path.slice(cut + 1))
+  }
   const { skillShelf, jobs, jobProposals } = wireJobs({
     repos, shared, hasCompanyFolder: companyFolders.has, permissionViews, push, taskSettings,
     // A shelf Skill's `browser.yaml` changed: who published decides whether it counts as approved (bound late: built above).
     shelfChanged: (member, item, versions) => browserSkills.shelfChanged(member, item, versions),
     // Member proposals (jobs.md "Member proposals"): the existing folders a candidate may name.
-    // Without the shared folder only a department or a place set up inside one (what the listing offers) exists — never any
-    // text below a department (`folderExists` answers that, for permission rules): its parent's listing names it.
-    placeExists: async (companyId, path) => {
-      if (companyFolders.has(companyId)) return permissionEditor.folderExists(companyId, path, permissionEditor.privatePlaceOf(companyId, path))
-      const cut = path.lastIndexOf('/')
-      const names = await permissionEditor.subfolders(companyId, cut < 0 ? '' : path.slice(0, cut))
-      return names !== null && names.includes(path.slice(cut + 1))
-    },
+    placeExists,
     placeFolders: (companyId, path) => permissionEditor.subfolders(companyId, path),
     // A pause / the company's stop holds the occurrences (jobs.md "Held"); bound late: built below.
     occurrenceHolds: {
@@ -1338,6 +1342,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // 見える人のまとまり (server.md "Groups"): owners/admins keep them; rules name them.
     groups: createGroupService({ ...repos, ...shared }),
+    // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in; the member's session only.
+    // The cloud is not offered to works until the dispatch's contract is wired (a work then runs on the PC only).
+    works: createWorkService({
+      ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
+    }),
     jobs,
     jobProposals,
     jobRuns,
