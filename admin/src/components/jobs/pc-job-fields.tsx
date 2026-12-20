@@ -64,7 +64,7 @@ export function PcJobFields({ f, set, hasCompanyFolder, shelfSkills, event = fal
           <Row label="AI を動かす前に確かめること">
             <Input aria-label="会議の名前に含む言葉" value={f.titleWords} onChange={(e) => set('titleWords', e.target.value)} placeholder="例：面談、1on1（空ならすべての会議）" />
           </Row>
-          <p className="text-xs text-muted-foreground">クラウドの実行係が読めるのは、前の回のあとに責任者が出た会議（言葉を入れたときは名前にその言葉を含むもの）の議事録だけです。PC のファイル・メール・ブラウザ・プラグインは使いません。</p>
+          <p className="text-small text-muted-foreground">クラウドの実行係が読めるのは、前の回のあとに責任者が出た会議（言葉を入れたときは名前にその言葉を含むもの）の議事録だけです。PC のファイル・メール・ブラウザ・プラグインは使いません。</p>
         </>
       ) : event ? (
         <>
