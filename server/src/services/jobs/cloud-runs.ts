@@ -18,6 +18,7 @@
  *   too, so its AI stops within a minute.
  */
 import { aiStopCovers } from '../../../shared/core/agent-stop'
+import { CLOUD_QUOTA_WAIT_MAX_MS } from '../../../shared/core/cloud-run-limits'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { CloudClaimAnswer, CloudRunView, CloudSkillAnswer } from '../../../shared/types/cloud-runner'
@@ -87,8 +88,6 @@ export interface CloudRunsDeps {
   log: SafeLog
 }
 
-/** A provider's reset time further than this is not taken as given (a week: a subscription's longest window). */
-export const QUOTA_WAIT_MAX_MS = 7 * 24 * 60 * 60_000
 
 const UNKNOWN = () => refuse('unauthorized', 'この実行係は確かめられませんでした。', { code: 'RUNNER_UNKNOWN' })
 const NOT_SET_UP = () => refuse('not-found', 'Not found', { code: 'RUNNER_NOT_SET_UP' })
@@ -245,7 +244,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     /**
      * POST /quota-wait { generation, until? } — the subscription's limit is used up (the CLI said so): the run ends without a
      * failure, the occurrence waits for the next window, and no delivery of this member is made before `until` (the
-     * provider's time, at most `QUOTA_WAIT_MAX_MS` ahead; absent or not a time = the next night). Never a paid road.
+     * provider's time, at most `CLOUD_QUOTA_WAIT_MAX_MS` ahead; absent or not a time = the next night). Never a paid road.
      */
     quotaWait(c: CloudRunnerCredentials, body: unknown): Outcome<{ until: string }> {
       const r = running(c)
@@ -256,13 +255,17 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       const nowMs = clock.nowMs()
       const told = typeof b.until === 'string' ? Date.parse(b.until) : NaN
       const until = Number.isFinite(told) && told > nowMs
-        ? new Date(Math.min(told, nowMs + QUOTA_WAIT_MAX_MS)).toISOString()
+        ? new Date(Math.min(told, nowMs + CLOUD_QUOTA_WAIT_MAX_MS)).toISOString()
         : deps.nextNightAfterQuota(r.caller.delivery.companyId, nowMs)
-      const refused = deps.jobRuns.cloud.quotaWait(r.caller.member, r.runId, b.generation)
+      // All in the run's transaction: the run closed, the occurrence waiting, the member's wait and the delivery's state —
+      // a stop halfway never leaves a closed run whose delivery a scan would count as a failed try.
+      const refused = deps.jobRuns.cloud.quotaWait(r.caller.member, r.runId, b.generation, (at) => {
+        deliveries.waitForQuota(r.caller.delivery.companyId, r.caller.member.userId, until, at)
+        if (!deliveries.move(r.caller.delivery.companyId, r.caller.delivery.id, ['claimed'], { state: 'quota_wait', outcomeCode: 'QUOTA_WAIT', quotaUntil: until }, at)) {
+          throw new Error('quota wait: the delivery moved')
+        }
+      })
       if (refused) return refused
-      const at = clock.now()
-      deliveries.waitForQuota(r.caller.delivery.companyId, r.caller.member.userId, until, at)
-      deliveries.move(r.caller.delivery.companyId, r.caller.delivery.id, ['claimed'], { state: 'quota_wait', outcomeCode: 'QUOTA_WAIT', quotaUntil: until }, at)
       deps.log.info('cloud-runner', 'quota wait', { company: logId(r.caller.delivery.companyId), run: logId(r.runId) })
       return ok({ until })
     },

@@ -23,6 +23,8 @@ export const CLOUD_NIGHT_MINUTES_PER_MEMBER = 120
 export const CLOUD_RUNS_AT_ONCE_PER_MEMBER = 1
 /** Runs of one company at a time (the cost's ceiling). */
 export const CLOUD_RUNS_AT_ONCE_PER_COMPANY = 3
+/** A provider's quota reset further than this is not taken as given (a week: a subscription's longest window). */
+export const CLOUD_QUOTA_WAIT_MAX_MS = 7 * 24 * 60 * 60_000
 
 const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))
 

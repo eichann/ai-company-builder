@@ -798,7 +798,7 @@ export function createJobRuns(deps: JobRunDeps) {
        * run at the next claim, with its approved minutes anew). Its check's window stays as the claim fixed it. Null = done;
        * else the refusal (`RUN_SUPERSEDED`: not this claim any more, or an outside result is unsettled).
        */
-      quotaWait(member: Member, runId: string, generation: number): Refusal | null {
+      quotaWait(member: Member, runId: string, generation: number, alsoIn: (at: string) => void): Refusal | null {
         const f = heldCloud(member, runId)
         const superseded = () => refuse('conflict', 'この実行はほかの実行係が引き受け直したか、もう終わっています。', { code: 'RUN_SUPERSEDED' })
         if (!f) return superseded()
@@ -812,6 +812,8 @@ export function createJobRuns(deps: JobRunDeps) {
           if (!moved.ok || !runs.update(moved.move)) { refused = superseded(); return }
           runs.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: moved.move.after.state, code: 'QUOTA_WAIT', at })
           if (!f.handle.jobs.moveOccurrence(f.occ.id, ['running'], 'due', { runId: null, outcomeCode: null }, at)) throw new Error('quota wait: the occurrence moved')
+          // The caller's part of the same change (the delivery and the member's wait), all or nothing with it.
+          alsoIn(at)
         })
         return refused
       },

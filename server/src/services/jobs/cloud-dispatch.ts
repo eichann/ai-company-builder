@@ -22,7 +22,7 @@
  * - **What is not here**: deciding whether the run may go on (the claim's checks, `job-runs.ts`, at the runner's claim),
  *   any retry a person makes (「もう一度」 is the occurrence's), any paid road.
  */
-import { CLOUD_NIGHT, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER, CLOUD_RUNS_AT_ONCE_PER_COMPANY, cloudNightOf, nextCloudNightStart } from '../../../shared/core/cloud-run-limits'
+import { CLOUD_NIGHT, CLOUD_QUOTA_WAIT_MAX_MS, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER, CLOUD_RUNS_AT_ONCE_PER_COMPANY, cloudNightOf, nextCloudNightStart } from '../../../shared/core/cloud-run-limits'
 import { aiStopCovers } from '../../../shared/core/agent-stop'
 import { companyNow } from '../../../shared/core/calendar'
 import { isCloudJob, storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
@@ -220,7 +220,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     if (code === 'QUOTA_WAIT') {
       const told = answer.quotaWaitUntil ? Date.parse(answer.quotaWaitUntil) : NaN
       // The runner's time when it gave one (even one already past: then nothing waits); the next night only when it gave none.
-      const until = Number.isFinite(told) ? new Date(told).toISOString() : nextNight(companyId, clock.nowMs())
+      const until = Number.isFinite(told) ? new Date(Math.min(told, clock.nowMs() + CLOUD_QUOTA_WAIT_MAX_MS)).toISOString() : nextNight(companyId, clock.nowMs())
       // The member's wait is kept whatever became of this delivery meanwhile (an answer that came after it lapsed too).
       deliveries.waitForQuota(companyId, d.userId, until, now)
       deliveries.move(companyId, d.id, ['reserved'], { state: 'quota_wait', outcomeCode: code, quotaUntil: until }, now)
