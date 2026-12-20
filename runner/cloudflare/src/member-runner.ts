@@ -28,6 +28,8 @@ const CODEX_LOGIN_WINDOW_MS = 15 * 60_000
 const INACTIVITY_MS = 3 * 60_000
 const BEGIN_ATTEMPTS = 3
 const CLEANING_ATTEMPTS = 3
+/** A start's reservation older than this was interrupted: dropped. */
+const RESERVATION_MS = 60_000
 const CODEX_AUTH = '/root/.codex/auth.json'
 const CODEX_AUTH_CAP = 64 * 1024
 const CLAUDE_TOKEN_LIFE_MS = 365 * 24 * 60 * 60_000
@@ -40,11 +42,13 @@ interface RunRecord {
   authorization: string
   cli: RunnerCli
   acceptedMs: number
+  /** false while the account-wide slot is asked (a reservation): never run until true. */
+  accepted: boolean
   /** null until the claim (the alarm begins it). */
   active: ActiveRun | null
   beginAttempts: number
   /** Set when the run ended: only its cleaning is left (tried again until it is done). */
-  cleaning?: { end: RunnerEnd; attempts: number }
+  cleaning?: { end: RunnerEnd; quota: boolean; attempts: number }
 }
 interface DayCount { day: string; runs: number; minutes: number }
 interface CodexLoginPending { idHash: string; startedMs: number }
@@ -124,11 +128,14 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     if (day.runs >= intVar(this.env.RUNNER_DAILY_RUNS, 10) || day.minutes >= intVar(this.env.RUNNER_DAILY_MINUTES, 120)) {
       return { accepted: false, code: 'DAILY_LIMIT' }
     }
+    // Reserved (not yet accepted) while the account-wide slot is asked: a reservation an interruption left behind is
+    // dropped by the alarm set here, never run.
     const run: RunRecord = {
       occurrenceId: v.claims.occurrence as string, company: v.claims.company, authorization: `Bearer ${token}`,
-      cli, acceptedMs: nowMs, active: null, beginAttempts: 0,
+      cli, acceptedMs: nowMs, accepted: false, active: null, beginAttempts: 0,
     }
     this.#put('run', run)
+    await this.ctx.storage.setAlarm(nowMs + RESERVATION_MS)
     let slot = false
     try {
       slot = await this.env.CAPS.getByName('global').acquire(runner, nowMs + (DEFAULT_LIMITS.maxMinutes + 10) * 60_000)
@@ -137,8 +144,9 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     }
     if (!slot) return { accepted: false, code: 'CAPACITY' }
     if (!this.#isCurrent(run)) return { accepted: false, code: 'REVOKED' }
+    this.#put('run', { ...run, accepted: true })
     this.#put('day', { ...day, runs: day.runs + 1 })
-    await this.ctx.storage.setAlarm(nowMs)
+    await this.ctx.storage.setAlarm(Date.now())
     this.#log.line('runner.accepted', { runner, cli })
     return { accepted: true, code: null }
   }
@@ -281,6 +289,14 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     const run = this.#get<RunRecord>('run')
     const runner = this.#get<string>('runner')
     if (!run || !runner) return
+    if (!run.accepted) {
+      if (nowMs - run.acceptedMs < RESERVATION_MS) await this.ctx.storage.setAlarm(run.acceptedMs + RESERVATION_MS)
+      else {
+        this.#del('run')
+        await this.env.CAPS.getByName('global').release(runner).catch(() => undefined)
+      }
+      return
+    }
     if (run.cleaning) return this.#endRun(runner, run, run.cleaning)
     let step: Step
     let authorization = run.authorization
@@ -322,7 +338,7 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       await this.ctx.storage.setAlarm(Date.now() + TICK_MS)
       return
     }
-    await this.#endRun(runner, this.#get<RunRecord>('run') as RunRecord, { end: step.end })
+    await this.#endRun(runner, this.#get<RunRecord>('run') as RunRecord, { end: step.end, quota: step.quota === true })
   }
 
   async #ensureContainer(): Promise<void> {
@@ -365,8 +381,8 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
    * A run's end: Codex's renewed login kept, the sandbox destroyed (nothing of the run outlives it), the slot freed. Its
    * state is `cleaning` until done, so a failure here is tried again by the next alarm, never by running the run again.
    */
-  async #endRun(runner: string, run: RunRecord, ended: { end: RunnerEnd; attempts?: number }): Promise<void> {
-    const cleaning = { end: ended.end, attempts: (ended.attempts ?? 0) + 1 }
+  async #endRun(runner: string, run: RunRecord, ended: { end: RunnerEnd; quota: boolean; attempts?: number }): Promise<void> {
+    const cleaning = { end: ended.end, quota: ended.quota, attempts: (ended.attempts ?? 0) + 1 }
     this.#put('run', { ...run, cleaning })
     try {
       // After a few failed reads the sandbox goes anyway (the stored login stays as it was).
@@ -385,7 +401,8 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     const day = this.#day(nowMs)
     this.#put('day', { ...day, minutes: day.minutes + Math.ceil((nowMs - run.acceptedMs) / 60_000) })
     this.#put('lastRunAt', new Date(nowMs).toISOString())
-    if (cleaning.end === 'quota-wait') {
+    // The subscription's limit was reached: wait, whatever became of the finish's answer.
+    if (cleaning.quota || cleaning.end === 'quota-wait') {
       this.#put('quotaWaitUntil', new Date(nowMs + intVar(this.env.RUNNER_QUOTA_WAIT_MINUTES, 60) * 60_000).toISOString())
     }
     this.#del('run')

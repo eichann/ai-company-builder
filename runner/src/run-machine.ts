@@ -59,7 +59,8 @@ export interface ActiveRun {
 
 export type Step =
   | { kind: 'working'; run: ActiveRun }
-  | { kind: 'ended'; end: RunnerEnd; code: string | null; runId: string | null }
+  /** `quota`: the CLI said the subscription's limit is used up (whatever became of the finish): the host waits. */
+  | { kind: 'ended'; end: RunnerEnd; code: string | null; runId: string | null; quota?: true }
 
 export interface MachineDeps {
   acb: AcbApi
@@ -96,9 +97,10 @@ export function createRunMachine(deps: MachineDeps) {
   async function lookUp(run: ActiveRun): Promise<Step> {
     const looked = await acb.lookup(run.runId)
     const now = looked && looked.status === 200 ? looked.data : null
-    return now && now.generation === run.generation && (run.sentStates ?? ['done']).includes(now.state)
+    const step = now && now.generation === run.generation && (run.sentStates ?? ['done']).includes(now.state)
       ? ended(run.doneEnd ?? 'finished', run.runId, 'LOOKED_UP')
       : ended('unknown', run.runId, 'FINISH_NOT_CONFIRMED')
+    return run.doneEnd === 'quota-wait' && step.kind === 'ended' ? { ...step, quota: true } : step
   }
 
   /**
@@ -162,16 +164,17 @@ export function createRunMachine(deps: MachineDeps) {
       } catch {
         return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')
       }
-      // Fetching and placing took time: the stop, the lease and the time left are asked again right before the AI starts.
-      if (await acb.stopped()) return ended('stopped', run.runId, 'AI_STOPPED')
+      // Fetching and placing took time: the lease, then the stop (a renew is allowed while stopped, so the stop is
+      // asked after it), then — with no await between — the time left and the lease the renew answered.
       const renewed = await acb.renew(run.runId, run.generation)
       if (!renewed || renewed.status !== 200 || !renewed.data) return ended('lease-lost', run.runId, renewed?.code ?? 'NO_ANSWER')
       if (renewed.data.generation !== run.generation) return ended('lease-lost', run.runId, 'GENERATION_CHANGED')
+      if (await acb.stopped()) return ended('stopped', run.runId, 'AI_STOPPED')
       const launchMs = deps.nowMs()
       if (run.deadlineMs - launchMs < MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
-      const started: ActiveRun = {
-        ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs: Date.parse(renewed.data.claimExpiresAt ?? '') || launchMs,
-      }
+      const leaseUntilMs = Date.parse(renewed.data.claimExpiresAt ?? '')
+      if (!(leaseUntilMs > launchMs)) return ended('lease-lost', run.runId, 'LEASE_RAN_OUT')
+      const started: ActiveRun = { ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs }
       // Saved before the AI starts: a host that dies from here resumes by watching this run (whose work it finds lost),
       // never by claiming again while an earlier CLI may still be writing into the folder.
       await deps.save(started)
@@ -216,7 +219,10 @@ export function createRunMachine(deps: MachineDeps) {
       if (work.state === 'lost') return ended('work-lost', run.runId, 'WORK_LOST')
 
       const answer = readCliAnswer(run.cli, work)
-      if (answer.kind === 'quota') return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: QUOTA_WAIT_CODE } }, 'quota-wait')
+      if (answer.kind === 'quota') {
+        const step = await finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: QUOTA_WAIT_CODE } }, 'quota-wait')
+        return step.kind === 'ended' ? { ...step, quota: true } : step
+      }
       if (answer.kind === 'failed') return finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: answer.code } }, 'temporary-failure')
       // Only the checked shape goes back, never one that repeats a login. Inputs were found: 「nothing」 is not an answer.
       const result = parseJobRunResult(answerValue(answer.text))

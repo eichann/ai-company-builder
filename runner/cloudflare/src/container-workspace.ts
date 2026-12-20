@@ -49,7 +49,7 @@ export async function readFile(c: Container, path: string, cap: number): Promise
 /** A whole file or why not: `missing`, `too-large` (never cut), `failed` (the command did not answer as expected). */
 export async function readWholeFile(c: Container, path: string, cap: number): Promise<{ ok: true; text: string } | { ok: false; why: 'missing' | 'too-large' | 'failed' }> {
   try {
-    const r = await hostExec(c, ['bash', '-c', 'test -f "$1" || exit 3; [ "$(stat -c %s "$1")" -le "$2" ] || exit 4; cat "$1"', 'read', path, String(cap)])
+    const r = await hostExec(c, ['bash', '-c', 'test -f "$1" || exit 3; s=$(stat -c %s "$1") || exit 5; [ "$s" -le "$2" ] || exit 4; cat "$1"', 'read', path, String(cap)])
     if (r.exitCode === 0) return { ok: true, text: r.stdout }
     return { ok: false, why: r.exitCode === 3 ? 'missing' : r.exitCode === 4 ? 'too-large' : 'failed' }
   } catch {
@@ -73,11 +73,11 @@ export function containerWorkspace(c: Container): Workspace {
       // The command is `timeout … <cli>`: `timeout` puts itself and the CLI in a process group of its own, whose id is
       // its pid — the one `stop` signals. The wrapper waits for it and leaves the exit code.
       const script = `"$@" > ${CTL_DIR}/out 2> ${CTL_DIR}/err < /dev/null & echo $! > ${CTL_DIR}/pid; wait $!; echo $? > ${CTL_DIR}/exit`
+      // The answer file's path is the CLI's (relative to the run folder): kept for poll, before the CLI starts.
+      await writeFile(c, `${CTL_DIR}/answer-path`, new TextEncoder().encode(command.answerFile ?? '') as Bytes)
       await c.exec(['setsid', 'bash', '-c', script, 'work', ...command.argv], {
         cwd: RUN_DIR, env: { HOME: '/root', ...command.env }, stdout: 'ignore', stderr: 'ignore',
       })
-      // The answer file's path is the CLI's (relative to the run folder): kept for poll.
-      await writeFile(c, `${CTL_DIR}/answer-path`, new TextEncoder().encode(command.answerFile ?? '') as Bytes)
     },
 
     async poll(): Promise<WorkState> {

@@ -46,6 +46,7 @@ function fakeAcb() {
     renewStatus: 200,
     renewGenerationBump: false,
     finishLost: false,
+    lookupLost: false,
     finishes: [] as Json[],
     calls: [] as Array<{ method: string; path: string; auth: string | null }>,
     runToken: null as string | null,
@@ -79,7 +80,10 @@ function fakeAcb() {
     if (s.finishLost) throw new Error('answer lost')
     return c.json({ success: true, data: { run: runView() } })
   })
-  app.get(`/api/companies/${CO}/ai-runs/:runId`, c => c.json({ success: true, data: { run: runView() } }))
+  app.get(`/api/companies/${CO}/ai-runs/:runId`, c => {
+    if (s.lookupLost) throw new Error('answer lost')
+    return c.json({ success: true, data: { run: runView() } })
+  })
   app.get(`/api/companies/${CO}/skill-shelf/:item/versions/:version`, c =>
     c.json({ success: true, data: { files: s.served.map(f => ({ path: f.path, base64: toBase64(f.bytes) })) } }))
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -302,6 +306,17 @@ describe('the cloud runner: one occurrence from the claim to the finish', () => 
     t.acb.fingerprint = fp
     t.acb.finishLost = true
     expect(await t.runToEnd()).toMatchObject({ end: 'quota-wait', code: 'LOOKED_UP' })
+    expect(t.acb.finishes.length).toBe(1)
+  })
+
+  it('the subscription limit is kept for the host even when both the finish and its lookup lost their answers', async () => {
+    const t = setup([{ state: 'exited', exitCode: 1, stdout: JSON.stringify({ is_error: true, result: 'usage limit reached' }), answer: null, stderrHead: '' }])
+    t.acb.fingerprint = fp
+    t.acb.finishLost = true
+    t.acb.lookupLost = true
+    expect(await t.runToEnd()).toMatchObject({ end: 'unknown', quota: true })
+    // A host that resumes after the send only looks up, and still learns the limit was reached.
+    expect(await t.machine.tick(t.saved.at(-1) as ActiveRun)).toMatchObject({ end: 'unknown', quota: true })
     expect(t.acb.finishes.length).toBe(1)
   })
 
