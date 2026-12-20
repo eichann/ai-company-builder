@@ -454,7 +454,9 @@ describe('切り替える', () => {
   }, 30_000) // a whole apply and a resumed one of sixty records: slow on a busy machine (the whole suite)
 })
 
-describe('戻す', () => {
+// Each case first applies the whole move to a copy (appliedCopy), which alone can pass 5s on a busy CI runner
+// (timed out three times on 12/20-21 in unrelated PRs). The cases are unchanged; only their time limit is.
+describe('戻す', { timeout: 30_000 }, () => {
   it('unchanged: the old type opens, the new types are view only, nothing deleted; moving again reuses every record', () => {
     const before = stored(oldIds())
     const pkg = trialPackage()
