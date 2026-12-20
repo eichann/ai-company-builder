@@ -31,6 +31,9 @@ import { betterAuthAccountDirectory, betterAuthAccountIdByEmail } from './adapte
 import { localRepoStore } from './adapters/git-repo-store'
 import { companyFileViews } from './adapters/company-files'
 import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
+import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
+import type { CloudRunnerStarter } from './ports/cloud-runner'
+import { createCloudDispatch } from './services/jobs/cloud-dispatch'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
 import { loadKekFile } from './adapters/kek-file'
 import { localSecretCipher } from './adapters/local-secret-cipher'
@@ -131,7 +134,7 @@ import { createReaderChangeGate } from './lib/reader-change-gate'
 import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
-import { logError, logId, logWarn } from './lib/error-log'
+import { logError, logId, logWarn, safeLog } from './lib/error-log'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginShelf } from './services/plugins'
 import { createPluginService } from './services/plugins'
@@ -227,6 +230,11 @@ export interface ServiceOptions {
    * Tests: runs that retire a type without a run row.
    */
   typeMigrationRuns?: (companyId: string) => readonly TypeMigrationRunShape[]
+  /**
+   * Starting a member's own cloud runner (クラウド実行 Level 1, ports/cloud-runner.ts). Absent / null: cloud runs are not set
+   * up on this server, and the dispatch reserves nothing (the Cloudflare adapter comes with the runner).
+   */
+  cloudRunnerStarter?: CloudRunnerStarter | null
 }
 
 export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), options: ServiceOptions = {}) {
@@ -1030,6 +1038,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     tasksStopFor: jobStopsFor('tasks'),
   })
 
+  // クラウド実行 Level 1: a cloud job's due occurrence handed to its member's own runner (services/jobs/cloud-dispatch.ts).
+  const cloudDeliveries = sqliteCloudDeliveries(conn)
+  const cloudDispatch = createCloudDispatch({
+    ...shared, deliveries: cloudDeliveries, starter: options.cloudRunnerStarter ?? null, tokenDigest: sha256TokenDigest,
+    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    aiStops: member => agentStops.policyFor(member),
+    log: safeLog,
+  })
+
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
   // CLI only (cli/company-archive.ts); no route calls it.
   const restorePause = createRestorePause({
@@ -1130,6 +1148,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     serverClock: createServerClock({
       // Scheduled jobs (jobs.md): occurrences first for every company, then the runner, not awaited.
       makeOccurrences: companyId => jobOccurrences.makeOccurrences(companyId),
+      // Cloud jobs: a short reservation per company, then the starts asked without waiting (services/jobs/cloud-dispatch.ts).
+      dispatchCloud: companyId => {
+        const made = cloudDispatch.scan(companyId)
+        void cloudDispatch.startReserved(companyId)
+        return made
+      },
       startJobRunner: () => { void jobRunner.runOnce() },
       ...shared,
       companyIds: () => repos.companies.allIds(),
