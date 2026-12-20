@@ -157,6 +157,12 @@ export type AiRunHappening =
   | { kind: 'finish'; generation: number; nowMs: number; at: string; failure: { class: AiRunFailureClass; code: string | null } | null; unsettled: boolean }
   /** A person's 「もう一度」 on the run itself. */
   | { kind: 'give_back'; nowMs: number; at: string; unsettled: boolean }
+  /**
+   * The holder hands its run over to the cloud (クラウド実行 Level 2, `cloud-continue.ts`): only while held at its generation;
+   * the lease is returned (`open`, nobody holds it) and the generation stays — the cloud's claim raises it. Anything in
+   * flight blocks it: the run waits for a person's reconciliation instead.
+   */
+  | { kind: 'hand_over'; generation: number; nowMs: number; at: string; unsettled: boolean }
   /** A person asked for the record's step anew (［AI に読ませる］): a run stopped with a failure goes back. */
   | { kind: 'asked_again'; at: string }
   /** A person said what an unknown operation did; `unsettled`: one is still unknown; `mayGoOn`: the subject lets it go on. */
@@ -264,6 +270,10 @@ export function nextRun<R extends RunLike>(run: R, e: AiRunHappening): AiRunNext
           return e.unsettled ? refused('needs_reconcile') : givenBack()
       }
       return unreachable(phase)
+    case 'hand_over':
+      if (!heldAt(run, e.generation, e.nowMs)) return refused('superseded')
+      // The lease returned; the run's temporary failures still count (a hand-over is not a person's 「もう一度」).
+      return e.unsettled ? reconcile('RESULT_UNKNOWN') : to({ state: 'open', deviceId: null, claimExpiresAt: null, failureClass: null, retryAt: null, closedAt: null })
     case 'asked_again':
       switch (phase.state) {
         case 'waiting_person':

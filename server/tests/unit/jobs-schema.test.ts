@@ -44,6 +44,9 @@ const LATER_TABLES = [
   // クラウド実行 Level 1: a cloud job's deliveries to its member's own runner, and members waiting for their quota.
   'ai_cloud_deliveries',
   'ai_cloud_quota_waits',
+  // クラウド実行 Level 2–3: a company's cloud limits, and a run's confirmed steps.
+  'ai_cloud_limits',
+  'ai_job_run_steps',
   // agent-browser.md 「ブラウザ操作」: the company setting, members' own modes and the history.
   'agent_browser_settings',
   'agent_browser_overrides',
