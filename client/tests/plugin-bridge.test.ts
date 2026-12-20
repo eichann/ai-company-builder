@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBridgeMessage, pluginFrameNavigationAllowed } from '../shared/plugin-bridge'
 import { createPluginBridgeApi } from '../electron/features/plugins/bridge-ipc'
-import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED } from '../../shared/types/plugin-bridge'
+import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_V2_OPS } from '../../shared/types/plugin-bridge'
 import { BRIDGE_OPS, bridgeArgKeys } from '../shared/plugin-bridge-ops'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -62,7 +62,17 @@ test('bridge 2\'s ops are read with exactly their keys: counts and sums, names, 
   // A create names no actor, owner, state or place outside the declared ones, and always carries its own id.
   assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠' }), 'BAD_REQUEST')
   assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠', requestId: 'short' }), 'BAD_REQUEST')
-  for (const extra of [{ state: 'done' }, { personal: true }, { members: ['u-1'] }, { place: 'company' }, { actor: { kind: 'ai' } }, { folder: '../x' }]) {
+  // Holes in a list are not ids (JSON would send them as null).
+  assert.equal(bad('people.names', { ids: new Array(1) }), 'BAD_REQUEST')
+  // Each new op's keys, exactly (the server's contract is compared below once it lists them).
+  assert.deepEqual(Object.fromEntries(PLUGIN_BRIDGE_V2_OPS.map(op => [op, bridgeArgKeys(op)])), {
+    'records.count': { keys: ['type', 'by', 'state', 'fields'], required: ['type'] },
+    'records.sum': { keys: ['type', 'field', 'by', 'state', 'fields'], required: ['type', 'field'] },
+    'people.names': { keys: ['ids'], required: ['ids'] },
+    'me.roles': { keys: [], required: [] },
+    'records.create': { keys: ['type', 'title', 'requestId', 'fields', 'links', 'folder'], required: ['type', 'title', 'requestId'] },
+  })
+  for (const extra of [{ state: 'done' }, { personal: true }, { members: ['u-1'] }, { place: 'company' }, { actor: { kind: 'ai' } }, { folder: '../x' }, { owner: 'u-1' }, { pluginId: 'other' }]) {
     assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠', requestId: 'req-00000001', ...extra }), 'BAD_REQUEST', JSON.stringify(extra))
   }
 })

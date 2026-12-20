@@ -11,8 +11,12 @@
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_VERSION, type PluginBridgeOp } from '../../shared/types/plugin-bridge'
 
-/** The newest bridge version this app speaks (told to a frame in the hello). */
-export const APP_BRIDGE_VERSION = PLUGIN_BRIDGE_VERSION
+/**
+ * The envelope's version a frame is told in the hello (`{ type: 'acb-bridge', bridge }`): the message shape, which bridge
+ * 2 did not change — so a screen of bridge 1 that checks it still starts. Which ops a screen has is its declaration's
+ * `ui.bridge` (`APP_BRIDGE_VERSIONS`).
+ */
+export const APP_BRIDGE_VERSION = 1
 /** Every bridge version this app speaks (`ui.bridge` in the declaration): a screen of any of them is shown. */
 export const APP_BRIDGE_VERSIONS: readonly number[] = Array.from({ length: PLUGIN_BRIDGE_VERSION }, (_, i) => i + 1)
 
@@ -58,6 +62,9 @@ type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
 type FieldValue = string | number | boolean | null
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** A list with no holes, each item passing `ok` (`[].every` skips holes, which JSON then sends as null). */
+const listOf = (v: unknown, max: number, ok: (x: unknown) => boolean, min = 0): boolean =>
+  Array.isArray(v) && v.length >= min && v.length <= max && Object.keys(v).length === v.length && v.every(ok)
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
 const isName = (v: unknown): v is string => typeof v === 'string' && NAME_RE.test(v)
 const isRecordId = (v: unknown): v is string => typeof v === 'string' && RECORD_ID_RE.test(v)
@@ -75,12 +82,12 @@ const isCompanyPath = (p: unknown): p is string =>
   str(p, MAX_PATH) && !/[\0\\]/.test(p) && !p.startsWith('/') && p.split('/').every(seg => seg !== '' && seg !== '.' && seg !== '..')
 const fieldValues = (v: unknown): boolean =>
   isObj(v) && Object.keys(v).length <= 100 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) && isFieldValue(x))
-const stateList = (v: unknown): boolean => Array.isArray(v) && v.length <= 50 && v.every(isName)
+const stateList = (v: unknown): boolean => listOf(v, 50, isName)
 // The value shapes of `fields` are the records query's (the server checks them); here only the names.
 const fieldFilter = (v: unknown): boolean => isObj(v) && Object.keys(v).length <= 50 && Object.keys(v).every(k => NAME_RE.test(k))
 const linkValues = (v: unknown): boolean =>
   isObj(v) && Object.keys(v).length <= 50 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) &&
-    (x === null || isRecordId(x) || (Array.isArray(x) && x.length <= 200 && x.every(isRecordId))))
+    (x === null || isRecordId(x) || listOf(x, 200, isRecordId)))
 
 /** Each server op's keys (B6's `PluginBridgeRequest` args) and the check of each value the app can make. */
 const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks: Record<string, (v: unknown) => boolean> }> = {
@@ -125,7 +132,7 @@ const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   // Bridge 2 (shared/types/plugin-bridge.ts `PLUGIN_BRIDGE_V2_OPS`).
   'records.count': { required: ['type'], checks: { type: isName, by: isName, state: stateList, fields: fieldFilter } },
   'records.sum': { required: ['type', 'field'], checks: { type: isName, field: isName, by: isName, state: stateList, fields: fieldFilter } },
-  'people.names': { required: ['ids'], checks: { ids: v => Array.isArray(v) && v.length >= 1 && v.length <= 200 && v.every(isMemberId) } },
+  'people.names': { required: ['ids'], checks: { ids: v => listOf(v, 200, isMemberId, 1) } },
   'me.roles': { required: [], checks: {} },
   'records.create': {
     required: ['type', 'title', 'requestId'],

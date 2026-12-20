@@ -100,6 +100,14 @@ test('ui-op: a screen calling an op the bridge does not have', () => {
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
 })
 
+test('ui-op: an op of bridge 2 on a screen of bridge 1 (an older app would show the screen and refuse the call)', () => {
+  const call = "window.acb.call('me.roles', {}); window.acb.call('records.query'"
+  const one = variant({ 'ui/index.js': [["window.acb.call('records.query'", call]] })
+  assert.ok(errors(one.findings, 'ui-op').some(f => f.message.includes('me.roles') && f.message.includes('bridge: 2')), JSON.stringify(one.findings))
+  const two = variant({ 'ui/index.js': [["window.acb.call('records.query'", call]], 'plugin.yaml': [['bridge: 1', 'bridge: 2']] })
+  assert.ok(!errors(two.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(two.findings))
+})
+
 test('ui-op: a screen running an action that is not via plugin', () => {
   const r = variant({ 'ui/index.js': [["action: 'meeting_held'", "action: 'reopen'"]] })
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('reopen')))
