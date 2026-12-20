@@ -52,6 +52,50 @@ fixtures が ES module なので、これがないと tests/ui を読めませ�
   書かないときは、確かめられない呼び出しをファイルごとに1回だけ案内します。
   `Object.prototype.hasOwnProperty.call(…)` のような橋でない `call` は数えません。
 
+## 画面に渡す型と欄（hands）
+
+`plugin.yaml` に `hands` を書くと、画面（橋）に渡す型と欄を絞れます。書かなければ今までどおり、自分の型の全部の欄が渡ります。
+
+```yaml
+hands:
+  bridge:
+    mentor_resource:
+      fields: [mentor, hours, cost]   # 書かなければ全部の欄
+```
+
+- 渡していない欄は、答え（一覧・1件・操作の答えの前後）に出ません。その欄で探す・並べると、断り（`PLUGIN_BRIDGE_REFUSED`）になります。
+- 書いていない型は、画面から読めません。
+- 偽の橋（preview・test-ui）も本物のサーバーと同じに絞ります。
+- `hands` を書いたプラグインは、それを読めない古いアプリ（0.8.10 まで）では画面が出ません。
+- `hands.bridge` を書くと、全部をこの宣言に合わせます: 画面から呼ぶ型の操作（`via: [… plugin …]`）や承認をお願いする操作が
+  渡していない欄を使うと check で断られます。`linkedTo` / `link` は画面が読める記録から1段だけ。承認のお願いの答えは id だけです。
+
+## 橋の2版（ui.bridge: 2）: 件数・合計・名前・役割・作る
+
+`ui` に `bridge: 2` と書いた画面だけが使えます（古いアプリは画面を出しません。アプリ 0.8.11 から）。bridge: 1 の画面で使うと check が断ります。
+
+| 操作 | 引数 | 答え |
+|---|---|---|
+| `records.count` | `{ type, by?, state?, fields? }` | `{ total, groups?: [{ value, count }] }`、読み切れない時は `{ tooMany: true }` |
+| `records.sum` | `{ type, field, by?, state?, fields? }` | `{ total, count, groups?: [{ value, total, count }] }`（お金の欄は円の整数）、または `{ tooMany: true }` |
+| `people.names` | `{ ids }`（1〜200） | `{ people: { id: 名前 } }`。本人が読める記録の、渡している人の欄に入っている人だけ |
+| `me.roles` | `{}` | `{ roles: [役割の名前] }`。見せ方のためだけ（できるかどうかはサーバーが決めます） |
+| `records.create` | `{ type, title, requestId, fields?, links?, folder? }` | `{ record, reused? }` |
+
+- 数える・足す・分ける（`by`）欄は、渡している欄だけです。空の欄は合計に入りません。
+- `records.create` は `hands.bridge.<型>.create` に宣言した作り方だけです。宣言にない欄・つながり・置き場所は断られます。
+
+```yaml
+hands:
+  bridge:
+    mentor_resource:
+      fields: [mentor, hours, cost]
+      create: { fields: [mentor, hours], place: company }   # place: company / folder（画面が folder を渡す）/ parent（親と同じ場所）
+```
+
+- `requestId`（英数字と _ -、8〜64文字）は画面がつける頼みの番号です。同じ番号でもう一度呼ぶと、2件目は作らずに最初の記録を返します（`reused: true`）。
+- お金の欄は作る時に書けません（承認のお願いを通します）。承認が要る作成は、まだ宣言できません。
+
 ## 画面のテスト
 
 `test-ui` はどの画面も開き、橋に断られる呼び出し・外への通信・エラーのほか、画面に「null」「undefined」と

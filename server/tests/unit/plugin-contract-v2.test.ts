@@ -25,6 +25,7 @@
  */
 import { createHash } from 'crypto'
 import { describe, expect, it } from 'vitest'
+import { handedTypes } from '../../shared/core/plugin-hands-declaration'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, relative } from 'path'
 import {
@@ -153,7 +154,9 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     }
     expect(flowErrors(['  bridge: 1\n', '  bridge: 1\n  connect: [https://api.example]\n'])).toMatch(/通信できません/)
     expect(flowErrors(['state_group: mine }', 'state_group: mine, entry: ui/peek.html }'])).toMatch(/のぞき見は本体が描きます/)
-    expect(flowErrors(['  bridge: 1\n', '  bridge: 2\n'])).toMatch(/bridge は橋の版/)
+    expect(flowErrors(['  bridge: 1\n', '  bridge: 3\n'])).toMatch(/bridge は橋の版/)
+    // Bridge 2 (its new ops) is a version this build speaks.
+    expect(flowErrors(['  bridge: 1\n', '  bridge: 2\n'])).toBe('')
     // A procedure is a file of the package; which company Skill replaces it is not the declaration's.
     expect(flowErrors(['procedure: { default: steps/proposal.md,', 'procedure: { default: "https://x.example/p.md",'])).toMatch(/default は包みの中の手順書/)
     expect(flowErrors(['overridable: true }', 'overridable: true, skill: sales-proposal-v1 }'])).toMatch(/会社の設定です/)
@@ -234,6 +237,54 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     const step = m.steps.prepare_proposal
     expect(stepToolsFor(step)).toEqual(step.tools)
     expect(stepToolsFor(step, ['records', 'web_research', 'outbound_draft', 'files_write'])).toEqual(['records', 'files_write'])
+  })
+})
+
+const UPGRADE_LINE = '\nupgrade:'
+const withHands = (hands: string) => flowWith([UPGRADE_LINE, `\nhands:\n${hands}${UPGRADE_LINE}`])
+
+describe('what a plugin hands to each entrance (hands, design 「業務の操作の口をひとつに」 PR ②)', () => {
+  it('without hands the screen gets every type and field as before; with it, only the types and fields written', () => {
+    expect(valid(FLOW).manifest.hands).toBeUndefined()
+    expect([...handedTypes(valid(FLOW).manifest, 'bridge')]).toEqual([['deal', { fields: null, create: null }], ['customer', { fields: null, create: null }]])
+    // Entrances not built yet get nothing unless written.
+    expect([...handedTypes(valid(FLOW).manifest, 'mcp')]).toEqual([])
+    const m = valid(withHands('  bridge:\n    deal:\n      fields: [stage, next_step, assignee]\n      create: { fields: [stage, assignee], place: folder }\n  mcp:\n    customer: {}\n')).manifest
+    expect([...handedTypes(m, 'bridge')]).toEqual([['deal', { fields: ['stage', 'next_step', 'assignee'], create: { fields: ['stage', 'assignee'], links: [], state: null, place: 'folder' } }]])
+    expect([...handedTypes(m, 'mcp')]).toEqual([['customer', { fields: null, create: null }]])
+  })
+
+  it('names only its own types and their fields; a create fills only handed server fields that are not money, and asks no approval yet', () => {
+    const bridgeHands = (deal: string) => errors(withHands(`  bridge:\n    deal: ${deal}\n`))
+    expect(errors(withHands('  bridge:\n    task: {}\n'))).toMatch(/型「task」は、このプラグインの types にありません/)
+    expect(errors(withHands('  screen:\n    deal: {}\n'))).toMatch(/hands: 知らない項目「screen」/)
+    expect(bridgeHands('{ fields: [nope] }')).toMatch(/欄「nope」は型にありません/)
+    expect(bridgeHands('{ create: { fields: [amount], place: folder } }')).toMatch(/「amount」はお金の欄です/)
+    expect(bridgeHands('{ create: { fields: [title], place: folder } }')).toMatch(/「title」は型のサーバーの欄ではありません/)
+    expect(bridgeHands('{ fields: [stage], create: { fields: [next_step], place: folder } }')).toMatch(/「next_step」は渡す欄（fields）にありません/)
+    expect(bridgeHands('{ create: { fields: [stage], place: folder, approval: prior } }')).toMatch(/承認が要る作成は、まだ書けません/)
+    expect(bridgeHands('{ create: { fields: [stage], place: anywhere } }')).toMatch(/place は company \/ folder \/ parent/)
+    expect(bridgeHands('{ create: { fields: [stage], place: parent } }')).toMatch(/親に従う型（place_follows）だけ/)
+    expect(bridgeHands('{ create: { fields: [stage], place: folder, state: won } }')).toMatch(/「won」は作る時に始められる状態ではありません/)
+    expect(bridgeHands('{ create: { fields: [stage], place: folder, links: [customer] } }')).toMatch(/つながる先の型「customer」を渡していません/)
+    expect(errors(withHands('  mcp:\n    deal: { create: { fields: [stage], place: folder } }\n'))).toMatch(/create は bridge（プラグインの画面）だけ/)
+    // An action the screen may call, or a plugin operation it may ask for, uses only handed fields (else its answer would tell).
+    const dealWith = (action: string) => FLOW.types.deal.replace(/\nfinal: \[won, lost\]\n---/, `\nfinal: [won, lost]\nactions:\n${action}\n---`)
+    const handsAndAction = (action: string, fields: string) => errors({ ...withHands(`  bridge:\n    deal: { fields: [${fields}] }\n`), types: { ...FLOW.types, deal: dealWith(action) } })
+    expect(handsAndAction('  set_conf: { label: 確度, from: [open], who: [assignee], args: { confidence: choice }, via: [screen, plugin] }', 'stage, assignee'))
+      .toMatch(/操作「set_conf」は、渡していない欄「confidence」を使います/)
+    expect(handsAndAction('  set_conf: { label: 確度, from: [open], who: [assignee], args: { confidence: choice }, via: [screen, plugin] }', 'stage, confidence'))
+      .toMatch(/操作「set_conf」は、渡していない欄「assignee」を使います/)
+    // Not called from the screen: no matter. Every field it uses handed: fine.
+    expect(handsAndAction('  set_conf: { label: 確度, from: [open], who: [assignee], args: { confidence: choice } }', 'stage, assignee')).not.toMatch(/set_conf/)
+    expect(handsAndAction('  set_conf: { label: 確度, from: [open], who: [assignee], args: { confidence: choice }, via: [screen, plugin] }', 'confidence, assignee')).not.toMatch(/set_conf/)
+    // update_deal (via plugin in this variant) names `assignee` in its who.
+    expect(errors({ ...withHands('  bridge:\n    deal: { fields: [stage] }\n'), manifest: withHands('  bridge:\n    deal: { fields: [stage] }\n').manifest.replace('    decision: true\n', '    decision: true\n    via: [screen, plugin]\n') }))
+      .toMatch(/承認をお願いする操作「update_deal」の who「assignee」を渡していません/)
+    // A create may fill nothing but its title, and the round-1 rule on a first state is gone (a type may have none).
+    expect(bridgeHands('{ create: { place: folder } }')).toBe('')
+    // Contract 1 has no hands (as every flow key).
+    expect(errors({ ...SALES, manifest: `${SALES.manifest}hands: {}\n` })).toMatch(/contract: 2 の包みだけ/)
   })
 })
 

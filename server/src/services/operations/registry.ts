@@ -7,10 +7,15 @@ import recordsQuery from './records-query'
 import recordsGet from './records-get'
 import recordsAct from './records-act'
 import approvalsRequest from './approvals-request'
+import recordsCount from './records-count'
+import recordsSum from './records-sum'
+import peopleNames from './people-names'
+import meRoles from './me-roles'
+import recordsCreate from './records-create'
 import worksList from './works-list'
 import worksRequest from './works-request'
 import worksConfirm from './works-confirm'
 import worksDrop from './works-drop'
 import worksStop from './works-stop'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, worksList, worksRequest, worksConfirm, worksDrop, worksStop]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, worksList, worksRequest, worksConfirm, worksDrop, worksStop]
