@@ -41,6 +41,7 @@ import { absencesRoute } from './routes/absences'
 import { viewersRoute } from './routes/viewers'
 import { recordsRoute } from './routes/records'
 import { aiRunsRoute } from './routes/ai-runs'
+import { cloudRunnerRoute } from './routes/cloud-runner'
 import { skillUsesRoute } from './routes/skill-uses'
 import { insightsRoute } from './routes/insights'
 import { decideRoute } from './routes/decide'
@@ -281,6 +282,8 @@ app.route('/api/records-ai/job-proposals-ai', jobProposalsAiRoute)
 app.route('/api/records-ai', recordsAiRoute)
 app.route('/api/google-picker', googlePickerPageRoute)
 app.route('/api/broker', brokerRelayRoute)
+// The cloud runner's own route (クラウド実行 Level 1): not under a company — its pass names the delivery.
+app.route('/api/cloud-runner', cloudRunnerRoute)
 app.route('/api/git', gitRoute)
 app.route('/api/git-http', gitHttpRoute)
 app.route('/api', invitationsRoute)

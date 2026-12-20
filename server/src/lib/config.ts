@@ -75,6 +75,15 @@ export function manualAdminDir(): string {
 /** Lifetime of a broker token in minutes (clamped to 15–60 by shared/core/key-broker.ts; default 30). */
 export const BROKER_TOKEN_TTL_MINUTES = Number(process.env.BROKER_TOKEN_TTL_MINUTES) || 30
 
+/**
+ * The deployment's cloud runner key (クラウド実行 Level 1, `X-ACB-Runner-Key`): set on the server and in the runner's Worker,
+ * never in a sandbox the AI reads. Unset (or shorter than 32 characters): no runner is taken. Read at each call.
+ */
+export function cloudRunnerKey(): string | null {
+  const key = process.env.CLOUD_RUNNER_KEY?.trim() ?? ''
+  return key.length >= 32 ? key : null
+}
+
 /** The relay's largest request body in MB (default 100; key-broker.md). */
 export const BROKER_MAX_REQUEST_MB = Number(process.env.BROKER_MAX_REQUEST_MB) || 100
 
