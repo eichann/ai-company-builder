@@ -40,6 +40,7 @@ import { JOB_CLOUD_STEP, JOB_PC_STEP, isOccurrenceId, parseJobOccurrenceKinds } 
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { aiStopCovers } from '../../shared/core/agent-stop'
+import { isCloudDevice } from '../../shared/core/cloud-continue'
 import type { AiRunEventRow, AiRunOperationRow, AiRunRepository, AiRunRow } from '../ports/ai-runs'
 import type { RunSubject, RunSubjects } from '../ports/run-subjects'
 import type { Clock, IdGenerator } from '../ports/clock'
@@ -215,15 +216,25 @@ export function createAiRunService(deps: AiRunDeps) {
   }
 
   /**
+   * Who may reach a run (クラウド実行 Level 1–3): a cloud job's run (the cloud step) and a run a cloud runner holds now (an
+   * `auto` job's run it continues: its device is `cloud-…`) only the runner; every other run only the member. So a member's
+   * session never renews, finishes or binds a token to the cloud's claim — not even with its generation, which they can read —
+   * and the runner never reaches a PC's.
+   */
+  function reachableBy(run: AiRunRow, via: RunCaller): boolean {
+    const cloudsNow = run.step === JOB_CLOUD_STEP || isCloudDevice(run.deviceId)
+    return cloudsNow === (via === 'cloud-runner')
+  }
+
+  /**
    * The member's own run (anyone else's, another company's or a missing one: the same 404). `via`: who calls — the member
-   * (their session: their app, their screens) or their own cloud runner (クラウド実行 Level 1, its own route). A cloud run is
-   * reached only by the runner, and the runner reaches nothing but a cloud run: each is a missing run to the other.
+   * (their session: their app, their screens) or their own cloud runner (クラウド実行 Level 1, its own route): `reachableBy`.
    */
   function ownRun(member: Member, runId: string, via: RunCaller = 'member'): { r: AiRunRepository; run: AiRunRow } | Refusal {
     const r = repo(member.companyId)
     const run = typeof runId === 'string' && runId.length <= 100 ? r.byId(runId) : null
     if (!run || run.userId !== member.userId) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
-    if ((run.step === JOB_CLOUD_STEP) !== (via === 'cloud-runner')) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+    if (!reachableBy(run, via)) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
     // A job occurrence's run the subject does not show the member (an event occurrence unless a PC's of
     // schema 3 whose record they read now — stage 4b-1, ⑥) is a missing run too: no get, renew, finish or token binding.
     // Without the subject's say (an older composition), every event occurrence's run stays hidden (4-0.1's rule).
@@ -439,6 +450,8 @@ export function createAiRunService(deps: AiRunDeps) {
       if (!isOccurrenceId(occurrenceId)) return refuse('bad-request', 'occurrenceId is an occurrence id')
       if (checks !== undefined && (!Array.isArray(checks) || checks.length > 10 || !checks.every(k => typeof k === 'string' && /^[a-z_]{1,40}$/.test(k)))) return refuse('bad-request', 'checks is a list of check kinds')
       if (typeof deviceId !== 'string' || !DEVICE_ID_RE.test(deviceId)) return refuse('bad-request', 'deviceId is 8–100 letters, digits, _ or -')
+      // A cloud runner's device is the runner's alone (クラウド実行 Level 2–3): a PC naming one would make its run the runner's.
+      if (isCloudDevice(deviceId)) return refuse('bad-request', 'deviceId is not a cloud runner\'s')
       if (!shortText(conversationId, 200)) return refuse('bad-request', 'conversationId is required (1–200 characters)')
       return claimSubject(member, { kind: 'occurrence', id: occurrenceId, checks: (checks as string[] | undefined) ?? [], kinds, ...(typeof checkedCommit === 'string' ? { checkedCommit } : {}) }, JOB_PC_STEP, deviceId, conversationId, appBuild, { pluginVersion: null, stepsVersion: null })
     },
@@ -449,9 +462,46 @@ export function createAiRunService(deps: AiRunDeps) {
      * PC's claim (the stop first, generations, one open run, the occurrence's resolver with every check of the PC's claim), with
      * the cloud step. Its device is the runner (`cloud-<runner id>`).
      */
-    async claimCloud(member: Member, occurrenceId: string, runnerId: string): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
+    async claimCloud(member: Member, occurrenceId: string, runnerId: string, continuing = false): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
       if (!isOccurrenceId(occurrenceId) || !DEVICE_ID_RE.test(`cloud-${runnerId}`)) return refuse('bad-request', 'not a cloud delivery')
-      return claimSubject(member, { kind: 'occurrence', id: occurrenceId, checks: ['new_meetings'], kinds: ['time'] }, JOB_CLOUD_STEP, `cloud-${runnerId}`, `cloud-${runnerId}`, null, { pluginVersion: null, stepsVersion: null })
+      // A continuation (クラウド実行 Level 2–3) takes the `auto` job's run that is there, under the PC's step: the same run, its
+      // generation raised by this claim (so every older generation's write is refused), its approved minutes unchanged.
+      const subject = { kind: 'occurrence' as const, id: occurrenceId, checks: ['new_meetings'], kinds: ['time'], ...(continuing ? { continuing: true } : {}) }
+      return claimSubject(member, subject, continuing ? JOB_PC_STEP : JOB_CLOUD_STEP, `cloud-${runnerId}`, `cloud-${runnerId}`, null, { pluginVersion: null, stepsVersion: null })
+    },
+
+    /**
+     * The holder hands its `auto` job's run over to the cloud (クラウド実行 Level 2, services/jobs/cloud-handover.ts): only the
+     * member's own run, held at `generation` by their PC; in one transaction the run returns its lease (`hand_over`) and
+     * `reserve` makes the continuation's delivery — a refusal from it rolls both back (the PC's run goes on, nothing changed).
+     * Something in flight outside: the run waits for a person's reconciliation instead (409 `RUN_NEEDS_RECONCILE`).
+     */
+    handOver(member: Member, runId: string, body: unknown, reserve: (run: AiRunRow, at: string) => Refusal | null): Outcome<{ run: AiRunView }> {
+      const own = ownRun(member, runId)
+      if ('ok' in own) return own
+      const generation = generationOf(body)
+      if (generation === null) return refuse('bad-request', 'generation is a whole number ≥ 1')
+      const r = own.r
+      return subjectRefusal(() => transactions.run((): Outcome<{ run: AiRunView }> => {
+        const run = r.byId(runId)
+        if (!run || !reachableBy(run, 'member')) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
+        const nowMs = clock.nowMs()
+        const at = nowIso(nowMs)
+        const ops = r.operations(run.id)
+        const next = nextRun(run, { kind: 'hand_over', generation, nowMs, at, unsettled: unsettled(ops).length > 0 })
+        if (!next.ok) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
+        if (next.move.after.state === 'waiting_reconcile') {
+          inFlightToUnknown(r, run, at)
+          if (!save(r, next.move)) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
+          event(r, next.move.after, { event: 'finished', code: 'RESULT_UNKNOWN' }, at)
+          return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, next.move.after, member) })
+        }
+        if (!save(r, next.move)) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
+        event(r, next.move.after, { event: 'given_back', code: 'HANDED_TO_CLOUD' }, at)
+        const refused = reserve(next.move.after, at)
+        if (refused) throw new SubjectRefused(refused)
+        return ok({ run: view(r, next.move.after, member) })
+      }))
     },
 
     /**

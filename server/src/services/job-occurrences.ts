@@ -32,7 +32,7 @@
  */
 import { addBusinessDays } from '../../shared/core/business-days'
 import {
-  JOB_ACTOR, JOB_ON_TIME_MS, JOB_SERVER_STEP, isEventOccurrenceSlot, isRecordTrigger, isTimeTrigger, newOccurrenceId, occurrenceTaskId, storedJobDefinition,
+  JOB_ACTOR, JOB_ON_TIME_MS, JOB_PLACEMENTS, JOB_SERVER_STEP, isEventOccurrenceSlot, isRecordTrigger, isTimeTrigger, newOccurrenceId, occurrenceTaskId, storedJobDefinition,
   type JobDefinition, type JobDeliveryPlace, type JobOccurrenceState, type JobOutcomeCode,
 } from '../../shared/core/jobs'
 import { latestJobSlot } from '../../shared/core/job-schedule'
@@ -236,7 +236,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     const definition = definitionOf(version)
     // A stored version this build cannot read (fail closed): no occurrence.
     // A cloud job's (schema 6) too: its responsible person's cloud runner claims it (services/jobs/cloud-dispatch.ts).
-    if (definition === null || (definition.placement !== 'e' && definition.placement !== 'a' && definition.placement !== 'cloud')) return null
+    if (definition === null || !(JOB_PLACEMENTS as readonly string[]).includes(definition.placement)) return null
     // An event-triggered job has no slots: its occurrences come from the ledger (`events.scan`).
     if (!isTimeTrigger(definition.trigger)) return null
     const zone = deps.timeZoneOf(companyId)
@@ -583,8 +583,9 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     }
     // A version gone (never: versions are append-only) is left to runOccurrence, which holds it. A stored version this
     // build cannot read (`unknown`, fail closed) is never run here.
-    // Only the server's own (`e`): a PC's (`a`) and a cloud runner's (`cloud`) never take a place in the runner's batch.
-    return handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT).filter(o => placementOf(o) !== 'a' && placementOf(o) !== 'cloud' && placementOf(o) !== 'unknown').slice(0, limit)
+    // Only the server's own (`e`): a PC's (`a`), a cloud runner's (`cloud`) and one the cloud continues (`auto`) never take a
+    // place in the runner's batch (a version gone, `null`, is left to runOccurrence, which holds it).
+    return handle.jobs.dueOccurrences(OPEN_SCAN_LIMIT).filter(o => placementOf(o) === 'e' || placementOf(o) === null).slice(0, limit)
   }
 
   /**

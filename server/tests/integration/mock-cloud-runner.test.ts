@@ -106,7 +106,7 @@ function runnerFor(user: string, ai: MockAi, opts: { deviceId?: string; lose?: (
   const line = (tag: string, what: string, fields?: Record<string, unknown>) => { lines.push(`[${tag}] ${what} ${JSON.stringify(fields ?? {})}`) }
   const runner = createMockCloudRunner({
     acb: connection(user, calls, opts.lose, opts.before, opts.after), ai, sandboxEnv: SANDBOX_ENV, acbPassVariable: 'ACB_RUNNER_PASS',
-    deviceId: opts.deviceId ?? `cloud-${user}-1`,
+    deviceId: opts.deviceId ?? `mock-${user}-1`, // never `cloud-…`: that device is the cloud runner's own route's alone (クラウド実行 Level 2)
     waitMinute: async () => { vi.setSystemTime(Date.now() + MINUTE) },
     nowMs: () => Date.now(),
     log: { info: line, warn: line } as Json,
@@ -218,7 +218,7 @@ describe('クラウドの実行係は、PC と同じ受け口で実行回を1件
     let second: Promise<string> | null = null
     const secondAi = scriptedAi(1, { title: '二つ目' })
     const ai = scriptedAi(2, RESULT, n => {
-      if (n === 1) second = runnerFor('cr-alice', secondAi, { deviceId: 'cloud-cr-alice-2' }).runner.runOccurrence(occ)
+      if (n === 1) second = runnerFor('cr-alice', secondAi, { deviceId: 'mock-cr-alice-2' }).runner.runOccurrence(occ)
     })
     expect(await runnerFor('cr-alice', ai).runner.runOccurrence(occ)).toBe('finished')
     expect(await second).toBe('refused')
@@ -266,7 +266,7 @@ describe('止める・期限・世代', () => {
     const ai = scriptedAi(3, { title: '古い世代の結果' }, async n => {
       if (n !== 1) return
       vi.setSystemTime(Date.now() + 6 * MINUTE)
-      newer = (await as('cr-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: 'cloud-cr-alice-2', conversationId: 'cloud-cloud-cr-alice-2', checks: ['new_meetings'] })).body.data.run
+      newer = (await as('cr-alice', 'POST', '/job-run-claims', { occurrenceId: occ, deviceId: 'mock-cr-alice-2', conversationId: 'cloud-cloud-cr-alice-2', checks: ['new_meetings'] })).body.data.run
     })
     const { runner, calls } = runnerFor('cr-alice', ai)
     expect(await runner.runOccurrence(occ)).toBe('lease-lost')
@@ -329,7 +329,7 @@ describe('完了の送り方', () => {
       if (!path.endsWith('/finish') || runId) return
       runId = path.split('/')[2]
       vi.setSystemTime(Date.now() + 6 * MINUTE)
-      expect(await runnerFor('cr-alice', scriptedAi(1, RESULT), { deviceId: 'cloud-cr-alice-2' }).runner.runOccurrence(occ)).toBe('finished')
+      expect(await runnerFor('cr-alice', scriptedAi(1, RESULT), { deviceId: 'mock-cr-alice-2' }).runner.runOccurrence(occ)).toBe('finished')
     }
     const { runner, calls } = runnerFor('cr-alice', scriptedAi(1, { title: '古い世代の結果' }), { lose: path => path.endsWith('/finish'), before })
     expect(await runner.runOccurrence(occ)).toBe('unknown')

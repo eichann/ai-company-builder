@@ -7,7 +7,7 @@
  * (server/tests/unit/core-purity.test.ts).
  */
 import { CLOUD_NIGHT, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER } from './cloud-run-limits'
-import { JOB_MINUTES_ROUTE, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
+import { JOB_MINUTES_ROUTE, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
 
 /** A weekday as people say it (also the card's choices, UX 段3 #13). */
 export const JOB_WEEKDAY_WORDS: Record<JobWeekday, string> = { mon: '月曜', tue: '火曜', wed: '水曜', thu: '木曜', fri: '金曜', sat: '土曜', sun: '日曜' }
@@ -94,6 +94,7 @@ export function jobRunText(run: JobRun, placement?: JobDefinition['placement']):
   const p = run.procedure
   const skill = p.source === 'shelf_skill' ? `会社の Skill の棚の「${p.skill}」`
     : p.source === 'department_skill' ? `「${p.place}」の Skill「${p.skill}」` : `会社の Skill「${p.skill}」`
+  if (placement === 'auto') return `${skill}を、責任者の PC の AI が動かします（PC が途中で使えなくなったら、責任者のクラウドの実行係が続きを進めます）`
   return placement === 'cloud' ? `${skill}を、責任者のクラウドの実行係の AI が動かします` : `${skill}を、責任者の PC の AI が動かします`
 }
 
@@ -165,6 +166,7 @@ export function jobGrantLines(grant: JobGrant, trigger?: JobTrigger): string[] {
 /** Where it runs. */
 export function jobPlacementText(placement: JobDefinition['placement']): string {
   if (placement === 'cloud') return '責任者専用のクラウドの実行係（PC を閉じていても動きます）'
+  if (placement === 'auto') return '自動：責任者の PC で始め、PC が使えなくなったら責任者専用のクラウドの実行係が続きを進めます'
   return placement === 'e' ? 'サーバー（AI は使いません）' : '責任者の PC'
 }
 
@@ -174,6 +176,18 @@ export function jobPlacementText(placement: JobDefinition['placement']): string 
  * Empty for any other job. One copy: the admin approves and the responsible person accepts the same sentences.
  */
 export function jobCloudLines(d: JobDefinition): string[] {
+  // 「自動」 (placement `auto`, クラウド実行 Level 2–3): the PC first, the cloud continuing the same run — its own place and time.
+  if (isAutoJob(d)) {
+    return [
+      '動く場所：まず責任者の PC で動きます。PC を閉じた・つながらなくなった・本人が［クラウドで続ける］を押したときは、責任者専用のクラウドの実行係が、終わった分の続きから進めます（会社のサーバーは AI を動かしません）',
+      'だれの契約で：責任者自身の AI の契約で動きます。ログインは実行係の中だけにあり、ACB は預からず、見ません',
+      '使える量が尽きたとき：戻るまで待ちます。会社の契約や有料の別の道には切り替えません',
+      '読むもの：確かめで見つかった、責任者が出た会議の議事録だけです。PC のファイルは読みません',
+      'できること：会議ごとのまとめを残し、最後に責任者だけが見るやることを1つ作るだけです。メールや外への送信・ブラウザ・プラグインは使いません',
+      '時間の決まり：続きは昼でも動きます。1日の回数と時間の上限は会社の決まりに従い、同時に動くのは決まった数までです。続きに切り替わっても、承認された時間は延びません',
+      '止め方：この仕事を止めるか、管理者が「AI を止める」を使うと、クラウドでは続けません。本人が止めた回も、クラウドでは続けません',
+    ]
+  }
   if (!isCloudJob(d)) return []
   return [
     '動く場所：責任者専用のクラウドの実行係です。PC を閉じていても動きます（会社のサーバーは AI を動かしません）',
@@ -227,6 +241,7 @@ export function jobWaitingText(waiting: 'NOT_APPROVED' | 'NOT_ACCEPTED' | 'PAUSE
  */
 export function jobRunsText(waiting: 'NOT_APPROVED' | 'NOT_ACCEPTED' | 'PAUSED' | 'COMPANY_STOPPED' | null, pausedReason: JobPauseReason | null, placement: JobDefinition['placement'] | undefined | null): string {
   if (waiting === null && placement === 'a') return '動いています（責任者のアプリが開いていて「自動で進める」が入っているときに動きます）'
+  if (waiting === null && placement === 'auto') return '動いています（責任者のアプリで始め、PC が使えなくなったら責任者のクラウドの実行係が続けます）'
   if (waiting === null && placement === 'cloud') return `動いています（夜 ${CLOUD_NIGHT.from}〜翌 ${CLOUD_NIGHT.until} に、責任者のクラウドの実行係が動かします）`
   return jobWaitingText(waiting, pausedReason)
 }

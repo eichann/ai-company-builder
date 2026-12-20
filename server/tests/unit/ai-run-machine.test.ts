@@ -34,6 +34,25 @@ function moved(run: AiRunRow, e: AiRunHappening): AiRunRow {
 const finish = (run: AiRunRow, failure: { class: typeof AI_RUN_FAILURE_CLASSES[number]; code: string | null } | null, nowMs = T0 + MIN, unsettled = false) =>
   nextRun(run, { kind: 'finish', generation: run.generation, nowMs, at: iso(nowMs), failure, unsettled })
 
+describe('クラウドへの手渡し（クラウド実行 Level 2）', () => {
+  it('手渡しは持っている今の世代でだけ。実行権を返して誰も持たない状態になり、世代は次の引き受けで上がる', () => {
+    const run = claimed()
+    expect(nextRun(run, { kind: 'hand_over', generation: 2, nowMs: T0 + MIN, at: iso(T0 + MIN), unsettled: false })).toEqual({ ok: false, refused: 'superseded' })
+    expect(nextRun(run, { kind: 'hand_over', generation: 1, nowMs: T0 + 5 * MIN, at: iso(T0 + 5 * MIN), unsettled: false })).toEqual({ ok: false, refused: 'superseded' })
+    const handed = moved(run, { kind: 'hand_over', generation: 1, nowMs: T0 + MIN, at: iso(T0 + MIN), unsettled: false })
+    expect(handed).toMatchObject({ state: 'open', deviceId: null, claimExpiresAt: null, generation: 1 })
+    // The old holder's renew and finish are refused from here.
+    expect(nextRun(handed, { kind: 'renew', generation: 1, nowMs: T0 + 2 * MIN, at: iso(T0 + 2 * MIN), expiresAt: iso(T0 + 7 * MIN) })).toEqual({ ok: false, refused: 'superseded' })
+    expect(finish(handed, null, T0 + 2 * MIN)).toEqual({ ok: false, refused: 'superseded' })
+    const cloud = moved(handed, { kind: 'claim', deviceId: 'cloud-runner-a', nowMs: T0 + 3 * MIN, at: iso(T0 + 3 * MIN), expiresAt: iso(T0 + 8 * MIN), unsettled: false, take })
+    expect(cloud).toMatchObject({ state: 'running', deviceId: 'cloud-runner-a', generation: 2 })
+  })
+
+  it('外の操作が途中なら、手渡しにせず人が確かめるまで待つ', () => {
+    expect(moved(claimed(), { kind: 'hand_over', generation: 1, nowMs: T0 + MIN, at: iso(T0 + MIN), unsettled: true })).toMatchObject({ state: 'waiting_reconcile', failureClass: 'unknown-result' })
+  })
+})
+
 describe('実行の完了は、権利を持っている間だけ', () => {
   it('権利の切れた実行は、完了に移れない（だれも引き受け直していなくても）', () => {
     const run = claimed()
@@ -220,6 +239,8 @@ describe('どの状態にどのできごとが来ても、表にない行は作�
       ({ kind: 'finish', generation: 1, nowMs, at: iso(nowMs), failure, unsettled }) as AiRunHappening)),
     { kind: 'give_back', nowMs, at: iso(nowMs), unsettled: false },
     { kind: 'give_back', nowMs, at: iso(nowMs), unsettled: true },
+    { kind: 'hand_over', generation: 1, nowMs, at: iso(nowMs), unsettled: false },
+    { kind: 'hand_over', generation: 1, nowMs, at: iso(nowMs), unsettled: true },
     { kind: 'asked_again', at: iso(nowMs) },
     { kind: 'reconciled', at: iso(nowMs), unsettled: false, mayGoOn: true },
     { kind: 'reconciled', at: iso(nowMs), unsettled: false, mayGoOn: false },

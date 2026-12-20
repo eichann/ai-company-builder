@@ -55,6 +55,13 @@ export const AI_STOP_PATHS = {
    * route (claim, renew, finish, the minutes it reads). Stopped by whatever stops an unattended run — the runner is one.
    */
   'cloud-run': ['mcp-external', 'web', 'write'],
+  /**
+   * A member's PC hands its running job run over to their cloud runner (クラウド実行 Level 2): it starts an unattended cloud run,
+   * so whatever stops one stops this — the PC's run then goes on (nothing was handed over).
+   */
+  'cloud-handover': ['mcp-external', 'web', 'write'],
+  /** A job run's confirmed step (one meeting's note) written by the PC's run: part of an unattended run, stopped as one. */
+  'job-step': ['mcp-external', 'web', 'write'],
 } as const satisfies Record<string, readonly string[]>
 
 export type AiStopPath = keyof typeof AI_STOP_PATHS

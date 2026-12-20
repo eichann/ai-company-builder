@@ -39,6 +39,11 @@ export interface RunSubject {
    * refuses an occurrence of another kind. Absent: `time` only (every app before 4-0).
    */
   readonly kinds?: readonly string[]
+  /**
+   * Only on a cloud runner's claim of a continuation (クラウド実行 Level 2–3, services/jobs/cloud-runs.ts): it takes the run the
+   * occurrence holds, never a new one. Any other claim of an occurrence the cloud continues is refused (`claiming`).
+   */
+  readonly continuing?: boolean
 }
 
 /** The member a run is claimed for (services/access.ts `Member`). */

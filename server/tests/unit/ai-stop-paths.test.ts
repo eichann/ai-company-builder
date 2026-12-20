@@ -31,6 +31,8 @@ const DECIDED: Record<AiStopPath, string[]> = {
   'unattended-run': ['mcp-external', 'web', 'write'],
   'browser': ['mcp-external', 'web'],
   'cloud-run': ['mcp-external', 'web', 'write'],
+  'cloud-handover': ['mcp-external', 'web', 'write'],
+  'job-step': ['mcp-external', 'web', 'write'],
 }
 const KINDS = ['command', 'write', 'web', 'mcp-external']
 
@@ -156,6 +158,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/plugin-operation-checks.ts': 3,    // plugin-operation: precheck before every send, both entrances
     'services/record-ai-tokens.ts': 1,     // consultation-token
     'services/jobs/cloud-dispatch.ts': 1,
+    'services/jobs/cloud-handover.ts': 2,  // cloud-handover (the PC's ［クラウドで続ける］), job-step (the PC's run confirms a step)
     'services/jobs/cloud-runs.ts': 1,      // cloud-run: every call of the runner's own route (claim, stop, renew, skill, minutes, finish)  // cloud-run: a member whose unattended runs are stopped is never handed an occurrence
   }
   it('判定を聞く所は、ファイルごとに数えて決めたとおり（1つでも外すと落ちる）', () => {

@@ -19,6 +19,7 @@
  */
 import { aiStopCovers } from '../../../shared/core/agent-stop'
 import { CLOUD_QUOTA_WAIT_CODE, CLOUD_QUOTA_WAIT_MAX_MS } from '../../../shared/core/cloud-run-limits'
+import { isContinuation } from '../../../shared/core/cloud-continue'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { CloudClaimAnswer, CloudRunView, CloudSkillAnswer } from '../../../shared/types/cloud-runner'
@@ -61,7 +62,7 @@ export class CloudRunnerCaller {
 
 /** The run core's part the runner reaches (services/ai-runs.ts): nothing a person's route only does. */
 export interface CloudRunCore {
-  claimCloud(member: RunSubjectMember, occurrenceId: string, runnerId: string): Promise<Outcome<{ run: AiRunView; created: boolean }>>
+  claimCloud(member: RunSubjectMember, occurrenceId: string, runnerId: string, continuing?: boolean): Promise<Outcome<{ run: AiRunView; created: boolean }>>
   renew(member: RunSubjectMember, runId: string, body: unknown, via: RunCaller): Outcome<{ run: AiRunView }>
   finish(member: RunSubjectMember, runId: string, body: unknown, via: RunCaller): Outcome<{ run: AiRunView }>
   get(member: RunSubjectMember, runId: string, via: RunCaller): Outcome<{ run: AiRunView }>
@@ -70,7 +71,7 @@ export interface CloudRunCore {
 export interface CloudRunsDeps {
   deliveries: CloudDeliveryRepository
   runs: CloudRunCore
-  jobRuns: Pick<JobRuns, 'cloud'>
+  jobRuns: Pick<JobRuns, 'cloud' | 'writeStep'>
   clock: Clock
   ids: Pick<IdGenerator, 'newToken'>
   tokenDigest: TokenDigest
@@ -187,7 +188,8 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       // runner — finds it claimed and takes nothing): from not claimed yet, `started` too (another server may have written it).
       if (!deliveries.move(d.companyId, d.id, ['reserved', 'started'], { state: 'claimed', runnerId, runTokenHash: hashOf(runToken) }, clock.now())) return GONE()
       const close = (code: string) => deliveries.move(d.companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: code }, clock.now())
-      const claimed = await deps.runs.claimCloud(caller.member, d.occurrenceId, runnerId)
+      // A continuation (Level 2–3) takes the `auto` job's run that is there — the same run, its generation raised.
+      const claimed = await deps.runs.claimCloud(caller.member, d.occurrenceId, runnerId, isContinuation(d.reason))
       if (!claimed.ok) {
         close('CLAIM_REFUSED')
         const refusedCode = typeof claimed.body.code === 'string' ? claimed.body.code : null
@@ -205,7 +207,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       deps.log.info('cloud-runner', 'claimed', { company: logId(d.companyId), delivery: logId(d.id), run: logId(claimed.value.run.id) })
       return ok({
         created: claimed.value.created, run: runView(claimed.value.run), runToken,
-        turn: { occurrenceId: d.occurrenceId, procedure: turn.procedure, grant: turn.grant, meetings: turn.meetings ?? [], deadlineAt: turn.deadlineAt },
+        turn: { occurrenceId: d.occurrenceId, procedure: turn.procedure, grant: turn.grant, meetings: turn.meetings ?? [], confirmed: turn.confirmed, deadlineAt: turn.deadlineAt },
       })
     },
 
@@ -289,6 +291,16 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       const r = running(c)
       if ('ok' in r) return r
       return quotaWait(r, body)
+    },
+
+    /**
+     * POST /steps { generation, key, note } — one confirmed step of a continuation (Level 2–3): the runner holding the run at
+     * its generation, for a meeting of its turn. The note is never logged.
+     */
+    steps(c: CloudRunnerCredentials, body: unknown): Outcome<{ step: { key: string; note: string }; created: boolean }> {
+      const r = running(c)
+      if ('ok' in r) return r
+      return coded(deps.jobRuns.writeStep(r.caller.member, r.runId, body, 'cloud-runner'))
     },
 
     /** GET /run — whether a finish whose answer was lost was taken (never a second finish). */

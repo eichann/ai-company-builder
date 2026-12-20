@@ -353,7 +353,7 @@ describe('使える量が尽きたら待つ（クラウド実行 Level 1 PR 4）
     const again = dispatchNow()
     for (let i = 0; i < 3; i++) {
       // Earlier quota waits of the same occurrence never use up its tries.
-      deliveries.insert({ companyId: CO, id: `cdl.quota${i}`, occurrenceId: occ, attempt: 10 + i, userId: 'cr-alice', state: 'reserved', deadlineAt: new Date(Date.now() + MINUTE).toISOString(), night: '2026-12-19', minutes: 1, runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })
+      deliveries.insert({ companyId: CO, id: `cdl.quota${i}`, occurrenceId: occ, attempt: 10 + i, userId: 'cr-alice', state: 'reserved', deadlineAt: new Date(Date.now() + MINUTE).toISOString(), night: '2026-12-19', minutes: 1, runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null, reason: 'scheduled', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })
       deliveries.move(CO, `cdl.quota${i}`, ['reserved'], { state: 'quota_wait', quotaUntil: '2026-12-21T00:00:00.000Z' }, new Date().toISOString())
     }
     expect(again.scan(CO)).toBe(1)

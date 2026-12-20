@@ -32,9 +32,11 @@ import { localRepoStore } from './adapters/git-repo-store'
 import { companyFileViews } from './adapters/company-files'
 import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
 import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
+import { sqliteJobRunSteps } from './adapters/sqlite/job-run-steps'
 import type { CloudRunnerStarter } from './ports/cloud-runner'
 import { createCloudDispatch, nightAfterQuota } from './services/jobs/cloud-dispatch'
 import { createCloudRuns } from './services/jobs/cloud-runs'
+import { companyCloudLimits, createCloudHandover } from './services/jobs/cloud-handover'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
 import { loadKekFile } from './adapters/kek-file'
 import { localSecretCipher } from './adapters/local-secret-cipher'
@@ -897,6 +899,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
   const jobRuns = createJobRuns({
     ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
+    // クラウド実行 Level 2–3: a run's confirmed steps, and whether the cloud continues an occurrence (bound late: the dispatch
+    // is built below, called only after construction).
+    steps: sqliteJobRunSteps(conn),
+    continuing: (companyId, occurrenceId) => cloudDispatch.continuing(companyId, occurrenceId),
     // A `new_meetings` check (B PR 5a-2): the meetings the responsible person attended, as minutes knows them.
     meetings: (member, since, until, limit) => minutes.attendedSince(member, since, until, limit),
     // A deliverable place outside: usable at the claim; what the run put there linked to its やること after a done finish.
@@ -1046,6 +1052,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     aiStops: member => agentStops.policyFor(member),
+    // The company's own limits (one settings place, owner decision 12/20; today's values by default).
+    limitsOf: companyId => companyCloudLimits(cloudDeliveries, companyId),
+    log: safeLog,
+  })
+  // クラウド実行 Level 2: the PC's ［クラウドで続ける］, and the company's cloud limits (services/jobs/cloud-handover.ts).
+  const cloudHandover = createCloudHandover({
+    ...shared, runs: aiRuns, dispatch: cloudDispatch, deliveries: cloudDeliveries, jobRuns,
+    aiStops: member => agentStops.policyFor(member),
     log: safeLog,
   })
   // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
@@ -1055,7 +1069,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStops: member => agentStops.policyFor(member),
     minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
     shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
-    nextNightAfterQuota: (_companyId, nowMs) => nightAfterQuota(nowMs, DEFAULT_COMPANY_TIME_ZONE),
+    nextNightAfterQuota: (companyId, nowMs) => nightAfterQuota(nowMs, DEFAULT_COMPANY_TIME_ZONE, companyCloudLimits(cloudDeliveries, companyId).night),
     log: safeLog,
   })
 
@@ -1092,6 +1106,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const bundleKinds = createBundleKinds({ companyData: shared.companyData, shelf: pluginShelf, settingsOf: companyId => taskSettings.settingsOf(companyId), projectsOn: featureOn('projects') })
   return {
     cloudRuns,
+    cloudHandover,
     ...connectorsLane,
     ...inboxLane,
     ...pluginsLane,

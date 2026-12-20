@@ -7,7 +7,8 @@ import { DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_V
 import { APP_DB_PATH, DATA_DIR } from '../lib/config'
 import { agentSchema, migrateAgentEventSandbox, migrateSecondOpinionSetting } from './schema/agents'
 import { aiRunSchema, migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
-import { cloudDeliverySchema } from './schema/cloud-deliveries'
+import { cloudDeliverySchema, cloudLimitsSchema, migrateCloudDeliveryReason } from './schema/cloud-deliveries'
+import { jobRunStepSchema } from './schema/job-run-steps'
 import { jobSchema, migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
 import { brokerSchema, migrateBrokerSettings } from './schema/broker'
 import { companySchema, migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
@@ -112,6 +113,9 @@ const SCHEMA = [
   jobSchema,
   // Cloud deliveries (クラウド実行 Level 1): an occurrence handed to its member's own cloud runner. A new table only.
   cloudDeliverySchema,
+  // クラウド実行 Level 2–3: a company's cloud limits, and the confirmed steps a continuation reads back. New tables only.
+  cloudLimitsSchema,
+  jobRunStepSchema,
   skillUseSchema,
   // 気づき, the watch: marks and reviews (notifications.md "気づき").
   insightSchema,
@@ -225,6 +229,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // The holding place: an item the operator erased is told apart from one received (private-folders.md).
   migrateHoldingErased(conn)
   migrateJobOccurrenceRetries(conn)
+  // クラウド実行 Level 2–3: why a delivery was made; a member's open deliveries counted by the company's limit.
+  migrateCloudDeliveryReason(conn)
   // Scheduled jobs: the deliverable place the responsible person chose when accepting (jobs.md).
   migrateJobAcceptedPlace(conn)
   // Event-triggered jobs (stage 4a, jobs.md "Event-triggered jobs"): the event on an occurrence, the cursors, the gaps.
