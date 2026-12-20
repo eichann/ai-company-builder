@@ -282,6 +282,7 @@ export interface ApprovalBatchResult {
    * when it was); sent-back — sent back to the requester.
    */
   result: 'approved' | 'failed' | 'stale' | 'not-in-batch' | 'refused' | 'sent-back'
+  /** Not settled by this press and still waiting: 分からない (another approval of it may be sending), never 送れていない. */
   send: 'sent' | 'not-sent' | 'unknown'
   error: string | null
 }

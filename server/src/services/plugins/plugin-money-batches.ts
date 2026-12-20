@@ -31,7 +31,7 @@ export interface PluginMoneyBatchDeps {
 }
 
 /** A money field of a business plugin: `money: true` on a type it owns. */
-type MoneyField = { field: string; label: string; typeLabel: string }
+type MoneyField = { field: string; label: string; typeLabel: string; typeName: string }
 
 /**
  * The money fields a setting may name: a field name that is a field of two of the plugin's types is left out (its
@@ -40,11 +40,11 @@ type MoneyField = { field: string; label: string; typeLabel: string }
 export function moneyFieldsOf(pkg: PluginPackage): MoneyField[] {
   const types = Object.values(pkg.types)
   const out: MoneyField[] = []
-  for (const type of types) {
+  for (const [typeName, type] of Object.entries(pkg.types)) {
     for (const [field, def] of Object.entries(type.fields)) {
       if (!isMoneyField(type, field)) continue
       if (types.filter(t => Object.prototype.hasOwnProperty.call(t.fields, field)).length > 1) continue
-      out.push({ field, label: def.label, typeLabel: type.label })
+      out.push({ field, label: def.label, typeLabel: type.label, typeName })
     }
   }
   return out
@@ -65,8 +65,9 @@ export function createPluginMoneyBatches(deps: PluginMoneyBatchDeps) {
     const rows = new Map(companyData.forCompany(companyId).plugins.moneyBatches(pluginId).map(r => [r.field, r]))
     return {
       pluginId,
-      fields: moneyFieldsOf(pkg).map(f => {
-        const row = rows.get(f.field)
+      fields: moneyFieldsOf(pkg).map(({ typeName, ...f }) => {
+        const found = rows.get(f.field)
+        const row = found && found.recordType === typeName ? found : undefined
         const s = row ? parseMoneyBatchSetting(row) : null
         return { ...f, setting: s ? { thresholdYen: s.thresholdYen, window: s.window } : null, updatedAt: row?.updatedAt ?? null, updatedBy: row?.updatedBy ?? null }
       }),
@@ -79,9 +80,11 @@ export function createPluginMoneyBatches(deps: PluginMoneyBatchDeps) {
     /** The batch setting of a money field as the plugin is installed now; null = approved one by one. */
     settingOf(companyId: string, pluginId: string, field: string): MoneyBatchSetting | null {
       const pkg = installed(companyId, pluginId)
-      if (!pkg || !moneyFieldsOf(pkg).some(f => f.field === field)) return null
+      const money = pkg ? moneyFieldsOf(pkg).find(f => f.field === field) : undefined
+      if (!money) return null
       const row = companyData.forCompany(companyId).plugins.moneyBatches(pluginId).find(r => r.field === field)
-      return row ? parseMoneyBatchSetting(row) : null
+      // Set while the field was on another record type (an earlier version): not this field's setting.
+      return row && row.recordType === money.typeName ? parseMoneyBatchSetting(row) : null
     },
 
     /** GET …/plugins/:pluginId/money-batches (owner/admin). */
@@ -98,7 +101,8 @@ export function createPluginMoneyBatches(deps: PluginMoneyBatchDeps) {
       if (!role.ok) return role
       const pkg = installed(member.companyId, pluginId)
       if (!pkg) return notFound()
-      if (!moneyFieldsOf(pkg).some(f => f.field === field)) return refuse('not-found', MONEY_FIELD_NOT_FOUND.error, { code: MONEY_FIELD_NOT_FOUND.code })
+      const money = moneyFieldsOf(pkg).find(f => f.field === field)
+      if (!money) return refuse('not-found', MONEY_FIELD_NOT_FOUND.error, { code: MONEY_FIELD_NOT_FOUND.code })
       const off = typeof body === 'object' && body !== null && 'setting' in body && (body as { setting: unknown }).setting === null
       const setting = off ? null : parseMoneyBatchSetting(body)
       if (!off && !setting) return refuse('bad-request', MONEY_BATCH_BAD_BODY, { code: 'BAD_VALUE' })
@@ -107,7 +111,7 @@ export function createPluginMoneyBatches(deps: PluginMoneyBatchDeps) {
         ? { field, thresholdYen: setting.thresholdYen, window: setting.window, words: `${yenText(setting.thresholdYen)}未満を${MONEY_BATCH_WINDOW_LABELS[setting.window]}にまとめる` }
         : { field, words: '1件ずつ承認する' }
       companyData.forCompany(member.companyId).plugins.saveMoneyBatch(pluginId, field,
-        setting ? { pluginId, field, thresholdYen: setting.thresholdYen, window: setting.window, updatedBy: member.userId, updatedAt: at } : null,
+        setting ? { pluginId, field, recordType: money.typeName, thresholdYen: setting.thresholdYen, window: setting.window, updatedBy: member.userId, updatedAt: at } : null,
         { id: deps.ids.newId(), pluginId, action: 'money-batch', at, by: member.userId, change: JSON.stringify(change) })
       return ok(view(member.companyId, pluginId, pkg))
     },

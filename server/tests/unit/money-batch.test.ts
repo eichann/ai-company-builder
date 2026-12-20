@@ -67,7 +67,7 @@ describe('設定できる金額の欄', () => {
   it('同じ名前の欄が2つの型にあるときは、どちらも設定できない（1つのしきい値が2つの欄にかからない）', () => {
     const type = (label: string, money: boolean) => ({ label, fields: { amount: { label: '金額', kind: 'number', source: 'server', ...(money ? { money: true } : {}) } } })
     const pkg = (types: Record<string, unknown>) => ({ manifest: {}, types }) as unknown as PluginPackage
-    expect(moneyFieldsOf(pkg({ deal: type('案件', true) }))).toEqual([{ field: 'amount', label: '金額', typeLabel: '案件' }])
+    expect(moneyFieldsOf(pkg({ deal: type('案件', true) }))).toEqual([{ field: 'amount', label: '金額', typeLabel: '案件', typeName: 'deal' }])
     expect(moneyFieldsOf(pkg({ deal: type('案件', true), order: type('注文', false) }))).toEqual([])
     expect(moneyFieldsOf(pkg({ deal: type('案件', false) }))).toEqual([])
   })

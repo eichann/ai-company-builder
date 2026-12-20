@@ -246,7 +246,8 @@ describe('まとめて承認', () => {
     expect(card.items.map((i: Json) => i.approvalId)).toEqual([small.id])
     const n = patches()
     const r = await person('mb-boss', 'POST', `/approval-batches/${card.key}/approve`, { items: [{ id: big.id, hash: big.hash }], reason: 'まとめて' })
-    expect(r.body.data.results).toEqual([{ approvalId: big.id, result: 'not-in-batch', send: 'not-sent', error: null }])
+    // Not this card's: nothing done here, and while it waits another approval of it could be sending — never 「送れていない」.
+    expect(r.body.data.results).toEqual([{ approvalId: big.id, result: 'not-in-batch', send: 'unknown', error: null }])
     expect(patches()).toBe(n)
     expect(stateOf(big.id)).toBe('pending')
     // On its own card it is approved as always.
@@ -297,8 +298,7 @@ describe('まとめて承認', () => {
     expect(await cards('mb-other')).toEqual([])
     for (const user of ['mb-other', 'mb-member']) {
       const r = await person(user, 'POST', `/approval-batches/${card.key}/approve`, { items: [{ id: a1.id, hash: a1.hash }], reason: '妥当' })
-      // Someone who cannot read the request learns nothing of it (分からない); its requester reads it still waiting.
-      expect(r.body.data.results).toEqual([{ approvalId: a1.id, result: 'not-in-batch', send: user === 'mb-other' ? 'unknown' : 'not-sent', error: null }])
+      expect(r.body.data.results).toEqual([{ approvalId: a1.id, result: 'not-in-batch', send: 'unknown', error: null }])
     }
     expect(stateOf(a1.id)).toBe('pending')
   })
@@ -311,6 +311,11 @@ describe('まとめて承認', () => {
     const n = patches()
     const r = await person('mb-boss', 'POST', `/approval-batches/${card.key}/approve`, { items: [{ id: a1.id, hash: a1.hash }], reason: '妥当' })
     expect(r.body.data.results[0].result).toBe('not-in-batch')
+    expect(await cards()).toEqual([])
+    expect((await setBatch('mb-owner', { thresholdYen: 1000000, window: 'day' })).status).toBe(200)
+    expect((await cards()).length).toBe(1)
+    // A setting made while the field was on another record type (an earlier version of the plugin) does not count.
+    db.prepare("UPDATE plugin_money_batches SET record_type = 'order' WHERE company_id = ? AND plugin_id = 'sample-sales'").run(CO)
     expect(await cards()).toEqual([])
     expect((await setBatch('mb-owner', { setting: null })).status).toBe(200)
     expect(await cards()).toEqual([])

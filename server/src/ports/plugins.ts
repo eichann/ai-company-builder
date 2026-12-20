@@ -137,6 +137,8 @@ export interface PluginPolicyAckRow {
 export interface PluginMoneyBatchRow {
   pluginId: string
   field: string
+  /** The record type the field was on when set (a setting counts only while the field is still on it). */
+  recordType: string
   thresholdYen: number
   window: string
   updatedBy: string

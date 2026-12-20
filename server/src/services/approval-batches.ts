@@ -90,12 +90,14 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
    * Pending → nothing left. Approved → it went out. Failed → it may have (never 「送れていない」 from here). Stale, sent
    * back, withdrawn → nothing left. Unreadable now → 分からない.
    */
-  async function outcomeNow(member: Member, id: string): Promise<{ state: string | null; send: SendOutcome }> {
+  async function outcomeNow(member: Member, id: string, pendingMeansNothingLeft = false): Promise<{ state: string | null; send: SendOutcome }> {
     const got = await approvals.get(member, id)
     if (!got.ok) return { state: null, send: outcomeOfOperation(null) }
     const state = got.value.approval.state
     if (state === 'approved') return { state, send: outcomeOfOperation('applied') }
-    if (state === 'failed') return { state, send: outcomeOfOperation(null) }
+    // Pending: another approval of it may be sending right now — 「送れていない」 only right after our own approve
+    // refused it (it ran under that request's lock, so nothing else was sending it then).
+    if (state === 'failed' || (state === 'pending' && !pendingMeansNothingLeft)) return { state, send: outcomeOfOperation(null) }
     return { state, send: NOTHING_LEFT }
   }
 
@@ -116,7 +118,7 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
     const op = isObj(r.body.operation) ? r.body.operation as { state?: unknown } : null
     if (op) return result(id, 'failed', outcomeOfOperation(typeof op.state === 'string' ? op.state : null), error)
     // Any other refusal is judged by the request as it is now, never by the refusal's words alone.
-    const now = await outcomeNow(member, id)
+    const now = await outcomeNow(member, id, true)
     if (now.state === 'pending') return result(id, 'refused', now.send, error)
     if (now.state === 'stale' || (now.state !== null && STALE_CODES.has(code))) return result(id, 'stale', now.send, error)
     if (now.state === 'approved') return result(id, 'approved', now.send, error)
@@ -181,7 +183,8 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
       for (const id of ids as string[]) {
         if (!(await inCard(member, key, id))) { results.push(result(id, 'not-in-batch', (await outcomeNow(member, id)).send)); continue }
         const r = await approvals.sendBack(member, id, { reason: b.reason })
-        results.push(result(id, r.ok ? 'sent-back' : 'refused', NOTHING_LEFT, r.ok ? null : typeof r.body.error === 'string' ? r.body.error : null))
+        // Refused: someone may have approved it meanwhile — its outcome as it is now.
+        results.push(r.ok ? result(id, 'sent-back', NOTHING_LEFT) : result(id, 'refused', (await outcomeNow(member, id)).send, typeof r.body.error === 'string' ? r.body.error : null))
       }
       return ok({ results })
     },

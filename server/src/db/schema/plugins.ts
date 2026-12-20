@@ -175,6 +175,8 @@ export const pluginSchema = `
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       plugin_id TEXT NOT NULL,
       field TEXT NOT NULL,
+      -- The record type the field was on when set: a later version moving the field to another type does not inherit it.
+      record_type TEXT NOT NULL,
       threshold_yen INTEGER NOT NULL CHECK (typeof(threshold_yen) = 'integer' AND threshold_yen BETWEEN 1 AND 1000000000000),
       window TEXT NOT NULL CHECK (window IN ('day', 'week')),
       updated_by TEXT NOT NULL,
