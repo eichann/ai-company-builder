@@ -14,6 +14,7 @@
  */
 import { readFile } from 'fs/promises'
 import { join } from 'path'
+import { fileURLToPath } from 'url'
 import { Hono, type Context } from 'hono'
 import { services } from '../composition'
 import { answerNoStore } from './respond'
@@ -35,7 +36,7 @@ const FILES: Record<string, { file: string; type: string }> = {
   'phone.js': { file: 'phone.js', type: 'text/javascript; charset=utf-8' },
   'phone.css': { file: 'phone.css', type: 'text/css; charset=utf-8' },
 }
-const DIR = join(__dirname, '..', 'phone')
+const DIR = fileURLToPath(new URL('../phone/', import.meta.url))
 
 function safeHeaders(c: Context) {
   for (const [name, value] of Object.entries(SAFE_HEADERS)) c.header(name, value)

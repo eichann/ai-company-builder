@@ -135,13 +135,87 @@ describe('スマホの口は、一覧にある操作だけを、本人として�
   })
 })
 
+/** A very small stand-in for the browser's DOM: enough for phone.js to draw and be pressed (no HTML is ever parsed). */
+class FakeEl {
+  children: FakeEl[] = []
+  parent: FakeEl | null = null
+  textContent = ''
+  className = ''
+  hidden = false
+  disabled = false
+  value = ''
+  type = ''
+  rows = 0
+  maxLength = 0
+  placeholder = ''
+  attrs: Record<string, string> = {}
+  listeners: Record<string, Array<(e: unknown) => unknown>> = {}
+  constructor(public tag: string, public id = '') {}
+  get childElementCount() { return this.children.length }
+  get lastChild() { return this.children[this.children.length - 1] ?? null }
+  append(...xs: Array<FakeEl | string>) { for (const x of xs) { const c = typeof x === 'string' ? Object.assign(new FakeEl('#text'), { textContent: x }) : x; c.parent = this; this.children.push(c) } }
+  replaceChildren(...xs: FakeEl[]) { this.children = []; this.append(...xs) }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this) }
+  setAttribute(k: string, v: string) { this.attrs[k] = v }
+  addEventListener(k: string, f: (e: unknown) => unknown) { (this.listeners[k] ??= []).push(f) }
+  querySelector() { return null }
+  reset() {}
+  text(): string { return this.textContent + this.children.map(c => c.text()).join('') }
+  all(): FakeEl[] { return [this, ...this.children.flatMap(c => c.all())] }
+  async click() { for (const f of this.listeners.click ?? []) await f({}) }
+}
+
+async function runPage(answers: (path: string, body: Json) => Json) {
+  const ids: Record<string, FakeEl> = {}
+  for (const id of ['notice', 'company', 'ask', 'reload', 'works', 'checks', 'approvals', 'words', 'done-when', 'due']) ids[id] = new FakeEl('x', id)
+  const calls: Array<{ path: string; method: string; body: Json; credentials: string }> = []
+  const document = { getElementById: (id: string) => ids[id], createElement: (t: string) => new FakeEl(t), createTextNode: (t: string) => Object.assign(new FakeEl('#text'), { textContent: t }) }
+  const window = {
+    crypto: { randomUUID: () => '00000000-0000-0000-0000-000000000000' },
+    location: { href: '' },
+    confirm: () => true,
+    fetch: async (path: string, init: { method?: string; body?: string; credentials: string }) => {
+      const body = init.body ? JSON.parse(init.body) : null
+      calls.push({ path, method: init.method ?? 'GET', body, credentials: init.credentials })
+      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) }) }
+    },
+  }
+  new Function('document', 'window', PAGE_JS)(document, window)
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  await new Promise(r => setTimeout(r, 10))
+  return { ids, calls }
+}
+
 describe('承認は、本人がスマホのページで押す人の操作で、アプリと同じセッションの道を通る', () => {
-  it('ページは承認をカードの固定の中身（hash）と理由つきで、承認の道へ本人のセッションで送る。ほかの道や通行証は使わない', () => {
-    expect(PAGE_JS).toContain("'/approvals/' + encodeURIComponent(a.id) + '/approve'")
-    expect(PAGE_JS).toContain('hash: card.data.hash, reason: reason.value')
-    expect(PAGE_JS).toContain("credentials: 'same-origin'")
+  const APPROVAL = { id: 'ap-1', hash: 'sha256:abc', changes: [{ label: '金額', beforeShown: '120万円', afterShown: '150万円' }], create: null }
+  const answers = (path: string): Json => {
+    if (path === '/api/companies') return [{ id: CO, name: 'テスト' }]
+    if (path.endsWith('/phone/ops/works.list')) return { works: [] }
+    if (path.endsWith('/approvals?scope=to-me&state=pending')) return { approvals: [{ id: 'ap-1', operationLabel: '案件の欄を書き換える', recordTitle: 'A社', summary: '金額 120万円 → 150万円', viewerMayApprove: true }] }
+    if (path.endsWith('/approvals/ap-1')) return { approval: APPROVAL }
+    if (path.endsWith('/approvals/ap-1/approve')) return { approval: { ...APPROVAL, state: 'approved' } }
+    return null
+  }
+
+  it('中身（変わる前と後）を見せてから、その中身の hash と理由をつけて、本人のセッションで承認の道へ送る', async () => {
+    const { ids, calls } = await runPage(answers)
+    const card = ids.approvals.children[0]
+    const open = card.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!
+    await open.click()
+    expect(card.text()).toContain('金額：120万円 → 150万円')
+    card.all().find(e => e.tag === 'textarea')!.value = '予算の範囲内のため'
+    await card.all().find(e => e.tag === 'button' && e.textContent === '承認する')!.click()
+    const approve = calls.find(c => c.path.endsWith('/approve'))!
+    expect(approve).toMatchObject({ path: `/api/companies/${CO}/approvals/ap-1/approve`, method: 'POST', credentials: 'same-origin', body: { hash: 'sha256:abc', reason: '予算の範囲内のため' } })
+    expect(ids.notice.textContent).toBe('承認しました。')
+    // Nothing else the page calls approves or names a token: only the session's own routes.
+    expect(calls.every(c => c.credentials === 'same-origin')).toBe(true)
+    expect(calls.filter(c => /approve|send-back/.test(c.path))).toHaveLength(1)
+  })
+
+  it('ページは承認や送信を自分の口の操作として持たず、AI の通行証も HTML も使わない', () => {
+    expect(PAGE_JS).not.toMatch(/['"]works\.approv|['"]approvals\.approve/)
     expect(PAGE_JS).not.toMatch(/Authorization|acb_rec_|records-ai|Bearer/)
-    // The work's words and the server's refusals are drawn as text, never as HTML.
     expect(PAGE_JS).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML|document\.write/)
   })
 })

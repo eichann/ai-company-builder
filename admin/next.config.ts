@@ -8,8 +8,8 @@ import type { NextConfig } from "next";
  * The console's own pages may not be shown inside another page (audit 2026-12-05 中3): a page
  * elsewhere could lay the console invisibly over its own buttons and have an admin press
  * 「すべての鍵を止める」 or a role change (clickjacking). The console frames none of its own pages.
- * Not on /api and the manuals: those are the API server's answers, with their own headers
- * (server/src/routes/manual.ts).
+ * Not on /api, the manuals and the phone page (/m): those are the API server's answers, with their own headers
+ * (server/src/routes/manual.ts, server/src/routes/phone.ts).
  */
 export const ADMIN_PAGE_HEADERS = [
   { key: "X-Frame-Options", value: "DENY" },
@@ -17,7 +17,7 @@ export const ADMIN_PAGE_HEADERS = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "same-origin" },
 ];
-export const ADMIN_PAGE_SOURCE = "/((?!api(?:/|$)|manual(?:/|$)|manual-admin(?:/|$)).*)";
+export const ADMIN_PAGE_SOURCE = "/((?!api(?:/|$)|manual(?:/|$)|manual-admin(?:/|$)|m(?:/|$)).*)";
 
 const nextConfig: NextConfig = {
   // Self-contained server (.next/standalone) for the production image.

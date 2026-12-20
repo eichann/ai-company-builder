@@ -2,15 +2,18 @@
 // The phone page (routes/phone.ts): the member's own session in this browser, nothing else. Every read and press goes to
 // the server, which checks the member again each time (opening the page re-checks who may see what). The 任せた仕事
 // operations go through the phone's one door (`/phone/ops/<name>`); an approval is the member's own press on the
-// approval card, through the same session route the desktop app uses (`/approvals/<id>/approve` | `send-back`).
-// Nothing here keeps a work's words: the page draws what the server answers, as text (never as HTML).
+// approval card, through the same session route the desktop app uses (`/approvals/<id>/approve` | `send-back`), after
+// the card's whole content is shown. Nothing here keeps a work's words: the page draws what the server answers, as text.
 'use strict'
 
 const $ = (id) => document.getElementById(id)
 let company = null
+// Each load takes a number: an answer for an older load (another company chosen meanwhile) is dropped.
+let loadSeq = 0
 // One id per request being written: sent twice (an answer lost), the server keeps one draft.
-const newRef = () => crypto.randomUUID().replace(/-/g, '')
+const newRef = () => window.crypto.randomUUID().replace(/-/g, '')
 let askRef = newRef()
+const PLACE_WORDS = { auto: '自動（このPC、閉じたらクラウド）', pc: 'このPCのみ', cloud: 'クラウド' }
 
 function notice(text) {
   const n = $('notice')
@@ -21,7 +24,7 @@ function notice(text) {
 async function api(path, init) {
   let res
   try {
-    res = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init, headers: { 'Content-Type': 'application/json', ...(init && init.headers) } })
+    res = await window.fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init, headers: { 'Content-Type': 'application/json', ...(init && init.headers) } })
   } catch {
     return { ok: false, error: 'サーバーにつながりませんでした。電波のよい所で、もう一度お試しください。' }
   }
@@ -34,13 +37,20 @@ async function api(path, init) {
   return { ok: false, error: (json && typeof json.error === 'string' && json.error.length <= 300) ? json.error : 'うまくいきませんでした。少し待ってから、もう一度お試しください。' }
 }
 
-const op = (name, body) => api('/api/companies/' + encodeURIComponent(company) + '/phone/ops/' + encodeURIComponent(name), { method: 'POST', body: JSON.stringify(body || {}) })
+const companyPath = () => '/api/companies/' + encodeURIComponent(company)
+const op = (name, body) => api(companyPath() + '/phone/ops/' + encodeURIComponent(name), { method: 'POST', body: JSON.stringify(body || {}) })
 
 function el(tag, cls, text) {
   const e = document.createElement(tag)
   if (cls) e.className = cls
   if (text !== undefined) e.textContent = text
   return e
+}
+
+function row(label, value) {
+  const d = el('div', 'meta')
+  d.append(el('span', 'label', label + '：'), document.createTextNode(value))
+  return d
 }
 
 function button(label, cls, onPress) {
@@ -56,12 +66,14 @@ function button(label, cls, onPress) {
 function workCard(w) {
   const li = el('li')
   li.append(el('div', 'title', w.title), el('div', 'line', w.line))
-  if (w.due) li.append(el('div', 'meta', '期限 ' + w.due))
+  // A draft shows everything it would hand over, before ［任せる］.
+  if (w.state === 'draft') li.append(row('頼みたいこと', w.goal), row('何ができたら終わりか', w.doneWhen), row('動く場所', PLACE_WORDS[w.place] || ''))
+  if (w.due) li.append(row('期限', w.due))
   const actions = el('div', 'actions')
   if (w.can.confirm) {
     actions.append(button('任せる', 'primary', async () => {
       const r = await op('works.confirm', { workId: w.id, version: w.version })
-      notice(r.ok ? '任せました。' : r.error)
+      notice(r.ok ? '任せました。' + r.data.line : r.error)
       await load()
     }))
   }
@@ -84,30 +96,51 @@ function workCard(w) {
   return li
 }
 
-function approvalCard(a) {
+/** The approval's whole content, as the app's card shows it: what changes (before → after), or what would be made. */
+function approvalDetail(a) {
+  const box = el('div')
+  for (const c of a.changes || []) box.append(row(c.label, c.beforeShown + ' → ' + c.afterShown))
+  if (a.create) {
+    box.append(row('作るもの', a.create.title))
+    for (const f of a.create.fields || []) box.append(row(f.label, f.shown))
+  }
+  return box
+}
+
+function approvalCard(item) {
   const li = el('li')
-  li.append(el('div', 'title', a.operationLabel + (a.recordTitle ? '：' + a.recordTitle : '')), el('div', 'line', a.summary))
-  if (!a.viewerMayApprove) return li
-  const reason = el('textarea')
-  reason.rows = 2
-  reason.maxLength = 500
-  reason.setAttribute('aria-label', '理由（承認・差し戻しのどちらにも必要です）')
-  reason.placeholder = '理由（必要です）'
-  const actions = el('div', 'actions')
-  // The member's own press: the card is read again for its fixed content's hash, then approved with that hash.
-  actions.append(button('承認する', 'primary', async () => {
-    const card = await api('/api/companies/' + encodeURIComponent(company) + '/approvals/' + encodeURIComponent(a.id))
+  li.append(el('div', 'title', item.operationLabel + (item.recordTitle ? '：' + item.recordTitle : '')), el('div', 'line', item.summary))
+  if (!item.viewerMayApprove) return li
+  const bar = el('div', 'actions')
+  const open = button('中身を見て決める', 'secondary', async () => {
+    // The card read now (the member's permission checked again); its fixed content's hash is what the approve sends.
+    const card = await api(companyPath() + '/approvals/' + encodeURIComponent(item.id))
     if (!card.ok) { notice(card.error); return }
-    const r = await api('/api/companies/' + encodeURIComponent(company) + '/approvals/' + encodeURIComponent(a.id) + '/approve', { method: 'POST', body: JSON.stringify({ hash: card.data.hash, reason: reason.value }) })
-    notice(r.ok ? '承認しました。' : r.error)
-    await load()
-  }))
-  actions.append(button('差し戻す', 'secondary', async () => {
-    const r = await api('/api/companies/' + encodeURIComponent(company) + '/approvals/' + encodeURIComponent(a.id) + '/send-back', { method: 'POST', body: JSON.stringify({ reason: reason.value }) })
-    notice(r.ok ? '差し戻しました。' : r.error)
-    await load()
-  }))
-  li.append(reason, actions)
+    const a = card.data.approval
+    bar.remove()
+    const reason = el('textarea')
+    reason.rows = 2
+    reason.maxLength = 500
+    reason.setAttribute('aria-label', '理由（承認・差し戻しのどちらにも必要です）')
+    reason.placeholder = '理由（必要です）'
+    const actions = el('div', 'actions')
+    actions.append(button('承認する', 'primary', async () => {
+      const r = await api(companyPath() + '/approvals/' + encodeURIComponent(a.id) + '/approve', { method: 'POST', body: JSON.stringify({ hash: a.hash, reason: reason.value }) })
+      if (!r.ok) { notice(r.error); return }
+      const state = r.data && r.data.approval ? r.data.approval.state : null
+      notice(state === 'approved' ? '承認しました。' : '承認しましたが、うまく反映されませんでした。PCのアプリで状態を確かめてください。')
+      await load()
+    }))
+    actions.append(button('差し戻す', 'secondary', async () => {
+      const r = await api(companyPath() + '/approvals/' + encodeURIComponent(a.id) + '/send-back', { method: 'POST', body: JSON.stringify({ reason: reason.value }) })
+      if (!r.ok) { notice(r.error); return }
+      notice('差し戻しました。')
+      await load()
+    }))
+    li.append(approvalDetail(a), reason, actions)
+  })
+  bar.append(open)
+  li.append(bar)
   return li
 }
 
@@ -115,15 +148,29 @@ function fill(list, items, draw, empty) {
   list.replaceChildren(...(items.length ? items.map(draw) : [el('li', 'empty', empty)]))
 }
 
+function failed(list, text) {
+  list.replaceChildren(el('li', 'empty', text))
+}
+
 async function load() {
   if (!company) return
-  const mine = await op('works.list', { view: 'mine' })
+  const seq = ++loadSeq
+  const [mine, checks, approvals] = await Promise.all([
+    op('works.list', { view: 'mine' }),
+    op('works.list', { view: 'check' }),
+    api(companyPath() + '/approvals?scope=to-me&state=pending'),
+  ])
+  if (seq !== loadSeq) return
   if (mine.ok) fill($('works'), mine.data.works, workCard, 'まだ任せた仕事はありません。')
-  else notice(mine.error)
-  const checks = await op('works.list', { view: 'check' })
+  else failed($('works'), mine.error)
   if (checks.ok) fill($('checks'), checks.data.works, workCard, '確かめる仕事はありません。')
-  const approvals = await api('/api/companies/' + encodeURIComponent(company) + '/approvals?scope=to-me&state=pending')
+  else failed($('checks'), checks.error)
   if (approvals.ok) fill($('approvals'), approvals.data.approvals || [], approvalCard, '承認のお願いはありません。')
+  else failed($('approvals'), approvals.error)
+}
+
+function clearLists() {
+  for (const id of ['works', 'checks', 'approvals']) $(id).replaceChildren()
 }
 
 async function start() {
@@ -135,7 +182,7 @@ async function start() {
   pick.replaceChildren(...companies.map((c) => { const o = el('option', '', c.name); o.value = c.id; return o }))
   pick.hidden = companies.length < 2
   company = companies[0].id
-  pick.addEventListener('change', () => { company = pick.value; notice(''); load() })
+  pick.addEventListener('change', () => { company = pick.value; notice(''); clearLists(); load() })
   await load()
 }
 
@@ -146,10 +193,7 @@ $('ask').addEventListener('submit', async (e) => {
   submit.disabled = true
   try {
     const place = (form.querySelector('input[name=place]:checked') || { value: 'auto' }).value
-    const r = await op('works.request', {
-      words: $('words').value, doneWhen: $('done-when').value, due: $('due').value || null, place,
-      ref: askRef,
-    })
+    const r = await op('works.request', { words: $('words').value, doneWhen: $('done-when').value, due: $('due').value || null, place, ref: askRef })
     if (r.ok) {
       askRef = newRef()
       form.reset()
