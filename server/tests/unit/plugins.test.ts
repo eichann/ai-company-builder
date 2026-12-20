@@ -476,6 +476,8 @@ describe('対応表を通しても、端数のある金額は外へ送れない'
     expect(moneyNotWholeYen(money.types[typeName], fields, [{ field: 'next_step', property: 'amount', after: '1000.5' }])).toEqual(['next_step'])
     expect(moneyNotWholeYen(money.types[typeName], fields, [{ field: 'next_step', property: 'amount', after: 1000 }])).toEqual([])
     expect(moneyNotWholeYen(p.types[typeName], fields, [{ field: 'next_step', property: 'amount', after: '1000.5' }])).toEqual([])
+    // Judged by the property the request writes, not by how the mapping reads that field now.
+    expect(moneyNotWholeYen(money.types[typeName], p.mapping.objects.deal.fields, [{ field: 'next_step', property: 'amount', after: '1000.5' }])).toEqual(['next_step'])
   })
 
   it('お金でない欄から外のお金の項目へ書き戻す対応表は、保存・確かめる時に断る', () => {

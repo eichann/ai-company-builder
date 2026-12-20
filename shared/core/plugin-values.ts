@@ -6,7 +6,7 @@
  */
 import type { PluginManifest } from './plugin-declaration'
 import { mappableField, moneyProperties, type MappingField, type PluginMapping } from './plugin-mapping'
-import { isMoneyField, type FieldDef, type TypeDefinition } from './record-types'
+import type { FieldDef, TypeDefinition } from './record-types'
 import { parseYen } from './money'
 
 export type AcbValue = string | number | boolean | null
@@ -86,8 +86,8 @@ export function moneyNotWholeYen(
   changes: ReadonlyArray<{ field: string; property?: string; after: AcbValue }>,
 ): string[] {
   const money = moneyProperties(type, fields)
-  const intoMoney = (c: { field: string; property?: string }) => isMoneyField(type, c.field) || money.has(c.property ?? fields[c.field]?.from ?? '')
-  return changes.filter(c => intoMoney(c) && c.after !== null && parseYen(c.after) === null).map(c => c.field)
+  // The property the request writes (kept with it), else the mapping's: a money field's own property is in `money` too.
+  return changes.filter(c => money.has(c.property ?? fields[c.field]?.from ?? '') && c.after !== null && parseYen(c.after) === null).map(c => c.field)
 }
 
 /**
