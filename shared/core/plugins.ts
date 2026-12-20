@@ -71,7 +71,7 @@
  *   plugin-package.ts                validatePluginPackage, combineUse
  *   plugin-mapping.ts                the mapping: parsePluginMapping, checkMappingAgainstProperties
  *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields
- *   plugin-values.ts                 externalToAcb, acbToExternal, moneyNotWholeYen
+ *   plugin-values.ts                 externalToAcb, acbToExternal, moneyNotWholeYen, moneyPropertiesNotWholeYen
  */
 export {
   CREATE_CONTENT_SLOTS, FIELD_POLICIES, asksFirst, moneyField, writeAsksFirst, PLUGIN_ACTORS, PLUGIN_CONTRACT, PLUGIN_CONTRACTS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_ENDPOINTS, ROLE_WHO_PREFIX, roleOfWho, PLUGIN_ID_RE, PLUGIN_VERSION_RE, CLOSING_FIELDS,
@@ -117,6 +117,6 @@ export {
   type ExternalPropertyInfo, type MappingField, type MappingObject, type PluginMapping,
 } from './plugin-mapping'
 export { approverFor, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy } from './plugin-policies'
-export { acbToExternal, externalToAcb, moneyNotWholeYen, type AcbValue, type ExternalProperties } from './plugin-values'
+export { acbToExternal, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, type AcbValue, type ExternalProperties } from './plugin-values'
 export { companyExtensionConflicts, withCompanyChoices } from './plugin-type-upgrade'
 export { PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath } from './plugin-package-paths'
