@@ -179,6 +179,10 @@ describe('クラウドの仕事の回は、夜のあいだだけ本人の実行�
     dispatch.scan(CO)
     expect(rows().map(r => [r.attempt, r.state, r.outcome_code])).toEqual([[1, 'lapsed', 'NOT_CLAIMED'], [2, 'lapsed', 'NOT_CLAIMED'], [3, 'lapsed', 'NOT_CLAIMED']])
     expect(starter.asked).toHaveLength(CLOUD_ATTEMPTS_PER_OCCURRENCE)
+    // A person's 「もう一度」 on the occurrence gives it as many tries again (Codex review of PR 2).
+    db.prepare('UPDATE ai_job_occurrences SET retries = 1 WHERE company_id = ?').run(CO)
+    expect(dispatch.scan(CO)).toBe(1)
+    expect(rows().at(-1)).toMatchObject({ attempt: CLOUD_ATTEMPTS_PER_OCCURRENCE + 1, state: 'reserved' })
   })
 
   it('無人の実行を止められている人には配らない（止める判定の「クラウドの実行係」の経路）', async () => {
@@ -263,9 +267,15 @@ describe('クラウドの仕事の回は、夜のあいだだけ本人の実行�
     expect(rows()[0].pass_hash).toBe(sha256TokenDigest.digest(starter.asked[0].pass))
     // Another server's start of the same delivery: its pass is never written over the first one.
     deliveries.insert({ ...base(), id: 'cdl.twice', occurrenceId: 'occ.' + '7'.repeat(32), userId: 'cd-bob' })
+    expect(deliveries.closeUnstarted(CO, 'cdl.twice', 'ended', 'AI_STOPPED', new Date().toISOString())).toBe(true)
+    db.prepare("DELETE FROM ai_cloud_deliveries WHERE id = 'cdl.twice'").run()
+    deliveries.insert({ ...base(), id: 'cdl.twice', occurrenceId: 'occ.' + '7'.repeat(32), userId: 'cd-bob' })
     expect(deliveries.issuePass(CO, 'cdl.twice', 'e'.repeat(64), new Date().toISOString())).toBe(true)
     expect(deliveries.issuePass(CO, 'cdl.twice', 'f'.repeat(64), new Date().toISOString())).toBe(false)
     expect(deliveries.byId(CO, 'cdl.twice')?.passHash).toBe('e'.repeat(64))
+    // A server that saw a stop never closes a delivery another server already gave its pass (its runner may be starting).
+    expect(deliveries.closeUnstarted(CO, 'cdl.twice', 'ended', 'AI_STOPPED', new Date().toISOString())).toBe(false)
+    expect(deliveries.byId(CO, 'cdl.twice')?.state).toBe('reserved')
   })
 
   it('PC で引き受けられている回（実行権が生きている）や、クラウドでない仕事の回は配らない。起動の口が無ければ何も予約しない', async () => {

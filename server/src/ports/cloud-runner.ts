@@ -52,6 +52,8 @@ export interface CloudDeliveryRepository {
   ofOccurrence(companyId: string, occurrenceId: string): CloudDeliveryRow[]
   /** A member's deliveries that count against a night (every state but `refused`). */
   ofNight(companyId: string, userId: string, night: string): CloudDeliveryRow[]
+  /** Close a reserved delivery no start was asked for yet (no pass): false when another server already gave it one. */
+  closeUnstarted(companyId: string, id: string, state: 'ended' | 'lapsed', outcomeCode: string, at: string): boolean
   /** Give a reserved delivery its one-time pass's hash — only once (false: not reserved any more, or a pass was given). */
   issuePass(companyId: string, id: string, passHash: string, at: string): boolean
   /** Until when the member's subscription waits for its quota (ISO), or null. */

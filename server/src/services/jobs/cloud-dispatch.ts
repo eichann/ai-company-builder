@@ -157,7 +157,8 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
         const go = mayGo(companyId, handle, occ, nowMs, null)
         if (go.code !== null) continue
         const tries = deliveries.ofOccurrence(companyId, occ.id)
-        if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state)) || tries.length >= CLOUD_ATTEMPTS_PER_OCCURRENCE) continue
+        // A few tries per occurrence — and as many again after each 「もう一度」 a person pressed on it.
+        if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state)) || tries.length >= CLOUD_ATTEMPTS_PER_OCCURRENCE * (1 + (occ.retries ?? 0))) continue
         const row: CloudDeliveryRow = {
           companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: occ.id, attempt: tries.length + 1, userId: go.member.userId,
           state: 'reserved', deadlineAt: new Date(nowMs + CLOUD_CLAIM_WITHIN_MS).toISOString(), night: go.night, minutes: go.definition.grant.limits.minutes,
@@ -186,19 +187,24 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
   /** One reserved delivery: asked again, given its pass (once), started; its answer kept. True when started. */
   async function startOne(starter: CloudRunnerStarter, companyId: string, d: CloudDeliveryRow): Promise<boolean> {
     const handle = companyData.forCompany(companyId)
-    const nowMs = clock.nowMs()
-    const at = new Date(nowMs).toISOString()
-    const occ = handle.jobs.occurrence(d.occurrenceId)
-    const go: Go = nowMs >= Date.parse(d.deadlineAt) ? { code: 'NOT_CLAIMED' } : occ ? mayGo(companyId, handle, occ, nowMs, d) : { code: 'OCCURRENCE_MOVED_ON' }
-    if (go.code !== null) {
-      deliveries.move(companyId, d.id, ['reserved'], { state: go.code === 'NOT_CLAIMED' ? 'lapsed' : 'ended', outcomeCode: go.code }, at)
-      deps.log.info('cloud-dispatch', 'delivery not started', { company: logId(companyId), delivery: logId(d.id), code: logCode(go.code) })
-      return false
-    }
     const pass = deps.ids.newToken()
-    // The pass's hash first, and only once (two starts at the same time: one wins): a start whose answer is lost is never
-    // asked again with another pass — it lapses at its deadline.
-    if (!deliveries.issuePass(companyId, d.id, deps.tokenDigest.digest(pass), at)) return false
+    // One transaction: the judgement and the pass together (a stop or a quota wait another server commits waits for it, or
+    // comes first and is seen). The pass is given only once (two servers' starts: one wins); a delivery another server gave a
+    // pass is never closed here. A start whose answer is lost is never asked again with another pass: it lapses.
+    const issued = deps.transactions.run((): boolean => {
+      const nowMs = clock.nowMs()
+      const at = new Date(nowMs).toISOString()
+      const occ = handle.jobs.occurrence(d.occurrenceId)
+      const go: Go = nowMs >= Date.parse(d.deadlineAt) ? { code: 'NOT_CLAIMED' } : occ ? mayGo(companyId, handle, occ, nowMs, d) : { code: 'OCCURRENCE_MOVED_ON' }
+      if (go.code !== null) {
+        if (deliveries.closeUnstarted(companyId, d.id, go.code === 'NOT_CLAIMED' ? 'lapsed' : 'ended', go.code, at)) {
+          deps.log.info('cloud-dispatch', 'delivery not started', { company: logId(companyId), delivery: logId(d.id), code: logCode(go.code) })
+        }
+        return false
+      }
+      return deliveries.issuePass(companyId, d.id, deps.tokenDigest.digest(pass), at)
+    })
+    if (!issued) return false
     let answer: Awaited<ReturnType<CloudRunnerStarter['start']>>
     try {
       answer = await starter.start({ deliveryId: d.id, companyId, userId: d.userId, occurrenceId: d.occurrenceId, attempt: d.attempt, deadlineAt: d.deadlineAt, pass })
@@ -215,7 +221,8 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     const code = /^[A-Z0-9_]{1,60}$/.test(answer.code) ? answer.code : 'START_REFUSED'
     if (code === 'QUOTA_WAIT') {
       const told = answer.quotaWaitUntil ? Date.parse(answer.quotaWaitUntil) : NaN
-      const until = Number.isFinite(told) && told > clock.nowMs() ? new Date(told).toISOString() : nextNight(companyId, clock.nowMs())
+      // The runner's time when it gave one (even one already past: then nothing waits); the next night only when it gave none.
+      const until = Number.isFinite(told) ? new Date(told).toISOString() : nextNight(companyId, clock.nowMs())
       // The member's wait is kept whatever became of this delivery meanwhile (an answer that came after it lapsed too).
       deliveries.waitForQuota(companyId, d.userId, until, now)
       deliveries.move(companyId, d.id, ['reserved'], { state: 'quota_wait', outcomeCode: code, quotaUntil: until }, now)

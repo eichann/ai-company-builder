@@ -55,6 +55,10 @@ export function sqliteCloudDeliveries(conn: Database.Database): CloudDeliveryRep
     open: companyId => many(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND state IN ('reserved', 'started', 'claimed') ORDER BY created_at, rowid`, companyId),
     ofOccurrence: (companyId, occurrenceId) => many(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND occurrence_id = ? ORDER BY attempt`, companyId, occurrenceId),
     ofNight: (companyId, userId, night) => many(`SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE company_id = ? AND user_id = ? AND night = ? AND state <> 'refused'`, companyId, userId, night),
+    closeUnstarted(companyId, id, state, outcomeCode, at) {
+      return conn.prepare("UPDATE ai_cloud_deliveries SET state = ?, outcome_code = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = 'reserved' AND pass_hash IS NULL")
+        .run(state, outcomeCode, at, companyId, id).changes === 1
+    },
     issuePass(companyId, id, passHash, at) {
       return conn.prepare("UPDATE ai_cloud_deliveries SET pass_hash = ?, updated_at = ? WHERE company_id = ? AND id = ? AND state = 'reserved' AND pass_hash IS NULL")
         .run(passHash, at, companyId, id).changes === 1
