@@ -52,6 +52,16 @@ test('package: the core validator refuses a broken declaration', () => {
   assert.equal(r.manifest, null)
 })
 
+test('package: a mapping that writes a non-money field into the outside amount the money field reads', () => {
+  const r = variant({
+    'mapping.yaml': [
+      ['next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: amount, write: true }'],
+      ['amount:     { from: amount, write: true }', 'amount:     { from: amount, write: false }'],
+    ],
+  })
+  assert.ok(errors(r.findings, 'package').some(f => f.message.includes('「deal」の欄「next_step」') && f.message.includes('お金の欄「amount」')), JSON.stringify(r.findings))
+})
+
 test('package: a folder name that is not <id>@<version>', () => {
   const r = variant({ 'plugin.yaml': [[/^version: 0\.1\.0$/m, 'version: 0.2.0']] })
   assert.ok(errors(r.findings, 'package').some(f => f.message.includes('sample-corporate-sales@0.2.0')))

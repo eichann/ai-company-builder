@@ -273,7 +273,7 @@ export function createOperationApprovals(
       const stillWritable = (p: ActivePlugin) => names.every(f => effectiveFieldPolicy(p, p.mapping, operation, f) !== 'off')
       if (!stillWritable(plugin)) return refuse('bad-request', 'いまは書き戻さない欄が含まれています（何も変えていません）', { code: 'FIELD_NOT_WRITABLE' })
       // A request kept from before money was checked as whole yen (#1268): a fraction is never sent.
-      if (moneyNotWholeYen(plugin.types[plugin.manifest.objects[link.object]?.recordType ?? ''], payload.changes).length > 0) {
+      if (moneyNotWholeYen(plugin.types[plugin.manifest.objects[link.object]?.recordType ?? ''], plugin.mapping.objects[link.object]?.fields ?? {}, payload.changes).length > 0) {
         return refuse('bad-request', '金額が円の整数ではないため、何も送っていません。金額を直して、もう一度お願いしてください', { code: 'BAD_VALUE' })
       }
       const precheck = asApproved(precheckFor(member, actor, plugin, op.who, recordId, place, stillWritable))

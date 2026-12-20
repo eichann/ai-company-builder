@@ -8,7 +8,7 @@
  * create is looked up by its correlation value, a lost archive by its `get`.
  */
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
-import { externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import { externalToAcb, moneyPropertiesNotWholeYen, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
@@ -39,6 +39,16 @@ export function createOperationSending(
     return { id: externalId, properties: item.properties }
   }
 
+  /**
+   * Money leaves ACB as whole yen only (#1268): the one check every send passes, on exactly what would be sent. A value
+   * that is not is never sent; the row fails (`not-whole-yen`), known not applied.
+   */
+  function notWholeYen(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, written: Record<string, string>): boolean {
+    if (moneyPropertiesNotWholeYen({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, written).length === 0) return false
+    companyData.forCompany(companyId).plugins.updateOperation(op.id, { state: 'failed', reason: 'not-whole-yen' }, clock.now())
+    return true
+  }
+
   // ── updates ──
 
   /**
@@ -54,6 +64,7 @@ export function createOperationSending(
     const written = JSON.parse(op.written) as Record<string, string>
     const externalId = op.externalId as string
     const recordId = op.recordId as string
+    if (notWholeYen(member.companyId, plugin, op, written)) return repo.operation(op.id)!
     const r = await connector.call(member.companyId, plugin, { endpoint: 'update', object: op.object, id: externalId, body: wire.updateBody(written) }, precheck)
     const at = () => clock.now()
     if (!r.ok) {
@@ -169,7 +180,9 @@ export function createOperationSending(
   ): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(companyId).plugins
     const declared = plugin.manifest.operations[op.operation]
-    const body = wire.createBody(JSON.parse(op.written) as Record<string, string>,
+    const written = JSON.parse(op.written) as Record<string, string>
+    if (notWholeYen(companyId, plugin, op, written)) return repo.operation(op.id)!
+    const body = wire.createBody(written,
       attachTo && declared?.associationType ? { id: attachTo, associationType: declared.associationType } : null)
     const r = await connector.call(companyId, plugin, { endpoint: 'create', object: op.object, body }, precheck)
     if (!r.ok) {
