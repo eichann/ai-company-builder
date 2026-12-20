@@ -123,7 +123,8 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     // answer also one its finish ended.
     const states = pass === 'claim' ? ['reserved', 'started'] : lookUp ? ['claimed', 'ended'] : ['claimed']
     if (!states.includes(delivery.state)) return GONE()
-    if (pass === 'claim' && clock.nowMs() >= Date.parse(delivery.deadlineAt)) return GONE()
+    // Its deadline (the claim's; once claimed, the run's approved minutes): past it nothing more — but the lookup.
+    if (!lookUp && clock.nowMs() >= Date.parse(delivery.deadlineAt)) return GONE()
     const role = deps.roleOf(delivery.companyId, delivery.userId)
     if (role === null) return GONE()
     return makeCaller(delivery, { companyId: delivery.companyId, userId: delivery.userId, role })
@@ -153,21 +154,25 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       if (stopped(caller)) return STOPPED()
       const d = caller.delivery
       const runnerId = c.runnerId as string
+      const runToken = deps.ids.newToken()
+      // The claim's pass is spent first, before the run core is asked (a second claim with it — a retried request, another
+      // runner — finds it claimed and takes nothing): from not claimed yet, `started` too (another server may have written it).
+      if (!deliveries.move(d.companyId, d.id, ['reserved', 'started'], { state: 'claimed', runnerId, runTokenHash: hashOf(runToken) }, clock.now())) return GONE()
+      const close = (code: string) => deliveries.move(d.companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: code }, clock.now())
       const claimed = await deps.runs.claimCloud(caller.member, d.occurrenceId, runnerId)
       if (!claimed.ok) {
+        close('CLAIM_REFUSED')
         deps.log.info('cloud-runner', 'claim refused', { company: logId(d.companyId), delivery: logId(d.id), code: logCode(claimed.body.code as string | undefined) })
         return coded(claimed)
       }
       const turn = deps.jobRuns.cloud.turn(caller.member, claimed.value.run.id)
-      if (!turn || turn.procedure.source !== 'shelf_skill') return GONE()
-      const runToken = deps.ids.newToken()
-      // The claim's pass is spent here: the delivery moves on from not claimed yet — `started` too, which another server may
-      // have written meanwhile (a second claim with the pass finds it claimed).
-      if (!deliveries.move(d.companyId, d.id, ['reserved', 'started'], {
-        state: 'claimed', runnerId, runId: claimed.value.run.id, runTokenHash: hashOf(runToken),
-        // The delivery lasts as long as the run may (its approved minutes from the first claim), then lapses.
-        deadlineAt: turn.deadlineAt,
-      }, clock.now())) return GONE()
+      if (!turn || turn.procedure.source !== 'shelf_skill') {
+        // Its job stopped running between the claim and now: the run's lease runs out by itself; this delivery is over.
+        close('CLAIM_REFUSED')
+        return GONE()
+      }
+      // The delivery lasts as long as the run may (its approved minutes from the first claim), then lapses.
+      if (!deliveries.move(d.companyId, d.id, ['claimed'], { runId: claimed.value.run.id, deadlineAt: turn.deadlineAt }, clock.now())) return GONE()
       deps.log.info('cloud-runner', 'claimed', { company: logId(d.companyId), delivery: logId(d.id), run: logId(claimed.value.run.id) })
       return ok({
         created: claimed.value.created, run: runView(claimed.value.run), runToken,
