@@ -154,7 +154,9 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     }
     expect(flowErrors(['  bridge: 1\n', '  bridge: 1\n  connect: [https://api.example]\n'])).toMatch(/通信できません/)
     expect(flowErrors(['state_group: mine }', 'state_group: mine, entry: ui/peek.html }'])).toMatch(/のぞき見は本体が描きます/)
-    expect(flowErrors(['  bridge: 1\n', '  bridge: 2\n'])).toMatch(/bridge は橋の版/)
+    expect(flowErrors(['  bridge: 1\n', '  bridge: 3\n'])).toMatch(/bridge は橋の版/)
+    // Bridge 2 (its new ops) is a version this build speaks.
+    expect(flowErrors(['  bridge: 1\n', '  bridge: 2\n'])).toBe('')
     // A procedure is a file of the package; which company Skill replaces it is not the declaration's.
     expect(flowErrors(['procedure: { default: steps/proposal.md,', 'procedure: { default: "https://x.example/p.md",'])).toMatch(/default は包みの中の手順書/)
     expect(flowErrors(['overridable: true }', 'overridable: true, skill: sales-proposal-v1 }'])).toMatch(/会社の設定です/)

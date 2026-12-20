@@ -15,7 +15,7 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, handedTypes, parseBridgeMessage, viaOf,
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, handedTypes, parseBridgeMessage, viaOf,
   type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
@@ -109,6 +109,12 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (ctx.narrowed) return { ok: true, value: { status: 202, value: { ...made, approval: { id: made.approval.id } } } }
     return { ok: true, value: { status: 202, value: { ...made, approval: card.value.approval } } }
   },
+  // Bridge 2's ops: the server answers them from PR ④ of 「業務の操作の口をひとつに」; until then, the one refusal.
+  'records.count': () => refused(),
+  'records.sum': () => refused(),
+  'people.names': () => refused(),
+  'me.roles': () => refused(),
+  'records.create': () => refused(),
 }
 
 const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409 }
@@ -140,14 +146,16 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     const h = handedToScreen.get(type)
     return h === undefined ? new Set() : h.fields === null ? null : new Set(h.fields)
   }
-  // The grant: a business plugin's screen with this bridge version (the app shows nothing else).
-  const granted = manifest.role === 'business' && manifest.ui !== null && manifest.ui.bridge === 1
+  // The grant: a business plugin's screen of a bridge version the server speaks (the app shows nothing else).
+  const bridge = manifest.ui?.bridge ?? 0
+  const granted = manifest.role === 'business' && manifest.ui !== null && Number.isInteger(bridge) && bridge >= 1 && bridge <= PLUGIN_BRIDGE_VERSION
   const log: BridgeLogEntry[] = []
   let viewer = opts.viewer ?? world.data.viewer
 
   /** One server op as the gate answers it (the shape server/src/services/operations/door.ts `bridge` returns). */
   async function call(op: PluginBridgeOp, args: Record<string, unknown>): Promise<Answer> {
-    if (!granted) return refused()
+    // An op newer than the screen's bridge version is not its to call (door.ts).
+    if (!granted || bridgeVersionOf(op) > bridge) return refused()
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
