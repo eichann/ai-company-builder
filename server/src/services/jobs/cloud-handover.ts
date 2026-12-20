@@ -51,6 +51,7 @@ const NOT_HANDED: Record<string, string> = {
   TOO_LATE: '承認された時間が残り少ないため、クラウドには渡しません。このまま PC で進めます。',
   NOT_CLOUD: 'この仕事は「自動」ではないため、クラウドでは続けられません。',
   OWNER_LEFT: 'この仕事の責任者が会社にいないため、クラウドでは続けられません。',
+  TRIES_USED: 'この回は、クラウドで続ける試みを使い切りました。このまま PC で進めます。',
 }
 /** A refusal's short code for the log: why the cloud did not take it (`reason`), else the refusal's own code. */
 function refusalCode(r: Refusal): string | null {

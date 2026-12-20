@@ -37,7 +37,7 @@ import {
   type JobDefinition, type JobDeliveryPlace, type JobOccurrenceState, type JobOutcomeCode,
 } from '../../shared/core/jobs'
 import type { JobMadeBefore, JobMeetingView, JobTurnView } from '../../shared/types/jobs'
-import { JOB_STEP_KEY_RE, JOB_STEP_NOTE_MAX, JOB_STEPS_MAX, isCloudDevice } from '../../shared/core/cloud-continue'
+import { CLOUD_CONTINUE_MIN_LEFT_MS, JOB_STEP_KEY_RE, JOB_STEP_NOTE_MAX, JOB_STEPS_MAX, isCloudDevice } from '../../shared/core/cloud-continue'
 import type { JobRunStepRepository } from '../ports/job-run-steps'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
@@ -489,9 +489,12 @@ export function createJobRuns(deps: JobRunDeps) {
     claiming(member, subject) {
       if (subject.kind !== 'occurrence') return null
       if (subject.continuing) {
-        const handle = companyData.forCompany(member.companyId)
-        const occ = handle.jobs.occurrence(subject.id)
-        return occ && occ.state === 'running' && occ.runId && handle.aiRuns.byId(occ.runId) ? null : GONE()
+        const f = own(member, subject.id, JOB_PC_STEP)
+        const run = f && f.occ.state === 'running' && f.occ.runId ? f.handle.aiRuns.byId(f.occ.runId) : null
+        if (!f || !run || !isAutoJob(f.definition)) return GONE()
+        // Too little of the approved minutes left by the time the runner claims (a slow start): not taken (Codex on #1349).
+        if (pcRunDeadlineMs(run, f.definition) - clock.nowMs() < CLOUD_CONTINUE_MIN_LEFT_MS) return GONE()
+        return null
       }
       return deps.continuing?.(member.companyId, subject.id) ? CONTINUING() : null
     },
@@ -918,6 +921,16 @@ export function createJobRuns(deps: JobRunDeps) {
           const run = runs.byId(runId)
           const at = clock.now()
           if (!run || !heldAt(run, generation, clock.nowMs()) || runs.operations(run.id).some(o => o.state === 'in_progress' || o.state === 'unknown')) { refused = superseded(); return }
+          // A continuation of an `auto` job's run (クラウド実行 Level 2–3, the PC's step): the run is kept — its lease returned, its
+          // approved minutes still counted from its first claim — and the occurrence stays running, for the PC (or a later
+          // continuation) to take up the same run (Codex on #1349: closing it would give the next run its minutes anew).
+          if (run.step === JOB_PC_STEP) {
+            const kept = nextRun(run, { kind: 'hand_over', generation, nowMs: clock.nowMs(), at, unsettled: false })
+            if (!kept.ok || !runs.update(kept.move)) { refused = superseded(); return }
+            runs.appendEvent({ runId: run.id, event: 'given_back', generation: run.generation, stateAfter: kept.move.after.state, code: 'QUOTA_WAIT', at })
+            alsoIn(at)
+            return
+          }
           const moved = nextRun(run, { kind: 'closed', at })
           if (!moved.ok || !runs.update(moved.move)) { refused = superseded(); return }
           runs.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: moved.move.after.state, code: 'QUOTA_WAIT', at })
