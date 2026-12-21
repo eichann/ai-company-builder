@@ -282,6 +282,10 @@ Object.assign(window, {
     ...(MANUAL_GOOGLE ? { getGoogleStatus: async () => ({ success: true, data: MANUAL_GOOGLE }) } : {}),
     // ?google=ready: the company offers no spreadsheet relay (its card stays hidden); ?manual=1&google=connected: offered, not allowed yet.
     getGoogleRelay: async () => ({ success: true, data: { available: true, reason: null, services: MANUAL_GOOGLE ? [{ service: 'sheets', offered: true, allowed: false, turnedOff: false }] : [], stopped: null, capPerDay: MANUAL_GOOGLE ? 500 : 0, usedToday: 0, records: [] } }),
+    // 「ほかの人の予定」: the member's own list (empty; the card shows the company's domain to add from).
+    getCalendarOthers: async () => ({ success: true, data: { calendars: [], domain: 'div.example', max: 30 } }),
+    addCalendarOther: async () => ({ success: true, data: { calendars: [], domain: 'div.example', max: 30 } }),
+    removeCalendarOther: async () => ({ success: true, data: { calendars: [], domain: 'div.example', max: 30 } }),
     getDriveTrustedFolders: async () => ({ success: true, folders: MANUAL_GOOGLE ? [{ folderId: 'f-manual-1', folderName: 'A社と共有', outsideDomains: ['a-sha.example'], createdAt: '2026-11-18T01:00:00.000Z' }] : [] }),
     ...(MANUAL && params.get('slack') === 'connected' ? {
       getSlackStatus: async () => ({ success: true, data: { available: true, reason: null, connected: true, status: 'active', features: ['read', 'notices'], featuresOff: [], practice: false, seen: ['read', 'notices'] } }),
