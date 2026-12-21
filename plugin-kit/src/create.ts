@@ -57,6 +57,10 @@ export function createPlugin(id: string, label: string, into: string, kind: Plug
     .replace(/^# [\s\S]*?\nid: .*$/m, `id: ${id}`)
     .replace(/^label: .*$/m, `label: ${label}`)
     .replace(/^description: .*$/m, `description: ${label}`)
+    // A new plugin starts on the bridge every released app speaks: the sample's 業務の関数 (bridge 3, read only by the
+    // newer app) stays in the sample; write `compute` and `bridge: 3` once that app is out.
+    .replace(/# 業務の関数（表）[\s\S]*?\n(?=steps:)/, '')
+    .replace(/^  bridge: 3$/m, '  bridge: 1')
   writeFileSync(yamlPath, yaml)
   cpSync(start.data, data)
   // The practice connector the sample's test company installs (`acb-kit preview --real`), unless one is there.

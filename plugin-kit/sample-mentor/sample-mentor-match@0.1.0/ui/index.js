@@ -21,13 +21,17 @@ async function load() {
 }
 
 async function suggest(skill, hours, result) {
-  const [answer, list] = await Promise.all([
-    window.acb.call('compute.run', { name: 'mentor_candidates', input: { skill, hours: Number.isFinite(hours) ? hours : 0 } }),
-    window.acb.call('records.query', { type: 'mentor', limit: 200 }),
-  ])
-  if (!answer.ok) { result.replaceChildren(el('p', { class: 'acb-error', role: 'alert' }, errorText(answer))); return }
-  const names = new Map(list.ok ? list.data.records.map(r => [r.id, r.title]) : [])
+  const answer = await window.acb.call('compute.run', { name: 'mentor_candidates', input: { skill, hours: Number.isFinite(hours) ? hours : 0 } })
+  if (!answer.ok) {
+    // A function that could not answer is the plugin's to fix; say so plainly (its own message is for the FDE).
+    const text = answer.error.code === 'COMPUTE_FAILED' ? '候補を出せませんでした。管理者に相談してください' : errorText(answer)
+    result.replaceChildren(el('p', { class: 'acb-error', role: 'alert' }, text))
+    return
+  }
   const { candidates } = answer.data.answer
+  // Each candidate's name from its own record (at most three).
+  const got = await Promise.all(candidates.map(c => window.acb.call('records.get', { recordId: c.mentor })))
+  const names = new Map(got.flatMap(g => (g.ok ? [[g.data.record.id, g.data.record.title]] : [])))
   if (candidates.length === 0) { result.replaceChildren(el('p', { class: 'acb-muted' }, '受けられるメンターがいません')); return }
   result.replaceChildren(el('ol', { class: 'acb-list' }, candidates.map(c =>
     el('li', { class: 'acb-card', 'data-record': c.mentor },
