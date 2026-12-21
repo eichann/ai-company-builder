@@ -32,3 +32,19 @@ test('下見の画面の枠は、表がはみ出さない幅（800px 以上）�
   const width = await page.locator('#frame').evaluate(e => e.getBoundingClientRect().width)
   expect(width).toBeGreaterThanOrEqual(FRAME_MIN_WIDTH)
 })
+
+test('送る途中で変わってしまう値は、下見でもアプリと同じに断る', async ({ kit, page }) => {
+  await page.addInitScript(() => addEventListener('message', e => { if (e.ports[0]) (window as unknown as { port: MessagePort }).port = e.ports[0] }))
+  const frame = await kit.open(slots[0].id)
+  await kit.settle()
+  const answers = await frame.locator('body').evaluate(async () => {
+    const { port } = window as unknown as { port: MessagePort }
+    const ask = (id: string, limit: unknown) => new Promise<unknown>(resolve => {
+      port.addEventListener('message', e => { if (e.data.id === id) resolve(e.data.error?.message ?? 'ok') })
+      port.postMessage({ id, op: 'records.query', args: { limit } })
+    })
+    return Promise.all([ask('v1', NaN), ask('v2', undefined), ask('v3', new Date(0)), ask('v4', new Array(2)), ask('v5', 1)])
+  })
+  // The last one is carried as it is, and the server's table answers it (no type was given).
+  expect(answers).toEqual(['args must be JSON', 'args must be JSON', 'args must be JSON', 'args must be JSON', 'type'])
+})

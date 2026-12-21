@@ -27,8 +27,8 @@ export type PluginScreensResult =
 
 export const PLUGIN_SCREENS_OFFLINE_TEXT = 'プラグインの画面を読み込めませんでした。'
 export const PLUGIN_NEEDS_APP_TEXT = 'この画面を使うには、ACB アプリの更新が要ります。'
-/** The screen runs, but called an operation this app or the server does not have. */
+/** The screen runs, but called an operation this app or the server does not have (a later one, or a mistake in the screen). */
 export const PLUGIN_PART_MISSING_TEXT = {
-  app: 'この画面の一部を使うには、ACB アプリの更新が要ります。',
-  server: 'この画面の一部は、ACB の更新が要ります。管理者に相談してください。',
+  app: 'この画面の一部は、いまは使えません。ACB アプリを新しくしても変わらなければ、管理者に相談してください。',
+  server: 'この画面の一部は、いまは使えません。管理者に相談してください。',
 } as const

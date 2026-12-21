@@ -79,7 +79,8 @@ export function PluginRecordSections({ companyId, recordId, sections, onOpen, fr
   return (
     <>
       {sections.map(s => (
-        <section key={`${s.plugin.id}:${s.entry}`} aria-label={s.label} data-slot="plugin-record-section">
+        // Two sections may have no page this app can show, or the same one: the label tells them apart.
+        <section key={`${s.plugin.id}:${s.entry}:${s.label}`} aria-label={s.label} data-slot="plugin-record-section">
           <h2 className="mb-2 flex items-center gap-1.5 text-small font-semibold"><PuzzlePiece size={13} className="text-primary" />{s.label}</h2>
           <PluginFrame
             companyId={companyId} plugin={s.plugin} entry={s.entry} title={s.label}

@@ -112,7 +112,7 @@ test('the port is handed once; only calls on it reach main, the window\'s messag
     { id: 3, ok: true, data: null },
   ])
   // The server has no such operation: the person reads it above the screen, which goes on (the same frame, its port kept).
-  await expect(page.getByText('この画面の一部は、ACB の更新が要ります。管理者に相談してください。')).toBeVisible()
+  await expect(page.getByText('この画面の一部は、いまは使えません。管理者に相談してください。')).toBeVisible()
   await frame.evaluate(() => { (window as unknown as { __port: MessagePort }).__port.postMessage({ id: 5, op: 'me.roles' }) })
   await expect.poll(() => frame.evaluate(() => (window as unknown as { __answers: unknown[] }).__answers.length)).toBe(4)
 

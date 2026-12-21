@@ -12,6 +12,7 @@ import { BROWSER_KEY } from '../../../../shared/core/plugin-browser-declaration'
 import { COMPANY_ID_RE, isStr } from '../../../../shared/core/plugin-declaration-rules'
 import { PLUGIN_CONTRACT_V2 } from '../../../../shared/core/plugin-declaration'
 import { PLUGIN_PEEK_STATE_GROUPS, UI_ENTRY_RE } from '../../../../shared/core/plugin-flow-declaration'
+import { PLUGIN_FILE_KINDS } from '../../../../shared/core/plugin-file-kinds'
 import { isYamlMap, parseYamlLite, type YamlValue } from '../../../../shared/core/yaml-lite'
 import type { DistributedPlugin } from '../../../../shared/types/plugins'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
@@ -43,12 +44,13 @@ export function screensOfPackage(ref: PluginPackageRef, manifestText: string, fi
 
   const listOf = (v: YamlValue | undefined): Array<{ [k: string]: YamlValue } | null> => (v === undefined || v === null ? [] : Array.isArray(v) ? v.map(x => (isYamlMap(x) ? x : null)) : [null])
   const sections = listOf(ui?.record_sections).map(s => (s && isStr(s.type) ? { type: s.type, label: isStr(s.label) ? s.label : label, entry: entry(s.entry) } : null))
-  const actions = listOf(ui?.file_actions).map(a => (a && isStr(a.label) && Array.isArray(a.kinds) ? { label: a.label, entry: entry(a.entry), kinds: a.kinds.filter(isStr) } : null))
+  const actions = listOf(ui?.file_actions).map(a => (a && isStr(a.label) && Array.isArray(a.kinds) && a.kinds.some(k => (PLUGIN_FILE_KINDS as readonly unknown[]).includes(k)) ? { label: a.label, entry: entry(a.entry), kinds: a.kinds.filter(isStr) } : null))
   const t = ui && isYamlMap(ui.tab) ? ui.tab : null
   const peek = ui && isYamlMap(ui.peek) && isStr(ui.peek.implements) && isStr(ui.peek.state_group) && PLUGIN_PEEK_STATE_GROUPS.includes(ui.peek.state_group)
     ? { implements: ui.peek.implements, stateGroup: ui.peek.state_group } : null
-  // A place that cannot even be named is said on the plugin's tab, so it does not just go missing.
-  const unplaced = !ui || [...sections, ...actions].includes(null)
+  // With no tab, a place this app cannot name, or a later app's declaration with none it knows, is said on a tab under the
+  // plugin's name. (A new kind of place comes with a later `ui.app`, so a declared tab says it then.)
+  const unplaced = !ui || [...sections, ...actions].includes(null) || (later && sections.length + actions.length === 0)
   const tab = t || (ui && ui.tab !== undefined) || unplaced ? { label: isStr(t?.label) ? t.label : label, icon: isStr(t?.icon) ? t.icon : 'PuzzlePiece', entry: t ? entry(t.entry) : null } : null
 
   const all = [...(tab ? [tab] : []), ...sections, ...actions].filter(p => p !== null)

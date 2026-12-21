@@ -35,7 +35,7 @@ test('the app relays a server operation it does not know, with its arguments as 
   for (const bad of [null, [], 'x', { op: 'records.get' }, { id: {}, op: 'records.get' }, { id: 'a b', op: 'records.get' }]) assert.equal(refused(bad).id, null)
 })
 
-test('a value JSON would change on the way is never sent, wherever it is and whatever the operation', () => {
+test('a value JSON would change on the way is never sent, wherever it is and whatever the operation', t => {
   const round: Record<string, unknown> = {}; round.self = round
   const holed = () => { const l = [1, 2, 3]; delete l[1]; return l }
   const deep = (v: unknown) => ({ recordId: REC, input: { expectedVersion: 1, fields: { amount: v } } })
@@ -45,8 +45,14 @@ test('a value JSON would change on the way is never sent, wherever it is and wha
     assert.equal(r.code, 'BAD_REQUEST', `${i} ${op}`)
     assert.match(r.message, /^args (must be JSON|too large)$/, `${i} ${op}`)
   }
-  // An empty list of a billion places ends at once.
-  assert.equal(refused({ id: 1, op: 'a.b', args: { ids: new Array(1_000_000_000) } }).message, 'args must be JSON')
+  // Refused before its places are listed or it is written out: the reading runs in the app's window.
+  const unlisted = <T extends object>(v: T) => new Proxy(v, { ownKeys: () => { throw new Error('listed') } })
+  assert.equal(refused({ id: 1, op: 'a.b', args: { ids: unlisted(Array(70_000).fill(1)) } }).message, 'args too large')
+  assert.equal(refused({ id: 1, op: 'a.b', args: { bytes: unlisted(new Uint8Array(2)) } }).message, 'args must be JSON')
+  const written = t.mock.method(JSON, 'stringify')
+  for (const args of [{ t: 'x'.repeat(64_001) }, { ['x'.repeat(64_001)]: 1 }]) assert.equal(refused({ id: 1, op: 'a.b', args }).message, 'args too large')
+  assert.equal(written.mock.callCount(), 0)
+  written.mock.restore()
   for (const v of [0, -1.5, '', '二行の\n文', null, false, [], {}, [[1], { a: [] }]]) {
     const r = read('approvals.request', deep(v))
     assert.ok(r.ok && r.call.to === 'server')

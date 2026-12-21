@@ -77,22 +77,31 @@ const OP_RE = /^(?=.{3,64}$)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/
 /**
  * What keeps `args` from reaching the server as they are, or null. JSON writes not-a-number, a hole in a list and
  * `undefined` as an empty value or as nothing, and a date or another object as something else: the server would take
- * what it got for what the screen meant (an amount emptied). Walked without recursion and counted, so a value that
- * goes round, or a huge empty list, ends too.
+ * what it got for what the screen meant (an amount emptied). Walked without recursion and counted (values and
+ * characters), so a value that goes round ends; a long list, or an object of another kind, is refused before its
+ * places are listed, because this runs in the app's window and a frame may send anything.
  */
 function notCarried(args: Record<string, unknown>): 'args too large' | 'args must be JSON' | null {
   const rest: unknown[] = [args]
+  let chars = 0
   for (let seen = 0; rest.length > 0; seen++) {
-    if (seen + rest.length > MAX_BRIDGE_ARGS_CHARS) return 'args too large'
+    if (seen + rest.length + chars > MAX_BRIDGE_ARGS_CHARS) return 'args too large'
     const v = rest.pop()
-    if (v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) continue
+    if (typeof v === 'string') { chars += v.length; continue }
+    if (v === null || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) continue
     if (typeof v !== 'object') return 'args must be JSON'
+    const list = Array.isArray(v)
+    if (list && v.length > MAX_BRIDGE_ARGS_CHARS) return 'args too large'
+    if (!list && !isPlain(v)) return 'args must be JSON'
     const names = Object.keys(v)
     // A list holds each of its places, and nothing else by name.
-    if (Array.isArray(v) ? names.length !== v.length || names.some((n, i) => n !== String(i)) : !isPlain(v)) return 'args must be JSON'
-    if (names.length > MAX_BRIDGE_ARGS_CHARS) return 'args too large'
-    for (const n of names) rest.push((v as Record<string, unknown>)[n])
+    if (list && (names.length !== v.length || names.some((n, i) => n !== String(i)))) return 'args must be JSON'
+    for (const n of names) {
+      if (!list) chars += n.length
+      rest.push((v as Record<string, unknown>)[n])
+    }
   }
+  if (chars > MAX_BRIDGE_ARGS_CHARS) return 'args too large'
   try { return JSON.stringify(args).length > MAX_BRIDGE_ARGS_CHARS ? 'args too large' : null } catch { return 'args must be JSON' }
 }
 /** An object of names and values only (of any window's `Object`), not a date, a map, a typed list… */

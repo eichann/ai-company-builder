@@ -85,7 +85,9 @@ test('a place this app cannot show stays, without a frame: a later ui.app, a pla
   // `ui` itself, or a place with no name to put it under: the plugin's own name, on a tab.
   const named = { label: s.label, icon: 'PuzzlePiece', entry: null }
   assert.deepEqual(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, '\nui: later\n'), ALL_FILES), { ...s, tab: named, peek: null, recordSections: [], fileActions: [] })
-  assert.deepEqual(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, '\nui:\n  bridge: 1\n  record_sections: later\n'), ALL_FILES)?.tab, named)
+  for (const ui of ['record_sections: later', 'file_actions: [{ label: 見る, entry: ui/a.html, kinds: [hologram] }]', 'app: 2\n  sidebar: { entry: ui/a.html }', 'app: 2\n  peek: { implements: work, state_group: mine }']) {
+    assert.deepEqual(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, `\nui:\n  bridge: 1\n  ${ui}\n`), ALL_FILES)?.tab, named, ui)
+  }
 })
 
 function world() {
