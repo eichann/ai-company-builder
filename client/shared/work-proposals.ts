@@ -27,7 +27,7 @@ export interface WorkProposalCardRef {
   due: string | null
   /** The member who checks (null: the member themself). */
   checker: string | null
-  /** The place the AI suggested (the member may choose another on the card). */
+  /** The place kept on the card. What the card offers is the server's to say now (`works:start`), never this. */
   place: WorkRunPlace
   kind: WorkKind
   at: string
@@ -54,8 +54,8 @@ export function readWorkProposalCard(data: unknown): WorkProposalCardRef | undef
   }
 }
 
-/** What ［任せる］ sends (`POST /me/works`): the card as shown, with the place the member chose, handed over at once. */
-export function workInputOfCard(card: WorkProposalCardRef, place: WorkRunPlace = card.place ?? WORK_PLACE_DEFAULT) {
+/** What ［任せる］ sends (`POST /me/works`): the card as shown, with the place it said, handed over at once. */
+export function workInputOfCard(card: WorkProposalCardRef, place: WorkRunPlace = WORK_PLACE_DEFAULT) {
   return {
     title: card.title, goal: card.goal, inputs: card.inputs, doneWhen: card.doneWhen, due: card.due, checker: card.checker,
     place, kind: card.kind, source: 'chat' as const, conversationId: card.conversationId,
@@ -66,8 +66,34 @@ export function workInputOfCard(card: WorkProposalCardRef, place: WorkRunPlace =
 
 /** What ［任せる］ answers (`works:create`): the work as the server made it (its one-liner), or why not, in plain words. */
 export type WorkCreateResult =
-  | { success: true; work: { id: string; state: string; line: string } }
+  | { success: true; work: WorkBrief }
   | { success: false; offline: boolean; code: string | null; error: string }
+
+/** A work as the card shows it: the server's one-liner, and the member's own buttons on it now. */
+export interface WorkBrief {
+  id: string
+  state: string
+  line: string
+  version: number
+  can: { stop: boolean; toCloud: boolean }
+}
+
+/** What the card may offer now (`works:start`): the places that really start a work, or why none; and the work it already made. */
+export type WorkStartResult =
+  | { success: true; places: WorkRunPlace[]; text: string; work: WorkBrief | null }
+  | { success: false; error: string }
+
+/**
+ * ［やめる］ after a press whose answer never came (`works:withdraw`): the work that press made, as it is now, or null — the
+ * server says there is none, and none will come of that press any more. `success: false`: still not known.
+ */
+export type WorkWithdrawResult = { success: true; work: WorkBrief | null } | { success: false }
+
+/** The member's own presses on the work the card made (`works:act`). */
+export const WORK_ACTS = ['stop', 'toCloud'] as const
+export type WorkAct = typeof WORK_ACTS[number]
+
+export const WORKS_NOT_READ_TEXT = 'サーバーに確かめられませんでした。少し待ってから、もう一度お試しください。'
 
 /** An answer that did not come: whether it was handed is not known; the same card pressed again makes no second work. */
 export const WORKS_OFFLINE_TEXT = '任せられたか確かめられませんでした。少し待ってから、同じカードでもう一度押してください（2つにはなりません）。'

@@ -7,6 +7,7 @@ import { INBOX_ACTIONS, INBOX_ACTOR } from '../../../shared/core/core-types'
 import { companyDomains, routeIncoming, type RoutedParty } from '../../../shared/core/intake-settings'
 import { normalizeEmail } from '../../../shared/core/mail'
 import type { LedgerValue } from '../../../shared/core/record-ledger'
+import type { DraftSchedule } from '../../../shared/core/reply-schedule'
 import { addressedToSender, answersThread, inOwnThread, isReplyOfOurs, ownReplyEnds, plainlyNoAnswer, REPLY_BACK_TO_HER, type OwnMessageSeen } from '../../../shared/core/reply-seen'
 import { dmChannelOf, THREAD_TIDY_WORDS } from '../../../shared/core/thread-tidy'
 import type { IncomingMessage, IncomingParty, InboxChannel, IntakeOutcome } from '../../../shared/types/inbox'
@@ -57,9 +58,9 @@ export interface OwnMessageAwaiting {
 /** What a 返事のお願い for a mail we sent first ends on (the AI checks their answer against it). */
 export const AWAITED_END_CONDITION = '送ったメールに相手から返事が来て、こちらがすることがなくなったら終わり（返事の中身で、次にすることがあれば担当に渡す）'
 
-export function createInboxIntake(ctx: InboxContext, after: { afterOwnReply: InboxOwnReply['afterOwnReply']; tidyDrafts: InboxThreadTidy['tidyDrafts']; foldInto: InboxThreadTidy['foldInto'] }) {
+export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 'afterOwnReply' | 'afterSeenFirst'> & { tidyDrafts: InboxThreadTidy['tidyDrafts']; foldInto: InboxThreadTidy['foldInto'] }) {
   const { deps, clock, handleOf, featureOn, takesFor, settingsOf, memberOf, readable, counterpartOf, replyRequestsOf, followingUp, logFailure, writerKey, newestWriterOf, incomingOf } = ctx
-  const { afterOwnReply, tidyDrafts, foldInto } = after
+  const { afterOwnReply, afterSeenFirst, tidyDrafts, foldInto } = after
 
   /** Parties with the member each is (the connector's word when it is a member here, else by address). */
   function matchParties(companyId: string, parties: readonly IncomingParty[], byEmail: Map<string, string>): RoutedParty[] {
@@ -133,7 +134,7 @@ export function createInboxIntake(ctx: InboxContext, after: { afterOwnReply: Inb
     handle.records.ledger(replyRequestId).filter(e => REPLY_BACK_TO_HER.includes(e.action)).at(-1)?.at ?? null
 
   /** The thread went on: a message answering one the interaction already has. false: matched by pointer alone, nothing done. */
-  function continueThread(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, outgoing: boolean, reporterId: string, reached: string[], how: ThreadMatch = { matched: 1, pointerOnly: false }): boolean {
+  function continueThread(companyId: string, handle: CompanyData, interaction: RecordRow, msg: IncomingMessage, outgoing: boolean, reporterId: string, reached: string[], how: ThreadMatch = { matched: 1, pointerOnly: false }, sentWith: DraftSchedule | null = null): boolean {
     const at = clock.now()
     // Her own message: what is known about it, before it is kept (it must come after everything that came in).
     const own = outgoing ? ownMessageSeen(companyId, handle, interaction, msg, reporterId, how) : null
@@ -200,7 +201,7 @@ export function createInboxIntake(ctx: InboxContext, after: { afterOwnReply: Inb
         }))
       }
       // Tasks made from the message: did the reply finish them? (Their AI checks; owner FB #19.)
-      afterOwnReply(companyId, handle, interaction.id, reporterId, msg.channel, answeredHers)
+      afterOwnReply(companyId, handle, interaction.id, reporterId, msg.channel, answeredHers, sentWith)
       return true
     }
     // An automatic reply is no reply (spec §7-3).
@@ -258,8 +259,11 @@ export function createInboxIntake(ctx: InboxContext, after: { afterOwnReply: Inb
     })
   }
 
-  /** One message (inbox.md "Receiving"): never throws; the outcome is a word, nothing of the message. */
-  function receive(companyId: string, reporterId: string, raw: unknown, departmentOnly = false): IntakeOutcome {
+  /**
+   * One message (inbox.md "Receiving"): never throws; the outcome is a word, nothing of the message. `sentWith`: the meeting
+   * time it was sent with (`receiveOwnReply` only).
+   */
+  function receive(companyId: string, reporterId: string, raw: unknown, departmentOnly = false, sentWith: DraftSchedule | null = null): IntakeOutcome {
     const msg = readMessage(raw)
     if (!msg) { logWarn('inbox', 'a message without the required pointers was skipped'); return 'skipped' }
     const handle = handleOf(companyId)
@@ -316,7 +320,7 @@ export function createInboxIntake(ctx: InboxContext, after: { afterOwnReply: Inb
     // Its references may name more than one 来た連絡 it may join (a thread that split): then none is sure to be the one it
     // answers. Only those counted: one it may not join is as unknown (its existence never changes the outcome).
     if (eligible.length > 0) {
-      continueThread(companyId, handle, eligible[0], msg, outgoing, reporterId, [...reporterAndRecipients], { matched: eligible.length, pointerOnly: false })
+      continueThread(companyId, handle, eligible[0], msg, outgoing, reporterId, [...reporterAndRecipients], { matched: eligible.length, pointerOnly: false }, sentWith)
       return 'continued'
     }
     // A member's plain (unthreaded) message in a chat DM answers the latest message they got there
@@ -328,7 +332,7 @@ export function createInboxIntake(ctx: InboxContext, after: { afterOwnReply: Inb
       const row = last ? handle.records.byIds([last.interactionId])[0] : undefined
       if (row && row.removedAt === null && row.type === 'interaction' && (row.personalOwner === null || row.personalOwner === reporterId)
         && (row.members === null || onList(row, reporterId)) && inRowsAudience(row, reporterId)) {
-        continueThread(companyId, handle, row, msg, outgoing, reporterId, [...reporterAndRecipients])
+        continueThread(companyId, handle, row, msg, outgoing, reporterId, [...reporterAndRecipients], undefined, sentWith)
         return 'continued'
       }
     }
@@ -336,7 +340,7 @@ export function createInboxIntake(ctx: InboxContext, after: { afterOwnReply: Inb
     // never came in, a new mail in the same Gmail conversation): matched by its thread pointer, only after what came in.
     if (outgoing && !departmentOnly && msg.threadRef) {
       const rows = ownThreadOf(handle, msg, reporterId)
-      if (rows.length === 1 && continueThread(companyId, handle, rows[0], msg, outgoing, reporterId, [...reporterAndRecipients], { matched: 1, pointerOnly: true })) return 'continued'
+      if (rows.length === 1 && continueThread(companyId, handle, rows[0], msg, outgoing, reporterId, [...reporterAndRecipients], { matched: 1, pointerOnly: true }, sentWith)) return 'continued'
     }
     // What the company sends is not intake (a sent mail's receipt is the mail service's).
     if (outgoing) return 'skipped'
@@ -445,8 +449,19 @@ export function createInboxIntake(ctx: InboxContext, after: { afterOwnReply: Inb
     return made.record.id
   }
 
+  /**
+   * A reply ACB sent for her (`ReplySent`), with the meeting time its AI chose when the sent version carried one: received
+   * as any reply of hers; the time is used only if this message counts as her answer and her AI would be asked for the
+   * time (`afterOwnReply`).
+   */
+  function receiveOwnReply(companyId: string, reporterId: string, raw: IncomingMessage, schedule: DraftSchedule | null): IntakeOutcome {
+    const outcome = receive(companyId, reporterId, raw, false, schedule)
+    if (outcome === 'duplicate' && schedule) afterSeenFirst(companyId, reporterId, raw, schedule)
+    return outcome
+  }
+
   return {
-    receive, awaitOwnMessage,
+    receive, receiveOwnReply, awaitOwnMessage,
   }
 }
 

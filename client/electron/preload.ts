@@ -23,6 +23,7 @@ import type { GoogleFeature, GoogleRelayService } from '../shared/google'
 import type { MailAwaitReply, MailDraftEdit, MailReplyInput } from '../shared/outbound-mail'
 import type { AbsenceAddInput } from '../shared/absences'
 import type { SetWatchChoice } from '../shared/job-proposals'
+import type { WorkAct } from '../shared/work-proposals'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { RecordsTableQuery } from '../shared/records-table'
 import type { AfterMeetingChange } from '../shared/after-meeting'
@@ -256,6 +257,9 @@ const api: ElectronAPI = {
   withdrawJobProposal: (companyId: string, proposalId: string) => invoke('jobProposals:withdraw', companyId, proposalId),
   discardJobCandidate: (companyId: string, candidateId: string) => invoke('jobProposals:discard', companyId, candidateId),
   createWork: (companyId: string, input: unknown) => invoke('works:create', companyId, input),
+  getWorkStart: (companyId: string, kind: string, ref: string) => invoke('works:start', companyId, kind, ref),
+  withdrawWork: (companyId: string, input: unknown) => invoke('works:withdraw', companyId, input),
+  actOnWork: (companyId: string, workId: string, act: WorkAct, version: number) => invoke('works:act', companyId, workId, act, version),
   reviseJobCandidate: (companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput) => invoke('jobProposals:revise', companyId, candidateId, fingerprint, input),
   getSetWatchSkills: (companyId: string) => invoke('jobProposals:setWatchSkills', companyId),
   createSetWatchCandidate: (companyId: string, choice: SetWatchChoice) => invoke('jobProposals:createSetWatch', companyId, choice),

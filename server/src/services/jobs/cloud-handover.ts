@@ -32,7 +32,12 @@ import type { JobRuns, JobRunStepView } from '../job-runs'
 
 export interface CloudHandoverDeps {
   runs: { handOver(member: Member, runId: string, body: unknown, reserve: (run: AiRunRow, at: string) => Refusal | null): Outcome<{ run: AiRunView }> }
-  dispatch: Pick<CloudDispatch, 'reserveContinuation' | 'startReserved' | 'enabled'>
+  dispatch: Pick<CloudDispatch, 'reserveContinuation' | 'reserveWorkContinuation' | 'startReserved' | 'enabled'>
+  /**
+   * A 任せた仕事's run handed over (概念の棚卸し 12-21 2-1): the work waits again for the cloud's run (services/works `runGaveBack`), in
+   * the hand-over's transaction. Absent → a work's run is not handed over.
+   */
+  works?: { runGaveBack(companyId: string, workId: string): boolean }
   deliveries: Pick<CloudDeliveryRepository, 'limits' | 'setLimits'>
   jobRuns: Pick<JobRuns, 'writeStep' | 'progress'>
   aiStops: (member: Member) => AgentStopPolicy
@@ -82,6 +87,14 @@ export function createCloudHandover(deps: CloudHandoverDeps) {
       if (!deps.dispatch.enabled()) return notHanded('CLOUD_NOT_SET_UP')
       let reserved = ''
       const handed = deps.runs.handOver(member, runId, body, (run, at) => {
+        // A 任せた仕事's run: the work waits again, then its delivery is made as a continuation (the same judgement as an offer's).
+        if (run.subject.kind === 'work') {
+          if (!deps.works?.runGaveBack(member.companyId, run.subject.id)) return notHanded('NOT_CLOUD')
+          const code = deps.dispatch.reserveWorkContinuation(member.companyId, member.userId, run.subject.id, Date.parse(at))
+          if (code !== null) return notHanded(code)
+          reserved = run.subject.id
+          return null
+        }
         if (run.subject.kind !== 'occurrence') return notHanded('NOT_CLOUD')
         const code = deps.dispatch.reserveContinuation(member.companyId, run.subject.id, 'handover', Date.parse(at))
         if (code !== null) return notHanded(code)
