@@ -260,12 +260,14 @@ contract.invoke minutes:autoRead
 contract.invoke minutes:autoSeries
 contract.invoke minutes:bundleQuestion
 contract.invoke minutes:check
+contract.invoke minutes:findings
 contract.invoke minutes:invite
 contract.invoke minutes:inviteChoices
 contract.invoke minutes:linkBundle
 contract.invoke minutes:meeting
 contract.invoke minutes:noBundle
 contract.invoke minutes:notices
+contract.invoke minutes:pressFindings
 contract.invoke minutes:requestReading
 contract.invoke minutes:setAutoRead
 contract.invoke minutes:skip
@@ -651,6 +653,7 @@ contract.type ElectronAPI.getMeetingArrivals = getMeetingArrivals: Invoke<'minut
 contract.type ElectronAPI.getMeetingAutoRead = getMeetingAutoRead: Invoke<'minutes:autoRead'>
 contract.type ElectronAPI.getMeetingBundleQuestion = getMeetingBundleQuestion: Invoke<'minutes:bundleQuestion'>
 contract.type ElectronAPI.getMeetingCardState = getMeetingCardState: Invoke<'minutes:meeting'>
+contract.type ElectronAPI.getMeetingFindings = getMeetingFindings: Invoke<'minutes:findings'>
 contract.type ElectronAPI.getMinutesNotices = getMinutesNotices: Invoke<'minutes:notices'>
 contract.type ElectronAPI.getMyAffiliation = getMyAffiliation: Invoke<'companySetup:myAffiliation'>
 contract.type ElectronAPI.getMyDepartments = getMyDepartments: Invoke<'companySetup:myDepartments'>
@@ -794,6 +797,7 @@ contract.type ElectronAPI.pauseJob = pauseJob: Invoke<'jobs:pause'>
 contract.type ElectronAPI.placeAskedSkill = placeAskedSkill: Invoke<'skillAsk:place'>
 contract.type ElectronAPI.playDocViewDriveVideo = playDocViewDriveVideo: Invoke<'docView:playDriveVideo'>
 contract.type ElectronAPI.playDocViewLinkedVideo = playDocViewLinkedVideo: Invoke<'docView:playLinkedVideo'>
+contract.type ElectronAPI.pressMeetingFindings = pressMeetingFindings: Invoke<'minutes:pressFindings'>
 contract.type ElectronAPI.pressRelayCard = pressRelayCard: Invoke<'relay:press'>
 contract.type ElectronAPI.pressTomariFinish = pressTomariFinish: Invoke<'tomari:finish'>
 contract.type ElectronAPI.publishSkill = publishSkill: Invoke<'skills:publish'>
@@ -1297,12 +1301,14 @@ contract.type IpcInvokeChannels.'minutes:autoRead' = 'minutes:autoRead': { args:
 contract.type IpcInvokeChannels.'minutes:autoSeries' = 'minutes:autoSeries': { args: [companyId: string, meetingId: string, auto: boolean | null]; result: MinutesActionResult }
 contract.type IpcInvokeChannels.'minutes:bundleQuestion' = 'minutes:bundleQuestion': { args: [companyId: string, minutesId: string]; result: MeetingBundleQuestionResult }
 contract.type IpcInvokeChannels.'minutes:check' = 'minutes:check': { args: [companyId: string]; result: MinutesActionResult }
+contract.type IpcInvokeChannels.'minutes:findings' = 'minutes:findings': { args: [companyId: string, meetingId: string]; result: MeetingFindingsResult }
 contract.type IpcInvokeChannels.'minutes:invite' = 'minutes:invite': { args: [companyId: string, recordId: string, memberIds: string[], expectedVersion: number, sets?: InviteSet[]]; result: MeetingInviteResult }
 contract.type IpcInvokeChannels.'minutes:inviteChoices' = 'minutes:inviteChoices': { args: [companyId: string, recordId: string]; result: MeetingInviteChoicesResult }
 contract.type IpcInvokeChannels.'minutes:linkBundle' = 'minutes:linkBundle': { args: [companyId: string, minutesId: string, bundleId: string, opts?: LinkBundleOptions]; result: MinutesActionResult }
 contract.type IpcInvokeChannels.'minutes:meeting' = 'minutes:meeting': { args: [companyId: string, meetingId: string]; result: MeetingCardStateResult }
 contract.type IpcInvokeChannels.'minutes:noBundle' = 'minutes:noBundle': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
 contract.type IpcInvokeChannels.'minutes:notices' = 'minutes:notices': { args: [companyId: string]; result: MinutesNoticesResult }
+contract.type IpcInvokeChannels.'minutes:pressFindings' = 'minutes:pressFindings': { args: [companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string]; result: MeetingFindingsResult }
 contract.type IpcInvokeChannels.'minutes:requestReading' = 'minutes:requestReading': { args: [companyId: string, meetingId: string, expectedVersion: number]; result: MeetingPressResult }
 contract.type IpcInvokeChannels.'minutes:setAutoRead' = 'minutes:setAutoRead': { args: [companyId: string, mode: MeetingAutoReadMode]; result: MeetingAutoReadResult }
 contract.type IpcInvokeChannels.'minutes:skip' = 'minutes:skip': { args: [companyId: string, minutesId: string]; result: MinutesActionResult }
@@ -1754,12 +1760,14 @@ main.handle minutes:autoRead @ features/minutes/ipc.ts (companyId)
 main.handle minutes:autoSeries @ features/minutes/ipc.ts (companyId, meetingId, auto)
 main.handle minutes:bundleQuestion @ features/minutes/ipc.ts (companyId, minutesId)
 main.handle minutes:check @ features/minutes/ipc.ts (companyId)
+main.handle minutes:findings @ features/minutes/ipc.ts (companyId, meetingId)
 main.handle minutes:invite @ features/minutes/ipc.ts (companyId, recordId, memberIds, expectedVersion, sets)
 main.handle minutes:inviteChoices @ features/minutes/ipc.ts (companyId, recordId)
 main.handle minutes:linkBundle @ features/minutes/ipc.ts (companyId, minutesId, bundleId, opts)
 main.handle minutes:meeting @ features/minutes/ipc.ts (companyId, meetingId)
 main.handle minutes:noBundle @ features/minutes/ipc.ts (companyId, minutesId)
 main.handle minutes:notices @ features/minutes/ipc.ts (companyId)
+main.handle minutes:pressFindings @ features/minutes/ipc.ts (companyId, meetingId, press, version, finding)
 main.handle minutes:requestReading @ features/minutes/ipc.ts (companyId, meetingId, expectedVersion)
 main.handle minutes:setAutoRead @ features/minutes/ipc.ts (companyId, mode)
 main.handle minutes:skip @ features/minutes/ipc.ts (companyId, minutesId)
@@ -2216,6 +2224,8 @@ preload getMeetingBundleQuestion -> invoke minutes:bundleQuestion($0, $1)
 preload getMeetingBundleQuestion : (companyId: string, minutesId: string) => Promise<MeetingBundleQuestionResult>
 preload getMeetingCardState -> invoke minutes:meeting($0, $1)
 preload getMeetingCardState : (companyId: string, meetingId: string) => Promise<MeetingCardStateResult>
+preload getMeetingFindings -> invoke minutes:findings($0, $1)
+preload getMeetingFindings : (companyId: string, meetingId: string) => Promise<MeetingFindingsResult>
 preload getMinutesNotices -> invoke minutes:notices($0)
 preload getMinutesNotices : (companyId: string) => Promise<MinutesNoticesResult>
 preload getMyAffiliation -> invoke companySetup:myAffiliation($0)
@@ -2502,6 +2512,8 @@ preload playDocViewDriveVideo -> invoke docView:playDriveVideo($0, $1)
 preload playDocViewDriveVideo : (viewId: number, index: number) => Promise<void>
 preload playDocViewLinkedVideo -> invoke docView:playLinkedVideo($0, $1)
 preload playDocViewLinkedVideo : (viewId: number, videoLink: number) => Promise<void>
+preload pressMeetingFindings -> invoke minutes:pressFindings($0, $1, $2, $3, $4)
+preload pressMeetingFindings : (companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string) => Promise<MeetingFindingsResult>
 preload pressRelayCard -> invoke relay:press($0, $1, $2, $3)
 preload pressRelayCard : (relayId: string, companyId: string, sourceSessionId: string, markId: string) => Promise<RelayCardAnswer>
 preload pressTomariFinish -> invoke tomari:finish($0, $1, $2, $3, $4)
