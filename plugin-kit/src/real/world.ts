@@ -481,6 +481,7 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
   }
   if (toMake) say(`記録を作りました: ${toMake} 件`)
   // The server stamps every change with its own clock, and the kit writes nothing behind it (no SQL).
+  if (data.today) i.notes.push(`today（${data.today}）はテスト会社では使えません（サーバーは本当の日付で動きます）`)
   const aged = data.records.filter(r => r.movedDaysAgo)
   if (aged.length) i.notes.push(`movedDaysAgo はテスト会社では使えません（どの記録も、いま動いたことになります）: ${aged.map(r => r.id).join(', ')}`)
   return { companyId, userIds, recordIds }

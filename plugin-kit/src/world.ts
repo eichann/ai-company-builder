@@ -11,6 +11,7 @@
  * record, and which folder one may be put in, it does not ask**: everyone in the sample reads everything.
  * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
  */
+import { sampleNow } from './sample-clock'
 import {
   RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, setsRecordTitle,
   type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
@@ -58,7 +59,7 @@ export const nameOf = (data: SampleData, id: string): string => data.people.find
 
 export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string }) {
   const { manifest, types, data } = input
-  const now = input.now ?? (() => new Date().toISOString())
+  const now = input.now ?? (() => sampleNow(data.today))
   // One moment for the whole sample: records without `movedDaysAgo` all moved then, those with it that many days before.
   const opened = Date.parse(now())
   const movedAt = (r: SampleRecord) => new Date(opened - (r.movedDaysAgo ?? 0) * 86_400_000).toISOString()

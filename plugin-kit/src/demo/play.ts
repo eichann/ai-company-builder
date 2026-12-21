@@ -1,0 +1,53 @@
+/**
+ * The demo's script played once in Chromium, as `export-demo` writes the file: ［次へ］ from the first step to the last.
+ * A button or a text the script names and the screens do not have is told here, not in front of a client.
+ */
+import { chromium, type Browser } from '@playwright/test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const STEP_MS = 30_000
+
+/** What does not match, in the FDE's words; none when the script reaches its end. */
+export async function playDemo(html: string): Promise<string[]> {
+  let browser: Browser
+  try { browser = await chromium.launch() } catch (err) {
+    return [`台本を通すブラウザを開けません（${String(err instanceof Error ? err.message : err).split('\n')[0]}）。plugin-kit のフォルダで npx playwright install chromium をしてからもう一度。確かめずに書き出すなら --no-play`]
+  }
+  const home = mkdtempSync(join(tmpdir(), 'acb-kit-play-'))
+  try {
+    const file = join(home, 'demo.html')
+    writeFileSync(file, html)
+    const page = await browser.newPage()
+    await page.goto(pathToFileURL(file).href)
+    // No named function in here: tsx marks names with a helper the page does not have.
+    const at = () => page.evaluate(() => {
+      const [count, title, check] = ['step-count', 'step-title', 'check'].map(id => document.getElementById(id)?.textContent ?? '')
+      return { count, title, check, state: document.getElementById('check')?.dataset.state, ended: (document.getElementById('next') as HTMLButtonElement).disabled && title === 'おしまい' }
+    })
+    /** Until the page says something settled that is not `before` (a step's text says when it is entered and pressed). */
+    const settled = async (done: (s: Awaited<ReturnType<typeof at>>) => boolean) => {
+      const until = Date.now() + STEP_MS
+      for (;;) {
+        const s = await at()
+        if (s.state === 'ng' || done(s)) return s
+        if (Date.now() > until) return { ...s, state: 'ng', check: `${STEP_MS / 1000} 秒たっても進みません（${s.check}）` }
+        await new Promise(r => setTimeout(r, 50))
+      }
+    }
+    for (;;) {
+      const open = await settled(s => s.state === 'ok')
+      const wrong = (s: typeof open) => [`手順 ${open.count}「${open.title}」: ${s.check}。台本のボタンと文字は、画面に見えている文字で書きます（読み上げ用の名前 aria-label では見つかりません）`]
+      if (open.state === 'ng') return wrong(open)
+      await page.click('#next')
+      const next = await settled(s => s.ended || s.count !== open.count)
+      if (next.ended) return []
+      if (next.state === 'ng' && next.count === open.count) return wrong(next)
+    }
+  } finally {
+    await browser.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+}
