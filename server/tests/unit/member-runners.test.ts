@@ -3,7 +3,7 @@
  * made by whatever ends the membership, says nothing of whose it was, outlives the company, and is asked again until the
  * runner confirms. Each guard was broken once and its test failed.
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteMemberRunners } from '../../src/adapters/sqlite/member-runners'
@@ -31,7 +31,7 @@ function sweeper(answer: (id: string) => Promise<boolean>) {
   const lines: Array<{ what: string; fields: unknown }> = []
   const write = (_tag: string, what: string, fields?: unknown) => { lines.push({ what, fields }) }
   const removals = createRunnerRemovals({ runners, clock, log: { info: write, warn: write } as never, remover: { remove: id => { asked.push(id); return answer(id) } } })
-  return { asked, lines, sweep: removals.sweep }
+  return { asked, lines, sweep: removals.sweep, disconnect: removals.disconnect }
 }
 
 beforeEach(() => {
@@ -165,5 +165,61 @@ describe('実行係が「消した」と言うまで頼み直す', () => {
     await createRunnerRemovals({ runners, clock, remover: null, log: { info: () => {}, warn: () => { lines.push(1) } } as never }).sweep()
     expect(lines).toEqual([])
     expect(runners.toRemove(10)).toEqual([id])
+  })
+})
+
+describe('本人がつながりを切る（離れた時と同じ消し方・同じ頼み直し）', () => {
+  it('実行係が「消した」と言ったときだけ済みと答える。番号はすぐ使えなくなり、だれの物かは残らない', async () => {
+    const id = connect('co', 'u-1')
+    const s = sweeper(async () => true)
+    expect(await s.disconnect('co', 'u-1')).toBe(true)
+    expect(s.asked).toEqual([id])
+    expect([runners.numberOf('co', 'u-1'), runners.removed(id), runners.removing('co', 'u-1')]).toEqual([null, true, false])
+    expect(conn.prepare('SELECT * FROM ai_cloud_member_disconnects').all()).toEqual([])
+    await s.sweep()
+    expect(s.asked).toHaveLength(1)
+  })
+
+  it('届かないときは済みと言わず、見回りが消しにいく。確かめるまでは本人の画面に「まだ」と出せる', async () => {
+    const id = connect('co', 'u-1')
+    let up = false
+    const s = sweeper(async () => { if (!up) throw new Error('unreachable'); return true })
+    expect(await s.disconnect('co', 'u-1')).toBe(false)
+    expect([runners.numberOf('co', 'u-1'), runners.removed(id), runners.removing('co', 'u-1')]).toEqual([null, true, true])
+    // Pressed again before it is confirmed: still not done.
+    expect(await s.disconnect('co', 'u-1')).toBe(false)
+    // Connected again meanwhile: the new one is theirs, and only the earlier one is removed.
+    const after = connect('co', 'u-1')
+    expect(runners.removing('co', 'u-1')).toBe(true)
+    up = true
+    await s.sweep()
+    expect(runners.removing('co', 'u-1')).toBe(false)
+    expect(runners.numberOf('co', 'u-1')).toBe(after)
+    expect(s.asked).not.toContain(after)
+  })
+
+  it('答えの遅い実行係を、押した人は8秒より長く待たない。遅れて来た返事も数える', async () => {
+    const id = connect('co', 'u-1')
+    let answer: (gone: boolean) => void = () => {}
+    const s = sweeper(() => new Promise(resolve => { answer = resolve }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const pressed = s.disconnect('co', 'u-1')
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(await pressed).toBe(false)
+      answer(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(runners.toRemove(10)).not.toContain(id)
+      expect(runners.removing('co', 'u-1')).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('切ったあと、消える前に会社を離れても、頼み直しは続き、本人との結びつきは消える', async () => {
+    const id = connect('co', 'u-1')
+    const s = sweeper(async () => false)
+    await s.disconnect('co', 'u-1')
+    leave('co', 'u-1')
+    expect(runners.toRemove(10)).toEqual([id])
+    expect(conn.prepare('SELECT * FROM ai_cloud_member_disconnects').all()).toEqual([])
   })
 })

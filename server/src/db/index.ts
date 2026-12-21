@@ -7,7 +7,7 @@ import { DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_V
 import { APP_DB_PATH, DATA_DIR } from '../lib/config'
 import { agentSchema, migrateAgentEventSandbox, migrateSecondOpinionSetting } from './schema/agents'
 import { aiRunSchema, migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
-import { migrateMemberRunners } from './schema/member-runners'
+import { memberRunnerDisconnectSchema, migrateMemberRunners } from './schema/member-runners'
 import { cloudDeliverySchema, cloudLimitsSchema, migrateCloudDeliveryReason } from './schema/cloud-deliveries'
 import { jobRunStepSchema } from './schema/job-run-steps'
 import { jobSchema, migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
@@ -118,6 +118,8 @@ const SCHEMA = [
   // クラウド実行 Level 2–3: a company's cloud limits, and the confirmed steps a continuation reads back. New tables only.
   cloudLimitsSchema,
   jobRunStepSchema,
+  // Runners a member disconnected, until their removal is confirmed. A new table only.
+  memberRunnerDisconnectSchema,
   skillUseSchema,
   // 気づき, the watch: marks and reviews (notifications.md "気づき").
   insightSchema,

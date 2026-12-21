@@ -27,6 +27,7 @@
  *   GET  /me/job-occurrences/:occurrenceId/progress         where an `auto` job's occurrence stands (its one line)
  *   GET  /cloud-limits | PUT /cloud-limits { … }           owner/admin: the company's cloud limits (defaults: today's values)
  *   GET  /me/cloud-runner                                  whether the caller's own subscription is connected to their runner
+ *   DELETE /me/cloud-runner                                the caller disconnects it (the runner removes the login)
  *   POST /me/cloud-runner/connect                          the caller's one-time page to connect it (the login goes to the runner only)
  */
 import { Hono, type Context } from 'hono'
@@ -208,6 +209,12 @@ jobsRoute.get('/me/cloud-runner', companyMember, async (c) => {
   const result = await cloudRunnerConnection.status(c.var.member)
   if (!result.ok) return refusal(c, result)
   c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: result.value })
+})
+
+jobsRoute.delete('/me/cloud-runner', companyMember, async (c) => {
+  const result = await cloudRunnerConnection.disconnect(c.var.member)
+  if (!result.ok) return refusal(c, result)
   return c.json({ success: true, data: result.value })
 })
 

@@ -17,6 +17,7 @@ vi.mock('../../src/lib/auth', () => ({
 import '../helpers/cloud-works-on'
 import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
+import { jobsRoute } from '../../src/routes/jobs'
 import { worksRoute } from '../../src/routes/works'
 import { createWorkService } from '../../src/services/works'
 import { sqliteWorks } from '../../src/adapters/sqlite/works'
@@ -386,6 +387,26 @@ describe('道：セッションだけが通る', () => {
       expect([made.status, await made.json()]).toMatchObject([409, { code: 'WORK_CANNOT_START', reason: 'NOT_CONNECTED' }])
     }
     expect(count()).toBe(before)
+  })
+
+  it('本人がつながりを切ると、実行係に届かなくても新しい仕事は任せられなくなり、「消した」とは言わない', async () => {
+    currentUser.id = 'u-bob'
+    const runners = sqliteMemberRunners(db)
+    const number = runners.numberFor(CO, 'u-bob', 'm-runner-of-bob', TS)
+    const hand = () => call('/me/works', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input({ inputs: [] })) })
+    const made = ((await (await hand()).json()) as Json).data
+    expect(made).toMatchObject({ state: 'waiting', cloud: null })
+    const jobs = new Hono().route('/api/companies/:companyId', jobsRoute)
+    const mine = (method: string) => jobs.request(`/api/companies/${CO}/me/cloud-runner`, { method })
+    const cut = await mine('DELETE')
+    expect([cut.status, await cut.json()]).toEqual([200, { success: true, data: { removed: false } }])
+    expect(runners.removed(number)).toBe(true)
+    expect((await (await mine('GET')).json() as Json).data).toMatchObject({ setUp: true, connected: false, removing: true })
+    expect(await (await hand()).json()).toMatchObject({ code: 'WORK_CANNOT_START', reason: 'NOT_CONNECTED' })
+    // What was handed over stays, and says why it does not start.
+    const kept = ((await (await call(`/me/works/${made.id}`)).json()) as Json).data
+    expect(kept).toMatchObject({ state: 'waiting', cloud: 'NOT_CONNECTED' })
+    expect(kept.line).toContain('つながっていません')
   })
 
   it('本人のセッションで任せ、一覧に1件として出る（つないだことがあれば、実行係がいま答えなくても任せられる）', async () => {

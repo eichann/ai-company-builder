@@ -62,6 +62,31 @@ test('クラウドで動かす: not connected says so and why; ［クラウド�
   expectNoPageErrors(state)
 })
 
+test('［つながりを切る］ says what happens first, does nothing on ［やめる］, and never says the login is gone while the cloud has not confirmed it', async ({ page }) => {
+  // The cloud does not answer: the member can still disconnect.
+  const state = await openPreview(page, 'download-folders', { tab: 'cloud', cloud: 'unanswered' })
+  const section = settings(page)
+  const pressed = () => page.evaluate(() => (window as unknown as { cloudDisconnectPressed?: number }).cloudDisconnectPressed ?? 0)
+  await section.getByRole('button', { name: 'つながりを切る' }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText('ログインを消します')
+  await expect(dialog).toContainText('進んでいる仕事は止まり')
+  await expect(dialog).toContainText('できたものは残ります')
+  await expect(dialog.getByRole('button', { name: 'やめる' })).toBeFocused()
+  await dialog.getByRole('button', { name: 'やめる' }).click()
+  expect(await pressed()).toBe(0)
+  await section.getByRole('button', { name: 'つながりを切る' }).click()
+  await dialog.getByRole('button', { name: 'つながりを切る' }).click()
+  await expect(section.getByRole('status')).toContainText('まだ消えたと確かめられていません')
+  expect(await pressed()).toBe(1)
+  await expect(section.getByText('ログインを消しました')).toHaveCount(0)
+  await expect(section.getByRole('button', { name: 'つながりを切る' })).toHaveCount(0)
+  // Read again: what the press said is over, the screen says what is true now.
+  await section.getByRole('button', { name: '読み直す' }).click()
+  await expect(section.getByRole('status')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('a section asked for opens with its group unfolded (the chat\'s "no key" card, a section of 詳しい設定)', async ({ page }) => {
   const state = await openPreview(page, 'download-folders', { tab: 'aienv' })
   await expect(nav(page).getByRole('button', { name: '詳しい設定' })).toHaveAttribute('aria-expanded', 'true')

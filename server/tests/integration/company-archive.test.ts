@@ -138,7 +138,7 @@ describe('per-company export and restore', () => {
     expect(manifest.heldContents).toEqual([join(holdingDir, co.A, 'item-a')])
     const source = companyRows(db, co.A)
     for (const [table, rows] of Object.entries(source)) {
-      if (table === 'broker_tokens' || table === 'ai_cloud_member_runners' || table === 'browser_recordings' || table === 'browser_skill_drafts') continue
+      if (table === 'broker_tokens' || table === 'ai_cloud_member_runners' || table === 'ai_cloud_member_disconnects' || table === 'browser_recordings' || table === 'browser_skill_drafts') continue
       expect(manifest.counts[table], table).toBe(rows.length)
     }
     expect(manifest.counts.scope_rules).toBeGreaterThan(0)
@@ -179,7 +179,9 @@ describe('per-company export and restore', () => {
     expect(before.ai_cloud_member_runners).toHaveLength(1)
     expect(after.ai_cloud_member_runners).toEqual([])
     delete before.ai_cloud_member_runners
+    delete before.ai_cloud_member_disconnects
     delete after.ai_cloud_member_runners
+    delete after.ai_cloud_member_disconnects
     delete after.broker_tokens
     expect(after.browser_recordings).toEqual([])
     delete before.browser_recordings
@@ -211,6 +213,7 @@ describe('per-company export and restore', () => {
     const again = companyRows(conn, co.A)
     delete again.broker_tokens
     delete again.ai_cloud_member_runners
+    delete again.ai_cloud_member_disconnects
     delete again.browser_recordings
     delete again.browser_skill_drafts
     expect(again).toEqual(after)

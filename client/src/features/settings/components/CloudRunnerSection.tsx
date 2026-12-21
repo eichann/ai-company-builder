@@ -1,13 +1,17 @@
 // Settings → 「クラウドで動かす」: the member connects their own AI subscription to their own cloud runner, so a 任せた仕事 can
 // run while their PC is closed (client/shared/cloud-runner.ts). The browser does the connecting on the runner's page; the
 // app never holds the login.
+import { useState } from 'react'
 import { SpinnerGap } from '@phosphor-icons/react'
 import { Button, Callout, Card, SectionHeader } from '../../../shared/ui/primitives'
-import { CLOUD_RUNNER_WHY_TEXT, cloudRunnerSectionView } from '../../../../shared/cloud-runner'
+import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
+import { CLOUD_RUNNER_DISCONNECT, CLOUD_RUNNER_WHY_TEXT, cloudRunnerSectionView } from '../../../../shared/cloud-runner'
 import { useCloudRunner } from '../hooks/useCloudRunner'
 
 export function CloudRunnerSection({ companyId }: { companyId: string }) {
-  const { loadRef, data, error, message, busy, waiting, connect, reload } = useCloudRunner(companyId)
+  const { loadRef, data, error, unanswered, message, busy, waiting, connect, disconnect, reload } = useCloudRunner(companyId)
+  const [confirming, setConfirming] = useState(false)
+  const cut = <Button size="sm" variant="danger" disabled={busy} onClick={() => setConfirming(true)}>{CLOUD_RUNNER_DISCONNECT.button}</Button>
   const view = data ? cloudRunnerSectionView(data, Date.now()) : null
 
   return (
@@ -18,7 +22,11 @@ export function CloudRunnerSection({ companyId }: { companyId: string }) {
       ) : !view ? (
         <div className="space-y-2">
           <Callout tone="danger" role="alert">{error}</Callout>
-          <Button size="sm" variant="ghost" onClick={() => void reload()}>もう一度</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reload()}>もう一度</Button>
+            {unanswered && cut}
+          </div>
+          {message && <p role="status" className="text-small text-text-muted">{message}</p>}
         </div>
       ) : (
         <Card className="space-y-3 p-5">
@@ -33,11 +41,22 @@ export function CloudRunnerSection({ companyId }: { companyId: string }) {
             <div className="flex flex-wrap gap-2 pt-1">
               <Button size="sm" variant={data?.setUp && data.connected ? 'ghost' : 'primary'} disabled={busy || waiting} onClick={() => void connect()}>{view.connectLabel}</Button>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reload()}>読み直す</Button>
+              {view.canDisconnect && cut}
             </div>
           )}
           {message && <p role="status" className="text-small text-text-muted">{message}</p>}
         </Card>
       )}
+      <ConfirmDialog
+        isOpen={confirming}
+        danger
+        title={CLOUD_RUNNER_DISCONNECT.title}
+        message={CLOUD_RUNNER_DISCONNECT.message}
+        confirmText={CLOUD_RUNNER_DISCONNECT.button}
+        cancelText={CLOUD_RUNNER_DISCONNECT.cancel}
+        onConfirm={() => { setConfirming(false); void disconnect() }}
+        onCancel={() => setConfirming(false)}
+      />
     </div>
   )
 }
