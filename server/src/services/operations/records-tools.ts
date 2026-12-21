@@ -74,12 +74,12 @@ export interface RecordsGrant {
 export interface RecordsScope {
   /** Who the entrance said came. */
   asked: Member
-  who: { kind: ActorInput['kind'] }
+  who: { kind: 'human' }
   /** That membership as the scope read it. */
   member: Member
   plugin: RecordsGrant
-  /** Whether the same grant is still given, asked again from the start (awaited). */
-  grantedAgain: () => Promise<boolean>
+  /** The same grant asked again from the start; null: no longer given. The door's own promise, with no await added between it and what is asked after it. */
+  grantedAgain: () => Promise<RecordsGrant | null>
 }
 
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)

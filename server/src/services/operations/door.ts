@@ -146,7 +146,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
 
   /** The records tools for this caller, with the way to ask the same grant again after an await (records-tools.ts). */
   function recordsTools({ member: asked, who }: Caller, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute'> {
-    return createRecordsTools(deps, { asked, who, member, plugin, grantedAgain: async () => (await granted(asked, plugin.id, plugin.version)) !== null })
+    return createRecordsTools(deps, { asked, who, member, plugin, grantedAgain: () => granted(asked, plugin.id, plugin.version) })
   }
 
   /**
