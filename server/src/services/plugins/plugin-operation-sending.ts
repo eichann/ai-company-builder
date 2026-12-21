@@ -14,7 +14,7 @@ import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
 import type { Outcome, Refusal } from '../outcome'
-import { EXTERNAL_ID_RE, withNow, type Precheck } from './plugin-connector'
+import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type Precheck } from './plugin-connector'
 import type { OperationChecks } from '../plugin-operation-checks'
 import {
   CREATE_SEARCH_DELAY_MS, LATE_ARRIVAL_MS, conflict, rawOf, same, stripTitle,
@@ -60,6 +60,16 @@ export function createOperationSending(
     return true
   }
 
+  /**
+   * `precheck` with the type's rules asked last, right before the request leaves: its own synchronous part first, then
+   * the installs compared with the plugin the send was prepared on (`installsAsPrepared`), then the rules.
+   */
+  function rulesNow(companyId: string, plugin: ActivePlugin, precheck: Precheck, unmet: () => Refusal | null): Precheck {
+    return withNow(precheck, () => precheck.now?.()
+      ?? installsAsPrepared(companyData.forCompany(companyId).plugins, plugin)
+      ?? (unmet() ? RULES_UNMET : null))
+  }
+
   // ── updates ──
 
   /**
@@ -78,7 +88,7 @@ export function createOperationSending(
     const recordId = op.recordId as string
     if (notWholeYen(member.companyId, plugin, op, written)) return repo.operation(op.id)!
     const r = await connector.call(member.companyId, plugin, { endpoint: 'update', object: op.object, id: externalId, body: wire.updateBody(written) },
-      withNow(precheck, () => precheck.now?.() ?? (unmet() ? RULES_UNMET : null)))
+      rulesNow(member.companyId, plugin, precheck, unmet))
     const at = () => clock.now()
     if (!r.ok) {
       // A 5xx may have been applied: as unknown as a lost answer. A 429 / 4xx / nothing sent: known not applied.
@@ -351,7 +361,7 @@ export function createOperationSending(
     })
     row0.written = JSON.stringify({ ...input.properties, [op.correlationProperty as string]: row0.id })
     companyData.forCompany(member.companyId).plugins.insertOperation(row0)
-    const settled = await sendCreate(member.companyId, plugin, row0, null, withNow(precheck, () => precheck.now?.() ?? (unmet() ? RULES_UNMET : null)), { note: how.note || undefined, decision: how.decision })
+    const settled = await sendCreate(member.companyId, plugin, row0, null, rulesNow(member.companyId, plugin, precheck, unmet), { note: how.note || undefined, decision: how.decision })
     const stopped = refusedByRules(settled, unmet)
     if (stopped) return stopped
     // Answered to the approver who executed it (approvals.ts `approve`), who saw the request: the approval must learn what

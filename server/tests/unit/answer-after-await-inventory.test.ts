@@ -245,7 +245,6 @@ describe('a check made before an await is asked again after it (authorization re
     const WITHOUT: Record<string, string> = {
       'services/plugins/plugin-calls.ts': 'contract-3 calls: built on plugin-operation-checks precheckFor (installsAsPrepared there)',
       'services/plugins/plugin-operation-approvals.ts': 'asApproved wraps the precheckFor of plugin-operation-checks',
-      'services/plugins/plugin-operation-sending.ts': 'withNow adds the type\'s rules after the precheck it was handed, whose now (installsAsPrepared) is asked first',
     }
     expect(builders.filter(f => !(f in WITHOUT) && !/installsAsPrepared\(/.test(text(f))), 'ask installsAsPrepared in its now').toEqual([])
     expect(Object.keys(WITHOUT).filter(f => !builders.includes(f))).toEqual([])
