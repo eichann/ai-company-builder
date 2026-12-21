@@ -28,6 +28,12 @@ export interface CalendarOthersDeps {
   memberNow: (companyId: string, userId: string) => Member | null
 }
 
+/**
+ * The name the plugin step gate is asked for before the AI reads colleagues' calendars: not a connector role a step
+ * can declare (its bare part is not `calendar`), so a step that may read the member's own calendar does not read others'.
+ */
+export const CALENDAR_OTHERS_ROLE = 'calendar_others'
+
 /** Calendars read at the same time. */
 const PARALLEL = 4
 const HOUR_MS = 3_600_000

@@ -31,13 +31,14 @@ export function createCalendarApi(deps: CalendarDeps) {
   async function picks(companyId: string, method: 'GET' | 'POST' | 'DELETE', calendar?: string): Promise<CalendarPicksResult> {
     const base = deps.baseUrl()
     if (!base) return offline
-    const url = `${base}/api/companies/${encodeURIComponent(companyId)}/me/calendar/others${method === 'DELETE' ? `?calendar=${encodeURIComponent(calendar ?? '')}` : ''}`
+    // The address goes in the body, never the URL (not left in an access log on the way).
+    const url = `${base}/api/companies/${encodeURIComponent(companyId)}/me/calendar/others`
     let res: Response
     let json: unknown
     try {
       res = await doFetch(url, {
-        method, headers: { Cookie: deps.cookies().join('; '), ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
-        ...(method === 'POST' ? { body: JSON.stringify({ calendar }) } : {}),
+        method, headers: { Cookie: deps.cookies().join('; '), ...(method !== 'GET' ? { 'Content-Type': 'application/json' } : {}) },
+        ...(method !== 'GET' ? { body: JSON.stringify({ calendar }) } : {}),
       })
       json = await res.json().catch(() => null)
     } catch {

@@ -279,6 +279,19 @@ describe('GET /api/records-ai/calendar/others', () => {
     } finally {
       for (const s of view.value.active) services.agentStops.release(owner, s.id)
     }
+    // The stop of outside reads alone (not the whole AI) stops it too, as the AI's other reads with the member's Google.
+    const outside = services.agentStops.stop(owner, { tool: 'web' })
+    expect(outside.ok, JSON.stringify(outside)).toBe(true)
+    try {
+      const before = google.requests.length
+      const r = await others(token)
+      expect(r.status).toBe(403)
+      expect(r.body.code).toBe('ACB_STOPPED')
+      expect(otherAsks(before)).toEqual([])
+    } finally {
+      for (const s of outside.value.active) services.agentStops.release(owner, s.id)
+    }
+    expect((await others(token)).status).toBe(200)
   })
 
   it('a span that is not instants with a zone, not a real date, empty, over 31 days or too far is refused before Google', async () => {
@@ -313,7 +326,7 @@ describe('the operation calendar.others (the phone\'s entrance)', () => {
     const r = await call('co-sato', 'POST', `${C()}/phone/ops/calendar.others`, { from: J('2026-12-21T00:00'), to: J('2026-12-26T00:00') })
     expect(r.status, r.text).toBe(200)
     expect(r.body.data.calendars.map((c: Json) => [c.calendar, c.detail])).toEqual([[GOOGLE_SEED.colleague, 'full'], [MENTOR_FB, 'free-busy']])
-    expect((await call('co-sato', 'DELETE', `${C()}/me/calendar/others?calendar=${encodeURIComponent(MENTOR_FB)}`)).status).toBe(200)
+    expect((await call('co-sato', 'DELETE', `${C()}/me/calendar/others`, { calendar: MENTOR_FB })).status).toBe(200)
     const before = google.requests.length
     const again = await call('co-sato', 'POST', `${C()}/phone/ops/calendar.others`, { from: J('2026-12-21T00:00'), to: J('2026-12-26T00:00') })
     expect(again.body.data.calendars.map((c: Json) => c.calendar)).toEqual([GOOGLE_SEED.colleague])

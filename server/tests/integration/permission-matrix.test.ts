@@ -756,7 +756,7 @@ const MATRIX: Row[] = [
   // 「見る予定」: each member's own list of other people's calendars (addresses only; nothing names another member's list).
   r('GET /api/companies/:companyId/me/calendar/others', w => ({ path: `${C(w)}/me/calendar/others` }), MEMBERS, 'the caller\'s own list only'),
   r('POST /api/companies/:companyId/me/calendar/others', w => ({ path: `${C(w)}/me/calendar/others`, body: { calendar: 'someone@div.example' } }), [400, 400, 400, 400, 404, 401], 'Google not set up: no company domain, nothing can be added (and Google is not asked)'),
-  r('DELETE /api/companies/:companyId/me/calendar/others', w => ({ path: `${C(w)}/me/calendar/others`, query: 'calendar=someone%40div.example' }), MEMBERS, 'takes one off the caller\'s own list'),
+  r('DELETE /api/companies/:companyId/me/calendar/others', w => ({ path: `${C(w)}/me/calendar/others`, body: { calendar: 'someone@div.example' } }), MEMBERS, 'takes one off the caller\'s own list'),
 
   // Invitations
   r('GET /api/companies/:companyId/invitations', w => ({ path: `${C(w)}/invitations` }), [200, 200, 403, 403, 403, 401]),

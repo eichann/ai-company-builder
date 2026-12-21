@@ -36,6 +36,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { insertRun } from '../helpers/run-move'
+import { CALENDAR_OTHERS_ROLE } from '../../src/services/calendar-others'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -251,6 +252,9 @@ describe("a step's run uses only the connector roles its step declares", () => {
     expect(await role(work, 'mail.send')).toBe(false)
     expect(await role(work, 'calendar.read')).toBe(false)
     expect(await role(runOf('sample-sales__ask'), 'calendar.read')).toBe(true)
+    // Colleagues' calendars are not the calendar role: a step declaring `calendar` does not read them.
+    expect(await role(runOf('sample-sales__ask'), CALENDAR_OTHERS_ROLE)).toBe(false)
+    expect(await role(null, CALENDAR_OTHERS_ROLE)).toBe(true)
     expect(await role(runOf('sample-leads__work'), 'mail.read')).toBe(false)
   })
 })

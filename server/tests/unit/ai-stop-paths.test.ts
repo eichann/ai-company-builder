@@ -153,6 +153,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/broker-relay.ts': 4,         // key-broker: person relay hand-over, after the token, before the call, while the host resolves
     'services/google-drive.ts': 6,         // drive-put / drive-read: the wrapper (both), the put before anything and right before each write leaves (its fence), a read, a put's lookup
     'services/google-relay.ts': 7,         // google-relay(-write): the wrapper (a read's and a write's), both stops, the owner lookup and the call (before and inside the client)
+    'routes/calendar.ts': 1,               // connector-read: colleagues' calendars for the AI, before the reads and after them
     'services/plugins/plugin-calls.ts': 8,         // connector-read: the judgement in `aiStop`, asked by each read before every attempt
     'services/plugins/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)
     'services/plugin-operation-checks.ts': 3,    // plugin-operation: precheck before every send, both entrances
