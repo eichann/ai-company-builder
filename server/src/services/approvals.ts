@@ -53,7 +53,7 @@ import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/t
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordAudience, RecordRow } from '../ports/records'
-import type { Transactions } from '../ports/transactions'
+import type { HeldInWrite, Transactions } from '../ports/transactions'
 import { hashCanonical as fixedHash } from '../lib/content-hash'
 import { logError, logId, logCode } from '../lib/error-log'
 import type { Member } from './access'
@@ -598,7 +598,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     },
 
     /** Make (or find the identical pending) approval request for an operation. Body as the operation's, plus `basis?: { meetingId?, quote? }`. */
-    async request(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<ApprovalRequested>> {
+    async request(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
       // The AI emergency stop stops requests made by the AI too (people's still work; design §4-5):
       // prepareApproval refuses it (ACB_STOPPED), as the AI's token does as a whole.
       const prepared = await operations.prepareApproval(member, actor, pluginId, recordId, operation, body)
@@ -659,17 +659,24 @@ export function createApprovalService(deps: ApprovalDeps) {
             failure = refuse('conflict', '承認できる人が見つかりません。管理者に相談してください。', { code: 'NO_APPROVER' })
             throw new Error('approver-changed')
           }
-          // The same content asked by the same person and still pending: that request is the answer.
+          failure = held?.check() ?? null
+          if (failure) throw new Error('refused-by-caller')
+          // The same content asked by the same person and still pending: that request is the answer
+          // (what the caller holds is kept with it).
           const same = handle.records.candidates({
             types: [TYPE], states: ['pending'],
             fields: [{ name: 'payload_hash', values: [hashNow] }, { name: 'requested_by', values: [member.userId] }],
           }, 5)[0]
-          if (same && load(member, same.id)) { existing = { id: same.id, by: member.userId }; return }
+          if (same && load(member, same.id)) { held?.keep(same.id); existing = { id: same.id, by: member.userId }; return }
           // A create from the same source asked by anyone and still pending, that the requester may read
           // (one pending create per source): that request is the answer. One they cannot read is never
           // met nor mentioned — they get their own.
           const shared = source ? pendingOnSource(member, opName, source)[0] : undefined
-          if (shared) { existing = { id: shared.recordId, by: shared.by }; return }
+          if (shared) {
+            // Held for this content only.
+            if (payloadOf(member.companyId, shared.recordId)?.hash === hashNow) held?.keep(shared.recordId)
+            existing = { id: shared.recordId, by: shared.by }; return
+          }
           // The core types are stored by every index run; a company whose map was never indexed gets them here.
           ensureCoreTypes(handle.records, deps.clock.now())
           const fixedNow = fixed.fix(member.companyId, 'approval', id, canonical)
@@ -688,6 +695,7 @@ export function createApprovalService(deps: ApprovalDeps) {
             note: '承認をお願いしました',
           })
           if (!made.ok) { failure = writeFailure(made); throw new Error('not-created') }
+          held?.keep(id)
         })
       } catch (err) {
         if (failure) return failure

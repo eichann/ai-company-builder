@@ -11,12 +11,15 @@
 import { AI_STOPPED_WORDS } from './agent-stop'
 import { parseCompanyDay } from './company-day'
 
-/** Where a work may run (§3.1). `auto` (the default): this PC first, the cloud when the PC is closed — only if allowed. */
+/**
+ * Where a work may run (§3.1), as kept and as the apps out there send it. Which of them really starts a work now is
+ * `workStart`'s to say — a screen offers only those. `auto` (the default): wherever one can start (today the cloud).
+ */
 export const WORK_PLACES = ['auto', 'pc', 'cloud'] as const
 export type WorkRunPlace = typeof WORK_PLACES[number]
 export const WORK_PLACE_DEFAULT: WorkRunPlace = 'auto'
 export const WORK_PLACE_WORDS: Record<WorkRunPlace, string> = {
-  auto: '自動（このPC、閉じたらクラウド）',
+  auto: '自動（いまはクラウド）',
   pc: 'このPCのみ',
   cloud: 'クラウド',
 }
@@ -51,6 +54,8 @@ export type WorkRunner = typeof WORK_RUNNERS[number]
 export const WORK_MOVES = {
   /** ［任せる］: the requester hands a draft over. */
   confirm: { from: ['draft'], to: 'waiting' },
+  /** ［クラウドで始める］: the requester lets a work kept for the PC only (which nothing starts) go to the cloud. */
+  toCloud: { from: ['waiting'], to: 'waiting' },
   /** ［やめる］ on a draft: never handed. */
   drop: { from: ['draft'], to: 'dropped' },
   /** ［止める］: the requester stops it for good, wherever it is. */
@@ -145,11 +150,6 @@ export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; conf
   }
 }
 
-/**
- * How long an 「自動」 work that no PC has taken yet waits for the member's PC before the cloud may take it (a work the PC
- * held and let go — closed, or ［クラウドで続行］ — goes at once; a 「クラウド」 work goes at once).
- */
-export const WORK_PC_GRACE_MS = 10 * 60_000
 /** How long the cloud's hold lasts without its runner asking whether it may continue (each yes renews it). */
 export const WORK_CLOUD_LEASE_MS = 15 * 60_000
 
@@ -164,6 +164,37 @@ export function parseWorkResult(raw: unknown): string | null {
   const text = raw.normalize('NFC').trim()
   // eslint-disable-next-line no-control-regex
   return text.length > 0 && text.length <= WORK_RESULT_MAX && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text) ? text : null
+}
+
+/**
+ * What a run was not given of the material it was asked to read (クラウド実行): counted by the runner while it copies the
+ * files, never by the AI. Counts only, no names.
+ */
+export interface WorkUnread {
+  /** Files past the runner's ceilings (how many, how much text). */
+  leftOut: number
+  /** Files that are not text (PDF, images…). */
+  notText: number
+  /** Long files given only from their start. */
+  cutShort: number
+  /** A folder's list came back incomplete: more files exist, how many nobody knows. */
+  listCut: boolean
+}
+
+/** Room kept for the note in a result, so an answer of the length the AI is told still fits with the longest note. */
+const WORK_UNREAD_NOTE_MAX = 300
+/** The AI's own answer at most (its instruction says this number). */
+export const WORK_ANSWER_MAX = WORK_RESULT_MAX - WORK_UNREAD_NOTE_MAX
+
+/** The note put before a result made without all of its material, for whoever reads or checks it; null when all was read. */
+export function workUnreadNote(u: WorkUnread): string | null {
+  const parts = [
+    ...(u.leftOut > 0 ? [`多すぎて渡せなかったファイル ${u.leftOut}件`] : []),
+    ...(u.notText > 0 ? [`文字として読めないファイル（PDF・画像など） ${u.notText}件`] : []),
+    ...(u.cutShort > 0 ? [`長くて途中までしか読めなかったファイル ${u.cutShort}件`] : []),
+    ...(u.listCut ? ['一覧に出しきれなかったファイル（数は分かりません）'] : []),
+  ]
+  return parts.length === 0 ? null : `【資料を全部は読めていません】\n${parts.map(p => `・${p}`).join('\n')}\n\n`
 }
 
 export function parseWorkProgress(raw: unknown): WorkProgress | null {
@@ -194,11 +225,14 @@ export interface WorkCloudFacts {
   stopped: boolean
 }
 
-/** May this work run in the cloud? Cloud only when the member chose a place that allows it, connected, and the kind is allowed. */
+/**
+ * May this work run in the cloud — the only place that starts a work today, so also whether it can start at all? Only when
+ * the kind is allowed, the member chose a place that allows it, and connected.
+ */
 export function workCloudReason(f: WorkCloudFacts): WorkCloudReason | null {
   if (WORK_FINAL_STATES.includes(f.state)) return 'FINISHED'
-  if (f.place === 'pc') return 'PC_ONLY'
   if (f.kind !== 'company') return 'NEEDS_THIS_PC'
+  if (f.place === 'pc') return 'PC_ONLY'
   if (!f.offered) return 'NOT_OFFERED'
   if (!f.connected) return 'NOT_CONNECTED'
   if (f.stopped) return 'STOPPED'
@@ -207,12 +241,34 @@ export function workCloudReason(f: WorkCloudFacts): WorkCloudReason | null {
 
 export const WORK_CLOUD_REASON_WORDS: Record<WorkCloudReason, string> = {
   FINISHED: 'この仕事は終わっています。',
-  PC_ONLY: 'このPCだけで動かす設定です。',
-  NEEDS_THIS_PC: 'このPCにあるものを使うため、クラウドでは動かせません。',
-  NOT_OFFERED: 'この会社では、まだクラウドで動かせません。',
-  NOT_CONNECTED: 'クラウドで動かす準備がまだです（自分の契約をつなぐと使えます）。',
+  PC_ONLY: '「このPCのみ」の仕事は、まだ始められません。',
+  NEEDS_THIS_PC: 'あなたのPCにあるものを使う仕事は、まだ任せられません。そのPCのアプリの相談で、AI にそのまま頼んでください。',
+  NOT_OFFERED: 'この会社では、まだ仕事を任せられません。PCのアプリの相談で、AI にそのまま頼んでください。',
+  NOT_CONNECTED: 'クラウドに、あなたの AI の契約（Claude など）がまだつながっていません。PCのアプリの「設定」→「クラウドで動かす」でつなぐと、任せられます。',
   STOPPED: AI_STOPPED_WORDS,
 }
+
+/**
+ * What a member may hand a work of this kind to right now — the one answer every screen offers from and the server refuses by
+ * (`GET /me/work-start`). Only places that really start a work: no app takes a work over on the PC, so `pc` is never here.
+ */
+export interface WorkStart {
+  /** The places to choose from, best first; empty: it cannot be handed over now. */
+  places: WorkRunPlace[]
+  /** Why it cannot (null: it can). */
+  reason: WorkCloudReason | null
+  /** `reason` in plain words with what to do instead ('' when it can). */
+  text: string
+}
+export function workStart(f: Omit<WorkCloudFacts, 'state' | 'place'>): WorkStart {
+  const reason = workCloudReason({ ...f, state: 'draft', place: 'cloud' })
+  return { places: reason === null ? ['cloud'] : [], reason, text: reason === null ? '' : WORK_CLOUD_REASON_WORDS[reason] }
+}
+/**
+ * A press that asks for 「このPCのみ」 (the apps up to 0.8.12 still offer it): refused, never kept as a work nothing starts. Its
+ * card cannot choose again after a press, so the words ask for a new one.
+ */
+export const WORK_PC_ONLY_REFUSED = '「このPCのみ」では、まだ仕事を始められません（何も作っていません）。クラウドでよければ、AI に「任せる案」をもう一度出してもらい、「クラウド」を選んでください。'
 
 /**
  * Why the cloud did not take a work the last time it was offered (the dispatch's or the runner's answer, kept on the work as
@@ -286,6 +342,8 @@ export interface WorkLineFacts {
   progress: WorkProgress | null
   /** Why the cloud cannot take it (null: it can). */
   cloud: WorkCloudReason | null
+  /** The reader may let it go to the cloud instead (`toCloud`: kept for the PC only, and the cloud could take it). */
+  toCloud?: boolean
   /** Why the cloud did not take it the last time it was offered (the requester's only; null / absent: nothing to say). */
   cloudWait?: WorkCloudWait | null
   /** The reader is the checker (and not the requester): told the state only, never where or how far it runs. */
@@ -308,23 +366,27 @@ function progressWords(p: WorkProgress | null): string {
  * state code; a stop is said as a stop.
  */
 export function workLine(f: WorkLineFacts): string {
-  if (f.readerChecks && (f.state === 'waiting' || f.state === 'running')) return '任せた人のもとで進んでいます。できあがると、確認のお願いが届きます。'
+  if (f.readerChecks && f.state === 'waiting') return 'まだできあがっていません。できあがると、確認のお願いが届きます。'
+  if (f.readerChecks && f.state === 'running') return '任せた人のもとで進んでいます。できあがると、確認のお願いが届きます。'
   const done = progressWords(f.progress)
   const saved = f.progress && f.progress.done > 0 ? `保存済みの${f.progress.done}${f.progress.unit}分` : null
   switch (f.state) {
     case 'draft':
+      if (f.toCloud) return `まだ任せていません。${WORK_CLOUD_REASON_WORDS.PC_ONLY}クラウドでよければ［クラウドで始める］を、やめるなら［やめる］を押してください。`
+      if (f.cloud !== null) return `まだ任せていません。${WORK_CLOUD_REASON_WORDS[f.cloud]}`
       return 'まだ任せていません。内容を確かめて［任せる］を押してください。'
     case 'waiting':
       if (f.blocked) return WORK_BLOCKED_WORDS[f.blocked]
       if (f.cloud === null && f.cloudWait) {
-        return `${saved ? `${saved}は残っています。` : ''}クラウドでまだ始められていません。${WORK_CLOUD_WAIT_WORDS[f.cloudWait]}${f.place === 'auto' ? 'PCでアプリを開いても始められます。' : ''}`
+        return `${saved ? `${saved}は残っています。` : ''}クラウドでまだ始められていません。${WORK_CLOUD_WAIT_WORDS[f.cloudWait]}`
       }
       if (f.cloud === null) {
         return saved ? `接続が切れました。${saved}を確認し、再開を準備しています。` : '始まるのを待っています。PCを閉じていても、クラウドで始められます。'
       }
-      if (f.place === 'cloud') return `${saved ? `${saved}は残っています。` : ''}クラウドでは始められません。${WORK_CLOUD_REASON_WORDS[f.cloud]}`
-      if (f.kind === 'this_pc') return `${saved ? `${saved}は残っています。` : ''}このPCにあるものを使います。PCでアプリを開くと始まります。`
-      return saved ? `接続が切れました。${saved}は残っています。PCでアプリを開くと続きから始めます。` : 'PCでアプリを開くと始まります。'
+      // Nothing starts it as it is: said, with what the member can do about it (never 「PCで開くと始まります」: no PC takes it).
+      return `${saved ? `${saved}は残っています。` : ''}まだ始まっていません。${WORK_CLOUD_REASON_WORDS[f.cloud]}${
+        f.toCloud ? 'クラウドでよければ［クラウドで始める］を、やめるなら［止める］を押してください。'
+          : f.cloud === 'STOPPED' || f.cloud === 'NOT_CONNECTED' ? '' : 'この仕事は［止める］で終わりにできます。'}`
     case 'running':
       if (f.runner === 'cloud') return `${done}クラウドで続けています。PCを閉じていても進みます。`
       if (f.kind === 'this_pc') return `${done}このPCにあるものを使っています。閉じると、次に開くまで待ちます。`
