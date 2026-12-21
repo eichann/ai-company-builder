@@ -603,6 +603,8 @@ describe("a step's run with nobody there writes only the records its step may", 
     const before = count()
     for (const r of [await due(ask, id), await make(ask), await send(ask, 'POST', `/item/${id}/file-links`, { path: '営業部/a.md' })]) expect(r).toMatchObject(REFUSED)
     const said = runOf('sample-sales__said')
+    // With the records tool a file's link is the route's own to answer.
+    for (const path of ['file-links', 'file-links/remove']) expect((await send(said, 'POST', `/item/${id}/${path}`, { path: '営業部/a.md' })).body?.code).not.toBe('NOT_IN_STEP')
     expect(await send(said, 'POST', '/inbox/items/interaction-000000000000/judgement', {})).toMatchObject(REFUSED)
     expect(await send(said, 'POST', `/item/${id}/undo`, { version: 1, expectedVersion: 1 })).toMatchObject(REFUSED)
     expect(await send(said, 'POST', '/outbound', {})).toMatchObject(REFUSED)
