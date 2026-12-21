@@ -11,7 +11,7 @@
 import type { OUTSIDE_WORK_RUN_STEP } from '../../../shared/core/ai-runs'
 import { JOB_START_LINE } from '../automatic-start'
 import {
-  JOB_PC_STEP, JOB_SET_CHECK_KIND, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, OCCURRENCE_ID_RE, jobDeliveryFileId, jobDeliveryHowTo, jobDeliveryTools, jobDeliveryUpdateHowTo, jobRunRouteAllowed, parseJobAcceptedPlace, parseJobDefinition,
+  JOB_PC_STEP, JOB_SET_CHECK_KIND, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, OCCURRENCE_ID_RE, jobDeliveryFileId, jobDeliveryHowTo, jobDeliveryTools, jobDeliveryUpdateHowTo, jobRunRouteAllowed, parseJobAcceptedPlace, parseJobDefinition,
   type JobCheck, type JobDeliveryPlace, type JobGrant, type JobProcedure,
 } from '../../../shared/core/jobs'
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../shared/core/outside-text'
@@ -325,6 +325,6 @@ export function jobFirstMessage(input: { name: string; found: JobFound; procedur
     AUTOMATIC_NO_SHELL_RULE,
     `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,
     '',
-    `終わったら、必ず ${JOB_REPORT_TOOL} を1回呼んで、私へのやることの名前（title、80文字まで）と、作ったもの・確かめてほしいことの短い説明（summary、300文字まで）を渡してください。やることはそのときに作られます。${JOB_REPORT_TOOL} が断ったときは、やることは作られていません。作ったとは言わず、そのとおり伝えてください。`,
+    `終わったら、必ず ${JOB_REPORT_TOOL} を1回呼んで、私へのやることの名前（title、${JOB_TASK_TITLE_MAX}文字まで）と、作ったもの・確かめてほしいことの短い説明（summary、${JOB_TASK_SUMMARY_MAX}文字まで）を渡してください。やることはそのときに作られます。${JOB_REPORT_TOOL} が断ったときは、やることは作られていません。作ったとは言わず、そのとおり伝えてください。`,
   ].join('\n')
 }

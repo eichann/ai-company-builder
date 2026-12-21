@@ -20,7 +20,7 @@ import { SET_WATCH_SEEN_NOTE, jobMadeBeforeText, jobOccurrenceText, jobOperation
 
 type Asking =
   | { kind: 'retry'; occ: JobOccurrenceView }
-  | { kind: 'reconcile'; occ: JobOccurrenceView; key: string; what: string; done: boolean }
+  | { kind: 'reconcile'; occ: JobOccurrenceView; key: string; what: string; done: boolean; seen?: string }
 
 /** An ISO instant as 「11月12日 10:05」 (this computer's time). */
 function whenText(iso: string): string {
@@ -72,7 +72,7 @@ export function JobOccurrences({ jobId, placement, setWatch = false, nameOf }: {
         await jobsApi.retryOccurrence(companyId, jobId, asking.occ.id)
         toast.success('この回をもう一度動かします')
       } else {
-        await jobsApi.reconcileOccurrence(companyId, jobId, asking.occ.id, asking.key, asking.done)
+        await jobsApi.reconcileOccurrence(companyId, jobId, asking.occ.id, asking.key, asking.done, asking.seen)
         toast.success('確かめた結果を残しました')
       }
       list.reload()
@@ -117,8 +117,8 @@ export function JobOccurrences({ jobId, placement, setWatch = false, nameOf }: {
                 return (
                   <div key={op.key} className="flex flex-wrap items-center gap-2 text-xs">
                     <span>{what}が作られたか分かりません。責任者に確かめてもらってから選んでください。</span>
-                    <Button size="sm" variant="outline" onClick={() => setAsking({ kind: 'reconcile', occ: o, key: op.key, what, done: true })}>作られていた</Button>
-                    <Button size="sm" variant="outline" onClick={() => setAsking({ kind: 'reconcile', occ: o, key: op.key, what, done: false })}>作られていなかった</Button>
+                    <Button size="sm" variant="outline" onClick={() => setAsking({ kind: 'reconcile', occ: o, key: op.key, what, done: true, seen: op.updatedAt })}>作られていた</Button>
+                    <Button size="sm" variant="outline" onClick={() => setAsking({ kind: 'reconcile', occ: o, key: op.key, what, done: false, seen: op.updatedAt })}>作られていなかった</Button>
                   </div>
                 )
               })}

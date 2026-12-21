@@ -81,13 +81,20 @@ test('what the AI prepared is apart from the other links; a run with an unknown 
     record: task('todo', { assignee: ME, requested_by: BOSS }),
     links: [{ name: 'prepared', direction: 'out', record: draft }, { name: 'bundle', direction: 'out', record: bundle }, { name: 'files', direction: 'out', path: '営業/見積.xlsx', broken: false }],
   }
-  const runs = [{ id: 'run-1', recordId: 'task-0000aa', needsPerson: true, label: '外への操作の結果が分かりません', operations: [{ key: 'mail-send-1', kind: 'outbound', state: 'unknown', ref: null, updatedAt: '' }] }] as unknown as AiRunView[]
+  const runs = [{ id: 'run-1', recordId: 'task-0000aa', needsPerson: true, label: '外への操作の結果が分かりません', operations: [{ key: 'mail-send-1', kind: 'outbound', state: 'unknown', ref: null, updatedAt: '2026-12-21T01:00:00.000Z' }] }] as unknown as AiRunView[]
   const c = taskCardOf({ me: ME, detail, def: defs.get('task'), defs, entries: [], people, runs })
   assert.deepEqual(c.prepared.map(p => p.id), ['outbound_message-01'])
   assert.deepEqual(c.links.map(l => l.record?.id), [])
   assert.equal(c.bundle?.id, 'deal-0001ab')
   assert.deepEqual(c.files, [{ path: '営業/見積.xlsx', broken: false }])
-  assert.deepEqual(c.runs, [{ runId: 'run-1', label: '外への操作の結果が分かりません', canRetry: false, unknown: [{ key: 'mail-send-1', kind: 'outbound' }] }])
+  assert.deepEqual(c.runs, [{ runId: 'run-1', label: '外への操作の結果が分かりません', canRetry: false, unknown: [{ key: 'mail-send-1', kind: 'outbound', seen: '2026-12-21T01:00:00.000Z' }] }])
+})
+
+test('what the member says about an unknown result names the attempt the card showed', async () => {
+  const bodies: string[] = []
+  const api = createTasksApi({ baseUrl: () => 'https://acb.test', cookies: () => ['s=1'], log: { warn: () => {} }, fetch: (async (_u: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response('{}') }) as unknown as typeof fetch })
+  assert.equal((await api.reconcile('co1', 'run-1', 'k', false, '2026-12-21T01:00:00.000Z')).success, true)
+  assert.deepEqual(bodies, [JSON.stringify({ done: false, seen: '2026-12-21T01:00:00.000Z' })])
 })
 
 test('a run id or operation key that could reshape the URL never reaches the server', async () => {

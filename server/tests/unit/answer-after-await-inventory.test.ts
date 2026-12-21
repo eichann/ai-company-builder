@@ -101,6 +101,8 @@ const EFFECTS: Record<string, string> = {
   'services/record-engine/act.ts': 'an action written, then no longer readable by its writer',
   'services/ai-runs.ts': 'keyed: the effect settles the key (done / unknown), never freed',
   'routes/record-ai-auth.ts': 'noteEffect → keyedWrite hands it to keyed',
+  'services/google-drive.ts': 'put: the same file still being put by another request (`sending`) may be in Drive',
+  'routes/google-drive.ts': 'the put route notes its outcome\'s effect',
   'routes/records-ai.ts': 'the plugin operation route notes its outcome\'s effect',
 }
 
@@ -135,7 +137,7 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
   })
 
   it('every place that keeps a done write apart from a refused answer is listed', () => {
-    const USES = /effect: \{ state|outcome\.effect|answer\.effect|noteEffect/
+    const USES = /WriteEffect\.|outcome\.effect|answer\.effect|noteEffect/
     const using = files().filter(f => USES.test(text(f)))
     expect(using.filter(f => !(f in EFFECTS)), 'a write answered as missing must keep its key: list it with how').toEqual([])
     expect(Object.keys(EFFECTS).filter(f => !using.includes(f))).toEqual([])

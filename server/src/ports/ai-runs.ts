@@ -85,11 +85,14 @@ export interface AiRunRepository {
   operations(runId: string): AiRunOperationRow[]
   /** false when the key is already there (nothing written). */
   insertOperation(row: AiRunOperationRow): boolean
-  /** Change an operation if it is still in `from` (one of them). false = it was not. */
+  /**
+   * Change an operation if it is still in `from` (one of them) — and, given `ofGeneration`, still that generation's
+   * attempt (an answer settles only its own attempt, never a later generation's send of the same key). false = it was not.
+   */
   updateOperation(runId: string, key: string, from: AiRunOperationState[], change: Partial<Pick<AiRunOperationRow,
-    'state' | 'refKind' | 'refId' | 'status' | 'reconciledBy' | 'generation' | 'fingerprint'>>, at: string): boolean
-  /** Remove an operation that had no effect (a refused request): the key may be used again. */
-  deleteOperation(runId: string, key: string, state: AiRunOperationState): boolean
+    'state' | 'refKind' | 'refId' | 'status' | 'reconciledBy' | 'generation' | 'fingerprint'>>, at: string, ofGeneration?: number): boolean
+  /** Remove an operation that had no effect (a refused request) — that generation's attempt only: the key may be used again. */
+  deleteOperation(runId: string, key: string, state: AiRunOperationState, ofGeneration: number): boolean
 
   /** Append a state change of the run (the next `seq` of that run). */
   appendEvent(e: AiRunEventRow): void

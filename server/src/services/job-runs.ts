@@ -32,7 +32,7 @@
  *   ends its run (`holdDue` → `endPcRun`), so nothing comes back after a resume.
  */
 import {
-  JOB_ACTOR, JOB_CLOUD_STEP, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, isAutoJob, jobRunsOnStep, jobStepPlacement, JOB_SET_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, occurrenceTaskId, parseJobRunResult,
+  JOB_ACTOR, JOB_CLOUD_STEP, JOB_TASK_SUMMARY_MAX, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, isAutoJob, jobRunsOnStep, jobStepPlacement, JOB_SET_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, occurrenceTaskId, parseJobRunResult,
   parseJobSetReport, storedJobDefinition,
   type JobDefinition, type JobDeliveryPlace, type JobOccurrenceState, type JobOutcomeCode,
 } from '../../shared/core/jobs'
@@ -359,7 +359,7 @@ export function createJobRuns(deps: JobRunDeps) {
   /** The one やること of a finish (owner-only for the responsible person: what the job read and wrote reaches nobody else). */
   function taskInput(f: Found, runId: string, result: { title: string; summary: string | null }): ServiceCreateInput {
     return {
-      type: 'task', id: occurrenceTaskId(f.occ.id), title: result.title, ...(result.summary ? { summary: result.summary.slice(0, 300) } : {}),
+      type: 'task', id: occurrenceTaskId(f.occ.id), title: result.title, ...(result.summary ? { summary: result.summary.slice(0, JOB_TASK_SUMMARY_MAX) } : {}),
       personalOwner: f.definition.actingUser, fields: { assignee: f.definition.actingUser },
       actor: { ...JOB_ACTOR, runId }, note: '定期の仕事から作りました',
       // D9: no notice of its own — the やること in 「あなたの番」 is the notice.

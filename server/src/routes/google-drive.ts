@@ -44,7 +44,7 @@ import { NOT_IN_STEP } from '../services/not-in-step'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import type { ActorInput } from '../services/record-engine/types'
 import type { DriveJobScope } from '../services/google-drive'
-import { aiActor, holderAgain, keyedWrite } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite, noteEffect } from './record-ai-auth'
 import { answerNoStore, refusal } from './respond'
 import { aiActs, aiReads, companyMember, publicRoute, serviceBody, sessionMemberNow, stillStanding } from './guards'
 
@@ -173,6 +173,7 @@ googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
   return keyedWrite(c, h, 'drive-put', body, async (now) => {
     const actor = aiActor(c, now)
     const put = await googleDrive.put(now.member, { kind: 'ai', conversationId: actor.conversationId, runId: actor.runId, runGeneration: actor.runGeneration, held: actor.held }, body, scope)
+    noteEffect(c, put)
     if (!put.ok) return answerNoStore(c, put)
     // A job's run links its puts to the やること its finish makes (jobs.md), never to a record its body names.
     const recordId = scope ? undefined : (body as { recordId?: unknown } | null)?.recordId
