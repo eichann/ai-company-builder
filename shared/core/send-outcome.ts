@@ -1,4 +1,4 @@
-// これを外すと起きる事故：届いたか分からない送信を「送れていない」と読み、Slack に同じ返事を二度送る（#1279）
+// これを外すと起きる事故：届いたか分からない送信を「送れていない」と読み、Slack に同じ返事を二度送る（#1279）。送って答えのない書き込み（pending）を「済んだ」と読み、届いていないのに済んだと見せる（#1383）
 /**
  * What happened to something sent outside — a mail, a Slack reply, a write to a connected service, a relayed write:
  * the one copy of the words and of the judgement. Before, seven places spelled the failure words themselves and
