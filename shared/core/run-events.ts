@@ -29,6 +29,13 @@
  * `confirm` asks the core to show its own sheet (`ui.confirm`), and only the send / approval service's settled result
  * closes it (`confirmed` / `cancelled`); not knowing whether it went out closes nothing (`confirm_unsure`).
  *
+ * Two different things are both "a run's events" in ACB (concept audit 12/21, 2-5): `ai_run_events` is the server's
+ * internal record of the run (claimed, finished a turn, handed back, reconciled) — its `finished` is also written when a
+ * run goes back to waiting; THIS contract is what the people watching a run are shown (実行のできごと・画面向け). They
+ * share the run's id and nothing else. So the kinds that say where the run is (`run_started`, `run_stopped`,
+ * `run_resumed`, `run_done`, `run_failed`) are written by the server from the run's own state in `ai_runs` after the
+ * change (`fromRunState`), never copied from `ai_run_events`, and none of this contract's kinds is named like one there.
+ *
  * What a screen gets (design 2-5, decision #1): `runEventForScreen` — only the kinds marked `toScreen`, only their
  * declared fields; of a sealed run (one that reads a mail thread) only the kinds and fields marked `sealed`, so what
  * the AI read never reaches the plugin's screen.
@@ -71,6 +78,12 @@ export interface RunEventKindSpec {
   ends?: true
   /** Not part of a run: the side consult beside the screen (no `runId`, design 2-7). */
   sideConsult?: true
+  /**
+   * Written by the server from the run's own state in `ai_runs` after the change (concept audit 12/21, 2-5): a run that
+   * started, was stopped or went on, is done or failed. Never from `ai_run_events` (the run's internal record, whose
+   * `finished` is also written when a run goes back to waiting), so the two cannot be read for each other.
+   */
+  fromRunState?: true
   /** What it is, for whoever writes or reads it. */
   about: string
   fields: Readonly<Record<string, FieldSpec>>
@@ -101,8 +114,8 @@ export const RUN_EVENT_ENVELOPE = {
  * then write the copy (plugin-kit/tests/run-events-contract.test.ts says how).
  */
 export const RUN_EVENT_KINDS = {
-  started: {
-    since: 1, writer: 'server', toScreen: true, sealed: ['record', 'step'],
+  run_started: {
+    since: 1, writer: 'server', fromRunState: true, toScreen: true, sealed: ['record', 'step'],
     about: 'A run of this record and step began (the screen started it, or the AI turn picked it up).',
     fields: {
       record: { type: 'object', required: true, fields: { id: RECORD_ID } },
@@ -185,23 +198,23 @@ export const RUN_EVENT_KINDS = {
     about: 'A divider in the run ("候補が出そろいました").',
     fields: { text: LINE(80) },
   },
-  stopped: {
-    since: 1, writer: 'server', toScreen: true, sealed: [],
-    about: 'The person stopped the run: the AI does nothing until they go on (`resumed`, from the core only). An open wait stays open (a confirm still waits for its result); what was sent stays sent.',
+  run_stopped: {
+    since: 1, writer: 'server', fromRunState: true, toScreen: true, sealed: [],
+    about: 'The person stopped the run: the AI does nothing until they go on (`run_resumed`, from the core only). An open wait stays open (a confirm still waits for its result); what was sent stays sent.',
     fields: { text: { type: 'string', max: 300 } },
   },
-  resumed: {
-    since: 1, writer: 'server', toScreen: true, sealed: [],
+  run_resumed: {
+    since: 1, writer: 'server', fromRunState: true, toScreen: true, sealed: [],
     about: 'The person went on with a stopped run (from the core; never the screen).',
     fields: {},
   },
-  finished: {
-    since: 1, writer: 'server', toScreen: true, ends: true, sealed: [],
+  run_done: {
+    since: 1, writer: 'server', fromRunState: true, toScreen: true, ends: true, sealed: [],
     about: 'The run is done.',
     fields: { text: { type: 'string', max: 300 } },
   },
-  failed: {
-    since: 1, writer: 'server', toScreen: true, ends: true, sealed: [], sealedWords: { text: 'うまくいきませんでした（くわしくは本体の画面で見られます）' },
+  run_failed: {
+    since: 1, writer: 'server', fromRunState: true, toScreen: true, ends: true, sealed: [], sealedWords: { text: 'うまくいきませんでした（くわしくは本体の画面で見られます）' },
     about: 'The run ended on a failure; `text` says what happened and what the person can do, in plain words. An open wait closes with it.',
     fields: { text: LINE(300) },
   },
@@ -224,7 +237,7 @@ export interface RunEventBase { seq: number; at: string; runId?: string }
 
 type Str = string
 export type RunEventBody = {
-  started: { record: { id: Str }; step: { name: Str; label: Str } }
+  run_started: { record: { id: Str }; step: { name: Str; label: Str } }
   activity: { text: Str; icon?: Str; detail?: Str }
   said_ai: { text: Str }
   show: { shape: Str; title?: Str; data: unknown }
@@ -236,10 +249,10 @@ export type RunEventBody = {
   confirmed: { waitId: Str; outcome: 'sent' | 'approved' }
   cancelled: { waitId: Str; reason: 'discarded' | 'declined' | 'withdrawn' | 'stale' | 'failed' }
   milestone: { text: Str }
-  stopped: { text?: Str }
-  resumed: Record<never, never>
-  finished: { text?: Str }
-  failed: { text: Str }
+  run_stopped: { text?: Str }
+  run_resumed: Record<never, never>
+  run_done: { text?: Str }
+  run_failed: { text: Str }
   consult_asked: { consultId: Str; text: Str }
   consult_answered: { consultId: Str; text: Str }
 }
@@ -414,12 +427,12 @@ export function runEventsProblems(events: readonly RunEvent[]): string[] {
       if (e.kind === 'consult_answered') { if (asking !== e.consultId) out.push(`${where}: 聞かれていない相談への答えです`); else asking = null }
       return
     }
-    if (i === 0 && e.kind !== 'started') out.push(`${where}: 実行は started から始まります`)
-    if (i > 0 && e.kind === 'started') out.push(`${where}: started は最初だけです`)
+    if (i === 0 && e.kind !== 'run_started') out.push(`${where}: 実行は run_started から始まります`)
+    if (i > 0 && e.kind === 'run_started') out.push(`${where}: run_started は最初だけです`)
     if (spec.writer === 'runner' && open) out.push(`${where}: 待ち（${open.waitId}）の間、AI は動いていません`)
     if (spec.writer === 'runner' && stopped) out.push(`${where}: 止めている間、AI は動いていません`)
-    if (e.kind === 'stopped') { if (stopped) out.push(`${where}: もう止まっています`); stopped = true }
-    if (e.kind === 'resumed') { if (!stopped) out.push(`${where}: 止まっていません`); stopped = false }
+    if (e.kind === 'run_stopped') { if (stopped) out.push(`${where}: もう止まっています`); stopped = true }
+    if (e.kind === 'run_resumed') { if (!stopped) out.push(`${where}: 止まっていません`); stopped = false }
     if (spec.opens) {
       const w = e as RunEventOf<'ask'> | RunEventOf<'confirm'>
       if (open) out.push(`${where}: 前の待ち（${open.waitId}）が閉じていません`)
@@ -452,7 +465,7 @@ export function runEventsProblems(events: readonly RunEvent[]): string[] {
     if (spec.ends) {
       ended = true
       if (unsure) out.push(`${where}: 送ったか分からないまま（${unsure}）終わっています。結果が分かるまで止まります`)
-      else if (open && e.kind === 'finished') out.push(`${where}: 待ち（${open.waitId}）が開いたまま終わっています`)
+      else if (open && e.kind === 'run_done') out.push(`${where}: 待ち（${open.waitId}）が開いたまま終わっています`)
     }
   })
   return out
