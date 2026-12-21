@@ -48,7 +48,7 @@ export interface OccurrenceRow {
   state: string
   retry: 'allowed' | { blocked: string } | null
   madeBefore: string | null
-  unknown: Array<{ key: string; what: string }>
+  unknown: Array<{ key: string; what: string; seen?: string }>
 }
 
 export function occurrenceRows(list: readonly MyJobOccurrence[]): OccurrenceRow[] {
@@ -60,7 +60,7 @@ export function occurrenceRows(list: readonly MyJobOccurrence[]): OccurrenceRow[
       state: why ? `${label}：${why}` : label,
       retry: o.retry === null ? null : o.retry.allowed ? 'allowed' : { blocked: jobRetryBlockText(o.retry.why) },
       madeBefore: jobMadeBeforeText(o.madeBefore),
-      unknown: o.unknownOperations.map(u => ({ key: u.key, what: jobOperationKindText(u.kind) })),
+      unknown: o.unknownOperations.map(u => ({ key: u.key, what: jobOperationKindText(u.kind), ...(u.seen !== undefined ? { seen: u.seen } : {}) })),
     }
   })
 }

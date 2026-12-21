@@ -11,6 +11,7 @@
  *   limited to the handle's company.
  */
 import type { AudienceSubjectRef } from './records'
+import type { PluginWriteState } from '../../shared/core/send-outcome'
 
 /** One package folder as found on the shelf (the files' text; nothing parsed yet). */
 export interface PluginPackageFiles {
@@ -147,7 +148,8 @@ export interface PluginMoneyBatchRow {
   updatedAt: string
 }
 
-export type PluginOperationState = 'pending' | 'sent-unknown' | 'external-ok' | 'applied' | 'observed' | 'failed'
+/** The stored words, read only by send-outcome.ts `storedWriteOutcome` (what they say happened). */
+export type PluginOperationState = PluginWriteState
 
 /** 操作の控え: one write of a typed operation, recorded before it is sent. */
 export interface PluginOperationRow {
