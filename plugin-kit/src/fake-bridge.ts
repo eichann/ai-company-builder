@@ -15,7 +15,7 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   COMPUTE_LIMITS, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
@@ -299,7 +299,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
   /** One server op as the gate answers it (the shape server/src/services/operations/door.ts `bridge` returns). */
   async function call(op: PluginBridgeOp, args: Record<string, unknown>): Promise<Answer> {
     // An op newer than the screen's bridge version is not its to call (door.ts).
-    if (!granted || bridgeVersionOf(op) > bridge) return refused()
+    if (!granted || !bridgeSpeaks(bridge, op)) return refused()
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
