@@ -43,12 +43,13 @@ export interface RunScript {
 
 export type RunState = 'running' | 'waiting' | 'stopped' | 'ended'
 
-export interface SheetRequest { runId: string; waitId: string; action: 'send' | 'approve'; title: string; sheet: SheetContent | null }
+/** `by`: the person whose run it is — the sheet is theirs to see and press. */
+export interface SheetRequest { runId: string; by: string; waitId: string; action: 'send' | 'approve'; title: string; sheet: SheetContent | null }
 
 export interface RunPlayerHost {
   now(): number
-  /** Apply an act to the sample company as the AI; a sentence when it could not. */
-  act(recordId: string, act: ScriptedAct): Promise<string | null> | string | null
+  /** Apply an act to the sample company as the AI on `by`'s PC (the run's owner); a sentence when it could not. */
+  act(recordId: string, act: ScriptedAct, by: string): Promise<string | null> | string | null
   /** A confirm was put up: the core opens its sheet (auto, design decision #4) or when the screen asks (`ui.confirm`). */
   openSheet?(request: SheetRequest): void
 }
@@ -106,7 +107,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
       if ('act' in head) {
         run.busy = true
         let problem: string | null
-        try { problem = await host.act(head.act.record ?? run.recordId, head.act) } catch (e) { problem = (e as Error).message || 'うまくいきませんでした' } finally { run.busy = false }
+        try { problem = await host.act(head.act.record ?? run.recordId, head.act, run.by) } catch (e) { problem = (e as Error).message || 'うまくいきませんでした' } finally { run.busy = false }
         if (problem) { emit(run, { kind: 'failed', text: `AI の作業を記録に書けませんでした（${problem}）`.slice(0, 300) }); return }
         // The next pause counts from when the change was written, however long it took.
         run.dueAt = host.now() + (run.queue[0]?.pause ?? 0)
@@ -130,7 +131,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
   function openSheet(run: Run): boolean {
     const o = run.open
     if (!o || o.kind !== 'confirm' || !host.openSheet) return false
-    host.openSheet({ runId: run.runId, waitId: o.waitId, action: o.action, title: o.title, sheet: o.sheet })
+    host.openSheet({ runId: run.runId, by: run.by, waitId: o.waitId, action: o.action, title: o.title, sheet: o.sheet })
     return true
   }
 
