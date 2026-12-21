@@ -10,9 +10,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "type": {
-            "type": "string"
-          },
+          "type": { "type": "string" },
           "state": {},
           "fields": {},
           "linkedTo": {},
@@ -23,14 +21,87 @@
           "offset": {},
           "countOnly": {}
         },
-        "required": [
-          "type"
-        ],
+        "required": ["type"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "RecordQueryResult"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "more": { "type": "boolean" },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "actingFor": { "type": "string" },
+                "exceptionNotice": { "type": "string" },
+                "fields": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      { "type": "boolean" },
+                      { "type": "null" },
+                      { "type": "number" },
+                      { "type": "string" }
+                    ]
+                  }
+                },
+                "fromOldConnection": { "type": "boolean" },
+                "id": { "type": "string" },
+                "membersOnly": { "type": "boolean" },
+                "notice": { "type": "string" },
+                "path": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "personal": { "type": "boolean" },
+                "proposalNotice": { "type": "string" },
+                "reduced": { "type": "boolean" },
+                "reducedNotice": { "type": "string" },
+                "state": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "summary": { "type": "string" },
+                "title": { "type": "string" },
+                "type": { "type": "string" },
+                "typeVersion": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "number" }
+                  ]
+                },
+                "updatedAt": { "type": "string" },
+                "version": { "type": "number" },
+                "waitCameBack": {
+                  "type": "object",
+                  "properties": {
+                    "overAt": { "type": "string" },
+                    "waitedSince": {
+                      "anyOf": [
+                        { "type": "null" },
+                        { "type": "string" }
+                      ]
+                    }
+                  },
+                  "required": ["overAt", "waitedSince"]
+                },
+                "waitOver": { "type": "boolean" }
+              },
+              "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
+            }
+          },
+          "total": { "type": "number" }
+        },
+        "required": ["records", "total"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -46,18 +117,161 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "recordId": {
-            "type": "string"
-          }
+          "recordId": { "type": "string" }
         },
-        "required": [
-          "recordId"
-        ],
+        "required": ["recordId"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "RecordDetail"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "direction": { "type": "string" },
+                "fixed": { "type": "boolean" },
+                "name": { "type": "string" },
+                "origin": { "type": "boolean" },
+                "record": {
+                  "type": "object",
+                  "properties": {
+                    "actingFor": { "type": "string" },
+                    "exceptionNotice": { "type": "string" },
+                    "fields": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      }
+                    },
+                    "fromOldConnection": { "type": "boolean" },
+                    "id": { "type": "string" },
+                    "membersOnly": { "type": "boolean" },
+                    "notice": { "type": "string" },
+                    "path": {
+                      "anyOf": [
+                        { "type": "null" },
+                        { "type": "string" }
+                      ]
+                    },
+                    "personal": { "type": "boolean" },
+                    "proposalNotice": { "type": "string" },
+                    "reduced": { "type": "boolean" },
+                    "reducedNotice": { "type": "string" },
+                    "state": {
+                      "anyOf": [
+                        { "type": "null" },
+                        { "type": "string" }
+                      ]
+                    },
+                    "summary": { "type": "string" },
+                    "title": { "type": "string" },
+                    "type": { "type": "string" },
+                    "typeVersion": {
+                      "anyOf": [
+                        { "type": "null" },
+                        { "type": "number" }
+                      ]
+                    },
+                    "updatedAt": { "type": "string" },
+                    "version": { "type": "number" },
+                    "waitCameBack": {
+                      "type": "object",
+                      "properties": {
+                        "overAt": { "type": "string" },
+                        "waitedSince": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        }
+                      },
+                      "required": ["overAt", "waitedSince"]
+                    },
+                    "waitOver": { "type": "boolean" }
+                  },
+                  "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
+                }
+              },
+              "required": ["direction", "name", "record"]
+            }
+          },
+          "record": {
+            "type": "object",
+            "properties": {
+              "actingFor": { "type": "string" },
+              "exceptionNotice": { "type": "string" },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    { "type": "boolean" },
+                    { "type": "null" },
+                    { "type": "number" },
+                    { "type": "string" }
+                  ]
+                }
+              },
+              "fromOldConnection": { "type": "boolean" },
+              "id": { "type": "string" },
+              "membersOnly": { "type": "boolean" },
+              "notice": { "type": "string" },
+              "path": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "string" }
+                ]
+              },
+              "personal": { "type": "boolean" },
+              "proposalNotice": { "type": "string" },
+              "reduced": { "type": "boolean" },
+              "reducedNotice": { "type": "string" },
+              "state": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "string" }
+                ]
+              },
+              "summary": { "type": "string" },
+              "title": { "type": "string" },
+              "type": { "type": "string" },
+              "typeVersion": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "number" }
+                ]
+              },
+              "updatedAt": { "type": "string" },
+              "version": { "type": "number" },
+              "waitCameBack": {
+                "type": "object",
+                "properties": {
+                  "overAt": { "type": "string" },
+                  "waitedSince": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  }
+                },
+                "required": ["overAt", "waitedSince"]
+              },
+              "waitOver": { "type": "boolean" }
+            },
+            "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
+          }
+        },
+        "required": ["links", "record"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -73,27 +287,424 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "recordId": {
-            "type": "string"
-          },
-          "action": {
-            "type": "string"
-          },
+          "recordId": { "type": "string" },
+          "action": { "type": "string" },
           "expectedVersion": {},
           "note": {},
           "args": {},
           "links": {},
           "decision": {}
         },
-        "required": [
-          "recordId",
-          "action"
-        ],
+        "required": ["recordId", "action"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "{ record, entry }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "action": { "type": "string" },
+                  "actorId": { "type": "string" },
+                  "actorKind": { "type": "string" },
+                  "actorSource": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "askedBy": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "at": { "type": "string" },
+                  "attachments": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "blob": { "type": "string" },
+                            "commit": { "type": "string" },
+                            "link": { "type": "string" },
+                            "path": { "type": "string" }
+                          },
+                          "required": ["commit", "link", "path"]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fileId": { "type": "string" },
+                            "kind": { "type": "string" },
+                            "link": { "type": "string" },
+                            "revisionId": { "type": "string" },
+                            "sha256": { "type": "string" }
+                          },
+                          "required": ["fileId", "kind", "link", "revisionId", "sha256"]
+                        }
+                      ]
+                    }
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "after": {
+                          "anyOf": [
+                            { "type": "boolean" },
+                            { "type": "null" },
+                            { "type": "number" },
+                            { "type": "string" }
+                          ]
+                        },
+                        "before": {
+                          "anyOf": [
+                            { "type": "boolean" },
+                            { "type": "null" },
+                            { "type": "number" },
+                            { "type": "string" }
+                          ]
+                        },
+                        "field": { "type": "string" }
+                      },
+                      "required": ["after", "before", "field"]
+                    }
+                  },
+                  "conversationId": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "decision": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "materials": {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "commit": { "type": "string" },
+                                    "kind": { "type": "string" },
+                                    "path": { "type": "string" }
+                                  },
+                                  "required": ["commit", "kind", "path"]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "fileId": { "type": "string" },
+                                    "kind": { "type": "string" },
+                                    "revisionId": { "type": "string" },
+                                    "sha256": { "type": "string" }
+                                  },
+                                  "required": ["fileId", "kind", "revisionId", "sha256"]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": { "type": "string" },
+                                    "kind": { "type": "string" },
+                                    "version": { "type": "number" }
+                                  },
+                                  "required": ["id", "kind", "version"]
+                                }
+                              ]
+                            }
+                          },
+                          "policyVersion": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "precedents": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "reason": { "type": "string" },
+                          "supersedes": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          }
+                        },
+                        "required": ["materials", "policyVersion", "precedents", "reason", "supersedes"]
+                      }
+                    ]
+                  },
+                  "fromState": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "isDecision": { "type": "boolean" },
+                  "note": { "type": "string" },
+                  "onBehalfOf": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "procedure": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "app": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "job": {
+                            "type": "object",
+                            "properties": {
+                              "fingerprint": { "type": "string" },
+                              "id": { "type": "string" },
+                              "version": { "type": "number" }
+                            },
+                            "required": ["fingerprint", "id", "version"]
+                          },
+                          "pin": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "fingerprint": { "type": "string" },
+                                  "pluginId": { "type": "string" },
+                                  "source": { "type": "string" },
+                                  "version": { "type": "string" }
+                                },
+                                "required": ["fingerprint", "pluginId", "source", "version"]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "fingerprint": { "type": "string" },
+                                  "skill": { "type": "string" },
+                                  "source": { "type": "string" }
+                                },
+                                "required": ["fingerprint", "skill", "source"]
+                              }
+                            ]
+                          },
+                          "plugins": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": { "type": "string" },
+                                "version": { "type": "string" }
+                              },
+                              "required": ["id", "version"]
+                            }
+                          },
+                          "step": { "type": "string" },
+                          "uses": {
+                            "type": "object",
+                            "properties": {
+                              "fingerprint": { "type": "string" },
+                              "pluginId": { "type": "string" }
+                            },
+                            "required": ["fingerprint", "pluginId"]
+                          }
+                        },
+                        "required": ["app", "plugins", "step"]
+                      }
+                    ]
+                  },
+                  "proposedBy": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "receipt": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "accountId": { "type": "string" },
+                          "approvedBy": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "connectionId": { "type": "string" },
+                          "externalId": { "type": "string" },
+                          "externalUpdatedAt": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "fingerprint": { "type": "string" },
+                          "kind": { "type": "string" },
+                          "mappingVersion": { "type": "number" },
+                          "object": { "type": "string" },
+                          "operationId": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "plugin": { "type": "string" },
+                          "pluginVersion": { "type": "string" }
+                        },
+                        "required": ["accountId", "connectionId", "externalId", "externalUpdatedAt", "fingerprint", "kind", "mappingVersion", "object", "operationId", "plugin", "pluginVersion"]
+                      }
+                    ]
+                  },
+                  "recordId": { "type": "string" },
+                  "reversesVersion": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "number" }
+                    ]
+                  },
+                  "runId": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "skills": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "dirty": { "type": "boolean" },
+                            "firstUsedAt": { "type": "string" },
+                            "name": { "type": "string" },
+                            "tree": { "type": "string" }
+                          },
+                          "required": ["dirty", "firstUsedAt", "name", "tree"]
+                        }
+                      },
+                      { "type": "null" }
+                    ]
+                  },
+                  "toState": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "typeVersion": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "number" }
+                    ]
+                  },
+                  "version": { "type": "number" },
+                  "via": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "plugin": { "type": "string" },
+                          "version": { "type": "string" }
+                        },
+                        "required": ["plugin", "version"]
+                      }
+                    ]
+                  }
+                },
+                "required": ["action", "actorId", "actorKind", "actorSource", "at", "attachments", "changes", "conversationId", "decision", "fromState", "isDecision", "note", "proposedBy", "recordId", "reversesVersion", "toState", "typeVersion", "version"]
+              }
+            ]
+          },
+          "record": {
+            "type": "object",
+            "properties": {
+              "actingFor": { "type": "string" },
+              "exceptionNotice": { "type": "string" },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    { "type": "boolean" },
+                    { "type": "null" },
+                    { "type": "number" },
+                    { "type": "string" }
+                  ]
+                }
+              },
+              "fromOldConnection": { "type": "boolean" },
+              "id": { "type": "string" },
+              "membersOnly": { "type": "boolean" },
+              "notice": { "type": "string" },
+              "path": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "string" }
+                ]
+              },
+              "personal": { "type": "boolean" },
+              "proposalNotice": { "type": "string" },
+              "reduced": { "type": "boolean" },
+              "reducedNotice": { "type": "string" },
+              "state": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "string" }
+                ]
+              },
+              "summary": { "type": "string" },
+              "title": { "type": "string" },
+              "type": { "type": "string" },
+              "typeVersion": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "number" }
+                ]
+              },
+              "updatedAt": { "type": "string" },
+              "version": { "type": "number" },
+              "waitCameBack": {
+                "type": "object",
+                "properties": {
+                  "overAt": { "type": "string" },
+                  "waitedSince": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  }
+                },
+                "required": ["overAt", "waitedSince"]
+              },
+              "waitOver": { "type": "boolean" }
+            },
+            "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
+          }
+        },
+        "required": ["entry", "record"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -115,25 +726,367 @@
               "null"
             ]
           },
-          "operation": {
-            "type": "string"
-          },
+          "operation": { "type": "string" },
           "input": {
             "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
+            "propertyNames": { "type": "string" },
             "additionalProperties": {}
           }
         },
-        "required": [
-          "operation"
-        ],
+        "required": ["operation"],
         "additionalProperties": false
       },
       "output": {
         "status": 202,
         "shape": "{ outcome: 'approval-requested', approval, existing }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "alreadyRequestedBy": { "type": "string" },
+          "approval": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "approver": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "approverRole": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "approverRule": { "type": "string" },
+                  "approverRuleLabel": { "type": "string" },
+                  "basis": {
+                    "type": "object",
+                    "properties": {
+                      "meetingId": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "meetingTitle": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "quote": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      }
+                    },
+                    "required": ["meetingId", "meetingTitle", "quote"]
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "after": {
+                          "anyOf": [
+                            { "type": "boolean" },
+                            { "type": "null" },
+                            { "type": "number" },
+                            { "type": "string" }
+                          ]
+                        },
+                        "afterShown": { "type": "string" },
+                        "before": {
+                          "anyOf": [
+                            { "type": "boolean" },
+                            { "type": "null" },
+                            { "type": "number" },
+                            { "type": "string" }
+                          ]
+                        },
+                        "beforeShown": { "type": "string" },
+                        "changePercent": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "number" }
+                          ]
+                        },
+                        "field": { "type": "string" },
+                        "label": { "type": "string" }
+                      },
+                      "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
+                    }
+                  },
+                  "create": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": { "type": "string" },
+                                "shown": { "type": "string" }
+                              },
+                              "required": ["label", "shown"]
+                            }
+                          },
+                          "title": { "type": "string" }
+                        },
+                        "required": ["fields", "title"]
+                      }
+                    ]
+                  },
+                  "createdAt": { "type": "string" },
+                  "hash": { "type": "string" },
+                  "id": { "type": "string" },
+                  "materials": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "type": "string" },
+                        "recordId": { "type": "string" },
+                        "title": { "type": "string" },
+                        "version": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "number" }
+                          ]
+                        }
+                      },
+                      "required": ["kind", "recordId", "title", "version"]
+                    }
+                  },
+                  "operation": { "type": "string" },
+                  "operationLabel": { "type": "string" },
+                  "outcome": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "at": { "type": "string" },
+                          "by": { "type": "string" },
+                          "note": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "onBehalfOf": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "resultOperationId": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          }
+                        },
+                        "required": ["at", "by", "note", "onBehalfOf", "resultOperationId"]
+                      }
+                    ]
+                  },
+                  "pluginId": { "type": "string" },
+                  "precedents": {
+                    "type": "object",
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "approvalId": { "type": "string" },
+                            "at": { "type": "string" },
+                            "fields": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "afterShown": { "type": "string" },
+                                  "beforeShown": { "type": "string" },
+                                  "label": { "type": "string" }
+                                },
+                                "required": ["afterShown", "beforeShown", "label"]
+                              }
+                            },
+                            "nowShown": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": { "type": "string" },
+                                      "shown": { "type": "string" }
+                                    },
+                                    "required": ["label", "shown"]
+                                  }
+                                },
+                                { "type": "null" }
+                              ]
+                            },
+                            "reason": {
+                              "anyOf": [
+                                { "type": "null" },
+                                { "type": "string" }
+                              ]
+                            },
+                            "state": { "type": "string" }
+                          },
+                          "required": ["approvalId", "at", "fields", "nowShown", "reason", "state"]
+                        }
+                      },
+                      "total": { "type": "number" }
+                    },
+                    "required": ["items", "total"]
+                  },
+                  "proposedReason": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "recordId": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "recordTitle": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "recordVersion": { "type": "number" },
+                  "requestedBy": { "type": "string" },
+                  "requestedByAi": { "type": "boolean" },
+                  "similar": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "assignee": {
+                                  "anyOf": [
+                                    { "type": "null" },
+                                    { "type": "string" }
+                                  ]
+                                },
+                                "matchedBy": { "type": "string" },
+                                "recordId": { "type": "string" },
+                                "status": {
+                                  "anyOf": [
+                                    { "type": "null" },
+                                    { "type": "string" }
+                                  ]
+                                },
+                                "title": { "type": "string" },
+                                "updatedAt": { "type": "string" }
+                              },
+                              "required": ["assignee", "matchedBy", "recordId", "status", "title", "updatedAt"]
+                            }
+                          },
+                          "outside": { "type": "string" },
+                          "typeLabel": { "type": "string" }
+                        },
+                        "required": ["items", "outside", "typeLabel"]
+                      }
+                    ]
+                  },
+                  "similarRequests": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "approvalId": { "type": "string" },
+                            "createdAt": { "type": "string" },
+                            "requestedBy": { "type": "string" },
+                            "sameSource": { "type": "boolean" },
+                            "title": { "type": "string" }
+                          },
+                          "required": ["approvalId", "createdAt", "requestedBy", "sameSource", "title"]
+                        }
+                      },
+                      { "type": "null" }
+                    ]
+                  },
+                  "skill": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": { "type": "string" },
+                                "size": { "type": "number" },
+                                "text": { "type": "string" }
+                              },
+                              "required": ["path", "size", "text"]
+                            }
+                          },
+                          "name": { "type": "string" },
+                          "place": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "placed": { "type": "boolean" },
+                          "superseded": { "type": "boolean" },
+                          "version": { "type": "string" },
+                          "viewerMayPlace": { "type": "boolean" }
+                        },
+                        "required": ["files", "name", "place", "placed", "superseded", "version", "viewerMayPlace"]
+                      }
+                    ]
+                  },
+                  "state": { "type": "string" },
+                  "systemLabel": { "type": "string" },
+                  "version": { "type": "number" },
+                  "viewerIsRequester": { "type": "boolean" },
+                  "viewerMayApprove": { "type": "boolean" }
+                },
+                "required": ["approver", "approverRule", "approverRuleLabel", "basis", "changes", "create", "createdAt", "hash", "id", "materials", "operation", "operationLabel", "outcome", "pluginId", "precedents", "proposedReason", "recordId", "recordTitle", "recordVersion", "requestedBy", "requestedByAi", "similar", "state", "systemLabel", "version", "viewerIsRequester", "viewerMayApprove"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" }
+                },
+                "required": ["id"]
+              }
+            ]
+          },
+          "existing": { "type": "boolean" },
+          "note": { "type": "string" },
+          "outcome": { "type": "string" }
+        },
+        "required": ["approval", "existing", "outcome"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -149,23 +1102,53 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "type": {
-            "type": "string"
-          },
-          "by": {
-            "type": "string"
-          },
+          "type": { "type": "string" },
+          "by": { "type": "string" },
           "state": {},
           "fields": {}
         },
-        "required": [
-          "type"
-        ],
+        "required": ["type"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "{ total, groups? } | { tooMany: true }"
+      },
+      "answer": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "count": { "type": "number" },
+                    "value": {
+                      "anyOf": [
+                        { "type": "boolean" },
+                        { "type": "null" },
+                        { "type": "number" },
+                        { "type": "string" }
+                      ]
+                    }
+                  },
+                  "required": ["count", "value"]
+                }
+              },
+              "total": { "type": "number" }
+            },
+            "required": ["total"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "tooMany": { "type": "boolean" }
+            },
+            "required": ["tooMany"]
+          }
+        ]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -181,27 +1164,56 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "type": {
-            "type": "string"
-          },
-          "field": {
-            "type": "string"
-          },
-          "by": {
-            "type": "string"
-          },
+          "type": { "type": "string" },
+          "field": { "type": "string" },
+          "by": { "type": "string" },
           "state": {},
           "fields": {}
         },
-        "required": [
-          "type",
-          "field"
-        ],
+        "required": ["type", "field"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "{ total, count, groups? } | { tooMany: true }"
+      },
+      "answer": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "count": { "type": "number" },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "count": { "type": "number" },
+                    "total": { "type": "number" },
+                    "value": {
+                      "anyOf": [
+                        { "type": "boolean" },
+                        { "type": "null" },
+                        { "type": "number" },
+                        { "type": "string" }
+                      ]
+                    }
+                  },
+                  "required": ["count", "total", "value"]
+                }
+              },
+              "total": { "type": "number" }
+            },
+            "required": ["count", "total"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "tooMany": { "type": "boolean" }
+            },
+            "required": ["tooMany"]
+          }
+        ]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -221,19 +1233,25 @@
             "minItems": 1,
             "maxItems": 200,
             "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "items": { "type": "string" }
           }
         },
-        "required": [
-          "ids"
-        ],
+        "required": ["ids"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "{ people: { [id]: name } }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "people": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          }
+        },
+        "required": ["people"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -255,6 +1273,16 @@
         "status": 200,
         "shape": "{ roles: string[] }"
       },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "required": ["roles"]
+      },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
@@ -269,44 +1297,101 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "type": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
+          "type": { "type": "string" },
+          "title": { "type": "string" },
           "requestId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{8,64}$"
           },
           "fields": {
             "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
+            "propertyNames": { "type": "string" },
             "additionalProperties": {}
           },
           "links": {
             "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
+            "propertyNames": { "type": "string" },
             "additionalProperties": {}
           },
-          "folder": {
-            "type": "string"
-          }
+          "folder": { "type": "string" }
         },
-        "required": [
-          "type",
-          "title",
-          "requestId"
-        ],
+        "required": ["type", "title", "requestId"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "{ record, reused? }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "record": {
+            "type": "object",
+            "properties": {
+              "actingFor": { "type": "string" },
+              "exceptionNotice": { "type": "string" },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    { "type": "boolean" },
+                    { "type": "null" },
+                    { "type": "number" },
+                    { "type": "string" }
+                  ]
+                }
+              },
+              "fromOldConnection": { "type": "boolean" },
+              "id": { "type": "string" },
+              "membersOnly": { "type": "boolean" },
+              "notice": { "type": "string" },
+              "path": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "string" }
+                ]
+              },
+              "personal": { "type": "boolean" },
+              "proposalNotice": { "type": "string" },
+              "reduced": { "type": "boolean" },
+              "reducedNotice": { "type": "string" },
+              "state": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "string" }
+                ]
+              },
+              "summary": { "type": "string" },
+              "title": { "type": "string" },
+              "type": { "type": "string" },
+              "typeVersion": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "number" }
+                ]
+              },
+              "updatedAt": { "type": "string" },
+              "version": { "type": "number" },
+              "waitCameBack": {
+                "type": "object",
+                "properties": {
+                  "overAt": { "type": "string" },
+                  "waitedSince": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  }
+                },
+                "required": ["overAt", "waitedSince"]
+              },
+              "waitOver": { "type": "boolean" }
+            },
+            "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
+          },
+          "reused": { "type": "boolean" }
+        },
+        "required": ["record"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -322,25 +1407,29 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string"
-          },
+          "name": { "type": "string" },
           "input": {
             "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
+            "propertyNames": { "type": "string" },
             "additionalProperties": {}
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "{ answer }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "answer": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": ["answer"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -369,6 +1458,110 @@
       "output": {
         "status": 200,
         "shape": "WorkListAnswer"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "works": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "can": {
+                  "type": "object",
+                  "properties": {
+                    "confirm": { "type": "boolean" },
+                    "drop": { "type": "boolean" },
+                    "stop": { "type": "boolean" }
+                  },
+                  "required": ["confirm", "drop", "stop"]
+                },
+                "checkerId": { "type": "string" },
+                "cloud": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "cloudWait": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "conversationId": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "createdAt": { "type": "string" },
+                "doneWhen": { "type": "string" },
+                "due": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "goal": { "type": "string" },
+                "id": { "type": "string" },
+                "inputs": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "inputsHidden": { "type": "number" },
+                "kind": { "type": "string" },
+                "line": { "type": "string" },
+                "place": { "type": "string" },
+                "progress": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "done": { "type": "number" },
+                        "step": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        },
+                        "total": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "number" }
+                          ]
+                        },
+                        "unit": { "type": "string" }
+                      },
+                      "required": ["done", "step", "total", "unit"]
+                    }
+                  ]
+                },
+                "requesterId": { "type": "string" },
+                "result": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "runner": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "source": { "type": "string" },
+                "state": { "type": "string" },
+                "title": { "type": "string" },
+                "updatedAt": { "type": "string" },
+                "version": { "type": "number" }
+              },
+              "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
+            }
+          }
+        },
+        "required": ["works"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -413,16 +1606,107 @@
             "pattern": "^[A-Za-z0-9_-]{1,100}$"
           }
         },
-        "required": [
-          "words",
-          "doneWhen",
-          "ref"
-        ],
+        "required": ["words", "doneWhen", "ref"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "WorkView"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "can": {
+            "type": "object",
+            "properties": {
+              "confirm": { "type": "boolean" },
+              "drop": { "type": "boolean" },
+              "stop": { "type": "boolean" }
+            },
+            "required": ["confirm", "drop", "stop"]
+          },
+          "checkerId": { "type": "string" },
+          "cloud": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "cloudWait": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "conversationId": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "createdAt": { "type": "string" },
+          "doneWhen": { "type": "string" },
+          "due": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "goal": { "type": "string" },
+          "id": { "type": "string" },
+          "inputs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "inputsHidden": { "type": "number" },
+          "kind": { "type": "string" },
+          "line": { "type": "string" },
+          "place": { "type": "string" },
+          "progress": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "done": { "type": "number" },
+                  "step": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "total": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "number" }
+                    ]
+                  },
+                  "unit": { "type": "string" }
+                },
+                "required": ["done", "step", "total", "unit"]
+              }
+            ]
+          },
+          "requesterId": { "type": "string" },
+          "result": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "runner": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "source": { "type": "string" },
+          "state": { "type": "string" },
+          "title": { "type": "string" },
+          "updatedAt": { "type": "string" },
+          "version": { "type": "number" }
+        },
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -456,15 +1740,107 @@
             ]
           }
         },
-        "required": [
-          "workId",
-          "version"
-        ],
+        "required": ["workId", "version"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "WorkView"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "can": {
+            "type": "object",
+            "properties": {
+              "confirm": { "type": "boolean" },
+              "drop": { "type": "boolean" },
+              "stop": { "type": "boolean" }
+            },
+            "required": ["confirm", "drop", "stop"]
+          },
+          "checkerId": { "type": "string" },
+          "cloud": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "cloudWait": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "conversationId": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "createdAt": { "type": "string" },
+          "doneWhen": { "type": "string" },
+          "due": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "goal": { "type": "string" },
+          "id": { "type": "string" },
+          "inputs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "inputsHidden": { "type": "number" },
+          "kind": { "type": "string" },
+          "line": { "type": "string" },
+          "place": { "type": "string" },
+          "progress": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "done": { "type": "number" },
+                  "step": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "total": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "number" }
+                    ]
+                  },
+                  "unit": { "type": "string" }
+                },
+                "required": ["done", "step", "total", "unit"]
+              }
+            ]
+          },
+          "requesterId": { "type": "string" },
+          "result": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "runner": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "source": { "type": "string" },
+          "state": { "type": "string" },
+          "title": { "type": "string" },
+          "updatedAt": { "type": "string" },
+          "version": { "type": "number" }
+        },
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -490,15 +1866,107 @@
             "maximum": 9007199254740991
           }
         },
-        "required": [
-          "workId",
-          "version"
-        ],
+        "required": ["workId", "version"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "WorkView"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "can": {
+            "type": "object",
+            "properties": {
+              "confirm": { "type": "boolean" },
+              "drop": { "type": "boolean" },
+              "stop": { "type": "boolean" }
+            },
+            "required": ["confirm", "drop", "stop"]
+          },
+          "checkerId": { "type": "string" },
+          "cloud": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "cloudWait": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "conversationId": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "createdAt": { "type": "string" },
+          "doneWhen": { "type": "string" },
+          "due": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "goal": { "type": "string" },
+          "id": { "type": "string" },
+          "inputs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "inputsHidden": { "type": "number" },
+          "kind": { "type": "string" },
+          "line": { "type": "string" },
+          "place": { "type": "string" },
+          "progress": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "done": { "type": "number" },
+                  "step": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "total": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "number" }
+                    ]
+                  },
+                  "unit": { "type": "string" }
+                },
+                "required": ["done", "step", "total", "unit"]
+              }
+            ]
+          },
+          "requesterId": { "type": "string" },
+          "result": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "runner": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "source": { "type": "string" },
+          "state": { "type": "string" },
+          "title": { "type": "string" },
+          "updatedAt": { "type": "string" },
+          "version": { "type": "number" }
+        },
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -519,14 +1987,107 @@
             "maxLength": 40
           }
         },
-        "required": [
-          "workId"
-        ],
+        "required": ["workId"],
         "additionalProperties": false
       },
       "output": {
         "status": 200,
         "shape": "WorkView"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "can": {
+            "type": "object",
+            "properties": {
+              "confirm": { "type": "boolean" },
+              "drop": { "type": "boolean" },
+              "stop": { "type": "boolean" }
+            },
+            "required": ["confirm", "drop", "stop"]
+          },
+          "checkerId": { "type": "string" },
+          "cloud": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "cloudWait": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "conversationId": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "createdAt": { "type": "string" },
+          "doneWhen": { "type": "string" },
+          "due": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "goal": { "type": "string" },
+          "id": { "type": "string" },
+          "inputs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "inputsHidden": { "type": "number" },
+          "kind": { "type": "string" },
+          "line": { "type": "string" },
+          "place": { "type": "string" },
+          "progress": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "done": { "type": "number" },
+                  "step": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "total": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "number" }
+                    ]
+                  },
+                  "unit": { "type": "string" }
+                },
+                "required": ["done", "step", "total", "unit"]
+              }
+            ]
+          },
+          "requesterId": { "type": "string" },
+          "result": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "runner": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "source": { "type": "string" },
+          "state": { "type": "string" },
+          "title": { "type": "string" },
+          "updatedAt": { "type": "string" },
+          "version": { "type": "number" }
+        },
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"

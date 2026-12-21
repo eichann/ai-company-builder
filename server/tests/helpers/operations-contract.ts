@@ -11,11 +11,15 @@ import { readFileSync, writeFileSync } from 'fs'
 import { dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { OPERATIONS } from '../../src/services/operations/registry'
+import { answerShapes } from './operation-answers'
 import { PLUGIN_BRIDGE_REFUSED } from '../../shared/types/plugin-bridge'
 
 export const CONTRACT_FILE = resolve(dirname(fileURLToPath(import.meta.url)), '../../../shared/types/operations-contract.json')
 
+let shapes: ReturnType<typeof answerShapes> | null = null
+
 export function contractNow() {
+  const answers = shapes ??= answerShapes(OPERATIONS.map(o => o.name))
   return {
     operations: OPERATIONS.map(o => ({
       name: o.name,
@@ -23,13 +27,18 @@ export function contractNow() {
       surfaces: [...o.surfaces],
       input: z.toJSONSchema(o.input, { io: 'input', unrepresentable: 'any' }),
       output: o.output,
+      // Its fields: which are there, and what kind of value each is (a new one is fine; one gone or changed is not).
+      answer: answers[o.name],
       // The door's one refusal; past it, the operation's own service may answer its own (VERSION_CONFLICT, NOT_ALLOWED…).
       refusals: [PLUGIN_BRIDGE_REFUSED.code],
     })),
   }
 }
 
-export const contractText = () => JSON.stringify(contractNow(), null, 2) + '\n'
+/** One line per value kind and per list of names, so a field added or gone reads as one line of the diff. */
+export const contractText = () => JSON.stringify(contractNow(), null, 2)
+  .replace(/\{\s+"type": "(\w+)"\s+\}/g, '{ "type": "$1" }')
+  .replace(/"required": \[([^\]]*)\]/g, (_, names: string) => `"required": [${names.trim().replace(/\s+/g, ' ')}]`) + '\n'
 export const committedText = () => readFileSync(CONTRACT_FILE, 'utf8')
 
 if (process.argv.includes('--update')) {
