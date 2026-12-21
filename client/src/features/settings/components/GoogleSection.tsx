@@ -74,7 +74,8 @@ export function GoogleSection({ companyId }: { companyId: string }) {
             )}
             {message && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{message}</p>}
           </Card>
-          {view.account && <CalendarOthersCard companyId={companyId} />}
+          {/* Shown without a permission too: a list kept from before stays removable. */}
+          <CalendarOthersCard companyId={companyId} />
           {view.archive && (
             <Card className="space-y-2 p-5" data-testid="google-archive">
               <p className="text-body font-medium">{GOOGLE_FEATURE_LABEL.inbox_archive}</p>

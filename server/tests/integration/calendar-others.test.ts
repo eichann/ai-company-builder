@@ -14,7 +14,7 @@
  * - the member's permission revoked, the company's 「予定と議事録を読む」 off, the AI stopped → nothing read;
  * - nothing is kept but the addresses: no title in any table or log line.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -197,7 +197,15 @@ describe('the member\'s list of other people\'s calendars', () => {
   })
 })
 
+/** 佐藤's list as each read test expects it (each test runs alone too). */
+function listForSato() {
+  db.prepare("DELETE FROM calendar_picks WHERE company_id = ? AND user_id = 'co-sato'").run(CO)
+  const at = ts()
+  for (const c of [GOOGLE_SEED.colleague, MENTOR_FB]) db.prepare('INSERT INTO calendar_picks (company_id, user_id, calendar, added_at) VALUES (?, ?, ?, ?)').run(CO, 'co-sato', c, at)
+}
+
 describe('GET /api/records-ai/calendar/others', () => {
+  beforeEach(listForSato)
   it('titles and times where Google shows details, times only where it shows free/busy — never a description, a guest or a link', async () => {
     const before = google.requests.length
     const r = await others(await tokenOf('co-sato'))
@@ -272,11 +280,13 @@ describe('GET /api/records-ai/calendar/others', () => {
     }
   })
 
-  it('a span that is not instants with a zone, empty, over 31 days or too far is refused before Google', async () => {
+  it('a span that is not instants with a zone, not a real date, empty, over 31 days or too far is refused before Google', async () => {
     const token = await tokenOf('co-sato')
     const before = google.requests.length
     for (const q of ['', '?from=2026-12-21T00:00&to=2026-12-22T00:00', span('2026-12-22T00:00', '2026-12-21T00:00'),
-      span('2026-12-01T00:00', '2027-01-01T00:01'), span('2027-06-01T00:00', '2027-06-02T00:00')]) {
+      span('2026-12-01T00:00', '2027-01-01T00:01'), span('2027-06-01T00:00', '2027-06-02T00:00'),
+      // A date that does not exist is refused, never read as the next day.
+      span('2027-02-29T00:00', '2027-03-02T00:00')]) {
       expect((await others(token, q)).status, q).toBe(400)
     }
     expect(otherAsks(before)).toEqual([])
@@ -297,6 +307,7 @@ describe('GET /api/records-ai/calendar/others', () => {
 })
 
 describe('the operation calendar.others (the phone\'s entrance)', () => {
+  beforeEach(listForSato)
   it('answers the same view as the member, and a taken-off calendar is no longer read', async () => {
     const r = await call('co-sato', 'POST', `${C()}/phone/ops/calendar.others`, { from: J('2026-12-21T00:00'), to: J('2026-12-26T00:00') })
     expect(r.status, r.text).toBe(200)

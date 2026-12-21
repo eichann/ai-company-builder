@@ -43,9 +43,7 @@ export function CalendarOthersCard({ companyId }: { companyId: string }) {
         時間だけ見られる人は時間だけ、見られなくなった人は読みません。
       </p>
       {error && <p role="alert" className="text-small text-danger-text">{error}</p>}
-      {view && view.domain === null ? (
-        <p className="text-small text-text-muted">会社の Google が用意されていないため、まだ使えません。</p>
-      ) : view && (
+      {view && (
         <>
           <ul className="space-y-1">
             {view.calendars.map(c => (
@@ -55,6 +53,9 @@ export function CalendarOthersCard({ companyId }: { companyId: string }) {
               </li>
             ))}
           </ul>
+          {view.domain === null ? (
+            <p className="text-small text-text-muted">会社の Google が用意されていないため、いまは追加できません。</p>
+          ) : (
           <form
             className="flex flex-wrap items-center gap-2 pt-1"
             onSubmit={e => { e.preventDefault(); if (address.trim()) void change(() => addCalendarOther(companyId, address.trim()), () => setAddress('')) }}
@@ -66,6 +67,7 @@ export function CalendarOthersCard({ companyId }: { companyId: string }) {
             />
             <Button size="sm" type="submit" disabled={busy || full || !address.trim()}>追加する</Button>
           </form>
+          )}
           {full && <p className="text-small text-text-muted">{view.max} 人まで入れられます。使わない人を外すと追加できます。</p>}
         </>
       )}

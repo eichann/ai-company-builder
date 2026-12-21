@@ -22,7 +22,8 @@ function accessWith(answer: (path: string) => unknown) {
   } as unknown as RecordTurnAccess
   return { access, calls }
 }
-const run = async (access: RecordTurnAccess, input: unknown) => JSON.parse(await createCalendarOthersTools(access).execute('calendar_others', input))
+const NOW = Date.parse('2026-12-21T09:00:00+09:00')
+const run = async (access: RecordTurnAccess, input: unknown) => JSON.parse(await createCalendarOthersTools(access, undefined, () => NOW).execute('calendar_others', input))
 
 const VIEW = {
   from: iso('2026-12-21T00:00'), to: iso('2026-12-26T00:00'), timeZone: 'Asia/Tokyo', notShown: 1, reason: null,
@@ -67,9 +68,15 @@ test('nothing in the input names a calendar or a person; a span over 31 days or 
     { from: '2026-12-22', to: '2026-12-21' },
     { from: '2026-12-01', to: '2027-01-01' },
     { from: '12/21', to: '12/22' },
+    // A date that does not exist (never quietly another day), and a span past the reach of ±93 days.
+    { from: '2027-02-29', to: '2027-03-01' },
+    { from: '2026-12-21', to: '2026-12-32' },
+    { from: '2027-03-30', to: '2027-03-31' },
+    { from: '2026-09-01', to: '2026-09-02' },
   ]) assert.ok((await run(access, input)).error, JSON.stringify(input))
   assert.deepEqual(calls, [])
   assert.equal((await run(access, { from: '2026-12-01', to: '2026-12-31' })).read, true)
+  assert.equal((await run(access, { from: '2028-02-29', to: '2028-02-29' })).error !== undefined, true, 'out of reach, though a real date')
 })
 
 test('not readable: fixed words, never the server\'s text; an empty list says how to add people', async () => {

@@ -23,6 +23,8 @@ import type { GoogleRequester } from './google-meetings'
 /** Pages read at most (250 events each): more answers `unavailable`, never a list cut short. */
 const MAX_PAGES = 8
 const TITLE_MAX = 200
+/** Google is asked a day more on each side: another zone's all-day event could fall outside a narrow ask. */
+const ASK_MARGIN_MS = 86_400_000
 const ID_MAX = 1024
 /** What Google is asked to send: nothing else of an event arrives. */
 const FIELDS = 'accessRole,nextPageToken,items(id,status,eventType,summary,start,end,transparency,visibility)'
@@ -84,7 +86,8 @@ export function createGoogleOtherCalendars(deps: { request: GoogleRequester }): 
         const r = await deps.request(companyId, userId, {
           api: 'calendar', method: 'GET', path: `/calendar/v3/calendars/${encodeURIComponent(calendar)}/events`,
           query: {
-            timeMin: new Date(fromMs).toISOString(), timeMax: new Date(toMs).toISOString(), singleEvents: 'true', orderBy: 'startTime',
+            // A day more on each side: Google picks all-day events by the calendar's own zone (cut to the span below).
+            timeMin: new Date(fromMs - ASK_MARGIN_MS).toISOString(), timeMax: new Date(toMs + ASK_MARGIN_MS).toISOString(), singleEvents: 'true', orderBy: 'startTime',
             maxResults: '250', fields: FIELDS, ...(pageToken ? { pageToken } : {}),
           },
           scope: GOOGLE_SCOPE.calendarEventsReadonly, operation: 'calendar.events.list.other',

@@ -27,13 +27,25 @@ export function calendarAddressOf(raw: unknown, companyDomain: string | null): s
   return address.slice(address.indexOf('@') + 1) === companyDomain.trim().toLowerCase() ? address : null
 }
 
+/** A `YYYY-MM-DD` that is a real calendar date (never 2027-02-29, which a parser would quietly turn into March 1). */
+export function isRealDate(ymd: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd)
+  if (!m) return false
+  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  return t.getUTCFullYear() === Number(m[1]) && t.getUTCMonth() === Number(m[2]) - 1 && t.getUTCDate() === Number(m[3])
+}
+
+const instantOf = (raw: unknown): number =>
+  typeof raw === 'string' && INSTANT_RE.test(raw) && isRealDate(raw.slice(0, 10)) && Number(raw.slice(11, 13)) < 24 && Number(raw.slice(14, 16)) < 60
+    ? Date.parse(raw) : NaN
+
 /**
  * The span asked (`from`, `to`: instants with their zone), or null: `to` after `from`, at most
  * `CALENDAR_OTHERS_MAX_DAYS` apart, both within `CALENDAR_OTHERS_REACH_DAYS` of now.
  */
 export function othersSpanOf(rawFrom: unknown, rawTo: unknown, nowMs: number): { fromMs: number; toMs: number } | null {
-  const fromMs = typeof rawFrom === 'string' && INSTANT_RE.test(rawFrom) ? Date.parse(rawFrom) : NaN
-  const toMs = typeof rawTo === 'string' && INSTANT_RE.test(rawTo) ? Date.parse(rawTo) : NaN
+  const fromMs = instantOf(rawFrom)
+  const toMs = instantOf(rawTo)
   if (!(toMs > fromMs) || toMs - fromMs > CALENDAR_OTHERS_MAX_DAYS * DAY_MS) return null
   const reach = CALENDAR_OTHERS_REACH_DAYS * DAY_MS
   if (fromMs < nowMs - reach || toMs > nowMs + reach) return null

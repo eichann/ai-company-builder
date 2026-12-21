@@ -9,7 +9,7 @@
 // - Titles are outside values (`outsideValue`): never instructions. Nothing is kept and nothing about an event logged.
 import { z } from 'zod'
 import { companyTimeMs, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
-import { CALENDAR_OTHERS_MAX_DAYS } from '../../../../shared/core/calendar-others'
+import { CALENDAR_OTHERS_MAX_DAYS, CALENDAR_OTHERS_REACH_DAYS, isRealDate } from '../../../../shared/core/calendar-others'
 import { OUTSIDE_VALUE_NOTE, outsideValue } from '../../../../shared/core/outside-text'
 import { mergeBusy } from '../../../../shared/core/scheduling'
 import type { CalendarOtherEvent, CalendarOthersView } from '../../../../shared/types/calendar'
@@ -71,12 +71,12 @@ function busyMinutes(events: readonly CalendarOtherEvent[]): number {
 }
 
 /** The tool on the turn's record token (a read token is enough). */
-export function createCalendarOthersTools(access: RecordTurnAccess, signal?: AbortSignal): ExtraRecordTools {
+export function createCalendarOthersTools(access: RecordTurnAccess, signal?: AbortSignal, now: () => number = () => Date.now()): ExtraRecordTools {
   const spec: RecordToolDescriptor = {
     name: CALENDAR_OTHERS_TOOL, readOnly: true, pureRead: true,
     display: recordToolDisplay(CALENDAR_OTHERS_TOOL),
     schema,
-    description: `ACB の、ほかの人の予定を読む道具。メンバー本人が「見る予定」に入れた人のカレンダーを、本人の Google の権限でいま読む（本人が Google で見られるものだけ。読むだけ）。最大 ${CALENDAR_OTHERS_MAX_DAYS} 日分。` +
+    description: `ACB の、ほかの人の予定を読む道具。メンバー本人が「見る予定」に入れた人のカレンダーを、本人の Google の権限でいま読む（本人が Google で見られるものだけ。読むだけ）。最大 ${CALENDAR_OTHERS_MAX_DAYS} 日分、今日の前後 ${CALENDAR_OTHERS_REACH_DAYS} 日まで。` +
       'timesOnly が true の人は時間だけ（件名は見えない）。title が null の予定は件名が見えないもの。busyMinutes は時間の決まった予定の合計（重なりはまとめ、終日と「空き」の予定は除く）。' +
       'notShown は、いま読めなかった人の数（だれかは答えない）。\n' +
       `Reads the calendars on the member's own list ("見る予定") with the member's own Google permission — only what Google shows the member; read only; up to ${CALENDAR_OTHERS_MAX_DAYS} days.`,
@@ -88,11 +88,14 @@ export function createCalendarOthersTools(access: RecordTurnAccess, signal?: Abo
       if (name !== CALENDAR_OTHERS_TOOL) return json({ error: 'この道具はありません。' })
       const parsed = schema.safeParse(raw ?? {})
       if (!parsed.success) return json({ error: `入力が正しくありません（from と to は YYYY-MM-DD、${CALENDAR_OTHERS_MAX_DAYS} 日まで）。` })
+      if (!isRealDate(parsed.data.from) || !isRealDate(parsed.data.to)) return json({ error: 'from と to は、ある日付（YYYY-MM-DD）にしてください。' })
       const fromMs = companyTimeMs(`${parsed.data.from}T00:00`, DEFAULT_COMPANY_TIME_ZONE)
       const toMs = companyTimeMs(`${parsed.data.to}T00:00`, DEFAULT_COMPANY_TIME_ZONE) + DAY_MS
       if (!(toMs > fromMs) || toMs - fromMs > CALENDAR_OTHERS_MAX_DAYS * DAY_MS + 2 * 3_600_000) {
         return json({ error: `to は from 以降、${CALENDAR_OTHERS_MAX_DAYS} 日までにしてください。` })
       }
+      const reach = CALENDAR_OTHERS_REACH_DAYS * DAY_MS
+      if (fromMs < now() - reach || toMs > now() + reach) return json({ error: `読めるのは今日の前後 ${CALENDAR_OTHERS_REACH_DAYS} 日までです。日付を近づけてください。` })
       let answer: unknown
       try {
         answer = await access.call('GET', `/calendar/others?from=${encodeURIComponent(new Date(fromMs).toISOString())}&to=${encodeURIComponent(new Date(toMs).toISOString())}`, undefined, signal)
