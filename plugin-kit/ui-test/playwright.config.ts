@@ -22,6 +22,8 @@ export default defineConfig({
   projects: [
     { name: 'smoke', testDir: here, testMatch: 'smoke.spec.ts' },
     ...(specs ? [{ name: 'plugin', testDir: specs, testMatch: '**/*.spec.ts' }] : []),
+    // Never self/: a test there runs this project, and would run itself without end.
+    ...(process.env.ACB_KIT_SHOTS ? [{ name: 'shots', testDir: here, testMatch: 'shots.spec.ts', testIgnore: '**/self/**' }] : []),
     // The demo's script (acb-kit test-ui finds demo/script.yaml), played in the exported HTML.
     ...(process.env.ACB_KIT_DEMO ? [{ name: 'demo', testDir: here, testMatch: 'demo.spec.ts' }] : []),
   ],
