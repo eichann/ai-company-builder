@@ -6,11 +6,10 @@
  */
 import { canonicalJson } from './contract'
 import { packageFunctions } from './compute-engine'
-import { createFakeBridge } from './fake-bridge'
+import { createFakeBridge, STATUS } from './fake-bridge'
 import type { Loaded } from './load'
 import type { AcceptanceCase } from './real/cases'
 
-const STATUS: Record<string, number> = { forbidden: 403, 'bad-request': 400, conflict: 409, 'not-found': 404, unavailable: 503 }
 /**
  * {record:<id>} / {user:<id>} in a case, read against the sample itself (the ids are the sample's); one the sample
  * does not have is a problem, as on the test company (control.ts `fill`).

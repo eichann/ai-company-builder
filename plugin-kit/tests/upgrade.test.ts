@@ -81,6 +81,34 @@ test('できる人・始められる状態がせまくなる変更は、落と�
   assert.match(c.notes.join('\n'), /「reopen」: 始められる状態から won が外れます/)
 })
 
+const AI_DRAFT = (from: string) => `  draft_plan: { label: 次の一手の案を出す, ${from}who: [ai], args: { next_step: text }, via: [run] }\n`
+const aiTurnNotes = (notes: string[]) => notes.filter(n => n.includes('AI の番'))
+
+test('人の番だった状態が新しい版で「AI の番」になる時は、型・状態・その操作の名前を言う（落とさない）', () => {
+  const c = compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [open], ')])
+  assert.deepEqual(c.breaking, [])
+  assert.equal(aiTurnNotes(c.notes).length, 1, c.notes.join('\n'))
+  assert.match(c.notes.join('\n'), /型「deal」の状態「open（進めている）」が、新しく「AI の番」になります（AI だけの操作 draft_plan が/)
+  // From any state: every state a person was working in, not the final ones nor the one that was the AI's already.
+  assert.equal(aiTurnNotes(compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('')]).notes).length, 1)
+  // An action that was for a person too, now the AI's alone.
+  assert.match(aiTurnNotes(compareDeal(['who: [assignee, ai], args: { next_step: text }', 'who: [ai], args: { next_step: text }']).notes).join(), /set_next/)
+})
+
+test('「あなたの番」から消えると言うのは、そこに出る型（work）だけ', () => {
+  const before = packageOf(SAMPLE_DIR)
+  const after = packageOf(nextVersion(SAMPLE_DIR, { 'types/deal.md': [V2, [SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [open], ')]] }))
+  const asWork = (p: typeof before) => ({ ...p, types: { ...p.types, deal: { ...p.types.deal, implements: ['bundle', 'work'] } } })
+  assert.doesNotMatch(aiTurnNotes(compareVersions(before, after).notes).join(), /あなたの番/)
+  assert.match(aiTurnNotes(compareVersions(asWork(before), asWork(after)).notes).join(), /「あなたの番」に出ている記録は、入れ替えた時にそこから消えます/)
+})
+
+test('前から AI の番の状態・人もできる操作・新しく足した状態なら、「AI の番になる」とは言わない', () => {
+  assert.deepEqual(aiTurnNotes(compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [after_meeting], ')]).notes), [])
+  assert.deepEqual(aiTurnNotes(compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [open], ').replace('[ai]', '[assignee, ai]')]).notes), [])
+  assert.deepEqual(aiTurnNotes(compareDeal(['states: [open,', 'states: [open, planning,'], [SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [planning], ')]).notes), [])
+})
+
 async function run(o: Omit<UpgradeOptions, 'say'>) {
   const lines: Array<{ mark: Mark; text: string }> = []
   const good = await upgradeTest({ ...o, say: (mark, text) => lines.push({ mark, text }) })
