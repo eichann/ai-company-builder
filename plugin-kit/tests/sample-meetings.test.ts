@@ -4,12 +4,14 @@
  */
 import { strict as assert } from 'node:assert'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { checkFolder } from '../src/checker'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import { meetingProblems } from '../src/real/meetings'
+import { client } from '../src/real/api'
+import { makeMeetings, meetingProblems, practiceGoogle } from '../src/real/meetings'
 import { runStep } from '../src/real/run-step'
 import { startRealWorld } from '../src/real/world'
 import { sampleDataProblems, typesWithCore, type SampleData, type SampleRecord } from '../src/sample-data'
@@ -49,6 +51,8 @@ test('会議の見本は本物の道で入る: 出た人だけに見え、要約
       meeting(1, { links: { bundle: 'deal-000001' } }),
       // The same title, found but not read; older than the server looks back.
       meeting(2, { state: 'arrived', held: { daysAgo: 30, attendees: ['u-tamura', 'u-mori'] }, fields: {}, links: {} }),
+      // Linked to a meeting: made after it, by somebody who attended.
+      { id: 'task-000001', type: 'task', title: '見積もりを作る', state: 'todo', fields: { assignee: 'u-tamura' }, links: { meeting: 'meeting-000001' } },
     )),
   })
   t.after(() => w.close())
@@ -59,6 +63,10 @@ test('会議の見本は本物の道で入る: 出た人だけに見え、要約
   assert.deepEqual(read.links.filter((l: { name: string }) => l.name === 'bundle').map((l: { record: { id: string } }) => l.record.id), [w.recordIds['deal-000001']])
   assert.equal((await get('u-mori', 'meeting-000001')).record, undefined)
   assert.equal((await get('u-mori', 'meeting-000002')).record.state, 'arrived')
+
+  const task = await get('u-tamura', 'task-000001')
+  assert.deepEqual(task.links.map((l: { record: { id: string } }) => l.record.id), [w.recordIds['meeting-000001']])
+  assert.equal((await get('u-mori', 'task-000001')).record, undefined)
 
   const days = (r: { fields: { meeting_at: string } }) => Math.floor((Date.now() - Date.parse(r.fields.meeting_at)) / 86_400_000)
   assert.deepEqual([days(read.record), days((await get('u-mori', 'meeting-000002')).record)], [1, 2])
@@ -74,8 +82,9 @@ test('会議の見本は本物の道で入る: 出た人だけに見え、要約
 
 test('run-step の AI は、案件につながった会議の要約を読める（議事録の本文を読む道具は、アプリと同じく無い）', { timeout: 600_000 }, async () => {
   let seen = ''
+  const lines: string[] = []
   const good = await runStep({
-    pluginDir: dir, fixturePath: saved('step', sampleWith(meeting(1))), step: 'reflect_meeting', record: 'deal-000002', minutes: 1, say: () => {},
+    pluginDir: dir, fixturePath: saved('step', sampleWith(meeting(1))), step: 'reflect_meeting', record: 'deal-000002', minutes: 1, say: (_mark, text) => lines.push(text),
     ai: async job => {
       const call = async (name: string, args: object) => {
         const r = await fetch(job.url, { method: 'POST', headers: { authorization: `Bearer ${job.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
@@ -90,6 +99,7 @@ test('run-step の AI は、案件につながった会議の要約を読める�
     },
   })
   assert.ok(seen.includes(SUMMARY), seen)
+  assert.ok(lines.some(l => l.startsWith('設定「approval_amount」は入れていません')), 'what the test company could not be given, or the core changed, is told')
   assert.equal(good, true)
 })
 
@@ -99,7 +109,7 @@ test('案件の担当が会議に出ていなければ、run-step はだれを�
     /会議「meeting-000001」.*担当「u-tamura」が出席者にいない.*held\.attendees に「u-tamura」を足してください/)
 })
 
-test('テスト会社に入れられない会議は、作る前に理由と直し方を言う', () => {
+test('テスト会社に入れられない会議は、作る前に理由と直し方を言う', async () => {
   const problem = (more: Partial<SampleRecord>) => meetingProblems(sampleWith(meeting(1, more))).join('\n')
   assert.equal(problem({}), '')
   assert.match(problem({ held: undefined }), /会議には held.*が要ります/)
@@ -107,6 +117,25 @@ test('テスト会社に入れられない会議は、作る前に理由と直�
   assert.match(problem({ fields: {} }), /要約 fields\.summary_text が要ります/)
   assert.match(problem({ state: 'reading' }), /読み終えた会議（read）だけ/)
   assert.match(problem({ state: 'arrived', fields: {} }), /まとまりにつなげません/)
+  await assert.rejects(startRealWorld({ pluginDir: dir, fixturePath: saved('unusable', sampleWith(meeting(1, { fields: {} }))) }), /要約 fields\.summary_text が要ります/)
+})
+
+test('サーバーが練習用でない Google を案内したら、そこへは何も送らずに止まる', async t => {
+  let asked = 0
+  const listen = async (answer: (path: string) => unknown) => {
+    const s = createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(answer(q.url ?? ''))) })
+    await new Promise<void>(ok => s.listen(0, '127.0.0.1', ok))
+    t.after(() => s.close())
+    return `http://127.0.0.1:${(s.address() as { port: number }).port}`
+  }
+  const elsewhere = await listen(() => { asked++; return {} })
+  const base = await listen(path => (path.endsWith('/connect') ? { data: { authorizeUrl: `${elsewhere}/o/oauth2/v2/auth` } } : { data: {} }))
+  const data = sampleWith(meeting(1))
+  await assert.rejects(makeMeetings({
+    base, api: '/api', owner: client(base, null), sessions: new Map([['u-tamura', { cookie: '', token: '', userId: 'x' }]]), googleUrl: await listen(() => ({})),
+    meetings: practiceGoogle(data, Date.now(), base).meetings, data, recordIds: {}, notes: [],
+  }), /練習用の Google を使っていません/)
+  assert.equal(asked, 0)
 })
 
 test('held の書き間違いは check で分かり、下見の会議の日時は、開いた時から数える', () => {

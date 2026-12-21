@@ -111,10 +111,12 @@ export async function makeMeetings(i: MeetingsInput): Promise<void> {
   for (const person of going) {
     must(await client(i.googleUrl, null)('POST', '/__fake/sign-in', { email: emailOf(person) }), `${person} が練習用の Google に入る`)
     const start = must(await as(person)('POST', `${api}/me/google/connect`, { features: ['minutes'] }), `${person} が Google をつなぐ`)
+    // The kit itself has no outside guard: only the practice Google is ever asked.
+    if (new URL(start.authorizeUrl).origin !== new URL(i.googleUrl).origin) throw new Error('サーバーが練習用の Google を使っていません。外へは何も送らずに止めました')
     const consent = await fetch(start.authorizeUrl, { redirect: 'manual' })
     const back = consent.headers.get('location')
     if (!back?.startsWith(`${base}/`)) throw new Error(`${person} の Google の許可が戻ってきませんでした（HTTP ${consent.status}）`)
-    const done = await fetch(back)
+    const done = await fetch(back, { redirect: 'manual' })
     if (!done.ok) throw new Error(`${person} の Google の許可を保存できませんでした（HTTP ${done.status}）`)
     // Which meetings the AI reads is the sample's to say, not a newcomer's default.
     must(await as(person)('PUT', `${api}/me/minutes/auto-read`, { mode: 'off' }), `${person} の自動で読む設定`)
@@ -123,6 +125,7 @@ export async function makeMeetings(i: MeetingsInput): Promise<void> {
   for (const m of i.meetings) {
     const { rec, reader } = m
     const me = as(reader)
+    if (m.bundle && !i.recordIds[m.bundle]) throw new Error(`${rec.id} をつなぐ「${m.bundle}」が、まだ作れていません（「${m.bundle}」が会議につながる記録を先に要るため、輪になっています）`)
     if (!i.recordIds[rec.id]) must(await me('POST', `${api}/me/minutes/check`, {}), `${rec.id} を予定から見つける`)
     const found = must(await me('POST', `${api}/records/query`, { type: MEETING_TYPE, limit: 200 }), `${rec.id} を探す`)
     const hit = ((found.records ?? found.items ?? []) as Array<{ id: string; fields: Record<string, unknown> }>).find(x => Date.parse(String(x.fields.meeting_at)) === Date.parse(m.start))

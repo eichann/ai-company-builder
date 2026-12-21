@@ -468,10 +468,20 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
   const targetsOf = (rec: (typeof data.records)[number]) => Object.values(rec.links ?? {}).flatMap(t => (Array.isArray(t) ? t : [t]))
   const pending = data.records.filter(r => !importedTypes.has(r.type) && r.type !== MEETING_TYPE)
   const toMake = pending.length
-  while (pending.length) {
-    const ready = pending.filter(rec => targetsOf(rec).every(t => recordIds[t]))
-    if (ready.length === 0) throw new Error(`つながり先がまだ無いので作れない記録があります（輪になっているか、見本にない記録を指しています）: ${pending.map(r => r.id).join(', ')}`)
-    for (const rec of ready) {
+  const meetingsOf = (rec: (typeof data.records)[number]) => data.records.filter(r => r.type === MEETING_TYPE && targetsOf(rec).includes(r.id))
+  /** The kit's owner makes a record — or, for one linked to meetings, somebody who attended them all: nobody else sees a meeting. */
+  const makerOf = (rec: (typeof data.records)[number]): Req => {
+    const meetings = meetingsOf(rec)
+    if (!meetings.length) return owner
+    const all = data.people.map(p => p.id).filter(p => meetings.every(m => m.held?.attendees.includes(p)))
+    const who = all.find(p => p === rec.fields?.assignee) ?? all[0]
+    if (!who) throw new Error(`${rec.id} がつながる会議 ${meetings.map(m => m.id).join(', ')} の全部に出た人がいません。会議を見られる人が作るので、held.attendees に同じ人を1人足してください`)
+    return client(base, sessions.get(who)!)
+  }
+  /** Every record whose targets are there, until none is left or the rest waits for a meeting. */
+  const makeReady = async () => {
+    const next = () => pending.filter(rec => targetsOf(rec).every(t => recordIds[t]))
+    for (let ready = next(); ready.length; ready = next()) for (const rec of ready) {
       pending.splice(pending.indexOf(rec), 1)
       const def = types.get(rec.type)
       const fields: Record<string, unknown> = {}
@@ -485,19 +495,23 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
         fields[name] = valueOf(f.kind, v)
       }
       const links = Object.fromEntries(Object.entries(rec.links ?? {}).map(([name, t]) => [name, Array.isArray(t) ? t.map(x => recordIds[x]) : recordIds[t]]))
-      const where = def?.placeFollows && links[def.placeFollows] ? {} : { place: 'company' }
-      const made = must(await owner('POST', `${api}/records/item`, { type: rec.type, title: rec.title, fields, links, ...where }), `${rec.id} を作る`)
+      // What comes from a meeting is its people's: the core refuses a place for it.
+      const where = (def?.placeFollows && links[def.placeFollows]) || meetingsOf(rec).length ? {} : { place: 'company' }
+      const made = must(await makerOf(rec)('POST', `${api}/records/item`, { type: rec.type, title: rec.title, fields, links, ...where }), `${rec.id} を作る`)
       const created: { id: string; state: string } = made.record
       recordIds[rec.id] = created.id
       await placeInState(created.id, created.state, rec)
     }
   }
-  if (toMake) say(`記録を作りました: ${toMake} 件`)
-  // Last: a meeting belongs to a まとまり that is there, and may move it on.
+  await makeReady()
+  // Then the meetings (one belongs to a まとまり that is there, and may move it on), then what links to a meeting.
   if (i.google) {
     await makeMeetings({ base, api, owner, sessions, googleUrl: i.google.url, meetings: i.google.meetings, data, recordIds, notes: i.notes })
     say(`会議を入れました: ${i.google.meetings.length} 件`)
+    await makeReady()
   }
+  if (pending.length) throw new Error(`つながり先がまだ無いので作れない記録があります（輪になっているか、見本にない記録を指しています）: ${pending.map(r => r.id).join(', ')}`)
+  if (toMake) say(`記録を作りました: ${toMake} 件`)
   // The server stamps every change with its own clock, and the kit writes nothing behind it (no SQL).
   const aged = data.records.filter(r => r.movedDaysAgo)
   if (aged.length) i.notes.push(`movedDaysAgo はテスト会社では使えません（どの記録も、いま動いたことになります）: ${aged.map(r => r.id).join(', ')}`)
