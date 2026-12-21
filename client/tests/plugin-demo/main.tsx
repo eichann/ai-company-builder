@@ -16,6 +16,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../../src/i18n'
 import '../../src/index.css'
+import './guide.css'
 import { useAppStore } from '../../src/stores/appStore'
 import { useAuthStore } from '../../src/stores/authStore'
 import { AppShell } from '../../src/app/AppShell'
@@ -27,6 +28,7 @@ import { pluginTabId } from '../../src/features/plugins/model'
 import { screensOfPackage } from '../../electron/features/plugins/screens'
 import { summaryView } from '../../shared/record-views'
 import { installElectronAPI, type ElectronAPI } from '../ui/fixtures/electron-api'
+import type { ChatSession } from '../../shared/chat-history'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
 import { createWorld } from '../../../plugin-kit/src/world'
@@ -130,7 +132,7 @@ const draftOf = (s: SheetRequest, state: OutboundMailView['state'] = 'draft'): O
 }
 async function settleSheet(outcome: 'sent' | 'discarded') {
   const s = sheets.current
-  if (!s) return
+  if (!s || s.by !== bridge.viewer) return
   await player.settle(s.runId, s.waitId, outcome === 'sent' ? (s.action === 'approve' ? 'approved' : 'sent') : 'discarded')
   sheetPressed(outcome === 'sent' ? (s.action === 'approve' ? '承認する' : '送る') : 'この下書きを捨てる')
   // The card says it was sent for a moment, then closes (only itself: another run's may have opened meanwhile).
@@ -229,7 +231,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     let body: unknown = null
     try { body = JSON.parse(typeof init?.body === 'string' ? init.body : '') } catch { /* not ours */ }
     const text = lastUserText(body)
-    return consultTurn(data.consult.find(c => text.includes(c.q)))
+    return consultTurn(data.consult.find(c => c.q === text))
   }
   return json({})
 }
@@ -245,6 +247,8 @@ const recordCard = (recordId: string) => {
   const fields = Object.entries(got.value.record.fields).filter(([, v]) => v != null && v !== '').map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, value: String(v) }))
   return { record: { ...view, typeLabel: def?.label ?? got.value.record.type }, version: got.value.record.version, fields, history: [], links: [] }
 }
+/** とまり's one conversation, kept for this page only. */
+let tomariSession: ChatSession = { id: 'tomari-demo0000000000000000000000', companyId: COMPANY, title: 'とまり', messages: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() } as unknown as ChatSession
 const api: Partial<ElectronAPI> = {
   getDepartments: async () => ({ success: true, data: [] }),
   sparseGetExclusions: async () => ({ success: true, enabled: false, excluded: [] }) as never,
@@ -285,8 +289,8 @@ const api: Partial<ElectronAPI> = {
   // とまり, shown as to a member who has it on: its conversation starts empty and answers the scripted questions too.
   openTomari: async () => ({ offered: true, conversationId: 'tomari-demo0000000000000000000000' }),
   getTomariView: async () => ({ memo: [], compactions: [], health: 'ok', readOnly: false, revision: 1 }),
-  getTomariSession: async () => null,
-  saveTomariSession: async () => ({ status: 'saved', revision: 1 }) as never,
+  getTomariSession: async () => tomariSession,
+  saveTomariSession: async (_c, session) => { tomariSession = session; return { status: 'saved', revision: 1 } as never },
   flushTomariSession: () => ({ status: 'saved', revision: 1 }) as never,
   // The chat: the real panel over a mocked chat server (above).
   getChatServerInfo: async () => ({ port: PORT, authToken: 'demo' }),
@@ -316,6 +320,8 @@ const me = data.sample.people.find(p => p.id === bridge.viewer) ?? data.sample.p
 /** Look as this person: the bridge's viewer and the app's signed-in member are always the same one. */
 function viewAs(userId: string) {
   bridge.viewAs(userId)
+  // A confirmation is its run's owner's alone: the one still open waits for them to be the one looking again.
+  if (sheets.current && sheets.current.by !== userId) { waitingSheets.unshift(sheets.current); setSheet(null) }
   const p = data.sample.people.find(x => x.id === userId)
   if (p && useAuthStore.getState().user?.id !== p.id) {
     markAgentLogNoticeSeen(p.id)
@@ -346,6 +352,9 @@ foldChatList()
 
 // --- The guide: the script walked step by step (the only part of the page that is not ACB) -----------------------
 interface Note { step: number; stepTitle: string; screen: string; text: string; at: string }
+/** The viewer's notes outlive ［最初から］ (a reload); this tab's alone. */
+const NOTES_KEY = `acb-kit-demo-notes:${data.plugin.id}`
+const keptNotes = (): Note[] => { try { return JSON.parse(sessionStorage.getItem(NOTES_KEY) ?? '[]') as Note[] } catch { return [] } }
 
 /** The plugin frame of a step's screen, once it is in the page. */
 function frameOf(step: DemoStep): HTMLIFrameElement | null {
@@ -360,7 +369,7 @@ function frameOf(step: DemoStep): HTMLIFrameElement | null {
 async function showScreen(step: DemoStep) {
   const ctx = step.screen.hello.context as { slot?: string; recordId?: string } | undefined
   if (ctx?.slot === 'record_section' && ctx.recordId) {
-    document.querySelector<HTMLButtonElement>('[data-destination-strip] button:not([data-destination^="plugin:"])')?.click()
+    document.querySelector<HTMLButtonElement>('[data-destination-strip] button:not([data-destination^="plugin:"]):not([data-destination="tomari"])')?.click()
     await runCommand('record.open', { recordId: ctx.recordId })
   } else document.querySelector<HTMLButtonElement>(`[data-destination="${pluginTabId(REF)}"]`)?.click()
 }
@@ -440,10 +449,11 @@ function Guide() {
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [pressed, setPressed] = useState(false)
-  const [notes, setNotes] = useState<Note[]>([])
+  const [notes, setNotes] = useState<Note[]>(keptNotes)
   const [note, setNote] = useState('')
   const step = data.steps[index]
   const press = step.press
+  useEffect(() => { try { sessionStorage.setItem(NOTES_KEY, JSON.stringify(notes)) } catch { /* a file page may have none */ } }, [notes])
 
   // Entering a step: its viewer, its screen, its button marked, what it shows checked; a press (by the viewer or by
   // ［次へ］) checks what the script says is seen after it.
@@ -532,10 +542,10 @@ function Guide() {
   }
 
   return (
-    <aside id="demo-guide" data-pressed={pressed ? 'true' : 'false'} aria-label="デモの案内" style={{ width: 290, position: 'relative', zIndex: 2147483000 }} className="flex shrink-0 flex-col gap-3 overflow-y-auto border-r border-border bg-surface-sunken p-3 text-body text-text">
+    <aside id="demo-guide" data-pressed={pressed ? 'true' : 'false'} aria-label="デモの案内" className="demo-guide flex shrink-0 flex-col gap-3 overflow-y-auto bg-surface-sunken p-3 text-body text-text">
       <div className="flex items-center gap-2">
         <span className="shrink-0 whitespace-nowrap rounded-pill bg-text px-2 text-caption font-semibold text-surface">デモ</span>
-        <span className="text-caption text-text-muted">どこにもつながりません。右は本物の ACB の画面です</span>
+        <span className="text-caption text-text-muted">どこにもつながりません。ほかは本物の ACB の画面です</span>
       </div>
       <h1 className="text-title font-semibold">{data.title}</h1>
       <section className="rounded-card border border-border bg-surface-raised p-3" aria-live="polite">
@@ -584,9 +594,9 @@ function Guide() {
 function Page() {
   const pluginPreview = useSyncExternalStore(cb => { openings.listeners.add(cb); return () => { openings.listeners.delete(cb) } }, () => openings.current)
   return (
-    <div className="flex h-screen">
+    <div className="demo-page">
       <Guide />
-      <div className="relative min-w-0 flex-1"><AppShell pluginPreview={pluginPreview} /></div>
+      <div className="demo-acb"><AppShell pluginPreview={pluginPreview} /></div>
       <SendSheet />
     </div>
   )

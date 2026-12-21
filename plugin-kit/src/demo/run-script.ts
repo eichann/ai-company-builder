@@ -237,6 +237,7 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
       const where = `consult の ${i + 1} 番目`
       if (!(isObj(c) && str(c.q) && str(c.a) && str(c.q)!.length <= 2000 && str(c.a)!.length <= 4000)) { problems.push(`${where}: { q: 問い, a: 答え } で書きます（問いは 2000 字、答えは 4000 字まで）`); return }
       for (const k of Object.keys(c)) if (!['q', 'a', 'does'].includes(k)) problems.push(`${where}: 「${k}」は consult の項目にありません（q・a・does）`)
+      if (consult.some(x => x.q === str(c.q))) problems.push(`${where}: 同じ問いが2つあります（問いの文で答えを選ぶので、1つにします）`)
       const does: ConsultDoes[] = []
       const ctx: Ctx = { loaded, dir: dirname(scriptPath), file: 'script.yaml', out: problems, sources, deliverables: 0, drafts: 0, recordType: null }
       if (c.does !== undefined && !Array.isArray(c.does)) problems.push(`${where}: does は道具の並び（- tool: 候補を出す …）で書きます`)

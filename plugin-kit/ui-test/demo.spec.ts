@@ -76,6 +76,22 @@ test('デモは本物の ACB の画面: 左に「とまり」、右に「AIへ�
   await expect(page.locator('[data-destination-strip] [data-destination="tomari"]')).toBeVisible({ timeout: settleMs })
   await expect(page.locator('.cm-content').first()).toBeVisible()
   await expect(page.locator('[data-destination-strip] [data-destination^="plugin:"]')).toBeVisible()
+  // とまり opens as a working conversation, not as one that could not be read.
+  await page.locator('[data-destination-strip] [data-destination="tomari"]').click()
+  await expect(page.getByText('とまりが覚えていること').first()).toBeAttached()
+  await expect(page.getByText('会話を読み込めませんでした')).toHaveCount(0)
+})
+
+test('窓を狭くしても（1024・390）、案内は上に移り、ACB の画面が幅いっぱいに見える', async ({ page }) => {
+  await openDemo(page)
+  await stepIs(page, 0)
+  for (const width of [1024, 390]) {
+    await page.setViewportSize({ width, height: 850 })
+    const guide = (await page.locator('#demo-guide').boundingBox())!
+    expect(guide.width).toBe(width)
+    expect(guide.height).toBeLessThan(300)
+    await expect(page.getByRole('button', { name: '次へ' })).toBeVisible()
+  }
 })
 
 test('光っているボタンを見る人が自分で押しても、台本どおりに進む', async ({ page }) => {
@@ -90,8 +106,12 @@ test('光っているボタンを見る人が自分で押しても、台本ど�
       if (step.press && 'sheet' in step.press) {
         // The core's own confirmation, as a member presses it: ［確かめて送る］, then ［この内容で送る］.
         await expect(sheetButton(page, '確かめて送る')).toBeEnabled({ timeout: settleMs })
-        await sheetButton(page, '確かめて送る').click()
-        await sheetButton(page, 'この内容で送る').click()
+        if (step.press.sheet === 'やめる') await page.locator(SHEET).getByRole('button', { name: '閉じる' }).click()
+        else if (step.press.sheet === 'この下書きを捨てる') await sheetButton(page, '捨てる').click()
+        else {
+          await sheetButton(page, '確かめて送る').click()
+          await sheetButton(page, 'この内容で送る').click()
+        }
       } else {
         const target = step.consult ? page.locator('#consult-asks [data-acb-demo-target]') : frame.locator('[data-acb-demo-target]')
         await expect(target).toHaveCount(1, { timeout: settleMs })
@@ -198,6 +218,10 @@ test('感想は画面ごとに残り、JSON のファイルとして手元に書
     [2, 'AI の案がどこから来たのか知りたい'],
   ])
   expect(body.notes.every((n: { screen: string }) => n.screen.length > 0)).toBe(true)
+  // ［最初から］ starts the demo again and keeps what the viewer wrote.
+  await page.getByRole('button', { name: '最初から' }).click()
+  await stepIs(page, 0)
+  await expect(page.getByText('2 件', { exact: true })).toBeVisible()
   expect(requests).toEqual([])
 })
 

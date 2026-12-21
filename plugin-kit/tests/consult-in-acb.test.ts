@@ -127,6 +127,10 @@ test('相談の台本の道具（does）は、約束どおりの show か、AI �
   assert.ok((await problems(variant(t => t.replace('action: set_angle, args: { angle: 借りる側と貸す側の両方から（続いたお店の例を入れる） }', 'action: back_to_topic')))).some(p => /AI ができる操作ではありません/.test(p)))
 })
 
+test('相談の台本に、同じ問いは2つ書けない（問いの文で答えと道具を選ぶため）', async () => {
+  assert.ok((await problems(variant(t => t.replace('  - q: 収録の前日までに、人がやることは？', '  - q: この3案で、いちばん弱いところは？')))).some(p => /同じ問いが2つあります/.test(p)))
+})
+
 test('書き出したデモのプラグインの画面には、相談の台本（問いと答え）が入っていない', async () => {
   const html = await buildDemo({ dir: DIR, data: DATA, script: demoScriptFor(DIR, existsSync)! })
   const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1].replace(/\\u003c/g, '<'))
