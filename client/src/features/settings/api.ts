@@ -202,8 +202,8 @@ export function moveEnvKeyToServer(companyId: string, rootPath: string, name: st
 
 /** 「クラウドで動かす」: whether the member's own subscription is connected to their cloud runner (never the login). */
 export type CloudRunnerReads = ElectronPort<'getCloudRunnerStatus'>
-/** ［クラウドに自分の契約をつなぐ］ (main opens the runner's page in the browser). */
-export type CloudRunnerOutbound = ElectronPort<'connectCloudRunner'>
+/** ［クラウドに自分の契約をつなぐ］ (main opens the runner's page in the browser) and ［つながりを切る］. */
+export type CloudRunnerOutbound = ElectronPort<'connectCloudRunner' | 'disconnectCloudRunner'>
 
 export function getCloudRunnerStatus(companyId: string, reads: CloudRunnerReads = window.electronAPI) {
   return reads.getCloudRunnerStatus(companyId)
@@ -211,6 +211,10 @@ export function getCloudRunnerStatus(companyId: string, reads: CloudRunnerReads 
 
 export function connectCloudRunner(companyId: string, outbound: CloudRunnerOutbound = window.electronAPI) {
   return outbound.connectCloudRunner(companyId)
+}
+
+export function disconnectCloudRunner(companyId: string, outbound: CloudRunnerOutbound = window.electronAPI) {
+  return outbound.disconnectCloudRunner(companyId)
 }
 
 /** Asking the company server about the member's Slack permission (no token ever reaches the app). */

@@ -288,12 +288,19 @@ Object.assign(window, {
     } : {}),
     // 「クラウドで動かす」: not connected until ［クラウドに自分の契約をつなぐ］ was pressed (main would open the runner's page);
     // the press is counted on the window (`cloudConnectPressed`), and the next read answers connected.
-    getCloudRunnerStatus: async () => ({
-      success: true,
-      data: (window as unknown as { cloudConnectPressed?: number }).cloudConnectPressed
-        ? { setUp: true, connected: true, cli: 'claude', expiresAt: '2027-01-20T00:00:00.000Z', quotaWaitUntil: null, lastRunAt: null }
-        : { setUp: true, connected: false, cli: null, expiresAt: null, quotaWaitUntil: null, lastRunAt: null },
-    }),
+    // `cloudDisconnectPressed`: disconnected, the cloud not reached yet. `?cloud=unanswered`: the cloud does not answer.
+    getCloudRunnerStatus: async () => {
+      const w = window as unknown as { cloudConnectPressed?: number; cloudDisconnectPressed?: number }
+      const none = { setUp: true, connected: false, cli: null, expiresAt: null, quotaWaitUntil: null, lastRunAt: null, removing: false }
+      if (w.cloudDisconnectPressed) return { success: true, data: { ...none, removing: true } }
+      if (params.get('cloud') === 'unanswered') return { success: false, offline: false, error: 'いまは確かめられませんでした。', unanswered: true }
+      return { success: true, data: w.cloudConnectPressed ? { ...none, connected: true, cli: 'claude', expiresAt: '2027-01-20T00:00:00.000Z' } : none }
+    },
+    disconnectCloudRunner: async () => {
+      const w = window as unknown as { cloudDisconnectPressed?: number }
+      w.cloudDisconnectPressed = (w.cloudDisconnectPressed ?? 0) + 1
+      return { success: true, removed: false }
+    },
     connectCloudRunner: async () => {
       const w = window as unknown as { cloudConnectPressed?: number }
       w.cloudConnectPressed = (w.cloudConnectPressed ?? 0) + 1

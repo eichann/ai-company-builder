@@ -48,6 +48,7 @@ export interface CloudHandoverDeps {
 /** Why the cloud did not take the run, in the member's words (the PC's run goes on). */
 const NOT_HANDED: Record<string, string> = {
   CLOUD_NOT_SET_UP: 'クラウドの実行係がまだ使えるようになっていません。このまま PC で進めます。',
+  NOT_CONNECTED: 'クラウドに、あなたの AI の契約がつながっていません。このまま PC で進めます。',
   AI_STOPPED: '管理者が AI の動きを止めています。再開されるまで使えません。',
   QUOTA_WAIT: 'クラウドで使える量が尽きているため、このまま PC で進めます。',
   NIGHT_LIMIT: '今日クラウドで動かせる回数か時間の上限に達しています。このまま PC で進めます。',

@@ -50,6 +50,7 @@ const LATER_TABLES = [
   'ai_cloud_limits',
   // Each member's runner number, and the runner records to remove when they leave.
   'ai_cloud_member_runners',
+  'ai_cloud_member_disconnects',
   'ai_cloud_runner_removals',
   'ai_job_run_steps',
   // agent-browser.md 「ブラウザ操作」: the company setting, members' own modes and the history.

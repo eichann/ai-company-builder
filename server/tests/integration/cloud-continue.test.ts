@@ -85,11 +85,12 @@ function meeting(title: string, at: number): string {
 }
 
 /** The cloud as this test sets it up: a dispatch with a fake starter, and the hand-over over the real run core. */
-function cloud(script?: Parameters<typeof fakeCloudRunnerStarter>[0]) {
+function cloud(script?: Parameters<typeof fakeCloudRunnerStarter>[0], hasRunner?: () => boolean) {
   const starter = fakeCloudRunnerStarter(script ?? (r => ({ accepted: true, runnerId: 'runner-cc-alice', externalStartId: `start-${r.deliveryId}` })))
   const dispatch = createCloudDispatch({
     companyData, deliveries, starter, transactions: sqliteTransactions(db), clock, ids: randomIds,
     tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo', memberOf: (co, user) => services.access.memberOf(co, user),
+    ...(hasRunner ? { hasRunner } : {}),
     aiStops: member => services.agentStops.policyFor(member), limitsOf: co => companyCloudLimits(deliveries, co), log: { info: () => {}, warn: () => {} },
   })
   const handover = createCloudHandover({
@@ -290,6 +291,14 @@ describe('手渡し：PC が自分で実行権を返し、クラウドが同じ�
     expect(handover.handOver(alice() as Json, run.id, { generation: run.generation })).toMatchObject({ ok: false, body: { code: 'AI_STOPPED' } })
     expect(handover.writeStep(alice() as Json, run.id, { generation: run.generation, key: meetings[0], note: 'x' })).toMatchObject({ ok: false, body: { code: 'AI_STOPPED' } })
     expect(openDeliveries()).toHaveLength(0)
+  })
+
+  it('クラウドのつながりを切った人の実行は渡さない（PC のまま進む）', async () => {
+    const { run } = await pcRunning()
+    const { handover } = cloud(undefined, () => false)
+    expect(handover.handOver(alice() as Json, run.id, { generation: run.generation })).toMatchObject({ ok: false, body: { code: 'HANDOVER_REFUSED', reason: 'NOT_CONNECTED' } })
+    expect(openDeliveries()).toEqual([])
+    expect((await as('cc-alice', 'POST', `/ai-runs/${run.id}/renew`, { generation: run.generation })).status).toBe(200)
   })
 
   it('クラウドが使えない設定・1日の上限なら渡さない（PC のまま）', async () => {

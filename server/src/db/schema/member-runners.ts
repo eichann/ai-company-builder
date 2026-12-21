@@ -35,6 +35,21 @@ const TABLES = `
 `
 
 /**
+ * The runners a member disconnected themselves whose removal is not confirmed: what their settings say until it is
+ * (「まだ消えたと確かめられていません」). Kept apart from the marks, which name nobody; it goes with the membership, and with the
+ * runner's confirmation.
+ */
+export const memberRunnerDisconnectSchema = `
+    CREATE TABLE IF NOT EXISTS ai_cloud_member_disconnects (
+      company_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      runner_id TEXT NOT NULL,
+      PRIMARY KEY (company_id, user_id, runner_id),
+      FOREIGN KEY (user_id, company_id) REFERENCES memberships(user_id, company_id) ON DELETE CASCADE
+    );
+`
+
+/**
  * Made once. The members of that day keep the number the builds before gave them; anyone without a row afterwards (joined, or
  * back after leaving) gets a new one when they first connect — so this must never fill the table a second time. Those who had
  * left already are marked where a delivery or a quota wait of theirs says a runner of theirs was used.

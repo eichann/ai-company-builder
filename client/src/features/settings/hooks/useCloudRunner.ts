@@ -1,9 +1,9 @@
 // 「クラウドで動かす」: whether the member's own subscription is connected to their cloud runner, and the wait after
 // ［クラウドに自分の契約をつなぐ］ (the browser does the rest; we ask again every 3 s for 15 min, the page's own life).
 import { useCallback, useRef, useState } from 'react'
-import { CLOUD_RUNNER_OPENED_TEXT, type MyCloudRunner } from '../../../../shared/cloud-runner'
+import { CLOUD_RUNNER_DISCONNECT, CLOUD_RUNNER_OPENED_TEXT, type MyCloudRunner } from '../../../../shared/cloud-runner'
 import { useInterval } from '../../../shared/hooks/useInterval'
-import { connectCloudRunner, getCloudRunnerStatus } from '../api'
+import { connectCloudRunner, disconnectCloudRunner, getCloudRunnerStatus } from '../api'
 
 const POLL_MS = 3000
 const WAIT_MS = 15 * 60 * 1000
@@ -13,6 +13,8 @@ const connectedOf = (d: MyCloudRunner | null) => !!d && d.setUp && d.connected
 export function useCloudRunner(companyId: string) {
   const [data, setData] = useState<MyCloudRunner | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** The cloud itself did not answer: the login can still be asked to be removed. */
+  const [unanswered, setUnanswered] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   /** While waiting for the browser (not connected before): when to give up. */
@@ -24,6 +26,7 @@ export function useCloudRunner(companyId: string) {
     const mine = ++asked.current
     const r = await getCloudRunnerStatus(companyId)
     if (mine !== asked.current) return { success: false as const, offline: false, error: '' }
+    setUnanswered(!r.success && r.unanswered === true)
     if (r.success) { setData(r.data); setError(null) } else setError(r.error)
     return r
   }, [companyId])
@@ -45,6 +48,12 @@ export function useCloudRunner(companyId: string) {
     })
   }, waiting ? POLL_MS : null)
 
+  /** ［読み直す］: what an earlier press said is over (the screen says what is true now). */
+  const refresh = useCallback(async () => {
+    setMessage(null)
+    await reload()
+  }, [reload])
+
   const connect = useCallback(async () => {
     setBusy(true)
     try {
@@ -59,5 +68,21 @@ export function useCloudRunner(companyId: string) {
     }
   }, [companyId, data])
 
-  return { loadRef, data, error, message, busy, waiting: waiting !== null, connect, reload }
+  const disconnect = useCallback(async () => {
+    setBusy(true)
+    setWaiting(null)
+    setMessage(null)
+    try {
+      const r = await disconnectCloudRunner(companyId)
+      // Shown from the answer at once (the read after it may fail); read again either way: a press whose answer was lost may
+      // have been taken.
+      if (r.success) setData({ setUp: true, connected: false, cli: null, expiresAt: null, quotaWaitUntil: null, lastRunAt: null, removing: !r.removed })
+      await reload()
+      setMessage(!r.success ? r.error : r.removed ? CLOUD_RUNNER_DISCONNECT.removed : CLOUD_RUNNER_DISCONNECT.notYet)
+    } finally {
+      setBusy(false)
+    }
+  }, [companyId, reload])
+
+  return { loadRef, data, error, unanswered, message, busy, waiting: waiting !== null, connect, disconnect, reload: refresh }
 }

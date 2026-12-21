@@ -84,7 +84,7 @@ import type { ReplyPageConsultation, ReplyPageSaveResult } from './reply-pages'
 import type { GoogleRelayResult, GoogleRelayService } from './google'
 import type { DriveOverwriteDecisionResult, DriveTrustedFoldersResult, DriveUntrustResult } from './drive-overwrite'
 import type { SlackConnectResult, SlackFeature, SlackStatusResult } from './slack'
-import type { CloudRunnerConnectResult, CloudRunnerStatusResult } from './cloud-runner'
+import type { CloudRunnerConnectResult, CloudRunnerDisconnectResult, CloudRunnerStatusResult } from './cloud-runner'
 import type { RecordThreadResult } from './threads'
 import type { PluginBridgeAnswer } from './plugin-bridge-ops'
 import type { PluginPackageRef } from './plugin-bridge'
@@ -1015,6 +1015,8 @@ export interface IpcInvokeChannels {
   'cloudRunner:status': { args: [companyId: string]; result: CloudRunnerStatusResult }
   /** Opens the runner's connect page in the system browser (the URL never comes back). */
   'cloudRunner:connect': { args: [companyId: string]; result: CloudRunnerConnectResult }
+  /** ［つながりを切る］: the runner removes the member's login (`removed` only once it confirmed). */
+  'cloudRunner:disconnect': { args: [companyId: string]; result: CloudRunnerDisconnectResult }
   // The Slack connection (「Slack で許可」, slack-connector.md): the app holds no token; the sign-in URL stays in main.
   'slack:status': { args: [companyId: string]; result: SlackStatusResult }
   /** Opens Slack's sign-in page in the system browser (the URL never comes back). */
@@ -1662,6 +1664,7 @@ export interface ElectronAPI {
   // 「クラウドで動かす」 (設定): whether the member's subscription is connected, and ［クラウドに自分の契約をつなぐ］.
   getCloudRunnerStatus: Invoke<'cloudRunner:status'>
   connectCloudRunner: Invoke<'cloudRunner:connect'>
+  disconnectCloudRunner: Invoke<'cloudRunner:disconnect'>
   // The Slack connection (設定 → Slack): the member's view only, never a token or the sign-in URL.
   getSlackStatus: Invoke<'slack:status'>
   connectSlack: Invoke<'slack:connect'>

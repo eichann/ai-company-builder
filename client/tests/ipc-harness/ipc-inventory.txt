@@ -127,6 +127,7 @@ contract.invoke claudeSignIn:cancel
 contract.invoke claudeSignIn:openPage
 contract.invoke claudeSignIn:start
 contract.invoke cloudRunner:connect
+contract.invoke cloudRunner:disconnect
 contract.invoke cloudRunner:status
 contract.invoke codex:status
 contract.invoke companySetup:defaultParentFolder
@@ -578,6 +579,7 @@ contract.type ElectronAPI.deleteOwnBrokerKey = deleteOwnBrokerKey: Invoke<'broke
 contract.type ElectronAPI.discardBrowserRecording = discardBrowserRecording: Invoke<'browserRecording:discard'>
 contract.type ElectronAPI.discardJobCandidate = discardJobCandidate: Invoke<'jobProposals:discard'>
 contract.type ElectronAPI.discardOutboundMail = discardOutboundMail: Invoke<'outboundMail:discard'>
+contract.type ElectronAPI.disconnectCloudRunner = disconnectCloudRunner: Invoke<'cloudRunner:disconnect'>
 contract.type ElectronAPI.disconnectGoogle = disconnectGoogle: Invoke<'google:disconnect'>
 contract.type ElectronAPI.disconnectSlack = disconnectSlack: Invoke<'slack:disconnect'>
 contract.type ElectronAPI.dismissAppLinkServer = dismissAppLinkServer: Invoke<'appLink:dismissServer'>
@@ -1162,6 +1164,7 @@ contract.type IpcInvokeChannels.'claudeSignIn:cancel' = 'claudeSignIn:cancel': {
 contract.type IpcInvokeChannels.'claudeSignIn:openPage' = 'claudeSignIn:openPage': { args: []; result: boolean }
 contract.type IpcInvokeChannels.'claudeSignIn:start' = 'claudeSignIn:start': { args: [root?: string]; result: ClaudeSignInResult }
 contract.type IpcInvokeChannels.'cloudRunner:connect' = 'cloudRunner:connect': { args: [companyId: string]; result: CloudRunnerConnectResult }
+contract.type IpcInvokeChannels.'cloudRunner:disconnect' = 'cloudRunner:disconnect': { args: [companyId: string]; result: CloudRunnerDisconnectResult }
 contract.type IpcInvokeChannels.'cloudRunner:status' = 'cloudRunner:status': { args: [companyId: string]; result: CloudRunnerStatusResult }
 contract.type IpcInvokeChannels.'codex:status' = 'codex:status': { args: []; result: CodexStatus }
 contract.type IpcInvokeChannels.'companySetup:defaultParentFolder' = 'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: string } }
@@ -1618,6 +1621,7 @@ main.handle claudeSignIn:cancel @ features/settings/ipc.ts ()
 main.handle claudeSignIn:openPage @ features/settings/ipc.ts ()
 main.handle claudeSignIn:start @ features/settings/ipc.ts (root?: string)
 main.handle cloudRunner:connect @ features/cloud-runner/ipc.ts (companyId: unknown)
+main.handle cloudRunner:disconnect @ features/cloud-runner/ipc.ts (companyId: unknown)
 main.handle cloudRunner:status @ features/cloud-runner/ipc.ts (companyId: unknown)
 main.handle codex:status @ features/settings/ipc.ts ()
 main.handle companySetup:defaultParentFolder @ features/company-setup/ipc.ts ()
@@ -2068,6 +2072,8 @@ preload discardJobCandidate -> invoke jobProposals:discard($0, $1)
 preload discardJobCandidate : (companyId: string, candidateId: string) => Promise<JobCandidateDiscardResult>
 preload discardOutboundMail -> invoke outboundMail:discard($0, $1)
 preload discardOutboundMail : (companyId: string, messageId: string) => Promise<OutboundMailResult>
+preload disconnectCloudRunner -> invoke cloudRunner:disconnect($0)
+preload disconnectCloudRunner : (companyId: string) => Promise<CloudRunnerDisconnectResult>
 preload disconnectGoogle -> invoke google:disconnect($0)
 preload disconnectGoogle : (companyId: string) => Promise<GoogleStatusResult>
 preload disconnectSlack -> invoke slack:disconnect($0)
