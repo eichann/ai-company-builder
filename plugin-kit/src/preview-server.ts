@@ -9,6 +9,7 @@ import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract
 import { packageFunctions } from './compute-engine'
 import { createFakeBridge } from './fake-bridge'
 import type { Loaded } from './load'
+import { clockScript } from './sample-clock'
 
 const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
@@ -100,6 +101,15 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number }
   const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions) })
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
+  /** The sample's 「きょう」, before a screen's own scripts: a file under its folder, the only place its policy lets a script be. */
+  const { today } = loaded.data
+  const CLOCK = 'ui/__acb-kit-today.js'
+  if (today) files.set(CLOCK, Buffer.from(clockScript(today)))
+  const withClock = (html: string) => {
+    const tag = `<script src="${prefix}${CLOCK.slice('ui/'.length)}"></script>`
+    // First in the page, after its doctype (before it, the browser would lay the screen out by its old rules).
+    return html.replace(/<head(?:\s[^>]*)?>|^\s*<!doctype[^>]*>(?![\s\S]*<head[\s>])|^(?![\s\S]*<(?:head|!doctype)[\s>])/i, h => h + tag)
+  }
   const prefix = `/__plugin/${manifest.id}/${manifest.version}/ui/`
   let origin = ''
 
@@ -150,7 +160,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number }
           'referrer-policy': 'no-referrer',
           'cache-control': 'no-store',
         })
-        return res.end(Buffer.from(bytes))
+        return res.end(today && ext === 'html' ? withClock(Buffer.from(bytes).toString('utf8')) : Buffer.from(bytes))
       }
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
       res.end('not found')
