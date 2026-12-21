@@ -1,0 +1,26 @@
+/* お礼のメール: 左に手紙、右にいっしょに送る物と、送る所。 */
+.letter-page { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 32px; align-items: start; max-width: 980px; }
+.letter { position: relative; padding: 24px 32px 32px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); }
+.letter header { display: grid; gap: 4px; padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid var(--color-border); }
+.letter header div { display: grid; grid-template-columns: 44px 1fr; gap: 8px; }
+.letter header span { color: var(--color-text-muted); font-size: 12px; line-height: 1.85; }
+.letter header b { font-weight: 600; }
+.letter p { white-space: pre-line; line-height: 1.9; }
+.letter p + p { margin-top: 1em; }
+.stamp { position: absolute; right: 24px; bottom: 24px; padding: 4px 14px; border: 2px solid var(--color-success-icon); border-radius: 6px; color: var(--color-success-text); font-weight: 700; transform: rotate(-4deg); }
+.letter-side { display: grid; gap: 24px; }
+.goes-with li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 0; border-top: 1px solid var(--color-border); }
+.goes-with ul { margin-top: 8px; }
+.goes-with .icon { margin-top: 3px; color: var(--color-text-subtle); }
+.goes-with [data-ready] .icon { color: var(--color-success-icon); }
+.goes-with div { display: grid; line-height: 1.45; }
+.goes-with b { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.goes-with span { font-size: 12px; color: var(--color-text-muted); }
+.goes-with .btn span { font-size: 13px; color: inherit; }
+.send-box { display: grid; gap: 10px; padding: 18px; border-radius: 12px; background: var(--color-surface-sunken); }
+.send-box > p { font-size: 13px; color: var(--color-text-muted); }
+.send-box h2 { display: flex; align-items: center; gap: 8px; }
+.send-box[data-tone="ok"] { background: var(--color-success-bg); }
+.send-box[data-tone="ok"] h2 { color: var(--color-success-text); }
+@container (max-width: 760px) { .letter-page { grid-template-columns: 1fr; } .letter-side { grid-template-columns: 1fr 1fr; order: -1; } }
+@container (max-width: 520px) { .letter-side { grid-template-columns: 1fr; } .letter { padding: 18px; } }

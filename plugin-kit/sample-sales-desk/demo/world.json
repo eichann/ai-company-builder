@@ -1,0 +1,97 @@
+{
+  "outside": [
+    {
+      "label": "HubSpot",
+      "look": "card",
+      "fields": [
+        "confidence",
+        "next_step",
+        "next_due",
+        "close_date",
+        "amount",
+        "stage"
+      ]
+    },
+    {
+      "label": "係数表",
+      "look": "sheet",
+      "fields": [
+        "confidence",
+        "amount",
+        "stage"
+      ],
+      "rate": {
+        "field": "confidence",
+        "label": "係数",
+        "values": {
+          "a": 0.8,
+          "b": 0.5,
+          "c": 0.2
+        },
+        "times": "amount",
+        "total": "見込み"
+      }
+    }
+  ],
+  "notice": [
+    {
+      "recordId": "meeting-000001",
+      "title": "みなと商事 2回目の商談",
+      "kind": "minutes_arrived",
+      "text": "議事録が届き、AI が読み始めました"
+    },
+    {
+      "recordId": "deal-000001",
+      "title": "みなと商事 2回目の商談",
+      "kind": "ai_changed",
+      "text": "AI が案件を3か所直しました。HubSpot と係数表にも書きました"
+    }
+  ],
+  "changes": [
+    {
+      "recordId": "deal-000001",
+      "field": "amount",
+      "before": 1200000,
+      "after": 1800000,
+      "by": "ai",
+      "at": "2026-12-21T06:06:00.000Z",
+      "reason": "業務部に加えて、営業部でも使う話になりました。人数も増えると見ました。",
+      "quote": "対象を2部署に広げたい",
+      "sourceId": "meeting-000001"
+    },
+    {
+      "recordId": "deal-000001",
+      "field": "next_step",
+      "before": "初回の説明",
+      "after": "見積を送る",
+      "by": "ai",
+      "at": "2026-12-21T06:06:00.000Z",
+      "reason": "1/9 までに、佐藤さんから見積を送る約束になりました。",
+      "quote": "年明けに見積をいただけますか",
+      "sourceId": "meeting-000001"
+    },
+    {
+      "recordId": "deal-000001",
+      "field": "confidence",
+      "before": "b",
+      "after": "a",
+      "by": "ai",
+      "at": "2026-12-21T06:06:00.000Z",
+      "reason": "予算が通る見通しが、はじめて出ました。",
+      "quote": "予算は来週の会議で通せそうです",
+      "sourceId": "meeting-000001"
+    }
+  ],
+  "documents": {
+    "proposal_together": "documents/proposal-together.json",
+    "proposal_split": "documents/proposal-split.json",
+    "thanks_mail": "documents/thanks-mail.json"
+  },
+  "made": [
+    {
+      "document": "thanks_mail",
+      "recordId": "deal-000001",
+      "at": "2026-12-21T06:08:00.000Z"
+    }
+  ]
+}

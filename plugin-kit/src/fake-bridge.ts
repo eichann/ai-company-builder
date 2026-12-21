@@ -27,6 +27,7 @@ import type { Actor, Member, Outcome, Refusal, World } from './world'
 import { RUN_OPS, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
 import type { RunPlayer } from './run-player'
 import type { ConsultChannel } from './consult-channel'
+import { isAssumedOp, type AssumedOps } from './demo/assumed-ops'
 
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
@@ -269,7 +270,7 @@ const isRunOp = (op: unknown): op is RunOp => typeof op === 'string' && Object.p
 /** The consult's ops (ACB's chat beside the screen): answered only with a consult channel attached. */
 const CONSULT_OPS: readonly string[] = ['screen.context', 'consult.events']
 
-export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; runFunction?: RunFunction } = {}) {
+export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; assumed?: AssumedOps; runFunction?: RunFunction } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -397,6 +398,13 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     if (msg && isRunOp(msg.op) && (consultOp ? opts.consult : opts.runs) && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
       const args = msg.args === undefined ? {} : msg.args
       const answer = !isObj(args) ? frameAnswer(refused()) : consultOp ? consultCall(opts.consult!, msg.op, args) : await runCall(opts.runs!, msg.op, args)
+      log.push({ at, op: msg.op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) })
+      return { id: msg.id, ...answer }
+    }
+    // Ops nobody has decided on, played for one demo (demo/assumed-ops.ts); without them this bridge refuses as the app does.
+    if (msg && opts.assumed && isAssumedOp(msg.op) && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
+      const args = msg.args === undefined ? {} : msg.args
+      const answer = !granted || !isObj(args) ? frameAnswer(refused()) : opts.assumed.call(msg.op, args, { viewer, readable, hands: (type, field) => { const h = fieldsOf(type); return h === null || h.has(field) } })
       log.push({ at, op: msg.op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) })
       return { id: msg.id, ...answer }
     }

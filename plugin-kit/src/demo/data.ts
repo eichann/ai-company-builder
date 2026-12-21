@@ -6,6 +6,7 @@
 import type { PluginManifest, TypeDefinition } from '../contract'
 import type { RunScript } from '../run-player'
 import type { SampleData } from '../sample-data'
+import type { AssumedSeed } from './assumed-ops'
 import type { ConsultItem } from './run-script'
 import type { DemoStep } from './script'
 
@@ -23,6 +24,9 @@ export interface DemoData {
   steps: DemoStep[]
   runs: RunScript[]
   consult: ConsultItem[]
+  guide: 'side' | 'bar'
+  /** What the assumed ops play from (null: this demo has none, and they are refused as in the app). */
+  world: AssumedSeed | null
   /** How long a check waits for the screen (longer when AI runs play between a press and what it shows). */
   checkWaitMs: number
 }

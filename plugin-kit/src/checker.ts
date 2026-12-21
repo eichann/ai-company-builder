@@ -25,6 +25,7 @@ import {
   BRIDGE_OPS, PLUGIN_BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
+import { ASSUMED_OPS, isAssumedOp } from './demo/assumed-ops'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 
@@ -345,10 +346,13 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     const unnamed: number[] = []
     // Runs (acb.runs, or their ops by name): the kit's preview and demo play them; the app does not have them yet.
     const runOps: number[] = [...code.matchAll(/\bacb\.(?:runs|screen|consult)\.[a-z]+\s*\(/g)].map(m => lineOf(m.index ?? 0))
+    // Named anywhere in the code (a screen may call through a helper of its own).
+    const assumed = Object.keys(ASSUMED_OPS).filter(op => new RegExp(`['"\`]${op.replace('.', '\\.')}['"\`]`).test(code))
     for (const c of uiCalls(f.path, code)) {
       const where = `${c.file}:${c.line}`
       if (c.op === null) { unnamed.push(c.line); continue }
       if (RUN_OP_NAMES.includes(c.op)) { runOps.push(c.line); continue }
+      if (isAssumedOp(c.op)) continue
       if (!BRIDGE_OPS.includes(c.op)) {
         out.push({ rule: 'ui-op', severity: 'error', where, message: `「${c.op}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })
         continue
@@ -381,6 +385,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
       }
     }
     if (runOps.length > 0) out.push({ rule: 'ui-op', severity: 'info', where: `${f.path}:${runOps[0]}`, message: `AI の実行と相談の受け取り（acb.runs・acb.screen・acb.consult）は、まだアプリにありません。キットの下見とデモでだけ動きます。アプリに入るのは、実行の仕組みができてアプリを出した後です（同じ約束のまま動きます）` })
+    if (assumed.length > 0) out.push({ rule: 'ui-op', severity: 'warning', where: f.path, message: `${assumed.join('・')} は、ACB にまだ無い操作です。台本に world のあるデモの中でだけ動き、アプリでは断られます。会社に入れる前に外してください` })
     out.push(...unnamedOpFindings(f.path, text, unnamed, screenBridge))
   }
   return out

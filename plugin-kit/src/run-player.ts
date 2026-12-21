@@ -31,6 +31,8 @@ export interface SheetContent { to: string; subject?: string; body: string; atta
 export type ScriptItem =
   | { pause: number; event: ScriptedEvent; branches?: Record<string, ScriptItem[]>; sheet?: SheetContent }
   | { pause: number; act: ScriptedAct }
+  /** Demo only: a document of the script's `world:` file is made for the run's record (demo/assumed-ops.ts). */
+  | { pause: number; make: string }
 
 export interface RunScript {
   /** The step's name (a step of the plugin: `steps.<name>` in plugin.yaml). */
@@ -50,6 +52,10 @@ export interface RunPlayerHost {
   now(): number
   /** Apply an act to the sample company as the AI on `by`'s PC (the run's owner); a sentence when it could not. */
   act(recordId: string, act: ScriptedAct, by: string): Promise<string | null> | string | null
+  /** Make a document for the run's record; a sentence when it could not. */
+  make?(recordId: string, document: string): string | null
+  /** The time on the events (default: the host's `now`; the demo's own clock tells its story's time). */
+  stamp?(): string
   /** A confirm was put up: the core opens its sheet (auto, design decision #4) or when the screen asks (`ui.confirm`). */
   openSheet?(request: SheetRequest): void
 }
@@ -86,7 +92,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
   /** Every accepted request (person, record, step, request id) → its run, for good. */
   const requests = new Map<string, string>()
   let nextRun = 1
-  const iso = () => new Date(host.now()).toISOString()
+  const iso = () => host.stamp?.() ?? new Date(host.now()).toISOString()
 
   function emit(run: Run, e: ScriptedEvent) {
     const event = { ...e, seq: run.events.length + 1, at: iso(), runId: run.runId }
@@ -110,6 +116,12 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
         try { problem = await host.act(head.act.record ?? run.recordId, head.act, run.by) } catch (e) { problem = (e as Error).message || 'うまくいきませんでした' } finally { run.busy = false }
         if (problem) { emit(run, { kind: 'run_failed', text: `AI の作業を記録に書けませんでした（${problem}）`.slice(0, 300) }); return }
         // The next pause counts from when the change was written, however long it took.
+        run.dueAt = host.now() + (run.queue[0]?.pause ?? 0)
+        continue
+      }
+      if ('make' in head) {
+        const problem = host.make ? host.make(run.recordId, head.make) : null
+        if (problem) { emit(run, { kind: 'run_failed', text: problem.slice(0, 300) }); return }
         run.dueAt = host.now() + (run.queue[0]?.pause ?? 0)
         continue
       }

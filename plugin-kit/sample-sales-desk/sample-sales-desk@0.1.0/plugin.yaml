@@ -1,0 +1,81 @@
+# 法人営業（見本）: the kit's sample of a business plugin with several screens, each laid out for its own job (案件の一覧,
+# 商談のあと, 提案書, 見積, お礼のメール), for the demo that plays the whole flow before all of it is built. Some of what
+# its screens ask for ACB does not have yet (src/demo/assumed-ops.ts): it runs in the demo and the kit's preview only and
+# must not be put on a company. Fictional people, companies and amounts; nothing from a private plugin.
+id: sample-sales-desk
+label: 法人営業
+version: 0.1.0
+kind: official
+contract: 2
+description: 商談のあとの反映から、提案書・見積・お礼のメールまでを1つの画面で進める（見本）
+types: [deal]
+connector: sample-hub >= 0.1.0
+
+objects:
+  deal: { record_type: deal }
+
+operations:
+  update_deal:
+    who: [assignee, role:sales_manager]
+    note: optional
+    decision: true
+    via: [screen, plugin]
+
+# AI が自動で書き、人が画面で見て、違えば戻す欄（オーナーの決定）。受注・失注は人の操作、割引の大きい見積は承認。
+field_policy_defaults:
+  confidence: auto
+  next_step: auto
+  next_due: auto
+  close_date: auto
+  amount: auto
+  stage: auto
+
+roles:
+  sales_manager: { label: 営業の責任者, description: 割引の大きい見積を承認する人 }
+
+steps:
+  write_proposal:
+    label: 提案書を作る
+    for: { type: deal, state: open }
+    start: person
+    procedure: { default: steps/write-proposal.md, overridable: true }
+    tools: [records, files_read, files_write]
+  send_thanks:
+    label: お礼のメールを送る
+    for: { type: deal, state: open }
+    start: person
+    procedure: { default: steps/send-thanks.md, overridable: true }
+    tools: [records, outbound_draft]
+
+compute:
+  quote_price:
+    label: 見積の金額
+    input:
+      departments: { kind: number, label: 部署の数 }
+      people: { kind: number, label: 人数 }
+      discount: { kind: number, label: 割引（%） }
+    output:
+      base: { kind: number }
+      usage: { kind: number }
+      subtotal: { kind: number }
+      off: { kind: number }
+      total: { kind: number }
+      tax: { kind: number }
+      with_tax: { kind: number }
+    function: functions/quote-price.js
+  discount_rule:
+    label: 割引の承認の要否
+    input:
+      discount: { kind: number, label: 割引（%） }
+    output:
+      needs_approval: { kind: boolean }
+      limit: { kind: number }
+    table:
+      rows:
+        - when: { discount: { gt: 15 } }
+          then: { needs_approval: true, limit: 15 }
+      otherwise: { needs_approval: false, limit: 15 }
+
+ui:
+  bridge: 3
+  tab: { label: 法人営業, icon: Briefcase, entry: ui/index.html }

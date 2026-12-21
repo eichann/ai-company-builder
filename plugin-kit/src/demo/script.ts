@@ -19,6 +19,12 @@
  * answers); see run-script.ts. A step may then press a button of the core's sheet (`press: { sheet: 送る }`) or ask
  * the side consult one of its questions (`consult: この3案で、いちばん弱いところは？`).
  *
+ * A demo that plays operations ACB does not have yet adds `world:` (a JSON file: demo/assumed-ops.ts), and its steps may
+ * have `at: 2026-12-21T15:20` (the story's time), `go: [案件の一覧, みなと商事]` (buttons that lead to the step's place,
+ * pressed by the guide unless it is there), `press: { first: 180万円, fill: { 金額: 150 }, button: 直す }` (typed as the viewer
+ * would) and `press: { approval: 承認する }` (the approver's own press on their phone). `guide: bar` puts the guide above
+ * ACB as one line instead of beside it.
+ *
  * `in` narrows to the card (li, tr, article, section, [data-record], .acb-card) holding that text; a text is
  * also found in a field's value. A recorded AI output (`ai:`, relative to the script) is a JSON file the FDE copies
  * from the test company (`preview --real`) or writes by hand; the demo marks it 「AI の出力（記録）」:
@@ -32,12 +38,19 @@ import { parseYamlLite, type TypeDefinition } from '../contract'
 import type { Loaded } from '../load'
 import type { Slot } from '../preview-server'
 import type { RunScript } from '../run-player'
+import type { AssumedSeed } from './assumed-ops'
 import { readRunScripts, type ConsultItem } from './run-script'
 
 export interface DemoCheck { text: string; in?: string }
-export interface DemoPress { button: string; in?: string }
+/** `first`: a button that must be pressed for `button` to appear; `fill`: what is typed (by the field's name) before it. */
+export interface DemoPress { button?: string; in?: string; first?: string; fill?: Record<string, string> }
 /** A button of the core's (fake) sheet, outside the plugin's screen. */
 export interface DemoSheetPress { sheet: string }
+/** The approver's answer, pressed on their phone (the demo's page plays it). */
+export interface DemoApprovalPress { approval: string }
+/** A button of ACB itself around the screen, by the words on it (a row of お知らせ, a place on the left). */
+export interface DemoAppPress { app: string }
+export const APPROVAL_BUTTONS = ['承認する', '差し戻す'] as const
 /** The sheet's buttons, as the demo's sheet draws them. */
 export const SHEET_BUTTONS = ['送る', 'やめる', 'この下書きを捨てる'] as const
 
@@ -63,7 +76,14 @@ export interface DemoStep {
   screen: Pick<Slot, 'id' | 'label' | 'entry' | 'hello'>
   ai?: AiOutput
   shows: DemoCheck[]
-  press?: DemoPress | DemoSheetPress
+  press?: DemoPress | DemoSheetPress | DemoApprovalPress | DemoAppPress
+  /** A place of ACB's own on view instead of the plugin's screen. */
+  app?: 'tasks' | 'inbox'
+  /** The world file's `notice` moves on to this point (from 1) a moment after the step opens. */
+  notice?: number
+  /** The story's time in Japan (`2026-12-21T15:20`). */
+  at?: string
+  go?: string[]
   /** One of the script's consult questions, asked beside the screen. */
   consult?: string
   then: DemoCheck[]
@@ -74,6 +94,9 @@ export interface DemoScript {
   /** Each step's AI run (empty: the plugin has none in its demo). */
   runs: RunScript[]
   consult: ConsultItem[]
+  /** Where the guide is: beside ACB (default), or one line above it. */
+  guide: 'side' | 'bar'
+  world: AssumedSeed | null
 }
 
 const RECORDED_FROM = ['preview --real', '手書き']
@@ -100,6 +123,43 @@ function slotFor(slots: Slot[], name: string): Slot | string {
   return found.length === 0
     ? `画面「${name}」がありません（${slots.map(s => s.label).join(' / ')}）`
     : `画面「${name}」に当たる画面が ${found.length} つあります。どれか1つに絞れる名前にしてください（${found.map(s => s.label).join(' / ')}）`
+}
+
+/** A press on the screen: one button, or something typed (and then a button). */
+function pressOf(v: unknown): DemoPress | null {
+  if (!isObj(v) || Object.keys(v).some(k => !['button', 'in', 'first', 'fill'].includes(k))) return null
+  if (['button', 'in', 'first'].some(k => v[k] !== undefined && !str(v[k]))) return null
+  const fill = v.fill === undefined ? undefined : isObj(v.fill) && Object.keys(v.fill).length > 0 ? Object.fromEntries(Object.entries(v.fill).map(([k, x]) => [k, String(x)])) : null
+  if (fill === null || (!v.button && !fill)) return null
+  return { ...(str(v.button) ? { button: str(v.button)! } : {}), ...(str(v.in) ? { in: str(v.in)! } : {}), ...(str(v.first) ? { first: str(v.first)! } : {}), ...(fill ? { fill } : {}) }
+}
+
+/** The script's `world:` file and the documents it names (`documents: { name: file }`, each its own JSON beside it). */
+export function worldOf(scriptPath: string, rel: unknown, loaded: Loaded, out: string[], sources: DemoScript['sources']): AssumedSeed | null {
+  const read = (file: string): unknown => {
+    let text: string
+    try { text = readFileSync(resolve(dirname(scriptPath), file), 'utf8') } catch { out.push(`world: 「${file}」が読めません`); return null }
+    sources.push({ where: file, text })
+    try { return JSON.parse(text) } catch { out.push(`${file}: JSON として読めません`); return null }
+  }
+  const v = typeof rel === 'string' ? read(rel) : (out.push('world はファイル（台本からの相対パス）です'), null)
+  if (!isObj(v)) return null
+  const has = (id: unknown, field?: unknown) => { const r = loaded.data.records.find(x => x.id === id); return !!r && (field === undefined || Object.prototype.hasOwnProperty.call(loaded.world.types.get(r.type)?.fields ?? {}, field as string)) }
+  const documents: AssumedSeed['documents'] = {}
+  for (const [name, file] of Object.entries(isObj(v.documents) ? v.documents : {})) {
+    const d = typeof file === 'string' ? read(file) : null
+    if (isObj(d) && str(d.id) && str(d.kind) && str(d.title) && Array.isArray(d.blocks) && d.blocks.every(b => isObj(b) && str(b.id) && str(b.kind))) documents[name] = d as unknown as AssumedSeed['documents'][string]
+    else out.push(`world の文書「${name}」は { id, kind, title, blocks: [{ id, kind, … }] } の形です`)
+  }
+  const changes = Array.isArray(v.changes) ? v.changes as AssumedSeed['changes'] : []
+  for (const c of changes) if (!has(c.recordId, c.field) || Number.isNaN(Date.parse(c.at))) out.push(`world の changes の「${c.recordId} ${c.field}」は、見本にある記録・欄・日時ではありません`)
+  const made = Array.isArray(v.made) ? v.made as AssumedSeed['made'] : []
+  for (const m of made) if (!has(m.recordId) || !documents[m.document]) out.push(`world の made の「${m.document}」は、documents と見本の記録にありません`)
+  const outside = Array.isArray(v.outside) ? v.outside as AssumedSeed['outside'] : []
+  for (const o of outside) if (!isObj(o) || !str(o.label) || !['card', 'sheet'].includes(o.look) || !Array.isArray(o.fields)) out.push('world の outside は { label, look: card か sheet, fields: [欄] } の並びです')
+  const notice = Array.isArray(v.notice) ? v.notice as AssumedSeed['notice'] : []
+  for (const n of notice) if (!has(n.recordId) || !str(n.text) || !str(n.title) || !str(n.kind)) out.push('world の notice は { recordId, title, kind, text } の並びです')
+  return { outside, notice, changes, documents, made }
 }
 
 function aiOutputOf(path: string, file: string, loaded: Loaded, where: string, out: string[], sources: DemoScript['sources']): AiOutput | undefined {
@@ -151,7 +211,9 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   const title = str(y.title)
   if (!title) out.push('台本に title（デモの名前）を書いてください')
   if (!Array.isArray(y.steps) || y.steps.length === 0) return { ok: false, problems: [...out, '台本に steps（手順の並び）を書いてください'] }
-  const runParts = readRunScripts(y, path, loaded, sources)
+  const world = y.world === undefined ? null : worldOf(path, y.world, loaded, out, sources)
+  if (y.guide !== undefined && y.guide !== 'bar' && y.guide !== 'side') out.push('guide は side（横）か bar（上に1行）です')
+  const runParts = readRunScripts(y, path, loaded, sources, world)
   out.push(...runParts.problems)
   const hasRuns = runParts.runs.length > 0
   const steps: DemoStep[] = []
@@ -160,7 +222,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・screen・ai・shows・press・then・consult）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'notice'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・notice・screen・go・ai・shows・press・then・consult）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -173,14 +235,18 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       else screen = slot
     }
     if (!screen) { if (s.screen === undefined) out.push(`${where}: screen（見せる画面）を書いてください`); return }
-    let press: DemoPress | DemoSheetPress | undefined
+    let press: DemoPress | DemoSheetPress | DemoApprovalPress | DemoAppPress | undefined
     if (s.press !== undefined) {
       if (isObj(s.press) && s.press.sheet !== undefined) {
         if (typeof s.press.sheet === 'string' && (SHEET_BUTTONS as readonly string[]).includes(s.press.sheet) && Object.keys(s.press).length === 1) press = { sheet: s.press.sheet }
         else out.push(`${where}: press の sheet は本体の確かめの窓のボタン（${SHEET_BUTTONS.join(' / ')}）です`)
         if (!hasRuns) out.push(`${where}: 確かめの窓は、AI の実行（runs）が送る前に開きます。台本に runs を書いてください`)
-      } else if (isObj(s.press) && str(s.press.button) && (s.press.in === undefined || str(s.press.in))) press = { button: str(s.press.button)!, ...(s.press.in !== undefined ? { in: str(s.press.in)! } : {}) }
-      else out.push(`${where}: press は { button: ボタンの文字, in: カードの文字 } で書いてください`)
+      } else if (isObj(s.press) && s.press.approval !== undefined) {
+        if ((APPROVAL_BUTTONS as readonly unknown[]).includes(s.press.approval) && Object.keys(s.press).length === 1 && world) press = { approval: String(s.press.approval) }
+        else out.push(`${where}: press の approval は ${APPROVAL_BUTTONS.join(' / ')} です（world のある台本だけ）`)
+      } else if (isObj(s.press) && str(s.press.app) && Object.keys(s.press).length === 1 && world) press = { app: str(s.press.app)! }
+      else press = pressOf(s.press) ?? undefined
+      if (!press && !(isObj(s.press) && (s.press.sheet !== undefined || s.press.approval !== undefined))) out.push(`${where}: press は { button: ボタンの文字, in: カードの文字 } で書いてください（前に押す物は first、書く物は fill: { 欄: 値 }）`)
     }
     const then = checksOf(s.then, where, out)
     let consulted: string | undefined
@@ -190,6 +256,10 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       if (press) out.push(`${where}: consult の手順には press を書きません（横の相談に聞くだけの手順です）`)
     }
     if (then.length > 0 && !press && s.consult === undefined) out.push(`${where}: then は press（または consult）のあとに見えるものです（press を書いてください）`)
+    if (s.at !== undefined && !(typeof s.at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s.at))) out.push(`${where}: at は 2026-12-21T15:20 の形で書いてください`)
+    if (s.go !== undefined && !(Array.isArray(s.go) && s.go.length > 0 && s.go.every(g => str(g)))) out.push(`${where}: go は押すボタンの文字の並びです`)
+    if (s.app !== undefined && s.app !== 'tasks' && s.app !== 'inbox') out.push(`${where}: app は tasks か inbox です`)
+    if (s.notice !== undefined && !(typeof s.notice === 'number' && world?.notice[s.notice - 1])) out.push(`${where}: notice は world の notice の何番目か（1から）です`)
     let ai: AiOutput | undefined
     if (s.ai !== undefined) {
       if (typeof s.ai !== 'string') out.push(`${where}: ai は AI の出力の記録のファイル（台本からの相対パス）で書いてください`)
@@ -199,9 +269,11 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
     steps.push({
       title: stepTitle ?? '', say: typeof s.say === 'string' ? s.say : '', as, asName: person.name,
       screen: { id: screen.id, label: screen.label, entry: screen.entry, hello: screen.hello },
+      ...(s.app === 'tasks' || s.app === 'inbox' ? { app: s.app } : {}), ...(typeof s.notice === 'number' ? { notice: s.notice } : {}),
+      ...(typeof s.at === 'string' ? { at: s.at } : {}), ...(Array.isArray(s.go) ? { go: s.go as string[] } : {}),
       ...(ai ? { ai } : {}), shows: checksOf(s.shows, where, out), ...(press ? { press } : {}), then,
       ...(consulted ? { consult: consulted } : {}),
     })
   })
-  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult } }
+  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult, guide: y.guide === 'bar' ? 'bar' : 'side', world } }
 }

@@ -7,3 +7,54 @@
   .demo-page { flex-direction: column; }
   .demo-guide { width: 100%; max-height: 220px; border-right: 0; border-bottom: 1px solid var(--color-border); }
 }
+/* `guide: bar`: one line above ACB, so the plugin's screen has the whole width a member's window gives it. */
+.demo-page[data-guide="bar"] { flex-direction: column; overflow: hidden; }
+/* The app draws itself as high as the window: here it has what the guide leaves. */
+.demo-page[data-guide="bar"] .demo-acb > * { height: 100%; }
+.demo-bar { position: relative; z-index: 2147483000; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 20px; padding: 10px 16px; background: #1b2430; color: #fff; }
+.demo-bar button { cursor: pointer; }
+.demo-bar-when { display: grid; justify-items: start; gap: 2px; min-width: 96px; }
+.demo-bar-clock { font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.demo-bar-small { font-size: 11px; color: #b6c0cd; }
+.demo-bar-title { font-size: 14px; font-weight: 700; }
+.demo-bar-say { font-size: 13px; line-height: 1.55; color: #e3e8ee; }
+.demo-bar-check { font-size: 11px; color: #b6c0cd; }
+.demo-bar-check[data-state="ng"] { color: #ffb4a8; }
+.demo-bar-buttons { display: flex; gap: 8px; align-items: center; }
+.demo-bar-quiet { padding: 6px 10px; border-radius: 8px; font-size: 12px; color: #dbe2ea; border: 1px solid #4a5666; background: transparent; white-space: nowrap; }
+.demo-bar-quiet:hover { background: #2a3543; }
+.demo-bar-next { padding: 8px 20px; border-radius: 8px; font-size: 14px; font-weight: 700; color: #1b2430; background: #ffc53d; white-space: nowrap; }
+.demo-bar-next:disabled { opacity: .55; cursor: default; }
+.demo-bar-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 26px; margin-top: 2px; }
+.demo-bar-ask { padding: 3px 12px; border-radius: 999px; font-size: 12px; background: #fff; color: #1b2430; }
+.demo-more { position: absolute; top: calc(100% + 8px); right: 16px; width: 340px; max-height: 70vh; overflow-y: auto; border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / .28); background: var(--color-surface-sunken); color: var(--color-text); padding: 12px; display: grid; gap: 12px; }
+.demo-phone { position: fixed; z-index: 40; right: 40px; top: 170px; width: 300px; padding: 8px; border-radius: 28px; background: #1b2430; box-shadow: 0 18px 50px rgb(0 0 0 / .35); }
+.demo-phone-owner { display: flex; justify-content: center; align-items: center; gap: 4px; padding: 4px 0 8px; font-size: 11px; color: #dbe2ea; }
+.demo-phone-screen { border-radius: 20px; padding: 16px; }
+#consult-asks:empty { display: none; }
+@media (max-width: 860px) {
+  .demo-bar { grid-template-columns: auto minmax(0, 1fr); }
+  .demo-bar-buttons { grid-column: 1 / -1; justify-content: flex-end; }
+  .demo-phone { right: 16px; }
+}
+@media (max-width: 640px) { .demo-bar { grid-template-columns: 1fr; } .demo-bar-when { display: flex; gap: 10px; align-items: baseline; } .demo-bar-say { font-size: 12px; } .demo-bar-buttons { flex-wrap: wrap; justify-content: flex-start; } }
+/* The demo-only look at the outside systems, beside the plugin's screen (over the consultation's column). */
+.demo-out { position: fixed; z-index: 45; right: 12px; top: 100px; bottom: 12px; width: 404px; overflow-y: auto; padding: 16px; border-radius: 14px; border: 2px dashed #8793a3; background: #eef1f4; color: #1f2733; box-shadow: 0 18px 50px rgb(0 0 0 / .22); font-size: 13px; }
+.demo-out header { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.demo-out h2 { font-size: 15px; font-weight: 700; }
+.demo-out header p { font-size: 11px; color: #55606e; }
+.demo-out section { padding: 14px; border-radius: 6px; background: #fff; border: 1px solid #d5dce4; }
+.demo-out section + section { margin-top: 14px; }
+.demo-out h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 14px; font-weight: 700; }
+.demo-out h3 span { font-size: 11px; font-weight: 400; color: #55606e; }
+.demo-out-card > div { display: grid; grid-template-columns: 104px 1fr auto; align-items: baseline; gap: 8px; padding: 6px 8px; border-top: 1px solid #e6eaef; }
+.demo-out-card dt { font-size: 12px; color: #55606e; }
+.demo-out-card dd { font-weight: 600; }
+.demo-out-card .demo-out-when { font-size: 11px; font-weight: 400; color: #7a5a00; }
+.demo-out-sheet { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.demo-out-sheet th, .demo-out-sheet td { border: 1px solid #d5dce4; padding: 5px 6px; text-align: right; font-weight: 400; white-space: nowrap; }
+.demo-out-sheet thead th { background: #f3f5f7; color: #55606e; text-align: center; }
+.demo-out-sheet tbody th { text-align: left; }
+.demo-out-sheet [data-here] th { font-weight: 700; }
+.demo-out [data-cell="changed"] { background: #ffefad; font-weight: 700; transition: background-color .6s; }
+.demo-out [data-cell="writing"] { background: repeating-linear-gradient(-45deg, #fff, #fff 5px, #fff6d6 5px, #fff6d6 10px); }

@@ -28,6 +28,9 @@
  *       then: { discarded: [{ said_ai: 送らずに止めました }] }
  *     - run_done: ネタが決まりました
  *
+ * With the script's `world:` file (demo/assumed-ops.ts) a run may also `make: <document>` (one of the file's documents,
+ * made for the run's record), and a `sheet:` may be a mail document's name: the sheet shows that very text.
+ *
  * Every item may have `pause:` (ms before it; each kind has a default). The kinds a script may write are the runner's
  * and the facts that stand for the ledger (`deliverable`, `run_done`, `run_failed`); the server's answers (`answered`,
  * `confirmed`, `cancelled`) come from the viewer's taps, never from the script.
@@ -36,11 +39,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { callOf, reaches, parseRunEvent, parseYamlLite, runEventKindSpec, runEventsProblems, type RunEvent, type TypeDefinition } from '../contract'
 import type { Loaded } from '../load'
+import type { AssumedSeed } from './assumed-ops'
 import type { RunScript, ScriptItem, ScriptedAct, ScriptedEvent, SheetContent } from '../run-player'
 
 /** The kinds a script writes (the rest are the viewer's taps and the engine's own). */
 export const SCRIPT_KINDS = ['activity', 'said_ai', 'show', 'ask', 'confirm', 'milestone', 'deliverable', 'run_done', 'run_failed'] as const
-const PAUSE: Record<string, number> = { activity: 900, said_ai: 700, show: 600, ask: 500, confirm: 600, milestone: 400, deliverable: 600, run_done: 400, run_failed: 400, act: 300 }
+const PAUSE: Record<string, number> = { activity: 900, said_ai: 700, show: 600, ask: 500, confirm: 600, milestone: 400, deliverable: 600, run_done: 400, run_failed: 400, act: 300, make: 300 }
 /** The field a kind's short form (`activity: 文`) fills. */
 const TEXT_FIELD: Record<string, string> = { activity: 'text', said_ai: 'text', milestone: 'text', run_done: 'text', run_failed: 'text', ask: 'question' }
 const MAX_PATHS = 200
@@ -50,13 +54,20 @@ const MAX_PATHS = 200
  * answer. `does`: the consult AI's tool calls while it answers, shown as tool lines in ACB's panel, each changing the
  * screen: `show` hands the screen data to draw (consult_show), `act` changes a record by an AI action (consult_changed).
  */
-export interface ConsultItem { q: string; a: string; does: ConsultDoes[] }
-export interface ConsultDoes { tool: string; show?: { shape: string; title?: string; data: unknown }; act?: ScriptedAct }
+export interface ConsultItem {
+  q: string; a: string; does: ConsultDoes[]
+  /** Another question holding one of these words gets this answer too. */
+  also?: string[]
+  /** The record the answer is about: with another record open, the consult says so instead. */
+  about?: string
+}
+/** `shorten` (with the script's `world:` file): the pointed part of a document, or this one, gets its shorter wording. */
+export interface ConsultDoes { tool: string; show?: { shape: string; title?: string; data: unknown }; act?: ScriptedAct; shorten?: { recordId: string; documentId: string; blockId: string } }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
 
-interface Ctx { loaded: Loaded; dir: string; file: string; out: string[]; sources: Array<{ where: string; text: string }>; deliverables: number; drafts: number; recordType: string | null }
+interface Ctx { loaded: Loaded; dir: string; file: string; out: string[]; sources: Array<{ where: string; text: string }>; deliverables: number; drafts: number; recordType: string | null; seed: AssumedSeed | null }
 
 function readJson(ctx: Ctx, rel: string, where: string): unknown {
   const path = resolve(ctx.dir, rel)
@@ -91,6 +102,13 @@ function actOf(ctx: Ctx, v: unknown, where: string): ScriptedAct | null {
 
 function sheetOf(ctx: Ctx, v: unknown, where: string): SheetContent | undefined {
   if (v === undefined) return undefined
+  if (typeof v === 'string') {
+    const mail = ctx.seed?.documents[v]
+    if (!mail || mail.kind !== 'mail') { ctx.out.push(`${where}: sheet の「${v}」は、world のファイルのメールの文書ではありません`); return undefined }
+    const of = (kind: string) => mail.blocks.filter(b => b.kind === kind)
+    const name = of('to_name')[0]?.text
+    v = { to: name ? `${String(name)} <${String(of('to')[0]?.text)}>` : of('to')[0]?.text, subject: of('subject')[0]?.text, body: of('body').map(b => String(b.text)).join('\n\n'), attachments: of('attachment').map(b => b.text) }
+  }
   if (!isObj(v) || !str(v.to) || !str(v.body)) { ctx.out.push(`${where}: sheet は { to: 宛先, subject: 件名, body: 本文, attachments: [ … ] } で書きます`); return undefined }
   const attachments = v.attachments === undefined ? [] : Array.isArray(v.attachments) && v.attachments.every(a => typeof a === 'string') ? v.attachments as string[] : null
   if (!attachments) ctx.out.push(`${where}: sheet の attachments はファイル名の並びです`)
@@ -110,6 +128,11 @@ function itemsOf(ctx: Ctx, list: unknown, where: string): ScriptItem[] {
     const pause = raw.pause === undefined ? PAUSE[kind] ?? 500 : raw.pause
     if (typeof pause !== 'number' || !Number.isInteger(pause) || pause < 0 || pause > 30_000) { ctx.out.push(`${at}: pause は 0〜30000（ミリ秒）です`); return }
     if (kind === 'act') { const act = actOf(ctx, raw.act, at); if (act) items.push({ pause, act }); return }
+    if (kind === 'make') {
+      if (typeof raw.make === 'string' && ctx.seed?.documents[raw.make]) items.push({ pause, make: raw.make })
+      else ctx.out.push(`${at}: make は、台本の world のファイルの documents にある文書の名前です`)
+      return
+    }
     if (!(SCRIPT_KINDS as readonly string[]).includes(kind)) {
       ctx.out.push(runEventKindSpec(kind)
         ? `${at}: 「${kind}」は台本には書けません（見る人の操作や本体が出す出来事です）。書けるのは ${SCRIPT_KINDS.join('・')}・act`
@@ -202,7 +225,7 @@ function pathProblems(script: RunScript, recordId: string): string[] {
 }
 
 /** The `runs:` and `consult:` of a script (`y` is the parsed script.yaml), or the problems as sentences. */
-export function readRunScripts(y: Record<string, unknown>, scriptPath: string, loaded: Loaded, sources: Array<{ where: string; text: string }>): { runs: RunScript[]; consult: ConsultItem[]; problems: string[] } {
+export function readRunScripts(y: Record<string, unknown>, scriptPath: string, loaded: Loaded, sources: Array<{ where: string; text: string }>, seed: AssumedSeed | null = null): { runs: RunScript[]; consult: ConsultItem[]; problems: string[] } {
   const problems: string[] = []
   const runs: RunScript[] = []
   const { manifest } = loaded.world
@@ -221,7 +244,7 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
       const v = parsed.value
       if (!isObj(v)) { problems.push(`${rel}: label・events を持つ形で書きます`); continue }
       for (const k of Object.keys(v)) if (!['label', 'sealed', 'events'].includes(k)) problems.push(`${rel}: 「${k}」は実行の台本の項目にありません（label・sealed・events）`)
-      const ctx: Ctx = { loaded, dir: dirname(path), file: rel, out: problems, sources, deliverables: 0, drafts: 0, recordType: decl.for.type }
+      const ctx: Ctx = { loaded, dir: dirname(path), file: rel, out: problems, sources, deliverables: 0, drafts: 0, recordType: decl.for.type, seed }
       const script: RunScript = { step, label: str(v.label) ?? decl.label, ...(v.sealed === true ? { sealed: true } : {}), items: itemsOf(ctx, v.events, rel) }
       // A sealed run's question is answered in the core's own place, which the demo does not have yet: it would wait forever.
       if (script.sealed && JSON.stringify(script.items).includes('"kind":"ask"')) problems.push(`${rel}: 封をした実行（sealed: true）には、まだ ask を書けません（画面からは答えられず、本体の答える場所がデモにまだ無いため）`)
@@ -236,13 +259,22 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
     else y.consult.forEach((c, i) => {
       const where = `consult の ${i + 1} 番目`
       if (!(isObj(c) && str(c.q) && str(c.a) && str(c.q)!.length <= 2000 && str(c.a)!.length <= 4000)) { problems.push(`${where}: { q: 問い, a: 答え } で書きます（問いは 2000 字、答えは 4000 字まで）`); return }
-      for (const k of Object.keys(c)) if (!['q', 'a', 'does'].includes(k)) problems.push(`${where}: 「${k}」は consult の項目にありません（q・a・does）`)
+      for (const k of Object.keys(c)) if (!['q', 'a', 'does', 'also', 'about'].includes(k)) problems.push(`${where}: 「${k}」は consult の項目にありません（q・a・does・also・about）`)
+      const also = c.also === undefined ? [] : Array.isArray(c.also) && c.also.every(w => str(w)) ? c.also as string[] : null
+      if (!also) problems.push(`${where}: also は言葉の並びです（この言葉が入った問いにも、同じ答えを出します）`)
+      if (c.about !== undefined && !loaded.data.records.some(r => r.id === c.about)) problems.push(`${where}: about の記録「${String(c.about)}」は見本データにありません`)
       if (consult.some(x => x.q === str(c.q))) problems.push(`${where}: 同じ問いが2つあります（問いの文で答えを選ぶので、1つにします）`)
       const does: ConsultDoes[] = []
-      const ctx: Ctx = { loaded, dir: dirname(scriptPath), file: 'script.yaml', out: problems, sources, deliverables: 0, drafts: 0, recordType: null }
+      const ctx: Ctx = { loaded, dir: dirname(scriptPath), file: 'script.yaml', out: problems, sources, deliverables: 0, drafts: 0, recordType: null, seed }
       if (c.does !== undefined && !Array.isArray(c.does)) problems.push(`${where}: does は道具の並び（- tool: 候補を出す …）で書きます`)
       else (c.does as unknown[] ?? []).forEach((d, j) => {
         const at = `${where} の does ${j + 1}`
+        if (isObj(d) && isObj(d.shorten) && str(d.tool)) {
+          const s = d.shorten
+          if (seed?.documents[String(s.document)]?.blocks.some(b => b.id === s.block) && loaded.data.records.some(r => r.id === s.record)) does.push({ tool: str(d.tool)!, shorten: { recordId: String(s.record), documentId: seed.documents[String(s.document)].id, blockId: String(s.block) } })
+          else problems.push(`${at}: shorten は { record, document, block } で、world のファイルにある文書と段落を書きます`)
+          return
+        }
         if (!isObj(d) || !str(d.tool) || str(d.tool)!.length > 40 || (d.show === undefined) === (d.act === undefined)) { problems.push(`${at}: { tool: 道具の名前（40 字まで）, show: { … } } か { tool, act: { record, action, args } } のどちらかで書きます`); return }
         if (d.show !== undefined) {
           const v = isObj(d.show) ? { ...d.show } : null
@@ -258,7 +290,7 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
           if (act) does.push({ tool: str(d.tool)!, act })
         }
       })
-      consult.push({ q: str(c.q)!, a: str(c.a)!, does })
+      consult.push({ q: str(c.q)!, a: str(c.a)!, does, ...(also?.length ? { also } : {}), ...(typeof c.about === 'string' ? { about: c.about } : {}) })
     })
   }
   return { runs, consult, problems }

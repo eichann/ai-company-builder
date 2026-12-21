@@ -1,0 +1,12 @@
+# お礼のメール: 下書きはもうある（world の thanks_mail）。始めると、本体の送る前の窓が開く。送るのはいつも人。
+label: お礼のメールを送る
+events:
+  - confirm: { action: send, title: お礼のメールを送る }
+    pause: 150
+    sheet: thanks_mail
+    then:
+      sent:
+        - act: { action: thanks_sent, args: { stage: quoted, next_step: 見積の返事を待つ, next_due: "2027-01-16" } }
+        - run_done: 送りました
+      discarded:
+        - run_done: 送らずに止めました

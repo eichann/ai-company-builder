@@ -1,0 +1,56 @@
+/* 商談のあと: 左に変わった所、右にその理由。前の値は小さく、今の値は大きく（押して直す）。 */
+.after { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 32px; align-items: start; }
+.after-head p { color: var(--color-text-muted); font-size: 13px; }
+.after-head { margin-bottom: 14px; }
+.change-cols { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 20px; padding-bottom: 6px; font-size: 12px; color: var(--color-text-muted); }
+.change { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 20px; padding: 16px 0; border-top: 1px solid var(--color-border); }
+.change h3 { font-size: 12px; font-weight: 600; color: var(--color-text-muted); }
+.values { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 40px; }
+.values > .icon { color: var(--color-text-subtle); width: 14px; height: 14px; }
+.was { color: var(--color-text-muted); white-space: nowrap; }
+.was small { margin-right: 4px; font-size: 11px; color: var(--color-text-subtle); }
+.why-ai { font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+.change[data-tone] blockquote { font-weight: 400; color: var(--color-text-muted); }
+.change[data-field="next_step"] .value { font-size: 16px; }
+.value { display: inline-flex; align-items: center; gap: 8px; margin: 0 -8px; padding: 2px 8px; border: 1px dashed transparent; border-radius: 8px; background: none; font-size: 20px; font-weight: 700; line-height: 1.4; text-align: left; cursor: text; }
+.value .icon { width: 14px; height: 14px; color: var(--color-text-subtle); }
+.value:hover { border-color: var(--color-primary); background: var(--color-selected-bg); }
+.change-state { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 20px; font-size: 12px; }
+.did { font-weight: 600; color: var(--color-link); }
+.did-ai { color: var(--color-text-subtle); }
+.written { padding: 14px 14px 8px; border-radius: 12px; background: var(--color-surface); border: 1px solid var(--color-border); }
+.written li { display: grid; grid-template-columns: 16px 1fr; gap: 8px; padding: 5px 0; }
+.written .icon { margin-top: 2px; color: var(--color-success-icon); }
+.written [data-writing] .icon { color: var(--color-text-subtle); }
+.written div { display: grid; line-height: 1.45; }
+.written b { font-size: 13px; font-weight: 600; }
+.written small { font-size: 12px; color: var(--color-text-muted); }
+.written .btn { margin-left: -10px; }
+.why { font-size: 13px; }
+.why blockquote { font-size: 14px; font-weight: 600; line-height: 1.6; margin-left: -.5em; }
+.why p { color: var(--color-text-muted); }
+.why .btn { margin: 6px 0 0 -10px; }
+.edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; }
+.edit-input { font: inherit; font-size: 18px; font-weight: 700; padding: 4px 10px; min-width: 0; max-width: 100%; border: 1px solid var(--color-primary); border-radius: 8px; background: var(--color-surface); color: var(--color-text); }
+.edit-options { display: flex; border: 1px solid var(--color-primary); border-radius: 8px; overflow: hidden; }
+.edit-option { width: 44px; height: 34px; border: 0; border-left: 1px solid var(--color-border); background: var(--color-surface); font-weight: 700; cursor: pointer; }
+.edit-option:first-child { border-left: 0; }
+.edit-option[aria-pressed="true"] { background: var(--color-primary); color: var(--color-on-primary); }
+.edit-wrong { width: 100%; font-size: 12px; color: var(--color-danger-text); }
+
+.after-side { display: grid; gap: 28px; }
+.after-side h2 { padding-bottom: 6px; }
+.facts > div { padding: 8px 0; border-top: 1px solid var(--color-border); }
+.facts dt { font-size: 12px; color: var(--color-text-muted); }
+.facts dd { font-weight: 600; }
+.facts > div[data-marked] { margin: 0 -12px; padding: 8px 12px; border: 2px solid var(--color-warning-icon); border-radius: 10px; background: var(--color-warning-bg); }
+.mark-note { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--color-warning-text); }
+.linked li { border-top: 1px solid var(--color-border); }
+.linked-row { display: grid; grid-template-columns: 16px 1fr; gap: 10px; width: 100%; padding: 8px 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.linked-row:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.linked-row .icon { margin-top: 3px; color: var(--color-text-muted); }
+.linked-row span { display: grid; line-height: 1.45; }
+.linked-row b { font-size: 13px; font-weight: 600; color: var(--color-link); }
+.linked-row small { font-size: 12px; color: var(--color-text-muted); }
+@container (max-width: 820px) { .after { grid-template-columns: 1fr; } .after-side { grid-template-columns: 1fr 1fr; gap: 24px; } }
+@container (max-width: 560px) { .change, .change-cols, .after-side { grid-template-columns: 1fr; gap: 8px; } .change-cols { display: none; } }

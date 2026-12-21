@@ -1,0 +1,45 @@
+/* 見積: 左で条件を変え、右の見積書が同時に変わる。下に、いま何ができるか・だれを待っているか。 */
+.quote { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px 40px; align-items: start; max-width: 900px; }
+.quote-inputs { display: grid; gap: 18px; }
+.control label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.stepper { display: grid; grid-template-columns: 40px 1fr auto 40px; align-items: center; height: 44px; border: 1px solid var(--color-border-control); border-radius: 10px; background: var(--color-surface); overflow: hidden; }
+.stepper:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); }
+.stepper button { display: grid; place-items: center; height: 100%; border: 0; background: var(--color-surface-sunken); cursor: pointer; }
+.stepper button:hover:not(:disabled) { background: var(--color-selected-bg-hover); }
+.stepper button:disabled { color: var(--color-border-strong); cursor: default; }
+.stepper input { width: 100%; min-width: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 20px; font-weight: 700; text-align: right; outline: none; font-variant-numeric: tabular-nums; }
+.stepper > span { padding: 0 14px 0 4px; font-size: 12px; color: var(--color-text-muted); min-width: 24px; }
+.quote-rule { font-size: 12px; color: var(--color-text-muted); }
+.quote-sheet { padding: 24px 28px; border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-surface); box-shadow: 0 1px 2px rgb(0 0 0 / .05), 0 10px 26px rgb(20 40 70 / .07); }
+.quote-sheet header { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 10px; border-bottom: 2px solid var(--color-text); }
+.desk-body .quote-sheet h2 { font-size: 18px; letter-spacing: .08em; }
+.quote-sheet header p { font-size: 12px; color: var(--color-text-muted); }
+.line { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--color-border); }
+.line small { margin-left: 10px; font-size: 12px; color: var(--color-text-muted); }
+.line b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.line[data-tone="off"] { color: var(--color-danger-text); }
+.total { display: flex; justify-content: space-between; align-items: baseline; padding-top: 16px; font-weight: 600; }
+.total b { font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.with-tax { text-align: right; font-size: 12px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.standing { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 16px 20px; border-radius: 12px; background: var(--color-surface-sunken); }
+.standing p { font-size: 13px; color: var(--color-text-muted); }
+.standing-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-surface); }
+.standing[data-tone="ask"] { background: var(--color-warning-bg); }
+.standing[data-tone="ask"] .standing-icon { background: var(--color-warning-icon); color: #fff; }
+.standing[data-tone="wait"] { background: var(--color-selected-bg); }
+.standing[data-tone="wait"] .standing-icon { background: var(--color-primary); color: var(--color-on-primary); }
+.standing[data-tone="ok"] { background: var(--color-success-bg); }
+.standing[data-tone="ok"] .standing-icon { background: var(--color-success-icon); color: #fff; }
+@container (max-width: 720px) {
+  .quote { grid-template-columns: 1fr; }
+  .quote-inputs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .quote-inputs h2, .quote-rule { grid-column: 1 / -1; }
+  .stepper { grid-template-columns: 30px 1fr auto 30px; }
+  .stepper > span { padding: 0 6px 0 3px; }
+}
+@container (max-width: 520px) { .quote-inputs { grid-template-columns: 1fr; } .standing { grid-template-columns: auto 1fr; } .standing .btn { grid-column: 2; justify-self: start; } .total b { font-size: 24px; } }
+.others { grid-column: 1 / -1; padding-top: 12px; }
+.others ul { margin-top: 6px; border-top: 1px solid var(--color-border); }
+.others li { display: grid; grid-template-columns: minmax(0, 2fr) 1fr 1fr auto; gap: 16px; padding: 9px 4px; border-bottom: 1px solid var(--color-border); font-size: 13px; color: var(--color-text-muted); }
+.others b { font-weight: 600; color: var(--color-text); }
+.others-amount { min-width: 100px; text-align: right; font-variant-numeric: tabular-nums; color: var(--color-text); }

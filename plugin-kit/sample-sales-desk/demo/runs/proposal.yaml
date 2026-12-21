@@ -1,0 +1,36 @@
+# 提案書: AI が読んで構成を考え、2つの案のどちらにするかを聞いて待つ。どちらの答えでも、その形の提案書ができる。
+label: 提案書を作る
+events:
+  - activity: 今日の商談の議事録をまとめています
+    icon: read
+    pause: 900
+  - activity: 前の提案を2件、見比べています
+    icon: read
+    detail: あおぞら製作・やまびこ旅行
+    pause: 1200
+  - activity: 構成を考えています
+    icon: think
+    pause: 1300
+  - ask: 2部署まとめた案と、分けた案、どちらにしますか？
+    pause: 1400
+    choices: { together: まとめた案, split: 分けた案 }
+    then:
+      together:
+        - activity: 2部署をまとめて始める案で組み立てています
+          icon: write
+          pause: 700
+        - activity: 金額と日程を、案件の記録と合わせています
+          icon: check
+          pause: 1500
+        - make: proposal_together
+          pause: 1400
+      split:
+        - activity: 業務部から始めて、営業部に広げる案で組み立てています
+          icon: write
+          pause: 700
+        - activity: 金額と日程を、案件の記録と合わせています
+          icon: check
+          pause: 1500
+        - make: proposal_split
+          pause: 1400
+  - run_done: 提案書ができました

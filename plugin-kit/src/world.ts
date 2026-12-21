@@ -27,7 +27,9 @@ const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (
 
 interface Row { rec: SampleRecord; version: number; updatedAt: string }
 
-export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; state: 'pending' }
+export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; requestedAt: string; state: 'pending' | 'approved' | 'sent_back' }
+/** What an action wrote, for whoever keeps the sample's history (demo/assumed-ops.ts). `by`: a person, or `ai`. */
+export interface WorldEntry { by: string; at: string; changes: Array<{ field: string; before: unknown; after: unknown }> }
 
 /** An argument's value as the engine accepts it (record-engine/values.ts `checkValue`, the kinds a plugin's action uses), else null. */
 function argValue(kind: string, v: unknown, options: string[] | undefined): string | number | boolean | null {
@@ -67,6 +69,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   /** A screen's create's request key → the record it makes (the server derives the id from the key). */
   const madeIds = new Map<string, string>()
   let approvalSeq = 0
+  const entryListeners: Array<(recordId: string, entry: WorldEntry) => void> = []
 
   const memberOf = (userId: string): Member | null => {
     const p = data.people.find(x => x.id === userId)
@@ -223,6 +226,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     row.version++
     row.updatedAt = now()
     const entry = { version: row.version, action: actionName, actor: member.userId, at: row.updatedAt, fromState, toState: row.rec.state, note: note || null, changes }
+    for (const l of entryListeners) l(recordId, { by: actor.kind === 'ai' ? 'ai' : member.userId, at: row.updatedAt, changes })
     return { ok: true, value: { record: summary(row), entry } }
   }
 
@@ -237,11 +241,13 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
     }
     // One pending request per operation, record and input: asking again answers the first (approvals.ts).
-    const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
+    const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input) && x.state !== 'sent_back')
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
     const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
-    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, state: 'pending' }
+    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, requestedAt: now(), state: 'pending' }
     approvals.set(id, a)
+    // Nothing of the record changed, yet what stands on it did.
+    if (recordId) for (const l of entryListeners) l(recordId, { by: member.userId, at: a.requestedAt, changes: [] })
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
   }
   /**
@@ -314,6 +320,22 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       Object.fromEntries(ids.flatMap(id => { const p = data.people.find(x => x.id === id); return p ? [[id, p.name]] : [] })),
     holdsRole: (_companyId: string, _pluginId: string, role: string, userId: string): boolean => (data.roles?.[role] ?? []).includes(userId),
     approvals: () => [...approvals.values()],
+    /** The demo's approver answered (demo/assumed-ops.ts): the request is no longer waiting. */
+    settleApproval: (id: string, state: 'approved' | 'sent_back') => { const a = approvals.get(id); if (a) a.state = state },
+    /** One field written without an action (demo/assumed-ops.ts: a correction): a sentence when the value is not one of its kind. */
+    write: (recordId: string, field: string, value: unknown): string | null => {
+      const row = rows.get(recordId)
+      const def = row && own(types.get(row.rec.type)?.fields, field)
+      if (!row || !def) return 'この欄はありません'
+      const v = value === null ? null : argValue(def.kind, value, def.options)
+      if (value !== null && v === null) return `${def.label}に入れられない値です`
+      if ((row.rec.fields?.[field] ?? null) === v) return null
+      row.rec.fields = { ...(row.rec.fields ?? {}), [field]: v }
+      row.version++
+      row.updatedAt = now()
+      return null
+    },
+    onEntry: (l: (recordId: string, entry: WorldEntry) => void) => { entryListeners.push(l) },
     record: (id: string) => rows.get(id)?.rec ?? null,
     setting: (name: string) => settingValue(data, manifest, name),
   }

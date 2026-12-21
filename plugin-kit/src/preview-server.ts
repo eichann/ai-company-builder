@@ -11,6 +11,7 @@ import { createFakeBridge } from './fake-bridge'
 import { createRunPlayer, type RunScript } from './run-player'
 import { createConsultChannel } from './consult-channel'
 import type { Loaded } from './load'
+import { createAssumedOps, type AssumedSeed } from './demo/assumed-ops'
 
 const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
@@ -97,12 +98,13 @@ const HOST_JS = `(() => {
 
 export interface PreviewServer { server: Server; url: string; close(): Promise<void>; bridge: ReturnType<typeof createFakeBridge>; slots: Slot[] }
 
-export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[] } = {}): Promise<PreviewServer> {
+export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[]; assumed?: AssumedSeed | null } = {}): Promise<PreviewServer> {
   const { manifest } = loaded.world
   const world = loaded.world
   // The demo script's AI runs, played to the screen as in the demo (no sheet here: a run that waits to send stays waiting).
   const runs = opts.runs && opts.runs.length > 0 ? createRunPlayer(opts.runs, {
     now: () => Date.now(),
+    make: (recordId, document) => assumed?.make(document, recordId) ?? null,
     act: async (recordId, act, by) => {
       const member = world.memberOf(by)
       const got = member && world.get(member, recordId)
@@ -113,7 +115,9 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   }) : undefined
   // ACB's consult as the screen meets it (what it shows, the consult AI's tool results): nothing is asked in the preview.
   const consult = createConsultChannel({ now: () => Date.now() })
-  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, ...(runs ? { runs } : {}) })
+  // The demo's assumed ops, only for a plugin whose demo script brings them (no consultation opens here).
+  const assumed = opts.assumed ? createAssumedOps(world, opts.assumed, { now: () => new Date().toISOString(), later: (fn, ms) => { setTimeout(fn, ms).unref() } }) : undefined
+  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, ...(assumed ? { assumed } : {}), ...(runs ? { runs } : {}) })
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   const prefix = `/__plugin/${manifest.id}/${manifest.version}/ui/`
