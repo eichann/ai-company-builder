@@ -7,6 +7,7 @@
  * company.
  */
 import type Database from 'better-sqlite3'
+import { UNSETTLED_WRITE_STATES } from '../../../shared/core/send-outcome'
 import type { ExternalLinkRow, PluginPolicyAckRow, PluginHistoryRow, PluginInstallRow, PluginMappingRow, PluginOperationRow, PluginRepository } from '../../ports/plugins'
 
 const OP_COLUMNS = `id, plugin_id, operation, plugin_version, fingerprint, mapping_version, connection_id, account_id, object, external_id, record_id,
@@ -51,10 +52,20 @@ const INSTALL_COLUMNS = 'plugin_id, version, fingerprint, service, connection_id
 type HistoryRow = { id: string; plugin_id: string; action: string; at: string; by_user: string; change: string }
 const toHistory = (r: HistoryRow): PluginHistoryRow => ({ id: r.id, pluginId: r.plugin_id, action: r.action, at: r.at, by: r.by_user, change: r.change })
 
+/** The states of an update that is not settled yet (it may hold up the next write to its object). */
+const UNSETTLED = UNSETTLED_WRITE_STATES.map(s => `'${s}'`).join(', ')
+
 export function sqlitePluginRepository(conn: Database.Database, companyId: string): PluginRepository {
   const addHistory = (h: PluginHistoryRow) => conn.prepare(
     'INSERT INTO plugin_history (id, company_id, plugin_id, action, at, by_user, change) VALUES (?, ?, ?, ?, ?, ?, ?)',
   ).run(h.id, companyId, h.pluginId, h.action, h.at, h.by, h.change)
+  /** `plugin_operations.open_on`: the outside object an update is open on. */
+  const openOn = (connectionId: string, object: string, externalId: string) => `${connectionId}|${object}|${externalId}`
+  const insertOp = (o: PluginOperationRow, open: string | null): boolean => conn.prepare(`INSERT INTO plugin_operations (company_id, ${OP_COLUMNS}, open_on)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(company_id, open_on) WHERE open_on IS NOT NULL DO NOTHING`)
+    .run(companyId, o.id, o.pluginId, o.operation, o.pluginVersion, o.fingerprint, o.mappingVersion, o.connectionId, o.accountId, o.object, o.externalId,
+      o.recordId, o.actorId, o.actorKind, o.actorSource, o.conversationId, o.state, o.fields, o.written, o.previous, o.reason, o.undoOf, o.undoneBy,
+      o.recordVersion, o.createdAt, o.updatedAt, o.replacedBy, o.approvedBy, o.runId ?? null, open).changes === 1
 
   return {
     install(pluginId) {
@@ -270,21 +281,31 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
         addHistory(history)
       })()
     },
-    insertOperation(o) {
-      conn.prepare(`INSERT INTO plugin_operations (company_id, ${OP_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(companyId, o.id, o.pluginId, o.operation, o.pluginVersion, o.fingerprint, o.mappingVersion, o.connectionId, o.accountId, o.object, o.externalId,
-          o.recordId, o.actorId, o.actorKind, o.actorSource, o.conversationId, o.state, o.fields, o.written, o.previous, o.reason, o.undoOf, o.undoneBy,
-          o.recordVersion, o.createdAt, o.updatedAt, o.replacedBy, o.approvedBy, o.runId ?? null)
+    insertOperation(o) { insertOp(o, null) },
+    insertOpenOperation(o) {
+      const on = openOn(o.connectionId, o.object, o.externalId as string)
+      return conn.transaction(() => {
+        // Settled by an older server, which does not know the column.
+        conn.prepare(`UPDATE plugin_operations SET open_on = NULL WHERE company_id = ? AND open_on = ? AND state NOT IN (${UNSETTLED})`).run(companyId, on)
+        return insertOp(o, on)
+      })()
+    },
+    openOperation(connectionId, object, externalId) {
+      const r = conn.prepare(`SELECT ${OP_COLUMNS} FROM plugin_operations WHERE company_id = ? AND open_on = ? AND state IN (${UNSETTLED})`).get(companyId, openOn(connectionId, object, externalId)) as OpRow | undefined
+      return r ? toOp(r) : null
+    },
+    releaseOperation(id) {
+      conn.prepare('UPDATE plugin_operations SET open_on = NULL WHERE company_id = ? AND id = ?').run(companyId, id)
     },
     updateOperation(id, changes, at) {
       const current = conn.prepare(`SELECT ${OP_COLUMNS} FROM plugin_operations WHERE company_id = ? AND id = ?`).get(companyId, id) as OpRow | undefined
       if (!current) return
       const pick = <K extends keyof typeof changes>(k: K, now: unknown) => (changes[k] !== undefined ? changes[k] : now)
-      conn.prepare(`UPDATE plugin_operations SET state = ?, reason = ?, record_version = ?, undone_by = ?, replaced_by = ?, external_id = ?, record_id = ?, updated_at = ?
-        WHERE company_id = ? AND id = ?`)
+      conn.prepare(`UPDATE plugin_operations SET state = ?, reason = ?, record_version = ?, undone_by = ?, replaced_by = ?, external_id = ?, record_id = ?, updated_at = ?,
+        open_on = CASE WHEN ? IN (${UNSETTLED}) THEN open_on ELSE NULL END WHERE company_id = ? AND id = ?`)
         .run(changes.state ?? current.state, pick('reason', current.reason), pick('recordVersion', current.record_version),
           pick('undoneBy', current.undone_by), pick('replacedBy', current.replaced_by), pick('externalId', current.external_id),
-          pick('recordId', current.record_id), at, companyId, id)
+          pick('recordId', current.record_id), at, changes.state ?? current.state, companyId, id)
     },
     operation(id) {
       const r = conn.prepare(`SELECT ${OP_COLUMNS} FROM plugin_operations WHERE company_id = ? AND id = ?`).get(companyId, id) as OpRow | undefined

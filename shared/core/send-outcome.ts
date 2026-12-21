@@ -121,6 +121,18 @@ export function storedWriteOutcome(table: keyof typeof STORED_WRITE, state: unkn
 }
 
 /**
+ * Where a plugin write not settled yet stands: `unsure` = it may or may not have arrived (its answer lost, or its server
+ * stopped); `accepted` = the outside system took it and ACB's own record is still behind. Null: settled. Read here, never
+ * by comparing the words, so a new stored word does not compile until it is placed.
+ */
+const UNSETTLED_WRITE: Record<PluginWriteState, 'unsure' | 'accepted' | null> = {
+  pending: 'unsure', 'sent-unknown': 'unsure', 'external-ok': 'accepted', applied: null, observed: null, failed: null,
+}
+export const unsettledWrite = (state: PluginWriteState): 'unsure' | 'accepted' | null => UNSETTLED_WRITE[state]
+/** The words of those, for the store's own question which rows are still open. */
+export const UNSETTLED_WRITE_STATES = (Object.keys(UNSETTLED_WRITE) as PluginWriteState[]).filter(s => UNSETTLED_WRITE[s] !== null)
+
+/**
  * What a keyed write is known to have done, kept apart from a refused answer (outcome.ts `Refusal.effect`) and by an
  * execution run's key (ai_run_operations): `done` or `unknown`, and what it made. A checked type like `SendOutcome`:
  * only this file makes one, so a reader cannot spell its own 「済んだ」 from a stored word — it hands the word to
