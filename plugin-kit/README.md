@@ -132,10 +132,16 @@ compute:
 - **テスト**は受け入れのケースに書きます。`- { as: 人, compute: 関数の名前, input: { … }, expect: { answer: { … } } }`。
   `acb-kit compute <版のフォルダ>` はサーバーなしで compute の手順だけを動かし（関数のテスト）、`acb-kit test` は同じ手順をテスト会社で動かします。
 
+## 下見で再現できない操作
+
+下見（preview・test-ui・デモ）の記録は、本物のサーバーと同じ決まりで断り、同じ答えを返します（毎回の CI で本物と比べています）。
+再現できない操作は `KIT_NOT_REPRODUCED` と断ります: 操作と一緒に送るつながり（links）と判断の根拠（decision）、ほかの人の OK で進める操作。
+これらは `preview --real` か `acb-kit test`（テスト会社）で確かめてください。
+
 ## 画面のテスト
 
 `test-ui` はどの画面も開き、橋に断られる呼び出し・外への通信・エラーのほか、画面に「null」「undefined」と
-出ていないことを確かめます（値のない欄は null で届きます）。プラグイン自身のテストでも、
+出ていないことを確かめます（値のない欄は null で届くか、項目ごとありません）。プラグイン自身のテストでも、
 `strayEmptyValues(await frame.locator('body').innerText())` で同じことを確かめられます。
 
 ## ACB なしで見せるデモ（export-demo）

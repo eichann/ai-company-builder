@@ -14,6 +14,7 @@ vi.mock('../../src/lib/auth', () => ({
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
 
+import '../helpers/cloud-works-on'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { Hono } from 'hono'
@@ -21,7 +22,7 @@ import { db, initDatabase } from '../../src/db'
 import { PHONE_CSP, phoneOpsRoute, phonePageRoute } from '../../src/routes/phone'
 import { OPERATIONS } from '../../src/services/operations/registry'
 import { createOperationsDoor } from '../../src/services/operations/door'
-import { titleOfWords } from '../../../shared/core/works'
+import { titleOfWords, workStart } from '../../../shared/core/works'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -109,7 +110,7 @@ describe('スマホの口は、一覧にある操作だけを、本人として�
 
   it('スマホの頼みは下書きになり、本人が［任せる］を押して初めて任せる。同じ送信をもう一度しても下書きは1つ', async () => {
     currentUser.id = 'u-alice'
-    const body = { words: '競合30社の料金を調べて\n比較表にしてください', doneWhen: '30社の比較表がある', due: '2026-12-25', place: 'auto', ref: 'r1' }
+    const body = { words: '競合30社の料金を調べて\n比較表にしてください', doneWhen: '30社の比較表がある', due: '2026-12-25', place: 'cloud', ref: 'r1' }
     const made = ((await (await opCall('works.request', body)).json()) as Json).data
     expect(made).toMatchObject({ state: 'draft', source: 'phone', title: '競合30社の料金を調べて', conversationId: null, inputs: [] })
     expect(((await (await opCall('works.request', body)).json()) as Json).data.id).toBe(made.id)
@@ -162,7 +163,7 @@ class FakeEl {
 
 async function runPage(answers: (path: string, body: Json) => Json) {
   const ids: Record<string, FakeEl> = {}
-  for (const id of ['notice', 'company', 'ask', 'reload', 'works', 'checks', 'approvals', 'words', 'done-when', 'due']) ids[id] = new FakeEl('x', id)
+  for (const id of ['notice', 'company', 'ask', 'reload', 'works', 'checks', 'approvals', 'words', 'done-when', 'due', 'ask-start', 'ask-submit']) ids[id] = new FakeEl('x', id)
   const calls: Array<{ path: string; method: string; body: Json; credentials: string }> = []
   const document = { getElementById: (id: string) => ids[id], createElement: (t: string) => new FakeEl(t), createTextNode: (t: string) => Object.assign(new FakeEl('#text'), { textContent: t }) }
   const window = {
@@ -172,7 +173,7 @@ async function runPage(answers: (path: string, body: Json) => Json) {
     fetch: async (path: string, init: { method?: string; body?: string; credentials: string }) => {
       const body = init.body ? JSON.parse(init.body) : null
       calls.push({ path, method: init.method ?? 'GET', body, credentials: init.credentials })
-      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) }) }
+      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) ?? (path.endsWith('/me/work-start') ? { places: ['cloud'], reason: null, text: '', work: null } : null) }) }
     },
   }
   new Function('document', 'window', PAGE_JS)(document, window)
@@ -180,6 +181,43 @@ async function runPage(answers: (path: string, body: Json) => Json) {
   await new Promise(r => setTimeout(r, 10))
   return { ids, calls }
 }
+
+describe('スマホのページは、サーバーが今始められると言った場所だけを出す', () => {
+  const page = (start: Json, works: Json[] = []) => runPage(path => {
+    if (path === '/api/companies') return [{ id: CO, name: 'テスト' }]
+    if (path.endsWith('/me/work-start')) return start
+    if (path.endsWith('/phone/ops/works.list')) return { works }
+    if (path.endsWith('/phone/ops/works.confirm')) return { line: '始まるのを待っています。' }
+    return { approvals: [] }
+  })
+  const facts = { kind: 'company' as const, offered: true, connected: true, stopped: false }
+
+  it('始められるときは場所を言い、その場所で送る。始められないときは、書く前に理由を言い、押せない', async () => {
+    const yes = await page({ ...workStart(facts), work: null })
+    expect(yes.ids['ask-start'].textContent).toContain('クラウド')
+    expect(yes.ids['ask-submit'].disabled).toBe(false)
+    await yes.ids.ask.listeners.submit[0]({ preventDefault() {}, currentTarget: yes.ids.ask })
+    expect(yes.calls.find(c => c.path.endsWith('/works.request'))!.body.place).toBe('cloud')
+    const no = await page({ ...workStart({ ...facts, connected: false }), work: null })
+    expect(no.ids['ask-start'].textContent).toContain('つながっていません')
+    expect(no.ids['ask-submit'].disabled).toBe(true)
+    await no.ids.ask.listeners.submit[0]({ preventDefault() {}, currentTarget: no.ids.ask })
+    expect(no.calls.some(c => c.path.endsWith('/works.request'))).toBe(false)
+  })
+
+  it('ページの作りにも「PCで始まる」場所は書かれていない', () => {
+    const html = readFileSync(join(__dirname, '../../src/phone/index.html'), 'utf8')
+    expect(html).not.toMatch(/このPC|name="place"/)
+  })
+
+  it('「このPCのみ」で待っている仕事には［クラウドで始める］が出て、押した時だけ場所を変える', async () => {
+    const kept = { id: 'wk_1', version: 4, title: '前の仕事', state: 'waiting', line: 'まだ始まっていません。', place: 'pc', can: { confirm: false, drop: false, stop: true, toCloud: true } }
+    const { ids, calls } = await page({ ...workStart(facts), work: null }, [kept])
+    expect(calls.some(c => c.path.endsWith('/works.confirm'))).toBe(false)
+    await ids.works.children[0].all().find(e => e.tag === 'button' && e.textContent === 'クラウドで始める')!.click()
+    expect(calls.find(c => c.path.endsWith('/works.confirm'))!.body).toEqual({ workId: 'wk_1', version: 4, place: 'cloud' })
+  })
+})
 
 describe('承認は、本人がスマホのページで押す人の操作で、アプリと同じセッションの道を通る', () => {
   const APPROVAL = { id: 'ap-1', state: 'pending', viewerMayApprove: true, similar: null, hash: 'sha256:abc', changes: [{ label: '金額', beforeShown: '120万円', afterShown: '150万円' }], create: null }

@@ -27,7 +27,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs preview <id>@0.1.0 --serve
 node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --specs tests/ui
 ```
 
-画面のテストは、どの画面も「null」「undefined」と出していないことを確かめます（値のない欄は null で届きます）。
+画面のテストは、どの画面も「null」「undefined」と出していないことを確かめます（値のない欄は null で届くか、項目ごとありません）。
 
 ## 決まりごと
 

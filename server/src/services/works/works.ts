@@ -20,10 +20,10 @@
 import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import { AI_RUN_PERSON_STATES, WORK_CLOUD_RUN_STEP } from '../../../shared/core/ai-runs'
 import {
-  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_NOT_CONNECTED_RETRY_MS, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workCloudWaitOf, workLine, workMoveAllowed,
-  type WorkCloudReason, type WorkMove, type WorkRunPlace,
+  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_NOT_CONNECTED_RETRY_MS, WORK_OPEN_PER_MEMBER, WORK_CLOUD_REASON_WORDS, WORK_KINDS, WORK_PC_ONLY_REFUSED, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workCloudWaitOf, workLine, workMoveAllowed, workStart,
+  type WorkCloudReason, type WorkInput, type WorkKind, type WorkMove, type WorkRunPlace, type WorkState,
 } from '../../../shared/core/works'
-import type { WorkView } from '../../../shared/types/works'
+import type { WorkStartAnswer, WorkView } from '../../../shared/types/works'
 import type { SafeLog } from '../../lib/error-log'
 import { logCode, logId } from '../../lib/error-log'
 import type { Clock, IdGenerator } from '../../ports/clock'
@@ -41,6 +41,8 @@ const BAD_INPUT = (problems: string[]) => refuse('bad-request', '任せる仕事
 /** One answer for a folder that is not the member's to read and one that is private: never which. */
 const PLACE_REFUSED = () => refuse('conflict', '読めないフォルダが入っています。あなたが読めるフォルダだけにしてください。', { code: 'WORK_PLACE' })
 const CHECKER_REFUSED = () => refuse('conflict', '確かめる人が、この会社のメンバーにいません。', { code: 'WORK_CHECKER' })
+/** The cloud reads only what both read (`readAsAsked`): such a work would never start. Never which folder. */
+const CHECKER_CANNOT_READ = () => refuse('conflict', '確かめる人が読めないフォルダが入っているため、始められません。フォルダか、確かめる人を選び直してください。', { code: 'WORK_CHECKER_PLACE' })
 const TOO_MANY = () => refuse('conflict', `まだ終わっていない任せた仕事が${WORK_OPEN_PER_MEMBER}件あります。どれかを終えるか止めてから、もう一度任せてください。`, { code: 'WORK_LIMIT' })
 const CHANGED = () => refuse('conflict', 'この仕事は、表示のあとに変わりました。読み直してから、もう一度押してください。', { code: 'WORK_CHANGED' })
 const NOT_NOW = (move: WorkMove) => refuse('conflict', move === 'stop' ? 'この仕事はもう終わっています。' : 'この仕事は、もう任せたあとです。', { code: 'WORK_STATE' })
@@ -52,6 +54,12 @@ const RUN_GONE = () => refuse('conflict', 'この仕事は、もうこの実行�
 /** A run's finish without what it made: not a finish (the run stays as it was). */
 const NO_RESULT = () => refuse('bad-request', 'できたものの無い「終わった」は受けません。', { code: 'WORK_NO_RESULT' })
 
+/** Nothing would start the work as asked: refused before it is made or handed over, in the words of what to do instead. */
+const CANNOT_START = (reason: WorkCloudReason) =>
+  refuse('conflict', reason === 'PC_ONLY' ? WORK_PC_ONLY_REFUSED : WORK_CLOUD_REASON_WORDS[reason], { code: 'WORK_CANNOT_START', reason })
+
+/** How long the runner is waited for when asked whether the member is connected (no answer: not known, the press goes on). */
+const CONNECTED_WAIT_MS = 5_000
 /** At most this many works are looked at by one sweep of a company. */
 const SWEEP_MAX = 200
 /** How long a sweep waits for the dispatch's answer to one offer (no answer: not taken, asked again next time). */
@@ -78,7 +86,7 @@ export interface WorkServiceDeps {
   placeExists: (companyId: string, path: string) => Promise<boolean>
   /**
    * The hand-over to the cloud through the dispatch (ports/works.ts `WorkCloudHandoff`). Absent / null: this server hands no
-   * work to the cloud (a work then runs on the PC only, and says why).
+   * work to the cloud (nothing can be handed over then, and it says why).
    */
   handoff?: WorkCloudHandoff | null
   /** The member as they are in the company now (services/access.ts `memberOf`): whose rights a cloud turn's folders are read with. */
@@ -106,15 +114,26 @@ export function createWorkService(deps: WorkServiceDeps) {
     return recordReader(member, deps.companyData.forCompany(member.companyId).scopes.listWithRules())
   }
 
-  function cloudOf(row: WorkRow): WorkCloudReason | null {
-    const owner = { companyId: row.companyId, userId: row.userId }
-    return workCloudReason({
-      state: row.state, place: row.place, kind: row.kind,
-      offered: !!deps.handoff,
-      connected: deps.handoff?.connected(row.companyId, row.userId) ?? false,
-      stopped: aiStopCovers(deps.aiStops(owner), 'unattended-run'),
-    })
+  /** What the start of a member's work depends on now, whatever the work. */
+  const startFacts = (owner: { companyId: string; userId: string }) => ({
+    offered: !!deps.handoff,
+    connected: deps.handoff?.connected(owner.companyId, owner.userId) ?? false,
+    stopped: aiStopCovers(deps.aiStops({ companyId: owner.companyId, userId: owner.userId }), 'unattended-run'),
+  })
+  /** The same with the runner itself asked whether the member is connected (not answered: as the server knows it). */
+  async function startFactsAsked(member: Member) {
+    const known = startFacts(member)
+    if (!known.offered || !known.connected || known.stopped || !deps.handoff?.connectedNow) return known
+    const connected = await withTimeout(deps.handoff.connectedNow(member.companyId, member.userId), CONNECTED_WAIT_MS).catch(() => null)
+    return { ...startFacts(member), ...(connected === false ? { connected: false } : {}) }
   }
+
+  function cloudOf(row: WorkRow): WorkCloudReason | null {
+    return workCloudReason({ state: row.state, place: row.place, kind: row.kind, ...startFacts(row) })
+  }
+  /** ［クラウドで始める］: not started, kept for the PC only (nothing starts it there), and the cloud could take it. */
+  const mayMoveToCloud = (row: WorkRow) =>
+    (row.state === 'draft' || row.state === 'waiting') && row.place === 'pc' && cloudOf({ ...row, place: 'cloud' }) === null
 
   /**
    * The work as `viewer` reads it. Its requester: everything (the folders they still read). Its checker: what it is for and
@@ -133,15 +152,17 @@ export function createWorkService(deps: WorkServiceDeps) {
     const cloudWait = kept === 'NOT_CONNECTED' && connectedSinceRefusal(row) ? null : kept
     // Its run waits for a person, or nobody may read what it needs any more: its requester is told it will not start.
     const blocked = !own || row.state !== 'waiting' ? null : waitsForPerson(row) ? 'stuck' as const : cloud === null && !readAsAsked(row) ? 'unreadable' as const : null
+    const toCloud = own && mayMoveToCloud(row)
     return {
       id: row.id, title: row.title, goal: row.goal, inputs, inputsHidden: own ? row.inputs.length - inputs.length : 0, doneWhen: row.doneWhen, due: row.due,
       requesterId: row.userId, checkerId: row.checkerId, place: row.place, kind: row.kind, source: row.source,
       conversationId: own ? row.conversationId : null, state: row.state, runner: own ? row.runner : null, progress, cloud, cloudWait,
-      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId, blocked }),
+      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId, blocked, toCloud }),
       can: {
-        confirm: own && workMoveAllowed('confirm', row.state),
+        confirm: own && workMoveAllowed('confirm', row.state) && cloud === null,
         drop: own && workMoveAllowed('drop', row.state),
         stop: own && workMoveAllowed('stop', row.state),
+        toCloud,
       },
       // What the cloud made: its requester's and its checker's, each only while they read every folder it was made from now
       // (the text may carry what those folders hold — Codex on the runner's works). The run read only what both read
@@ -163,7 +184,7 @@ export function createWorkService(deps: WorkServiceDeps) {
 
   /**
    * May the requester hand this over now: every folder exists and is theirs to read (one answer for both), and the checker
-   * is still a member. Read again after the awaits (a private folder made, or its readers changed, meanwhile counts).
+   * is still a member who reads them too (else no run could take it). Read again after the awaits (a private folder made, or its readers changed, meanwhile counts).
    */
   async function handable(member: Member, inputs: readonly string[], checker: string): Promise<Outcome<true>> {
     if (checker !== member.userId && deps.memberships.roleOf(member.companyId, checker) === null) return CHECKER_REFUSED()
@@ -177,8 +198,22 @@ export function createWorkService(deps: WorkServiceDeps) {
     if (now === null) return NOT_FOUND()
     const reads = readerOf(now)
     if (!inputs.every(p => reads.file(p))) return PLACE_REFUSED()
-    if (checker !== member.userId && deps.memberships.roleOf(member.companyId, checker) === null) return CHECKER_REFUSED()
-    return ok(true)
+    const checks = checker === member.userId ? now : deps.memberOf(member.companyId, checker)
+    if (checks === null) return CHECKER_REFUSED()
+    const checkerReads = readerOf(checks)
+    return inputs.every(p => checkerReads.file(p)) ? ok(true) : CHECKER_CANNOT_READ()
+  }
+
+  /** A new work of the member's, as they asked it. */
+  function rowOf(member: Member, input: WorkInput, state: WorkState): WorkRow {
+    const at = clock.now()
+    return {
+      companyId: member.companyId, id: newWorkId(deps.ids.newId().replace(/-/g, '').toLowerCase()),
+      userId: member.userId, title: input.title, goal: input.goal, inputs: input.inputs, doneWhen: input.doneWhen, due: input.due, checkerId: input.checker ?? member.userId,
+      place: input.place, kind: input.kind, source: input.source, conversationId: input.conversationId, ref: input.ref,
+      state, runner: null, leaseUntil: null, leaseId: null,
+      progressDone: null, progressTotal: null, progressUnit: null, progressStep: null, version: 1, createdAt: at, updatedAt: at,
+    }
   }
 
   /** A requester's move, compare-and-set at `version` (null: the version read now). */
@@ -312,7 +347,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         return null
       }
       // Given back, failed or waiting for a person: the work waits again with what was saved. Whether and when a run takes it
-      // again is the run's (its retry time, or a person); a work a run held goes without the grace a never-taken 「自動」 one has.
+      // again is the run's (its retry time, or a person).
       if (!works.move(member.companyId, row.id, row.version, ['running'], { state: 'waiting', runner: null, ...saved }, at)) return RUN_GONE()
       deps.log.info('works', 'A run gave a work back', { work: logId(row.id), state: logCode(run.state) })
       return null
@@ -346,6 +381,18 @@ export function createWorkService(deps: WorkServiceDeps) {
     },
 
     /**
+     * What the member may hand over now (`workStart`), and the work this card's press (`ref`) already made, if any: what a screen
+     * offers and says before anything is pressed.
+     */
+    async start(member: Member, kind: unknown, ref: unknown): Promise<Outcome<WorkStartAnswer>> {
+      const asked = kind ?? 'company'
+      if (!(WORK_KINDS as readonly unknown[]).includes(asked)) return BAD_INPUT(['kind'])
+      const start = workStart({ ...await startFactsAsked(member), kind: asked as WorkKind })
+      const made = typeof ref === 'string' && ref !== '' ? works.byRef(member.companyId, member.userId, ref) : null
+      return ok({ ...start, work: made ? view(made, member) : null })
+    },
+
+    /**
      * Hand a work over (`confirm: true`, the chat card's press) or keep it as a draft to confirm (a phone request). The same
      * `ref` again (a press retried, a double press) answers the work it made: one press, one work.
      */
@@ -356,29 +403,43 @@ export function createWorkService(deps: WorkServiceDeps) {
       // A press retried: the work it made, whatever changed since (it was checked when it was made).
       const made = input.ref ? works.byRef(member.companyId, member.userId, input.ref) : null
       if (made) return ok(view(made, member))
+      // Nothing would start it (an older app still sends such places): never kept as a work that waits for ever.
+      const cannot = workCloudReason({ state: 'draft', place: input.place, kind: input.kind, ...await startFactsAsked(member) })
       const checker = input.checker ?? member.userId
-      const fits = await handable(member, input.inputs, checker)
-      if (!fits.ok) return fits
-      // After the awaits, in one synchronous stretch (one process): the ref and the ceiling are read with the insert.
+      const fits = cannot !== null ? CANNOT_START(cannot) : await handable(member, input.inputs, checker)
+      // After the awaits, in one synchronous stretch (one process): the ref and the ceiling are read with the insert. The ref
+      // first: a press that made its work meanwhile is answered with it, never refused.
       const again = input.ref ? works.byRef(member.companyId, member.userId, input.ref) : null
       if (again) return ok(view(again, member))
+      if (!fits.ok) return fits
       if (works.openCount(member.companyId, member.userId) >= WORK_OPEN_PER_MEMBER) return TOO_MANY()
-      const at = clock.now()
-      const row: WorkRow = {
-        companyId: member.companyId, id: newWorkId(deps.ids.newId().replace(/-/g, '').toLowerCase()),
-        userId: member.userId, title: input.title, goal: input.goal, inputs: input.inputs, doneWhen: input.doneWhen, due: input.due, checkerId: checker,
-        place: input.place, kind: input.kind, source: input.source, conversationId: input.conversationId, ref: input.ref,
-        state: confirm ? 'waiting' : 'draft', runner: null, leaseUntil: null, leaseId: null,
-        progressDone: null, progressTotal: null, progressUnit: null, progressStep: null, version: 1, createdAt: at, updatedAt: at,
-      }
+      const row = rowOf(member, input, confirm ? 'waiting' : 'draft')
       works.insert(row)
       deps.log.info('works', 'A work was made', { work: logId(row.id), source: logCode(input.source), state: logCode(row.state) })
       return ok(view(row, member))
     },
 
     /**
+     * ［やめる］ on a card whose press may or may not have arrived (its answer was lost): the work that press (`ref`) made, as it is
+     * now; or, none made, the press is kept as dropped — so it makes nothing when it arrives late (`create` answers a ref's work
+     * first). No await: either this or the press comes first. Nothing is handed over, so nothing is checked — and the folders are not
+     * kept: how many of them the member reads would tell a private folder from a missing one.
+     */
+    withdraw(member: Member, raw: unknown): Outcome<WorkView> {
+      const parsed = parseWorkInput(raw)
+      if (!parsed.ok || parsed.input.ref === null) return BAD_INPUT(parsed.ok ? ['ref'] : parsed.problems)
+      const made = works.byRef(member.companyId, member.userId, parsed.input.ref)
+      if (made) return ok(view(made, member))
+      const row = rowOf(member, { ...parsed.input, inputs: [] }, 'dropped')
+      works.insert(row)
+      deps.log.info('works', 'A press was withdrawn', { work: logId(row.id) })
+      return ok(view(row, member))
+    },
+
+    /**
      * ［任せる］ on a draft, at the version shown; the place may be chosen again on the same press. The folders and the checker
-     * are checked again now (a draft may wait a while).
+     * are checked again now (a draft may wait a while). With a place, also ［クラウドで始める］ on a waiting work kept for the PC
+     * only: the member's own press, never moved silently.
      */
     async confirm(member: Member, workId: string, body: unknown): Promise<Outcome<WorkView>> {
       const version = versionOf(body)
@@ -386,11 +447,14 @@ export function createWorkService(deps: WorkServiceDeps) {
       const place = isObject(body) ? body.place : undefined
       if (place !== undefined && !(WORK_PLACES as readonly unknown[]).includes(place)) return BAD_INPUT(['place'])
       const row = visible(member, workId)
-      if (row && row.userId === member.userId && row.state === 'draft') {
+      const move: WorkMove = row?.state === 'waiting' && row.place === 'pc' && place !== undefined ? 'toCloud' : 'confirm'
+      if (row && row.userId === member.userId && workMoveAllowed(move, row.state)) {
+        const cannot = workCloudReason({ state: row.state, place: (place ?? row.place) as WorkRunPlace, kind: row.kind, ...await startFactsAsked(member) })
+        if (cannot !== null) return CANNOT_START(cannot)
         const fits = await handable(member, row.inputs, row.checkerId)
         if (!fits.ok) return fits
       }
-      return moveOwn(member, workId, 'confirm', version, place as WorkRunPlace | undefined)
+      return moveOwn(member, workId, move, version, place as WorkRunPlace | undefined)
     },
 
     drop(member: Member, workId: string, body: unknown): Outcome<WorkView> {
@@ -445,8 +509,6 @@ export function createWorkService(deps: WorkServiceDeps) {
         if (!row || row.state !== 'waiting' || oldHold(row) || !runnable(row)) continue
         // Its run waits for a person, or for its retry time: not offered (the run decides when it may go again).
         if (!runFree(row, clock.nowMs())) continue
-        // 「自動」 waits a while for the member's PC first, unless something already held it (an older hold, or a run).
-        if (row.place === 'auto' && row.leaseUntil === null && runsOf(row).length === 0 && Date.parse(row.updatedAt) + WORK_PC_GRACE_MS > clock.nowMs()) continue
         // Refused because the member's own subscription is not connected: their runner would refuse every minute until they
         // connect, so it is asked again only now and then (`cloudConnected` clears it at once when their settings show it).
         if (row.cloudWait === 'NOT_CONNECTED' && !connectedSinceRefusal(row) && Date.parse(row.updatedAt) + WORK_NOT_CONNECTED_RETRY_MS > clock.nowMs()) continue
@@ -477,8 +539,8 @@ export function createWorkService(deps: WorkServiceDeps) {
     /**
      * The member's own subscription is connected now (their settings read the runner's status, cloud-runner-connection.ts): their
      * works refused for not being connected before now are asked again at the next sweep rather than after
-     * `WORK_NOT_CONNECTED_RETRY_MS`, and no longer say so. Only a mark in this process — no work is moved (an 「自動」 work's wait
-     * for the PC is not started again); after a restart the retry interval alone applies.
+     * `WORK_NOT_CONNECTED_RETRY_MS`, and no longer say so. Only a mark in this process — no work is moved; after a restart
+     * the retry interval alone applies.
      */
     cloudConnected(companyId: string, userId: string): void {
       const nowMs = clock.nowMs()

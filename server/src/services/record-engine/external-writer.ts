@@ -5,7 +5,7 @@ import { currentTypes } from '../record-index'
 import { followLinkName, linkedParents, placeWithin } from './bundle-place'
 import { interfaceLinkMisses } from './links'
 import type { RecordEngineDeps } from './types'
-import { checkValue } from './values'
+import { checkValue } from '../../../shared/core/record-values'
 
 /** What a connector plugin brings in or wrote out for one record (P5 / P6). */
 export interface ExternalRecordInput {
