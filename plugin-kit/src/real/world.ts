@@ -17,9 +17,10 @@ import { basename, join, resolve } from 'node:path'
 import { reaches } from '../contract'
 import { client, must, signIn, type Req, type Session } from './api'
 import { importedTitleProblems, importedTypesOf, loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
-import { CORE, freePort, startServer, startSink, type Running } from './processes'
+import { CORE, freePort, startGoogle, startServer, startSink, type Running } from './processes'
 import { checkFolder } from '../checker'
-import { typesWithCore } from '../sample-data'
+import { MEETING_TYPE, typesWithCore } from '../sample-data'
+import { makeMeetings, meetingProblems, practiceGoogle } from './meetings'
 
 /** The folders the mapping places records in (`visible_to_folder`). */
 function foldersOf(mappingText: string | null): string[] {
@@ -100,8 +101,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   if (manifest.uses && !fixture.connectorDir) throw new Error('つなぎ先を使うプラグインです: 見本データの real.connector に練習用のつなぎ先の版のフォルダを書いてください')
   if (!manifest.uses && fixture.connectorDir) throw new Error('このプラグインはつなぎ先を使いません: 見本データの real.connector を消してください')
   const connectorDir = fixture.connectorDir
-  const sameTitles = importedTitleProblems(fixture, importedTypesOf(manifest))
-  if (sameTitles.length) throw new Error([`${opts.fixturePath}:`, ...sameTitles.map(p => `- ${p}`)].join('\n'))
+  const unusable = [...importedTitleProblems(fixture, importedTypesOf(manifest)), ...meetingProblems(fixture.data)]
+  if (unusable.length) throw new Error([`${opts.fixturePath}:`, ...unusable.map(p => `- ${p}`)].join('\n'))
   const versionDirs = [opts.pluginDir, ...(opts.otherVersionDirs ?? [])].map(d => resolve(d))
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
@@ -139,6 +140,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const base = `http://127.0.0.1:${port}`
   let sinkProc: (Running & { url: string }) | null = null
   let serverProc: Running | null = null
+  /** Only until the company is made (meetings.ts). */
+  let googleProc: (Running & { url: string }) | null = null
   /** Every connection refused off this machine, over every start of the server (a restart keeps them). */
   const refused: string[] = []
   const takeRefused = () => {
@@ -149,13 +152,15 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     takeRefused()
     await serverProc?.stop()
     await sinkProc?.stop()
+    await googleProc?.stop()
+    googleProc = null
     takeRefused()
   }
   /** The shelf's packages (`<id>@<version>`): the plugin's versions and its connector (when it has one). */
   const shelf = [...versionDirs.map(d => basename(d)), ...(connectorDir ? [basename(connectorDir)] : [])]
   const startCore = opts.core ? resolve(opts.core) : CORE
   const startServerOf = async (core: string) => {
-    serverProc = await startServer({ core, port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc?.url ?? null })
+    serverProc = await startServer({ core, port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc?.url ?? null, googleUrl: googleProc?.url ?? null })
     // A restart: the company is there; its plugins are usable once the shelf is read again.
     if (ids) await shelfReady(client(base, sessions.get(KIT_OWNER.id)!), `/api/companies/${ids.companyId}`, shelf)
   }
@@ -193,9 +198,15 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const notes: string[] = []
   const accounts: SeedInput['accounts'] = []
   let ids: Awaited<ReturnType<typeof seedCompany>> | undefined
+  const google = fixture.data.records.some(r => r.type === MEETING_TYPE) ? practiceGoogle(fixture.data, Date.now(), base) : null
   try {
+    if (google) {
+      const file = join(dirs.secrets, 'google-seed.json')
+      writeFileSync(file, JSON.stringify(google.seed), { mode: 0o600 })
+      googleProc = await startGoogle(file, google.env)
+    }
     await startAll()
-    ids = await seedCompany({ base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
+    ids = await seedCompany({ google: google && googleProc ? { url: googleProc.url, meetings: google.meetings } : null, base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
     await restart(false)
     writeFileSync(join(dirs.secrets, 'accounts.json'), JSON.stringify(accounts, null, 2), { mode: 0o600 })
   } catch (err) {
@@ -251,6 +262,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
 }
 
 interface SeedInput {
+  /** The practice Google holding the sample's meetings (absent: the sample has none). */
+  google: { url: string; meetings: ReturnType<typeof practiceGoogle>['meetings'] } | null
   base: string
   /** The shelf's packages (`<id>@<version>`), waited for before the first install. */
   shelf: string[]
@@ -453,7 +466,7 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
     return Array.isArray(v) ? v.map(one) : one(v)
   }
   const targetsOf = (rec: (typeof data.records)[number]) => Object.values(rec.links ?? {}).flatMap(t => (Array.isArray(t) ? t : [t]))
-  const pending = data.records.filter(r => !importedTypes.has(r.type))
+  const pending = data.records.filter(r => !importedTypes.has(r.type) && r.type !== MEETING_TYPE)
   const toMake = pending.length
   while (pending.length) {
     const ready = pending.filter(rec => targetsOf(rec).every(t => recordIds[t]))
@@ -480,6 +493,11 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
     }
   }
   if (toMake) say(`記録を作りました: ${toMake} 件`)
+  // Last: a meeting belongs to a まとまり that is there, and may move it on.
+  if (i.google) {
+    await makeMeetings({ base, api, owner, sessions, googleUrl: i.google.url, meetings: i.google.meetings, data, recordIds, notes: i.notes })
+    say(`会議を入れました: ${i.google.meetings.length} 件`)
+  }
   // The server stamps every change with its own clock, and the kit writes nothing behind it (no SQL).
   const aged = data.records.filter(r => r.movedDaysAgo)
   if (aged.length) i.notes.push(`movedDaysAgo はテスト会社では使えません（どの記録も、いま動いたことになります）: ${aged.map(r => r.id).join(', ')}`)

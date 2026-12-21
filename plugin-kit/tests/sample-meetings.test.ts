@@ -1,0 +1,130 @@
+/**
+ * Meetings in the sample (`held`): made on a test company the way the core makes them (src/real/meetings.ts), and seen
+ * by a step's AI in `run-step`.
+ */
+import { strict as assert } from 'node:assert'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { checkFolder } from '../src/checker'
+import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { meetingProblems } from '../src/real/meetings'
+import { runStep } from '../src/real/run-step'
+import { startRealWorld } from '../src/real/world'
+import { sampleDataProblems, typesWithCore, type SampleData, type SampleRecord } from '../src/sample-data'
+import { createWorld } from '../src/world'
+
+const root = mkdtempSync(join(tmpdir(), 'acb-kit-meetings-'))
+const dir = join(root, 'sample-corporate-sales@0.1.0')
+before(() => {
+  cpSync(join(dirname(SAMPLE_DIR), 'connectors'), join(root, 'connectors'), { recursive: true })
+  cpSync(SAMPLE_DIR, dir, { recursive: true })
+  // The AI may move a 案件 on after a meeting, as in a real sales plugin: the core then does so by itself.
+  const deal = readFileSync(join(dir, 'types', 'deal.md'), 'utf8')
+  const moved = deal.replace('to: after_meeting, who: [assignee],', 'to: after_meeting, who: [assignee, ai],')
+  assert.notEqual(moved, deal)
+  writeFileSync(join(dir, 'types', 'deal.md'), moved)
+})
+after(() => rmSync(root, { recursive: true, force: true }))
+
+const SUMMARY = '席を10増やす。見積もりを来週送る。'
+const meeting = (n: number, more: Partial<SampleRecord> = {}): SampleRecord => ({
+  id: `meeting-00000${n}`, type: 'meeting', title: '席の打ち合わせ', state: 'read', held: { daysAgo: 1, attendees: ['u-tamura'], outside: 2 },
+  fields: { summary_text: SUMMARY }, links: { bundle: 'deal-000002' }, ...more,
+})
+const sampleWith = (...meetings: SampleRecord[]): SampleData => {
+  const data = JSON.parse(readFileSync(SAMPLE_DATA, 'utf8')) as SampleData
+  return { ...data, records: [...meetings, ...data.records] }
+}
+function saved(name: string, data: SampleData): string {
+  const path = join(root, `${name}.sample.json`)
+  writeFileSync(path, JSON.stringify(data))
+  return path
+}
+
+test('会議の見本は本物の道で入る: 出た人だけに見え、要約と案件のつながりがあり、案件が動けば知らせ、Google は止まっている', { timeout: 600_000 }, async t => {
+  const w = await startRealWorld({
+    pluginDir: dir, fixturePath: saved('world', sampleWith(
+      meeting(1, { links: { bundle: 'deal-000001' } }),
+      // The same title, found but not read; older than the server looks back.
+      meeting(2, { state: 'arrived', held: { daysAgo: 30, attendees: ['u-tamura', 'u-mori'] }, fields: {}, links: {} }),
+    )),
+  })
+  t.after(() => w.close())
+  const api = `/api/companies/${w.companyId}`
+  const get = async (who: string, id: string) => (await w.as(who)('GET', `${api}/records/item/${w.recordIds[id]}`)).data
+  const read = await get('u-tamura', 'meeting-000001')
+  assert.deepEqual([read.record.state, read.record.fields.summary_text, read.record.fields.external_count, read.record.fields.assignee], ['read', SUMMARY, 2, w.userIds['u-tamura']])
+  assert.deepEqual(read.links.filter((l: { name: string }) => l.name === 'bundle').map((l: { record: { id: string } }) => l.record.id), [w.recordIds['deal-000001']])
+  assert.equal((await get('u-mori', 'meeting-000001')).record, undefined)
+  assert.equal((await get('u-mori', 'meeting-000002')).record.state, 'arrived')
+
+  const days = (r: { fields: { meeting_at: string } }) => Math.floor((Date.now() - Date.parse(r.fields.meeting_at)) / 86_400_000)
+  assert.deepEqual([days(read.record), days((await get('u-mori', 'meeting-000002')).record)], [1, 2])
+  assert.ok(w.notes.some(n => /^meeting-000002 は 2 日前の会議として入れました（見本では 30 日前/.test(n)), w.notes.join('\n'))
+
+  assert.equal((await get('u-tamura', 'deal-000001')).record.state, 'after_meeting')
+  assert.ok(w.notes.some(n => /^deal-000001 は、会議 meeting-000001 をつないだので、本体が状態を open から after_meeting に進めました（見本では open）/.test(n)), w.notes.join('\n'))
+
+  // Without the practice Google the server must not go looking for the real one, whoever asks.
+  assert.equal((await w.as('u-tamura')('POST', `${api}/me/minutes/check`, {})).status, 403)
+  assert.deepEqual(w.refusedOutside(), [])
+})
+
+test('run-step の AI は、案件につながった会議の要約を読める（議事録の本文を読む道具は、アプリと同じく無い）', { timeout: 600_000 }, async () => {
+  let seen = ''
+  const good = await runStep({
+    pluginDir: dir, fixturePath: saved('step', sampleWith(meeting(1))), step: 'reflect_meeting', record: 'deal-000002', minutes: 1, say: () => {},
+    ai: async job => {
+      const call = async (name: string, args: object) => {
+        const r = await fetch(job.url, { method: 'POST', headers: { authorization: `Bearer ${job.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+        return (await r.json()).result.content[0].text as string
+      }
+      assert.ok(!job.tools.includes('minutes_read'))
+      const id = /記録 (deal-[0-9a-z]+) について/.exec(job.message)![1]
+      seen = await call('records_query', { type: 'meeting', link: { name: 'bundle', id } })
+      const { version } = JSON.parse(await call('records_get', { id })).record
+      await call('deal__finish_after_meeting', { id, expectedVersion: version, next_step: '見積もりを送る' })
+      return { said: '', model: 'fake', had: [], stopped: null }
+    },
+  })
+  assert.ok(seen.includes(SUMMARY), seen)
+  assert.equal(good, true)
+})
+
+test('案件の担当が会議に出ていなければ、run-step はだれを足せばよいかを言って、始める前に止まる', async () => {
+  const path = saved('absent', sampleWith(meeting(1, { held: { daysAgo: 1, attendees: ['u-mori'] } })))
+  await assert.rejects(runStep({ pluginDir: dir, fixturePath: path, step: 'reflect_meeting', record: 'deal-000002', minutes: 1, say: () => {}, ai: null }),
+    /会議「meeting-000001」.*担当「u-tamura」が出席者にいない.*held\.attendees に「u-tamura」を足してください/)
+})
+
+test('テスト会社に入れられない会議は、作る前に理由と直し方を言う', () => {
+  const problem = (more: Partial<SampleRecord>) => meetingProblems(sampleWith(meeting(1, more))).join('\n')
+  assert.equal(problem({}), '')
+  assert.match(problem({ held: undefined }), /会議には held.*が要ります/)
+  assert.match(problem({ fields: { summary_text: SUMMARY, assignee: 'u-mori' } }), /held\.attendees に「u-mori」を足してください/)
+  assert.match(problem({ fields: {} }), /要約 fields\.summary_text が要ります/)
+  assert.match(problem({ state: 'reading' }), /読み終えた会議（read）だけ/)
+  assert.match(problem({ state: 'arrived', fields: {} }), /まとまりにつなげません/)
+})
+
+test('held の書き間違いは check で分かり、下見の会議の日時は、開いた時から数える', () => {
+  const { manifest, types } = checkFolder(SAMPLE_DIR)
+  const all = typesWithCore(types)
+  const problems = (r: SampleRecord) => sampleDataProblems(sampleWith(r), manifest!, all).join('\n')
+  assert.equal(problems(meeting(1)), '')
+  assert.match(problems(meeting(1, { held: { daysAgo: -1, attendees: ['u-nobody'], outside: 0.5 } })), /daysAgo は.*\n.*outside は.*\n.*「u-nobody」は people にいません/)
+  assert.match(problems(meeting(1, { fields: { meeting_at: '2026-01-01T00:00:00Z' } })), /欄「meeting_at」は held から入ります/)
+  assert.match(problems({ ...meeting(1), id: 'deal-000009', type: 'deal', state: 'open', fields: {}, links: {} }), /held は会議/)
+
+  const data = sampleWith(meeting(1))
+  for (const now of ['2027-01-10T03:00:00.000Z', '2027-06-10T03:00:00.000Z']) {
+    const w = createWorld({ manifest: manifest!, types: all, data, now: () => now })
+    const r = w.query({ companyId: 'sample-company', userId: 'u-tamura', role: 'member' }, { type: 'meeting' })
+    assert.ok(r.ok)
+    const { fields } = r.value.records[0]
+    assert.equal(Math.floor((Date.parse(now) - Date.parse(String(fields.meeting_at))) / 86_400_000), 1)
+    assert.deepEqual([fields.attendees, fields.external_count], ['["u-tamura"]', 2])
+  }
+})

@@ -108,6 +108,8 @@ export interface ServerSettings {
   authSecret: string
   /** The practice outside service; null for a plugin in ACB only (no outside address at all). */
   sinkUrl: string | null
+  /** The practice Google, only while the sample's meetings are made (meetings.ts). */
+  googleUrl: string | null
 }
 
 export async function startServer(s: ServerSettings): Promise<Running> {
@@ -124,7 +126,9 @@ export async function startServer(s: ServerSettings): Promise<Running> {
     BROKER_KEK_FILE: s.kekFile,
     BROKER_KEY_CHECK: 'off',
     PUSH_MIN_FREE_DISK: '1MB',
-    ...(s.sinkUrl ? { ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: s.sinkUrl } : {}),
+    ...(s.sinkUrl || s.googleUrl ? { ACB_ALLOW_FAKE_UPSTREAMS: '1' } : {}),
+    ...(s.sinkUrl ? { ACB_FAKE_HUBSPOT_URL: s.sinkUrl } : {}),
+    ...(s.googleUrl ? { ACB_FAKE_GOOGLE_URL: s.googleUrl } : {}),
   }, serverDirOf(s.core))
   // Ready when it answers (never by its log's wording, which is the server's to change). The plugin shelf is read
   // after it starts listening: world.ts waits for the shelf through the API (shelfReady).
@@ -132,12 +136,17 @@ export async function startServer(s: ServerSettings): Promise<Running> {
   return p
 }
 
-export async function startSink(core: string, seedFile: string, key: string): Promise<Running & { url: string }> {
-  const p = run(['--import', 'tsx', 'tests/fakes/hubspot/serve.ts'], {
-    ...baseEnv(), NODE_ENV: 'development', FAKE_HUBSPOT_PORT: '0', FAKE_HUBSPOT_KEY: key, FAKE_HUBSPOT_SEED_FILE: seedFile,
-  }, serverDirOf(core))
+export const startSink = (core: string, seedFile: string, key: string) =>
+  startFake('練習用の受け皿', core, 'tests/fakes/hubspot/serve.ts', { FAKE_HUBSPOT_PORT: '0', FAKE_HUBSPOT_KEY: key, FAKE_HUBSPOT_SEED_FILE: seedFile })
+
+/** The kit's own core's, whichever core the company runs: an older one's cannot start from a file. */
+export const startGoogle = (seedFile: string, env: Record<string, string>) =>
+  startFake('練習用の Google', CORE, 'tests/fakes/google/serve.ts', { ...env, FAKE_GOOGLE_PORT: '0', FAKE_GOOGLE_SEED_FILE: seedFile })
+
+async function startFake(what: string, core: string, file: string, env: Record<string, string>): Promise<Running & { url: string }> {
+  const p = run(['--import', 'tsx', file], { ...baseEnv(), NODE_ENV: 'development', ...env }, serverDirOf(core))
   let url = ''
-  await waitFor('練習用の受け皿', p, async () => {
+  await waitFor(what, p, async () => {
     const m = p.log.map(l => /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(l)).find(Boolean)
     if (m) url = m[1]
     return url !== ''
