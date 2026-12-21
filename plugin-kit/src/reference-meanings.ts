@@ -44,6 +44,7 @@ export const REFERENCE_MEANINGS = {
   },
   ui: {
     bridge: '橋の版。2 で件数・合計・名前・役割・作成、3 で業務の関数が使える',
+    app: '画面が要るアプリの版（整数）。まだ書かない（書くと、今のアプリは画面を出さない）',
     tab: '左に出るタブの画面',
     record_sections: '記録を開いたときに中に出る画面',
     file_actions: 'ファイルの右クリックに出る項目',
@@ -60,6 +61,8 @@ export const REFERENCE_MEANINGS = {
     procedure: 'AI が読む手順書',
     tools: 'AI に渡す道具。書いていない道具は使えない（一覧は下の「手順の道具」）',
     connector_roles: '使うつなぎ先の役目',
+    actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、まだ書かない（今のアプリが画面を出さない）',
+    creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。画面（ui）のある版には、まだ書かない',
   },
   step_procedure: { default: '手順書のファイル', overridable: 'true なら、会社が自分の Skill に置き換えられる' },
   state_point: { type: '型の名前', state: 'その型の状態' },
@@ -210,7 +213,7 @@ export const VIA_MEANINGS: Record<ActionVia, string> = {
 /** A step's tools: what the step's AI really gets for each name (compared with the app in tests/reference.test.ts). */
 export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly string[] }> = {
   records: {
-    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作と業務の関数は呼べない',
+    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作は、自動で進む時だけ actions に書いた物を押せる。業務の関数は呼べない',
     tools: ['records_get', 'records_query', 'records_history', 'records_types', 'records_create', 'records_link_file', 'records_unlink_file', 'decisions_record'],
   },
   plugin_operations: { means: 'plugin.yaml の operations を <プラグインの id>__<操作> で頼む。承認が要る物はお願いまで', tools: [] },
@@ -244,7 +247,9 @@ export const SAMPLE_MEANINGS: {
   real: Record<keyof Required<RealSection>, string>
 } = {
   '（一番上）': {
-    viewer: '下見の画面を、だれとして見るか（人の id）', people: '会社の人', roles: '役割: [人の id]。使う役割は全部、だれかが持つ',
+    viewer: '下見の画面を、だれとして見るか（人の id）',
+    today: '見本の会社の「きょう」。例: 2026-12-10。下見・画面のテスト・デモで、画面の今日と記録の日時がこの日になる。書かなければ開いた日。テスト会社では使えない',
+    people: '会社の人', roles: '役割: [人の id]。使う役割は全部、だれかが持つ',
     settings: '設定の値', records: '記録。1つの型に1件以上', real: 'テスト会社（test・preview --real）だけが読む欄',
   },
   'people[]': { id: '人の id。例: u-aoki', name: '名前（架空）', role: 'owner / admin / member', deptManager: '部署の管理役なら true' },
@@ -252,6 +257,7 @@ export const SAMPLE_MEANINGS: {
     id: '記録の id。<型>-<6文字以上>。例: task-000001', type: '型の名前', title: '件名', state: '状態。テスト会社では、人が本体の画面から押せる型の操作を順に押して、この状態まで進める',
     fields: '欄の値。人の欄は人の id', links: 'つながり: 相手の記録の id',
     movedDaysAgo: '最後に動いたのが、画面を開いた時から何日前か（0〜3650）。書かなければ、開いた時。下見・画面のテスト・デモだけで、テスト会社では使えない',
+    held: '会議（型 meeting）だけ。いつ・だれが出たか: { daysAgo: 今から何日前（テスト会社では 2 日前まで）, attendees: [出た人の id], outside: 社外の人数 }。会議の日時・出席者の欄はここから入る',
   },
   real: {
     connector: 'つなぎ先の包みのフォルダ（つなぎ先があるとき）', audience: 'このプラグインを見られる人の id。書かなければ全員', outsidePeople: 'つなぎ先の人の番号: 人の id（つなぎ先があるとき）',

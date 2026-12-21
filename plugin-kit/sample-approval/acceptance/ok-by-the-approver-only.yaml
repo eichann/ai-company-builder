@@ -1,0 +1,8 @@
+name: 高い買い物は、承認者が OK を出すまで進まない
+kind: counterexample
+why: 頼んだ人が自分で OK を出したり、OK を飛ばして進めたりできないこと
+steps:
+  - { as: u-sakai, act: proceed, record: purchase-000001, expect: { status: 403 } }
+  - { as: u-sakai, act: ask_ok, record: purchase-000001, expect: { status: 200, state: waiting_ok } }
+  - { as: u-sakai, act: approve, record: purchase-000001, args: { approved_amount: 58000 }, expect: { status: 403 } }
+  - { as: u-hara, act: approve, record: purchase-000001, args: { approved_amount: 58000 }, expect: { status: 200, state: writing } }

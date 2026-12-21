@@ -50,6 +50,16 @@ test('これまでの承認は書き換えられず、承認済みのケース�
   assert.deepEqual(baseProblems(ok(head + STEPS), null), [], 'a proposal may be removed')
 })
 
+test('ケースの中で作った記録は save の名前で使え、まだない名前・見本の id と紛れる名前は、動かす前に分かる', () => {
+  const create = '  - { as: u-aoki, screen: { op: records.create, args: { type: deal } }, save: 月の行 }\n'
+  ok(`${head}steps:\n${create}  - { as: u-aoki, read: 月の行 }\n  - { as: u-aoki, screen: { op: records.get, args: { recordId: "{record:月の行}" } } }\n`)
+  const r = parseCase('c.yaml', `${head}steps:\n  - { as: u-aoki, act: win, record: 月の行 }\n  - { as: u-aoki, screen: { op: records.get, args: { recordId: "{record:先の行}" } } }\n${create.replace('月の行', 'deal-000009')}`)
+  const text = r.ok ? '' : r.problems.join('\n')
+  assert.match(text, /steps\[1\]: 記録「月の行」は、見本の id でも、前の手順の save の名前でもありません/)
+  assert.match(text, /steps\[2\]: 記録「先の行」/)
+  assert.match(text, /steps\[3\]: save の名前「deal-000009」は見本の id と同じ形です/)
+})
+
 test('ケースの書き方の誤りは、どこが違うかを言って止まる', () => {
   const r = parseCase('b.yaml', `${head}steps:\n  - { as: u-ogawa, approve: まだない }\n  - { as: u-tamura, read: deal-000001, url: x }\n  - { outside: { record: deal-000001, set: {} }, as: u-tamura }\n`)
   assert.equal(r.ok, false)

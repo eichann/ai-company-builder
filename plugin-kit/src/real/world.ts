@@ -17,9 +17,11 @@ import { basename, join, resolve } from 'node:path'
 import { reaches } from '../contract'
 import { client, must, signIn, type Req, type Session } from './api'
 import { importedTitleProblems, importedTypesOf, loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
+import { lateWords, waitMs } from './start-wait'
 import { CORE, freePort, startServer, startSink, type Running } from './processes'
 import { checkFolder } from '../checker'
-import { typesWithCore } from '../sample-data'
+import { MEETING_TYPE, typesWithCore } from '../sample-data'
+import { makeMeetings, meetingProblems, startPracticeGoogle, type Planned } from './meetings'
 
 /** The folders the mapping places records in (`visible_to_folder`). */
 function foldersOf(mappingText: string | null): string[] {
@@ -100,8 +102,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   if (manifest.uses && !fixture.connectorDir) throw new Error('つなぎ先を使うプラグインです: 見本データの real.connector に練習用のつなぎ先の版のフォルダを書いてください')
   if (!manifest.uses && fixture.connectorDir) throw new Error('このプラグインはつなぎ先を使いません: 見本データの real.connector を消してください')
   const connectorDir = fixture.connectorDir
-  const sameTitles = importedTitleProblems(fixture, importedTypesOf(manifest))
-  if (sameTitles.length) throw new Error([`${opts.fixturePath}:`, ...sameTitles.map(p => `- ${p}`)].join('\n'))
+  const unusable = [...importedTitleProblems(fixture, importedTypesOf(manifest)), ...meetingProblems(fixture.data)]
+  if (unusable.length) throw new Error([`${opts.fixturePath}:`, ...unusable.map(p => `- ${p}`)].join('\n'))
   const versionDirs = [opts.pluginDir, ...(opts.otherVersionDirs ?? [])].map(d => resolve(d))
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
@@ -139,6 +141,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const base = `http://127.0.0.1:${port}`
   let sinkProc: (Running & { url: string }) | null = null
   let serverProc: Running | null = null
+  /** Only until the company is made (meetings.ts). */
+  let googleProc: (Running & { url: string; meetings: Planned[] }) | null = null
   /** Every connection refused off this machine, over every start of the server (a restart keeps them). */
   const refused: string[] = []
   const takeRefused = () => {
@@ -149,13 +153,15 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     takeRefused()
     await serverProc?.stop()
     await sinkProc?.stop()
+    await googleProc?.stop()
+    googleProc = null
     takeRefused()
   }
   /** The shelf's packages (`<id>@<version>`): the plugin's versions and its connector (when it has one). */
   const shelf = [...versionDirs.map(d => basename(d)), ...(connectorDir ? [basename(connectorDir)] : [])]
   const startCore = opts.core ? resolve(opts.core) : CORE
   const startServerOf = async (core: string) => {
-    serverProc = await startServer({ core, port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc?.url ?? null })
+    serverProc = await startServer({ core, port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc?.url ?? null, googleUrl: googleProc?.url ?? null })
     // A restart: the company is there; its plugins are usable once the shelf is read again.
     if (ids) await shelfReady(client(base, sessions.get(KIT_OWNER.id)!), `/api/companies/${ids.companyId}`, shelf)
   }
@@ -194,8 +200,9 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const accounts: SeedInput['accounts'] = []
   let ids: Awaited<ReturnType<typeof seedCompany>> | undefined
   try {
+    if (fixture.data.records.some(r => r.type === MEETING_TYPE)) googleProc = await startPracticeGoogle(fixture.data, base, join(dirs.secrets, 'google-seed.json'))
     await startAll()
-    ids = await seedCompany({ base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
+    ids = await seedCompany({ google: googleProc, base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
     await restart(false)
     writeFileSync(join(dirs.secrets, 'accounts.json'), JSON.stringify(accounts, null, 2), { mode: 0o600 })
   } catch (err) {
@@ -251,6 +258,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
 }
 
 interface SeedInput {
+  /** The practice Google holding the sample's meetings (absent: the sample has none). */
+  google: { url: string; meetings: Planned[] } | null
   base: string
   /** The shelf's packages (`<id>@<version>`), waited for before the first install. */
   shelf: string[]
@@ -271,7 +280,7 @@ interface SeedInput {
  * The server reads its plugin shelf after it starts answering: wait until the company sees every package put there
  * (through the API, never the server's log wording).
  */
-async function shelfReady(owner: Req, api: string, packages: string[], ms = 30_000): Promise<void> {
+async function shelfReady(owner: Req, api: string, packages: string[], ms = waitMs()): Promise<void> {
   const until = Date.now() + ms
   let seen: string[] = []
   while (Date.now() < until) {
@@ -281,7 +290,7 @@ async function shelfReady(owner: Req, api: string, packages: string[], ms = 30_0
     if (packages.every(p => seen.includes(p))) return
     await new Promise(res => setTimeout(res, 100))
   }
-  throw new Error(`プラグインの棚が ${ms / 1000} 秒で読まれませんでした（待った: ${packages.join(', ')} / 見えた: ${seen.join(', ') || 'なし'}）`)
+  throw new Error(`プラグインの棚が ${ms / 1000} 秒で読まれませんでした（待った: ${packages.join(', ')} / 見えた: ${seen.join(', ') || 'なし'}）\n${lateWords(ms, null)}`)
 }
 
 async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: Record<string, string>; recordIds: Record<string, string> }> {
@@ -453,12 +462,22 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
     return Array.isArray(v) ? v.map(one) : one(v)
   }
   const targetsOf = (rec: (typeof data.records)[number]) => Object.values(rec.links ?? {}).flatMap(t => (Array.isArray(t) ? t : [t]))
-  const pending = data.records.filter(r => !importedTypes.has(r.type))
+  const pending = data.records.filter(r => !importedTypes.has(r.type) && r.type !== MEETING_TYPE)
   const toMake = pending.length
-  while (pending.length) {
-    const ready = pending.filter(rec => targetsOf(rec).every(t => recordIds[t]))
-    if (ready.length === 0) throw new Error(`つながり先がまだ無いので作れない記録があります（輪になっているか、見本にない記録を指しています）: ${pending.map(r => r.id).join(', ')}`)
-    for (const rec of ready) {
+  const meetingsOf = (rec: (typeof data.records)[number]) => data.records.filter(r => r.type === MEETING_TYPE && targetsOf(rec).includes(r.id))
+  /** The kit's owner makes a record — or, for one linked to meetings, somebody who attended them all: nobody else sees a meeting. */
+  const makerOf = (rec: (typeof data.records)[number]): Req => {
+    const meetings = meetingsOf(rec)
+    if (!meetings.length) return owner
+    const all = data.people.map(p => p.id).filter(p => meetings.every(m => m.held?.attendees.includes(p)))
+    const who = all.find(p => p === rec.fields?.assignee) ?? all[0]
+    if (!who) throw new Error(`${rec.id} がつながる会議 ${meetings.map(m => m.id).join(', ')} の全部に出た人がいません。会議を見られる人が作るので、held.attendees に同じ人を1人足してください`)
+    return client(base, sessions.get(who)!)
+  }
+  /** Every record whose targets are there, until none is left or the rest waits for a meeting. */
+  const makeReady = async () => {
+    const next = () => pending.filter(rec => targetsOf(rec).every(t => recordIds[t]))
+    for (let ready = next(); ready.length; ready = next()) for (const rec of ready) {
       pending.splice(pending.indexOf(rec), 1)
       const def = types.get(rec.type)
       const fields: Record<string, unknown> = {}
@@ -472,15 +491,25 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
         fields[name] = valueOf(f.kind, v)
       }
       const links = Object.fromEntries(Object.entries(rec.links ?? {}).map(([name, t]) => [name, Array.isArray(t) ? t.map(x => recordIds[x]) : recordIds[t]]))
-      const where = def?.placeFollows && links[def.placeFollows] ? {} : { place: 'company' }
-      const made = must(await owner('POST', `${api}/records/item`, { type: rec.type, title: rec.title, fields, links, ...where }), `${rec.id} を作る`)
+      // What comes from a meeting is its people's: the core refuses a place for it.
+      const where = (def?.placeFollows && links[def.placeFollows]) || meetingsOf(rec).length ? {} : { place: 'company' }
+      const made = must(await makerOf(rec)('POST', `${api}/records/item`, { type: rec.type, title: rec.title, fields, links, ...where }), `${rec.id} を作る`)
       const created: { id: string; state: string } = made.record
       recordIds[rec.id] = created.id
       await placeInState(created.id, created.state, rec)
     }
   }
+  await makeReady()
+  // Then the meetings (one belongs to a まとまり that is there, and may move it on), then what links to a meeting.
+  if (i.google) {
+    await makeMeetings({ base, api, owner, sessions, googleUrl: i.google.url, meetings: i.google.meetings, data, recordIds, notes: i.notes })
+    say(`会議を入れました: ${i.google.meetings.length} 件`)
+    await makeReady()
+  }
+  if (pending.length) throw new Error(`つながり先がまだ無いので作れない記録があります（輪になっているか、見本にない記録を指しています）: ${pending.map(r => r.id).join(', ')}`)
   if (toMake) say(`記録を作りました: ${toMake} 件`)
   // The server stamps every change with its own clock, and the kit writes nothing behind it (no SQL).
+  if (data.today) i.notes.push(`today（${data.today}）はテスト会社では使えません（サーバーは本当の日付で動きます）`)
   const aged = data.records.filter(r => r.movedDaysAgo)
   if (aged.length) i.notes.push(`movedDaysAgo はテスト会社では使えません（どの記録も、いま動いたことになります）: ${aged.map(r => r.id).join(', ')}`)
   return { companyId, userIds, recordIds }

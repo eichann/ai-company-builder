@@ -229,14 +229,14 @@ describe('作るのは、プラグインが宣言した作り方だけ（records
     expect(dealCount()).toBe(n + 1)
   })
 
-  it('宣言にない欄・つながり・置き場所、宣言の無い型は、何も作らずに同じ断り', async () => {
+  it('宣言にない欄・つながり・置き場所、宣言の無い型は、何も作らずに同じ断り（番号の無い呼び出しは、足りない引数の名前）', async () => {
     const n = dealCount()
     expect(await make(member, { requestId: 'req-create-0002', fields: { confidence: 'a' } })).toEqual(REFUSED)
     expect(await make(member, { requestId: 'req-create-0003', fields: { amount: 5 } })).toEqual(REFUSED)
     expect(await make(member, { requestId: 'req-create-0004', links: { customer: shown[0] } })).toEqual(REFUSED)
     expect(await make(member, { requestId: 'req-create-0005', folder: '営業部' })).toEqual(REFUSED)
     expect(await bridge(member, 'records.create', { type: 'customer', title: '顧客', requestId: 'req-create-0006' })).toEqual(REFUSED)
-    expect(await bridge(member, 'records.create', { type: 'deal', title: '番号なし' })).toEqual(REFUSED)
+    expect(await bridge(member, 'records.create', { type: 'deal', title: '番号なし' })).toEqual({ ok: false, kind: 'bad-request', body: { error: 'requestId', code: 'BAD_REQUEST' } })
     expect(dealCount()).toBe(n)
   })
 })

@@ -20,6 +20,8 @@
  *   acb-kit run-step <step> --record <id> [--plugin <version folder>] [--data f] [--model m] [--minutes n] [--dry]
  *                                                    a step the AI does, run once by your own Claude Code on a test
  *                                                    company (it uses your plan); --dry stops before the AI
+ *   … --wait <seconds>                                how long a test company may take to start (preview --real, test,
+ *                                                    upgrade-test, core-test, run-step; default 90, or ACB_KIT_WAIT)
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
@@ -30,7 +32,7 @@
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
  *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script]
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one
- *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f]
+ *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit reference [plugin|type|case|screen|step|sample]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
@@ -62,6 +64,7 @@ import { upgradeTest } from './real/upgrade'
 import { loadFixture } from './real/fixture'
 import { runStep } from './real/run-step'
 import { claudeCode } from './real/step-ai'
+import { setWait } from './real/start-wait'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
@@ -75,7 +78,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -187,6 +190,8 @@ const loadVersion = (dir: string) => /@(\d+\.\d+\.\d+)\/?$/.exec(dir)?.[1] ?? ''
 async function main(): Promise<number> {
   const [cmd, ...rest] = process.argv.slice(2)
   const { pos, flags } = parseArgs(rest)
+  // Before anything is started: a wrong ACB_KIT_WAIT too.
+  setWait(flags.wait)
   switch (cmd) {
     case 'create': {
       const kind = flags.kind === undefined ? 'connector' : flags.kind
@@ -254,13 +259,14 @@ async function main(): Promise<number> {
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const { cases, failed } = checkCases(casesDirOf(pos[0], flags.cases), null)
       const results = await runComputeSteps(loadPlugin(pos[0], data), cases)
-      for (const r of results) console.log(`${r.pass ? '○' : '✗'} ${r.case} の ${r.step} 番目${r.problems.map(p => `\n    ${p}`).join('')}`)
-      const bad = results.filter(r => !r.pass).length
-      console.log(`\n業務の関数の手順 ${results.length}: 合っている ${results.length - bad} / 違う ${bad}`)
+      for (const r of results) console.log(`${r.made ? '－' : r.pass ? '○' : '✗'} ${r.case} の ${r.step} 番目${r.made ? `: 動かしていません。前の手順で save した物（${r.made.join('、')}）を使うので、acb-kit test で確かめてください` : ''}${r.problems.map(p => `\n    ${p}`).join('')}`)
+      const notRun = results.filter(r => r.made).length
+      const bad = results.filter(r => !r.pass && !r.made).length
+      console.log(`\n業務の関数の手順 ${results.length}: 合っている ${results.length - bad - notRun} / 違う ${bad}${notRun ? ` / 動かしていない ${notRun}` : ''}`)
       return bad || failed ? 1 : 0
     }
     case 'export-demo': {
-      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html]'); return 2 }
+      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--no-play]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const script = typeof flags.script === 'string' ? flags.script : demoScriptFor(pos[0], existsSync)
@@ -269,6 +275,12 @@ async function main(): Promise<number> {
       const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
       try {
         const html = await buildDemo({ dir: pos[0], data, script })
+        if (flags['no-play']) console.log('台本は通していません（--no-play）。人に見せる前に、一度開いて［次へ］で最後まで進めてください')
+        else {
+          const problems = await (await import('./demo/play')).playDemo(html)
+          if (problems.length) throw new DemoRefused(problems)
+          console.log('台本を最初から最後まで一度通しました')
+        }
         mkdirSync(dirname(resolve(out)), { recursive: true })
         writeFileSync(out, html)
       } catch (err) {

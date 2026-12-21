@@ -91,7 +91,7 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     // A step may follow a core type (the meeting's minutes arriving).
     expect(m.steps.read_minutes).toMatchObject({ for: { type: 'meeting', state: 'received' }, start: 'ai_turn', procedure: { overridable: false } })
     expect(m.ui).toEqual({
-      bridge: 1, tab: { label: '案件', icon: 'Briefcase', entry: 'ui/index.html' }, peek: { implements: 'work', stateGroup: 'mine' },
+      bridge: 1, app: null, tab: { label: '案件', icon: 'Briefcase', entry: 'ui/index.html' }, peek: { implements: 'work', stateGroup: 'mine' },
       recordSections: [{ type: 'deal', label: '提案の材料', entry: 'ui/deal.html' }], fileActions: [],
     })
     expect(m.upgrade).toEqual({ from: '0.1.0', at: [{ type: 'deal', state: 'open' }] })
@@ -155,6 +155,9 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     expect(flowErrors(['  bridge: 1\n', '  bridge: 1\n  connect: [https://api.example]\n'])).toMatch(/通信できません/)
     expect(flowErrors(['state_group: mine }', 'state_group: mine, entry: ui/peek.html }'])).toMatch(/のぞき見は本体が描きます/)
     expect(flowErrors(['  bridge: 1\n', '  bridge: 4\n'])).toMatch(/bridge は橋の版/)
+    // What the screen needs of the app itself: a whole number from 1.
+    for (const app of ['0', '1.5', '"2"', '1000', 'true']) expect(flowErrors(['  bridge: 1\n', `  bridge: 1\n  app: ${app}\n`]), app).toMatch(/ui の app は/)
+    expect(flowErrors(['  bridge: 1\n', '  bridge: 1\n  app: 2\n'])).toBe('')
     // Bridge 2 (its new ops) is a version this build speaks.
     expect(flowErrors(['  bridge: 1\n', '  bridge: 2\n'])).toBe('')
     // A procedure is a file of the package; which company Skill replaces it is not the declaration's.
@@ -208,6 +211,22 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     expect(bad('{ label: x, entry: ui/missing.html, kinds: [pdf] }')).toMatch(/ui\/missing.html が包みにありません/)
     expect(bad('{ entry: ui/index.html, kinds: [pdf] }')).toMatch(/label（メニューに出す名前/)
     expect(bad(...Array.from({ length: 4 }, (_, i) => `{ label: a${i}, entry: ui/index.html, kinds: [file] }`))).toMatch(/file_actions は 3 つまで/)
+  })
+
+  it('a step says what it may do to records when it runs by itself: known actions and types, with the records tool', () => {
+    const at = 'tools: [records, plugin_operations, files_read, files_write]'
+    const say = (extra: string, tools = at) => flowErrors([at, `${tools}\n    ${extra}`])
+    const parsed = valid(flowWith([at, `${at}\n    actions: [task.set_due]\n    creates: [task, decision]`])).manifest
+    expect(parsed.steps.prepare_proposal).toMatchObject({ actions: ['task.set_due'], creates: ['task', 'decision'] })
+    // Not said is not the same as nothing.
+    expect(parsed.steps.read_minutes).not.toHaveProperty('actions')
+    expect(say('actions: [task.fly]')).toMatch(/「task.fly」は、このプラグインの types にも本体の型にもない操作です/)
+    expect(say('actions: [set_due]')).toMatch(/「型の名前.操作の名前」の並び/)
+    expect(say('creates: [lead, task]')).toMatch(/creates「lead」は/)
+    expect(say('creates: [task, task]')).toMatch(/同じ物が2回/)
+    expect(say('creates: [task]', 'tools: [plugin_operations]')).toMatch(/tools に records も/)
+    // A person's step running by itself hands over a やること.
+    expect(say('creates: [decision]')).toMatch(/creates に task も/)
   })
 
   it('checks steps, frames, roles and upgrade points against the types and the files', () => {

@@ -10,6 +10,7 @@ import { pluginFingerprintV2 } from '../../shared/core/plugin-fingerprint'
 import type { DistributedPlugin } from '../../shared/types/plugins'
 import { sha256Hex } from '../electron/features/plugins/fetch'
 import { createPluginFileServer } from '../electron/features/plugins/protocol'
+import { APP_BRIDGE_VERSIONS } from '../shared/plugin-bridge-ops'
 import { createPluginScreens, screensOfPackage } from '../electron/features/plugins/screens'
 import { createPluginPackageStore } from '../electron/features/plugins/store'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -57,6 +58,11 @@ test('a package\'s declaration gives the four slots; anything this app cannot sh
   const handing = MANIFEST.replace('bridge: 1', 'bridge: 2').replace('\nui:', '\nhands:\n  bridge:\n    program_plan: {}\nui:')
   assert.match(handing, /hands:/)
   assert.notEqual(screensOfPackage(REF, handing, ALL_FILES), null)
+  // What the screen needs of the app itself (`ui.app`): this app has 1.
+  assert.notEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 1\n  app: 1'), ALL_FILES), null)
+  assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 1\n  app: 2'), ALL_FILES), null)
+  // The app's own list: a version the server takes on is added here only with an app that can send its calls.
+  assert.deepEqual(APP_BRIDGE_VERSIONS, [1, 2, 3])
   // A bridge version this app does not speak, a declaration that does not parse, contract 1.
   assert.notEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 3'), ALL_FILES), null)
   assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 4'), ALL_FILES), null)
