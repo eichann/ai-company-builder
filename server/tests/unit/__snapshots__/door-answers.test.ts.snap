@@ -4,10 +4,10 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
 {
   "answer": {
     "body": {
-      "code": "PLUGIN_BRIDGE_REFUSED",
-      "error": "この画面からはできない操作です",
+      "code": "UNKNOWN_OP",
+      "error": "unknown op",
     },
-    "kind": "forbidden",
+    "kind": "bad-request",
     "ok": false,
   },
   "wrote": [],
@@ -29,7 +29,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               "field": "stage",
             },
             {
-              "after": "t1",
+              "after": "task-000001",
               "before": "",
               "field": "links.task",
             },
@@ -47,11 +47,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "score": 2,
             "stage": "a",
           },
-          "id": "d1",
+          "id": "deal-000001",
           "path": null,
           "state": "open",
           "summary": "",
-          "title": "deal d1",
+          "title": "deal deal-000001",
           "type": "deal",
           "typeVersion": 1,
           "updatedAt": "2026-12-20T00:00:00.000Z",
@@ -61,7 +61,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     },
   },
   "wrote": [
-    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"d1","action":"go","body":{"expectedVersion":1,"args":{"x":1}}}",
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"go","body":{"expectedVersion":1,"args":{"x":1}}}",
   ],
 }
 `;
@@ -77,7 +77,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"d1","action":"nope","body":{}}",
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"nope","body":{"expectedVersion":1}}",
   ],
 }
 `;
@@ -107,7 +107,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"d1","action":"conflict","body":{}}",
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"conflict","body":{"expectedVersion":1}}",
   ],
 }
 `;
@@ -123,7 +123,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"d1","action":"go","body":{}}",
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"go","body":{"expectedVersion":1}}",
   ],
 }
 `;
@@ -139,7 +139,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"d1","action":"go","body":{}}",
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"go","body":{"expectedVersion":1}}",
   ],
 }
 `;
@@ -155,7 +155,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"d1","action":"go","body":{}}",
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"go","body":{"expectedVersion":1}}",
   ],
 }
 `;
@@ -164,10 +164,10 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
 {
   "answer": {
     "body": {
-      "code": "PLUGIN_BRIDGE_REFUSED",
-      "error": "この画面からはできない操作です",
+      "code": "UNKNOWN_OP",
+      "error": "unknown op",
     },
-    "kind": "forbidden",
+    "kind": "bad-request",
     "ok": false,
   },
   "wrote": [],
@@ -190,7 +190,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     },
   },
   "wrote": [
-    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":"d1","operation":"svc.update","body":{"a":1}}",
+    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":"deal-000001","operation":"svc_update","body":{"a":1}}",
   ],
 }
 `;
@@ -206,7 +206,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":null,"operation":"svc.gone","body":{}}",
+    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":null,"operation":"svc_gone","body":{}}",
   ],
 }
 `;
@@ -242,7 +242,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     },
   },
   "wrote": [
-    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"0.9.0"}},"pluginId":"p","target":"d1","operation":"svc.update","body":{}}",
+    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"0.9.0"}},"pluginId":"p","target":"deal-000001","operation":"svc_update","body":{}}",
   ],
 }
 `;
@@ -258,7 +258,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":null,"operation":"svc.update","body":{}}",
+    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":null,"operation":"svc_update","body":{}}",
   ],
 }
 `;
@@ -341,8 +341,8 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     },
   },
   "wrote": [
-    "checkPlace {"type":"deal","title":"新しい案件","fields":{"stage":"a"},"links":{"task":["t1"]},"place":"company"}",
-    "create {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"body":{"type":"deal","title":"新しい案件","fields":{"stage":"a"},"links":{"task":["t1"]},"place":"company"},"id":"deal-68ec1cab85c695b68f017689"}",
+    "checkPlace {"type":"deal","title":"新しい案件","fields":{"stage":"a"},"links":{"task":["task-000001"]},"place":"company"}",
+    "create {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"body":{"type":"deal","title":"新しい案件","fields":{"stage":"a"},"links":{"task":["task-000001"]},"place":"company"},"id":"deal-68ec1cab85c695b68f017689"}",
   ],
 }
 `;
@@ -386,8 +386,8 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     },
   },
   "wrote": [
-    "checkPlace {"type":"task","title":"子","fields":{"note":"n"},"links":{"deal":"d1"},"state":"open"}",
-    "create {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"body":{"type":"task","title":"子","fields":{"note":"n"},"links":{"deal":"d1"},"state":"open"},"id":"task-e3feed61959e79b64a042756"}",
+    "checkPlace {"type":"task","title":"子","fields":{"note":"n"},"links":{"deal":"deal-000001"},"state":"open"}",
+    "create {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"body":{"type":"task","title":"子","fields":{"note":"n"},"links":{"deal":"deal-000001"},"state":"open"},"id":"task-e3feed61959e79b64a042756"}",
   ],
 }
 `;
@@ -451,11 +451,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               "fields": {
                 "note": "n1",
               },
-              "id": "t1",
+              "id": "task-000001",
               "path": null,
               "state": "open",
               "summary": "",
-              "title": "task t1",
+              "title": "task task-000001",
               "type": "task",
               "typeVersion": 1,
               "updatedAt": "2026-12-20T00:00:00.000Z",
@@ -470,11 +470,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "score": 2,
             "stage": "a",
           },
-          "id": "d1",
+          "id": "deal-000001",
           "path": null,
           "state": "open",
           "summary": "",
-          "title": "deal d1",
+          "title": "deal deal-000001",
           "type": "deal",
           "typeVersion": 1,
           "updatedAt": "2026-12-20T00:00:00.000Z",
@@ -531,11 +531,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "secret": "s1",
             "stage": "a",
           },
-          "id": "d1",
+          "id": "deal-000001",
           "path": null,
           "state": "open",
           "summary": "",
-          "title": "deal d1",
+          "title": "deal deal-000001",
           "type": "deal",
           "typeVersion": 1,
           "updatedAt": "2026-12-20T00:00:00.000Z",
@@ -763,11 +763,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               "score": 2,
               "stage": "a",
             },
-            "id": "d1",
+            "id": "deal-000001",
             "path": null,
             "state": "open",
             "summary": "",
-            "title": "deal d1",
+            "title": "deal deal-000001",
             "type": "deal",
             "typeVersion": 1,
             "updatedAt": "2026-12-20T00:00:00.000Z",
@@ -780,11 +780,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               "score": 5,
               "stage": "b",
             },
-            "id": "d2",
+            "id": "deal-000002",
             "path": null,
             "state": "open",
             "summary": "",
-            "title": "deal d2",
+            "title": "deal deal-000002",
             "type": "deal",
             "typeVersion": 1,
             "updatedAt": "2026-12-20T00:00:00.000Z",
@@ -843,11 +843,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "fields": {
               "note": "n1",
             },
-            "id": "t1",
+            "id": "task-000001",
             "path": null,
             "state": "open",
             "summary": "",
-            "title": "task t1",
+            "title": "task task-000001",
             "type": "task",
             "typeVersion": 1,
             "updatedAt": "2026-12-20T00:00:00.000Z",
@@ -910,11 +910,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               "secret": "s1",
               "stage": "a",
             },
-            "id": "d1",
+            "id": "deal-000001",
             "path": null,
             "state": "open",
             "summary": "",
-            "title": "deal d1",
+            "title": "deal deal-000001",
             "type": "deal",
             "typeVersion": 1,
             "updatedAt": "2026-12-20T00:00:00.000Z",
@@ -928,11 +928,11 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               "secret": "s2",
               "stage": "b",
             },
-            "id": "d2",
+            "id": "deal-000002",
             "path": null,
             "state": "open",
             "summary": "",
-            "title": "deal d2",
+            "title": "deal deal-000002",
             "type": "deal",
             "typeVersion": 1,
             "updatedAt": "2026-12-20T00:00:00.000Z",

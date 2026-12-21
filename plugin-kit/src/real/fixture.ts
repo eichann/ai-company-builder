@@ -13,14 +13,15 @@
  *
  * The outside service starts with the sample's records written back through the plugin's recommended mapping
  * (`mapping.yaml`), so the records are made by the server's own import, as in a company. One source of the data:
- * the records in the sample; the outside copy is derived from them.
+ * the records in the sample; the outside copy is derived from them. A record of a type no outside object is bound to
+ * (`objects` in plugin.yaml) is made in ACB, after them.
  *
  * A plugin whose records live in ACB only (no `uses`, no connector) needs no `real` section at all: there is no outside
  * service, and its records are made through the server's own create route, as a person makes them (world.ts).
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { parseYamlLite } from '../contract'
+import { parseYamlLite, type PluginManifest } from '../contract'
 import { loadSampleData, type SampleData, type SampleRecord } from '../sample-data'
 
 export interface RealSection {
@@ -57,14 +58,6 @@ export function loadFixture(path: string): Fixture {
       if (!people.has(person)) problems.push(`real.outsidePeople.${table} の「${person}」は people にいません`)
     }
   }
-  // The import's records are found again by type and title: two of one type with one title could not be told apart.
-  // (ACB only: each record is made one by one and keeps its id, so two may share a title.)
-  const titles = new Set<string>()
-  for (const r of real.connector === undefined ? [] : data.records) {
-    const key = `${r.type}\u0000${r.title}`
-    if (titles.has(key)) problems.push(`${r.id}: 型「${r.type}」に同じ名前「${r.title}」の記録がもう一つあります（テスト会社では名前で見分けます）`)
-    titles.add(key)
-  }
   const connectorDir = typeof real.connector === 'string' ? resolve(dirname(path), real.connector) : null
   if (connectorDir && !existsSync(join(connectorDir, 'plugin.yaml'))) problems.push(`つなぎ先の包み ${real.connector} がありません`)
   let mappingText: string | null = null
@@ -74,6 +67,25 @@ export function loadFixture(path: string): Fixture {
   }
   if (problems.length) throw new Error([`${path}:`, ...problems.map(p => `- ${p}`)].join('\n'))
   return { data: { ...data, real } as Fixture['data'], connectorDir, mappingText }
+}
+
+/** The record types the plugin binds to an outside object: their records come in by the import, the others are made in ACB. */
+export const importedTypesOf = (manifest: PluginManifest): Set<string> =>
+  new Set(Object.values(manifest.uses?.objects ?? {}).flatMap(o => (o.recordType ? [o.recordType] : [])))
+
+/**
+ * The import's records are found again by type and title: two of one type with one title could not be told apart.
+ * (A record made in ACB is made one by one and keeps its id, so two may share a title.)
+ */
+export function importedTitleProblems(fixture: Fixture, imported: Set<string>): string[] {
+  const problems: string[] = []
+  const titles = new Set<string>()
+  for (const r of fixture.data.records.filter(x => imported.has(x.type))) {
+    const key = `${r.type}\u0000${r.title}`
+    if (titles.has(key)) problems.push(`${r.id}: 型「${r.type}」に同じ名前「${r.title}」の記録がもう一つあります（テスト会社では名前で見分けます）`)
+    titles.add(key)
+  }
+  return problems
 }
 
 type Map = Record<string, unknown>

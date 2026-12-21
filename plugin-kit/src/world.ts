@@ -18,7 +18,7 @@ import {
 import { settingValue, type SampleData, type SampleRecord } from './sample-data'
 
 export interface Member { companyId: string; userId: string; role: string }
-export type Refusal = { ok: false; kind: 'bad-request' | 'forbidden' | 'not-found' | 'conflict'; body: { error: string; code?: string } & Record<string, unknown> }
+export type Refusal = { ok: false; kind: 'bad-request' | 'forbidden' | 'not-found' | 'conflict' | 'too-large'; body: { error: string; code?: string } & Record<string, unknown> }
 export type Outcome<T> = { ok: true; value: T } | Refusal
 export interface Actor { kind: 'human' | 'ai'; via?: { plugin: string; version: string } }
 
@@ -58,8 +58,11 @@ export const nameOf = (data: SampleData, id: string): string => data.people.find
 
 export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string }) {
   const { manifest, types, data } = input
-  const now = input.now ?? (() => '2026-12-17T09:00:00.000Z')
-  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: structuredClone(r), version: 1, updatedAt: now(), touched: 0 }]))
+  const now = input.now ?? (() => new Date().toISOString())
+  // One moment for the whole sample: records without `movedDaysAgo` all moved then, those with it that many days before.
+  const opened = Date.parse(now())
+  const movedAt = (r: SampleRecord) => new Date(opened - (r.movedDaysAgo ?? 0) * 86_400_000).toISOString()
+  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: structuredClone(r), version: 1, updatedAt: movedAt(r), touched: 0 }]))
   const approvals = new Map<string, ApprovalRequest>()
   /** A screen's create's request key → the record it makes (the server derives the id from the key). */
   const madeIds = new Map<string, string>()
@@ -133,7 +136,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
         const [x, y] = [value(a, q.sort.field), value(b, q.sort.field)]
         if (x !== y) return x === null ? 1 : y === null ? -1 : (x < y ? -1 : 1) * (q.sort.order === 'desc' ? -1 : 1)
       }
-      return b.touched - a.touched || (a.rec.id < b.rec.id ? -1 : 1)
+      return b.touched - a.touched || (a.updatedAt === b.updatedAt ? 0 : a.updatedAt < b.updatedAt ? 1 : -1) || (a.rec.id < b.rec.id ? -1 : 1)
     })
     const total = list.length
     if (whole) return { ok: true, value: { total, records: list.map(summary) } }

@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { lateWords, waitMs } from './start-wait'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const CORE = resolve(KIT, '..')
@@ -81,15 +82,16 @@ function run(args: string[], env: NodeJS.ProcessEnv, cwd: string): Running {
   }
 }
 
-async function waitFor(what: string, p: Running, ready: () => Promise<boolean>, ms = 30_000): Promise<void> {
+export async function waitFor(what: string, p: Running, ready: () => Promise<boolean>, ms = waitMs()): Promise<void> {
   const until = Date.now() + ms
   while (Date.now() < until) {
-    if (p.child.exitCode !== null) throw new Error(`${what}が止まりました:\n${p.log.slice(-20).join('\n')}`)
+    // Stopped, by itself or by a signal (this PC out of memory): never waited for.
+    if (p.child.exitCode !== null || p.child.signalCode !== null) throw new Error(`${what}が止まりました:\n${p.log.slice(-20).join('\n')}`)
     if (await ready().catch(() => false)) return
     await new Promise(r => setTimeout(r, 100))
   }
   await p.stop()
-  throw new Error(`${what}が ${ms / 1000} 秒で起動しませんでした:\n${p.log.slice(-20).join('\n')}`)
+  throw new Error(`${what}が ${ms / 1000} 秒で起動しませんでした。\n${lateWords(ms, p.log)}`)
 }
 
 /** Only what the server needs; never the caller's whole environment (a real key or a production setting). */
@@ -128,7 +130,7 @@ export async function startServer(s: ServerSettings): Promise<Running> {
   }, serverDirOf(s.core))
   // Ready when it answers (never by its log's wording, which is the server's to change). The plugin shelf is read
   // after it starts listening: world.ts waits for the shelf through the API (shelfReady).
-  await waitFor('テスト会社のサーバー', p, async () => (await fetch(`${base}/api/config`)).ok)
+  await waitFor('テスト会社のサーバー', p, async () => (await fetch(`${base}/api/config`, { signal: AbortSignal.timeout(5000) })).ok)
   return p
 }
 

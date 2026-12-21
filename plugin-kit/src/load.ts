@@ -9,14 +9,14 @@ export interface Loaded {
   world: World
 }
 
-/** Throws with the checker's errors when the package or the sample cannot be used at all. */
-export function loadPlugin(dir: string, samplePath: string): Loaded {
+/** Throws with the checker's errors when the package or the sample cannot be used at all. `now`: the sample company's clock (absent: the real one). */
+export function loadPlugin(dir: string, samplePath: string, now?: () => string): Loaded {
   const check = checkFolder(dir, samplePath)
   const blocking = check.findings.filter(f => f.severity === 'error' && (f.rule === 'package' || f.rule === 'sample-data'))
   if (!check.manifest || blocking.length > 0) {
     throw new Error(['包みか見本データに直すところがあります（acb-kit check で確かめてください）:', ...blocking.map(f => `- ${f.where}: ${f.message}`)].join('\n'))
   }
   const data = loadSampleData(samplePath)
-  const world = createWorld({ manifest: check.manifest, types: typesWithCore(check.types), data })
+  const world = createWorld({ manifest: check.manifest, types: typesWithCore(check.types), data, ...(now ? { now } : {}) })
   return { check, data, world }
 }

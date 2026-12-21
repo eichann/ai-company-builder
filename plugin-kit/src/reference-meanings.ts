@@ -44,6 +44,7 @@ export const REFERENCE_MEANINGS = {
   },
   ui: {
     bridge: '橋の版。2 で件数・合計・名前・役割・作成、3 で業務の関数が使える',
+    app: '画面が要るアプリの版（整数）。まだ書かない（書くと、今のアプリは画面を出さない）',
     tab: '左に出るタブの画面',
     record_sections: '記録を開いたときに中に出る画面',
     file_actions: 'ファイルの右クリックに出る項目',
@@ -249,8 +250,9 @@ export const SAMPLE_MEANINGS: {
   },
   'people[]': { id: '人の id。例: u-aoki', name: '名前（架空）', role: 'owner / admin / member', deptManager: '部署の管理役なら true' },
   'records[]': {
-    id: '記録の id。<型>-<6文字以上>。例: task-000001', type: '型の名前', title: '件名', state: '状態。テスト会社では、型の操作を順に押してこの状態まで進める',
+    id: '記録の id。<型>-<6文字以上>。例: task-000001', type: '型の名前', title: '件名', state: '状態。テスト会社では、人が本体の画面から押せる型の操作を順に押して、この状態まで進める',
     fields: '欄の値。人の欄は人の id', links: 'つながり: 相手の記録の id',
+    movedDaysAgo: '最後に動いたのが、画面を開いた時から何日前か（0〜3650）。書かなければ、開いた時。下見・画面のテスト・デモだけで、テスト会社では使えない',
   },
   real: {
     connector: 'つなぎ先の包みのフォルダ（つなぎ先があるとき）', audience: 'このプラグインを見られる人の id。書かなければ全員', outsidePeople: 'つなぎ先の人の番号: 人の id（つなぎ先があるとき）',

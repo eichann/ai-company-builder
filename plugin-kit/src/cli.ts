@@ -20,6 +20,8 @@
  *   acb-kit run-step <step> --record <id> [--plugin <version folder>] [--data f] [--model m] [--minutes n] [--dry]
  *                                                    a step the AI does, run once by your own Claude Code on a test
  *                                                    company (it uses your plan); --dry stops before the AI
+ *   … --wait <seconds>                                how long a test company may take to start (preview --real, test,
+ *                                                    upgrade-test, core-test, run-step; default 90, or ACB_KIT_WAIT)
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
@@ -62,6 +64,7 @@ import { upgradeTest } from './real/upgrade'
 import { loadFixture } from './real/fixture'
 import { runStep } from './real/run-step'
 import { claudeCode } from './real/step-ai'
+import { setWait } from './real/start-wait'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
@@ -75,7 +78,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -187,6 +190,8 @@ const loadVersion = (dir: string) => /@(\d+\.\d+\.\d+)\/?$/.exec(dir)?.[1] ?? ''
 async function main(): Promise<number> {
   const [cmd, ...rest] = process.argv.slice(2)
   const { pos, flags } = parseArgs(rest)
+  // Before anything is started: a wrong ACB_KIT_WAIT too.
+  setWait(flags.wait)
   switch (cmd) {
     case 'create': {
       const kind = flags.kind === undefined ? 'connector' : flags.kind
@@ -295,6 +300,7 @@ async function main(): Promise<number> {
       if (cases.length === 0) { console.log(`ケースがありません（${dir}）`); return failed ? 1 : 0 }
       console.log(`テスト会社を作っています（本物のサーバー）… ケース ${cases.length}`)
       const w = await startRealWorld({ pluginDir: pos[0], fixturePath: data })
+      for (const n of w.notes) console.log(`・ ${n}`)
       let results
       try {
         results = await runCases(w, cases, loadVersion(pos[0]), r => {
