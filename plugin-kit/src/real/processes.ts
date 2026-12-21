@@ -8,13 +8,20 @@
  * is redirected to the sink by the core's own staging switch (`ACB_ALLOW_FAKE_UPSTREAMS`, local PUBLIC_URL only).
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const CORE = resolve(KIT, '..')
-const SERVER_DIR = join(CORE, 'server')
+/** A core checkout's server; its packages must be installed there (the kit never installs any). */
+function serverDirOf(core: string): string {
+  const dir = join(core, 'server')
+  if (!existsSync(join(dir, 'src', 'index.ts'))) throw new Error(`${core} は本体のチェックアウトではありません`)
+  if (!existsSync(join(dir, 'node_modules'))) throw new Error(`${core} の部品が入っていません。そこで pnpm install --frozen-lockfile をしてからもう一度`)
+  return dir
+}
 const GUARD = join(KIT, 'src', 'real', 'outside-guard.mjs')
 
 export async function freePort(): Promise<number> {
@@ -92,6 +99,8 @@ function baseEnv(): NodeJS.ProcessEnv {
 }
 
 export interface ServerSettings {
+  /** The core checkout whose server runs. */
+  core: string
   port: number
   dataDir: string
   shelfDir: string
@@ -116,17 +125,17 @@ export async function startServer(s: ServerSettings): Promise<Running> {
     BROKER_KEY_CHECK: 'off',
     PUSH_MIN_FREE_DISK: '1MB',
     ...(s.sinkUrl ? { ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: s.sinkUrl } : {}),
-  }, SERVER_DIR)
+  }, serverDirOf(s.core))
   // Ready when it answers (never by its log's wording, which is the server's to change). The plugin shelf is read
   // after it starts listening: world.ts waits for the shelf through the API (shelfReady).
   await waitFor('テスト会社のサーバー', p, async () => (await fetch(`${base}/api/config`)).ok)
   return p
 }
 
-export async function startSink(seedFile: string, key: string): Promise<Running & { url: string }> {
+export async function startSink(core: string, seedFile: string, key: string): Promise<Running & { url: string }> {
   const p = run(['--import', 'tsx', 'tests/fakes/hubspot/serve.ts'], {
     ...baseEnv(), NODE_ENV: 'development', FAKE_HUBSPOT_PORT: '0', FAKE_HUBSPOT_KEY: key, FAKE_HUBSPOT_SEED_FILE: seedFile,
-  }, SERVER_DIR)
+  }, serverDirOf(core))
   let url = ''
   await waitFor('練習用の受け皿', p, async () => {
     const m = p.log.map(l => /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(l)).find(Boolean)

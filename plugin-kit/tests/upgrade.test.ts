@@ -13,7 +13,8 @@ import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { compareVersions } from '../src/upgrade-compare'
 import { parseCase, type AcceptanceCase } from '../src/real/cases'
 import { readCases } from '../src/real/run-cases'
-import { changes, factsOf, upgradeTest, type Mark, type UpgradeOptions } from '../src/real/upgrade'
+import { changes, factsOf, type Mark } from '../src/real/company-use'
+import { upgradeTest, type UpgradeOptions } from '../src/real/upgrade'
 import { startRealWorld } from '../src/real/world'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')

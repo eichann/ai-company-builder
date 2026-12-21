@@ -14,6 +14,9 @@
  *   acb-kit upgrade-test <old version folder> <new version folder> [--cases dir] [--data f] [--base ref]
  *                                                    a company on the old version is moved to the new one and back:
  *                                                    what its people had must still be there (src/real/upgrade.ts)
+ *   acb-kit core-test --before <core checkout> <version folder>... [--apps commit,commit]
+ *                                                    may this core be released under these plugins, in use on the core
+ *                                                    of --before? The same data moved to this one (src/real/core-test.ts)
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
@@ -47,7 +50,9 @@ import { controlCall, openControl } from './real/control'
 import { client } from './real/api'
 import { inspectCompany, renderInspect, type InspectReport } from './inspect'
 import { runCases } from './real/run-cases'
-import { upgradeTest, type Mark } from './real/upgrade'
+import type { Mark } from './real/company-use'
+import { coreTest } from './real/core-test'
+import { upgradeTest } from './real/upgrade'
 import { loadFixture } from './real/fixture'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
@@ -62,7 +67,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['as', 'base', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'out', 'port', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'out', 'port', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -165,6 +170,9 @@ async function previewReal(dir: string, data: string, home: string): Promise<num
 
 /** Stopped by a signal, exit as usual: the test company's processes go with this one (processes.ts). */
 const stopOnSignal = () => { process.once('SIGINT', () => process.exit(130)); process.once('SIGTERM', () => process.exit(143)) }
+
+const SAY: Record<Mark, string> = { ok: '○ ', bad: '✗ ', note: '・ ', head: '\n--- ' }
+const say = (mark: Mark, text: string) => console.log(SAY[mark] + text)
 
 const loadVersion = (dir: string) => /@(\d+\.\d+\.\d+)\/?$/.exec(dir)?.[1] ?? ''
 
@@ -304,10 +312,31 @@ async function main(): Promise<number> {
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const { cases, failed } = checkCases(casesDirOf(pos[0], flags.cases), typeof flags.base === 'string' ? flags.base : null)
-      const marks: Record<Mark, string> = { ok: '○ ', bad: '✗ ', note: '・ ', head: '\n--- ' }
-      const good = await upgradeTest({ beforeDir: pos[0], afterDir: pos[1], fixturePath: data, cases, say: (m, t) => console.log(marks[m] + t) })
+      const good = await upgradeTest({ beforeDir: pos[0], afterDir: pos[1], fixturePath: data, cases, say })
       console.log(good ? '\n前の版で使っていたものは、入れ替えても戻しても無事です' : '\n無事ではないところがあります（✗ の行）')
       return good && !failed ? 0 : 1
+    }
+    case 'core-test': {
+      stopOnSignal()
+      if (typeof flags.before !== 'string' || pos.length === 0) { console.error('使い方: acb-kit core-test --before <今の本番の本体のチェックアウト> <版のフォルダ>… [--apps アプリを作ったコミット,…]（候補の本体のチェックアウトから走らせます）'); return 2 }
+      const apps = typeof flags.apps === 'string' ? flags.apps.split(',').filter(Boolean) : []
+      const bad: string[] = []
+      for (const dir of pos) {
+        const name = resolve(dir).split(sep).pop()!
+        console.log(`\n===== ${name}`)
+        // One that cannot be tried is a stop too: never "the others passed".
+        try {
+          const data = dataFor(dir, undefined)
+          if (!data) throw new Error('見本の会社（<id>.sample.json）がありません')
+          const { cases, failed } = checkCases(casesDirOf(dir, undefined), null)
+          if (!await coreTest({ pluginDir: dir, fixturePath: data, cases, beforeCore: flags.before, apps, say }) || failed) bad.push(name)
+        } catch (err) {
+          say('bad', err instanceof Error ? err.message : String(err))
+          bad.push(name)
+        }
+      }
+      console.log(bad.length ? `\nこの本体は出せません。動かないプラグイン: ${bad.join(', ')}` : `\n確かめた ${pos.length} 件は、この本体でも動きます`)
+      return bad.length ? 1 : 0
     }
     case 'inspect': {
       let report: InspectReport
@@ -340,7 +369,7 @@ async function main(): Promise<number> {
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | test | upgrade-test | cases | test-ui | export-demo | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | test | upgrade-test | core-test | cases | test-ui | export-demo | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
