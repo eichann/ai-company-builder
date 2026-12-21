@@ -7,12 +7,12 @@ import { AI_RUN_PERSON_STATES } from '../../../shared/core/ai-runs'
 import { WORK_CLOUD_WAITS, type WorkCloudWait } from '../../../shared/core/works'
 import type { WorkChange, WorkRepository, WorkRow } from '../../ports/works'
 
-const COLUMNS = 'company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner, lease_until, lease_id, progress_done, progress_total, progress_unit, progress_step, result, cloud_wait, version, created_at, updated_at'
+const COLUMNS = 'company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner, lease_until, lease_id, progress_done, progress_total, progress_unit, progress_step, result, cloud_wait, check_task_id, version, created_at, updated_at'
 type DbRow = {
   company_id: string; id: string; user_id: string; title: string; goal: string; inputs: string; done_when: string; due: string | null; checker_id: string
   place: WorkRow['place']; kind: WorkRow['kind']; source: WorkRow['source']; conversation_id: string | null; ref: string | null; state: WorkRow['state']; runner: WorkRow['runner']
   lease_until: string | null; lease_id: string | null; progress_done: number | null; progress_total: number | null; progress_unit: string | null; progress_step: string | null; result: string | null; cloud_wait: string | null
-  version: number; created_at: string; updated_at: string
+  check_task_id: string | null; version: number; created_at: string; updated_at: string
 }
 const inputsOf = (json: string): string[] => {
   try {
@@ -27,11 +27,12 @@ const toRow = (r: DbRow): WorkRow => ({
   companyId: r.company_id, id: r.id, userId: r.user_id, title: r.title, goal: r.goal, inputs: inputsOf(r.inputs), doneWhen: r.done_when, due: r.due,
   checkerId: r.checker_id, place: r.place, kind: r.kind, source: r.source, conversationId: r.conversation_id, ref: r.ref, state: r.state, runner: r.runner,
   leaseUntil: r.lease_until, leaseId: r.lease_id, progressDone: r.progress_done, progressTotal: r.progress_total, progressUnit: r.progress_unit, progressStep: r.progress_step, result: r.result, cloudWait: cloudWaitOf(r.cloud_wait),
-  version: r.version, createdAt: r.created_at, updatedAt: r.updated_at,
+  checkTaskId: r.check_task_id, version: r.version, createdAt: r.created_at, updatedAt: r.updated_at,
 })
 const CHANGE_COLUMNS = {
   state: 'state', place: 'place', runner: 'runner', leaseUntil: 'lease_until', leaseId: 'lease_id', progressDone: 'progress_done', progressTotal: 'progress_total',
   progressUnit: 'progress_unit', progressStep: 'progress_step', result: 'result', cloudWait: 'cloud_wait',
+  checkTaskId: 'check_task_id',
 } as const satisfies Record<keyof WorkChange, string>
 
 export function sqliteWorks(conn: Database.Database): WorkRepository {
@@ -67,6 +68,10 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
         AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ai_works.company_id AND r.subject_kind = 'work' AND r.record_id = ai_works.id
           AND r.closed_at IS NULL AND r.state IN (${AI_RUN_PERSON_STATES.map(() => '?').join(', ')}))
         ORDER BY updated_at, rowid LIMIT ?`, companyId, ...AI_RUN_PERSON_STATES, limit),
+    byCheckTask: (companyId, taskId) => many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND check_task_id = ? LIMIT 1`, companyId, taskId)[0] ?? null,
+    checkedElsewhere: (companyId, limit) =>
+      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'check' AND check_task_id IN
+        (SELECT record_id FROM record_state WHERE company_id = ? AND state = 'done') ORDER BY updated_at, rowid LIMIT ?`, companyId, companyId, limit),
     openCount(companyId, userId) {
       return (conn.prepare("SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND user_id = ? AND state IN ('draft', 'waiting', 'running', 'check')").get(companyId, userId) as { n: number }).n
     },

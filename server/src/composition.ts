@@ -581,6 +581,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // only where cloud runs are set up. The member's own connection is the runner's to know (its start answers
     // `NOT_CONNECTED`); ACB keeps no mark of it, so here it is the deployment's. Bound late: the dispatch is built below.
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    // A finished work's 「確かめる」 for its checker: the records' service writer (built below), while their やること are made by themselves.
+    checkTasks: {
+      writer: { create: (c, input) => serviceRecords.create(c, input), transition: (c, input) => serviceRecords.transition(c, input) },
+      madeFor: (c, u) => recordRuns(c, u, 'tasks'),
+    },
     // A stopped work's run ends with it (the run core, built below).
     endRun: (companyId, workId, code) => aiRuns.endOf(companyId, { kind: 'work', id: workId }, WORK_CLOUD_RUN_STEP, code),
     // Works go to the cloud only when the operator turns them on (`CLOUD_RUNNER_WORKS=on`): a deliberate switch, after the
@@ -670,6 +675,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       inboxLane.replySchedules?.afterAct(companyId, change)
       // A meeting just read: its 「議事録を確認する」 for the assignee (minutes.md "The review task"; built below).
       minutesReview.afterAct(companyId, change)
+      // The checker finished the 「確かめる」 of a 任せた仕事: the work is done.
+      works.checkActed(companyId, change)
     },
     // 会議から AI が作るやること: 案として出す / 自動で作る (records.md "Task version 11").
     proposesFromMeeting: companyId => taskSettings.settingsOf(companyId).meetingTasks === 'propose',
