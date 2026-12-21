@@ -1,3 +1,4 @@
+// acb-kit ops: me.roles, records.query, records.act
 // 社内の声のタブ: AI が作り終えた案のうち、はっきりしない物だけを見て、まとめて1回で決める。
 // 上から、1行の要約・案の表とボタン・決まった声の一覧・AI の案との違いの件数。並べ方は自由に変えてよい。
 const { el, draw, table, batch, copy } = window.acbUi
@@ -67,8 +68,8 @@ let problem = ''
 
 async function load() {
   const [arrived, checking, done] = await Promise.all([
-    call('records.query', { type: 'voice', state: 'arrived', countOnly: true }),
-    readAll({ state: 'checking' }),
+    call('records.query', { type: 'voice', state: ['arrived'], countOnly: true }),
+    readAll({ state: ['checking'] }),
     readAll({ state: Object.keys(STATES), sort: { field: 'decided_on', order: 'desc' } }, MOST),
   ])
   const proposals = checking.records.map(proposalOf)
