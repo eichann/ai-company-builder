@@ -1126,6 +1126,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       cloudMayContinue: (companyId, workId, leaseId) => works.cloudMayContinue(companyId, workId, leaseId),
       cloudTurn: (companyId, workId, leaseId) => works.cloudTurn(companyId, workId, leaseId),
       cloudReturned: (companyId, workId, leaseId, outcome, progress, result) => works.cloudReturned(companyId, workId, leaseId, outcome, progress, result),
+      cloudReaders: (companyId, workId, leaseId) => works.cloudReaders(companyId, workId, leaseId),
       claimable: delivery => cloudDispatch.workClaimable(delivery),
     },
     // A work's runner reads the company folders as its member reads them now (adapters/company-files.ts).

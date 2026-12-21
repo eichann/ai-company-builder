@@ -32,6 +32,13 @@ import { createRunnerLog } from '../../../runner/src/log'
 import { createRunMachine, type Step } from '../../../runner/src/run-machine'
 import type { Workspace } from '../../../runner/src/ports'
 import { CLOUD_RUNNER_HEADERS } from '../../../shared/types/cloud-runner'
+import { execFileSync } from 'child_process'
+import { mkdirSync, writeFileSync } from 'fs'
+import { dirname, join } from 'path'
+import { runnerCompanyFiles } from '../../src/adapters/company-files'
+import { createPrivateFolder } from '../../src/adapters/private-folders'
+import { privateRepoPath } from '../../src/lib/private-folders'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -68,7 +75,7 @@ const runs = createCloudRuns({
   deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
   memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
   nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
-  works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d) },
+  works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders },
   transactions: sqliteTransactions(db), log,
   // The member's own view of the company files is lib/company-files.ts's (tested there); here what it would answer.
   companyFiles: {
@@ -306,7 +313,7 @@ describe('実行係は、仕事が名指した会社のフォルダだけを、�
 })
 
 describe('できたものを読める人', () => {
-  it('確かめる人は、仕事のフォルダを今読めるときだけ、できたものを読める（頼んだ人はいつでも）', async () => {
+  it('確かめる人も頼んだ人も、仕事のフォルダを今読めるときだけ、できたものを読める', async () => {
     db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-bob', 'u-cw-bob', ?, 'member', ?, ?)`).run(CO, TS, TS)
     db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('cw-r-secret', 'cw-r-secret-bob')`).run(CO)
@@ -321,6 +328,87 @@ describe('できたものを読める人', () => {
     // Bob is let into the folder: now he reads what was made from it.
     db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret-bob', 'cw-s-secret', 'user', 'u-cw-bob', 1, 0, ?)`).run(CO, TS)
     expect(ok(works.get(bob, w.id))).toMatchObject({ result: '秘密の資料のまとめ' })
+    // Alice is taken out of the folder: she no longer reads what was made from it either (on her list or her phone).
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', result: null })
+    expect(ok(works.list(alice, 'mine')).works.find(x => x.id === w.id)).toMatchObject({ result: null })
+    expect(ok(works.list(bob, 'check')).works.find(x => x.id === w.id)).toMatchObject({ result: '秘密の資料のまとめ' })
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('cw-r-secret', 'cw-r-secret-bob')`).run(CO)
+  })
+})
+
+describe('実行係が読むのは、できたものを読む人みんなが読める物だけ（ほかの人の非公開フォルダの中身が、確かめる人に渡らない）', () => {
+  // Real repositories and the real reader (adapters/company-files.ts): alice asks for a work on 総務, which bob checks.
+  // Below 総務 are a private folder and a plain folder only alice reads; bob reads 総務 itself.
+  const bob = { companyId: CO, userId: 'u-cw-bob', role: 'member' as const }
+  const realRuns = () => createCloudRuns({
+    deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
+    memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
+    nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
+    works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders },
+    transactions: sqliteTransactions(db), log,
+    companyFiles: runnerCompanyFiles(sqliteCompanyData(db), () => true),
+  })
+
+  beforeAll(async () => {
+    const tmp = makeTempDir('acb-cloud-works-')
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(tmp, 'gitconfig'), GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e' }
+    writeFileSync(env.GIT_CONFIG_GLOBAL, '')
+    const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, env, stdio: 'pipe' }).toString()
+    const commitInto = (bare: string, files: Record<string, string>, name: string) => {
+      const dir = join(tmp, name)
+      const hasMain = (() => { try { git(bare, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']); return true } catch { return false } })()
+      if (hasMain) git(tmp, ['clone', '-q', bare, dir])
+      else git(tmp, ['init', '-q', '-b', 'main', dir])
+      for (const [rel, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text) }
+      git(dir, ['add', '-A'])
+      git(dir, ['commit', '-q', '-m', name])
+      git(bare, ['fetch', '-q', dir, 'main:refs/heads/main'])
+    }
+    const bare = join(process.env.REPOS_DIR as string, `${CO}.git`)
+    git(tmp, ['init', '-q', '--bare', '-b', 'main', bare])
+    commitInto(bare, { '総務/規程.md': '総務の規程\n', '総務/限定/鍵の一覧.md': '限定の鍵の一覧\n' }, 'seed')
+    db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-bob', 'u-cw-bob', ?, 'member', ?, ?)`).run(CO, TS, TS)
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-limited', ?, '総務/限定', 'folder', ?)`).run(CO, TS)
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-limited', 'cw-s-limited', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    const hr = await createPrivateFolder(db, { companyId: CO, path: '総務/評価', rules: { viewers: [alice.userId], editors: [] }, createdBy: owner.userId })
+    commitInto(privateRepoPath(CO, hr.repoId), { '査定.md': 'alice だけの査定の中身\n' }, 'private')
+  })
+
+  const runWork = async (checker: string) => {
+    const w = await work({ inputs: ['総務'], checker })
+    await works.sweep(CO)
+    const r = realRuns()
+    const claim = ok(await r.claim(creds(starter.asked[0].pass)) as never) as Json
+    return { w, r, pass: creds(claim.runToken) }
+  }
+
+  it('確かめる人が別の人なら、本人だけが読める非公開フォルダ・限られたフォルダは、木にも中身にも出ない（名前も）', async () => {
+    const { r, pass } = await runWork(bob.userId)
+    const tree = ok(await r.workFiles(pass, 'tree', '総務', 5)) as Json
+    expect(tree.entries.map((e: Json) => e.path)).toEqual(['総務/規程.md'])
+    for (const path of ['総務/評価/査定.md', '総務/限定/鍵の一覧.md']) {
+      const read = await r.workFiles(pass, 'content', path, 1)
+      expect(read, path).toMatchObject({ ok: false, body: { code: 'FILE_NOT_READABLE' } })
+    }
+    for (const path of ['総務/評価', '総務/限定']) expect((await r.workFiles(pass, 'tree', path, 5)).ok, path).toBe(false)
+    expect(ok(await r.workFiles(pass, 'content', '総務/規程.md', 1))).toMatchObject({ content: '総務の規程' })
+  })
+
+  it('確かめる人が本人なら、本人の読める物はそのまま読める（一人の仕事は狭めない）', async () => {
+    const { r, pass } = await runWork(alice.userId)
+    const tree = ok(await r.workFiles(pass, 'tree', '総務', 5)) as Json
+    expect(tree.entries.map((e: Json) => e.path)).toEqual(expect.arrayContaining(['総務/規程.md', '総務/評価/査定.md', '総務/限定/鍵の一覧.md']))
+    expect(ok(await r.workFiles(pass, 'content', '総務/評価/査定.md', 1))).toMatchObject({ content: 'alice だけの査定の中身' })
+  })
+
+  it('確かめる人が会社を離れていたら、実行係は何も読めない', async () => {
+    const { r, pass } = await runWork(bob.userId)
+    db.prepare(`DELETE FROM memberships WHERE company_id = ? AND user_id = 'u-cw-bob'`).run(CO)
+    try {
+      expect(await r.workFiles(pass, 'content', '総務/規程.md', 1)).toMatchObject({ ok: false, body: { code: 'FILE_NOT_READABLE' } })
+    } finally {
+      db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-bob', 'u-cw-bob', ?, 'member', ?, ?)`).run(CO, TS, TS)
+    }
   })
 })

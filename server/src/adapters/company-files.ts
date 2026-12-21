@@ -1,6 +1,7 @@
+// これを外すと起きる事故：任せた仕事のクラウドの実行係が、頼んだ人だけが読める非公開フォルダの中身を読み、それから作ったできたものを、そのフォルダを読めない確かめる人が読めてしまう（#1362）
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RunSubjectMember } from '../ports/run-subjects'
-import { buildView, CompanyFilesError, listTree, readContent, type CompanyFilesView } from '../lib/company-files'
+import { buildView, CompanyFilesError, listTree, readContent, viewReadByAll, type CompanyFilesView } from '../lib/company-files'
 import { COMPANY_FILES_LIMITS } from '../../shared/types/company-files'
 
 /**
@@ -17,20 +18,26 @@ export function companyFileViews(companyData: CompanyDataSource) {
 }
 
 /**
- * What a 任せた仕事's cloud runner reads (services/jobs/cloud-runs.ts `companyFiles`): the company folders as the member
- * reads them now (their own view: what they cannot read is not there, its name included). No shared company folder:
- * nothing to read. Read only — the server never writes the repository here.
+ * What a 任せた仕事's cloud runner reads (services/jobs/cloud-runs.ts `companyFiles`): the company folders as **every one of
+ * `readers`** reads them now — the work's requester first, then whoever else will read what the run makes (its checker).
+ * What any of them cannot read is not there, its name included: what the run makes may carry what it read, and the checker
+ * is shown it while they read the work's folders (services/works `view`) — not every private or narrower folder below them.
+ * No shared company folder: nothing to read. Read only — the server never writes the repository here.
  */
 export function runnerCompanyFiles(companyData: CompanyDataSource, hasCompanyFolder: (companyId: string) => boolean) {
   const views = companyFileViews(companyData)
-  const viewOf = async (member: RunSubjectMember) => {
-    if (!hasCompanyFolder(member.companyId)) throw new Error('no company folder')
-    return views.build(member.companyId, member.userId, member.role)
+  const viewOf = async (readers: readonly RunSubjectMember[]) => {
+    const [requester, ...others] = readers
+    if (!requester || !hasCompanyFolder(requester.companyId)) throw new Error('no company folder')
+    if (others.some(o => o.companyId !== requester.companyId)) throw new Error('readers of another company')
+    const view = await views.build(requester.companyId, requester.userId, requester.role)
+    if (others.length === 0) return view
+    return viewReadByAll(view, await Promise.all(others.map(o => views.build(o.companyId, o.userId, o.role))))
   }
   return {
-    tree: async (member: RunSubjectMember, path: string, depth: number) => listTree(await viewOf(member), path.split('/'), depth),
-    content: async (member: RunSubjectMember, path: string, offset: number) => {
-      const view = await viewOf(member)
+    tree: async (readers: readonly RunSubjectMember[], path: string, depth: number) => listTree(await viewOf(readers), path.split('/'), depth),
+    content: async (readers: readonly RunSubjectMember[], path: string, offset: number) => {
+      const view = await viewOf(readers)
       try {
         return await readContent(view, path.split('/'), { offset, limit: COMPANY_FILES_LIMITS.contentDefaultLines, maxBytes: COMPANY_FILES_LIMITS.contentMaxBytes })
       } catch (error) {
