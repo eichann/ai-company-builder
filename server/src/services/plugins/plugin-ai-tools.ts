@@ -10,6 +10,7 @@ import type { PluginCall, PluginCallRequest, PluginManifest, PluginStep } from '
 import type { PluginAiCall, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { claimedAt } from '../../../shared/core/ai-run-machine'
+import { readableRows } from '../readable-row'
 import { recordReader } from '../record-access'
 import type { Member } from '../access'
 import { stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
@@ -56,8 +57,8 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
   /** The type a record the member reads is stored under (a record from a file need not be named by its type); null = not theirs to know. */
   function typeOf(member: Member, recordId: string | undefined): string | null {
     const handle = companyData.forCompany(member.companyId)
-    const row = recordId && RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId])[0] : undefined
-    return row && recordReader(member, handle.scopes.listWithRules()).record(row) ? row.type : null
+    const rows = recordId && RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId]) : []
+    return readableRows(recordReader(member, handle.scopes.listWithRules()), member, handle.records, rows)[0]?.type ?? null
   }
 
   return {
