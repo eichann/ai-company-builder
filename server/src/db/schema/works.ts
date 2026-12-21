@@ -7,6 +7,11 @@ import type Database from 'better-sqlite3'
  * they are never logged. `inputs` is a JSON array of folder paths (each the requester's to read when it was handed).
  */
 const FINAL = "('done', 'stopped', 'dropped')"
+/**
+ * Why the cloud did not take a waiting work the last time (shared/core/works.ts `WorkCloudWait`): a short upper-case code only,
+ * never the runner's answer itself. Not an enumerated CHECK, so a code added later needs no table rebuild.
+ */
+const CLOUD_WAIT_COLUMN = "cloud_wait TEXT CHECK (cloud_wait IS NULL OR (length(cloud_wait) BETWEEN 1 AND 40 AND cloud_wait NOT GLOB '*[^A-Z_]*'))"
 
 export const workSchema = `
     CREATE TABLE IF NOT EXISTS ai_works (
@@ -38,6 +43,7 @@ export const workSchema = `
       progress_step TEXT CHECK (progress_step IS NULL OR length(progress_step) BETWEEN 1 AND 10),
       -- What the cloud made (クラウド実行): plain text for the requester and the checker; never written into the repository.
       result TEXT CHECK (result IS NULL OR length(result) BETWEEN 1 AND 8000),
+      ${CLOUD_WAIT_COLUMN},
       -- Moves by one on every change: a press names the version it saw.
       version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
       created_at TEXT NOT NULL,
@@ -59,8 +65,9 @@ export const workSchema = `
       BEGIN SELECT RAISE(ABORT, 'ai_works: a finished work never changes'); END;
 `
 
-/** クラウド実行: what the cloud made, kept on the work (a column added to a table that may exist already). Idempotent. */
+/** Columns added to a table that may exist already (idempotent): what the cloud made (クラウド実行), and why it did not take a work. */
 export function migrateWorkResult(conn: Database.Database): void {
   const cols = new Set((conn.prepare('PRAGMA table_info(ai_works)').all() as Array<{ name: string }>).map(c => c.name))
   if (cols.size > 0 && !cols.has('result')) conn.exec('ALTER TABLE ai_works ADD COLUMN result TEXT CHECK (result IS NULL OR length(result) BETWEEN 1 AND 8000)')
+  if (cols.size > 0 && !cols.has('cloud_wait')) conn.exec(`ALTER TABLE ai_works ADD COLUMN ${CLOUD_WAIT_COLUMN}`)
 }

@@ -29,9 +29,7 @@ import { sqliteTransactions } from './adapters/sqlite/transactions'
 import { sqliteRecordContentEraser } from './adapters/sqlite/record-contents'
 import { betterAuthAccountDirectory, betterAuthAccountIdByEmail } from './adapters/accounts'
 import { localRepoStore } from './adapters/git-repo-store'
-import { companyFileViews } from './adapters/company-files'
-import { CompanyFilesError, listTree, readContent } from './lib/company-files'
-import { COMPANY_FILES_LIMITS } from '../shared/types/company-files'
+import { companyFileViews, runnerCompanyFiles } from './adapters/company-files'
 import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
 import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
 import { sqliteJobRunSteps } from './adapters/sqlite/job-run-steps'
@@ -1114,7 +1112,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     log: safeLog,
   })
   // 「自分の契約をつなぐ」: the member's own page on their runner, and whether it is connected (never the login).
-  const cloudRunnerConnection = createCloudRunnerConnection({ connections: runnerHttp, aiStops: member => agentStops.policyFor(member), log: safeLog })
+  const cloudRunnerConnection = createCloudRunnerConnection({
+    connections: runnerHttp, aiStops: member => agentStops.policyFor(member), log: safeLog,
+    // Connected now: the member's works refused for not being connected are asked again at the next sweep.
+    connectedNow: (companyId, userId) => works.cloudConnected(companyId, userId),
+  })
   // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
   const cloudRuns = createCloudRuns({
     ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
@@ -1128,27 +1130,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       cloudMayContinue: (companyId, workId, leaseId) => works.cloudMayContinue(companyId, workId, leaseId),
       cloudTurn: (companyId, workId, leaseId) => works.cloudTurn(companyId, workId, leaseId),
       cloudReturned: (companyId, workId, leaseId, outcome, progress, result) => works.cloudReturned(companyId, workId, leaseId, outcome, progress, result),
+      cloudReaders: (companyId, workId, leaseId) => works.cloudReaders(companyId, workId, leaseId),
       claimable: delivery => cloudDispatch.workClaimable(delivery),
     },
-    // A work's runner reads the company folders as its member reads them now (their own view: what they cannot read is
-    // not in it). No shared company folder: nothing to read. Read only — the server never writes the repository here.
-    companyFiles: {
-      tree: async (member, path, depth) => {
-        if (!companyFolders.has(member.companyId)) throw new Error('no company folder')
-        return listTree(await companyFileViews(shared.companyData).build(member.companyId, member.userId, member.role), path.split('/'), depth)
-      },
-      content: async (member, path, offset) => {
-        if (!companyFolders.has(member.companyId)) throw new Error('no company folder')
-        const view = await companyFileViews(shared.companyData).build(member.companyId, member.userId, member.role)
-        try {
-          return await readContent(view, path.split('/'), { offset, limit: COMPANY_FILES_LIMITS.contentDefaultLines, maxBytes: COMPANY_FILES_LIMITS.contentMaxBytes })
-        } catch (error) {
-          // Not text (a PDF, an image): said as such — the runner skips it, never a failure that gives the work back for ever.
-          if (error instanceof CompanyFilesError && error.code === 'BINARY_FILE') return { binary: true }
-          throw error
-        }
-      },
-    },
+    // A work's runner reads the company folders as its member reads them now (adapters/company-files.ts).
+    companyFiles: runnerCompanyFiles(shared.companyData, companyFolders.has),
     log: safeLog,
   })
 

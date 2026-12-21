@@ -539,6 +539,8 @@ const api: ElectronAPI = {
   reportStartup: (report: StartupRendererReport) => invoke('startup:report', report),
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  getCloudRunnerStatus: (companyId: string) => invoke('cloudRunner:status', companyId),
+  connectCloudRunner: (companyId: string) => invoke('cloudRunner:connect', companyId),
   getSlackStatus: (companyId: string) => invoke('slack:status', companyId),
   connectSlack: (companyId: string, features: SlackFeature[]) => invoke('slack:connect', companyId, features),
   disconnectSlack: (companyId: string) => invoke('slack:disconnect', companyId),
