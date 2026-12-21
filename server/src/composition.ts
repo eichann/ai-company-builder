@@ -1115,7 +1115,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     log: safeLog,
   })
   // 「自分の契約をつなぐ」: the member's own page on their runner, and whether it is connected (never the login).
-  const cloudRunnerConnection = createCloudRunnerConnection({ connections: runnerHttp, aiStops: member => agentStops.policyFor(member), log: safeLog })
+  const cloudRunnerConnection = createCloudRunnerConnection({
+    connections: runnerHttp, aiStops: member => agentStops.policyFor(member), log: safeLog,
+    // Connected now: the member's works refused for not being connected are asked again at the next sweep.
+    connectedNow: (companyId, userId) => works.cloudConnected(companyId, userId),
+  })
   // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
   const cloudRuns = createCloudRuns({
     ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,

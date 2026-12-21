@@ -3,7 +3,7 @@
  * compare-and-set on the state and the version the caller read (`changes === 1`); the database's own triggers refuse a
  * finished work changing again.
  */
-import type { WorkKind, WorkRunPlace, WorkRunner, WorkSource, WorkState } from '../../shared/core/works'
+import type { WorkCloudWait, WorkKind, WorkRunPlace, WorkRunner, WorkSource, WorkState } from '../../shared/core/works'
 
 export interface WorkRow {
   companyId: string
@@ -31,12 +31,14 @@ export interface WorkRow {
   progressStep: string | null
   /** What the cloud made (クラウド実行; `WORK_RESULT_MAX`), or null. Kept on the work: the server never writes the repository. */
   result?: string | null
+  /** Why the cloud did not take it the last time it was offered (`WorkCloudWait`), or null; the next hold clears it. */
+  cloudWait?: WorkCloudWait | null
   version: number
   createdAt: string
   updatedAt: string
 }
 
-export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result'>>
+export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result' | 'cloudWait'>>
 
 export interface WorkRepository {
   insert(row: WorkRow): void

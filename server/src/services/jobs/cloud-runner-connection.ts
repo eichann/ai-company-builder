@@ -15,6 +15,11 @@ export interface CloudRunnerConnectionDeps {
   /** Null: cloud runs are not set up on this server. */
   connections: CloudRunnerConnections | null
   aiStops: (member: Member) => AgentStopPolicy
+  /**
+   * The member's status read connected (their settings, after ［クラウドに自分の契約をつなぐ］): works the cloud refused for
+   * not being connected are asked again at the next sweep (services/works/works.ts `cloudConnected`).
+   */
+  connectedNow?: (companyId: string, userId: string) => void
   log: SafeLog
 }
 
@@ -39,6 +44,7 @@ export function createCloudRunnerConnection(deps: CloudRunnerConnectionDeps) {
         deps.log.warn('cloud-runner', 'status not answered', { company: logId(member.companyId), code: logCode('NO_ANSWER') })
         return refuse('unavailable', 'いまは確かめられませんでした。少し待ってから開き直してください。', { code: 'RUNNER_NOT_ANSWERED' })
       }
+      if (s.connected) deps.connectedNow?.(member.companyId, member.userId)
       return ok({ setUp: true, ...s })
     },
   }

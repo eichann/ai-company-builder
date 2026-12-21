@@ -15,7 +15,7 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, countRows, handedTypes, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   type HandedCreate, type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
@@ -25,6 +25,7 @@ const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'
 const COUNT_KEYS = new Set(['type', 'by', 'state', 'fields'])
 const SUM_KEYS = new Set(['type', 'field', 'by', 'state', 'fields'])
 const CREATE_KEYS = new Set(['type', 'title', 'requestId', 'fields', 'links', 'folder'])
+const COMPUTE_KEYS = new Set(['name', 'input'])
 
 const refused = (): Refusal => ({ ok: false, kind: 'forbidden', body: { error: PLUGIN_BRIDGE_REFUSED.error, code: PLUGIN_BRIDGE_REFUSED.code } })
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -162,6 +163,17 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (Object.keys(a).length > 0) return refused()
     const roles = Object.keys(ctx.world.manifest.roles).filter(r => ctx.world.holdsRole(ctx.member.companyId, ctx.pluginId, r, ctx.member.userId))
     return { ok: true, value: { status: 200, value: { roles } } }
+  },
+  // A 業務の関数 on the caller's values (door.ts `compute`): a table answers; a function is not the server's to run yet.
+  'compute.run': (ctx, a) => {
+    if (Object.keys(a).some(k => !COMPUTE_KEYS.has(k)) || typeof a.name !== 'string' || (a.input !== undefined && !isObj(a.input))) return refused()
+    const c = ctx.world.manifest.compute ? own(ctx.world.manifest.compute, a.name) : undefined
+    if (!c) return refused()
+    const input = a.input as Record<string, unknown> | undefined
+    const problem = computeInputProblem(c, input)
+    if (problem !== null) return { ok: false, kind: 'bad-request', body: { error: problem, code: 'COMPUTE_INPUT' } }
+    if (c.rule.kind !== 'table') return refused()
+    return { ok: true, value: { status: 200, value: { answer: runTable(c.rule, computeInputOf(c, input)) } } }
   },
   'records.create': (ctx, a) => {
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()

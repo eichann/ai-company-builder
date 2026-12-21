@@ -8,6 +8,8 @@
 
 const TYPE_FILE_RE = /^types\/[a-z][a-z0-9_]{0,39}\.md$/
 const STEP_FILE_RE = /^steps\/[a-z0-9][a-z0-9_-]{0,63}\.md$/
+/** A 業務の関数's file (plugin-compute-declaration.ts `FUNCTION_FILE_RE`). */
+const FUNCTION_FILE_RE = /^functions\/[a-z0-9][a-z0-9_-]{0,63}\.js$/
 const UI_DIR_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const UI_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(?:html|js|mjs|css|json|svg|png|jpg|jpeg|gif|webp|woff|woff2)$/
 /** `ui/` at most three folders deep. */
@@ -20,7 +22,7 @@ export const PLUGIN_PACKAGE_DIR_RE = /^[a-z][a-z0-9-]{0,39}@\d{1,4}\.\d{1,5}\.\d
 export function isPluginPackagePath(path: string): boolean {
   if (typeof path !== 'string' || path.length > 400) return false
   if (path === 'plugin.yaml' || path === 'mapping.yaml' || path === 'signature.yaml') return true
-  if (TYPE_FILE_RE.test(path) || STEP_FILE_RE.test(path)) return true
+  if (TYPE_FILE_RE.test(path) || STEP_FILE_RE.test(path) || FUNCTION_FILE_RE.test(path)) return true
   const parts = path.split('/')
   if (parts[0] !== 'ui' || parts.length < 2 || parts.length > UI_MAX_DIRS + 2) return false
   const file = parts[parts.length - 1]

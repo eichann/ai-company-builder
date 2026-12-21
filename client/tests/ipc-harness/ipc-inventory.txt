@@ -129,6 +129,8 @@ contract.invoke chatWindow:reportStatus
 contract.invoke claudeSignIn:cancel
 contract.invoke claudeSignIn:openPage
 contract.invoke claudeSignIn:start
+contract.invoke cloudRunner:connect
+contract.invoke cloudRunner:status
 contract.invoke codex:status
 contract.invoke companySetup:defaultParentFolder
 contract.invoke companySetup:myAffiliation
@@ -549,6 +551,7 @@ contract.type ElectronAPI.completeHandoffTurn = completeHandoffTurn: Invoke<'han
 contract.type ElectronAPI.confirmBrowserExecution = confirmBrowserExecution: Invoke<'browserPlans:confirm'>
 contract.type ElectronAPI.confirmBrowserWrite = confirmBrowserWrite: Invoke<'browserLines:confirmWrite'>
 contract.type ElectronAPI.confirmBrowserWriteValue = confirmBrowserWriteValue: Invoke<'browserLines:confirmValue'>
+contract.type ElectronAPI.connectCloudRunner = connectCloudRunner: Invoke<'cloudRunner:connect'>
 contract.type ElectronAPI.connectGoogle = connectGoogle: Invoke<'google:connect'>
 contract.type ElectronAPI.connectGoogleAll = connectGoogleAll: Invoke<'google:connectAll'>
 contract.type ElectronAPI.connectSlack = connectSlack: Invoke<'slack:connect'>
@@ -622,6 +625,7 @@ contract.type ElectronAPI.getChatSession = getChatSession: Invoke<'chatHistory:g
 contract.type ElectronAPI.getChatSessionSummaries = getChatSessionSummaries: Invoke<'chatHistory:getSummaries'>
 contract.type ElectronAPI.getChatWindowContext = getChatWindowContext: Invoke<'chatWindow:getContext'>
 contract.type ElectronAPI.getClaudeCodeStatus = getClaudeCodeStatus: Invoke<'config:getClaudeCodeStatus'>
+contract.type ElectronAPI.getCloudRunnerStatus = getCloudRunnerStatus: Invoke<'cloudRunner:status'>
 contract.type ElectronAPI.getCodexStatus = getCodexStatus: Invoke<'codex:status'>
 contract.type ElectronAPI.getCompanies = getCompanies: Invoke<'api:getCompanies'>
 contract.type ElectronAPI.getConsultationTopics = getConsultationTopics: Invoke<'recordViews:topics'>
@@ -1160,6 +1164,8 @@ contract.type IpcInvokeChannels.'chatWindow:reportStatus' = 'chatWindow:reportSt
 contract.type IpcInvokeChannels.'claudeSignIn:cancel' = 'claudeSignIn:cancel': { args: []; result: boolean }
 contract.type IpcInvokeChannels.'claudeSignIn:openPage' = 'claudeSignIn:openPage': { args: []; result: boolean }
 contract.type IpcInvokeChannels.'claudeSignIn:start' = 'claudeSignIn:start': { args: [root?: string]; result: ClaudeSignInResult }
+contract.type IpcInvokeChannels.'cloudRunner:connect' = 'cloudRunner:connect': { args: [companyId: string]; result: CloudRunnerConnectResult }
+contract.type IpcInvokeChannels.'cloudRunner:status' = 'cloudRunner:status': { args: [companyId: string]; result: CloudRunnerStatusResult }
 contract.type IpcInvokeChannels.'codex:status' = 'codex:status': { args: []; result: CodexStatus }
 contract.type IpcInvokeChannels.'companySetup:defaultParentFolder' = 'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: string } }
 contract.type IpcInvokeChannels.'companySetup:myAffiliation' = 'companySetup:myAffiliation': { args: [companyId: string]; result: MyAffiliationAnswer }
@@ -1614,6 +1620,8 @@ main.handle chatWindow:reportStatus @ features/chat-windows/ipc.ts (status: unkn
 main.handle claudeSignIn:cancel @ features/settings/ipc.ts ()
 main.handle claudeSignIn:openPage @ features/settings/ipc.ts ()
 main.handle claudeSignIn:start @ features/settings/ipc.ts (root?: string)
+main.handle cloudRunner:connect @ features/cloud-runner/ipc.ts (companyId: unknown)
+main.handle cloudRunner:status @ features/cloud-runner/ipc.ts (companyId: unknown)
 main.handle codex:status @ features/settings/ipc.ts ()
 main.handle companySetup:defaultParentFolder @ features/company-setup/ipc.ts ()
 main.handle companySetup:myAffiliation @ features/company-setup/ipc.ts (companyId: string)
@@ -2006,6 +2014,8 @@ preload confirmBrowserWrite -> invoke browserLines:confirmWrite($0, $1, $2)
 preload confirmBrowserWrite : (companyId: string, cardId: string, result: "done" | "not_done") => Promise<BrowserWriteGetResult>
 preload confirmBrowserWriteValue -> invoke browserLines:confirmValue($0, $1, $2)
 preload confirmBrowserWriteValue : (companyId: string, cardId: string, name: string) => Promise<BrowserWriteGetResult>
+preload connectCloudRunner -> invoke cloudRunner:connect($0)
+preload connectCloudRunner : (companyId: string) => Promise<CloudRunnerConnectResult>
 preload connectGoogle -> invoke google:connect($0, $1)
 preload connectGoogle : (companyId: string, features: ("minutes" | "mail" | "drive" | "inbox" | "sheets" | "inbox_archive" | "documents")[]) => Promise<GoogleConnectResult>
 preload connectGoogleAll -> invoke google:connectAll($0)
@@ -2152,6 +2162,8 @@ preload getChatWindowContext -> invoke chatWindow:getContext()
 preload getChatWindowContext : () => Promise<ChatWindowContext | null>
 preload getClaudeCodeStatus -> invoke config:getClaudeCodeStatus($0)
 preload getClaudeCodeStatus : (root?: string | undefined) => Promise<ClaudeCodeStatus>
+preload getCloudRunnerStatus -> invoke cloudRunner:status($0)
+preload getCloudRunnerStatus : (companyId: string) => Promise<CloudRunnerStatusResult>
 preload getCodexStatus -> invoke codex:status()
 preload getCodexStatus : () => Promise<CodexStatus>
 preload getCompanies -> invoke api:getCompanies()

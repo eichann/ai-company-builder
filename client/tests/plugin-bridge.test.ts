@@ -84,6 +84,12 @@ test('bridge 2\'s ops are read with exactly their keys: counts and sums, names, 
     'me.roles': { keys: [], required: [] },
     'records.create': { keys: ['type', 'title', 'requestId', 'fields', 'links', 'folder'], required: ['type', 'title', 'requestId'] },
   })
+  // Bridge 3: a 業務の関数 takes its name and plain values only (never a record, a list or another plugin).
+  assert.deepEqual(bridgeArgKeys('compute.run'), { keys: ['name', 'input'], required: ['name'] })
+  assert.equal(ok('compute.run', { name: 'discount_approval', input: { discount_rate: 16, customer: 'A社', urgent: false, note: null } }).ok, true)
+  for (const args of [{}, { name: 'Bad Name' }, { name: 'x', input: { nested: { a: 1 } } }, { name: 'x', input: { rows: [1, 2] } }, { name: 'x', input: [] }, { name: 'x', pluginId: 'other' }, { name: 'x', recordId: 'deal-000001' }]) {
+    assert.equal(bad('compute.run', args), 'BAD_REQUEST', JSON.stringify(args))
+  }
   for (const extra of [{ state: 'done' }, { personal: true }, { members: ['u-1'] }, { place: 'company' }, { actor: { kind: 'ai' } }, { folder: '../x' }, { owner: 'u-1' }, { pluginId: 'other' }]) {
     assert.equal(bad('records.create', { type: 'mentor_resource', title: '面談の枠', requestId: 'req-00000001', ...extra }), 'BAD_REQUEST', JSON.stringify(extra))
   }
