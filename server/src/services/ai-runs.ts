@@ -36,6 +36,7 @@ import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
 import { notInStep } from './not-in-step'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 import { JOB_CLOUD_STEP, JOB_PC_STEP, isOccurrenceId, parseJobOccurrenceKinds } from '../../shared/core/jobs'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
@@ -89,13 +90,14 @@ export interface KeyedAnswer {
   status: number
   body: unknown
   /** What happened outside when the caller is refused the answer (outcome.ts `Refusal.effect`); kept, never answered. */
-  effect?: { state: 'done' | 'unknown'; ref: { kind: string; id: string } }
+  effect?: WriteEffect
 }
 
 /** Who reaches a run: the member with their session, or their own cloud runner through its route (`ownRun`). */
 export type RunCaller = 'member' | 'cloud-runner'
 
 const RUN_NOT_FOUND = { error: '実行の記録が見つかりません', code: 'RUN_NOT_FOUND' }
+export const OPERATION_CHANGED = { error: 'この操作は、画面を開いた後に動きがありました。いまの状態を見て、もう一度確かめてください。', code: 'OPERATION_CHANGED' }
 export const RUN_SUPERSEDED = {
   error: 'この実行はほかの PC が引き受け直したか、もう終わっています。ここからの続きは書き込めません。', code: 'RUN_SUPERSEDED',
 }
@@ -132,6 +134,16 @@ function requestText(method: string, path: string, body: unknown): string {
   return `${method} ${path}\n${JSON.stringify(canonical(body) ?? null)}`
 }
 
+/**
+ * Each kind of write a run makes by key, and whether it leaves ACB (a connected service, Google Drive). While one that
+ * leaves waits for its answer, no other of its kind starts (`keyed`). A new kind does not compile until it is said here.
+ */
+const RUN_WRITE_LEAVES = {
+  'plugin-operation': true, 'drive-put': true,
+  decision: false, 'record-create': false, 'plugin-create': false, 'mail-draft': false, 'mail-draft-version': false, 'inbox-judgement': false, 'inbox-reply-check': false,
+} as const satisfies Record<string, boolean>
+type RunWriteKind = keyof typeof RUN_WRITE_LEAVES
+
 /** What an answer made (`ref`) and whether it is known to have had an effect. */
 function outcomeOf(answer: KeyedAnswer): { state: 'done' | 'unknown' | 'none'; ref: { kind: string; id: string } | null } {
   if (answer.effect) return { state: answer.effect.state, ref: answer.effect.ref }
@@ -140,17 +152,13 @@ function outcomeOf(answer: KeyedAnswer): { state: 'done' | 'unknown' | 'none'; r
   const data = isObj(answer.body) && isObj(answer.body.data) ? answer.body.data : {}
   const idOf = (v: unknown) => (isObj(v) && typeof v.id === 'string' ? v.id : null)
   const op = idOf(data.operation)
-  if (op) {
-    const state = (data.operation as Record<string, unknown>).state
-    // A plugin's outside write: failed = known not applied; sent-unknown = may have been applied.
-    if (state === 'failed') return { state: 'none', ref: null }
-    return { state: state === 'sent-unknown' ? 'unknown' : 'done', ref: { kind: 'plugin-operation', id: op } }
-  }
+  // An outside write (a plugin's, a Google Drive put): its stored word read by the one reading (send-outcome.ts) —
+  // pending / sending is 分からない, never done (concept audit 12-21 §2-2).
   const put = isObj(data.drivePut) ? data.drivePut : null
-  if (put && typeof put.id === 'string') {
-    // A Google Drive put (google-drive.md): unknown = sent, answer lost, not found yet.
-    return { state: put.state === 'unknown' || put.state === 'sending' ? 'unknown' : 'done', ref: { kind: 'drive-put', id: put.id } }
-  }
+  const written = op ? WriteEffect.ofSend(storedWriteOutcome('plugin-write', (data.operation as Record<string, unknown>).state), { kind: 'plugin-operation', id: op })
+    : put && typeof put.id === 'string' ? WriteEffect.ofSend(storedWriteOutcome('drive-put', put.state), { kind: 'drive-put', id: put.id })
+    : undefined
+  if (written !== undefined) return written ? { state: written.state, ref: written.ref } : { state: 'none', ref: null }
   for (const [field, kind] of [['approval', 'approval'], ['draft', 'outbound'], ['record', 'record']] as const) {
     const id = idOf(data[field])
     if (id) return { state: 'done', ref: { kind, id } }
@@ -394,9 +402,10 @@ export function createAiRunService(deps: AiRunDeps) {
   }
 
   /** A person says whether an operation of unknown result happened; with nothing unknown left, a run waiting for it is `open` (`mayGoOn`). */
-  function reconcileRun(companyId: string, r: AiRunRepository, run: AiRunRow, key: string, done: boolean, byUserId: string, viewer?: Member): Outcome<{ run: AiRunView }> {
+  function reconcileRun(companyId: string, r: AiRunRepository, run: AiRunRow, key: string, done: boolean, byUserId: string, viewer?: Member, seen?: string): Outcome<{ run: AiRunView }> {
     const op = OPERATION_KEY_RE.test(key) ? r.operation(run.id, key) : null
     if (!op) return refuse('not-found', '操作が見つかりません', { code: 'OPERATION_NOT_FOUND' })
+    if (seen !== undefined && op.updatedAt !== seen) return refuse('conflict', OPERATION_CHANGED.error, { code: OPERATION_CHANGED.code })
     const at = clock.now()
     return transactions.run((): Outcome<{ run: AiRunView }> => {
       if (!r.updateOperation(run.id, key, ['unknown'], { state: done ? 'done' : 'not_done', reconciledBy: byUserId }, at)) {
@@ -684,10 +693,11 @@ export function createAiRunService(deps: AiRunDeps) {
     },
 
     /**
-     * POST …/ai-runs/:runId/operations/:key/reconcile { done } — a person says
+     * POST …/ai-runs/:runId/operations/:key/reconcile { done, seen? } — a person says
      * whether an operation of unknown result happened (looked in the outside
      * system). done: the key answers as done from now on; not done: the key may
-     * run again. With nothing unknown left, a run waiting for this may go on.
+     * run again. With nothing unknown left, a run waiting for this may go on. `seen`: the operation's `updatedAt` as the
+     * person's screen showed it — an answer about an earlier attempt is refused (absent from apps before it).
      */
     reconcile(member: Member, runId: string, key: string, body: unknown): Outcome<{ run: AiRunView }> {
       const own = ownRun(member, runId)
@@ -696,7 +706,8 @@ export function createAiRunService(deps: AiRunDeps) {
       // route's — the version's responsible person while they read its record, or an owner / admin who does): missing here.
       if (own.run.subject.kind === 'occurrence' || own.run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       if (!isObj(body) || typeof body.done !== 'boolean') return refuse('bad-request', 'done is true or false')
-      return reconcileRun(member.companyId, own.r, own.run, key, body.done, member.userId, member)
+      if (body.seen !== undefined && typeof body.seen !== 'string') return refuse('bad-request', 'seen is the operation\'s updatedAt')
+      return reconcileRun(member.companyId, own.r, own.run, key, body.done, member.userId, member, body.seen)
     },
 
     /**
@@ -799,7 +810,7 @@ export function createAiRunService(deps: AiRunDeps) {
      * a key already done answers what it made; one in flight or of unknown
      * result is refused; a refused request (no effect) frees the key.
      */
-    async keyed(caller: RunBoundCaller, key: string | undefined, request: { method: string; path: string; body: unknown }, kind: string, exec: () => Promise<KeyedAnswer>): Promise<KeyedAnswer> {
+    async keyed(caller: RunBoundCaller, key: string | undefined, request: { method: string; path: string; body: unknown }, kind: RunWriteKind, exec: () => Promise<KeyedAnswer>): Promise<KeyedAnswer> {
       const refusal = (status: number, error: string, code: string): KeyedAnswer => ({ status, body: { error, code } })
       if (!key) return refusal(400, '実行の中の外への操作には Idempotency-Key が必要です', 'OPERATION_KEY_REQUIRED')
       if (!OPERATION_KEY_RE.test(key)) return refusal(400, 'Idempotency-Key is 1–100 letters, digits, . _ : -', 'OPERATION_KEY_INVALID')
@@ -810,6 +821,10 @@ export function createAiRunService(deps: AiRunDeps) {
       // still answers): the AI redoing the same work with a slightly different request is a new key, and a second
       // send of what may already have happened must wait for a person's reconciliation (records.md "Execution runs").
       const otherUnknown = () => r.operations(caller.runId).some(o => o.state === 'unknown' && o.key !== key)
+      // The same before the answer comes: a write that left ACB and is still waited for may turn out unknown, and the app
+      // gives up waiting sooner than the server does. One inside ACB is not held up.
+      const inFlight = () => RUN_WRITE_LEAVES[kind] && r.operations(caller.runId).some(o => o.state === 'in_progress' && o.kind === kind && o.key !== key)
+      const WAIT_FOR_ANSWER = refusal(409, '前の書き込みの答えを待っています。答えが返ってから、もう一度してください。', 'OPERATION_IN_PROGRESS')
       const started = transactions.run((): KeyedAnswer | null => {
         if (!fence(caller.companyId, caller.userId, caller.runId, caller.generation)) return refusal(409, RUN_SUPERSEDED.error, RUN_SUPERSEDED.code)
         const existing = r.operation(caller.runId, key)
@@ -828,11 +843,13 @@ export function createAiRunService(deps: AiRunDeps) {
           if (existing.state === 'in_progress') return refusal(409, 'この操作はまだ答えを待っています', 'OPERATION_IN_PROGRESS')
           if (existing.state === 'unknown') return refusal(409, RUN_NEEDS_RECONCILE.error, 'OPERATION_RESULT_UNKNOWN')
           if (otherUnknown()) return refusal(409, RUN_NEEDS_RECONCILE.error, RUN_NEEDS_RECONCILE.code)
+          if (inFlight()) return WAIT_FOR_ANSWER
           // not_done (a person said it did not happen): it may run again.
           r.updateOperation(caller.runId, key, ['not_done'], { state: 'in_progress', generation: caller.generation, reconciledBy: null }, at)
           return null
         }
         if (otherUnknown()) return refusal(409, RUN_NEEDS_RECONCILE.error, RUN_NEEDS_RECONCILE.code)
+        if (inFlight()) return WAIT_FOR_ANSWER
         const inserted = r.insertOperation({
           runId: caller.runId, key, fingerprint, kind, state: 'in_progress', generation: caller.generation, refKind: null, refId: null,
           status: null, reconciledBy: null, createdAt: at, updatedAt: at,
@@ -844,19 +861,21 @@ export function createAiRunService(deps: AiRunDeps) {
       try {
         answer = await exec()
       } catch (err) {
-        // The effect may have happened before the failure.
-        r.updateOperation(caller.runId, key, ['in_progress'], { state: 'unknown' }, clock.now())
+        // The effect may have happened before the failure (this attempt's key only: a later generation's is not ours).
+        r.updateOperation(caller.runId, key, ['in_progress'], { state: 'unknown' }, clock.now(), caller.generation)
         throw err
       }
       const outcome = outcomeOf(answer)
       const done = clock.now()
-      // A late answer also settles an operation a re-claim marked unknown.
+      // A late answer also settles an operation a re-claim marked unknown — only while it is still this attempt's
+      // (`caller.generation`): once a person said "not done" and a later generation sent the key again, that send's
+      // own answer settles it, not this one (concept audit 12-21 §2-2).
       if (outcome.state === 'none') {
-        if (!r.deleteOperation(caller.runId, key, 'in_progress')) r.updateOperation(caller.runId, key, ['unknown'], { state: 'not_done', status: answer.status }, done)
+        if (!r.deleteOperation(caller.runId, key, 'in_progress', caller.generation)) r.updateOperation(caller.runId, key, ['unknown'], { state: 'not_done', status: answer.status }, done, caller.generation)
       } else {
         r.updateOperation(caller.runId, key, ['in_progress', 'unknown'], {
           state: outcome.state, status: answer.status, refKind: outcome.ref?.kind ?? null, refId: outcome.ref?.id ?? null,
-        }, done)
+        }, done, caller.generation)
       }
       return answer
     },

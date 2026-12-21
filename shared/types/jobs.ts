@@ -171,13 +171,14 @@ export interface JobOccurrenceView {
    * 「もう一度」 (PR 5b), answered to owners / admins only (absent for anyone else, and from an older server): `retries`
    * how often it was sent back, `retriedBy` / `retriedAt` the last press; `retry` only on a `needs_person` /
    * `expired` occurrence — whether the button works now, else why not (`JOB_RETRY_BLOCKS`); `unknownOperations` the
-   * outside operations of its run whose result nobody confirmed yet (kinds and keys only), to reconcile first.
+   * outside operations of its run whose result nobody confirmed yet (kinds and keys only), to reconcile first;
+   * `updatedAt` goes back as the press's `seen` (absent from an older server).
    */
   retries?: number
   retriedBy?: string | null
   retriedAt?: string | null
   retry?: { allowed: true } | { allowed: false; why: JobRetryBlock }
-  unknownOperations?: Array<{ key: string; kind: string }>
+  unknownOperations?: Array<{ key: string; kind: string; updatedAt?: string }>
   /** What its earlier runs are known to have made outside (kinds and counts only: the things are the responsible person's). */
   madeBefore?: Array<{ kind: string; count: number }>
 }

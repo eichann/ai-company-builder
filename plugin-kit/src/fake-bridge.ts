@@ -16,7 +16,7 @@
  */
 import {
   BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
-  type HandedCreate, type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
+  COMPUTE_LIMITS, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
 
@@ -37,7 +37,10 @@ type Fields = ReadonlySet<string> | null
 interface GateContext {
   world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; narrowed: boolean; pluginId: string
   creates: ReadonlyMap<string, HandedCreate>
+  runFunction: RunFunction | null
 }
+/** Runs a 業務の関数's file on its values and rows (the kit's QuickJS in Node, the page's own script in the demo). */
+export type RunFunction = (c: PluginCompute, input: Record<string, unknown> | undefined, rows: ComputeRows) => Promise<ComputeRun>
 
 /** A record as the screen gets it: its own facts, and only the handed fields (server: operations/handed.ts). */
 const handed = (r: RecordSummary, fields: Fields): RecordSummary =>
@@ -64,6 +67,21 @@ function handedRows(ctx: GateContext, a: Record<string, unknown>, also: readonly
   const r = ctx.world.all(ctx.member, { type: a.type, ...(a.state !== undefined ? { state: a.state } : {}), ...(a.fields !== undefined ? { fields: a.fields } : {}) })
   return r.ok ? { ok: true, value: { rows: r.value.records.map(x => handed(x, fields)), complete: r.value.complete } } : r
 }
+
+/** A function on the records of its `reads` the person reads now, as handed (door.ts `compute`). */
+async function runFunctionAt(ctx: GateContext, c: PluginCompute, input: Record<string, unknown> | undefined): Promise<Answer> {
+  if (ctx.runFunction === null) return refused()
+  const rows: ComputeRows = {}
+  for (const type of c.reads) {
+    const r = handedRows(ctx, { type }, [])
+    if (!r.ok) return refused()
+    if (!r.value.complete || r.value.rows.length > COMPUTE_LIMITS.rowsPerType) return tooMany()
+    rows[type] = r.value.rows.map(x => ({ id: x.id, title: x.title, state: x.state, fields: { ...x.fields } }))
+  }
+  const ran = await ctx.runFunction(c, input, rows)
+  return ran.ok ? { ok: true, value: { status: 200, value: { answer: ran.answer } } } : { ok: false, kind: 'conflict', body: { error: ran.message, code: 'COMPUTE_FAILED' } }
+}
+const tooMany = (): Answer => ({ ok: false, kind: 'conflict', body: { error: `読む記録が多すぎます（1つの型につき ${COMPUTE_LIMITS.rowsPerType} 件まで）`, code: 'COMPUTE_TOO_MANY' } })
 
 const GATE: Record<PluginBridgeOp, Handler> = {
   'records.query': (ctx, a) => {
@@ -172,8 +190,8 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const input = a.input as Record<string, unknown> | undefined
     const problem = computeInputProblem(c, input)
     if (problem !== null) return { ok: false, kind: 'bad-request', body: { error: problem, code: 'COMPUTE_INPUT' } }
-    if (c.rule.kind !== 'table') return refused()
-    return { ok: true, value: { status: 200, value: { answer: runTable(c.rule, computeInputOf(c, input)) } } }
+    if (c.rule.kind === 'table') return { ok: true, value: { status: 200, value: { answer: runTable(c.rule, computeInputOf(c, input)) } } }
+    return runFunctionAt(ctx, c, input)
   },
   'records.create': (ctx, a) => {
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()
@@ -235,7 +253,7 @@ export interface BridgeLogEntry {
   opened?: unknown
 }
 
-export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
+export function createFakeBridge(world: World, opts: { viewer?: string; runFunction?: RunFunction } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -257,7 +275,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates, runFunction: opts.runFunction ?? null }, args)
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */

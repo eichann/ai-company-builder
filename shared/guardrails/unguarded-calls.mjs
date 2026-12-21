@@ -25,6 +25,10 @@
 //   'unknown' or 'server-error' (`r.kind === 'unknown'`, `r['kind']`, a copy `const { kind } = r`, a `case
 //   'server-error':`, `['unknown', …].includes(r.kind)`): the caller deciding by itself whether a send may have gone
 //   out. Ask `mayHaveLeft(sendOutcomeOf(r))` / `provenNotSent(…)` instead (#1279). Found through the type checker.
+// - `stored-write-judged`: a plugin write's stored word that only plugin_operations uses ('sent-unknown', 'external-ok')
+//   compared (`===`, `case`, `[…].includes`): a caller reading by itself what a stored write says happened. Four did, and
+//   one read `pending` as done. Ask `storedWriteOutcome` of send-outcome.ts. What is left asks which step of the
+//   operation's own flow it is at (re-check, make again), not whether it was sent. Found by the words alone.
 // - `member-by-hand`: an object literal made into a `Member` (services/access.ts) anywhere but access.ts — someone acting
 //   in a company, put together by hand with a role nobody checked (#1218: a handler acted on a role it had not read again).
 //   A member comes from access.ts (`memberOf` / `member`), which reads the membership; what is left moves there.
@@ -57,12 +61,14 @@ const CLIENT_ELECTRON = path.join(ROOT, 'client', 'electron')
 const SEND_OUTCOME_FILE = 'shared/core/send-outcome.ts'
 const ACCESS_FILE = 'server/src/services/access.ts'
 const SEND_WORDS_MAY_HAVE_LEFT = new Set(['unknown', 'server-error'])
+const STORED_WRITE_WORDS = new Set(['sent-unknown', 'external-ok'])
 
 export const KINDS = {
   'console': 'a raw use of console: log through lib/error-log.ts (logError) or the tagged loggers',
   'record-read-boolean': 'RecordReader.record / .stub answers true / false: a new reader of records waits for the checked-row type (第1期), or moves a call instead of adding one',
   'send-outcome-union': "a local copy of the send outcome ('not-sent' | …): use SendFailureKind / SendState of shared/core/send-outcome.ts",
   'send-kind-judged': "a send's failure kind compared with 'unknown' / 'server-error': ask mayHaveLeft / provenNotSent of shared/core/send-outcome.ts",
+  'stored-write-judged': "a stored write's word ('sent-unknown' / 'external-ok') compared by hand: ask storedWriteOutcome of shared/core/send-outcome.ts",
   'member-by-hand': 'a Member put together by hand: get it from services/access.ts (memberOf / member), which reads the membership and its role',
   'utc-day': "the UTC day of a moment (toISOString().slice(0, 10)): use companyToday / companyDayOf of shared/core/company-day.ts",
 }
@@ -180,6 +186,13 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
         && declaredAsSendFailure(node.arguments[0])) add('send-kind-judged', node)
       if (sendCounted && ts.isCaseClause(node) && ts.isStringLiteralLike(node.expression) && SEND_WORDS_MAY_HAVE_LEFT.has(node.expression.text)
         && declaredAsSendFailure(node.parent.parent.expression)) add('send-kind-judged', node)
+      // `op.state === 'sent-unknown'`, `case 'external-ok':`, `['sent-unknown', …].includes(op.state)`.
+      if (sendCounted && ts.isStringLiteralLike(node) && STORED_WRITE_WORDS.has(node.text)) {
+        const p = node.parent
+        const compared = ts.isBinaryExpression(p) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(p.operatorToken.kind)
+        const included = ts.isArrayLiteralExpression(p) && ts.isPropertyAccessExpression(p.parent) && p.parent.name.text === 'includes'
+        if (compared || included || (ts.isCaseClause(p) && p.expression === node)) add('stored-write-judged', p)
+      }
       // `{ companyId, userId, role }` made into services/access.ts's Member (a literal, a spread with another role).
       if (memberCounted && ts.isObjectLiteralExpression(node) && (isAccessMember(checker.getContextualType(node)) || looksLikeMember(node))) add('member-by-hand', node)
       // `x.toISOString().slice(0, 10)`: the day in UTC.

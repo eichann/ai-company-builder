@@ -101,7 +101,7 @@ export function holderAgain(c: Context, h: RecordTokenHolder, needs: 'read' | 'a
   return now
 }
 
-export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: (now: RecordTokenHolder) => Promise<Response>): Promise<Response> {
+export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: Parameters<typeof aiRuns.keyed>[3], body: unknown, write: (now: RecordTokenHolder) => Promise<Response>): Promise<Response> {
   // The holder read again now — the token, its member and role, the run's fence and its route grant (`routeRefusal`, the
   // job's hard deadline included) — since the body was awaited after the guard (authorization review follow-up): a replay
   // answers in `keyed`'s first synchronous stretch for the holder as it is now, and the write gets that holder.
