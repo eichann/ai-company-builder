@@ -11,7 +11,7 @@ import { after, test } from 'node:test'
 import { checkFolder } from '../src/checker'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { compareVersions } from '../src/upgrade-compare'
-import type { AcceptanceCase } from '../src/real/cases'
+import { parseCase, type AcceptanceCase } from '../src/real/cases'
 import { readCases } from '../src/real/run-cases'
 import { changes, factsOf, upgradeTest, type Mark, type UpgradeOptions } from '../src/real/upgrade'
 import { startRealWorld } from '../src/real/world'
@@ -96,9 +96,18 @@ test('壊す変更は、テスト会社を作る前に止まる', async () => {
 
 test('欄と操作を足しただけの版は、入れ替えても戻しても無事で、承認待ちのやり直しの数を先に言う', { timeout: 600_000 }, async () => {
   const afterDir = nextVersion(SAMPLE_DIR, { 'types/deal.md': [V2, REASON_FIELD, [LOSE, `${LOSE}\n  lose_with_reason: { label: 理由を選んで失注にする, from: [open], to: lost, who: [assignee], args: { lost_reason: text }, via: [screen, plugin] }`]] })
-  const r = await run({ beforeDir: SAMPLE_DIR, afterDir, fixturePath: SAMPLE_DATA, cases: casesOf(join(SAMPLE_DIR, '..', 'acceptance'), ['m2-4-approver-must-hold-the-role.yaml']) })
-  assert.deepEqual(r.bad, [])
-  assert.equal(r.good, true)
+  const own = (file: string, action: string) => {
+    const c = parseCase(file, `name: ${file}\nkind: example\nsteps:\n  - { as: u-tamura, act: ${action}, record: deal-000001, args: { lost_reason: 予算 }, expect: { status: 200 } }\n`)
+    if (!c.ok) throw new Error(c.problems.join(' / '))
+    return c.value
+  }
+  const cases = [...casesOf(join(SAMPLE_DIR, '..', 'acceptance'), ['m2-4-approver-must-hold-the-role.yaml']), own('new-way.yaml', 'lose_with_reason'), own('broken.yaml', 'no_such_action')]
+  const r = await run({ beforeDir: SAMPLE_DIR, afterDir, fixturePath: SAMPLE_DATA, cases })
+  // The new version's own way is kept when the company goes back; a case that holds on neither version is not passed over.
+  assert.match(r.all, /new-way\.yaml を 0\.2\.0 で行ったあとの記録が、戻しても変わらない/)
+  assert.deepEqual(r.bad.length, 1, r.bad.join('\n'))
+  assert.match(r.bad[0], /^broken\.yaml .*\n.*0\.2\.0 でも通らないケース/)
+  assert.equal(r.good, false)
   // Said before the change, then checked after it.
   const said = r.all.indexOf('承認待ち 1 件'), changed = r.all.indexOf('新しい版（0.2.0）にする')
   assert.ok(said > 0 && said < changed, r.all)

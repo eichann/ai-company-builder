@@ -4,12 +4,12 @@
  *
  * 1. The packages alone (upgrade-compare.ts): something removed, or a required argument added, stops here and names it.
  * 2. The cases that pass on the old version are the old ways of working; each must pass after the change, and again
- *    after going back. (One that does not pass on the old version is the new version's own: said, not compared.)
+ *    after going back. (One that does not pass on the old version is the new version's own: said.)
  * 3. With requests waiting for approval — the ones the cases make — the records (state, fields, links, version), who
  *    sees them, the role holders and the company's settings are the same before and after. How many waiting requests
  *    must be asked again is said before the change, then checked: approving one sends nothing, asking again works, and
  *    the same people may approve.
- * 4. Records the new version made (its own cases) stay as they were when the company goes back.
+ * 4. Records the new version made (its own cases, each passing on it) stay as they were when the company goes back.
  *
  * Judged only on what the server answers and what reached the practice outside service.
  */
@@ -76,8 +76,10 @@ export async function factsOf(w: RealWorld, types: string[], roles: string[]): P
         // An empty field reads as absent: a field the new version adds (empty) is no change of the record.
         for (const [field, v] of Object.entries(rec.fields)) if (v !== null) facts.set(`${name} の欄「${field}」`, JSON.stringify(v))
         const detail = await w.as(person)('GET', `${api}/records/item/${rec.id}`)
-        const links = (detail.data?.links ?? []) as Array<{ name?: string; direction?: string; record?: { id: string }; path?: string }>
-        facts.set(`${name} のつながり`, JSON.stringify(links.map(l => [l.name, l.direction, l.record?.id ?? l.path]).sort()))
+        if (detail.status !== 200) throw new Error(`${person} が ${name} を開けません（HTTP ${detail.status}）`)
+        // A record by its id (its own values are above); a file of the company folder, Drive or a PC as the server says it.
+        const links = detail.data.links as Array<{ record?: { id: string } }>
+        facts.set(`${name} のつながり`, JSON.stringify(links.map(l => JSON.stringify({ ...l, record: l.record?.id })).sort()))
       }
     }
   }
@@ -173,7 +175,7 @@ export async function upgradeTest(o: UpgradeOptions): Promise<boolean> {
     const newOnly: AcceptanceCase[] = []
     for (const c of o.cases) {
       const failure = await failureOf(c, v1)
-      if (failure) { newOnly.push(c); say('note', `${v1} では通らないケース（新しい版のものとして扱い、比べません）: ${failure}`) } else old.push(c)
+      if (failure) { newOnly.push(c); say('note', `${v1} では通らないケース（新しい版のケースとして扱います）: ${failure}`) } else old.push(c)
       await w.reset()
     }
     // Without one way of working that held before, "still works" would be said of nothing.
@@ -209,6 +211,12 @@ export async function upgradeTest(o: UpgradeOptions): Promise<boolean> {
     say('head', `新しい版（${v2}）にする`)
     const writes = await writesOut(w)
     await change(v2)
+    /** The requests that are no longer waiting: a version change itself decides none. */
+    const goneOf = async (made: Request[]) => {
+      const still = await pendingIds(w)
+      return made.filter(m => !still.has(m.id)).map(m => `${nameOf(m.step)}: 承認待ちがなくなりました`)
+    }
+    if (requests.length) check(`承認待ち ${requests.length} 件が、入れ替えても残っている`, await goneOf(requests))
     check('記録の状態・欄・つながり、見られる人、役割、会社の設定が変わらない', changes(start, await factsOf(w, oldTypes, roles)))
     if (requests.length) {
       const wrong: string[] = []
@@ -243,22 +251,31 @@ export async function upgradeTest(o: UpgradeOptions): Promise<boolean> {
     check(`前からのやり方（ケース ${old.length} 件）が ${v2} でも通る`, await oldWays(v2, () => change(v2)))
 
     say('head', `前の版（${v1}）に戻す`)
+    const allTypes = Object.keys(after.types)
+    /** Go back, and what the company had just before must be there. */
+    const goBack = async () => {
+      const used = await factsOf(w, allTypes, roles)
+      await change(v1)
+      return changes(used, await factsOf(w, allTypes, roles))
+    }
     await w.reset()
     const requestsBack = await askAll()
     await change(v2)
-    // The new version's own cases make its records; whether they pass is `acb-kit test`'s to say.
-    for (const c of newOnly) await failureOf(c, v2)
-    const used = await factsOf(w, Object.keys(after.types), roles)
-    await change(v1)
-    check(`${v2} で使ったあとの記録・見られる人・役割・会社の設定が、戻しても変わらない`, changes(used, await factsOf(w, Object.keys(after.types), roles)))
+    check('記録・見られる人・役割・会社の設定が、戻しても変わらない', await goBack())
     if (requestsBack.length) {
-      const moved: string[] = []
-      const still = await pendingIds(w)
-      for (const { step, id, may } of requestsBack.filter(r => still.has(r.id))) {
+      const moved = await goneOf(requestsBack)
+      for (const { step, id, may } of moved.length ? [] : requestsBack) {
         const now = await approversOf(w, id)
         if (JSON.stringify(now) !== JSON.stringify(may)) moved.push(`${nameOf(step)}: 前 ${may.join('、')} / 今 ${now.join('、') || 'だれもいない'}`)
       }
-      check('入れ替える前からの承認待ちを承認できる人が、戻しても同じ', moved)
+      check('入れ替える前からの承認待ちが残り、承認できる人も戻して同じ', moved)
+    }
+    // The new version's own cases make its records, each in a fresh company; one that fails made none to speak of.
+    for (const c of newOnly) {
+      await w.reset()
+      await change(v2)
+      const failure = await failureOf(c, v2)
+      check(`${c.file} を ${v2} で行ったあとの記録が、戻しても変わらない`, failure ? [`${v2} でも通らないケースです: ${failure}`] : await goBack())
     }
     check(`前からのやり方（ケース ${old.length} 件）が、戻したあとの ${v1} でも通る`, await oldWays(v1, async () => { await change(v2); await change(v1) }))
     say('note', '戻しても型の定義は新しい版のままです（本体の決まり）。だから、前からの操作に引数を足すと、戻しても直りません')

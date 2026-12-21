@@ -163,6 +163,9 @@ async function previewReal(dir: string, data: string, home: string): Promise<num
   return 0
 }
 
+/** Stopped by a signal, exit as usual: the test company's processes go with this one (processes.ts). */
+const stopOnSignal = () => { process.once('SIGINT', () => process.exit(130)); process.once('SIGTERM', () => process.exit(143)) }
+
 const loadVersion = (dir: string) => /@(\d+\.\d+\.\d+)\/?$/.exec(dir)?.[1] ?? ''
 
 async function main(): Promise<number> {
@@ -267,6 +270,7 @@ async function main(): Promise<number> {
       return failed ? 1 : 0
     }
     case 'test': {
+      stopOnSignal()
       if (!pos[0]) { console.error('使い方: acb-kit test <版のフォルダ> [--cases フォルダ] [--data 見本.json] [--base ref]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
@@ -295,6 +299,7 @@ async function main(): Promise<number> {
       return bad || failed ? 1 : 0
     }
     case 'upgrade-test': {
+      stopOnSignal()
       if (!pos[0] || !pos[1]) { console.error('使い方: acb-kit upgrade-test <前の版のフォルダ> <新しい版のフォルダ> [--cases フォルダ] [--data 前の版の見本.json] [--base ref]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
