@@ -1,4 +1,4 @@
-/* acb-kit part: edit 1.0.0 needs base>=1.0 parts.css>=1.2 */
+/* acb-kit part: edit 1.1.0 needs base>=1.0 parts.css>=1.2 */
 // Words that are put right where they stand: press them, and the same place is a field.
 //
 //   acbUi.edit({ id: `${r.id} amount`, label: `${r.title}の金額`, kind: 'money', unit: '万円', value: r.fields.amount,
@@ -15,7 +15,8 @@
 // save(next): next is null when emptied. Give back nothing when it is saved (draw again before that), a sentence when it
 // is not (the field stays open with it), or { note } when it was taken but not done yet, such as an approval asked for.
 // What somebody was looking at when they began is what is saved over: `save` is the one given then, with its version.
-// For a form of your own: acbUi.edit.read('money', '１２０万円') → { value: 1200000 } or { error: '…' }.
+// For a form of your own: acbUi.edit.read('money', '１２０万円') → { value: 1200000 } or { error: '…' };
+// acbUi.edit.words({ kind: 'money', unit: '万円' }, 1200000) → '120'.
 window.acbUi.edit = (() => {
   const { el, draw, own, number, money, date } = window.acbUi
   const places = new Map()
@@ -185,17 +186,26 @@ window.acbUi.edit = (() => {
     } }
   }
 
+  /** `person` and `boolean` are choices. */
+  function asKind(o) {
+    const kind = o.kind || 'text'
+    if (kind === 'person') return { ...o, kind: 'choice' }
+    if (kind === 'boolean') return { ...o, kind: 'choice', options: [{ value: true, label: 'はい' }, { value: false, label: 'いいえ' }] }
+    if (!KINDS.includes(kind)) throw new Error(`edit: kind「${kind}」は、まだありません（${[...KINDS, 'person', 'boolean'].join('・')}）`)
+    return { ...o, kind }
+  }
+
   function edit(o) {
     if (!o.id || !o.label || typeof o.save !== 'function') throw new Error('edit: id（どこの値か）・label（読み上げる名前）・save を書いてください')
-    const kind = o.kind === 'person' ? 'choice' : o.kind || 'text'
-    if (kind !== 'boolean' && !KINDS.includes(kind)) throw new Error(`edit: kind「${o.kind}」は、まだありません（${[...KINDS, 'person', 'boolean'].join('・')}）`)
+    const given = asKind(o)
     // Places no longer on screen and not half-typed are let go.
     if (places.size > 400) for (const [id, p] of places) if (!p.node.isConnected && !p.busy()) places.delete(id)
     const place = places.get(String(o.id)) || make()
     places.set(String(o.id), place)
-    place.give(kind === 'boolean' ? { ...o, kind: 'choice', options: [{ value: true, label: 'はい' }, { value: false, label: 'いいえ' }] } : { ...o, kind })
+    place.give(given)
     return place.node
   }
   edit.read = read
+  edit.words = (o, value) => wordsOf(asKind(o), value)
   return edit
 })()

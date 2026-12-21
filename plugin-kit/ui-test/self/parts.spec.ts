@@ -12,9 +12,12 @@ const TOKENS = resolve(PARTS, '..', '..', 'shared', 'design-tokens')
 const css = (...files: string[]) => files.map(f => `<style>${readFileSync(f, 'utf8')}</style>`).join('')
 const js = (file: string) => `<script>${readFileSync(join(PARTS, file), 'utf8')}</script>`
 
+/** A small company for `batch`: its records, and what comes of the call for each (`fate`; nothing = it is done). */
+interface Company { records: Record<string, { version: number; amount: number | null; due: string | null }>; fate: Record<string, string>; propose: Record<string, { amount: number | null; due: string | null }> }
+
 /** What the page's own scripts see. */
-interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; ask(options: Record<string, unknown>, ...content: unknown[]): Promise<boolean>; edit: ((o: Record<string, unknown>) => HTMLElement) & { read(kind: string, words: string, o?: Record<string, unknown>): { value?: unknown; error?: string } }; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
-declare global { interface Window { acbUi: Ui; t: ReturnType<Ui['table']>; app: HTMLElement; again: (more?: Record<string, unknown>) => void; pressed: string[]; answer: (next: unknown) => unknown; now: Record<string, unknown> } }
+interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; ask(options: Record<string, unknown>, ...content: unknown[]): Promise<boolean>; edit: ((o: Record<string, unknown>) => HTMLElement) & { read(kind: string, words: string, o?: Record<string, unknown>): { value?: unknown; error?: string } }; batch(o: Record<string, unknown>): { el: HTMLElement; busy: boolean; set(list: unknown[]): void }; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
+declare global { interface Window { acbUi: Ui; t: ReturnType<Ui['table']>; app: HTMLElement; again: (more?: Record<string, unknown>) => void; pressed: string[]; answer: (next: unknown) => unknown; now: Record<string, unknown>; company: Company; plan: ReturnType<Ui['batch']> } }
 
 const test = base.extend<{ errors: string[]; sheet: Page }>({
   errors: async ({ page }, use) => {
@@ -27,7 +30,7 @@ const test = base.extend<{ errors: string[]; sheet: Page }>({
   sheet: async ({ page, errors }, use) => {
     expect(errors).toEqual([])
     await page.setViewportSize({ width: 900, height: 700 })
-    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}${js('acb/ask.js')}${js('acb/edit.js')}</body></html>`)
+    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}${js('acb/ask.js')}${js('acb/edit.js')}${js('acb/batch.js')}</body></html>`)
     await page.evaluate(() => { window.app = document.getElementById('app')!; window.pressed = [] })
     await use(page)
   },
@@ -959,4 +962,163 @@ test('保存を待つ間に行が一覧から外れても、失敗したら打�
       await expect(sheet.getByRole('alert')).toHaveText(said)
     } else await expect(drawnRows(sheet)).toHaveCount(1)
   }
+})
+
+/** Proposals for a, b, c (c needs no change); each call is noted as `id vN {what differs}`. */
+async function batchPage(page: Page, fate: Record<string, string> = {}): Promise<void> {
+  await page.evaluate(fate => {
+    const { el, draw, batch } = window.acbUi
+    const company: Company = window.company = {
+      records: { a: { version: 1, amount: 1_000_000, due: '2026-12-01' }, b: { version: 1, amount: null, due: null }, c: { version: 1, amount: 5, due: null }, d: { version: 1, amount: 10, due: null } },
+      fate, propose: { a: { amount: 1_200_000, due: '2026-12-01' }, b: { amount: 300_000, due: '2027-01-15' }, c: { amount: 5, due: null }, d: { amount: 20, due: null } },
+    }
+    const proposals = () => Object.entries(company.records).filter(([id]) => company.propose[id]).map(([id, r]) => ({ id, version: r.version, title: `案件 ${id}`, before: { amount: r.amount, due: r.due }, after: company.propose[id], why: '前の月と同じ' }))
+    window.plan = batch({
+      label: '見込みの案', verb: '直す', fields: [{ key: 'amount', label: '見込み', kind: 'money', unit: '万円' }, { key: 'due', label: '決まる日', kind: 'date' }],
+      send: async (p: { id: string; version: number; after: { amount: number; due: string }; changed: unknown }) => {
+        window.pressed.push(`${p.id} v${p.version} ${JSON.stringify(p.changed)}`)
+        // `held`: the answer waits until the test lets it come.
+        await new Promise<void>(done => { if (company.fate.held) window.addEventListener('done', () => done(), { once: true }); else setTimeout(done, 20) })
+        const r = company.records[p.id]
+        const f = company.fate[p.id]
+        if (f === 'refused') return { ok: false, error: { code: 'NOT_ALLOWED', message: 'この人は直せません' } }
+        if (f === 'lost') return { ok: false, error: { code: 'OFFLINE', message: 'つながっていません' } }
+        if (p.version !== r.version) return { ok: false, error: { code: 'VERSION_CONFLICT', message: 'ほかの人が先に変えました' } }
+        Object.assign(r, p.after, { version: r.version + 1 })
+        if (f === 'done but lost') throw new Error('timeout')
+        return { ok: true, data: f === 'asked' ? { outcome: 'approval-requested' } : { record: {} } }
+      },
+      load: async () => { if (company.fate.load) throw new Error('offline'); window.plan.set(proposals()) },
+    })
+    window.again = () => { draw(window.app, el('h1', {}, '見込み'), window.plan.el); window.plan.set(proposals()) }
+    window.again()
+  }, fate)
+}
+const go = (page: Page) => page.locator('.acb-ui-batch > .acb-row button').first()
+const result = async (page: Page) => Object.fromEntries(await page.locator('.acb-ui-batch tbody tr[data-record]').evaluateAll(list => list.map(n => [n.getAttribute('data-record')!, n.querySelector('[data-cell="acb-state"]')!.textContent!])))
+const said = (page: Page) => page.locator('.acb-ui-batch-said')
+const agree = async (page: Page) => { await go(page).click(); await page.getByRole('dialog').getByRole('button', { name: /直す$/ }).click(); await expect.poll(() => page.evaluate(() => window.plan.busy)).toBe(false) }
+
+test('まとめて送る：違う物だけ直し、外し、前と後を確かめて1回の OK で送る。変わらない物は送らない', async ({ sheet }) => {
+  await batchPage(sheet)
+  await expect(go(sheet)).toHaveText('3件を直す')
+  await sheet.getByRole('button', { name: /^案件 bの見込み/ }).click()
+  await sheet.keyboard.type('４５万円')
+  await sheet.keyboard.press('Enter')
+  await sheet.getByLabel('案件 dを入れる').click()
+  await expect(sheet.getByLabel('案件 cを入れる')).toBeDisabled()
+  await expect(go(sheet)).toHaveText('2件を直す')
+  await go(sheet).click()
+  const list = sheet.getByRole('dialog').getByRole('listitem')
+  await expect(list).toHaveText(['案件 a見込み: 100 → 120', '案件 b見込み: なし → 45決まる日: なし → 2027/01/15'])
+  // No: nothing is sent, and what was put right stays.
+  await sheet.getByRole('button', { name: 'やめる' }).click()
+  expect(await sent(sheet)).toEqual([])
+  await agree(sheet)
+  expect(await sent(sheet)).toEqual(['a v1 {"amount":1200000}', 'b v1 {"amount":450000,"due":"2027-01-15"}'])
+  await expect(said(sheet)).toHaveText('済んだ物 2件・まだの物 1件')
+  expect(await result(sheet)).toEqual({ a: '済みました', b: '済みました', c: '変わりません', d: '' })
+})
+
+test('まとめて送る：人が直して送った記録に、元の案がまだ残っていても、もう一度は送らない', async ({ sheet }) => {
+  await batchPage(sheet)
+  await sheet.getByRole('button', { name: /^案件 aの見込み/ }).click()
+  await sheet.keyboard.type('110')
+  await sheet.keyboard.press('Enter')
+  await agree(sheet)
+  await expect(go(sheet)).toBeDisabled()
+  await sheet.getByRole('button', { name: '済んだ物を隠す' }).click()
+  await sheet.evaluate(() => window.again())
+  await expect(go(sheet)).toBeDisabled()
+  expect(Object.keys(await result(sheet))).toEqual(['c'])
+  // Another proposal for it is a new one, and is looked at before it goes.
+  await sheet.evaluate(() => { window.company.propose.a.amount = 9_000_000; window.again() })
+  expect((await result(sheet)).a).toContain('また案が出ました')
+  await expect(sheet.getByLabel('案件 aを入れる')).not.toBeChecked()
+})
+
+test('まとめて送る：断られた物があっても残りは送り、断られた物だけをやり直せる', async ({ sheet }) => {
+  await batchPage(sheet, { a: 'refused' })
+  await agree(sheet)
+  await expect(said(sheet)).toHaveText('済んだ物 2件・断られた物 1件')
+  expect((await result(sheet)).a).toBe('この人は直せません')
+  await expect(go(sheet)).toBeDisabled()
+  await sheet.evaluate(() => { window.company.fate = {}; window.pressed = [] })
+  await sheet.getByLabel('案件 aを入れる').click()
+  await agree(sheet)
+  expect(await sent(sheet)).toEqual(['a v1 {"amount":1200000}'])
+  await expect(said(sheet)).toHaveText('済んだ物 3件')
+})
+
+test('まとめて送る：答えが来ない物で止まり、済んだかを読み直して確かめる。残りだけ送る', async ({ sheet }) => {
+  await batchPage(sheet, { a: 'done but lost' })
+  await sheet.evaluate(() => { console.error = () => {} })
+  await agree(sheet)
+  expect(await sent(sheet)).toHaveLength(1)
+  // It was done all the same: the records say so.
+  expect(await result(sheet)).toMatchObject({ a: '済みました', b: '' })
+  await expect(said(sheet)).toHaveText('済んだ物 1件・まだの物 2件')
+  await expect(sheet.getByRole('alert')).toContainText('答えが返ってきませんでした')
+  await agree(sheet)
+  expect((await sent(sheet)).map(s => s[0])).toEqual(['a', 'b', 'd'])
+})
+
+test('まとめて送る：読み直せない間は、届いたか分からない物を送り直さない', async ({ sheet }) => {
+  await batchPage(sheet, { a: 'lost', load: 'offline' })
+  await sheet.evaluate(() => { console.error = () => {} })
+  await agree(sheet)
+  await expect(said(sheet)).toHaveText('届いたか分からない物 1件・まだの物 2件')
+  await expect(go(sheet)).toHaveText('2件を直す')
+  await expect(sheet.getByLabel('案件 aを入れる')).toBeDisabled()
+  await sheet.evaluate(() => { window.company.fate = {} })
+  await sheet.getByRole('button', { name: '届いたか確かめる' }).click()
+  await expect(go(sheet)).toHaveText('3件を直す')
+})
+
+test('まとめて送る：途中で止められ、送っている間の描き直しや二度押しで、同じ物は2回送らない', async ({ sheet }) => {
+  await batchPage(sheet, { held: 'yes' })
+  await go(sheet).click()
+  await sheet.getByRole('dialog').getByRole('button', { name: /直す$/ }).click()
+  await sheet.evaluate(() => { window.again(); window.again() })
+  await expect(go(sheet)).toHaveText('ここで止める')
+  await go(sheet).click()
+  await sheet.evaluate(() => { window.company.fate = {}; window.dispatchEvent(new Event('done')) })
+  await expect.poll(() => sheet.evaluate(() => window.plan.busy)).toBe(false)
+  await expect(said(sheet)).toHaveText('済んだ物 1件・まだの物 2件')
+  await agree(sheet)
+  expect((await sent(sheet)).map(s => s[0])).toEqual(['a', 'b', 'd'])
+})
+
+test('まとめて送る：確かめた物だけを送る。確かめている間に変わった記録は、断られて見直しになる', async ({ sheet }) => {
+  await batchPage(sheet)
+  await go(sheet).click()
+  await sheet.evaluate(() => { Object.assign(window.company.records.a, { version: 2, amount: 7_000_000 }); window.again() })
+  await sheet.getByRole('dialog').getByRole('button', { name: /直す$/ }).click()
+  await expect.poll(() => sheet.evaluate(() => window.plan.busy)).toBe(false)
+  expect((await sent(sheet))[0]).toBe('a v1 {"amount":1200000}')
+  expect((await result(sheet)).a).toContain('元の値が変わりました')
+  await expect(sheet.getByLabel('案件 aを入れる')).not.toBeChecked()
+  expect(await sheet.evaluate(() => window.company.records.a.amount)).toBe(7_000_000)
+})
+
+test('まとめて送る：打ちかけの所があれば送らない。直している間に案が読み直されても、直した値は残る', async ({ sheet }) => {
+  await batchPage(sheet)
+  await sheet.getByRole('button', { name: /^案件 aの見込み/ }).click()
+  await sheet.keyboard.type('たくさん')
+  await go(sheet).click()
+  await expect(sheet.getByText('打ちかけの所があります')).toBeVisible()
+  await expect(sheet.getByRole('dialog')).toHaveCount(0)
+  await sheet.getByLabel('案件 aの見込み').fill('130')
+  await sheet.evaluate(() => window.again())
+  await sheet.getByLabel('案件 aの見込み').press('Enter')
+  await sheet.evaluate(() => window.again())
+  await agree(sheet)
+  expect((await sent(sheet))[0]).toBe('a v1 {"amount":1300000}')
+})
+
+test('まとめて送る：承認に回っただけの物は、済んだとは言わない', async ({ sheet }) => {
+  await batchPage(sheet, { a: 'asked' })
+  await agree(sheet)
+  expect((await result(sheet)).a).toBe('承認をお願いしました')
+  await expect(said(sheet)).toHaveText('済んだ物 2件・承認をお願いした物 1件')
 })
