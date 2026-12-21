@@ -11,7 +11,7 @@
  *   POST /me/works/:workId/drop { version }              ［やめる］ on a draft
  *   POST /me/works/:workId/stop                          ［止める］: the requester, from any unfinished state; never resumed
  */
-import type { WorkCloudReason, WorkKind, WorkRunPlace, WorkProgress, WorkRunner, WorkSource, WorkState } from '../core/works'
+import type { WorkCloudReason, WorkCloudWait, WorkKind, WorkRunPlace, WorkProgress, WorkRunner, WorkSource, WorkState } from '../core/works'
 
 export interface WorkView {
   id: string
@@ -34,6 +34,11 @@ export interface WorkView {
   progress: WorkProgress | null
   /** Why the cloud cannot take it now (null: it can). */
   cloud: WorkCloudReason | null
+  /**
+   * Why the cloud did not take it the last time it was offered (a waiting work, its requester only; null otherwise). A stable
+   * code (`WORK_CLOUD_WAITS`): its words are `WORK_CLOUD_WAIT_WORDS`, already in `line`. Absent from servers before it.
+   */
+  cloudWait?: WorkCloudWait | null
   /** The plain one-liner (§3.1), as the reader should read it. */
   line: string
   /** The reader's own buttons. */

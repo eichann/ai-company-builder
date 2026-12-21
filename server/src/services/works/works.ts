@@ -13,7 +13,7 @@
  */
 import { AI_STOPPED_WORDS, aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import {
-  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workLine, workMoveAllowed,
+  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_NOT_CONNECTED_RETRY_MS, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workCloudWaitOf, workLine, workMoveAllowed,
   type WorkCloudReason, type WorkMove, type WorkRunPlace,
 } from '../../../shared/core/works'
 import type { WorkView } from '../../../shared/types/works'
@@ -80,6 +80,12 @@ const versionOf = (body: unknown): number | null => (isObject(body) && Number.is
 
 export function createWorkService(deps: WorkServiceDeps) {
   const { works, clock } = deps
+  /** When each member's subscription was last seen connected (`cloudConnected`), in this process. */
+  const connectedSince = new Map<string, number>()
+  const memberKey = (companyId: string, userId: string) => `${companyId}\u0000${userId}`
+  /** A 「not connected」 refusal kept before the member was seen connected: no longer true. */
+  const connectedSinceRefusal = (row: WorkRow) =>
+    (connectedSince.get(memberKey(row.companyId, row.userId)) ?? -Infinity) >= Date.parse(row.updatedAt)
 
   function readerOf(member: Member) {
     return recordReader(member, deps.companyData.forCompany(member.companyId).scopes.listWithRules())
@@ -106,11 +112,14 @@ export function createWorkService(deps: WorkServiceDeps) {
     const cloud = own ? cloudOf(row) : null
     const progress = !own || row.progressDone === null || row.progressUnit === null ? null
       : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
+    // Why the cloud did not take it: the requester's, and only while it still waits (a cloud fact, like `cloud`).
+    const kept = own && row.state === 'waiting' ? row.cloudWait ?? null : null
+    const cloudWait = kept === 'NOT_CONNECTED' && connectedSinceRefusal(row) ? null : kept
     return {
       id: row.id, title: row.title, goal: row.goal, inputs, inputsHidden: own ? row.inputs.length - inputs.length : 0, doneWhen: row.doneWhen, due: row.due,
       requesterId: row.userId, checkerId: row.checkerId, place: row.place, kind: row.kind, source: row.source,
-      conversationId: own ? row.conversationId : null, state: row.state, runner: own ? row.runner : null, progress, cloud,
-      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, readerChecks: !own && row.checkerId === viewer.userId }),
+      conversationId: own ? row.conversationId : null, state: row.state, runner: own ? row.runner : null, progress, cloud, cloudWait,
+      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId }),
       can: {
         confirm: own && workMoveAllowed('confirm', row.state),
         drop: own && workMoveAllowed('drop', row.state),
@@ -279,7 +288,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (stoppedNow(member)) return STOPPED()
       if (row.state !== 'waiting') return NOT_HELD()
       const leaseId = newLeaseId()
-      if (!works.move(member.companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'pc', leaseUntil: later(WORK_PC_LEASE_MS), leaseId }, clock.now())) return NOT_HELD()
+      if (!works.move(member.companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'pc', leaseUntil: later(WORK_PC_LEASE_MS), leaseId, cloudWait: null }, clock.now())) return NOT_HELD()
       deps.log.info('works', 'A PC took a work', { work: logId(row.id) })
       return ok({ ...view(works.byId(member.companyId, row.id)!, member), leaseId })
     },
@@ -347,11 +356,15 @@ export function createWorkService(deps: WorkServiceDeps) {
         if (!row || row.state !== 'waiting' || !mayGoToCloud(row)) continue
         // 「自動」 waits a while for the member's PC first, unless a PC already held it and let go.
         if (row.place === 'auto' && row.leaseUntil === null && Date.parse(row.updatedAt) + WORK_PC_GRACE_MS > clock.nowMs()) continue
+        // Refused because the member's own subscription is not connected: their runner would refuse every minute until they
+        // connect, so it is asked again only now and then (`cloudConnected` clears it at once when their settings show it).
+        if (row.cloudWait === 'NOT_CONNECTED' && !connectedSinceRefusal(row) && Date.parse(row.updatedAt) + WORK_NOT_CONNECTED_RETRY_MS > clock.nowMs()) continue
         // The hold is the cloud's **before** the offer (a fast runner's first `cloudMayContinue` finds it), under a new hold id
         // that every call back names; it lapses unless the runner asks within `WORK_CLOUD_LEASE_MS`.
         const leaseId = newLeaseId()
-        if (!works.move(companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'cloud', leaseUntil: later(WORK_CLOUD_LEASE_MS), leaseId }, clock.now())) continue
+        if (!works.move(companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'cloud', leaseUntil: later(WORK_CLOUD_LEASE_MS), leaseId, cloudWait: null }, clock.now())) continue
         asked += 1
+        const offeredAtMs = clock.nowMs()
         let answer
         try {
           answer = await withTimeout(handoff.offer({ companyId, userId: row.userId, workId: row.id, version: row.version + 1, leaseId }), OFFER_WAIT_MS)
@@ -364,13 +377,30 @@ export function createWorkService(deps: WorkServiceDeps) {
         // Not taken: back to waiting (only if still this hold; it goes to the end of the line by its new time).
         // Only at the version the offer made: a runner that claimed meanwhile (its `cloudMayContinue` moved the version) keeps
         // it — an answer that came late never lets a PC take a work the cloud runs (Codex on the dispatch's wiring, #1).
+        // Why, kept on the work as a stable code (never the answer itself): the member's one-liner says it and what to do.
+        // A 「not connected」 answer to an offer made before the member connected is stale: nothing is kept, so the next sweep asks.
+        const wait = workCloudWaitOf(answer.code)
+        const stale = wait === 'NOT_CONNECTED' && (connectedSince.get(memberKey(companyId, row.userId)) ?? -Infinity) >= offeredAtMs
         const now = works.byId(companyId, row.id)
         if (now && now.state === 'running' && now.runner === 'cloud' && now.leaseId === leaseId && now.version === row.version + 1) {
-          works.move(companyId, row.id, now.version, ['running'], { state: 'waiting', runner: null, leaseUntil: row.leaseUntil, leaseId: null }, clock.now())
+          works.move(companyId, row.id, now.version, ['running'], { state: 'waiting', runner: null, leaseUntil: row.leaseUntil, leaseId: null, cloudWait: stale ? null : wait }, clock.now())
         }
         deps.log.info('works', 'The cloud did not take a work', { work: logId(row.id), code: logCode(answer.code) })
       }
       return taken
+    },
+
+    /**
+     * The member's own subscription is connected now (their settings read the runner's status, cloud-runner-connection.ts): their
+     * works refused for not being connected before now are asked again at the next sweep rather than after
+     * `WORK_NOT_CONNECTED_RETRY_MS`, and no longer say so. Only a mark in this process — no work is moved (an 「自動」 work's wait
+     * for the PC is not started again); after a restart the retry interval alone applies.
+     */
+    cloudConnected(companyId: string, userId: string): void {
+      const nowMs = clock.nowMs()
+      // Marks older than the retry interval no longer change anything: dropped, so the map stays small.
+      for (const [key, at] of connectedSince) if (at + WORK_NOT_CONNECTED_RETRY_MS < nowMs) connectedSince.delete(key)
+      connectedSince.set(memberKey(companyId, userId), nowMs)
     },
 
     /**

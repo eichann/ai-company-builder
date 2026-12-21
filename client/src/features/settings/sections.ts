@@ -4,7 +4,7 @@
 
 export type SettingsSectionId =
   | 'records' | 'mine' | 'jobs' | 'input'
-  | 'tools' | 'google' | 'slack' | 'browser' | 'ownkeys'
+  | 'tools' | 'google' | 'slack' | 'browser' | 'ownkeys' | 'cloud'
   | 'absences'
   | 'sync' | 'autosync'
   | 'gitignore' | 'envkeys' | 'aienv'
@@ -44,6 +44,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     { id: 'slack', label: 'Slack' },
     { id: 'browser', label: 'ブラウザ操作', needs: 'browserSites' },
     { id: 'ownkeys', label: 'Claude・Gemini などの鍵' },
+    { id: 'cloud', label: 'クラウドで動かす' },
   ] },
   { id: 'notices', label: '知らせ', items: [
     { id: 'absences', label: '不在と代わりの人' },

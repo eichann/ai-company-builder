@@ -19,6 +19,7 @@ import { AutoSyncSettings } from './AutoSyncSettings'
 import { OwnKeysSection } from './OwnKeysSection'
 import { GoogleSection } from './GoogleSection'
 import { SlackSection } from './SlackSection'
+import { CloudRunnerSection } from './CloudRunnerSection'
 import { ConnectToolsScreen } from './ConnectToolsScreen'
 import { MySwitchesSection } from './MySwitchesSection'
 import { RecordSwitchesSection } from './RecordSwitchesSection'
@@ -84,6 +85,8 @@ export function SettingsSection(props: SettingsSectionProps) {
       return <GoogleSection key={company.id} companyId={company.id} />
     case 'slack':
       return <SlackSection key={company.id} companyId={company.id} />
+    case 'cloud':
+      return <CloudRunnerSection key={company.id} companyId={company.id} />
     case 'browser':
       return <BrowserSection key={company.id} companyId={company.id} sites={props.browserSites} />
     case 'ownkeys':
