@@ -26,6 +26,8 @@ window.acbUi.copy = (() => {
     const cell = (c, r) => {
       const v = typeof c.copy === 'function' ? c.copy(r) : c.value(r)
       if (v == null) return { text: '' }
+      // Digits given as words in a column of numbers are a number there too: -5 stays -5.
+      if (typeof v === 'string' && (c.kind === 'number' || c.kind === 'money') && /^-?\d+(\.\d+)?$/.test(v.trim())) return { text: c.kind === 'money' && c.unit === '万円' ? String(v / 10_000) : v.trim(), number: true }
       if (typeof v === 'number') return Number.isFinite(v) ? { text: String(c.kind === 'money' && c.unit === '万円' ? v / 10_000 : v), number: true } : { text: '' }
       return words((c.kind === 'date' && date(v)) || String(v))
     }
