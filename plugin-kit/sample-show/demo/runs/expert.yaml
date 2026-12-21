@@ -27,10 +27,10 @@ events:
                 pause: 900
               - milestone: 返信が来ました（中身は本体の画面で見られます）
               - act: { action: book_guest, args: { guest: 見本 一郎, guest_title: かくう大学 地域経済の研究室, guest_email: ichiro@example.com, record_date: "2026-12-26" } }
-              - finished: 出演が決まりました。③ 準備に進みます
+              - run_done: 出演が決まりました。③ 準備に進みます
             discarded:
               - said_ai: 送らずに止めました。頼み方を変えるときは、もう一度始めてください。
-              - finished
+              - run_done
       g2:
         - activity: 見本 花子さんへの依頼メールを書いています
           icon: write
@@ -47,7 +47,7 @@ events:
                 pause: 900
               - milestone: 返信が来ました（中身は本体の画面で見られます）
               - act: { action: book_guest, args: { guest: 見本 花子, guest_title: みほん生活研究所 主任, guest_email: hanako@example.com, record_date: "2026-12-27" } }
-              - finished: 出演が決まりました。③ 準備に進みます
+              - run_done: 出演が決まりました。③ 準備に進みます
             discarded:
               - said_ai: 送らずに止めました。頼み方を変えるときは、もう一度始めてください。
-              - finished
+              - run_done

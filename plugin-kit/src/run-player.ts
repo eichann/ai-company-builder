@@ -101,14 +101,14 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
   async function pump(run: Run) {
     while (!run.ended && !run.stopped && !run.open && !run.busy) {
       const head = run.queue[0]
-      if (!head) { emit(run, { kind: 'finished' }); return }
+      if (!head) { emit(run, { kind: 'run_done' }); return }
       if (host.now() < run.dueAt) return
       run.queue.shift()
       if ('act' in head) {
         run.busy = true
         let problem: string | null
         try { problem = await host.act(head.act.record ?? run.recordId, head.act, run.by) } catch (e) { problem = (e as Error).message || 'うまくいきませんでした' } finally { run.busy = false }
-        if (problem) { emit(run, { kind: 'failed', text: `AI の作業を記録に書けませんでした（${problem}）`.slice(0, 300) }); return }
+        if (problem) { emit(run, { kind: 'run_failed', text: `AI の作業を記録に書けませんでした（${problem}）`.slice(0, 300) }); return }
         // The next pause counts from when the change was written, however long it took.
         run.dueAt = host.now() + (run.queue[0]?.pause ?? 0)
         continue
@@ -174,7 +174,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
       }
       runs.set(run.runId, run)
       requests.set(key, run.runId)
-      emit(run, { kind: 'started', record: { id: recordId }, step: { name: step, label: script.label } })
+      emit(run, { kind: 'run_started', record: { id: recordId }, step: { name: step, label: script.label } })
       run.dueAt = host.now() + (run.queue[0]?.pause ?? 0)
       return { ok: true, runId: run.runId }
     },
@@ -237,7 +237,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
       if (run.ended || run.stopped) return { ok: true, stopped: run.stopped }
       // An open wait stays open (a confirm still waits for the sheet); nothing else comes out.
       run.stopped = true
-      emit(run, { kind: 'stopped' })
+      emit(run, { kind: 'run_stopped' })
       return { ok: true, stopped: true }
     },
     /** The person goes on with a stopped run — from the core only (never the screen's). An open wait stays open. */
@@ -246,7 +246,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
       if (!run) return no('NOT_FOUND')
       if (!run.stopped || run.ended) return no('NOT_WAITING')
       run.stopped = false
-      emit(run, { kind: 'resumed' })
+      emit(run, { kind: 'run_resumed' })
       run.dueAt = host.now() + (run.queue[0]?.pause ?? 0)
       return { ok: true }
     },

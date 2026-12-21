@@ -50,7 +50,7 @@ function follow(runId) {
   if (!state.events.has(runId)) state.events.set(runId, [])
   const stop = acb.runs.watch(runId, event => {
     state.events.get(runId).push(event)
-    if (event.kind === 'finished' && state.live.delete(runId)) void onFinished()
+    if (event.kind === 'run_done' && state.live.delete(runId)) void onFinished()
     draw()
   }, { onState: s => { const run = state.runs.find(r => r.runId === runId); if (run) run.state = s; draw() } })
   state.watching.set(runId, stop)
@@ -132,7 +132,7 @@ function openWait(events) {
   for (const e of events) {
     if (e.kind === 'ask' || e.kind === 'confirm') open = e
     if ((e.kind === 'answered' || e.kind === 'confirmed' || e.kind === 'cancelled') && open && open.waitId === e.waitId) open = null
-    if (e.kind === 'finished' || e.kind === 'failed') open = null
+    if (e.kind === 'run_done' || e.kind === 'run_failed') open = null
   }
   return open
 }
@@ -154,7 +154,7 @@ function cards(e) {
 
 function eventView(run, e, open, answers) {
   switch (e.kind) {
-    case 'started': return el('div', { class: 'show-divider' }, `${stepLabel(e.step.name) ? STAGES.find(s => s.step === e.step.name).no + ' ' : ''}${e.step.label}`)
+    case 'run_started': return el('div', { class: 'show-divider' }, `${stepLabel(e.step.name) ? STAGES.find(s => s.step === e.step.name).no + ' ' : ''}${e.step.label}`)
     case 'milestone': return el('div', { class: 'show-divider show-milestone' }, e.text)
     case 'said_ai': return el('div', { class: 'show-say' }, el('span', { class: 'show-ai-dot', 'aria-hidden': 'true' }), el('p', {}, e.text))
     case 'show': return el('section', { class: 'show-shown' }, e.title ? el('h3', {}, e.title) : null, cards(e))
@@ -179,9 +179,9 @@ function eventView(run, e, open, answers) {
     case 'confirm_unsure': return el('p', { class: 'acb-error' }, '送れたかどうか確かめています。分かるまで先へ進みません。')
     case 'confirmed': return el('p', { class: 'show-done' }, e.outcome === 'sent' ? '送りました' : '承認されました')
     case 'cancelled': return el('p', { class: 'show-note' }, '送らずに止めました')
-    case 'stopped': return el('p', { class: 'show-note' }, '止めました')
-    case 'finished': return e.text ? el('p', { class: 'show-done' }, e.text) : null
-    case 'failed': return el('p', { class: 'acb-error' }, e.text)
+    case 'run_stopped': return el('p', { class: 'show-note' }, '止めました')
+    case 'run_done': return e.text ? el('p', { class: 'show-done' }, e.text) : null
+    case 'run_failed': return el('p', { class: 'acb-error' }, e.text)
     default: return e.notYet ? el('p', { class: 'acb-muted' }, '（この画面ではまだ表示できない出来事です）') : null
   }
 }

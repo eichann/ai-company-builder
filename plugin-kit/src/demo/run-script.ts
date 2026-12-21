@@ -26,10 +26,10 @@
  *     - confirm: { action: send, title: 依頼メールを送る }
  *       sheet: { to: guest@example.com, subject: …, body: … }    # what the core's sheet shows (demo only)
  *       then: { discarded: [{ said_ai: 送らずに止めました }] }
- *     - finished: ネタが決まりました
+ *     - run_done: ネタが決まりました
  *
  * Every item may have `pause:` (ms before it; each kind has a default). The kinds a script may write are the runner's
- * and the facts that stand for the ledger (`deliverable`, `finished`, `failed`); the server's answers (`answered`,
+ * and the facts that stand for the ledger (`deliverable`, `run_done`, `run_failed`); the server's answers (`answered`,
  * `confirmed`, `cancelled`) come from the viewer's taps, never from the script.
  */
 import { readFileSync } from 'node:fs'
@@ -39,10 +39,10 @@ import type { Loaded } from '../load'
 import type { RunScript, ScriptItem, ScriptedAct, ScriptedEvent, SheetContent } from '../run-player'
 
 /** The kinds a script writes (the rest are the viewer's taps and the engine's own). */
-export const SCRIPT_KINDS = ['activity', 'said_ai', 'show', 'ask', 'confirm', 'milestone', 'deliverable', 'finished', 'failed'] as const
-const PAUSE: Record<string, number> = { activity: 900, said_ai: 700, show: 600, ask: 500, confirm: 600, milestone: 400, deliverable: 600, finished: 400, failed: 400, act: 300 }
+export const SCRIPT_KINDS = ['activity', 'said_ai', 'show', 'ask', 'confirm', 'milestone', 'deliverable', 'run_done', 'run_failed'] as const
+const PAUSE: Record<string, number> = { activity: 900, said_ai: 700, show: 600, ask: 500, confirm: 600, milestone: 400, deliverable: 600, run_done: 400, run_failed: 400, act: 300 }
 /** The field a kind's short form (`activity: 文`) fills. */
-const TEXT_FIELD: Record<string, string> = { activity: 'text', said_ai: 'text', milestone: 'text', finished: 'text', failed: 'text', ask: 'question' }
+const TEXT_FIELD: Record<string, string> = { activity: 'text', said_ai: 'text', milestone: 'text', run_done: 'text', run_failed: 'text', ask: 'question' }
 const MAX_PATHS = 200
 
 export interface ConsultItem { q: string; a: string }
@@ -105,7 +105,7 @@ function itemsOf(ctx: Ctx, list: unknown, where: string): ScriptItem[] {
       return
     }
     const value = raw[kind]
-    const body: Record<string, unknown> = typeof value === 'string' && TEXT_FIELD[kind] ? { [TEXT_FIELD[kind]]: value } : isObj(value) ? { ...value } : value === null && (kind === 'finished') ? {} : (() => { ctx.out.push(`${at}: ${kind} の中身は文か { … } です`); return {} })()
+    const body: Record<string, unknown> = typeof value === 'string' && TEXT_FIELD[kind] ? { [TEXT_FIELD[kind]]: value } : isObj(value) ? { ...value } : value === null && (kind === 'run_done') ? {} : (() => { ctx.out.push(`${at}: ${kind} の中身は文か { … } です`); return {} })()
     for (const k of ['icon', 'detail', 'freeText'] as const) if (raw[k] !== undefined) body[k] = raw[k]
     if (kind === 'ask') {
       const c = raw.choices
@@ -171,7 +171,7 @@ function pathProblems(script: RunScript, recordId: string): string[] {
       if (answers.length === 0) check(ev)
       return
     }
-    if (!ev.some(e => runEventKindSpec(e.kind as string)?.ends)) ev.push({ kind: 'finished' })
+    if (!ev.some(e => runEventKindSpec(e.kind as string)?.ends)) ev.push({ kind: 'run_done' })
     check(ev)
   }
   const check = (ev: Array<Record<string, unknown>>) => {
@@ -182,7 +182,7 @@ function pathProblems(script: RunScript, recordId: string): string[] {
     })
     for (const p of runEventsProblems(full)) out.add(p)
   }
-  walk(script.items, [{ kind: 'started', record: { id: recordId }, step: { name: script.step, label: script.label } }], 0)
+  walk(script.items, [{ kind: 'run_started', record: { id: recordId }, step: { name: script.step, label: script.label } }], 0)
   const found = [...out]
   if (paths > MAX_PATHS) found.push(`答えの分かれ道が多すぎます（${MAX_PATHS} 通りまで）`)
   return found
