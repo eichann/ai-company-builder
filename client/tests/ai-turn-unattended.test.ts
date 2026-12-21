@@ -183,3 +183,21 @@ test('a reading ends with what it found: the findings are required, sent as they
   const body = { expectedVersion: 2, args: { summary_text: '要約' }, findings }
   assert.deepEqual(sent, [{ path, body }, { path, body: { ...body, leaveOutProblems: true } }])
 })
+
+test('ending a reading waits longer than other calls: the server opens the minutes again first', async () => {
+  const waits = new Map<string, number | undefined>()
+  const access = {
+    scope: 'act', boundToRun: true, memberTurn: false, close: async () => {},
+    call: async (_m: string, path: string, _b?: unknown, _s?: AbortSignal, opts?: { timeoutMs?: number }) => {
+      waits.set(path, opts?.timeoutMs)
+      if (path === '/types') return { types: coreTypeDefinitions().filter(t => t.name === 'meeting').map(definition => ({ definition })), meetingFindings: true }
+      return path === '/plugins' ? { plugins: [] } : { findings: { notice: 'お知らせ' } }
+    },
+  }
+  const tools = (await createRecordTools(access as never))!
+  const id = 'meeting-0a1b2c3d4e5f6071'
+  await tools.execute('meeting__start_reading', { id, expectedVersion: 1 })
+  await tools.execute('meeting__finish_reading', { id, expectedVersion: 2, summary_text: '要約', findings: [] })
+  assert.equal(waits.get(`/item/${id}/actions/start_reading`), undefined)
+  assert.ok((waits.get(`/minutes/${id}/finish`) ?? 0) >= 60_000)
+})

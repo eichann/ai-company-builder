@@ -123,6 +123,8 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   card?: { pluginId: string; systemLabel: string; labels: Record<string, string>; valueLabels: Record<string, Record<string, string>>; kind?: 'update' | 'create' }
   /** The server call for a validated input. */
   request(input: Record<string, unknown>): { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown }
+  /** Its call's own limit, where the server asks a service outside first (default: the API's). */
+  timeoutMs?: number
   /** The tool's text from the server's answer and the tool's input (default: the answer as JSON, cut at MAX_OUTPUT). */
   format?(answer: unknown, input: Record<string, unknown>, turn: { minutesChars: number }): string
   /** Reading minutes: when no まとまり is linked and not exactly one candidate, the app's 「どのまとまりの会議ですか？」 card. */
@@ -403,6 +405,8 @@ function finishReadingWithFindings(plain: RecordToolSpec): RecordToolSpec {
       leaveOutProblems: z.boolean().optional().describe('直せない分かったことを外して読み終えるときだけ true。まず引用を写し直して送る / true only to finish without the findings you cannot correct'),
     }).strict(),
     description: `${plain.description}\n分かったこと（findings）も一緒に渡す。会議の人だけが見られる。FINDINGS_PROBLEMS と断られたら、まだ何も書かれていない：problems の index（0 から数えた場所）のものを、その problem（長さ・引用が議事録に無い・引用の写し・多すぎ など）に合わせて直し、全部をもう一度送る。残したかどうかは答えの notice のとおりに伝える。 / Give the findings too (only the meeting's people see them). On FINDINGS_PROBLEMS nothing was written: correct those (index from 0) as their problem says and send all of them again.`,
+    // The server opens the minutes again to check the quotes; given up too soon, a reading that ended looks failed.
+    timeoutMs: 90_000,
     request: ({ id: recordId, expectedVersion, summary_text, findings, leaveOutProblems }) => ({
       method: 'POST', path: `/minutes/${enc(String(recordId))}/finish`,
       body: { expectedVersion, args: { summary_text }, findings, ...(leaveOutProblems !== undefined ? { leaveOutProblems } : {}) },
@@ -1386,7 +1390,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         const before = minutesId !== null ? minutesKept.get(minutesId) as { docVersion?: unknown } | undefined : undefined
         if (minutesId !== null) minutesKept.delete(minutesId)
         const keptVersion = laterPart && typeof before?.docVersion === 'string' ? before.docVersion : null
-        const answer = await access.call(req.method, req.path, req.body, signal)
+        const answer = await access.call(req.method, req.path, req.body, signal, { timeoutMs: spec.timeoutMs })
         if (minutesId !== null) {
           // A later part cut from minutes that changed since part 1 would not join the earlier parts: read again from part 1.
           const nowVersion = (answer as { docVersion?: unknown } | undefined)?.docVersion
