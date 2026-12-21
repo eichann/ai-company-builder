@@ -73,7 +73,7 @@ test('an agent failure (steering the running turn) logs the error\'s name, never
   assertNothingPlanted(text)
 })
 
-test('a plugin frame\'s failed call logs the op and status, never its arguments, the server\'s words or the session', async () => {
+test('a plugin frame\'s failed call logs the status and code, never its op (any word of the screen\'s), its arguments, the server\'s words or the session', async () => {
   const base = { baseUrl: () => 'https://acb.example', cookies: () => [TOKEN], keeps: () => true, isMainWindow: () => true }
   const call = (fetch: typeof globalThis.fetch) => createPluginBridgeApi({ ...base, fetch })
     .call('c1', { id: 'cost-sheet', version: '1.0.0' }, 'records.act', { recordId: 'program_plan-abc123', action: 'choose', expectedVersion: 1, args: { note_text: `${PROMPT} ${CONTENTS}` } })
@@ -81,8 +81,9 @@ test('a plugin frame\'s failed call logs the op and status, never its arguments,
     await call(async () => { throw plantedError() })
     await call(async () => new Response(JSON.stringify({ error: `${CONTENTS} in ${PRIVATE_FOLDER}`, code: 'NOT_ALLOWED' }), { status: 500 }))
   })
-  assert.match(text, /\[plugins\] bridge: the server could not be reached op=records\.act/)
-  assert.match(text, /\[plugins\] bridge: answered op=records\.act status=500 code=NOT_ALLOWED/)
+  assert.match(text, /\[plugins\] bridge: the server could not be reached/)
+  assert.match(text, /\[plugins\] bridge: answered status=500 code=NOT_ALLOWED/)
+  assert.doesNotMatch(text, /records\.act/)
   assertNothingPlanted(text)
 })
 
