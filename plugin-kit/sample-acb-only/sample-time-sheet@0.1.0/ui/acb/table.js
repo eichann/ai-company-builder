@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.1.0 needs base>=1.0 parts.css>=1.0 sha256:584a148c664e049b1ff656ac9390878f1a5f11c58edb4b767923757d07df6c42 */
+/* acb-kit part: table 1.1.0 needs base>=1.0 parts.css>=1.0 sha256:32a2725cb56b820f0dba49db170157ed116ec8fd0f4e9bc48a047e198e1cfa0c */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -98,9 +98,9 @@ window.acbUi.table = options => {
   }
   const gap = (key, count) => (count > 0 ? el('tr', { key: `gap ${key}`, class: 'acb-ui-gap', 'aria-hidden': 'true' }, el('td', { colspan: columns.length, style: `height:${count * rowHeight}px` })) : null)
 
-  /** The rows somebody is in or has half-typed words in: drawn wherever the table is scrolled to, and kept when they left the list. */
+  /** The rows somebody is in, has half-typed words in or is saving: drawn wherever the table is scrolled to, and kept when they left the list. */
   function busyRows() {
-    return [...box.querySelectorAll('tbody tr[data-key]:not(.acb-ui-gap)')].filter(tr => tr.contains(document.activeElement) || typing(tr)).map(tr => tr.getAttribute('data-key'))
+    return [...box.querySelectorAll('tbody tr[data-key]:not(.acb-ui-gap)')].filter(tr => tr.contains(document.activeElement) || typing(tr) || tr.querySelector('[aria-busy="true"]')).map(tr => tr.getAttribute('data-key'))
   }
   /**
    * The list's order, except: the row whose field somebody is in stays where it stands, and so does one that left the
@@ -235,6 +235,7 @@ window.acbUi.table = options => {
 
   function later() { if (!waiting) waiting = requestAnimationFrame(render) }
   box.addEventListener('focusout', e => { if (e.target.matches('input, textarea, select, [contenteditable]') || box.querySelector('tr[data-gone]')) later() })
+  box.addEventListener('acb-ui-settled', later)
   // A press on the scroll bar is on the box itself, and nobody tells when it ends.
   box.addEventListener('pointerdown', e => { if (e.target !== box && e.button === 0) pressing = true })
   const released = () => { if (pressing) setTimeout(() => { pressing = false; render() }) }

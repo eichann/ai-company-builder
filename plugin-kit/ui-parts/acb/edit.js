@@ -21,21 +21,24 @@ window.acbUi.edit = (() => {
   const places = new Map()
   let made = 0
   const KINDS = ['text', 'long_text', 'number', 'money', 'date', 'choice']
-  const PLAIN = { 円: 1, 千円: 1_000, 万: 10_000, 万円: 10_000 }
+  /** How many places a unit moves the point. */
+  const PLACES = { 円: 0, 千円: 3, 万: 4, 万円: 4 }
 
   /** Words → a value, or what to write instead. An empty field is null, never 0. */
   function read(kind, words, { unit = '円', required = false } = {}) {
     const text = kind === 'text' || kind === 'long_text' ? words : words.normalize('NFKC').trim()
     if (text.trim() === '') return required ? { error: '空のままにはできません' } : { value: null }
     if (kind === 'number' || kind === 'money') {
-      const m = /^([-−‐ー]?)(\d+(?:\.\d+)?|\.\d+)(千円|万円|万|円)?$/.exec(text.replace(/[,、\s]/g, ''))
-      if (!m || (m[3] && kind === 'number')) return { error: kind === 'money' ? `金額は「120」や「120万円」のように書いてください（何も付けないと${unit}）` : '数字で書いてください（例: 1200）' }
-      const n = Number(m[2]) * (m[1] ? -1 : 1)
-      if (kind === 'number') return { value: n === 0 ? 0 : n }
-      const yen = n * PLAIN[m[3] || unit]
-      const whole = Math.round(yen)
-      if (Math.abs(yen - whole) > 1e-4) return { error: '1円より細かい金額は書けません' }
-      return { value: whole === 0 ? 0 : whole }
+      const m = /^([-−‐ー]?)(\d*)(?:\.(\d+))?(千円|万円|万|円)?$/.exec(text.replace(/[,、\s]/g, ''))
+      if (!m || !(m[2] || m[3]) || (m[4] && kind === 'number')) return { error: kind === 'money' ? `金額は「120」や「120万円」のように書いてください（何も付けないと${unit}）` : '数字で書いてください（例: 1200）' }
+      const [, minus, whole, part = '', mark] = m
+      // By the digits themselves: a number as the machine counts it would change the last ones without a word.
+      const places = kind === 'money' ? PLACES[mark || unit] : part.length
+      if (/[1-9]/.test(part.slice(places))) return { error: '1円より細かい金額は書けません' }
+      const digits = (whole + part.slice(0, places).padEnd(places, '0')).replace(/^0+/, '')
+      if (digits.replace(/0+$/, '').length > 15 || digits.length - places > 15) return { error: '桁が多すぎます。15桁までで書いてください' }
+      const n = kind === 'money' ? Number(digits) : Number(`${whole || 0}.${part || 0}`)
+      return { value: n === 0 ? 0 : minus ? -n : n }
     }
     if (kind === 'date') {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
@@ -134,8 +137,10 @@ window.acbUi.edit = (() => {
     async function decide(back) {
       if (!open || saving) return
       const f = field()
-      const got = f.validity?.badInput ? { error: '日付を、日まで入れてください' }
-        : from.kind === 'choice' ? { value: f.value === '' ? null : listOf(from)[[...f.options].filter(x => x.value !== '').indexOf(f.selectedOptions[0])].value } : read(from.kind, f.value, from)
+      const half = f.validity?.badInput
+      if (!half && f.value === typed(from)) { words = ''; close(back); return }
+      const got = half ? { error: '日付を、日まで入れてください' }
+        : from.kind === 'choice' && f.value !== '' ? { value: listOf(from)[[...f.options].filter(x => x.value !== '').indexOf(f.selectedOptions[0])].value } : read(from.kind, f.value, from)
       if (got.error) { words = got.error; show(); return }
       const was = from.value == null || from.value === '' ? null : from.kind === 'date' ? String(from.value).slice(0, 10) : from.value
       if (got.value === was) { words = ''; close(back); return }
@@ -153,6 +158,8 @@ window.acbUi.edit = (() => {
       saving = false
       // Drawn again meanwhile: what the screen gives is what is so.
       if (now !== asked) sent = undefined
+      // A table keeps the row of a save under way; now it may go (after what is drawn below).
+      queueMicrotask(() => node.dispatchEvent(new Event('acb-ui-settled', { bubbles: true })))
       if (typeof answer === 'string' && answer !== '') {
         // Not saved: the words come back to be put right, over what is so now.
         const here = node.contains(document.activeElement)

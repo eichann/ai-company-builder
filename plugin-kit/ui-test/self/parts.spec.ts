@@ -717,6 +717,11 @@ test('金額と数：読み方', async ({ sheet }) => {
   expect((await read('money', '', { required: true })).error).toContain('空のまま')
   expect(await read('number', '１，２００．５')).toEqual({ value: 1200.5 })
   expect((await read('number', '3万円')).error).toBeTruthy()
+  // Never another number than the one written.
+  for (const [kind, text] of [['number', '９００７１９９２５４７４０９９３'], ['number', '9'.repeat(400)], ['number', '1.2345678901234567'], ['money', '9'.repeat(310)], ['money', '0.00001円'], ['money', '1.00005万円']] as const) expect((await read(kind, text)).error, text).toBeTruthy()
+  expect(await read('money', '1.2300円', { unit: '万円' })).toHaveProperty('error')
+  expect(await read('money', '0.29万円')).toEqual({ value: 2900 })
+  expect(await read('number', '.05')).toEqual({ value: 0.05 })
   expect(await read('date', '2028-02-29')).toEqual({ value: '2028-02-29' })
   expect((await read('date', '2026-02-31')).error).toBeTruthy()
 })
@@ -727,6 +732,11 @@ test('金額：読めない物は、打った文を残して何を書けばよ�
   await words(sheet).click()
   await expect(field(sheet)).toHaveValue('123.4567')
   await sheet.keyboard.press('Enter')
+  // Written another way, but the same amount.
+  await words(sheet).click()
+  await field(sheet).fill('１２３．４５６７万円')
+  await sheet.keyboard.press('Enter')
+  expect(await sent(sheet)).toEqual([])
   await words(sheet).click()
   await field(sheet).fill('百二十')
   await sheet.getByText('ほかの所').click()
@@ -769,6 +779,12 @@ test('選ぶ欄：選んだら保存する。もう選べない値も、開い�
   await words(sheet).click()
   await field(sheet).selectOption('u2')
   await expect(words(sheet)).toHaveText('担当 二')
+  expect(await sent(sheet)).toEqual(['v1 "u2"'])
+  // What must be there cannot be emptied, and one that is still empty can be opened and left.
+  await editPage(sheet, { id: 'r', kind: 'choice', required: true, value: null, options: ['a'] })
+  await words(sheet).click()
+  await sheet.keyboard.press('Enter')
+  await expect(field(sheet)).toHaveCount(0)
   expect(await sent(sheet)).toEqual(['v1 "u2"'])
   await editPage(sheet, { id: 'y', kind: 'boolean', value: false })
   await expect(words(sheet)).toHaveText('いいえ')
@@ -920,4 +936,27 @@ test('表の中では行の高さが変わらず、直し方の文は全部見�
 test('その場で直す：まだ無い種類は、使える種類を言って止まる', async ({ sheet }) => {
   const said = await sheet.evaluate(() => { try { window.acbUi.edit({ id: 'x', label: 'x', kind: 'file', save: () => {} }); return '' } catch (e) { return (e as Error).message } })
   expect(said).toContain('まだありません（text・')
+})
+
+test('保存を待つ間に行が一覧から外れても、失敗したら打った文と理由が見える。済んだら行は残らない', async ({ sheet }) => {
+  for (const said of ['混み合っています。', undefined]) {
+    await sheet.evaluate(said => {
+      const { draw, table, edit } = window.acbUi
+      const rows = ['a', 'b'].map(id => ({ id }))
+      window.t = table({ label: '表', columns: [{ key: 'memo', label: 'メモ', cell: (r: { id: string }) => edit({ id: `${said} ${r.id}`, label: r.id, value: 'もと', save: () => new Promise(done => { window.addEventListener('done', () => done(said), { once: true }) }) }) }] })
+      window.t.set(rows)
+      draw(window.app, window.t.el)
+    }, said)
+    await sheet.getByRole('button', { name: /^a:/ }).press('Enter')
+    await field(sheet).fill('わたしの')
+    await sheet.getByRole('button', { name: /^b:/ }).focus()
+    await sheet.evaluate(() => { window.t.set([{ id: 'b' }]) })
+    await frames(sheet)
+    await sheet.evaluate(() => { window.dispatchEvent(new Event('done')) })
+    await frames(sheet)
+    if (said) {
+      await expect(sheet.getByLabel('a', { exact: true })).toHaveValue('わたしの')
+      await expect(sheet.getByRole('alert')).toHaveText(said)
+    } else await expect(drawnRows(sheet)).toHaveCount(1)
+  }
 })
