@@ -25,7 +25,7 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-index'
-import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
+import { createExternalRecordWriter, createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { replayRecordState } from '../../../shared/core/record-ledger'
@@ -226,6 +226,28 @@ describe('duty 3: state and ledger together', () => {
     expect(undone.entry).toMatchObject({ action: 'undo', version: 4, reversesVersion: 3, changes: [{ field: 'due', before: '2026-11-15', after: '2026-11-08' }] })
     expect(undone.record.fields.due).toBe('2026-11-08')
     expect(source.forCompany('a').records.ledger(t.id)).toHaveLength(4)
+  })
+
+  it('外のサービスとも合わせた欄は、その前の ACB だけの変更も取り消せない（値が同じに戻っていても）', async () => {
+    const t = newTask()
+    ok(await act(m('u-bob'), t.id, 'set_due', { expectedVersion: 1, args: { due: '2026-11-08' } }))
+    ok(await act(m('u-bob'), t.id, 'set_due', { expectedVersion: 2, args: { due: '2026-11-15' } }))
+    // The outside system moves it away and back: what ACB holds is again what version 3 wrote.
+    const outside = createExternalRecordWriter({
+      companyData: source, transactions: sqliteTransactions(conn), clock: { now: at, nowMs: () => Date.parse(TS) },
+      ids: { newId: () => 'x', newToken: () => '0'.repeat(16) }, isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    for (const due of ['2026-11-20', '2026-11-15']) {
+      expect(outside.apply('a', {
+        recordId: t.id, type: 'task', folder: null, audience: null, title: null, fields: { due }, links: {}, action: 'sample.import', source: 'sample',
+        receipt: { plugin: 'sample', pluginVersion: '0.1.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: '1', object: 'thing', externalId: '1', externalUpdatedAt: null, operationId: null, kind: 'observed' },
+      })).toMatchObject({ ok: true, changed: true })
+    }
+    expect(undo(m('u-bob'), t.id, { version: 3, expectedVersion: 5 })).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'NOT_UNDOABLE' } })
+    expect(source.forCompany('a').records.ledger(t.id)).toHaveLength(5)
+    // A change of another field is still taken back.
+    ok(await act(m('u-bob'), t.id, 'start', { expectedVersion: 5 }))
+    expect(undo(m('u-bob'), t.id, { version: 6, expectedVersion: 6 }).ok).toBe(true)
   })
 })
 

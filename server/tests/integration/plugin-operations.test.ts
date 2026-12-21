@@ -564,6 +564,10 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
     // The deal's ledger notes it (no field changes), with the receipt naming the meeting.
     const entry = services.recordEngine.history({ companyId: CO, userId: 'op-member', role: 'member' }, id).value.entries.at(-1)
     expect(entry).toMatchObject({ action: 'sample-sales.log_meeting', actorKind: 'ai', changes: [], receipt: { kind: 'written', object: 'meeting', externalId: made[0].id, operationId: op.id } })
+    // The generic undo takes nothing back, though the entry changed no field: the meeting is there.
+    expect(await call({ user: 'op-member', method: 'POST', path: `/api/companies/${CO}/records/item/${id}/undo`, body: { version: entry.version, expectedVersion: entry.version } }))
+      .toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+    expect([versionOf(id), fake.meeting(made[0].id)!.archived]).toEqual([entry.version, false])
     // The AI cannot archive it; its owner can — only that meeting.
     expect((await ai(token, 'POST', `/operations/${op.id}/undo`)).status).toBe(404)
     const back = await person('op-member', 'POST', `/operations/${op.id}/undo`)

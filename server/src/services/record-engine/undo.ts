@@ -130,7 +130,12 @@ export function undoing(ctx: EngineContext) {
       }
       // A change written to, or read from, an outside system: undone here, only ACB's side would go back and the two would
       // disagree. The way back is the operation's own (plugins/plugin-operation-undo.ts: outside first, then the ledger).
-      if (target.receipt) return conflict(OUTSIDE_CHANGE_NOT_UNDOABLE, 'NOT_UNDOABLE')
+      // An older change made in ACB alone, whose field was matched with the outside since, is the same: the value may be back
+      // to what it wrote, so `CHANGED_SINCE` below does not see it.
+      const its = new Set(target.changes.map(c => c.field))
+      if (target.receipt || ledger.some(e => e.version > target.version && e.receipt && e.changes.some(c => its.has(c.field)))) {
+        return conflict(OUTSIDE_CHANGE_NOT_UNDOABLE, 'NOT_UNDOABLE')
+      }
       const latest = ledger.length > 0 ? ledger[ledger.length - 1].version : 0
       const now = replayRecordState(ledger, latest)
       // The system's own entries its assignee may take back (UNDO_BY_ASSIGNEE: the inbox closing a mail
