@@ -19,6 +19,8 @@
  *                       (every such call is refused by the server's gate).
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
+ * - `ui-silent`         what the frame's sandbox ignores without a word to the person: printing, saving a file, the
+ *                       browser's own dialogs. In a library the plugin carries, only mentioned (info).
  * - `procedure-tool`    a step's procedure naming a tool, action or function its AI does not have (procedure-tools.ts).
  * - `waits-unannounced` an action into a state another role must move on, handing the turn to nobody (warning);
  * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
@@ -37,7 +39,7 @@ import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } fr
 import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'sample-data' | 'open-create'
+export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
   | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -327,6 +329,59 @@ const NETWORK_PATTERNS: Array<{ re: RegExp; what: string }> = [
   { re: /\bimport\s*\(\s*['"`]https?:/, what: '外の場所からの読み込み' },
 ]
 
+/**
+ * What the frame (`sandbox="allow-scripts"` only) ignores: no error the screen can catch, nothing on the screen.
+ * `bare`: a browser function also called by its name alone, unless the screens' scripts have their own of that name.
+ */
+const SILENT_PATTERNS: Array<{ re: RegExp; bare?: RegExp; name?: string; what: string }> = [
+  ...([
+    ['print', '印刷（print）は、画面の中では何も起きません。印刷の窓を開く橋の操作はまだありません。印刷のボタンは置かず、画面で読める形に出してください'],
+    ['alert', 'alert は、画面の中では何も出ません。知らせる文は、画面の中の文字か <dialog> の showModal() で出してください'],
+    ['confirm', 'confirm は、画面の中では何も出ず、いつも「いいえ」（false）になります。確かめる窓は <dialog> の showModal() で作ってください'],
+    ['prompt', 'prompt は、画面の中では何も出ず、いつも空（null）になります。入力の欄は、画面の中か <dialog> の showModal() に作ってください'],
+  ] as const).map(([name, what]) => ({
+    name, what,
+    re: new RegExp(`\\b(?:window|globalThis|self)\\s*(?:\\?\\.|\\.)\\s*${name}\\s*(?:\\?\\.\\s*)?\\(`, 'g'),
+    // Not a member (`x.confirm(`), and not a definition (`confirm() {`).
+    bare: new RegExp(`(?<![\\w$.]|\\bfunction\\s+)${name}\\s*\\((?![^()]*\\)\\s*\\{)`, 'g'),
+  })),
+  {
+    re: /\.download\s*=(?!=)|\bsetAttribute\s*\(\s*['"`]download['"`]|<a\b[^>]*\sdownload(?=[\s=>])|\bcreateObjectURL\s*\(|\bshowSaveFilePicker\s*\(/g,
+    what: 'ファイルの保存（download・Blob の URL）は、画面の中では何も起きません。ファイルを保存する橋の操作はまだありません。画面には表や文字で出して選んでコピーできる形にし、ファイルが要る時は手順（AI の仕事）で作ってください',
+  },
+]
+
+/** A library the plugin carries, not the FDE's own code: by its place, its name or the licence note it starts with. */
+const isLibrary = (path: string, text: string): boolean =>
+  /(?:^|\/)(?:vendor|vendors|lib|libs|third[-_]party)\/|[.-]min\.m?js$/.test(path) || /^\s*\/(?:\*!|\*[^]{0,400}?@license|\/!)/.test(text)
+/** A line nobody writes by hand: minified code, a library's too (without its name saying so). */
+const MINIFIED_LINE = 1000
+
+/** Quoted text blanked (same length): a word in a sentence is not a call. */
+const withoutStrings = (code: string): string => code.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, q => ' '.repeat(q.length))
+
+/** A script of the screens has its own function of this name (the scripts of a page share their names). */
+const defines = (code: string, name: string): boolean =>
+  new RegExp(`\\bfunction\\s+${name}\\b|\\b(?:const|let|var)\\s+(?:${name}\\b|\\{[^}]*\\b${name}\\b[^}]*\\})|\\bimport\\b[^;'"]*\\b${name}\\b`).test(code)
+
+function silentFindings(path: string, text: string, isScript: boolean, own: Set<string>): Finding[] {
+  const code = isScript ? withoutComments(text) : text.replace(/<!--[\s\S]*?-->/g, m => m.replace(/[^\n]/g, ' '))
+  const calls = isScript ? withoutStrings(code) : ''
+  const texts = code.split('\n')
+  const library = isScript && isLibrary(path, text)
+  return SILENT_PATTERNS.flatMap(p => {
+    const found = [...(p.name ? calls : code).matchAll(p.re), ...(p.bare && !own.has(p.name!) ? calls.matchAll(p.bare) : [])]
+    const lines = [...new Set(found.map(m => code.slice(0, m.index).split('\n').length))].sort((a, b) => a - b)
+    const [carried, written] = [true, false].map(c => lines.filter(l => (library || (isScript && texts[l - 1].length > MINIFIED_LINE)) === c))
+    const where = (at: number[]) => `${path}:${at[0]}`
+    const all = written.length > 1 ? `（${written.slice(0, 10).join('・')} 行目${written.length > 10 ? ' ほか' : ''}）` : ''
+    return [
+      ...(written.length ? [{ rule: 'ui-silent' as const, severity: 'error' as const, where: where(written), message: `${p.what}${all}` }] : []),
+      ...(carried.length ? [{ rule: 'ui-silent' as const, severity: 'info' as const, where: where(carried), message: `同梱のライブラリの中にあります。この画面で使っていなければ、そのままで構いません。${p.what}` }] : []),
+    ]
+  })
+}
+
 /** A script with its comments blanked (line numbers kept), so a comment's `fetch()` or example call is not read as code. */
 export function withoutComments(text: string): string {
   return text
@@ -342,6 +397,8 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
+  const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
+  const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && defines(withoutComments(s.text), p.name!)) ? [p.name] : [])))
   for (const f of pkg.files) {
     if (!f.path.startsWith('ui/')) continue
     const isScript = /\.(?:js|mjs)$/.test(f.path)
@@ -364,6 +421,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `${m[0]}> は画面の中では使えません` })
       }
     }
+    if (isScript || isHtml) out.push(...silentFindings(f.path, text, isScript, ownNames))
     if (!isScript) continue
     const code = withoutComments(text)
     for (const p of NETWORK_PATTERNS) {
