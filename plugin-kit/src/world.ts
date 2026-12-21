@@ -18,7 +18,7 @@ import {
 import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
 
 export interface Member { companyId: string; userId: string; role: string }
-export type Refusal = { ok: false; kind: 'bad-request' | 'forbidden' | 'not-found' | 'conflict'; body: { error: string; code?: string } & Record<string, unknown> }
+export type Refusal = { ok: false; kind: 'bad-request' | 'forbidden' | 'not-found' | 'conflict' | 'too-large'; body: { error: string; code?: string } & Record<string, unknown> }
 export type Outcome<T> = { ok: true; value: T } | Refusal
 export interface Actor { kind: 'human' | 'ai'; via?: { plugin: string; version: string } }
 

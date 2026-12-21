@@ -34,7 +34,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
 import { whoAndWhenOnlySummary } from './readable-row'
-import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
+import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView } from './source-fields'
 import type { Role } from '../../shared/core/roles'
 
@@ -646,7 +646,12 @@ export function createRecordService(deps: RecordServiceDeps) {
       const allowed = requireFullAccess(member, ADMIN_ONLY)
       if (!allowed.ok) return allowed
       if (!enabled(member)) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      return ok({ problems: handleOf(member).records.problems(500) })
+      const records = handleOf(member).records
+      // What of a company's own part is not in force, worked out now: a core update makes no push that would store it.
+      const unused = unusedTypeParts(records).flatMap(t => t.unused.map((u): RecordIndexProblem => ({
+        repo: 'company', path: `.acb/types/${t.type}.md`, kind: 'type_part_unused', detail: u.reason, foundAt: t.storedAt,
+      })))
+      return ok({ problems: [...unused, ...records.problems(500)] })
     },
 
     /** `{ full: true }`: forget what was indexed and read every repository again. */

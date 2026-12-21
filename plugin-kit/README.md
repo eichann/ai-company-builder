@@ -27,6 +27,12 @@ node plugin-kit/bin/acb-kit.mjs create <id> --kind connector --label 名前 --di
 - ACB の中だけの形: `real` の欄は要りません。記録は本体の「作る」で1件ずつ作られ（同じ名前の記録があってもかまいません）、
   練習用のつなぎ先は動きません（`real sink`・受け入れのケースの `outside` / `fault` は使えません。`sink: writes` はいつも 0）。
   受け入れのケースで記録を動かすときは `{ as: 人, act: 型の操作, record: 見本の id, args: { … } }` と書きます（版は自動で添えます）。
+- ケースの中で作った記録は、`save` で名づけると、あとの手順で見本の id と同じように使えます（値の中では `{record:名前}`）:
+
+  ```yaml
+  - { as: u-aoki, screen: { op: records.create, args: { type: work_log, title: 1月, requestId: case-0001 } }, save: 月の行 }
+  - { as: u-aoki, act: fix_hours, record: 月の行, args: { hours: 4 }, expect: { status: 200 } }
+  ```
 - ACB の中だけの形の、もう一つの見本（キットの CI で毎回 test・test-ui・export-demo を通す）: `sample-acb-only/`
   （見本の案件の作業時間。FDE の原価のプラグインをもとに、型2つ・つながり・何段もの状態・承認済みのケース・デモの台本）。
 
@@ -87,6 +93,10 @@ node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --specs tests/ui
 | `test-ui <版> --specs tests/ui` | 画面がエラーなく開き、書いたとおりに動くか | 本物の権限・承認 |
 | `test <版>` | 受け入れのケース（だれが見られる・押せる・断られる）。本物のサーバーの使い捨てのテスト会社 | 画面の見た目 |
 | `preview <版> --real` | テスト会社を動かしたままにし、別の端末から人として呼ぶ | 本物のアプリの画面・AI の実行 |
+
+テスト会社を使う命令（`preview --real`・`test`・`upgrade-test`・`core-test`・`run-step`）は、サーバーの起動を90秒まで待ちます。
+PC が混んでいて間に合わない時は、`--wait 300` のように秒数を延ばします（いつもなら環境変数 `ACB_KIT_WAIT=300`）。
+間に合わなかった時は、サーバーが最後に書いた物と、PC の負荷を出します。止まったサーバーは待たずにすぐ知らせます。
 
 テスト会社（`preview --real`）が動いている間に、別の端末から:
 

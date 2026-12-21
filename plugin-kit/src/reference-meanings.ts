@@ -44,6 +44,7 @@ export const REFERENCE_MEANINGS = {
   },
   ui: {
     bridge: '橋の版。2 で件数・合計・名前・役割・作成、3 で業務の関数が使える',
+    app: '画面が要るアプリの版（整数）。まだ書かない（書くと、今のアプリは画面を出さない）',
     tab: '左に出るタブの画面',
     record_sections: '記録を開いたときに中に出る画面',
     file_actions: 'ファイルの右クリックに出る項目',

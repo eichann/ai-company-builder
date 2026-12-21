@@ -17,6 +17,7 @@ import { basename, join, resolve } from 'node:path'
 import { reaches } from '../contract'
 import { client, must, signIn, type Req, type Session } from './api'
 import { importedTitleProblems, importedTypesOf, loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
+import { lateWords, waitMs } from './start-wait'
 import { CORE, freePort, startServer, startSink, type Running } from './processes'
 import { checkFolder } from '../checker'
 import { MEETING_TYPE, typesWithCore } from '../sample-data'
@@ -279,7 +280,7 @@ interface SeedInput {
  * The server reads its plugin shelf after it starts answering: wait until the company sees every package put there
  * (through the API, never the server's log wording).
  */
-async function shelfReady(owner: Req, api: string, packages: string[], ms = 30_000): Promise<void> {
+async function shelfReady(owner: Req, api: string, packages: string[], ms = waitMs()): Promise<void> {
   const until = Date.now() + ms
   let seen: string[] = []
   while (Date.now() < until) {
@@ -289,7 +290,7 @@ async function shelfReady(owner: Req, api: string, packages: string[], ms = 30_0
     if (packages.every(p => seen.includes(p))) return
     await new Promise(res => setTimeout(res, 100))
   }
-  throw new Error(`プラグインの棚が ${ms / 1000} 秒で読まれませんでした（待った: ${packages.join(', ')} / 見えた: ${seen.join(', ') || 'なし'}）`)
+  throw new Error(`プラグインの棚が ${ms / 1000} 秒で読まれませんでした（待った: ${packages.join(', ')} / 見えた: ${seen.join(', ') || 'なし'}）\n${lateWords(ms, null)}`)
 }
 
 async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: Record<string, string>; recordIds: Record<string, string> }> {

@@ -26,7 +26,7 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type ActorInput, type RecordEngine, type ServiceRecordWriter } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
-import { CORE_TYPE_FILES } from '../../../shared/core/core-types'
+import { CORE_TYPE_FILES, TASK_VERSION } from '../../../shared/core/core-types'
 import { canonicalTypeJson, compareTypeDefinitions, parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 import { TASK_V4_TEXT } from '../helpers/task-v4'
 import { concernedOver } from '../helpers/concerned'
@@ -262,7 +262,9 @@ describe('a task made under version 4 keeps working', () => {
     conn.prepare("DELETE FROM record_types WHERE company_id = 'c' AND name = 'task'").run()
     records.insertTypeVersion({ name: 'task', version: 4, definition: canonicalTypeJson(v4), source: 'core', commitSha: null, createdAt: TS })
     const t = ok(engine.create(m('u-alice', 'c'), HUMAN, { type: 'task', title: '古いタスク', fields: { assignee: 'u-bob' } })).record
-    expect(t.typeVersion).toBe(4)
+    // The core's definition is in force as soon as this build runs; the record keeps the version it was made under.
+    expect(t.typeVersion).toBe(TASK_VERSION)
+    conn.prepare('UPDATE records SET type_version = 4 WHERE id = ?').run(t.id)
     ensureCoreTypes(records, at())
     ok(await engine.act(m('u-bob', 'c'), HUMAN, t.id, 'start', { expectedVersion: 1 }))
     const r = ok(await engine.act(m('u-bob', 'c'), HUMAN, t.id, 'decline', { expectedVersion: 2, note: '担当外でした' }))
