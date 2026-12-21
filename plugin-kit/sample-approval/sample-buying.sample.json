@@ -1,0 +1,19 @@
+{
+  "viewer": "u-sakai",
+  "people": [
+    { "id": "u-sakai", "name": "坂井（見本）", "role": "member" },
+    { "id": "u-hara", "name": "原（見本）", "role": "member" },
+    { "id": "u-mori", "name": "森（見本）", "role": "member" },
+    { "id": "u-noda", "name": "野田（見本）", "role": "member" },
+    { "id": "u-kanri", "name": "管理者（見本）", "role": "admin" }
+  ],
+  "roles": { "manager": ["u-hara", "u-mori"] },
+  "records": [
+    { "id": "order_rule-000001", "type": "order_rule", "title": "購入の決まり", "state": "active", "fields": { "limit": 30000, "approver": "u-hara", "coordinator": "u-sakai" } },
+    { "id": "purchase-000001", "type": "purchase", "title": "会議室の椅子 2脚", "state": "checking", "fields": { "requested_by": "u-sakai", "assignee": "u-sakai", "next_actor": "u-sakai", "approver": "u-hara", "amount": 58000, "level": "over" } },
+    { "id": "purchase-000002", "type": "purchase", "title": "延長コード 3本", "state": "checking", "fields": { "requested_by": "u-sakai", "assignee": "u-sakai", "next_actor": "u-sakai", "approver": "u-hara", "amount": 4200, "level": "standard" } },
+    { "id": "purchase-000003", "type": "purchase", "title": "プロジェクター", "state": "waiting_ok", "fields": { "requested_by": "u-sakai", "assignee": "u-sakai", "next_actor": "u-sakai", "approver": "u-hara", "amount": 92000, "level": "over" } },
+    { "id": "purchase-000004", "type": "purchase", "title": "ホワイトボードのペン", "state": "writing", "fields": { "requested_by": "u-sakai", "assignee": "u-sakai", "next_actor": "u-sakai", "approver": "u-hara", "amount": 1800, "level": "standard" } }
+  ],
+  "real": { "audience": ["u-sakai", "u-hara", "u-mori"] }
+}

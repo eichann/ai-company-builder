@@ -37,14 +37,14 @@ export const EXAMPLE_PLUGIN: Doc = {
     tone: { label: '文面', kind: 'choice', options: ['formal', 'casual'], option_labels: { formal: '丁寧' }, default: 'formal' },
     mail: { label: 'メール', kind: 'connector', connector_role: 'mail.send' },
   },
-  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records'], connector_roles: ['mail.send'] } },
+  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'] } },
   hands: { bridge: { order: { fields: ['note'], create: { fields: ['note'], links: ['customer'], state: 'open', place: 'company' } } } },
   compute: {
     by_table: { label: '表', description: '見本', input: { rate: { kind: 'number', label: '率' } }, output: { ok: { kind: 'boolean', label: '可否' } }, table: { rows: [{ when: { rate: { gt: 1 } }, then: { ok: true }, note: '見本' }], otherwise: { ok: false } } },
     by_function: { label: '関数', output: { list: { kind: 'list', of: { score: 'number' } } }, reads: ['order'], function: 'functions/list.js' },
   },
   ui: {
-    bridge: 1, tab: { label: '見本', icon: 'ClipboardList', entry: 'ui/index.html' }, peek: { implements: 'work', state_group: 'mine' },
+    bridge: 1, app: 1, tab: { label: '見本', icon: 'ClipboardList', entry: 'ui/index.html' }, peek: { implements: 'work', state_group: 'mine' },
     record_sections: [{ type: 'order', label: '中身', entry: 'ui/order.html' }], file_actions: [{ label: '資料にする', entry: 'ui/file.html', kinds: ['pdf'] }],
   },
   upgrade: { from: '0.1.0', at: [{ type: 'order', state: 'drafting' }] },
@@ -255,7 +255,7 @@ export function renderReference(part: Part): string {
     ].join('\n\n')
     case 'case': return [
       head, ...placesText('case'),
-      ['■ steps[]（1つの手順に、することを1つ。どれにも expect、承認の操作には save が書ける）', ...caseSteps().map(s => row(`${s.action}${s.keys.length ? `（一緒に書く: ${s.keys.join('・')}）` : ''}`, s.means))].join('\n'),
+      ['■ steps[]（1つの手順に、することを1つ。どれにも expect、承認の操作と、記録を作る・動かす手順には save が書ける。save の名前は、あとの手順で record・read と {record:名前} に使える）', ...caseSteps().map(s => row(`${s.action}${s.keys.length ? `（一緒に書く: ${s.keys.join('・')}）` : ''}`, s.means))].join('\n'),
       ['■ steps[].expect', ...caseExpects().map(e => row(e.key, e.means))].join('\n'),
     ].join('\n\n')
     case 'screen': return [

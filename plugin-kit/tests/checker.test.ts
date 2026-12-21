@@ -68,8 +68,8 @@ test('package: a folder name that is not <id>@<version>', () => {
 })
 
 test('dead-end: a state no action leaves', () => {
-  // Without take_back and finish_after_meeting nothing leaves after_meeting.
-  const r = variant({ 'types/deal.md': [[/^ {2}finish_after_meeting:.*\n/m, ''], [/^ {2}take_back:.*\n/m, '']] })
+  // Without take_back and the AI's two actions nothing leaves after_meeting.
+  const r = variant({ 'types/deal.md': [[/^ {2}finish_after_meeting:.*\n/m, ''], [/^ {2}cannot_reflect:.*\n/m, ''], [/^ {2}take_back:.*\n/m, '']] })
   assert.ok(errors(r.findings, 'dead-end').some(f => f.where.includes('after_meeting')))
 })
 
@@ -81,6 +81,17 @@ test('ai-turn-no-human: an AI turn nobody can take back', () => {
 test('ai-turn-no-human: an ai_turn step on a type with no assignee or next actor', () => {
   const r = variant({ 'plugin.yaml': [['for: { type: deal, state: after_meeting }', 'for: { type: customer, state: active }']] })
   assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('reflect_meeting')))
+})
+
+test('step-records: a step that uses records says what it may do when it runs by itself', () => {
+  const say = (step: string) => variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: [records]\n    ${step}\n`]] }).findings.filter(f => f.rule === 'step-records' && f.where.endsWith('reflect_meeting'))
+  // Not said: told, never stopped (a plugin in use says nothing).
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'step-records').map(f => f.severity), ['info', 'info'])
+  assert.deepEqual(say('actions: [deal.finish_after_meeting]\n    creates: []'), [])
+  // A person's action (`who`), and one the AI may take but not in a run (`via`).
+  assert.deepEqual(say('actions: [deal.reopen]\n    creates: []').map(f => f.severity), ['error'])
+  const noRun = variant({ 'plugin.yaml': [['    tools: [records]\n', '    tools: [records]\n    actions: [deal.set_next]\n']], 'types/deal.md': [['args: { next_step: text }, via: [screen, plugin, run] }', 'args: { next_step: text }, via: [screen, plugin] }']] })
+  assert.ok(errors(noRun.findings, 'step-records').some(f => f.message.includes('deal.set_next')))
 })
 
 test('role-unassigned: a role the flow uses that nobody in the sample holds', () => {
@@ -98,6 +109,13 @@ test('setting-unread: a setting nothing mentions is called out', () => {
 test('ui-op: a screen calling an op the bridge does not have', () => {
   const r = variant({ 'ui/index.js': [["window.acb.call('records.query'", "window.acb.call('records.delete'"]] })
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
+})
+
+test('ui-app: a number of the app itself is not written yet (an app in use shows no screen of it)', () => {
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'ui-app'), [])
+  assert.equal(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app').length, 1)
+  // No app has a later number yet.
+  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 2']] }).findings, 'ui-app').length, 1)
 })
 
 /** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */

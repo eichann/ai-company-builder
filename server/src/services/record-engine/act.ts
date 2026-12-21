@@ -12,7 +12,7 @@ import type { HeldInWrite } from '../../ports/transactions'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { sourceFieldsView } from '../source-fields'
-import { currentTypes } from '../record-index'
+import { currentTypes, isCompanyAdded } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
@@ -369,7 +369,10 @@ export function acting(ctx: EngineContext) {
       if (serviceStateOnly(row.type)) return refuse('forbidden', STATE_CHANGED_BY_SERVICE.error, { code: STATE_CHANGED_BY_SERVICE.code })
       const off = featureOffRefusal(ctx.deps, member.companyId, row.type)
       if (off) return off
-      const def = currentTypes(records).get(row.type)?.definition
+      const type = currentTypes(records).get(row.type)
+      const def = type?.definition
+      // Its own fields and nothing else (shared/core/core-type-extension.ts): no acceptance, and nobody's turn to tell of.
+      const companyAdded = isCompanyAdded(type, actionName)
       if (!def) return conflict('この記録の型の定義がありません', 'TYPE_UNKNOWN')
       const action: ActionDef | undefined = Object.prototype.hasOwnProperty.call(def.actions, actionName) ? def.actions[actionName] : undefined
       if (!action) return refuse('not-found', 'この操作はありません', { code: 'ACTION_NOT_FOUND' })
@@ -640,9 +643,9 @@ export function acting(ctx: EngineContext) {
       // Acceptance (records.md "Acceptance"): a new assignee — or the AI handing work over — may
       // leave it 引き受け待ち; the assignee acting (「引き受ける」) accepts. A correction of words (件名・目的を直す,
       // `isCorrection`) is no part of it, whoever runs it (owner decision 2026-11-28): the state, `accepted_by` and
-      // `next_actor` stay as they are, so nobody is told 「引き受けました」.
+      // `next_actor` stay as they are, so nobody is told 「引き受けました」. Nor is an action the company added to a core type.
       const correction = isCorrection(asGiven(action, rawArgs))
-      const acceptance = correction ? null : acceptanceOf(row.type)
+      const acceptance = correction || companyAdded ? null : acceptanceOf(row.type)
       if (acceptance) {
         const originChange = linkChanges.find(l => l.name === acceptance.origin)
         nextState = applyAcceptance(deps, {
@@ -732,7 +735,7 @@ export function acting(ctx: EngineContext) {
           // Duty 4: tell whom the action names (and whose turn it now is).
           // Into a proposal (案): nobody's turn, so only whom the action names.
           const intoProposal = nextState !== null && (def.proposalStates ?? []).includes(nextState)
-          tell(member, [...action.notify.map(n => nextFields[n]), ...(intoProposal ? [] : [nextFields.next_actor])], { type: row.type, entry, fields: nextFields })
+          tell(member, [...action.notify.map(n => nextFields[n]), ...(intoProposal || companyAdded ? [] : [nextFields.next_actor])], { type: row.type, entry, fields: nextFields })
           try { deps.afterAct?.(member.companyId, { type: row.type, entry, fields: nextFields }) } catch { /* the follow-up is the service's; the action stands */ }
           // Duty 5: the milestone line.
           if (action.historyLine) historyLine(member, row, action.label, actor, note, at)

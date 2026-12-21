@@ -31,7 +31,8 @@ may be a link to a checkout of `.acb-core-ref`), and run the kit as `node ../cor
 
 **How to use the kit is in one place: `../core/plugin-kit/README.md`** — the commands and what each one proves, the
 bridge's operations per version, 業務の関数 (`compute`), `hands`, waivers, the demo. Read it before writing; this file
-holds only what this repository adds.
+holds only what this repository adds. To build from a customer's material, follow the skill `build-business-plugin`
+(`.claude/skills/`).
 
 The fake bridge (`preview --serve`, `test-ui`) is for how screens look. Whether people may see, act and approve is
 decided by the core: check it with `test` and `preview --real` before calling a change done. Both work for a plugin with

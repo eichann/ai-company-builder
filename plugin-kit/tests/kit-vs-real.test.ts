@@ -13,6 +13,8 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { createFakeBridge, type FakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
+import { parseCase } from '../src/real/cases'
+import { runCase } from '../src/real/run-cases'
 import { startRealWorld, type RealWorld } from '../src/real/world'
 import type { PluginBridgeOp } from '../src/contract'
 
@@ -233,4 +235,21 @@ test('下見が再現できない操作は、違う答えを返さずにそう�
   assert.match(r.kit.error ?? '', /下見では.*テスト会社/)
   // Nothing changed in the practice company.
   assert.deepEqual((await recordOf(W1)).kit, before.kit)
+})
+
+test('受け入れのケースの中で作った記録は、save の名前で、動かす・読む・画面の引数に使える', async () => {
+  const kase = (steps: string) => {
+    const c = parseCase('made.yaml', `name: 作った記録を使う\nkind: example\nsteps:\n${steps}`)
+    if (!c.ok) throw new Error(c.problems.join('\n'))
+    return runCase(real, c.value, '0.1.0')
+  }
+  const create = '  - { as: u-aoyama, screen: { op: records.create, args: { type: work_entry, title: ケースの行, requestId: kit-case-made-0001, fields: { member: "{user:u-aoyama}", hours: 2 }, links: { job: "{record:job-000001}" } } }, save: 作った行 }\n'
+  const good = await kase(`${create}  - { as: u-aoyama, act: fix_hours, record: 作った行, args: { hours: 4 }, expect: { status: 200, state: recorded } }
+  - { as: u-aoyama, read: 作った行, expect: { status: 200 } }
+  - { as: u-aoyama, screen: { op: records.get, args: { recordId: "{record:作った行}" } }, expect: { status: 200, state: recorded } }
+`)
+  assert.deepEqual([good.pass, good.failure ?? null], [true, null])
+  // A name that holds an approval or nothing is not a record.
+  const wrong = await kase('  - { as: u-aoyama, list: job, save: 一覧 }\n')
+  assert.match(JSON.stringify(wrong.failure), /記録も返ってきませんでした/)
 })

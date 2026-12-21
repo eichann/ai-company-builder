@@ -8,12 +8,13 @@
  *   the core decides where the approval machine starts;
  * - a definition of `approval` that starts anywhere else, may be created in another state, or adds a move into one
  *   of the machine's states (承認済み among them: only the approval screen moves those) is refused on every way a
- *   definition comes in, with a plain Japanese reason.
+ *   definition comes in, with a plain Japanese reason (which ways there are: plugin-kit/tests/boundary.test.ts, run by CI
+ *   whichever of the trees it walks changed).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
-import { readdirSync, readFileSync, statSync } from 'fs'
-import { join, relative } from 'path'
+import { readdirSync, readFileSync } from 'fs'
+import { join } from 'path'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
@@ -101,9 +102,7 @@ const BAD: Record<string, string> = {
   '会社の状態から承認済みへ': companyApproval(t => t.replace('states: [pending, approved, sent_back, stale, withdrawn, failed]', 'states: [pending, approved, sent_back, stale, withdrawn, failed, on_hold]')
     .replace('---\n# 承認のお願い', 'actions:\n  resume: { label: 再開, from: [on_hold], to: approved, who: [assignee] }\n---\n# 承認のお願い')),
 }
-const GOOD = companyApproval(t => t.replace('  skill_destination:', '  memo:                { label: メモ, kind: long_text, source: server }\n  skill_destination:')
-  .replace('states: [pending, approved, sent_back, stale, withdrawn, failed]', 'states: [pending, approved, sent_back, stale, withdrawn, failed, on_hold]')
-  .replace('---\n# 承認のお願い', 'actions:\n  hold: { label: 保留にする, from: [on_hold], to: on_hold, who: [assignee] }\n---\n# 承認のお願い'))
+const GOOD = companyApproval(t => t.replace('  skill_destination:', '  x_memo:              { label: メモ, kind: long_text, source: server }\n  skill_destination:'))
 
 describe('承認のお願いの型は、会社やプラグインが広げても、始まりと承認済みへの動きは本体のまま', () => {
   it('始まりは承認の遷移の表と同じ一つ（本体の型・作る係・表が同じ「承認待ち」を指し、そこからは承認も差し戻しもできる）', () => {
@@ -127,7 +126,7 @@ describe('承認のお願いの型は、会社やプラグインが広げても�
       expect(problem?.detail, what).toMatch(/承認のお願い/)
     }
     sync('a', { '.acb/types/approval.md': GOOD })
-    expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.version).toBe(99)
+    expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.fields.x_memo).toBeDefined()
     // A request is still made 承認待ち under the company's extension.
     const made = askApproval('a')
     expect(made.ok && source.forCompany('a').records.states([made.record.id])[0]?.state).toBe('pending')
@@ -195,38 +194,9 @@ describe('承認のお願いの型は、会社やプラグインが広げても�
     const def = parseTypeFile('approval', BAD['最初の状態が承認済み'])
     if (!def.ok) throw new Error('unreadable')
     source.forCompany('a').records.insertTypeVersion({ name: 'approval', version: 99, definition: JSON.stringify(def.definition), source: 'file', commitSha: null, createdAt: TS })
-    expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.initial).toBe('approved')
+    // The core's part in force is the core's, whatever the stored file said (core-type-extension.ts).
+    expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.initial).toBe('pending')
     const made = askApproval('a')
     expect(made.ok && source.forCompany('a').records.states([made.record.id])[0]?.state).toBe('pending')
-  })
-
-  it('型の定義が入ってくる道は、ここで確かめた道だけ（新しい道は、この一覧に足して承認の決まりを通す）', () => {
-    // Every place that reads a type file or stores a type version, and what holds the core's machines there.
-    const KNOWN: Record<string, string> = {
-      'shared/core/record-types.ts': 'parseTypeFile / validateTypeDefinition themselves',
-      'shared/core/core-types.ts': 'the core definitions, and checkTypeFile (parse + serviceMachineProblems)',
-      'server/src/services/record-index.ts': 'company type files through checkTypeFile; the core types as shipped',
-      'server/src/services/plugins/plugin-service-common.ts': 'plugin types, only from shelf packages validatePluginPackage accepted (no core type name; acb-kit runs the same check)',
-      'shared/core/plugin-package.ts': 'a plugin package\'s types; a core type\'s name is refused first (plugin-business-declaration.ts)',
-      'server/src/lib/push-check/check.ts': 'compares before / after for breaking changes only; the index decides what is stored',
-      'server/src/adapters/sqlite/records.ts': 'the repository write itself, and the startup move to a core version (the core definition)',
-      'server/src/ports/records.ts': 'the port',
-    }
-    const PATTERN = /\b(parseTypeFile|validateTypeDefinition|insertTypeVersion)\s*\(|INSERT INTO record_types\b/
-    const root = join(__dirname, '../../..')
-    const found = new Set<string>()
-    const walk = (dir: string) => {
-      for (const f of readdirSync(dir)) {
-        if (f === 'node_modules' || f === 'dist' || f === 'tests' || f === '.next') continue
-        const p = join(dir, f)
-        if (statSync(p).isDirectory()) walk(p)
-        else if (/\.(ts|tsx|mjs)$/.test(f) && !/\.test\./.test(f) && PATTERN.test(readFileSync(p, 'utf8'))) found.add(relative(root, p))
-      }
-    }
-    for (const d of ['server/src', 'shared', 'plugin-kit/src', 'admin/src', 'admin/app', 'client/electron', 'client/shared']) {
-      try { statSync(join(root, d)) } catch { continue }
-      walk(join(root, d))
-    }
-    expect([...found].sort()).toEqual(Object.keys(KNOWN).sort())
   })
 })

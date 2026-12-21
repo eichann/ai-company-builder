@@ -6,6 +6,7 @@
  * company, and every statement is limited to the handle's company.
  */
 
+import type { TypeDefinition } from '../../shared/core/record-types'
 import type { LedgerEventRow } from '../../shared/core/jobs'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 
@@ -289,6 +290,8 @@ export interface RecordRepository {
   /** How many live (not removed) records of each type this company has — counts only, for the operator's read-only tools (`cli/interface-usage.ts`). */
   typeCounts(): Array<{ type: string; count: number }>
   insertTypeVersion(row: RecordTypeRow): void
+  /** Keep a core definition as its version's row (source `core`); a number already taken is left as it is. */
+  keepCoreType(def: TypeDefinition, at: string): void
 
   find(id: string): RecordRow | null
   /** The live (not removed) record whose file is at `path`. */
