@@ -61,6 +61,8 @@ export interface RunEventKindSpec {
   toScreen: boolean
   /** Of a sealed run (one that reads a mail thread), the fields a screen still gets; absent: the screen gets none of this kind. */
   sealed?: readonly string[]
+  /** Of a sealed run, required text fields the screen gets in the core's fixed words instead of the run's (so the event still parses). */
+  sealedWords?: Readonly<Record<string, string>>
   /** It opens a wait (a person must answer / the core's sheet must settle) with its `waitId`. */
   opens?: RunWaitKind
   /** It closes the open wait of that kind with the same `waitId`. */
@@ -139,11 +141,11 @@ export const RUN_EVENT_KINDS = {
   },
   answered: {
     since: 1, writer: 'server', toScreen: true, closes: 'ask',
-    about: 'The answer the server took for an `ask` (the first one: a second answer gets the first back). A choice, or words.',
+    about: 'The answer the server took for an `ask`: the first one (another is refused, RUN_NOT_WAITING). A choice, or words.',
     fields: { waitId: ID, choice: { type: 'string', max: 64 }, text: { type: 'string', max: 2000 } },
   },
   deliverable: {
-    since: 1, writer: 'server', toScreen: true, sealed: ['id', 'form', 'recordId'],
+    since: 1, writer: 'server', toScreen: true, sealed: ['id', 'form', 'recordId'], sealedWords: { title: 'できました（中身は本体の画面で見られます）' },
     about: 'Something the run made (a record, a mail draft, a document), as the ledger settled it. Never a file\'s place; a record by id and handed fields only. Of a sealed run the screen gets the id and form only (the content is in the core\'s sheet).',
     fields: {
       id: ID,
@@ -154,7 +156,7 @@ export const RUN_EVENT_KINDS = {
     },
   },
   confirm: {
-    since: 1, writer: 'runner', toScreen: true, opens: 'confirm', sealed: ['waitId', 'action', 'ref'],
+    since: 1, writer: 'runner', toScreen: true, opens: 'confirm', sealed: ['waitId', 'action', 'ref'], sealedWords: { title: '送る前の確かめ（本体の画面で見られます）' },
     about: 'The run waits for the person to send or approve in the core\'s own sheet (never the screen\'s). The screen may ask the core to open it (`ui.confirm`); only the service\'s settled result closes it. `send` goes with a mail draft, `approve` with an approval request.',
     fields: {
       waitId: ID,
@@ -199,7 +201,7 @@ export const RUN_EVENT_KINDS = {
     fields: { text: { type: 'string', max: 300 } },
   },
   failed: {
-    since: 1, writer: 'server', toScreen: true, ends: true, sealed: [],
+    since: 1, writer: 'server', toScreen: true, ends: true, sealed: [], sealedWords: { text: 'うまくいきませんでした（くわしくは本体の画面で見られます）' },
     about: 'The run ended on a failure; `text` says what happened and what the person can do, in plain words. An open wait closes with it.',
     fields: { text: LINE(300) },
   },
@@ -258,7 +260,8 @@ function plainJson(v: unknown, depth: number): boolean {
   if (depth > 20) return false
   if (v === null || typeof v === 'string' || typeof v === 'boolean') return true
   if (typeof v === 'number') return Number.isFinite(v)
-  if (Array.isArray(v)) return v.every(x => plainJson(x, depth + 1))
+  // A hole in a list would come out as null.
+  if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) if (!(i in v) || !plainJson(v[i], depth + 1)) return false; return true }
   if (isObj(v) && Object.getPrototypeOf(v) === Object.prototype) return Object.values(v).every(x => plainJson(x, depth + 1))
   return false
 }
@@ -366,6 +369,7 @@ export function runEventForScreen(event: RunEvent, opts: { version: number; seal
   if (!spec.sealed) return null
   const out: Record<string, unknown> = { kind: event.kind, seq: event.seq, at: event.at, runId: event.runId }
   for (const f of spec.sealed) if (own(event, f)) out[f] = (event as unknown as Record<string, unknown>)[f]
+  for (const [f, words] of Object.entries(spec.sealedWords ?? {})) out[f] = words
   return out as unknown as RunEvent
 }
 
@@ -388,7 +392,11 @@ export function runEventsProblems(events: readonly RunEvent[]): string[] {
   let stopped = false
   let ended = false
   const usedWaits = new Set<string>()
-  const asked = new Set<string>()
+  /** The confirm whose result is not known: nothing may end the run before it is (design 2-3). */
+  let unsure: string | null = null
+  /** The side consult's open question (one at a time). */
+  let asking: string | null = null
+  const usedConsults = new Set<string>()
   events.forEach((e, i) => {
     const where = `${i + 1} 番目（${e.kind}）`
     const spec = runEventKindSpec(e.kind)
@@ -397,8 +405,13 @@ export function runEventsProblems(events: readonly RunEvent[]): string[] {
     if (ended) out.push(`${where}: 実行が終わった後です`)
     if ((spec.sideConsult === true) !== consult || e.runId !== runId) { out.push(`${where}: ほかの実行・相談の出来事が混ざっています`); return }
     if (spec.sideConsult) {
-      if (e.kind === 'consult_asked') { if (asked.has(e.consultId)) out.push(`${where}: consultId「${e.consultId}」は使い終わっています`); asked.add(e.consultId) }
-      if (e.kind === 'consult_answered' && !asked.delete(e.consultId)) out.push(`${where}: 聞かれていない相談への答えです`)
+      if (e.kind === 'consult_asked') {
+        if (usedConsults.has(e.consultId)) out.push(`${where}: consultId「${e.consultId}」は使い終わっています`)
+        if (asking) out.push(`${where}: 前の相談（${asking}）にまだ答えていません`)
+        usedConsults.add(e.consultId)
+        asking = e.consultId
+      }
+      if (e.kind === 'consult_answered') { if (asking !== e.consultId) out.push(`${where}: 聞かれていない相談への答えです`); else asking = null }
       return
     }
     if (i === 0 && e.kind !== 'started') out.push(`${where}: 実行は started から始まります`)
@@ -419,6 +432,7 @@ export function runEventsProblems(events: readonly RunEvent[]): string[] {
     if (e.kind === 'confirm_unsure') {
       const current: RunEventOf<'ask'> | RunEventOf<'confirm'> | null = open
       if (!current || current.kind !== 'confirm' || current.waitId !== e.waitId) out.push(`${where}: 開いている確かめ（${e.waitId}）がありません`)
+      else unsure = e.waitId
     }
     if (spec.closes) {
       const w = e as RunEventOf<'answered'> | RunEventOf<'confirmed'> | RunEventOf<'cancelled'>
@@ -432,11 +446,13 @@ export function runEventsProblems(events: readonly RunEvent[]): string[] {
         }
         if (current.kind === 'confirm' && w.kind === 'confirmed' && CONFIRM_ACTIONS[current.action].outcome !== w.outcome) out.push(`${where}: ${current.action} の結果は ${CONFIRM_ACTIONS[current.action].outcome} です`)
         open = null
+        unsure = null
       }
     }
     if (spec.ends) {
       ended = true
-      if (open && e.kind === 'finished') out.push(`${where}: 待ち（${open.waitId}）が開いたまま終わっています`)
+      if (unsure) out.push(`${where}: 送ったか分からないまま（${unsure}）終わっています。結果が分かるまで止まります`)
+      else if (open && e.kind === 'finished') out.push(`${where}: 待ち（${open.waitId}）が開いたまま終わっています`)
     }
   })
   return out
@@ -450,9 +466,10 @@ const ARG = (max: number, required = true, pattern?: string): FieldSpec => ({ ty
  * version is given to them when the app ships them (stream B), and the server's door then lists them
  * (shared/types/operations-contract.json). Every op returns at once: none waits for the AI. `by`: who may call it
  * (`runs.say` and `runs.resume` are the core's only and so not here: a screen's call is no proof of the person's will).
- * Refusals: the bridge's one `PLUGIN_BRIDGE_REFUSED` for anything out of reach (a record the person does not read, a
- * step not declared for the record's type and state, a run that is not theirs), and `RUN_NOT_WAITING` for an answer
- * to a wait that is closed or not the open one.
+ * Refusals (`refusals`): the bridge's one `PLUGIN_BRIDGE_REFUSED` for anything out of reach (a record the person does
+ * not read, a step not declared for the record's type and state, a run that is not theirs, arguments not of this
+ * shape), `RUN_NOT_WAITING` for an answer to a wait that is closed or not the open one, `BAD_REQUEST` for an answer
+ * that is not one of the choices.
  */
 export const RUN_OPS = {
   'runs.start': {
@@ -460,12 +477,14 @@ export const RUN_OPS = {
     by: ['screen', 'core'], where: 'server',
     args: { recordId: ARG(73, true, RECORD_ID_RE.source), step: ARG(40, true, ONTOLOGY_NAME_RE.source), requestId: ARG(64, true, '^[A-Za-z0-9_-]{8,64}$') },
     answer: { runId: ID, reused: { type: 'boolean' } },
+    refusals: ['PLUGIN_BRIDGE_REFUSED'],
   },
   'runs.list': {
     about: 'The record\'s runs the person may see, newest first (the screen finds the run to watch after it opens).',
     by: ['screen', 'core'], where: 'server',
     args: { recordId: ARG(73, true, RECORD_ID_RE.source) },
     answer: { runs: { type: 'list', required: true, max: 50, items: { type: 'object', fields: { runId: ID, step: NAME, state: { type: 'string', required: true, max: 10, enum: ['running', 'waiting', 'stopped', 'ended'] } } } } },
+    refusals: ['PLUGIN_BRIDGE_REFUSED'],
   },
   'runs.events': {
     about: 'The run\'s events after `after` (a seq; 0 for all) that a screen of `version` may have (runEventForScreen). Read again after `retryAfterMs` (the app: 2–3 s).',
@@ -476,26 +495,30 @@ export const RUN_OPS = {
       state: { type: 'string', required: true, max: 10, enum: ['running', 'waiting', 'stopped', 'ended'] },
       retryAfterMs: { type: 'integer', required: true, min: 0 },
     },
+    refusals: ['PLUGIN_BRIDGE_REFUSED'],
   },
   'runs.answer': {
-    about: 'Answer the open `ask`: a choice id, or words when it took them (exactly one). The first answer counts; another is RUN_NOT_WAITING. Never closes a `confirm`.',
+    about: 'Answer the open `ask`: a choice id, or words when it took them (exactly one; else BAD_REQUEST). The first answer counts; another, or one to a wait that is not open, is RUN_NOT_WAITING. Never closes a `confirm`.',
     by: ['screen', 'core'], where: 'server',
     args: { runId: ARG(64), waitId: ARG(64), choice: ARG(64, false), text: ARG(2000, false) },
     answer: { accepted: { type: 'boolean', required: true } },
+    refusals: ['PLUGIN_BRIDGE_REFUSED', 'RUN_NOT_WAITING', 'BAD_REQUEST'],
   },
   'runs.stop': {
     about: 'Stop the run: the AI does nothing more until the person goes on from the core. What was sent stays sent.',
     by: ['screen', 'core'], where: 'server',
     args: { runId: ARG(64) },
     answer: { stopped: { type: 'boolean', required: true } },
+    refusals: ['PLUGIN_BRIDGE_REFUSED'],
   },
   'ui.confirm': {
     about: 'Ask the core to show its own send / approve sheet for the open `confirm` (the core re-reads everything before it opens). Answers at once whether it opened; the result comes as an event.',
     by: ['screen'], where: 'core',
     args: { runId: ARG(64), waitId: ARG(64) },
     answer: { opened: { type: 'boolean', required: true } },
+    refusals: ['PLUGIN_BRIDGE_REFUSED'],
   },
-} as const satisfies Record<string, { about: string; by: readonly string[]; where: 'server' | 'core'; args: Record<string, FieldSpec>; answer: Record<string, FieldSpec> }>
+} as const satisfies Record<string, { about: string; by: readonly string[]; where: 'server' | 'core'; args: Record<string, FieldSpec>; answer: Record<string, FieldSpec>; refusals: readonly string[] }>
 export type RunOp = keyof typeof RUN_OPS
 
 /** The released copy's content (shared/types/run-events-contract.json): the version, the envelope, every kind's spec and the ops. */

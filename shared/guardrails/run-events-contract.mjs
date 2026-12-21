@@ -4,7 +4,7 @@
 // fails when a kind is gone; its version (`since`), writer, audience (sealed too), wait or end changed; a field of a
 // kind, of the envelope or of an op's arguments or answer is gone, retyped, re-enumerated, re-limited or newly
 // required; a new kind does not take a version above every released one or closes a released wait; the version went
-// down; or an op is gone, moved or lost a caller. Adding an optional field, a kind under a raised version, or an op is fine.
+// down; or an op is gone, moved, lost a caller or changed its refusals; a new kind ends a run. Adding an optional field, a kind under a raised version, or an op is fine.
 // (The copy matching the code is plugin-kit/tests/run-events-contract.test.ts.)
 //
 //   node shared/guardrails/run-events-contract.mjs --base <ref>
@@ -18,7 +18,7 @@ export const RUN_EVENTS_CONTRACT_PATH = 'shared/types/run-events-contract.json'
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const has = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k)
-const KIND_KEYS = ['since', 'writer', 'toScreen', 'sealed', 'opens', 'closes', 'ends', 'sideConsult']
+const KIND_KEYS = ['since', 'writer', 'toScreen', 'sealed', 'sealedWords', 'opens', 'closes', 'ends', 'sideConsult']
 const isVersion = v => Number.isSafeInteger(v) && v >= 1
 
 /** A field's released spec against its spec now (`where` names it), one line per break. */
@@ -59,6 +59,8 @@ export function runEventsBreaks(base, now) {
     if (!isVersion(is.since) || !(is.since > released)) out.push(`${kind}: a new kind takes a version above ${released} (readers of ${released} would meet it unannounced)`)
     // An older screen never sees the new kind, so a wait it saw open would stay open there forever.
     if (is.closes && releasedWaits.has(is.closes)) out.push(`${kind}: a new kind may not close a released wait (${is.closes}); readers of ${released} would never see it close`)
+    // Nor end a run: an older screen would never see it end (and its open wait close).
+    if (is.ends) out.push(`${kind}: a new kind may not end a run; readers of ${released} would never see it end`)
   }
   const top = Math.max(0, ...Object.values(now.kinds).map(k => k.since))
   if (now.version !== top) out.push(`version ${now.version} is not the newest kind's (${top})`)
@@ -68,6 +70,7 @@ export function runEventsBreaks(base, now) {
     if (!is) { out.push(`op ${op}: removed`); continue }
     if (is.where !== was.where) out.push(`op ${op}: where ${was.where} → ${is.where}`)
     for (const b of was.by) if (!is.by.includes(b)) out.push(`op ${op}: caller ${b} dropped`)
+    if (!same(was.refusals, is.refusals)) out.push(`op ${op}: refusals changed`)
     fieldsBreaks(was.args, is.args, `op ${op} args.`, out)
     fieldsBreaks(was.answer, is.answer, `op ${op} answer.`, out)
   }

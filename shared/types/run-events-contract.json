@@ -178,7 +178,7 @@
       "writer": "server",
       "toScreen": true,
       "closes": "ask",
-      "about": "The answer the server took for an `ask` (the first one: a second answer gets the first back). A choice, or words.",
+      "about": "The answer the server took for an `ask`: the first one (another is refused, RUN_NOT_WAITING). A choice, or words.",
       "fields": {
         "waitId": {
           "type": "string",
@@ -205,6 +205,9 @@
         "form",
         "recordId"
       ],
+      "sealedWords": {
+        "title": "できました（中身は本体の画面で見られます）"
+      },
       "about": "Something the run made (a record, a mail draft, a document), as the ledger settled it. Never a file's place; a record by id and handed fields only. Of a sealed run the screen gets the id and form only (the content is in the core's sheet).",
       "fields": {
         "id": {
@@ -259,6 +262,9 @@
         "action",
         "ref"
       ],
+      "sealedWords": {
+        "title": "送る前の確かめ（本体の画面で見られます）"
+      },
       "about": "The run waits for the person to send or approve in the core's own sheet (never the screen's). The screen may ask the core to open it (`ui.confirm`); only the service's settled result closes it. `send` goes with a mail draft, `approve` with an approval request.",
       "fields": {
         "waitId": {
@@ -434,6 +440,9 @@
       "toScreen": true,
       "ends": true,
       "sealed": [],
+      "sealedWords": {
+        "text": "うまくいきませんでした（くわしくは本体の画面で見られます）"
+      },
       "about": "The run ended on a failure; `text` says what happened and what the person can do, in plain words. An open wait closes with it.",
       "fields": {
         "text": {
@@ -522,7 +531,10 @@
         "reused": {
           "type": "boolean"
         }
-      }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     },
     "runs.list": {
       "about": "The record's runs the person may see, newest first (the screen finds the run to watch after it opens).",
@@ -573,7 +585,10 @@
             }
           }
         }
-      }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     },
     "runs.events": {
       "about": "The run's events after `after` (a seq; 0 for all) that a screen of `version` may have (runEventForScreen). Read again after `retryAfterMs` (the app: 2–3 s).",
@@ -625,10 +640,13 @@
           "required": true,
           "min": 0
         }
-      }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     },
     "runs.answer": {
-      "about": "Answer the open `ask`: a choice id, or words when it took them (exactly one). The first answer counts; another is RUN_NOT_WAITING. Never closes a `confirm`.",
+      "about": "Answer the open `ask`: a choice id, or words when it took them (exactly one; else BAD_REQUEST). The first answer counts; another, or one to a wait that is not open, is RUN_NOT_WAITING. Never closes a `confirm`.",
       "by": [
         "screen",
         "core"
@@ -659,7 +677,12 @@
           "type": "boolean",
           "required": true
         }
-      }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED",
+        "RUN_NOT_WAITING",
+        "BAD_REQUEST"
+      ]
     },
     "runs.stop": {
       "about": "Stop the run: the AI does nothing more until the person goes on from the core. What was sent stays sent.",
@@ -680,7 +703,10 @@
           "type": "boolean",
           "required": true
         }
-      }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     },
     "ui.confirm": {
       "about": "Ask the core to show its own send / approve sheet for the open `confirm` (the core re-reads everything before it opens). Answers at once whether it opened; the result comes as an event.",
@@ -705,7 +731,10 @@
           "type": "boolean",
           "required": true
         }
-      }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   }
 }
