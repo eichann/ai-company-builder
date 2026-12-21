@@ -13,8 +13,8 @@ import { externalToAcb, moneyPropertiesNotWholeYen, type AcbValue, type External
 import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
-import type { Outcome } from '../outcome'
-import { EXTERNAL_ID_RE } from './plugin-connector'
+import type { Outcome, Refusal } from '../outcome'
+import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type Precheck } from './plugin-connector'
 import type { OperationChecks } from '../plugin-operation-checks'
 import {
   CREATE_SEARCH_DELAY_MS, LATE_ARRIVAL_MS, conflict, rawOf, same, stripTitle,
@@ -25,9 +25,19 @@ import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 import type { ExternalRecordWriter } from '../record-engine'
 
+const RULES_UNMET = 'rules-unmet'
+
+/**
+ * A send known not to have left (`failed`: stopped by the type's rules right before it left, or by anything else) whose
+ * rules are not met now: their refusal, so an approved request stays pending until the fields are there. Null otherwise.
+ */
+export function refusedByRules(settled: Pick<PluginOperationRow, 'state'>, unmet: () => Refusal | null): Refusal | null {
+  return settled.state === 'failed' ? unmet() : null
+}
+
 export function createOperationSending(
   deps: Pick<PluginOperationDeps, 'companyData' | 'transactions' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer' | 'wire'>
-    & Pick<OperationChecks, 'valuesOf'> & Pick<OperationRecords, 'newRow' | 'answerFor'>,
+    & Pick<OperationChecks, 'valuesOf' | 'unmetRules'> & Pick<OperationRecords, 'newRow' | 'answerFor'>,
 ) {
   const { companyData, transactions, clock, plugins, connector, writer, importer, wire } = deps
 
@@ -50,23 +60,35 @@ export function createOperationSending(
     return true
   }
 
+  /**
+   * `precheck` with the type's rules asked last, right before the request leaves: its own synchronous part first, then
+   * the installs compared with the plugin the send was prepared on (`installsAsPrepared`), then the rules.
+   */
+  function rulesNow(companyId: string, plugin: ActivePlugin, precheck: Precheck, unmet: () => Refusal | null): Precheck {
+    return withNow(precheck, () => precheck.now?.()
+      ?? installsAsPrepared(companyData.forCompany(companyId).plugins, plugin)
+      ?? (unmet() ? RULES_UNMET : null))
+  }
+
   // ── updates ──
 
   /**
    * Send one PATCH for an operation row already recorded as pending, and
    * settle it: applied (with the ledger entry), sent-unknown / observed, or
-   * failed. Never re-sent.
+   * failed. Never re-sent. `unmet` (the type's rules asked about this write) is asked once more right before it leaves:
+   * the record may have changed while the connector waited (`RULES_UNMET`, nothing sent; `refusedByRules` says it).
    */
   async function sendAndSettle(
     member: Member, actor: OperationActor, plugin: ActivePlugin, op: PluginOperationRow, acbFields: Record<string, AcbValue>,
-    precheck: () => Promise<string | null>, ledger: { action: string; note: string; decision: boolean },
+    precheck: Precheck, unmet: () => Refusal | null, ledger: { action: string; note: string; decision: boolean },
   ): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(member.companyId).plugins
     const written = JSON.parse(op.written) as Record<string, string>
     const externalId = op.externalId as string
     const recordId = op.recordId as string
     if (notWholeYen(member.companyId, plugin, op, written)) return repo.operation(op.id)!
-    const r = await connector.call(member.companyId, plugin, { endpoint: 'update', object: op.object, id: externalId, body: wire.updateBody(written) }, precheck)
+    const r = await connector.call(member.companyId, plugin, { endpoint: 'update', object: op.object, id: externalId, body: wire.updateBody(written) },
+      rulesNow(member.companyId, plugin, precheck, unmet))
     const at = () => clock.now()
     if (!r.ok) {
       // A 5xx may have been applied: as unknown as a lost answer. A 429 / 4xx / nothing sent: known not applied.
@@ -323,9 +345,12 @@ export function createOperationSending(
   /** Send a create of a record (only reached through an approval) and settle it. */
   async function sendNewRecord(
     member: Member, actor: OperationActor, plugin: ActivePlugin, operation: string, op: PluginOperation,
-    input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, precheck: () => Promise<string | null>,
+    input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, precheck: Precheck,
     how: { note: string; decision?: boolean; approvedBy: string | null }, expectedAccount?: string,
   ): Promise<Outcome<RunAnswer>> {
+    const unmet = () => deps.unmetRules(member.companyId, plugin, { object: op.object, recordId: null, asked: input.fields, written: input.properties, by: how.approvedBy === null ? actor : { kind: 'human' } })
+    const refused = unmet()
+    if (refused) return refused
     const account = await importer.verifyAccount(member.companyId, plugin, precheck)
     if (!account.ok || (expectedAccount !== undefined && account.accountId !== expectedAccount)) {
       return conflict(plugins.outsideWordsFor(member.companyId, plugin.pluginId).accountOfApproval, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
@@ -336,7 +361,9 @@ export function createOperationSending(
     })
     row0.written = JSON.stringify({ ...input.properties, [op.correlationProperty as string]: row0.id })
     companyData.forCompany(member.companyId).plugins.insertOperation(row0)
-    const settled = await sendCreate(member.companyId, plugin, row0, null, precheck, { note: how.note || undefined, decision: how.decision })
+    const settled = await sendCreate(member.companyId, plugin, row0, null, rulesNow(member.companyId, plugin, precheck, unmet), { note: how.note || undefined, decision: how.decision })
+    const stopped = refusedByRules(settled, unmet)
+    if (stopped) return stopped
     // Answered to the approver who executed it (approvals.ts `approve`), who saw the request: the approval must learn what
     // was sent whatever the requester reads now, so it is not checked against the requester here.
     return deps.answerFor(member, settled, false)

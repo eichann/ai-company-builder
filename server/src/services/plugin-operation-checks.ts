@@ -8,7 +8,7 @@
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import {
-  PLUGIN_ID_RE, asksFirst, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy,
+  PLUGIN_ID_RE, asksFirst, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb,
   type AcbValue, type FieldPolicy, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
@@ -18,7 +18,7 @@ import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
 import type { Member } from './access'
-import { refuse } from './outcome'
+import { refuse, type Refusal } from './outcome'
 import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugins/plugin-operation-common'
 import { installsAsPrepared, withNow } from './plugins/plugin-connector'
 import { pluginAudience } from './plugins/plugin-audience'
@@ -34,6 +34,17 @@ import { RECORDS_DISABLED } from './records'
  * write (`raw`, an undo's stored previous values), and the record's values now.
  */
 export type WriteValues = { asked: Record<string, AcbValue>; current: Record<string, unknown> } | { raw: Record<string, unknown>; current: Record<string, unknown> }
+
+/** An operation's write as its type's rules are asked about it: the values asked, and the raw ones the outside would hold. */
+export interface OperationWrite {
+  object: string
+  recordId: string | null
+  asked: Record<string, AcbValue>
+  written: Record<string, string>
+  by: { kind: string }
+  /** Whether the same call may carry this field too; absent: what it writes is fixed (an approved request, an undo). */
+  gives?: (field: string) => boolean
+}
 
 /** The fields of this write that move to or from a closing stage, under the plugin's mapping now. */
 export function closingFieldsOf(plugin: ActivePlugin, operation: string, fields: string[], values: WriteValues): string[] {
@@ -176,7 +187,7 @@ export function boundStepOf(
   return { step, procedure: pin ? JSON.stringify({ step, app: null, plugins: [], pin }) : null }
 }
 
-export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'roleOf' | 'managedFolders' | 'aiStops'>) {
+export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'roleOf' | 'managedFolders' | 'aiStops' | 'writer'>) {
   const { companyData, plugins } = deps
   let roleHolds: OperationRoleHolds | null = null
   const useRoles = (r: OperationRoleHolds) => { roleHolds = r }
@@ -395,7 +406,25 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return readable(member, op.recordId) ? op : null
   }
 
-  return { readable, newRecordReadable, valuesOf, mayRunAt, mayRun, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  /**
+   * What an operation would leave in the record it is about (`recordId` null: one it would make), against the rules of
+   * the record's type: asked before anything is sent, since a refusal after it would leave the outside changed. Judged
+   * twice, and both must hold: the record as the write leaves it (the fields asked), and the record once what the outside
+   * then holds is read back (every field read from the properties written; one ACB cannot read counts as empty).
+   */
+  function unmetRules(companyId: string, plugin: ActivePlugin, w: OperationWrite): Refusal | null {
+    const type = plugin.manifest.objects[w.object]?.recordType
+    if (!type) return null
+    const mapped = plugin.mapping.objects[w.object]?.fields ?? {}
+    const read = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, w.object, w.written).values
+    const unreadable = Object.keys(mapped).filter(f => Object.prototype.hasOwnProperty.call(w.written, mapped[f].from) && !(f in read))
+    const judge = (fields: Record<string, AcbValue>) => deps.writer.unmetRules(companyId, {
+      type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false),
+    })
+    return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
+  }
+
+  return { readable, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>
