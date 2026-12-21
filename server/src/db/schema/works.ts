@@ -44,6 +44,8 @@ export const workSchema = `
       -- What the cloud made (クラウド実行): plain text for the requester and the checker; never written into the repository.
       result TEXT CHECK (result IS NULL OR length(result) BETWEEN 1 AND 8000),
       ${CLOUD_WAIT_COLUMN},
+      -- The やること its checker (another member) got when it was finished (records, type task): its 完了 ends the work.
+      check_task_id TEXT CHECK (check_task_id IS NULL OR length(check_task_id) BETWEEN 6 AND 120),
       -- Moves by one on every change: a press names the version it saw.
       version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
       created_at TEXT NOT NULL,
@@ -70,4 +72,11 @@ export function migrateWorkResult(conn: Database.Database): void {
   const cols = new Set((conn.prepare('PRAGMA table_info(ai_works)').all() as Array<{ name: string }>).map(c => c.name))
   if (cols.size > 0 && !cols.has('result')) conn.exec('ALTER TABLE ai_works ADD COLUMN result TEXT CHECK (result IS NULL OR length(result) BETWEEN 1 AND 8000)')
   if (cols.size > 0 && !cols.has('cloud_wait')) conn.exec(`ALTER TABLE ai_works ADD COLUMN ${CLOUD_WAIT_COLUMN}`)
+}
+
+/** 概念の棚卸し 12-21 2-8: the checker's やること, linked on the work (a column added to a table that may exist already). Idempotent. */
+export function migrateWorkCheckTask(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(ai_works)').all() as Array<{ name: string }>).map(c => c.name))
+  if (cols.size > 0 && !cols.has('check_task_id')) conn.exec('ALTER TABLE ai_works ADD COLUMN check_task_id TEXT CHECK (check_task_id IS NULL OR length(check_task_id) BETWEEN 6 AND 120)')
+  conn.exec('CREATE INDEX IF NOT EXISTS idx_ai_works_check_task ON ai_works(company_id, check_task_id) WHERE check_task_id IS NOT NULL')
 }
