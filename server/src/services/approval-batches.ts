@@ -47,7 +47,7 @@ export interface ApprovalBatchDeps {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** 送れた / 送れていない / 分からない of the operation an approval ran: the one reading of its stored word (a word not known there is 分からない). */
-const outcomeOfOperation = (state: string | null): SendOutcome => storedWriteOutcome('plugin-operation', state)
+const outcomeOfOperation = (state: string | null): SendOutcome => storedWriteOutcome('plugin-write', state)
 const NOTHING_LEFT = sendOutcomeOf({ ok: false, kind: 'not-sent' })
 
 export function createApprovalBatches(deps: ApprovalBatchDeps) {

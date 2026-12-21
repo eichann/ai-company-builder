@@ -84,7 +84,7 @@ export function provenNotSent(o: SendOutcome): boolean {
 
 /**
  * A write's stored words, per table that keeps them (the tables stay apart; only the reading is one):
- * - `plugin-operation` (plugin_operations.state): recorded before it is sent, then pending → sent-unknown | external-ok |
+ * - `plugin-write` (plugin_operations.state): recorded before it is sent, then pending → sent-unknown | external-ok |
  *   applied | observed | failed.
  * - `drive-put` (google_drive_puts.state): sending → done | unknown.
  */
@@ -99,8 +99,8 @@ const SENT = SendOutcome.fromAnswer({ ok: true })
  * run's key read it as done and showed 「済んだ」 for a write that may never have landed (concept audit 12-21 §2-2).
  * A `Record` over the whole union: a new stored word does not compile until it is read here.
  */
-const STORED_WRITE: { 'plugin-operation': Record<PluginWriteState, SendOutcome>; 'drive-put': Record<DrivePutWriteState, SendOutcome> } = {
-  'plugin-operation': {
+const STORED_WRITE: { 'plugin-write': Record<PluginWriteState, SendOutcome>; 'drive-put': Record<DrivePutWriteState, SendOutcome> } = {
+  'plugin-write': {
     pending: UNKNOWN,
     'sent-unknown': UNKNOWN,
     'external-ok': SENT,

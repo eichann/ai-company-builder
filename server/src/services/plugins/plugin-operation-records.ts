@@ -87,7 +87,7 @@ export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyD
     // What was sent stays known to the run's key and the approval (`effect`), never to the caller.
     if (recheck && op.recordId !== null && !readsRecordNow(companyData.forCompany(member.companyId), member, op.recordId, deps.roleOf)) {
       const refused = notFound()
-      const effect = WriteEffect.ofSend(storedWriteOutcome('plugin-operation', op.state), { kind: 'plugin-operation', id: op.id })
+      const effect = WriteEffect.ofSend(storedWriteOutcome('plugin-write', op.state), { kind: 'plugin-operation', id: op.id })
       return effect ? { ...refused, effect } : refused
     }
     const record = op.recordId ? { id: op.recordId, version: deps.valuesOf(member.companyId, op.recordId).version } : null

@@ -106,7 +106,7 @@ describe('外への書き込みの控え（plugin_operations・google_drive_puts
   const ref = { kind: 'plugin-operation', id: 'op-1' }
 
   it('送ったが答えがまだ（pending・sending）・外に値はあるが誰が書いたか分からない（observed）は「分からない」：済んだとは読まず、もう一度送らない', () => {
-    for (const [table, word] of [['plugin-operation', 'pending'], ['plugin-operation', 'sent-unknown'], ['plugin-operation', 'observed'], ['drive-put', 'sending'], ['drive-put', 'unknown']] as const) {
+    for (const [table, word] of [['plugin-write', 'pending'], ['plugin-write', 'sent-unknown'], ['plugin-write', 'observed'], ['drive-put', 'sending'], ['drive-put', 'unknown']] as const) {
       const o = storedWriteOutcome(table, word)
       expect(o.state, word).toBe('unknown')
       expect(mayHaveLeft(o), word).toBe(true)
@@ -116,17 +116,17 @@ describe('外への書き込みの控え（plugin_operations・google_drive_puts
 
   it('外が受け取った言葉だけが「済んだ」、失敗（failed）だけが「送れていない」（何も残らない）', () => {
     for (const word of ['external-ok', 'applied'] as const) {
-      expect(storedWriteOutcome('plugin-operation', word).state, word).toBe('sent')
+      expect(storedWriteOutcome('plugin-write', word).state, word).toBe('sent')
     }
     expect(storedWriteOutcome('drive-put', 'done').state).toBe('sent')
-    expect(WriteEffect.ofSend(storedWriteOutcome('plugin-operation', 'applied'), ref)?.state).toBe('done')
-    expect(provenNotSent(storedWriteOutcome('plugin-operation', 'failed'))).toBe(true)
-    expect(WriteEffect.ofSend(storedWriteOutcome('plugin-operation', 'failed'), ref)).toBeNull()
+    expect(WriteEffect.ofSend(storedWriteOutcome('plugin-write', 'applied'), ref)?.state).toBe('done')
+    expect(provenNotSent(storedWriteOutcome('plugin-write', 'failed'))).toBe(true)
+    expect(WriteEffect.ofSend(storedWriteOutcome('plugin-write', 'failed'), ref)).toBeNull()
   })
 
   it('知らない言葉・言葉が無いときは「分からない」に倒す（済んだとも、送っていないとも言わない）', () => {
     for (const word of ['done-ish', undefined, null, 'toString', 'failed ']) {
-      expect(storedWriteOutcome('plugin-operation', word).state, String(word)).toBe('unknown')
+      expect(storedWriteOutcome('plugin-write', word).state, String(word)).toBe('unknown')
     }
     expect(storedWriteOutcome('drive-put', 'applied').state).toBe('unknown')
   })

@@ -183,7 +183,7 @@ function withheld(r: Outcome<unknown>): Refusal {
   if (!r.ok) return r.effect ? { ...missing, effect: r.effect } : missing
   const v = (typeof r.value === 'object' && r.value !== null ? r.value : {}) as { operation?: { id?: unknown; state?: unknown }; approval?: { id?: unknown } }
   if (v.operation && typeof v.operation.id === 'string') {
-    const effect = WriteEffect.ofSend(storedWriteOutcome('plugin-operation', v.operation.state), { kind: 'plugin-operation', id: v.operation.id })
+    const effect = WriteEffect.ofSend(storedWriteOutcome('plugin-write', v.operation.state), { kind: 'plugin-operation', id: v.operation.id })
     return effect ? { ...missing, effect } : missing
   }
   if (v.approval && typeof v.approval.id === 'string') return { ...missing, effect: WriteEffect.madeHere({ kind: 'approval', id: v.approval.id }) }

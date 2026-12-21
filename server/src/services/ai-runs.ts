@@ -144,7 +144,7 @@ function outcomeOf(answer: KeyedAnswer): { state: 'done' | 'unknown' | 'none'; r
   // An outside write (a plugin's, a Google Drive put): its stored word read by the one reading (send-outcome.ts) —
   // pending / sending is 分からない, never done (concept audit 12-21 §2-2).
   const put = isObj(data.drivePut) ? data.drivePut : null
-  const written = op ? WriteEffect.ofSend(storedWriteOutcome('plugin-operation', (data.operation as Record<string, unknown>).state), { kind: 'plugin-operation', id: op })
+  const written = op ? WriteEffect.ofSend(storedWriteOutcome('plugin-write', (data.operation as Record<string, unknown>).state), { kind: 'plugin-operation', id: op })
     : put && typeof put.id === 'string' ? WriteEffect.ofSend(storedWriteOutcome('drive-put', put.state), { kind: 'drive-put', id: put.id })
     : undefined
   if (written !== undefined) return written ? { state: written.state, ref: written.ref } : { state: 'none', ref: null }
