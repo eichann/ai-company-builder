@@ -16,7 +16,9 @@ const newRef = () => Array.from(window.crypto.getRandomValues(new Uint8Array(16)
 let askRef = newRef()
 // What was last sent with `askRef`: a changed request gets a new id (else the server would answer the first draft).
 let askSent = null
-const PLACE_WORDS = { auto: '自動（このPC、閉じたらクラウド）', pc: 'このPCのみ', cloud: 'クラウド' }
+const PLACE_WORDS = { auto: 'クラウド', pc: 'このPCのみ', cloud: 'クラウド' }
+// Where a work can start right now, as the server says (`GET /me/work-start`): the page offers nothing else.
+let startPlaces = []
 
 function notice(text) {
   const n = $('notice')
@@ -79,6 +81,14 @@ function workCard(w) {
     actions.append(button('任せる', 'primary', async () => {
       const r = await op('works.confirm', { workId: w.id, version: w.version })
       notice(r.ok ? '任せました。' + r.data.line : r.error)
+      await load()
+    }))
+  }
+  // Kept for the PC only, which nothing starts: it goes to the cloud only when the member says so.
+  if (w.can.toCloud) {
+    actions.append(button('クラウドで始める', 'primary', async () => {
+      const r = await op('works.confirm', { workId: w.id, version: w.version, place: 'cloud' })
+      notice(r.ok ? 'クラウドに任せました。' + r.data.line : r.error)
       await load()
     }))
   }
@@ -167,9 +177,23 @@ function failed(list, text) {
   list.replaceChildren(el('li', 'empty', text))
 }
 
+/** Whether a request can be handed over now, and where: said, and ［下書きにする］ opened, before anything is written or pressed. */
+async function readStart(seq) {
+  startPlaces = []
+  $('ask-submit').disabled = true
+  $('ask-start').textContent = 'いま任せられるか確かめています…'
+  const r = await api(companyPath() + '/me/work-start')
+  if (seq !== loadSeq) return
+  if (r.ok) startPlaces = r.data.places
+  $('ask-submit').disabled = startPlaces.length === 0
+  $('ask-start').textContent = !r.ok ? r.error : startPlaces.length === 0 ? r.data.text : '動く場所：' + (PLACE_WORDS[startPlaces[0]] || '') + '（PCを閉じていても進みます）'
+}
+
 async function load() {
   if (!company) return
   const seq = ++loadSeq
+  // Apart from the lists: it asks the member's runner, and the lists do not wait for it.
+  void readStart(seq)
   const [mine, checks, approvals] = await Promise.all([
     op('works.list', { view: 'mine' }),
     op('works.list', { view: 'check' }),
@@ -213,12 +237,12 @@ async function start() {
 $('ask').addEventListener('submit', async (e) => {
   e.preventDefault()
   const form = e.currentTarget
-  const submit = form.querySelector('button[type=submit]')
+  const submit = $('ask-submit')
+  if (startPlaces.length === 0) return
   submit.disabled = true
   try {
-    const place = (form.querySelector('input[name=place]:checked') || { value: 'auto' }).value
     const forCompany = company
-    const body = { words: $('words').value, doneWhen: $('done-when').value, due: $('due').value || null, place }
+    const body = { words: $('words').value, doneWhen: $('done-when').value, due: $('due').value || null, place: startPlaces[0] }
     const sent = JSON.stringify(body)
     if (askSent !== null && askSent !== sent) askRef = newRef()
     askSent = sent
@@ -232,7 +256,7 @@ $('ask').addEventListener('submit', async (e) => {
       await load()
     } else notice(r.error)
   } finally {
-    submit.disabled = false
+    submit.disabled = startPlaces.length === 0
   }
 })
 $('reload').addEventListener('click', () => { notice(''); load() })

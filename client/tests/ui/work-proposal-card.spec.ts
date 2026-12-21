@@ -1,0 +1,45 @@
+// The 「任せる案」 card (tests/work-proposal-card-ui.tsx, client/shared/work-proposals.ts). Protects: the card offers only a place
+// that starts a work and never promises the PC will; a work that needs this PC says so before anything can be pressed; a work the
+// card already made and nothing starts says the truth and moves only by the member's own press.
+import { test, expect, type Page } from '@playwright/test'
+import { expectNoPageErrors, openPreview } from './helpers'
+
+const cardOf = (page: Page) => page.getByRole('group', { name: '任せる案（AI から）' })
+const acts = (page: Page) => page.getByRole('list', { name: '受け取った操作' }).getByRole('listitem')
+
+test('the card says the one place that starts a work, and ［任せる］ sends that place', async ({ page }) => {
+  const state = await openPreview(page, 'work-proposal-card', { case: 'can' })
+  const card = cardOf(page)
+  await expect(card.locator('[data-work-place]')).toHaveText('動く場所クラウド')
+  await expect(card).not.toContainText('このPC')
+  await card.getByRole('button', { name: '任せる', exact: true }).click()
+  await expect(card.getByRole('status')).toContainText('任せました。始まるのを待っています。')
+  await expect(acts(page)).toHaveText(['任せる cloud'])
+  // The work is made: its real ［止める］, behind the confirm.
+  await card.getByRole('button', { name: '止める' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '止める' }).click()
+  await expect(card.getByRole('status')).toHaveText('止めました。この仕事は、もう動きません。')
+  await expect(acts(page)).toHaveText(['任せる cloud', 'stop 1'])
+  expectNoPageErrors(state)
+})
+
+test('a work that needs this PC says it cannot be handed over yet and what to do, and ［任せる］ cannot be pressed', async ({ page }) => {
+  const state = await openPreview(page, 'work-proposal-card', { case: 'this-pc' })
+  const card = cardOf(page)
+  await expect(card.locator('[data-work-place]')).toContainText('まだ任せられません。そのPCのアプリの相談で、AI にそのまま頼んでください。')
+  await expect(card.getByRole('button', { name: '任せる', exact: true })).toBeDisabled()
+  await expect(acts(page)).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('a work kept for the PC only says nothing starts it, and goes to the cloud only by ［クラウドで始める］', async ({ page }) => {
+  const state = await openPreview(page, 'work-proposal-card', { case: 'kept' })
+  const card = cardOf(page)
+  await expect(card.getByRole('status')).toContainText('まだ始まっていません。「このPCのみ」の仕事は、まだ始められません。')
+  await expect(card.getByRole('button', { name: '任せる', exact: true })).toHaveCount(0)
+  await expect(acts(page)).toHaveCount(0)
+  await card.getByRole('button', { name: 'クラウドで始める' }).click()
+  await expect(card.getByRole('status')).toContainText('始まるのを待っています。')
+  await expect(acts(page)).toHaveText(['toCloud 1'])
+  expectNoPageErrors(state)
+})

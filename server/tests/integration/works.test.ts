@@ -4,7 +4,7 @@
  * requester reads; it moves only by the requester's presses, at the version they saw; a stopped work never moves again;
  * the cloud is offered only when the member connected and the kind allows it.
  */
-import { describe, it, expect, beforeAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
 vi.mock('../../src/lib/auth', () => ({
@@ -14,6 +14,7 @@ vi.mock('../../src/lib/auth', () => ({
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
 
+import '../helpers/cloud-works-on'
 import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
 import { worksRoute } from '../../src/routes/works'
@@ -80,6 +81,8 @@ beforeAll(() => {
   db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${OTHER}-u-alice`, 'u-alice', OTHER, 'member', TS, TS)
 })
 
+beforeEach(() => { connected = new Set(['u-alice', 'u-bob', 'u-carol']) })
+
 describe('任せた仕事は1つの記録で、任せた人だけが中身のすべてを見る', () => {
   it('会話から切り出した仕事は、目的・読むもの・終わりの条件・期限・確かめる人と、元の会話へのリンクを持つ', async () => {
     const w = ok(await works.create(alice, input()))
@@ -103,7 +106,8 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
   })
 
   it('確かめる人には目的と状態だけを見せ、読むフォルダと元の会話は見せない。押せるボタンもない', async () => {
-    const w = ok(await works.create(alice, input({ checker: 'u-bob', inputs: ['経理部', '営業部'] })))
+    const w = ok(await works.create(alice, input({ checker: 'u-bob', inputs: ['営業部'] })))
+    db.prepare("UPDATE ai_works SET inputs = ? WHERE company_id = ? AND id = ?").run(JSON.stringify(['経理部', '営業部']), CO, w.id)
     const seen = ok(works.get(bob, w.id))
     expect(seen).toMatchObject({ title: '競合30社の比較表', inputs: [], inputsHidden: 0, conversationId: null, can: { confirm: false, drop: false, stop: false } })
     expect(JSON.stringify(seen)).not.toContain('経理部')
@@ -121,15 +125,19 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
     expect(code(await works.create(alice, input({ checker: 'u-stranger' })))).toBe('WORK_CHECKER')
   })
 
+  it('確かめる人が読めないフォルダの仕事は、始められないので作る前に断る（どのフォルダかは言わない）', async () => {
+    const r = await works.create(alice, input({ checker: 'u-bob', inputs: ['経理部', '営業部'] }))
+    expect(code(r)).toBe('WORK_CHECKER_PLACE')
+    expect(JSON.stringify(r)).not.toContain('経理部')
+  })
+
   it('確かめる人に見せるのは目的と状態だけ（進み具合・動いている場所・クラウドの事情も見せない）', async () => {
-    connected = new Set(['u-alice'])
     const w = ok(await works.create(alice, input({ checker: 'u-bob' })))
     db.prepare("UPDATE ai_works SET state = 'running', runner = 'cloud', progress_done = 8, progress_total = 30, progress_unit = '社', version = version + 1 WHERE company_id = ? AND id = ?").run(CO, w.id)
     const seen = ok(works.get(bob, w.id))
     expect(seen).toMatchObject({ runner: null, progress: null, cloud: null, inputs: [], conversationId: null })
     expect(seen.line).toBe('任せた人のもとで進んでいます。できあがると、確認のお願いが届きます。')
     expect(ok(works.get(alice, w.id))).toMatchObject({ runner: 'cloud', progress: { done: 8, total: 30, unit: '社' } })
-    connected = new Set()
   })
 
   it('やめた下書きも、確かめる人には見えない', async () => {
@@ -147,6 +155,11 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
     EXISTS.delete('営業部')
     try { expect(ok(await works.create(alice, input({ ref: 'card-123' }))).id).toBe(a.id) } finally { EXISTS.add('営業部') }
     expect((db.prepare('SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND ref = ?').get(CO, 'card-123') as Json).n).toBe(1)
+    // Two presses at once, the second one's folders gone meanwhile: it answers the work the first made, not a refusal.
+    const answers = [true, false]
+    const slow = createWorkService({ ...deps, aiStops: () => ({ all: false, tools: [] }), placeExists: async () => { const yes = answers.shift()!; await new Promise(r => setTimeout(r, yes ? 5 : 30)); return yes } })
+    const [first, second] = await Promise.all([slow.create(alice, input({ ref: 'card-twice' })), slow.create(alice, input({ ref: 'card-twice' }))])
+    expect(ok(second).id).toBe(ok(first).id)
     // Another member's same ref is their own press.
     expect(ok(await works.create(bob, input({ ref: 'card-123' }))).id).not.toBe(a.id)
   })
@@ -199,8 +212,8 @@ describe('任せた仕事は、本人の押した版でだけ動き、止めた�
     expect(d.state).toBe('draft')
     expect(d.line).toContain('［任せる］')
     expect(code(await works.confirm(alice, d.id, { version: d.version + 1 }))).toBe('WORK_CHANGED')
-    const c = ok(await works.confirm(alice, d.id, { version: d.version, place: 'pc' }))
-    expect(c).toMatchObject({ state: 'waiting', place: 'pc', version: d.version + 1 })
+    const c = ok(await works.confirm(alice, d.id, { version: d.version, place: 'cloud' }))
+    expect(c).toMatchObject({ state: 'waiting', place: 'cloud', version: d.version + 1 })
     expect(code(await works.confirm(alice, d.id, { version: c.version }))).toBe('WORK_STATE')
   })
 
@@ -238,50 +251,88 @@ describe('任せた仕事は、本人の押した版でだけ動き、止めた�
   })
 })
 
-describe('動く場所：自動が標準で、クラウドは本人が契約をつなぎ、種類が許すときだけ', () => {
-  it('つないでいて会社の中のものだけを読む仕事は、PCを閉じてもクラウドで続けられると言う', async () => {
-    connected = new Set(['u-alice'])
+describe('動く場所：始まる場所にだけ任せられ、始まらないなら作る前に理由と代わりにすることを言う', () => {
+  const count = () => (db.prepare('SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ?').get(CO) as Json).n as number
+  const refusedWith = async (o: Record<string, unknown>, reason: string, service = works) => {
+    const before = count()
+    const r = await service.create(alice, input(o)) as Json
+    expect(r).toMatchObject({ ok: false, body: { code: 'WORK_CANNOT_START', reason } })
+    expect(count()).toBe(before)
+    return r.body.error as string
+  }
+
+  it('会社の中のものだけを読む仕事は、クラウドだけを出し、前のアプリの「自動」もそのままクラウドで始まるのを待つ', async () => {
+    expect(ok(await works.start(alice, undefined, undefined))).toEqual({ places: ['cloud'], reason: null, text: '', work: null })
     const w = ok(await works.create(alice, input({ place: undefined })))
-    expect(w.place).toBe('auto')
-    expect(w.cloud).toBeNull()
-    expect(w.line).toBe('始まるのを待っています。PCを閉じていても、クラウドで始められます。')
+    expect(w).toMatchObject({ place: 'auto', cloud: null, line: '始まるのを待っています。PCを閉じていても、クラウドで始められます。' })
   })
 
-  it('契約をつないでいなければ、クラウドに渡さない（自動はこのPCで待つ）', async () => {
+  it('PCにあるものを使う仕事は、どの場所でも作らず、そのPCの相談で頼むよう言う', async () => {
+    const start = ok(await works.start(alice, 'this_pc', null))
+    expect(start).toMatchObject({ places: [], reason: 'NEEDS_THIS_PC' })
+    expect(start.text).toContain('そのPCのアプリの相談で')
+    for (const place of ['auto', 'pc', 'cloud']) expect(await refusedWith({ kind: 'this_pc', place }, 'NEEDS_THIS_PC')).toBe(start.text)
+  })
+
+  it('前のアプリの「このPCのみ」は、作らずに断り、もう一度カードを出して「クラウド」を選ぶよう言う', async () => {
+    expect(await refusedWith({ place: 'pc' }, 'PC_ONLY')).toContain('もう一度出してもらい')
+  })
+
+  it('契約をつないでいない人・用意していないサーバー・AI を止められた人にも、作る前に理由を言う', async () => {
     connected = new Set()
-    const w = ok(await works.create(alice, input()))
-    expect(w.cloud).toBe('NOT_CONNECTED')
-    expect(w.line).toBe('PCでアプリを開くと始まります。')
-    const c = ok(await works.create(alice, input({ place: 'cloud' })))
-    expect(c.line).toBe('クラウドでは始められません。クラウドで動かす準備がまだです（自分の契約をつなぐと使えます）。')
-  })
-
-  it('PCにあるものを使う仕事は、つないでいてもクラウドに渡さない', async () => {
+    expect(await refusedWith({}, 'NOT_CONNECTED')).toContain('「クラウドで動かす」')
     connected = new Set(['u-alice'])
-    const w = ok(await works.create(alice, input({ kind: 'this_pc' })))
-    expect(w.cloud).toBe('NEEDS_THIS_PC')
-    expect(w.line).toBe('このPCにあるものを使います。PCでアプリを開くと始まります。')
-  })
-
-  it('「このPCのみ」を選んだ仕事は、クラウドに渡さない', async () => {
-    connected = new Set(['u-alice'])
-    expect(ok(await works.create(alice, input({ place: 'pc' }))).cloud).toBe('PC_ONLY')
-  })
-
-  it('このサーバーがクラウドを用意していなければ、渡さない', async () => {
-    connected = new Set(['u-alice'])
-    const noCloud = createWorkService({ ...deps, handoff: null, aiStops: () => ({ all: false, tools: [] }) })
-    expect(ok(await noCloud.create(alice, input())).cloud).toBe('NOT_OFFERED')
-  })
-
-  it('本人の AI の無人の実行が止められていれば、クラウドに渡さず、止めの1文だけを言う', async () => {
-    connected = new Set(['u-alice'])
+    await refusedWith({}, 'NOT_OFFERED', createWorkService({ ...deps, handoff: null, aiStops: () => ({ all: false, tools: [] }) }))
     stops = { 'u-alice': { all: false, tools: ['write'] } }
-    try {
-      const w = ok(await works.create(alice, input({ place: 'cloud' })))
-      expect(w.cloud).toBe('STOPPED')
-      expect(w.line).toContain(AI_STOPPED_WORDS)
-    } finally { stops = {} }
+    try { expect(await refusedWith({ place: 'cloud' }, 'STOPPED')).toBe(AI_STOPPED_WORDS) } finally { stops = {} }
+  })
+
+  it('つないであるかは実行係に聞く。つないでいないと答えたら断り、答えが無いときは断らない', async () => {
+    let answer: () => Promise<boolean | null> = async () => false
+    const asking = createWorkService({ ...deps, handoff: { ...deps.handoff, connectedNow: () => answer() }, aiStops: () => ({ all: false, tools: [] }) })
+    await refusedWith({}, 'NOT_CONNECTED', asking)
+    expect(ok(await asking.start(alice, 'company', null)).reason).toBe('NOT_CONNECTED')
+    for (const silent of [async () => null, async () => { throw new Error('down') }]) {
+      answer = silent
+      expect(code(await asking.create(alice, input()))).toBe('ok')
+    }
+  })
+
+  it('このカードがもう作った仕事は、任せる前の問い合わせで今の姿のまま返す（本人の物だけ）。断る時より先に答える', async () => {
+    const w = ok(await works.create(alice, input({ ref: 'card-start' })))
+    expect(ok(await works.start(alice, 'company', 'card-start')).work).toMatchObject({ id: w.id, state: 'waiting' })
+    expect(ok(await works.start(bob, 'company', 'card-start')).work).toBeNull()
+    expect(ok(await works.create(alice, input({ ref: 'card-start', place: 'pc' }))).id).toBe(w.id)
+  })
+
+  it('前から「このPCのみ」・PCにあるものを使う形で待っている仕事には、始まらないことと、できることを言う', async () => {
+    const w = ok(await works.create(alice, input()))
+    db.prepare("UPDATE ai_works SET place = 'pc' WHERE company_id = ? AND id = ?").run(CO, w.id)
+    const kept = ok(works.get(alice, w.id))
+    expect(kept.can).toMatchObject({ toCloud: true, stop: true })
+    expect(kept.line).toContain('［クラウドで始める］')
+    // Never moved without the place named; not by another member.
+    expect(code(await works.confirm(alice, w.id, { version: kept.version }))).toBe('WORK_STATE')
+    expect(code(await works.confirm(bob, w.id, { version: kept.version, place: 'cloud' }))).toBe('WORK_NOT_FOUND')
+    // The cloud cannot take it: no such button, the stop is what is left.
+    connected = new Set()
+    expect(ok(works.get(alice, w.id))).toMatchObject({ can: { toCloud: false, stop: true } })
+    expect(ok(works.get(alice, w.id)).line).toContain('［止める］')
+    connected = new Set(['u-alice'])
+    db.prepare("INSERT INTO ai_works (company_id, id, user_id, title, goal, inputs, done_when, checker_id, place, kind, source, state, version, created_at, updated_at) SELECT company_id, 'wk_' || lower(hex(randomblob(16))), user_id, 'PCの仕事', goal, inputs, done_when, checker_id, 'pc', 'this_pc', source, 'waiting', 1, created_at, updated_at FROM ai_works WHERE id = ?").run(w.id)
+    const local = ok(works.list(alice, 'mine')).works.find((x: Json) => x.title === 'PCの仕事')!
+    expect(local).toMatchObject({ cloud: 'NEEDS_THIS_PC', can: { toCloud: false, stop: true } })
+    expect(local.line).toBe('まだ始まっていません。あなたのPCにあるものを使う仕事は、まだ任せられません。そのPCのアプリの相談で、AI にそのまま頼んでください。この仕事は［止める］で終わりにできます。')
+    expect(code(await works.confirm(alice, local.id, { version: 1, place: 'cloud' }))).toBe('WORK_CANNOT_START')
+  })
+
+  it('始められなくなった下書きは［任せる］を出さず、理由を言う', async () => {
+    const d = ok(await works.create(alice, input({ source: 'phone', conversationId: null, confirm: false })))
+    connected = new Set()
+    const now = ok(works.get(alice, d.id))
+    expect(now.can).toMatchObject({ confirm: false, drop: true })
+    expect(now.line).toContain('つながっていません')
+    expect(code(await works.confirm(alice, d.id, { version: d.version }))).toBe('WORK_CANNOT_START')
   })
 })
 

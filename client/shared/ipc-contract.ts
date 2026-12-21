@@ -58,7 +58,7 @@ import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
 import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
-import type { WorkCreateResult } from './work-proposals'
+import type { WorkAct, WorkCreateResult, WorkStartResult } from './work-proposals'
 import type { NoticesActionResult, NoticesState } from './notifications-app'
 import type { NudgeOutcome } from './nudge-proposals'
 import type { FindHomeResult, FindResult, MakePrivatePlanResult, RecordCardResult, RecordListResult } from './record-views'
@@ -700,6 +700,10 @@ export interface IpcInvokeChannels {
   /** 「見張りを足す」: a set watch's candidate from the member's choices (the server builds the rest), shown before 「管理者に出す」. */
   'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
   // 「任せた仕事」 (shared/core/works.ts): the 「任せる案」 card's ［任せる］, the member's own press with their session only.
+  /** What the card may offer now, and the work it already made (`GET /me/work-start`). */
+  'works:start': { args: [companyId: string, kind: string, ref: string]; result: WorkStartResult }
+  /** ［止める］ / ［クラウドで始める］ on the work the card made: the member's own press. */
+  'works:act': { args: [companyId: string, workId: string, act: WorkAct, version: number]; result: WorkCreateResult }
   /** Makes the one 任せた仕事 from the card as shown and the place chosen (`POST /me/works`, handed over at once). */
   'works:create': { args: [companyId: string, input: unknown]; result: WorkCreateResult }
   // 「AI から定期の仕事を提案してもらう」 (jobs.md "Asking after repeats (PR D)"): this PC's own setting per member and company.
@@ -1485,6 +1489,8 @@ export interface ElectronAPI {
   withdrawJobProposal: Invoke<'jobProposals:withdraw'>
   discardJobCandidate: Invoke<'jobProposals:discard'>
   createWork: Invoke<'works:create'>
+  getWorkStart: Invoke<'works:start'>
+  actOnWork: Invoke<'works:act'>
   reviseJobCandidate: Invoke<'jobProposals:revise'>
   getSetWatchSkills: Invoke<'jobProposals:setWatchSkills'>
   createSetWatchCandidate: Invoke<'jobProposals:createSetWatch'>
