@@ -28,8 +28,11 @@ node plugin-kit/bin/acb-kit.mjs create <id> --kind connector --label 名前 --di
   受け入れのケースで記録を動かすときは `{ as: 人, act: 型の操作, record: 見本の id, args: { … } }` と書きます（版は自動で添えます）。
 - ACB の中だけの形の、もう一つの見本（キットの CI で毎回 test・test-ui・export-demo を通す）: `sample-acb-only/`
   （見本の案件の作業時間。FDE の原価のプラグインをもとに、型2つ・つながり・何段もの状態・承認済みのケース・デモの台本）。
+- 人の OK が要る仕事の見本: `sample-approval/`（見本の備品の購入。待つ状態と役割だけの操作・承認者への受け渡し・会社の決まりを持つ記録・
+  AI は下書きまで・入れた日の最初の画面）。
 
 プラグインのリポジトリの雛形は `templates/plugin-repo/`（CI・README・CLAUDE.md・package.json・tests/ui の見本）です。
+材料（文字起こしなど）から作る手引きは、雛形の Skill `.claude/skills/build-business-plugin/` にあります。
 
 ## 手元で動かす（CI と同じ並び）
 
@@ -196,6 +199,29 @@ compute:
   `sample-mentor/sample-mentor-match@0.1.0` の `mentor_candidates`（メンターの候補を点数順に。デモの HTML の中でも計算します）。
 - **テスト**は受け入れのケースに書きます。`- { as: 人, compute: 関数の名前, input: { … }, expect: { answer: { … } } }`。
   `acb-kit compute <版のフォルダ>` はサーバーなしで compute の手順だけを動かし（関数のテスト）、`acb-kit test` は同じ手順をテスト会社で動かします。
+
+## サーバーが守ること・守らないこと
+
+本物のサーバーで試した結果です（`sample-approval/` の見本。`tests/server-guards.test.ts` が毎回試し、結果が変わるとこの表も直すまで落ちます）。
+「守らない」物は、右の作り方で避けます。お客さんに約束するときは、この表を超えて言わないでください。
+
+| 番号 | 結果 | 何を | 作り方 |
+|---|---|---|---|
+| role-action | 守る | 役割だけの操作は、役割のない人には押せない | 人の OK は「待つ状態」と、この操作で作る |
+| who-unless | 守る | `who_unless` の条件のあいだ、その人は押せない | 「高いままでは進めない」をここで止める |
+| state-order | 守る | `from` にない状態からは押せない | |
+| stale-version | 守る | 見たあとに変わった記録には押せない（409） | 画面は読み直して、もう一度見せる |
+| outside-audience | 守る | 「見られる人」の外のメンバーには、記録も件数も見えない | |
+| ai-presses-only-ai-actions | 守る | `who` に `ai` のない操作を AI は押せず、`ai` だけの操作を人は押せない | AI は下書きまで。送った・OK は人の操作にする |
+| screen-create-fields | 守る | 自分の画面からは、`hands` の `create` にない欄を入れて作れない | |
+| computed-answer | 守る | 画面が見せた計算の答え（`computed`）が今と違えば止まる（409） | 答えに従って書くときは必ず添える |
+| create-any-field | 守らない | 本体の「作る」では、役割だけが書くはずの欄も、作る人が入れられる | OK の証拠を欄の値にしない。役割の操作で進んだ状態と履歴で示す |
+| field-follows-answer | 守らない | 正しい答えを添えても、一緒に書く欄がその答えと同じかは見ない | 食い違いを探す関数を作り、画面に出す |
+| compute-is-asked | 守らない | 答えを添えずに書いても止まらない。画面を通さず「OK は要らない」と書ける | 同じ。止める守りだと説明しない |
+| audience-hides-from-admins | 守らない | 「見られる人」に入れていない管理者とオーナーにも見える | お客さんにそのまま伝える |
+| role-holders-are-told | 守らない | 役割を持つ人みんなに「あなたの番」は届かない。`next_actor` の1人だけ | 承認する人を記録の欄に持ち、`hand_to` で渡す |
+| approval-prior | 守らない | 型の操作に `approval: prior` と書いても、承認のお願いは出ず、そのまま進む | 待つ状態と役割の操作で作る |
+| ai-step-for-the-desk | 守らない | AI の番は記録の `next_actor` か担当の PC だけで始まる。同じ係の人の PC では始まらない | 人が引き取る操作（「自分で書く」）を置く |
 
 ## 下見で再現できない操作
 

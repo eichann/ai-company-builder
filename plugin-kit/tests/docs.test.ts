@@ -4,7 +4,7 @@
  * could not be tested, and listed the first five bridge ops only).
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +13,7 @@ import { BRIDGE_OPS, COMPUTE_LIMITS } from '../src/contract'
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (...p: string[]) => readFileSync(join(KIT, ...p), 'utf8')
 const README = read('README.md')
-const TEMPLATES = ['README.md', 'CLAUDE.md'].map(f => [f, read('templates', 'plugin-repo', f)] as const)
+const TEMPLATES = ['README.md', 'CLAUDE.md', '.claude/skills/build-business-plugin/SKILL.md'].map(f => [f, read('templates', 'plugin-repo', f)] as const)
 
 test('画面から呼べる操作は、どれもキットの README で説明している', () => {
   for (const op of BRIDGE_OPS) assert.ok(README.includes(op), op)
@@ -35,4 +35,10 @@ test('README と雛形に書いたコマンドは、キットに実際にある'
 
 test('README に書いた業務の関数の上限は、本体の値と同じ', () => {
   assert.ok(README.includes(`\`reads\` は${COMPUTE_LIMITS.reads}つの型まで、1つの型は ${COMPUTE_LIMITS.rowsPerType} 件まで`))
+})
+
+test('雛形が指すキットのファイルは、どれも実際にある', () => {
+  for (const [file, text] of TEMPLATES) {
+    for (const m of text.matchAll(/\.\.\/core\/plugin-kit\/([\w./@-]+)/g)) assert.ok([m[1], `${m[1]}.ts`].some(f => existsSync(join(KIT, f))), `${file}: ${m[1]}`)
+  }
 })
