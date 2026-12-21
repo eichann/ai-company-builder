@@ -27,6 +27,7 @@ fields:
   next_step:     { label: 次の一歩, kind: text, source: server }
   seats:         { label: 席数, kind: number, source: server }
   amount:        { label: 金額, kind: number, source: server, money: true }
+  since:         { label: 始めた日, kind: date, source: server }
   owner:         { label: 責任者, kind: person, source: server }
   memo:          { label: メモ, kind: text, source: file }
 states: [open]
@@ -62,6 +63,11 @@ describe('how rules are written', () => {
     ['a value that is no option', one('{ probability: p90 }', '{ budget_known: true }'), /「probability」の値が、欄の種類（p10 \/ p70 \/ p80）と合いません/],
     ['a value of another kind', one('{ seats: { gte: "10" } }', '{ budget_known: true }'), /「seats」の値が、欄の種類（number）と合いません/],
     ['an empty value', one('{ probability: null }', '{ budget_known: true }'), /値が、欄の種類/],
+    ['a day that is none', one('{ probability: p80 }', '{ since: { gte: "2026-02-30" } }'), /「since」の値が、欄の種類（date）と合いません/],
+    ['a part of a yen', one('{ amount: 0.5 }', '{ budget_known: true }'), /「amount」の値が、欄の種類/],
+    ['blank text', one('{ next_step: " " }', '{ budget_known: true }'), /「next_step」の値が、欄の種類/],
+    ['rules with nothing in them', 'rules: {}', /rules は「決まりの名前/],
+    ['rules left empty', 'rules:', /rules は「決まりの名前/],
     ['a choice compared by size', one('{ probability: { gte: p70 } }', '{ budget_known: true }'), /大きさで比べられません/],
     ['a person compared with a value', one('{ probability: p80 }', '{ owner: suzuki }'), /値と比べられません。書けるのは \{ filled: true \}/],
     ['filled in when', one('{ seats: { filled: true } }', '{ budget_known: true }'), /when の「seats」に filled は書けません/],
@@ -115,6 +121,20 @@ describe('what a write is refused for', () => {
     expect(rulesBrokenBy(deal, OLD, { ...OLD, probability: 'p10' })).toEqual([])
   })
 
+  it('a rule of three conditions, two of them empty, can be filled one at a time; the one that decides it is judged whole', () => {
+    const three = typeOf('rules:\n  r: { when: { probability: p80, seats: { gte: 10 }, amount: { gte: 100 } }, need: { budget_known: true }, say: 見本 }')
+    const old = { probability: 'p80' }
+    expect(rulesBrokenBy(three, old, { ...old, seats: 20 })).toEqual([])
+    expect(brief(rulesBrokenBy(three, { ...old, seats: 20 }, { ...old, seats: 20, amount: 200 }))).toEqual([['r', 'budget_known:need']])
+    expect(brief(rulesBrokenBy(three, {}, old))).toEqual([['r', 'seats:undecided', 'amount:undecided', 'budget_known:need']])
+  })
+
+  it('a field wrong in one way is not made wrong in another', () => {
+    const few = { ...MET, seats: 5 }
+    expect(rulesBrokenBy(deal, few, { ...few, seats: 6 })).toEqual([])
+    expect(brief(rulesBrokenBy(deal, few, { ...few, seats: 150 }))).toEqual([['checked_first', 'seats:need']])
+  })
+
   it('moving into the rule, or undoing what met it, is refused', () => {
     expect(brief(rulesBrokenBy(deal, { probability: 'p10', budget_known: true }, { probability: 'p70', budget_known: true }))).toEqual([['checked_first', 'next_step:need', 'seats:need']])
     // Also a record that did not meet it before: its value is being chosen again now.
@@ -131,6 +151,7 @@ describe('a rule changed by a newer definition', () => {
     expect(loosenedRules(deal, typeOf(''))).toEqual([{ rule: 'checked_first', gone: true }, { rule: 'big_deal', gone: true }])
     expect(next('budget_known: true, ', '')).toEqual([{ rule: 'checked_first', gone: false }])
     expect(next('in: [p70, p80]', 'in: [p80]')).toEqual([{ rule: 'checked_first', gone: false }])
+    expect(next('probability: p80, amount', 'amount')).toEqual([{ rule: 'big_deal', gone: false }])
     expect(next('probability: p80, amount', 'probability: p80, seats: 3, amount')).toEqual([{ rule: 'big_deal', gone: false }])
   })
 

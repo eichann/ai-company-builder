@@ -85,7 +85,7 @@ export function compareVersions(before: VersionPackage, after: VersionPackage): 
     if (change.versionProblem) out.breaking.push(`型「${name}」: ${change.versionProblem}`)
     out.notes.push(...newAiTurns(name, type, next))
     for (const l of loosenedRules(type, next)) {
-      out.notes.push(`型「${name}」の決まり「${l.rule}」${l.gone ? 'がなくなり、守りが弱くなります' : 'が変わり、守りが弱くなることがあります'}（前は断られた物が通ります）`)
+      out.notes.push(`型「${name}」の決まり「${l.rule}」${l.gone ? 'がなくなり、守りが弱くなります（前は断られた物が通ります）' : 'が変わり、守りが弱くなることがあります（前は断られた物が通らないか、確かめてください）'}`)
     }
     for (const [action, def] of Object.entries(type.actions)) {
       const same = next.actions[action]

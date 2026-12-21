@@ -16,7 +16,8 @@
  *   the empty field is what is missing. With every field of `when` empty, or one that does not match, the rule does not
  *   speak.
  * - A write is refused for what it breaks, never for what was already so: a record of before the rule can still have
- *   its other fields changed, and be put right one field at a time.
+ *   its other fields changed, and be put right one field at a time. Choosing a value of `when` again, or filling the
+ *   last one that kept the rule undecided, is judged whole.
  *
  * Pure: the caller gives the values before and after, and is where refusing happens.
  */
@@ -60,16 +61,18 @@ const unique = (l: string[]) => [...new Set(l)]
 // eslint-disable-next-line no-control-regex
 const ONE_LINE = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]+$/
 
-function valueFits(f: FieldDef, v: Scalar): boolean {
+/** Whether a record could hold `v` in the field at all: a value it never can would make a rule nobody can meet. */
+function valueFits(f: FieldDef, v: Scalar, isDate: (v: unknown) => boolean): boolean {
   switch (f.kind) {
-    case 'number': return typeof v === 'number'
+    case 'number': return typeof v === 'number' && (!f.money || Number.isInteger(v))
+    case 'date': return isDate(v)
     case 'boolean': return typeof v === 'boolean'
     case 'choice': return typeof v === 'string' && (f.options ?? []).includes(v)
-    default: return typeof v === 'string' && v !== ''
+    default: return typeof v === 'string' && v.trim() !== ''
   }
 }
 
-function parseSide(where: string, side: 'when' | 'need', v: YamlValue | undefined, fields: Record<string, FieldDef>, err: (m: string) => void): RuleNeed[] {
+function parseSide(where: string, side: 'when' | 'need', v: YamlValue | undefined, fields: Record<string, FieldDef>, isDate: (v: unknown) => boolean, err: (m: string) => void): RuleNeed[] {
   if (!isYamlMap(v) || Object.keys(v).length === 0) { err(`${where}の ${side} は「欄の名前: 値」の形で、1つは書いてください`); return [] }
   const out: RuleNeed[] = []
   for (const [field, written] of Object.entries(v)) {
@@ -84,7 +87,7 @@ function parseSide(where: string, side: 'when' | 'need', v: YamlValue | undefine
     if (!COMPARABLE.includes(f.kind)) { err(`${where}の ${side} の「${field}」（${f.kind}）は値と比べられません${side === 'need' ? '。書けるのは { filled: true }（入っていること）だけです' : ''}`); continue }
     for (const c of parseComparisons(`${where}の ${side} `, field, written, err)) {
       const values = Array.isArray(c.value) ? c.value : [c.value]
-      if (!values.every(x => valueFits(f, x))) err(`${where}の ${side} の「${field}」の値が、欄の種類（${f.kind === 'choice' ? (f.options ?? []).join(' / ') : f.kind}）と合いません`)
+      if (!values.every(x => valueFits(f, x, isDate))) err(`${where}の ${side} の「${field}」の値が、欄の種類（${f.kind === 'choice' ? (f.options ?? []).join(' / ') : f.kind}）と合いません`)
       else if (!['eq', 'ne', 'in'].includes(c.op) && f.kind !== 'number' && f.kind !== 'date') err(`${where}の ${side} の「${field}」（${f.kind}）は大きさで比べられません（eq / ne / in で書いてください）`)
       else out.push({ field, ...c })
     }
@@ -92,10 +95,10 @@ function parseSide(where: string, side: 'when' | 'need', v: YamlValue | undefine
   return out
 }
 
-/** The rules as written, or undefined when there are none. Problems are said to `err`. */
-export function parseTypeRules(raw: YamlValue | undefined, fields: Record<string, FieldDef>, err: (m: string) => void): Record<string, TypeRule> | undefined {
-  if (raw === undefined || raw === null) return undefined
-  if (!isYamlMap(raw)) { err('rules は「決まりの名前: { when, need, say }」の形で書いてください'); return undefined }
+/** The rules as written, or undefined when the type has none. Problems are said to `err`; `isDate` is a date field's own check. */
+export function parseTypeRules(raw: YamlValue | undefined, fields: Record<string, FieldDef>, isDate: (v: unknown) => boolean, err: (m: string) => void): Record<string, TypeRule> | undefined {
+  if (raw === undefined) return undefined
+  if (!isYamlMap(raw) || Object.keys(raw).length === 0) { err('rules は「決まりの名前: { when, need, say }」の形で、1つは書いてください（決まりがないなら rules ごと書きません）'); return undefined }
   const names = Object.keys(raw)
   if (names.length > TYPE_RULES_MAX) err(`rules は ${TYPE_RULES_MAX} 個までです`)
   const out: Record<string, TypeRule> = {}
@@ -106,15 +109,15 @@ export function parseTypeRules(raw: YamlValue | undefined, fields: Record<string
     if (!isYamlMap(r)) { err(`${where}は { when, need, say } の形で書いてください`); continue }
     const keys = ['when', 'need', 'say']
     for (const k of Object.keys(r)) if (!keys.includes(k)) err(`${where}に知らない項目「${k}」があります`)
-    const when = parseSide(where, 'when', r.when, fields, err) as RuleWhen[]
-    const need = parseSide(where, 'need', r.need, fields, err)
+    const when = parseSide(where, 'when', r.when, fields, isDate, err) as RuleWhen[]
+    const need = parseSide(where, 'need', r.need, fields, isDate, err)
     const both = unique(need.map(n => n.field)).filter(f => when.some(w => w.field === f))
     if (both.length > 0) err(`${where}: 「${both.join('」「')}」が when と need の両方にあります。どちらか一方に書いてください`)
     const say = typeof r.say === 'string' ? r.say.trim() : ''
     if (say === '' || say.length > RULE_SAY_MAX || !ONE_LINE.test(say)) err(`${where}に say（どうすればよいか。1行、${RULE_SAY_MAX} 文字まで）を書いてください`)
     out[name] = { when, need, say }
   }
-  return names.length > 0 ? out : undefined
+  return out
 }
 
 /** The value as compared: nothing, blank text and an unreadable value are all empty. */
@@ -122,6 +125,8 @@ const valueOf = (values: Values, field: string): Scalar => {
   const v = own(values, field)
   return !isScalar(v) || (typeof v === 'string' && v.trim() === '') ? null : v
 }
+
+const needMet = (n: RuleNeed, v: Scalar): boolean => (n.op === 'filled' ? v !== null : holds(n, v))
 
 function gapsOf(type: RuledType, rule: TypeRule, values: Values): RuleGap[] {
   const gap = (field: string, why: RuleGap['why'], want: RuleGap['want']): RuleGap => {
@@ -134,9 +139,7 @@ function gapsOf(type: RuledType, rule: TypeRule, values: Values): RuleGap[] {
   if (rule.when.some(w => !empty.includes(w.field) && !holds(w, valueOf(values, w.field)))) return []
   const missing = unique(rule.need.map(n => n.field)).flatMap(field => {
     const wanted = rule.need.filter(n => n.field === field)
-    const v = valueOf(values, field)
-    const met = wanted.every(n => (n.op === 'filled' ? v !== null : holds(n, v)))
-    return met ? [] : [gap(field, 'need', wanted.map(({ op, value }) => ({ op, value }) as RuleGap['want'][number]))]
+    return wanted.every(n => needMet(n, valueOf(values, field))) ? [] : [gap(field, 'need', wanted.map(({ op, value }) => ({ op, value }) as RuleGap['want'][number]))]
   })
   return [...empty.map(f => gap(f, 'undecided', [])), ...missing]
 }
@@ -149,15 +152,22 @@ export function unmetRules(type: RuledType, values: Values): BrokenRule[] {
   })
 }
 
+/** What of `need` these values do not meet, comparison by comparison. */
+const unmetNeeds = (rule: TypeRule, values: Values): string[] => rule.need.filter(n => !needMet(n, valueOf(values, n.field))).map(n => JSON.stringify(n))
+
+/** Whether the write breaks a rule its record does not meet after it, or only leaves (or mends a part of) what was so before. */
+function breaks(type: RuledType, rule: TypeRule, before: Values, after: Values): boolean {
+  if (gapsOf(type, rule, before).length === 0) return true
+  const chosen = rule.when.map(w => w.field).filter(f => valueOf(before, f) !== valueOf(after, f))
+  const undecided = rule.when.some(w => valueOf(after, w.field) === null)
+  if (chosen.some(f => !undecided || valueOf(before, f) !== null)) return true
+  const already = new Set(unmetNeeds(rule, before))
+  return unmetNeeds(rule, after).some(n => !already.has(n))
+}
+
 /** The rules this write breaks (`before` null: the record is being made): those not met after it, but for what was already so. */
 export function rulesBrokenBy(type: RuledType, before: Values | null, after: Values): BrokenRule[] {
-  return unmetRules(type, after).filter(b => {
-    if (before === null) return true
-    const r = (type.rules as Record<string, TypeRule>)[b.rule]
-    if (r.when.some(w => valueOf(before, w.field) !== valueOf(after, w.field))) return true
-    const already = new Set(gapsOf(type, r, before).map(g => g.field))
-    return b.missing.some(g => !already.has(g.field))
-  })
+  return unmetRules(type, after).filter(b => before === null || breaks(type, (type.rules as Record<string, TypeRule>)[b.rule], before, after))
 }
 
 const asList = (c: Omit<RuleNeed, 'field'>) => (c.op === 'eq' ? [c.value] : c.op === 'in' ? (c.value as Scalar[]) : null)
@@ -175,7 +185,9 @@ export function loosenedRules(prev: Pick<RuledType, 'rules'>, next: Pick<RuledTy
   return Object.entries(prev.rules ?? {}).flatMap(([rule, before]): Array<{ rule: string; gone: boolean }> => {
     const after = own(next.rules ?? {}, rule)
     if (!after) return [{ rule, gone: true }]
+    // A field of `when` gone too: empty, it kept the rule undecided, and so refused.
     const same = before.need.every(n => after.need.some(m => within(m, n))) && after.when.every(w => before.when.some(b => within(b, w)))
+      && before.when.every(b => after.when.some(w => w.field === b.field))
     return same ? [] : [{ rule, gone: false }]
   })
 }

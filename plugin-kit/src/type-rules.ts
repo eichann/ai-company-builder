@@ -24,7 +24,7 @@ export function unmetLines(types: Record<string, TypeDefinition>, data: Pick<Sam
   const unmet = unmetRecords(types, data)
   const count = new Set(unmet.map(u => u.id)).size
   return [
-    `決まり（rules）に合っていない今の記録 ${count}件（見本の会社で）${count > 0 ? '。このままでは断られません。決まりに関わる欄を変える時に、足りない欄を聞かれます' : ''}`,
+    `決まり（rules）に合っていない今の記録 ${count}件（見本の会社で）${count > 0 ? '。このままでは断られません。決まりに関わる欄を変える時は、足りない欄があると断られることがあります' : ''}`,
     ...unmet.slice(0, SHOWN).map(u => `- 「${u.title}」（${u.id}）: 決まり「${u.rule}」に ${u.missing.join('・')} が足りません`),
     ...(unmet.length > SHOWN ? [`- ほか ${unmet.length - SHOWN} 件`] : []),
   ]
@@ -32,8 +32,8 @@ export function unmetLines(types: Record<string, TypeDefinition>, data: Pick<Sam
 
 /** Fields a rule asks for that no action of the type sets: a person told to fill them would have no way to. */
 export function unreachableNeeds(manifest: Pick<PluginManifest, 'uses'>, t: TypeDefinition): Array<{ rule: string; fields: string[] }> {
-  // What an outside tool brings in may fill any field.
-  if (manifest.uses) return []
+  // What an outside tool brings into this type may fill any field.
+  if (Object.values(manifest.uses?.objects ?? {}).some(o => o.recordType === t.name)) return []
   const settable = new Set(Object.values(t.actions).flatMap(a => Object.keys(a.args)))
   return Object.entries(t.rules ?? {}).flatMap(([rule, r]) => {
     const fields = [...new Set(r.need.map(n => n.field))].filter(f => !settable.has(f))

@@ -1167,7 +1167,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
   }
   if (Object.keys(actions).length > 0 && states.length === 0) err('操作があるときは states を書いてください')
 
-  const rules = opts.rules ? parseTypeRules(raw.rules, fields, err) : undefined
+  const rules = opts.rules ? parseTypeRules(raw.rules, fields, isDateValue, err) : undefined
 
   if (errors.length > 0) return { ok: false, errors }
   return {
