@@ -1,4 +1,4 @@
-/* acb-kit part: copy 1.0.0 needs base>=1.0 table>=1.2 parts.css>=1.4 */
+/* acb-kit part: copy 1.0.0 needs base>=1.0 table>=1.3 parts.css>=1.4 */
 // A button that copies a table's rows for a spreadsheet: those the table was given, in the order shown now, also the
 // ones not drawn. Files cannot be saved from a plugin's screen, so this is also the way to print or keep a list.
 //

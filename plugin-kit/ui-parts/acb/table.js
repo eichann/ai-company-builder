@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.2.0 needs base>=1.0 parts.css>=1.0 */
+/* acb-kit part: table 1.3.0 needs base>=1.0 parts.css>=1.0 */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
