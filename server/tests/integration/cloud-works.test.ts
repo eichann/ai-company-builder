@@ -318,22 +318,35 @@ describe('できたものを読める人', () => {
     db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('cw-r-secret', 'cw-r-secret-bob')`).run(CO)
     db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret', 'cw-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret-bob', 'cw-s-secret', 'user', 'u-cw-bob', 1, 0, ?)`).run(CO, TS)
     const w = await work({ inputs: ['人事部/秘密'], checker: 'u-cw-bob' })
     await works.sweep(CO)
     const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
     expect(ok(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '秘密の資料のまとめ' }))).toBeTruthy()
     const bob = { companyId: CO, userId: 'u-cw-bob', role: 'member' as const }
     expect(ok(works.get(alice, w.id))).toMatchObject({ result: '秘密の資料のまとめ' })
+    expect(ok(works.get(bob, w.id))).toMatchObject({ state: 'check', result: '秘密の資料のまとめ' })
+    // Bob is taken out of the folder: he no longer reads what was made from it.
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret-bob'`).run(CO)
     expect(ok(works.get(bob, w.id))).toMatchObject({ state: 'check', result: null })
-    // Bob is let into the folder: now he reads what was made from it.
-    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret-bob', 'cw-s-secret', 'user', 'u-cw-bob', 1, 0, ?)`).run(CO, TS)
-    expect(ok(works.get(bob, w.id))).toMatchObject({ result: '秘密の資料のまとめ' })
-    // Alice is taken out of the folder: she no longer reads what was made from it either (on her list or her phone).
-    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+    expect(ok(works.list(bob, 'check')).works.find(x => x.id === w.id)).toMatchObject({ result: null })
+    // Alice is taken out of the folder too: she no longer reads it either (on her list or her phone).
+    expect(ok(works.list(alice, 'mine')).works.find(x => x.id === w.id)).toMatchObject({ result: '秘密の資料のまとめ' })
+    db.prepare(`UPDATE scope_rules SET can_read = 0 WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', result: null })
     expect(ok(works.list(alice, 'mine')).works.find(x => x.id === w.id)).toMatchObject({ result: null })
-    expect(ok(works.list(bob, 'check')).works.find(x => x.id === w.id)).toMatchObject({ result: '秘密の資料のまとめ' })
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
+  })
+
+  it('確かめる人が仕事のフォルダを読めないなら、クラウドは仕事を引き受けない（できても見せられない物を作らない）', async () => {
+    db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-bob', 'u-cw-bob', ?, 'member', ?, ?)`).run(CO, TS, TS)
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('cw-r-secret', 'cw-r-secret-bob')`).run(CO)
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret', 'cw-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    await work({ inputs: ['人事部/秘密'], checker: 'u-cw-bob' })
+    await works.sweep(CO)
+    expect(await runs.claim(creds(starter.asked[0].pass))).toMatchObject({ ok: false, body: { code: 'DELIVERY_GONE' } })
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
   })
 })
 
@@ -408,7 +421,9 @@ describe('実行係が読むのは、できたものを読む人みんなが読�
     const { r, pass } = await runWork(bob.userId)
     db.prepare(`DELETE FROM memberships WHERE company_id = ? AND user_id = 'u-cw-bob'`).run(CO)
     try {
-      expect(await r.workFiles(pass, 'content', '総務/規程.md', 1)).toMatchObject({ ok: false, body: { code: 'FILE_NOT_READABLE' } })
+      const read = await r.workFiles(pass, 'content', '総務/規程.md', 1)
+      expect(read.ok).toBe(false)
+      expect(JSON.stringify(read)).not.toContain('総務の規程')
     } finally {
       db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-bob', 'u-cw-bob', ?, 'member', ?, ?)`).run(CO, TS, TS)
     }

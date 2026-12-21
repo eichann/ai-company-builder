@@ -409,6 +409,14 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (member === null) return null
       const seen = view(row, member)
       if (seen.inputsHidden > 0) return null
+      // Its checker (if another) is to read what the run makes: one who left or does not read every folder now would never
+      // see it, and the runner reads only what they read too — no turn either (Codex on this PR).
+      if (row.checkerId !== row.userId) {
+        const checker = deps.memberOf?.(companyId, row.checkerId) ?? null
+        if (checker === null) return null
+        const checkerReads = readerOf(checker)
+        if (!row.inputs.every(p => checkerReads.file(p))) return null
+      }
       const progress = row.progressDone === null ? null : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
       return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress }
     },
