@@ -22,7 +22,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, PLUGIN_BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  BRIDGE_OPS, PLUGIN_BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
@@ -107,6 +107,7 @@ export function typeNameMatch(message: string, manifestText: string): string {
 }
 
 /** A person on a plugin's screen: the call its bridge makes. */
+const RUN_OP_NAMES: readonly string[] = Object.keys(RUN_OPS)
 const ON_SCREEN = { from: 'plugin', by: 'person' } as const
 
 const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
@@ -335,9 +336,12 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     // The kit's own bridge part defines `call`; it makes no call of its own.
     if (f.path === 'ui/acb-bridge.js') continue
     const unnamed: number[] = []
+    // Runs (acb.runs, or their ops by name): the kit's preview and demo play them; the app does not have them yet.
+    const runOps: number[] = [...code.matchAll(/\bacb\.runs\.[a-z]+\s*\(/g)].map(m => lineOf(m.index ?? 0))
     for (const c of uiCalls(f.path, code)) {
       const where = `${c.file}:${c.line}`
       if (c.op === null) { unnamed.push(c.line); continue }
+      if (RUN_OP_NAMES.includes(c.op)) { runOps.push(c.line); continue }
       if (!BRIDGE_OPS.includes(c.op)) {
         out.push({ rule: 'ui-op', severity: 'error', where, message: `「${c.op}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })
         continue
@@ -369,6 +373,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         }
       }
     }
+    if (runOps.length > 0) out.push({ rule: 'ui-op', severity: 'info', where: `${f.path}:${runOps[0]}`, message: `AI の実行（acb.runs）は、まだアプリにありません。キットの下見とデモ（台本の runs）でだけ動きます。アプリに入るのは、実行の仕組みができてアプリを出した後です（同じ約束のまま動きます）` })
     out.push(...unnamedOpFindings(f.path, text, unnamed, screenBridge))
   }
   return out

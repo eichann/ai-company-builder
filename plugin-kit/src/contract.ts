@@ -35,6 +35,6 @@ export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
 export {
-  RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
+  RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
 } from '../../shared/core/run-events'
 export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'
