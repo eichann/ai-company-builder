@@ -1,6 +1,6 @@
 /** An option or a state added in a newer version that a 業務の関数 leaves out (src/left-out-choices.ts): what is said for certain, what is asked, and what is not said. */
 import { strict as assert } from 'node:assert'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
@@ -32,13 +32,17 @@ test('前からの選択肢に全部行がある表に、足した選択肢の�
   assert.match(found[0].message, /「確度」（confidence）の選択肢 「d」 の行がありません/)
 })
 
-test('言い切れない表は「確かめてください」と分ける: 前から otherwise に任せた物がある・その欄を見ない行がある・同じ名前の欄がほかの型にもある', () => {
+test('言い切れない表は「確かめてください」と分ける: 前から otherwise に任せた物がある・その欄を見ない行がある・前からの行もほかの入力を見る・同じ名前の欄がほかの型にもある（そちらも増えた時も）', () => {
   const after = dealWith({ options: ['d'] })
   const other = { note: { ...deal, name: 'note', fields: { confidence: deal.fields.confidence } } }
   for (const found of [
     said(table([eq('a'), eq('b')]), after),
     said(table([eq('a'), eq('b'), eq('c'), [{ input: 'amount', op: 'gt', value: 10 }]]), after),
     said(table([eq('a'), eq('b'), eq('c')]), { ...after, ...other }, {}, { ...dealWith({}), ...other }),
+    // The other type grew too: still not known which one the table is for.
+    said(table([eq('a'), eq('b'), eq('c')]), { ...after, note: { ...other.note, fields: { confidence: { ...deal.fields.confidence, options: ['a', 'b', 'c', 'e'] } } } }, {}, { ...dealWith({}), ...other }).filter(f => f.message.includes('型「deal」')),
+    // Every earlier option's row also asks something of another input: they reach otherwise too.
+    said(table(['a', 'b', 'c'].map(v => [...eq(v), { input: 'amount', op: 'gt' as const, value: 0 }])), after),
   ]) assert.deepEqual(found.map(f => [f.certain, f.message.startsWith('確かめてください')]), [[false, true]])
 })
 
@@ -113,7 +117,7 @@ function sideBySide(): { root: string; before: string; after: string } {
   return { root, before, after }
 }
 
-test('check は隣の前の版と比べ、言い切れる漏れは「確かめる」、読めない前の版はそう言う。最初の版には何も言わない', () => {
+test('check は隣の前の版と比べ、言い切れる漏れは「確かめる」、読めない・開けない前の版はそう言う。最初の版には何も言わない', () => {
   const { root, before, after } = sideBySide()
   try {
     const of = (dir: string) => checkFolder(dir).findings.filter(f => f.rule === 'left-out-choice').map(f => `${f.severity} ${f.where}`)
@@ -121,6 +125,9 @@ test('check は隣の前の版と比べ、言い切れる漏れは「確かめ�
     assert.deepEqual(of(before), [])
     writeFileSync(join(before, 'plugin.yaml'), 'id: [')
     assert.deepEqual(of(after), [`info ${basename(before)}`])
+    // A folder it may not open is said the same way, not a stop of the whole check.
+    chmodSync(before, 0o000)
+    try { assert.deepEqual(of(after), [`info ${basename(before)}`]) } finally { chmodSync(before, 0o755) }
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

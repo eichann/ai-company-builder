@@ -39,6 +39,7 @@ import {
   BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
+import { basename } from 'node:path'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
@@ -88,14 +89,16 @@ function leftOutFindings(dir: string, now: CheckResult): Finding[] {
   if (!now.manifest || !now.manifest.compute) return []
   const earlierDir = versionBefore(dir)
   if (!earlierDir) return []
-  const earlier = readPackageFolder(earlierDir)
-  const parsed = earlier.manifest === null ? null
+  const name = basename(earlierDir)
+  let earlier: PackageFiles | null = null
+  try { earlier = readPackageFolder(earlierDir) } catch { /* said below, like a package that does not parse */ }
+  const parsed = !earlier || earlier.manifest === null ? null
     : validatePluginPackage({ manifest: earlier.manifest, types: earlier.types, mapping: earlier.mapping, steps: earlier.steps, ui: earlier.ui, functions: earlier.functions, typeRules: true })
   if (!parsed?.ok) {
-    return [{ rule: 'left-out-choice', severity: 'info', where: earlier.folderName, message: '前の版を読めないので、新しく足した選択肢や状態が計算から抜けていないかは確かめていません' }]
+    return [{ rule: 'left-out-choice', severity: 'info', where: name, message: '前の版を読めないので、新しく足した選択肢や状態が計算から抜けていないかは確かめていません' }]
   }
   return leftOutChoices(parsed.value, { manifest: now.manifest, types: now.types, functions: now.pkg.functions })
-    .map((l): Finding => ({ rule: 'left-out-choice', severity: l.certain ? 'warning' : 'info', where: l.where, message: `${earlier.folderName} から: ${l.message}` }))
+    .map((l): Finding => ({ rule: 'left-out-choice', severity: l.certain ? 'warning' : 'info', where: l.where, message: `${name} から: ${l.message}` }))
 }
 
 export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckResult {

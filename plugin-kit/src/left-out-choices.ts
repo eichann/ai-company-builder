@@ -44,9 +44,13 @@ function grown(before: Record<string, TypeDefinition>, after: Record<string, Typ
 const listed = (g: Grown, values: string[]) => `${g.what} ${values.map(g.shown).join('・')}`
 
 type Table = Extract<PluginCompute['rule'], { kind: 'table' }>
-/** Whether a row of the table picks `value` of `input` by its conditions on that input (the core's own comparing). */
-const picked = (rule: Table, input: string, value: string): boolean => rule.rows.some(r => {
+/**
+ * Whether a row of the table picks `value` of `input` by its conditions on that input (the core's own comparing).
+ * `alone`: only by a row with no condition on another input, so that the value never reaches `otherwise`.
+ */
+const picked = (rule: Table, input: string, value: string, alone = false): boolean => rule.rows.some(r => {
   const when = r.when.filter(c => c.input === input)
+  if (alone && when.length !== r.when.length) return false
   return when.length > 0 && runTable({ kind: 'table', rows: [{ when, then: { hit: true } }], otherwise: { hit: false } }, { [input]: value }).hit === true
 })
 
@@ -59,10 +63,10 @@ function inTable(name: string, c: PluginCompute, rule: Table, changes: Grown[], 
     return own.flatMap(g => {
       const missed = g.added.filter(v => !picked(rule, input, v))
       if (missed.length === 0) return []
-      // Another type's field of the same name and values that did not grow may be the one meant.
-      const others = now.some(x => x.field === input && x.type !== g.type && written.every(v => x.values.includes(String(v))) && !changes.some(o => o.type === x.type && o.field === x.field))
+      // Another type's field of the same name and values may be the one meant, grown or not.
+      const others = now.some(x => x.field === input && x.type !== g.type && written.every(v => x.values.includes(String(v))))
       const everyRow = rule.rows.every(r => r.when.some(w => w.input === input))
-      const certain = !others && everyRow && g.before.length > 1 && g.before.every(v => picked(rule, input, v))
+      const certain = !others && everyRow && g.before.length > 1 && g.before.every(v => picked(rule, input, v, true))
       const where = `plugin.yaml: compute.${name}`
       return [{ certain, where, message: certain
         ? `表「${c.label}」に、新しく足した${listed(g, missed)} の行がありません。前からの選択肢には全部行があるので、これだけが「どれにも当たらない時」（otherwise）の答えになります。行を足してください`
