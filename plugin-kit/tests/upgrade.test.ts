@@ -63,8 +63,17 @@ test('新しい版で操作を消した・引数を消した・足した・メ�
   assert.match(compareDeal(['who: [assignee, ai], args: { next_step: text }', 'who: [assignee, ai], links: [customer]']).breaking.join('\n'), /型「deal」の操作「set_next」: 引数「next_step」を消しています/)
   const linking = nextVersion(SAMPLE_DIR, { 'types/deal.md': [[SET_CONFIDENCE, SET_CONFIDENCE.replace('via:', 'links: [customer], via:')]] })
   assert.match(compareVersions(packageOf(linking), packageOf(SAMPLE_DIR)).breaking.join('\n'), /型「deal」の操作「set_confidence」: 決められるつながりから「customer」を消しています/)
-  assert.match(compareDeal(REASON_FIELD, [LOSE, LOSE.replace('note: required', 'note: required, args: { lost_reason: text }')]).breaking.join('\n'), /型「deal」の操作「lose」: 引数「lost_reason」を足しています/)
+  assert.match(compareDeal(REASON_FIELD, [LOSE, LOSE.replace('note: required', 'note: required, args: { lost_reason: text }')]).breaking.join('\n'), /型「deal」の操作「lose」: 必須の引数「lost_reason」を足しています/)
   assert.match(compareDeal(['decision: true, via: [screen, plugin] }\n  lose', 'decision: true, note: required, via: [screen, plugin] }\n  lose']).breaking.join('\n'), /型「deal」の操作「win」: メモ（note）を必須に/)
+})
+
+test('省いてよい引数を足す・省いてよくするのは止めず、省けなくするのは止める', () => {
+  const lose = (args: string) => [REASON_FIELD, [LOSE, LOSE.replace('note: required', `note: required, args: { lost_reason: text }${args}`)]] as Array<[string, string]>
+  const optional = lose(', optional: [lost_reason]')
+  assert.deepEqual(compareDeal(...optional).breaking, [])
+  const [required, may] = [lose(''), optional].map(edits => packageOf(nextVersion(SAMPLE_DIR, { 'types/deal.md': edits })))
+  assert.deepEqual(compareVersions(required, may).breaking.filter(b => b.includes('引数')), [])
+  assert.match(compareVersions(may, required).breaking.join('\n'), /型「deal」の操作「lose」: 引数「lost_reason」を省けなくしています/)
 })
 
 test('型の版の番号を上げ忘れた変更と、消したつなぎ先への操作も落とす', () => {

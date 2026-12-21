@@ -4,15 +4,15 @@
  *
  * The types are compared by the core's own rule (`compareTypeDefinitions`: what the server refuses at the version
  * change). It does not look inside an action that stays, so that part is compared here, each finding naming the
- * action: an argument removed or added (the engine requires every argument, and going back to the old version does not
- * take the type back, so the old way of calling stops working on both versions), a note that became required, a
+ * action: an argument removed, a required one added, or one that may no longer be left out (going back to the old version
+ * does not take the type back, so the old way of calling stops working on both versions), a note that became required, a
  * plugin operation removed.
  *
  * Narrowed `who` / `from` / `via`, or another `to`, may be meant: said (`notes`), never a stop. So is a state that
  * becomes the AI's turn (one action only the AI may do, starting there, is enough): the records the company already has
  * in it are the AI's at the change, and those of a request type (`work`) leave the 「あなたの番」 they were on.
  */
-import { aiTurnStates, compareTypeDefinitions, implementsInterface, viaOf, type ActionDef, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
+import { aiTurnStates, compareTypeDefinitions, implementsInterface, mayLeaveOut, viaOf, type ActionDef, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
 
 export interface VersionPackage { manifest: PluginManifest; types: Record<string, TypeDefinition> }
 export interface VersionComparison {
@@ -42,7 +42,11 @@ function compareAction(where: string, before: ActionDef, after: ActionDef): Vers
     breaking.push(`${where}: 決められるつながりから「${link}」を消しています。前の画面や AI はこのつながりを渡してきます`)
   }
   for (const arg of missing(Object.keys(after.args), Object.keys(before.args))) {
-    breaking.push(`${where}: 引数「${arg}」を足しています。引数はいつも必須なので、前からのやり方では断られます（前の版に戻しても型は戻りません）。新しい操作を別に作ってください`)
+    if (mayLeaveOut(after, arg)) continue
+    breaking.push(`${where}: 必須の引数「${arg}」を足しています。前からのやり方では断られます（前の版に戻しても型は戻りません）。optional に書いて省けるようにするか、新しい操作を別に作ってください`)
+  }
+  for (const arg of Object.keys(before.args).filter(a => mayLeaveOut(before, a) && Object.hasOwn(after.args, a) && !mayLeaveOut(after, a))) {
+    breaking.push(`${where}: 引数「${arg}」を省けなくしています。前からのやり方（省く呼び方）では断られます（前の版に戻しても型は戻りません）`)
   }
   if (after.note === 'required' && before.note !== 'required') {
     breaking.push(`${where}: メモ（note）を必須にしています。前からのやり方（メモなし）では断られます`)
