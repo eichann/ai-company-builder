@@ -118,7 +118,7 @@ test('出来事は間を置いて順に出て、問いで止まり、1回だけ�
   const { call, data, code, start, tick } = setup()
   const { runId } = await start()
   const read = async (after = 0) => data<{ events: RunEvent[]; state: string }>(await call('runs.events', { runId, after, version: 1 }))
-  assert.deepEqual(kinds((await read()).events), ['started'])
+  assert.deepEqual(kinds((await read()).events), ['run_started'])
   tick(500)
   assert.deepEqual(kinds((await read(1)).events), ['activity'])
   tick(500)
@@ -158,7 +158,7 @@ test('確かめは本体のシートが開き、画面の答えでは閉じず�
   await step(100)
   const all = player.all()[0]
   assert.equal(all.state, 'ended')
-  assert.deepEqual(kinds(all.events).slice(-3), ['confirm', 'confirmed', 'finished'])
+  assert.deepEqual(kinds(all.events).slice(-3), ['confirm', 'confirmed', 'run_done'])
   assert.deepEqual(runEventsProblems(all.events), [])
 })
 
@@ -170,7 +170,7 @@ test('下書きを捨てると cancelled になり、その枝へ進む', async 
   await step(100, 4)
   assert.ok((await player.settle(runId, waitOf('confirm'), 'discarded')).ok)
   await step(100)
-  assert.deepEqual(kinds(player.all()[0].events).slice(-4), ['confirm', 'cancelled', 'said_ai', 'finished'])
+  assert.deepEqual(kinds(player.all()[0].events).slice(-4), ['confirm', 'cancelled', 'said_ai', 'run_done'])
   assert.deepEqual(runEventsProblems(player.all()[0].events), [])
 })
 
@@ -185,13 +185,13 @@ test('止めると何も出なくなり、確かめは開いたまま（送っ�
   assert.equal(player.all()[0].state, 'stopped')
   assert.ok((await player.settle(runId, waitOf('confirm'), 'discarded')).ok)
   await step(10_000)
-  assert.deepEqual(kinds(player.all()[0].events).slice(-3), ['confirm', 'stopped', 'cancelled'])
+  assert.deepEqual(kinds(player.all()[0].events).slice(-3), ['confirm', 'run_stopped', 'cancelled'])
   assert.deepEqual(runEventsProblems(player.all()[0].events), [])
   // Going on is the core's: the screen has no op for it; the core's resume lets the rest out.
   assert.equal(code(await call('runs.resume', { runId })), 'UNKNOWN_OP')
   assert.ok(player.resume(runId).ok)
   await step(100, 2)
-  assert.deepEqual(kinds(player.all()[0].events).slice(-4), ['cancelled', 'resumed', 'said_ai', 'finished'])
+  assert.deepEqual(kinds(player.all()[0].events).slice(-4), ['cancelled', 'run_resumed', 'said_ai', 'run_done'])
   assert.deepEqual(runEventsProblems(player.all()[0].events), [])
 })
 
@@ -218,7 +218,7 @@ test('隠れた出来事が多くても、画面に渡す出来事が答えの�
   now += 1
   const read = await player.events(r.runId, 'u-tamura', 1, 1, 'screen')
   assert.ok(read.ok)
-  assert.deepEqual(kinds(read.events), ['finished'])
+  assert.deepEqual(kinds(read.events), ['run_done'])
 })
 
 test('シートを開けない時は opened: false。AI の作業が書けない・落ちた時は、実行は失敗で終わる', async () => {
@@ -235,7 +235,7 @@ test('シートを開けない時は opened: false。AI の作業が書けない
   broken.data(await broken.call('runs.answer', { runId: b.runId, waitId: broken.waitOf('ask'), choice: 'one' }))
   await broken.step(100, 3)
   const last = broken.player.all()[0].events.at(-1)!
-  assert.equal(last.kind, 'failed')
+  assert.equal(last.kind, 'run_failed')
   assert.match((last as { text: string }).text, /書けません/)
 })
 
@@ -244,7 +244,7 @@ test('メールを読む実行（封をした実行）の画面には中身が�
   const { runId } = await start()
   await step(1000)
   const seen = data<{ events: RunEvent[] }>(await call('runs.events', { runId, after: 0, version: 1 })).events
-  assert.deepEqual(kinds(seen), ['started'])
+  assert.deepEqual(kinds(seen), ['run_started'])
   assert.equal(code(await call('runs.answer', { runId, waitId: waitOf('ask'), choice: 'two' })), 'RUN_NOT_WAITING')
   // The core answers it (the person, in the core's own place).
   assert.ok((await player.answer(runId, waitOf('ask'), { choice: 'two' }, { by: null, from: 'core' })).ok)
@@ -282,15 +282,15 @@ function watchHarness(answers: Array<{ ok: boolean; data?: unknown; error?: { co
 test('acb.runs.watch: 1つずつ順に渡し、知らない種類は notYet、止めている間も読み、終わって読み切ったら止まる。直らない断りでも止まる', async () => {
   const ev = (seq: number, kind: string) => ({ seq, at: 'x', runId: 'r', kind })
   const h = watchHarness([
-    { ok: true, data: { events: [ev(1, 'started'), ev(2, 'wait_for_reply')], state: 'running', retryAfterMs: 300 } },
-    { ok: true, data: { events: [ev(2, 'wait_for_reply'), ev(3, 'stopped')], state: 'stopped', retryAfterMs: 300 } },
-    { ok: true, data: { events: [ev(4, 'resumed'), ev(5, 'finished')], state: 'ended', retryAfterMs: 300 } },
+    { ok: true, data: { events: [ev(1, 'run_started'), ev(2, 'wait_for_reply')], state: 'running', retryAfterMs: 300 } },
+    { ok: true, data: { events: [ev(2, 'wait_for_reply'), ev(3, 'run_stopped')], state: 'stopped', retryAfterMs: 300 } },
+    { ok: true, data: { events: [ev(4, 'run_resumed'), ev(5, 'run_done')], state: 'ended', retryAfterMs: 300 } },
     { ok: true, data: { events: [], state: 'ended', retryAfterMs: 300 } },
   ])
   const got: Array<{ kind: string; notYet?: boolean }> = []
   h.acb.runs.watch('r', e => got.push(e as { kind: string }))
   for (let i = 0; i < 6; i++) { await h.flush(); const t = h.timers.shift(); if (t) t() }
-  assert.deepEqual(got.map(e => e.notYet ? `${e.kind}?` : e.kind), ['started', 'wait_for_reply?', 'stopped', 'resumed', 'finished'])
+  assert.deepEqual(got.map(e => e.notYet ? `${e.kind}?` : e.kind), ['run_started', 'wait_for_reply?', 'run_stopped', 'run_resumed', 'run_done'])
   assert.equal(h.calls.length, 4, 'reads on while stopped, stops once ended and read to the last')
   assert.equal((h.calls[1] as { args: { after: number } }).args.after, 2)
 

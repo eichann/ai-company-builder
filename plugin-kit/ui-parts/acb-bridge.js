@@ -41,7 +41,7 @@ window.acb = (() => {
 window.acb.runs = (() => {
   const VERSION = 1
   // The kinds of version 1. A kind outside it reaches `onEvent` as { kind, notYet: true } (draw nothing, or a quiet line).
-  const KNOWN = ['started', 'activity', 'said_ai', 'show', 'ask', 'answered', 'deliverable', 'confirm', 'confirm_unsure', 'confirmed', 'cancelled', 'milestone', 'stopped', 'resumed', 'finished', 'failed']
+  const KNOWN = ['run_started', 'activity', 'said_ai', 'show', 'ask', 'answered', 'deliverable', 'confirm', 'confirm_unsure', 'confirmed', 'cancelled', 'milestone', 'run_stopped', 'run_resumed', 'run_done', 'run_failed']
   // Refusals that asking again will not change (the run is not this person's, the app has no runs yet): stop reading.
   const FINAL = ['PLUGIN_BRIDGE_REFUSED', 'UNKNOWN_OP', 'BAD_REQUEST']
   const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')
