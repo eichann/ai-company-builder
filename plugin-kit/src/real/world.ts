@@ -49,6 +49,10 @@ export interface RealWorldOptions {
   log?: (line: string) => void
 }
 
+/** The temporary folders of this process's test companies: gone with it, a signal's stop included (after its servers, processes.ts). */
+const ownHomes = new Set<string>()
+process.on('exit', () => { for (const d of ownHomes) rmSync(d, { recursive: true, force: true, maxRetries: 3 }) })
+
 export interface RealWorld {
   base: string
   companyId: string
@@ -97,6 +101,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const versionDirs = [opts.pluginDir, ...(opts.otherVersionDirs ?? [])].map(d => resolve(d))
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
+  if (!opts.home) ownHomes.add(home)
   const dirs = { data: join(home, 'data'), saved: join(home, 'data-start'), shelf: join(home, 'shelf'), secrets: join(home, 'secrets') }
   const kekFile = join(dirs.secrets, 'kek')
   const seedFile = join(dirs.secrets, 'sink-seed.json')
@@ -423,6 +428,8 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
           if (!f || f.source !== 'server' || v === null || v === undefined) continue
           // Money is written only through an approval request, never at creation (the core refuses it).
           if (f.money) { i.notes.push(`${rec.id} のお金の欄「${name}」は入れていません（お金は承認のお願いを通してだけ書けます）`); continue }
+          // Likewise a field its type says is not given at creation (`on_create: refuse`): an action sets it afterwards.
+          if (f.onCreate) { i.notes.push(`${rec.id} の欄「${name}」は入れていません（作る時に入れられない欄です。確かめる時は、型の操作で入れてください）`); continue }
           fields[name] = valueOf(f.kind, v)
         }
         const links = Object.fromEntries(Object.entries(rec.links ?? {}).map(([name, t]) => [name, Array.isArray(t) ? t.map(x => recordIds[x]) : recordIds[t]]))

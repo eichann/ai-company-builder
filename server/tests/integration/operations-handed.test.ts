@@ -252,3 +252,26 @@ describe('作った記録が消された後に、同じ頼みの番号でもう�
     expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n).toBe(n)
   })
 })
+
+/** The type in force from here on: `field` marked `on_create: refuse`, as a later version of the plugin's type says it. */
+async function markNotOnCreate(company: string, field: string): Promise<void> {
+  const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+  const { canonicalTypeJson } = await import('../../../shared/core/record-types')
+  const records = sqliteCompanyData(db).forCompany(company).records
+  const def = services.records.typeOf({ companyId: company, userId: member.userId, role: 'member' }, 'deal')
+  const next = { ...def, version: def.version + 1, fields: { ...def.fields, [field]: { ...def.fields[field], onCreate: 'refuse' } } }
+  records.insertTypeVersion({ name: 'deal', version: next.version, definition: canonicalTypeJson(next), source: 'plugin', commitSha: null, createdAt: ts() })
+}
+
+describe('作る時に入れられない欄（on_create: refuse）と、プラグインの画面', () => {
+  const make = (n: number, fields: Json) => bridge(member, 'records.create', { type: 'deal', title: '作る時の欄', requestId: `req-oncreate-${n}`, fields })
+  it('前の版の画面が create に書いていても、型に印が付いた後は断り、何も作らない', async () => {
+    expect((await make(1, { stage: 'proposal' })).ok).toBe(true)
+    await markNotOnCreate(CO, 'stage')
+    const count = () => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ?').get(CO) as Json).n
+    const before = count()
+    expect(await make(2, { stage: 'proposal' })).toMatchObject({ ok: false, body: { code: 'FIELD_NOT_ON_CREATE' } })
+    expect(count()).toBe(before)
+    expect((await make(3, { next_step: '電話' })).ok).toBe(true)
+  })
+})

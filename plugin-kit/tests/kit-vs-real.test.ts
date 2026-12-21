@@ -45,7 +45,7 @@ hands:
 ui:
 `]])
   edit('types/work_entry.md', [
-    ['  work_date: {', '  memo:      { label: メモ, kind: text, source: server }\n  detail:    { label: くわしく, kind: long_text, source: server }\n  kind_of:   { label: 種類, kind: choice, options: [making, meeting], source: server }\n  started:   { label: 始めた時刻, kind: datetime, source: server }\n  work_date: {'],
+    ['  work_date: {', '  memo:      { label: メモ, kind: text, source: server }\n  detail:    { label: くわしく, kind: long_text, source: server }\n  checked_by: { label: 確かめた人, kind: person, source: server, on_create: refuse }\n  kind_of:   { label: 種類, kind: choice, options: [making, meeting], source: server }\n  started:   { label: 始めた時刻, kind: datetime, source: server }\n  work_date: {'],
     ['actions:\n', `actions:
   fix_all:   { label: 直す, from: [recorded], who: [member], args: { memo: text, detail: long_text, kind_of: choice, started: datetime, work_date: date }, via: [screen, plugin] }
   fix_some:  { label: 一部だけ直す, from: [recorded], who: [member], args: { memo: text, work_date: date }, optional: [memo, work_date], via: [screen, plugin] }
@@ -206,7 +206,7 @@ test('記録の操作：下見と本物で、答えも、操作の後の記録�
 const entry = (rest: Record<string, unknown> = {}) => ({ type: 'work_entry', title: '打ち合わせ', requestId: 'req-kvr-00001', links: { job: 'job-000001' }, ...rest })
 const CREATES: Array<Record<string, unknown>> = [
   entry({ title: '  ' }), entry({ fields: { hours: '3' } }), entry({ fields: { member: 'u-nobody' } }), entry({ fields: { work_date: '2026-02-31' } }), entry({ fields: { memo: 'x'.repeat(501) } }),
-  entry({ fields: { detail: 'x' } }), entry({ links: { job: 'job-999999' } }), entry({ folder: '営業部' }),
+  entry({ fields: { detail: 'x' } }), entry({ fields: { checked_by: 'u-aoyama' } }), entry({ links: { job: 'job-999999' } }), entry({ folder: '営業部' }),
   entry({ fields: { member: 'u-aoyama', hours: 1, memo: null } }), entry({ fields: { member: 'u-aoyama', hours: 2 } }),
 ]
 

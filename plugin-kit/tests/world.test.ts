@@ -7,7 +7,7 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import type { Actor } from '../src/world'
+import { createWorld, type Actor } from '../src/world'
 
 const fresh = () => loadPlugin(SAMPLE_DIR, SAMPLE_DATA).world
 const screen: Actor = { kind: 'human', via: { plugin: 'sample-corporate-sales', version: '0.1.0' } }
@@ -59,4 +59,15 @@ test('asking the same approval twice answers the first request, pending', async 
   assert.equal(first.approval.state, 'pending')
   assert.equal(second.approval.id, first.approval.id)
   assert.equal(second.existing, true)
+})
+
+test('a field marked `on_create: refuse` is never given when a record is made, empty included; without the mark it is', () => {
+  const { check, data, world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const manifest = check.manifest!
+  const deal = world.types.get('deal')!
+  const marked = createWorld({ manifest, data, types: new Map([...world.types, ['deal', { ...deal, fields: { ...deal.fields, confidence: { ...deal.fields.confidence, onCreate: 'refuse' as const } } }]]) })
+  const make = (w: typeof world, fields: Record<string, unknown>) => code(w.create(w.memberOf('u-tamura')!, screen, { type: 'deal', title: '新しい案件', fields }, { id: `deal-new-${Object.keys(fields).length}` }))
+  assert.equal(make(world, { confidence: 'a' }), 'ok')
+  for (const confidence of ['a', null]) assert.equal(make(marked, { confidence }), 'FIELD_NOT_ON_CREATE')
+  assert.equal(make(marked, {}), 'ok')
 })

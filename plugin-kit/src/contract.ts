@@ -5,6 +5,7 @@
  *   (`validatePluginPackage`, type definitions, settings, fingerprint v2).
  * - `shared/types` — the bridge's ops and its one refusal, the record answers a screen receives.
  * - `client/shared/plugin-bridge*` — how the app reads a frame's message and which CSP the frame gets.
+ * - `client/shared/ai-turn-steps/plugin.ts` — the first message and the tool ceiling of a step the AI does (run-step).
  *
  * Nothing else of the core is imported by the kit's code (tests/boundary.test.ts), and nothing of the
  * core imports the kit. When the core changes one of these, the kit follows by type errors and by
@@ -22,7 +23,7 @@ export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyFiel
 export { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
 export { parseRecordQuery, queryProblem } from '../../shared/core/record-query'
-export { checkValue, NOTE_MAX } from '../../shared/core/record-values'
+export { checkValue, notOnCreate, NOTE_MAX } from '../../shared/core/record-values'
 export { computeInputOf, computeInputProblem, computeAnswerProblem, runTable, COMPUTE_LIMITS, FUNCTION_FILE_RE } from '../../shared/core/plugin-compute-declaration'
 export type { PluginCompute, ComputeInput, ComputeRows, ComputeRow } from '../../shared/core/plugin-compute-declaration'
 export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../shared/core/plugin-compute-run'
@@ -43,3 +44,10 @@ export { BRIDGE_OPS, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../
 export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
+export { parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess } from '../../client/shared/ai-turn-steps/plugin'
+export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared/ai-turn-steps/plugin'
+export type { PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
+export { isSystemOnly } from '../../shared/core/record-types'
+export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../shared/core/core-types'
+export { featuresFrom, toolAllowed } from '../../shared/core/features'
+export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'

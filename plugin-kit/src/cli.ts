@@ -17,6 +17,9 @@
  *   acb-kit core-test --before <core checkout> <version folder>... [--apps commit,commit]
  *                                                    may this core be released under these plugins, in use on the core
  *                                                    of --before? The same data moved to this one (src/real/core-test.ts)
+ *   acb-kit run-step <step> --record <id> [--plugin <version folder>] [--data f] [--model m] [--minutes n] [--dry]
+ *                                                    a step the AI does, run once by your own Claude Code on a test
+ *                                                    company (it uses your plan); --dry stops before the AI
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
@@ -54,6 +57,8 @@ import type { Mark } from './real/company-use'
 import { coreTest } from './real/core-test'
 import { upgradeTest } from './real/upgrade'
 import { loadFixture } from './real/fixture'
+import { runStep } from './real/run-step'
+import { claudeCode } from './real/step-ai'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
@@ -67,7 +72,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'out', 'port', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -341,6 +346,21 @@ async function main(): Promise<number> {
       if (bad.length + untried.length) return 1
       console.log(`\n確かめた ${pos.length} 件は、この本体でも動きます`)
       return 0
+    }
+    case 'run-step': {
+      stopOnSignal()
+      const minutes = flags.minutes === undefined ? 10 : Number(flags.minutes)
+      const here = readdirSync('.').filter(d => existsSync(join(d, 'plugin.yaml')))
+      const dir = typeof flags.plugin === 'string' ? flags.plugin : here.length === 1 ? here[0] : null
+      if (!pos[0] || typeof flags.record !== 'string' || !dir || !(minutes > 0)) {
+        console.error('使い方: acb-kit run-step <手順> --record <見本の記録の id> [--plugin <版のフォルダ>] [--data 見本.json] [--model モデル] [--minutes 10] [--dry]\n  版のフォルダは、いまのフォルダに1つだけある時は省けます。--dry は AI を動かさず、渡す文と道具だけを出します。')
+        return 2
+      }
+      const data = dataFor(dir, flags.data)
+      if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      const good = await runStep({ pluginDir: dir, fixturePath: data, step: pos[0], record: flags.record, ai: flags.dry ? null : claudeCode, model: typeof flags.model === 'string' ? flags.model : undefined, minutes, say })
+      if (!flags.dry) console.log(good ? '\n手順は最後まで進みました。中身がよいかは、上の答えと変わった記録を読んで決めてください' : '\n✗ の行を直してください')
+      return good ? 0 : 1
     }
     case 'inspect': {
       let report: InspectReport

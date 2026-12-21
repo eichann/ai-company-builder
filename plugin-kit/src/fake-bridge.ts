@@ -260,7 +260,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   },
 }
 
-const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409, 'too-large': 413 }
+export const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409, 'too-large': 413 }
 const NOT_AVAILABLE_TEXT = 'いまはこの画面から使えません'
 
 /** What the app hands the frame for the server's answer (bridge-ipc.ts). */
