@@ -66,7 +66,7 @@ export function createOperationApprovals(
         if (c.refusal) return c.refusal
         const { plugin, op, place } = c
         const given = recordInput(plugin, op, b)
-        if (!given.ok) return refuse('bad-request', given.error, { code: 'BAD_VALUE', ...(given.errors ? { errors: given.errors } : {}) })
+        if (!given.ok) return refuse('bad-request', given.error, { code: given.code ?? 'BAD_VALUE', ...(given.errors ? { errors: given.errors } : {}) })
         const noted = noteOf(b, op, actor)
         if (!noted.ok) return noted.refusal
         const policy = createPolicy(plugin, operation, op)

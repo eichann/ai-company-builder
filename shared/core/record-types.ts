@@ -193,6 +193,13 @@ export interface FieldDef {
    * definitions compare equal); removing it is a breaking change.
    */
   money?: true
+  /**
+   * YAML `on_create: refuse` (source server): the field is never given when a record is made — by a screen, the core's
+   * screens, an AI or a direct call — so only what sets it later (a type's action, under its `who`) decides it. What the server fills
+   * itself (a まとまり's 責任者, who asked) and what its services copy from an outside system are not calls and stay.
+   * Absent = may be given (left out, so stored definitions compare equal); taking it away is a breaking change.
+   */
+  onCreate?: 'refuse'
 }
 
 /** Whether `field` of the type holds money (`money: true`). */
@@ -807,7 +814,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       if (!ONTOLOGY_NAME_RE.test(fname)) { err(`欄の名前「${fname}」は英小文字・数字・_ で書いてください`); continue }
       if (RESERVED_FIELD_NAMES.has(fname) && fname !== 'title' && fname !== 'summary') { err(`「${fname}」は欄の名前に使えません`); continue }
       if (!isYamlMap(f)) { err(`欄「${fname}」は { label, kind, source } の形で書いてください`); continue }
-      for (const k of Object.keys(f)) if (!['label', 'kind', 'source', 'options', 'option_labels', 'target', 'money'].includes(k)) err(`欄「${fname}」に知らない項目「${k}」があります`)
+      for (const k of Object.keys(f)) if (!['label', 'kind', 'source', 'options', 'option_labels', 'target', 'money', 'on_create'].includes(k)) err(`欄「${fname}」に知らない項目「${k}」があります`)
       const kind = f.kind
       if (!FIELD_KINDS.includes(kind as FieldKind)) { err(`欄「${fname}」の kind は ${FIELD_KINDS.join(' / ')} のどれかです`); continue }
       const source = f.source ?? 'server'
@@ -836,6 +843,11 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
         if (typeof f.money !== 'boolean') err(`欄「${fname}」の money は true か false です`)
         else if (f.money && (kind !== 'number' || source !== 'server')) err(`欄「${fname}」の money: true は kind: number, source: server の欄だけに書けます`)
         else if (f.money) def.money = true
+      }
+      if (f.on_create !== undefined) {
+        if (f.on_create !== 'refuse') err(`欄「${fname}」の on_create は refuse だけです（作る時に入れられない欄にします。書かなければ入れられます）`)
+        else if (source !== 'server') err(`欄「${fname}」の on_create は source: server の欄だけに書けます`)
+        else def.onCreate = 'refuse'
       }
       fields[fname] = def
     }
@@ -1184,6 +1196,7 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
     else if (g.kind !== f.kind || g.source !== f.source || g.target !== f.target) breaking.push(`欄「${n}」の種類・置き場所を変える`)
     else if (f.options && !f.options.every(o => g.options?.includes(o))) breaking.push(`欄「${n}」の選択肢を消す`)
     else if (f.money && !g.money) breaking.push(`欄「${n}」のお金の印（money: true）を外す`)
+    else if (f.onCreate && !g.onCreate) breaking.push(`欄「${n}」の作る時に入れられない印（on_create: refuse）を外す`)
   }
   for (const [n, l] of Object.entries(prev.links)) {
     const m = next.links[n]

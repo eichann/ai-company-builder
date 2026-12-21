@@ -23,7 +23,7 @@ export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyFiel
 export { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
 export { parseRecordQuery, queryProblem } from '../../shared/core/record-query'
-export { checkValue, NOTE_MAX } from '../../shared/core/record-values'
+export { checkValue, notOnCreate, NOTE_MAX } from '../../shared/core/record-values'
 export { computeInputOf, computeInputProblem, computeAnswerProblem, runTable, COMPUTE_LIMITS, FUNCTION_FILE_RE } from '../../shared/core/plugin-compute-declaration'
 export type { PluginCompute, ComputeInput, ComputeRows, ComputeRow } from '../../shared/core/plugin-compute-declaration'
 export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../shared/core/plugin-compute-run'
