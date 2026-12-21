@@ -32,7 +32,7 @@
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
  *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script]
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one
- *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f]
+ *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit reference [plugin|type|case|screen|step|sample]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
@@ -269,7 +269,7 @@ async function main(): Promise<number> {
       return bad || failed ? 1 : 0
     }
     case 'export-demo': {
-      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html]'); return 2 }
+      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--no-play]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const script = typeof flags.script === 'string' ? flags.script : demoScriptFor(pos[0], existsSync)
@@ -278,6 +278,12 @@ async function main(): Promise<number> {
       const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
       try {
         const html = await buildDemo({ dir: pos[0], data, script })
+        if (flags['no-play']) console.log('台本は通していません（--no-play）。人に見せる前に、一度開いて［次へ］で最後まで進めてください')
+        else {
+          const problems = await (await import('./demo/play')).playDemo(html)
+          if (problems.length) throw new DemoRefused(problems)
+          console.log('台本を最初から最後まで一度通しました')
+        }
         mkdirSync(dirname(resolve(out)), { recursive: true })
         writeFileSync(out, html)
       } catch (err) {
