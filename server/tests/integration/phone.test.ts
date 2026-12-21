@@ -246,6 +246,17 @@ describe('［続けて頼む］：スマホでは仕事の下の文の欄とボ�
     expect(closed.ids.works.children[0].all().some(e => e.tag === 'textarea' || e.textContent === '続けて頼む')).toBe(false)
   })
 
+  it('書きかけの続きの文は、一覧を読み直しても消えない', async () => {
+    const { ids } = await runPage(answers(WORK))
+    const box = ids.works.children[0].all().find(e => e.tag === 'textarea')!
+    box.value = '書きかけの依頼'
+    for (const f of box.listeners.input ?? []) await f({})
+    await ids.reload.click()
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    await new Promise(r => setTimeout(r, 10))
+    expect(ids.works.children[0].all().find(e => e.tag === 'textarea')!.value).toBe('書きかけの依頼')
+  })
+
   it('続きを待つ間は、頼んだことと「前回のできたもの」を出し、最初から読み直した回にはその一言を出す', async () => {
     const turns = [{ turn: 1, request: null, result: '比較表 v1', answeredAt: TS, note: null }, { turn: 2, request: '価格の列も足して', result: null, answeredAt: null, note: null }]
     const waiting = await runPage(answers({ ...WORK, state: 'waiting', result: null, turn: 2, turns, can: { ...WORK.can, followUp: false } }))

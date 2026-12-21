@@ -16,6 +16,9 @@ const newRef = () => Array.from(window.crypto.getRandomValues(new Uint8Array(16)
 let askRef = newRef()
 // What was last sent with `askRef`: a changed request gets a new id (else the server would answer the first draft).
 let askSent = null
+// ［続けて頼む］ words being written, by work (and the version they were written on): kept while the lists are drawn again
+// (another card pressed, ［読み直す］), dropped once sent or when the work changed. In this page only, never stored.
+const followUpDrafts = new Map()
 const PLACE_WORDS = { auto: '自動（このPC、閉じたらクラウド）', pc: 'このPCのみ', cloud: 'クラウド' }
 
 function notice(text) {
@@ -91,11 +94,17 @@ function workCard(w) {
     more.maxLength = 1000
     more.setAttribute('aria-label', '続けて頼むこと')
     more.placeholder = '例：価格の列も足してください'
+    const draftKey = company + ' ' + w.id + ' ' + w.version
+    more.value = followUpDrafts.get(draftKey) || ''
+    more.addEventListener('input', () => { followUpDrafts.set(draftKey, more.value) })
     li.append(more)
     actions.append(button('続けて頼む', 'primary', async () => {
       const r = await op('works.continue', { workId: w.id, version: w.version, note: more.value })
       notice(r.ok ? '続けて頼みました。' + r.data.line : r.error)
-      if (r.ok) await load()
+      if (r.ok) {
+        followUpDrafts.delete(draftKey)
+        await load()
+      }
     }))
   }
   if (w.can.confirm) {

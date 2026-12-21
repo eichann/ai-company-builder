@@ -132,7 +132,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         confirm: own && workMoveAllowed('confirm', row.state),
         drop: own && workMoveAllowed('drop', row.state),
         stop: own && workMoveAllowed('stop', row.state),
-        followUp: own && followUpOpen(row),
+        followUp: own && followUpOpen(row, viewer),
       },
       turn, turns,
       // What the cloud made: the requester's; the checker's only while they read every folder it was made from now (the
@@ -142,9 +142,14 @@ export function createWorkService(deps: WorkServiceDeps) {
     }
   }
 
-  /** ［続けて頼む］ may be pressed on this work now: offered, waiting for its check, the cloud may take it, turns left. */
-  function followUpOpen(row: WorkRow): boolean {
-    return deps.followUps === true && workMoveAllowed('followUp', row.state) && cloudOf(row) === null && (row.turn ?? 1) < WORK_TURNS_MAX
+  /**
+   * ［続けて頼む］ may be pressed on this work now by its requester: offered, waiting for its check, the cloud may take it, turns
+   * left, and every folder it reads still theirs to read (else the cloud would refuse the turn and it would only wait).
+   */
+  function followUpOpen(row: WorkRow, requester: Member): boolean {
+    if (deps.followUps !== true || !workMoveAllowed('followUp', row.state) || cloudOf(row) !== null || (row.turn ?? 1) >= WORK_TURNS_MAX) return false
+    const reads = readerOf(requester)
+    return row.inputs.every(p => reads.file(p))
   }
 
   /** The work if `viewer` may see it: its requester, or its checker once it was handed. Anyone else: null (the one 404). */
@@ -473,7 +478,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (outcome === 'finished' && made === null) return false
       const turn = row.turn ?? 1
       const continuity = parseWorkContinuity(answer?.continuity)
-      if (outcome === 'finished' && (continuity === null || (turn > 1 && (answer?.turn !== turn || continuity.from === null)))) return false
+      if (outcome === 'finished' && (continuity === null || (turn > 1 && (answer?.turn !== turn || continuity.from === null || continuity.attempt === null)))) return false
       const p = progress === undefined ? null : parseWorkProgress(progress)
       const saved = p ? { progressDone: p.done, progressTotal: p.total, progressUnit: p.unit, progressStep: p.step } : {}
       const at = clock.now()
@@ -505,7 +510,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (!workMoveAllowed('followUp', row.state)) return NOT_NOW('followUp')
       if ((row.turn ?? 1) >= WORK_TURNS_MAX) return TOO_MANY_TURNS()
       if (stoppedNow(member)) return STOPPED()
-      if (!followUpOpen(row)) return FOLLOW_UP_CLOSED()
+      if (!followUpOpen(row, member)) return FOLLOW_UP_CLOSED()
       if (!works.followUp(member.companyId, row.id, row.version, request, clock.now())) return CHANGED()
       deps.log.info('works', 'A follow-up was asked', { work: logId(row.id), turn: (row.turn ?? 1) + 1 })
       return ok(view(works.byId(member.companyId, row.id)!, member))

@@ -161,6 +161,17 @@ describe('続けて頼めるのは、頼んだ本人が、確認待ちの、ク�
     expect(code(followUp(alice, w))).toBe('WORK_TURNS')
   })
 
+  it('仕事が読むフォルダを本人が今読めなければ、続けて頼めない（クラウドが受けられず待つだけになる）', async () => {
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('wf-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'wf-r-secret', 'wf-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    const w = await finishedWork({ inputs: ['人事部/秘密'] })
+    expect(w.can.followUp).toBe(true)
+    db.prepare(`UPDATE scope_rules SET can_read = 0 WHERE company_id = ? AND id = 'wf-r-secret'`).run(CO)
+    expect(ok(works.get(alice, w.id)).can.followUp).toBe(false)
+    expect(code(followUp(alice, w))).toBe('WORK_FOLLOW_UP')
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'wf-r-secret'`).run(CO)
+  })
+
   it('依頼の文が無い・長すぎるものは断る', async () => {
     const w = await finishedWork()
     expect(code(followUp(alice, w, ''))).toBe('BAD_WORK')
@@ -223,6 +234,8 @@ describe('2回目からの終わりは、続きを知っている実行係のも
     expect(code(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: 'x', turn: 1, continuity: { from: 'memory' } }))).toBe('RUN_SUPERSEDED')
     expect(code(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: 'x', turn: 2, continuity: { attempt: 'att-xxxxxx' } }))).toBe('RUN_SUPERSEDED')
     expect(code(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: 'x', turn: 2, continuity: { from: 'somewhere' } }))).toBe('RUN_SUPERSEDED')
+    // Without its try's id the next turn could not carry the conversation on.
+    expect(code(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: 'x', turn: 2, continuity: { from: 'memory' } }))).toBe('RUN_SUPERSEDED')
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', result: null })
   })
 
