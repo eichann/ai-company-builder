@@ -8,9 +8,11 @@
  * take the type back, so the old way of calling stops working on both versions), a note that became required, a
  * plugin operation removed.
  *
- * Narrowed `who` / `from` / `via`, or another `to`, may be meant: said (`notes`), never a stop.
+ * Narrowed `who` / `from` / `via`, or another `to`, may be meant: said (`notes`), never a stop. So is a state that
+ * becomes the AI's turn (one action only the AI may do, starting there, is enough): the records the company already has
+ * in it are the AI's at the change, and those of a request type (`work`) leave the 「あなたの番」 they were on.
  */
-import { compareTypeDefinitions, viaOf, type ActionDef, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
+import { aiTurnStates, compareTypeDefinitions, implementsInterface, viaOf, type ActionDef, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
 
 export interface VersionPackage { manifest: PluginManifest; types: Record<string, TypeDefinition> }
 export interface VersionComparison {
@@ -53,6 +55,18 @@ function compareAction(where: string, before: ActionDef, after: ActionDef): Vers
   return { breaking, notes }
 }
 
+/** States of the old version where a person's turn was waiting and, in the new one, the AI's is (the core's own reading). */
+function newAiTurns(name: string, before: TypeDefinition, after: TypeDefinition): string[] {
+  const noTurn = new Set([...before.final, ...(before.proposalStates ?? []), ...aiTurnStates(before)])
+  // Only a request type's records are on somebody's 「あなたの番」 (the server's `waitingFor`).
+  const leaves = implementsInterface(before, 'work') ? '。いまその状態で、だれかの「あなたの番」に出ている記録は、入れ替えた時にそこから消えます' : ''
+  const labelled = (s: string) => (before.stateLabels?.[s] ? `${s}（${before.stateLabels[s]}）` : s)
+  return [...aiTurnStates(after)].filter(s => before.states.includes(s) && !noTurn.has(s)).map(s => {
+    const by = Object.entries(after.actions).filter(([, a]) => aiTurnStates({ ...after, actions: { only: a } }).has(s)).map(([n]) => n)
+    return `型「${name}」の状態「${labelled(s)}」が、新しく「AI の番」になります（AI だけの操作 ${by.join('、')} が、そこから始められるため）${leaves}`
+  })
+}
+
 export function compareVersions(before: VersionPackage, after: VersionPackage): VersionComparison {
   const out: VersionComparison = { breaking: [], notes: [] }
   const add = (c: VersionComparison) => { out.breaking.push(...c.breaking); out.notes.push(...c.notes) }
@@ -62,6 +76,7 @@ export function compareVersions(before: VersionPackage, after: VersionPackage): 
     const change = compareTypeDefinitions(type, next)
     out.breaking.push(...change.breaking.map(b => `型「${name}」: ${b}`))
     if (change.versionProblem) out.breaking.push(`型「${name}」: ${change.versionProblem}`)
+    out.notes.push(...newAiTurns(name, type, next))
     for (const [action, def] of Object.entries(type.actions)) {
       const same = next.actions[action]
       if (same) add(compareAction(`型「${name}」の操作「${action}」`, def, same))
