@@ -617,38 +617,6 @@ describe('nothing outside is written twice within a run (found beside #1383)', (
     // What it shows now, and an app that does not say (released ones): as before.
     expect((await say({ done: true, seen: opRow(run.id, 'k').updated_at })).status).toBe(200)
   })
-
-  it('an answer that comes after the run was stopped for it lets the run go on: nothing is left for a person', async () => {
-    const { id, run, caller } = await start('止まった後に届いた答え', 'device-late')
-    let answer!: (v: { status: number; body: unknown }) => void
-    const inFlight = services.aiRuns.keyed(caller, 'k', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', () => new Promise(resolve => { answer = resolve }))
-    later(6 * MINUTE)
-    expect(await claim('u-bob', id, 'device-late2')).toMatchObject({ status: 409, body: { code: 'RUN_NEEDS_RECONCILE' } })
-    answer({ status: 200, body: { data: { operation: { id: 'op-late', state: 'applied' } } } })
-    await inFlight
-    expect((await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body.data.run).toMatchObject({ state: 'open', operations: [{ key: 'k', state: 'done' }] })
-    expect(await claim('u-bob', id, 'device-late2')).toMatchObject({ status: 200, body: { data: { run: { generation: 2 } } } })
-  })
-})
-
-describe('a late answer and a later generation', () => {
-  it('an earlier attempt’s answer that settles nothing leaves a later generation’s stop to its person', async () => {
-    const id = await preparingTask('後の回が止まっている')
-    const run = (await claim('u-bob', id, 'device-old')).body.data.run
-    const caller = { companyId: CO, userId: 'u-bob', role: 'member' as const, runId: run.id as string, generation: 1 }
-    let answer!: (v: { status: number; body: unknown }) => void
-    const first = services.aiRuns.keyed(caller, 'k', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', () => new Promise(resolve => { answer = resolve }))
-    later(6 * MINUTE)
-    await claim('u-bob', id, 'device-new')
-    await session('u-bob', 'POST', `/ai-runs/${run.id}/operations/k/reconcile`, { done: false })
-    expect(await claim('u-bob', id, 'device-new')).toMatchObject({ status: 200, body: { data: { run: { generation: 2 } } } })
-    // The app itself says it cannot tell what happened outside.
-    const stopped = await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 2, outcome: 'failed', failure: { class: 'unknown-result' } })
-    expect(stopped.body.data?.run.state, JSON.stringify(stopped.body)).toBe('waiting_reconcile')
-    answer({ status: 200, body: {} })
-    await first
-    expect((await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body.data.run.state).toBe('waiting_reconcile')
-  })
 })
 
 describe('the fence again at the write (records.md "Execution runs": "Fenced at the write")', () => {

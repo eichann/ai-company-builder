@@ -400,13 +400,6 @@ export function createAiRunService(deps: AiRunDeps) {
     return run.subject.kind !== 'occurrence' || companyData.forCompany(companyId).jobs.occurrence(run.subject.id)?.state === 'running'
   }
 
-  /** Nothing of a run waiting for a reconciliation is unknown any more: it is `open` (`mayGoOn`). Any other run: as it is. */
-  function goOn(companyId: string, r: AiRunRepository, run: AiRunRow, at: string): AiRunRow {
-    if (run.state !== 'waiting_reconcile') return run
-    const next = nextRun(run, { kind: 'reconciled', at, unsettled: unsettled(r.operations(run.id)).length > 0, mayGoOn: mayGoOn(companyId, run) })
-    return next.ok && save(r, next.move) ? next.move.after : run
-  }
-
   /** A person says whether an operation of unknown result happened; with nothing unknown left, a run waiting for it is `open` (`mayGoOn`). */
   function reconcileRun(companyId: string, r: AiRunRepository, run: AiRunRow, key: string, done: boolean, byUserId: string, viewer?: Member, seen?: string): Outcome<{ run: AiRunView }> {
     const op = OPERATION_KEY_RE.test(key) ? r.operation(run.id, key) : null
@@ -417,7 +410,11 @@ export function createAiRunService(deps: AiRunDeps) {
       if (!r.updateOperation(run.id, key, ['unknown'], { state: done ? 'done' : 'not_done', reconciledBy: byUserId }, at)) {
         return refuse('conflict', 'この操作は結果の確かめを待っていません', { code: 'OPERATION_NOT_UNKNOWN' })
       }
-      const current = goOn(companyId, r, run, at)
+      let current = run
+      const next = run.state === 'waiting_reconcile'
+        ? nextRun(run, { kind: 'reconciled', at, unsettled: unsettled(r.operations(run.id)).length > 0, mayGoOn: mayGoOn(companyId, run) })
+        : null
+      if (next?.ok && save(r, next.move)) current = next.move.after
       event(r, current, { event: 'reconciled', code: done ? 'DONE' : 'NOT_DONE' }, at)
       return ok({ run: view(r, current, viewer) })
     })
@@ -847,22 +844,13 @@ export function createAiRunService(deps: AiRunDeps) {
       // A late answer also settles an operation a re-claim marked unknown — only while it is still this attempt's
       // (`caller.generation`): once a person said "not done" and a later generation sent the key again, that send's
       // own answer settles it, not this one (concept audit 12-21 §2-2).
-      transactions.run(() => {
-        let settled: boolean
-        if (outcome.state === 'none') {
-          settled = r.deleteOperation(caller.runId, key, 'in_progress', caller.generation) || r.updateOperation(caller.runId, key, ['unknown'], { state: 'not_done', status: answer.status }, done, caller.generation)
-        } else {
-          settled = r.updateOperation(caller.runId, key, ['in_progress', 'unknown'], {
-            state: outcome.state, status: answer.status, refKind: outcome.ref?.kind ?? null, refId: outcome.ref?.id ?? null,
-          }, done, caller.generation)
-        }
-        // The run may have stopped for this very answer: with nothing left for a person to look at, it goes on.
-        // An answer that settled nothing (an earlier attempt's) never moves a later generation's run.
-        if (!settled) return
-        const run = r.byId(caller.runId)
-        const after = run ? goOn(caller.companyId, r, run, done) : null
-        if (after && after !== run) event(r, after, { event: 'reconciled', code: 'LATE_ANSWER' }, done)
-      })
+      if (outcome.state === 'none') {
+        if (!r.deleteOperation(caller.runId, key, 'in_progress', caller.generation)) r.updateOperation(caller.runId, key, ['unknown'], { state: 'not_done', status: answer.status }, done, caller.generation)
+      } else {
+        r.updateOperation(caller.runId, key, ['in_progress', 'unknown'], {
+          state: outcome.state, status: answer.status, refKind: outcome.ref?.kind ?? null, refId: outcome.ref?.id ?? null,
+        }, done, caller.generation)
+      }
       return answer
     },
   }
