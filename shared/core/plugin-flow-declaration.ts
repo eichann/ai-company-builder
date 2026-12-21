@@ -101,6 +101,9 @@ const NOT_IN_STEP: Record<string, string> = {
   skill: '会社のスキルを使うかどうかは会社の設定です。宣言には overridable だけを書きます',
 }
 
+/** An action as a step names it: `<type>.<action>`. */
+const STEP_ACTION_RE = /^[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39}$/
+
 function parseStatePoint(where: string, v: YamlValue | undefined, err: (m: string) => void): PluginStatePoint | null {
   if (!isYamlMap(v)) { err(`${where}は { type: 型, state: 状態 } の形で書いてください`); return null }
   unknownKeys(`${where}: `, v, ['type', 'state'], err)
@@ -134,7 +137,7 @@ function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'start', 'procedure', 'tools', 'connector_roles'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     const target = parseStatePoint(`${where}の for `, s.for, err)
     if (typeof s.start !== 'string' || !(PLUGIN_STEP_STARTS as readonly string[]).includes(s.start)) err(`${where}の start は ${PLUGIN_STEP_STARTS.join(' / ')} です（AI の番で自動に始める／人が始める）`)
@@ -157,10 +160,22 @@ function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<
     const connectorRoles = strList(s.connector_roles)
     if (!connectorRoles || !connectorRoles.every(r => CONNECTOR_ROLE_NAME_RE.test(r))) err(`${where}の connector_roles は、つなぎ先の役目の名前の並びです（例：mail.send）`)
     else if (new Set(connectorRoles).size !== connectorRoles.length) err(`${where}の connector_roles に同じ役目が2回書かれています`)
+    // What a run with no person there may do to records (`PluginStep.actions` / `creates`); `[]` = nothing.
+    const said = (key: 'actions' | 'creates', shape: RegExp, example: string): string[] | undefined => {
+      if (s[key] === undefined) return undefined
+      const list = strList(s[key])
+      if (!list || !list.every(n => shape.test(n))) { err(`${where}の ${key} は${example}の並びです`); return undefined }
+      if (new Set(list).size !== list.length) err(`${where}の ${key} に同じ物が2回書かれています`)
+      if (list.length > 0 && tools && !tools.includes('records')) err(`${where}の ${key} を書くときは、tools に records も書いてください`)
+      return list
+    }
+    const actions = said('actions', STEP_ACTION_RE, '「型の名前.操作の名前」')
+    const creates = said('creates', ONTOLOGY_NAME_RE, '型の名前')
     if (!target || !procedure) continue
     steps[name] = {
       label: typeof s.label === 'string' ? s.label : '', for: target, start: s.start as PluginStepStart, procedure,
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
+      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}),
     }
   }
   if (Object.keys(steps).length > 100) err('steps は100個までです')

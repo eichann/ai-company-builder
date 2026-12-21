@@ -8,7 +8,9 @@ import { effectiveFieldPolicy, effectiveOperationPolicy } from '../../../shared/
 import type { PluginCall, PluginCallRequest, PluginManifest, PluginStep } from '../../../shared/core/plugins'
 import type { PluginAiCall, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import type { Member } from '../access'
-import { ok, type Outcome } from '../outcome'
+import { stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
+import { notInStepRun } from '../not-in-step'
+import { ok, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
 import { boundStepOf, inRunConversation, parsePluginRunStep, stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation, stepOf, type RunStepOf } from '../plugin-operation-checks'
 import type { PluginServiceDeps } from './plugin-service-common'
@@ -27,23 +29,41 @@ import type { PluginShelf } from './plugin-shelf'
  */
 export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf }) {
   const { companyData, shelf } = deps
+
+  /** The step an AI's call is bound to, as it may run now: null = not a business plugin's step; false = it may not run (nothing passes). */
+  async function stepNow(member: Member, actor: { runId: string | null; conversationId: string | null }): Promise<PluginStep | null | false> {
+    const handle = companyData.forCompany(member.companyId)
+    const run = boundStepOf(handle, member.userId, actor)
+    if (run === null) return null
+    if (run === 'missing') return false
+    const bound = parsePluginRunStep(run.step)
+    if (!bound) return null
+    const install = handle.plugins.install(bound.pluginId)
+    if (!install?.enabled) return false
+    const manifest = shelf.find(member.companyId, bound.pluginId, install.version)?.pkg.manifest
+    if (!manifest || manifest.role !== 'business' || await shelf.isStopped(bound.pluginId, install.version)) return false
+    const installed = stepOf(manifest, bound.step)
+    if (!installed) return false
+    // The work's pinned version narrows the step (C5); its stop refuses everything.
+    return deps.runStepOf ? (await deps.runStepOf(member.companyId, run)) || false : installed
+  }
+
   return {
     async allowsConnectorRole(member: Member, runId: string | null, role: string, conversationId: string | null = null): Promise<boolean> {
-      const handle = companyData.forCompany(member.companyId)
-      const run = boundStepOf(handle, member.userId, { runId, conversationId })
-      if (run === null) return true
-      if (run === 'missing') return false
-      const bound = parsePluginRunStep(run.step)
-      if (!bound) return true
-      const install = handle.plugins.install(bound.pluginId)
-      if (!install?.enabled) return false
-      const manifest = shelf.find(member.companyId, bound.pluginId, install.version)?.pkg.manifest
-      if (!manifest || manifest.role !== 'business' || await shelf.isStopped(bound.pluginId, install.version)) return false
-      const installed = stepOf(manifest, bound.step)
-      if (!installed) return false
-      // The work's pinned version narrows the step (C5); its stop refuses everything.
-      const step = deps.runStepOf ? await deps.runStepOf(member.companyId, run) : installed
-      return step !== null && step !== false && stepAllowsConnectorRole(step, role)
+      const step = await stepNow(member, { runId, conversationId })
+      return step === null || (step !== false && stepAllowsConnectorRole(step, role))
+    },
+
+    /**
+     * The records half of the gate: a run of a business plugin's step — nobody is there, and text from outside may
+     * steer it — writes only what `stepRunMayWrite` allows. `runId` is the token's own row (the server bound it when
+     * the run was claimed), never the caller's word; a consultation, also one a person started from a step, has none
+     * and passes. Asked for every act route (`routes/guards.ts`).
+     */
+    async runWriteRefusal(member: Member, runId: string | null, write: StepRunWrite): Promise<Refusal | null> {
+      if (runId === null) return null
+      const step = await stepNow(member, { runId, conversationId: null })
+      return step === null || (step !== false && stepRunMayWrite(step, write)) ? null : notInStepRun()
     },
   }
 }

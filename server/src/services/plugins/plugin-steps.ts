@@ -116,10 +116,15 @@ interface InstalledStep {
 /** The step's ceiling: the installed declaration, narrowed by the pinned one (never widened). */
 function narrowed(installed: PluginStep, pinned: PluginStep | null): PluginStep {
   if (!pinned) return installed
+  // Both say → what both say; one says → that one (a version that says nothing narrows nothing).
+  const both = (a: string[] | undefined, b: string[] | undefined) => (a && b ? a.filter(n => b.includes(n)) : a ?? b)
+  const actions = both(installed.actions, pinned.actions)
+  const creates = both(installed.creates, pinned.creates)
   return {
     ...pinned,
     tools: installed.tools.filter(t => pinned.tools.includes(t)),
     connectorRoles: installed.connectorRoles.filter(r => pinned.connectorRoles.includes(r)),
+    ...(actions ? { actions } : {}), ...(creates ? { creates } : {}),
   }
 }
 
@@ -273,6 +278,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
   const stepView = (companyId: string, pluginId: string, name: string, step: PluginStep): PluginStepView => ({
     pluginId, step: name, label: step.label, start: step.start, procedure: step.procedure.default, tools: [...step.tools], connectorRoles: [...step.connectorRoles],
+    ...(step.actions ? { actions: [...step.actions] } : {}), ...(step.creates ? { creates: [...step.creates] } : {}),
     deliverableFolder: deliverableFolderOf(name, step.label, settingOf(companyId, pluginId, name).deliverableFolder),
   })
 

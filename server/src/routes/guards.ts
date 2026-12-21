@@ -41,7 +41,7 @@ import { services } from '../composition'
 import { hasFullAccess, NOT_MEMBER_ERROR, roleLowered, type Member } from '../services/access'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { tagged } from './guard-tags'
-import { holderAgain, recordTokenNow } from './record-ai-auth'
+import { holderAgain, recordTokenNow, stepRunRefusal } from './record-ai-auth'
 
 export { guardKind, ownCredential, publicRoute } from './guard-tags'
 
@@ -238,6 +238,9 @@ function recordToken(needs: 'read' | 'act') {
   return tagged('record-token', createMiddleware<RecordTokenEnv>(async (c, next) => {
     const holder = recordTokenNow(c, needs)
     if (holder instanceof Response) return holder
+    // A run of a business plugin's step writes only what its step may.
+    const outOfStep = needs === 'act' ? await stepRunRefusal(c, holder) : null
+    if (outOfStep) return outOfStep
     c.set('holder', holder)
     // `door`: the role the handler acts on (at the door, or as read again after the body).
     let door = holder.member.role
