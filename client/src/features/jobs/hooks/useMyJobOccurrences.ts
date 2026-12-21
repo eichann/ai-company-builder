@@ -38,7 +38,7 @@ export function useMyJobOccurrences(companyId: string) {
 
   const retry = useCallback((o: MyJobOccurrence) => run(() => retryJobOccurrence(companyId, o.jobId, o.id),
     'もう一度動かすようにしました。このアプリが開いていて「自動で進める」が入っているときに動きます。'), [companyId, run])
-  const reconcile = useCallback((o: MyJobOccurrence, key: string, done: boolean) => run(() => reconcileJobOccurrence(companyId, o.jobId, o.id, key, done),
+  const reconcile = useCallback((o: MyJobOccurrence, key: string, done: boolean, seen?: string) => run(() => reconcileJobOccurrence(companyId, o.jobId, o.id, key, done, seen),
     '記録しました。この回はこれだけでは動き出しません。'), [companyId, run])
 
   // A correction of a set watch's judgement (4b-4 PR6): true when kept (or kept before); a refusal in the server's words.

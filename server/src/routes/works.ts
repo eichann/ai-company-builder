@@ -10,11 +10,9 @@
  *   POST /me/works/:workId/drop       { version }
  *   POST /me/works/:workId/stop
  *
- * The member's PC (its app, with the session) runs a work it takes:
- *   POST /me/works/:workId/claim      take a waiting work → its hold's `leaseId` (refused while the member's unattended AI is stopped)
- *   POST /me/works/:workId/report     { leaseId, progress? } how far it got; renews the hold
- *   POST /me/works/:workId/finish     { leaseId } done: it waits for its checker
- *   POST /me/works/:workId/release    { leaseId } the PC lets go (closing, ［クラウドで続行］): it waits again, for the cloud if allowed
+ * Running a work is a run of the run core (subject `work`, 概念の棚卸し 12-21 2-1): its member's cloud runner claims it through its
+ * own route (routes/cloud-runner.ts). No route here holds or runs a work (the PC's hold roads were never called by an app and are
+ * gone).
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
@@ -35,11 +33,3 @@ worksRoute.post('/me/works/:workId/confirm', companyMember, serviceBody, async (
 worksRoute.post('/me/works/:workId/drop', companyMember, serviceBody, (c) => answerNoStore(c, works.drop(c.var.member, c.req.param('workId'), c.var.body)))
 
 worksRoute.post('/me/works/:workId/stop', companyMember, (c) => answerNoStore(c, works.stop(c.var.member, c.req.param('workId'))))
-
-worksRoute.post('/me/works/:workId/claim', companyMember, (c) => answerNoStore(c, works.claim(c.var.member, c.req.param('workId'))))
-
-worksRoute.post('/me/works/:workId/report', companyMember, serviceBody, (c) => answerNoStore(c, works.report(c.var.member, c.req.param('workId'), c.var.body)))
-
-worksRoute.post('/me/works/:workId/finish', companyMember, serviceBody, (c) => answerNoStore(c, works.finish(c.var.member, c.req.param('workId'), c.var.body)))
-
-worksRoute.post('/me/works/:workId/release', companyMember, serviceBody, (c) => answerNoStore(c, works.release(c.var.member, c.req.param('workId'), c.var.body)))

@@ -564,6 +564,61 @@ describe('a write sent with no answer yet is 分からない, never done (concep
   })
 })
 
+describe('nothing outside is written twice within a run (found beside #1383)', () => {
+  const opRow = (runId: string, key: string) => db.prepare('SELECT state, updated_at FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ?').get(CO, runId, key) as Json
+  const start = async (title: string, device: string) => {
+    const id = await preparingTask(title)
+    const run = (await claim('u-bob', id, device)).body.data.run
+    return { id, run, caller: { companyId: CO, userId: 'u-bob', role: 'member' as const, runId: run.id as string, generation: 1 } }
+  }
+
+  it('while an outside write waits for its answer, a reworded one of the same kind is not sent; one inside ACB still goes', async () => {
+    const { caller } = await start('返事待ちの間の言い直し', 'device-inflight')
+    let sends = 0
+    let answerFirst!: (v: { status: number; body: unknown }) => void
+    const first = services.aiRuns.keyed(caller, 'note-1', { method: 'POST', path: '/x', body: { note: '商談の記録' } }, 'plugin-operation', () => {
+      sends++
+      return new Promise(resolve => { answerFirst = resolve })
+    })
+    const reworded = () => services.aiRuns.keyed(caller, 'note-2', { method: 'POST', path: '/x', body: { note: '商談の記録です' } }, 'plugin-operation', async () => { sends++; return { status: 200, body: {} } })
+    expect(await reworded()).toMatchObject({ status: 409, body: { code: 'OPERATION_IN_PROGRESS' } })
+    expect(sends).toBe(1)
+    expect(await services.aiRuns.keyed(caller, 'task-1', { method: 'POST', path: '/item', body: {} }, 'record-create', async () => ({ status: 201, body: {} }))).toMatchObject({ status: 201 })
+    // Answered: the next one goes (its key was not used up by the refusal).
+    answerFirst({ status: 200, body: { data: { operation: { id: 'op-n1', state: 'applied' } } } })
+    await first
+    expect(await reworded()).toMatchObject({ status: 200 })
+    expect(sends).toBe(2)
+    // The same for a key a person said did not happen: it may run again, but not beside one still waited for.
+    db.prepare("UPDATE ai_run_operations SET state = 'not_done' WHERE company_id = ? AND run_id = ? AND key = 'note-2'").run(CO, caller.runId)
+    db.prepare("UPDATE ai_run_operations SET state = 'in_progress' WHERE company_id = ? AND run_id = ? AND key = 'note-1'").run(CO, caller.runId)
+    expect(await reworded()).toMatchObject({ status: 409, body: { code: 'OPERATION_IN_PROGRESS' } })
+    expect(sends).toBe(2)
+  })
+
+  it('a person’s 「届いていなかった」 about an earlier attempt does not free the one after it', async () => {
+    const { id, run, caller } = await start('古い画面からの答え', 'device-stale')
+    const lost = async (generation: number) => {
+      await services.aiRuns.keyed({ ...caller, generation }, 'k', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => ({ status: 500, body: null }))
+      await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation, outcome: 'done' })
+    }
+    const say = (body: Json) => session('u-bob', 'POST', `/ai-runs/${run.id}/operations/k/reconcile`, body)
+    await lost(1)
+    // What the screen showed the person.
+    const shown = (await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body.data.run.operations[0].updatedAt as string
+    later(MINUTE)
+    expect((await say({ done: false, seen: shown })).status).toBe(200)
+    expect((await claim('u-bob', id, 'device-stale')).status).toBe(200)
+    await lost(2)
+    // The same screen, still open elsewhere, pressed late: it is about the first attempt.
+    expect(await say({ done: false, seen: shown })).toMatchObject({ status: 409, body: { code: 'OPERATION_CHANGED' } })
+    expect(opRow(run.id, 'k').state).toBe('unknown')
+    expect(await say({ done: false, seen: 1 })).toMatchObject({ status: 400 })
+    // What it shows now, and an app that does not say (released ones): as before.
+    expect((await say({ done: true, seen: opRow(run.id, 'k').updated_at })).status).toBe(200)
+  })
+})
+
 describe('the fence again at the write (records.md "Execution runs": "Fenced at the write")', () => {
   const bob = { companyId: CO, userId: 'u-bob', role: 'member' as const }
   const owner = { companyId: CO, userId: 'u-owner', role: 'owner' as const }
@@ -928,6 +983,8 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
     claimOccurrence: 'makes a claim',
     claimOutsideWork: 'makes a claim',
     claimCloud: 'makes a claim (the cloud runner, クラウド実行 Level 1)',
+    claimCloudWork: 'makes a claim (a 任せた仕事, by the cloud runner)',
+    endOf: 'a person stopped the work itself: its open run is closed, whoever holds it',
     retry: 'a person’s 「もう一度」 (an expired run may be given back)',
     reconcile: 'a person says what happened outside',
     reconcileFor: 'a person says what happened outside',
