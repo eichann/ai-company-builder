@@ -288,10 +288,10 @@ test('package: a screen\'s create may not name a field that is not given at crea
 
 const HIGH_NEEDS = (need: string): [string, string] => ['actions:\n', `rules:\n  high_first: { when: { confidence: b }, need: ${need}, say: 確度を上げるには、足りない欄を入れてください }\nactions:\n`]
 
-test('type-rule: 決まりの書き間違いは本体の検査が断り、正しければ、サーバーがまだ受け取らないことを言う', () => {
+test('type-rule: 決まりの書き間違いは本体の検査が断り、正しければ何も言わない', () => {
   const wrong = variant({ 'types/deal.md': [HIGH_NEEDS('{ budget: true }')] })
   assert.match(errors(wrong.findings, 'package').map(f => f.message).join(), /決まり「high_first」の need の「budget」は、この型の欄/)
   const right = variant({ 'types/deal.md': [HIGH_NEEDS('{ close_date: { filled: true } }')] })
   assert.deepEqual(right.findings.filter(f => f.severity === 'error'), [])
-  assert.match(warnings(right.findings, 'type-rule').map(f => f.message).join(), /いまのサーバーは、決まり（rules）の入った型をまだ受け取りません/)
+  assert.deepEqual(warnings(right.findings, 'type-rule'), [])
 })

@@ -20,6 +20,7 @@ import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
 import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import { placeFromMessageForAi, writtenPlaceOf, type AiPlacementFromMessage } from './ai-placement'
+import { rulesRefusal } from './type-rules'
 import type { ActorInput } from './types'
 import { checkValue, notOnCreate } from '../../../shared/core/record-values'
 import { provenance } from './values'
@@ -616,7 +617,9 @@ export function creating(ctx: EngineContext) {
       const fenced = transactions.run(() => {
         // The run's fence again, in the write's transaction (the route awaited the place check since the token's), and
         // what the caller holds in it.
+        const gives = (f: string) => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy
         const refusal = runFenceRefusal(deps, member, actor) ?? held?.check()
+          ?? rulesRefusal(records, { type: def.name, before: null, after: fields, by: actor, gives })
         if (refusal) return refusal
         records.upsert({
           id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,

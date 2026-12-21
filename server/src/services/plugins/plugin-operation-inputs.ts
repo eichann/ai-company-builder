@@ -9,6 +9,7 @@ import { acbToExternal, type AcbValue, type CreateContentSlot, type PluginOperat
 import { notOnCreate } from '../../../shared/core/record-values'
 import { isObj, type OperationActor } from './plugin-operation-common'
 import { refuse, type Outcome } from '../outcome'
+import type { OperationWrite } from '../plugin-operation-checks'
 import type { ActivePlugin } from './plugins'
 
 const NOTE_MAX = 2000
@@ -58,6 +59,16 @@ export function recordInput(plugin: ActivePlugin, op: PluginOperation, b: Record
   if (!translated.ok) return { ok: false, error: '書けない値があります（何も送っていません）', errors: translated.errors }
   const title = b.title.normalize('NFC')
   return { ok: true, fields: { title, ...(asked as Record<string, AcbValue>) }, properties: { ...translated.properties, [titleFrom]: title } }
+}
+
+/** A record an operation would make, as its type's rules are asked about it (`unmetRules`). */
+export function newRecordWrite(plugin: ActivePlugin, op: PluginOperation, input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, by: { kind: string }): OperationWrite {
+  const mapped = plugin.mapping.objects[op.object]?.fields ?? {}
+  const type = plugin.types[plugin.manifest.objects[op.object]?.recordType ?? '']
+  return {
+    object: op.object, recordId: null, asked: input.fields, written: input.properties, by,
+    gives: f => Object.prototype.hasOwnProperty.call(mapped, f) && mapped[f].write && !type?.fields[f]?.onCreate,
+  }
 }
 
 /** Note / reason of a body (people may leave it out; the AI must give it for a decision). */

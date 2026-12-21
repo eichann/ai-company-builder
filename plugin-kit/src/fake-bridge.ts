@@ -15,6 +15,7 @@
  * the fake answers it.
  */
 import {
+  offeringOnly,
   BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   COMPUTE_LIMITS, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
@@ -254,7 +255,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const stop = await confirmAt(ctx, computed)
     if (stop) return stop
     const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
-    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
+    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: offeringOnly(made.body, declared.fields) }
     const fresh = recordOf(ctx, id)
     return fresh ? { ok: true, value: { status: 200, value: { record: handed(fresh.record, ctx.fieldsOf(a.type)) } } } : refused()
   },
