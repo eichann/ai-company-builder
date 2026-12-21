@@ -101,6 +101,9 @@ function world() {
       return { ok: true, value: { outcome: 'approval-requested', approval: { id: 'ap1', before: 'stale card' }, existing: false } }
     },
     approvalCard: async () => ({ ok: true, value: { approval: { id: 'ap1', card: 'as seen now' } } }),
+    compute: { run: async () => ({ ok: false, reason: 'error', message: 'not here' }) },
+    confirmations: { keep: () => {} },
+    now: () => '2026-12-21T00:00:00.000Z',
     works: {
       list: (m, view) => { fresh('works'); return { ok: true, value: { works: [], view, as: m.userId } } },
       create: async (m, body) => { log.push(`works.create ${JSON.stringify(body)}`); return { ok: true, value: { id: 'wk1', as: m.userId } } },

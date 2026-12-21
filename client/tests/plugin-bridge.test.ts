@@ -82,10 +82,17 @@ test('bridge 2\'s ops are read with exactly their keys: counts and sums, names, 
     'records.sum': { keys: ['type', 'field', 'by', 'state', 'fields'], required: ['type', 'field'] },
     'people.names': { keys: ['ids'], required: ['ids'] },
     'me.roles': { keys: [], required: [] },
-    'records.create': { keys: ['type', 'title', 'requestId', 'fields', 'links', 'folder'], required: ['type', 'title', 'requestId'] },
+    'records.create': { keys: ['type', 'title', 'requestId', 'fields', 'links', 'folder', 'computed'], required: ['type', 'title', 'requestId'] },
   })
   // Bridge 3: a 業務の関数 takes its name and plain values only (never a record, a list or another plugin).
   assert.deepEqual(bridgeArgKeys('compute.run'), { keys: ['name', 'input'], required: ['name'] })
+  // The answer a screen showed rides on the action, create or request it confirms (the server computes it again).
+  const computed = { name: 'discount_approval', input: { discount_rate: 16 }, answer: { needs_approval: true } }
+  assert.equal(ok('records.act', { recordId: 'deal-000001', action: 'win', expectedVersion: 1, computed }).ok, true)
+  assert.equal(ok('approvals.request', { recordId: null, operation: 'update_deal', input: {}, computed }).ok, true)
+  for (const bad2 of [{ ...computed, extra: 1 }, { name: 'Bad Name', answer: {} }, { name: 'x', answer: [1] }, { name: 'x', input: { a: { b: 1 } }, answer: {} }]) {
+    assert.equal(bad('records.act', { recordId: 'deal-000001', action: 'win', expectedVersion: 1, computed: bad2 }), 'BAD_REQUEST', JSON.stringify(bad2))
+  }
   assert.equal(ok('compute.run', { name: 'discount_approval', input: { discount_rate: 16, customer: 'A社', urgent: false, note: null } }).ok, true)
   for (const args of [{}, { name: 'Bad Name' }, { name: 'x', input: { nested: { a: 1 } } }, { name: 'x', input: { rows: [1, 2] } }, { name: 'x', input: [] }, { name: 'x', pluginId: 'other' }, { name: 'x', recordId: 'deal-000001' }]) {
     assert.equal(bad('compute.run', args), 'BAD_REQUEST', JSON.stringify(args))

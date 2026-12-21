@@ -91,10 +91,10 @@ export const COMPUTE_LIMITS = {
   functionBytes: 64 * 1024,
   /** One text going in. */
   textChars: 2000,
-  /** An answer, as JSON (UTF-8 bytes). */
-  answerBytes: 64 * 1024,
+  /** An answer, as JSON (UTF-8 bytes): small enough to ride back on a confirmation within the bridge's 64,000 characters. */
+  answerBytes: 16 * 1024,
   /** Items in a list of the answer. */
-  listItems: 500,
+  listItems: 200,
   /** Records of one `reads` type given to a function (more: the call is refused, never a part). */
   rowsPerType: 1000,
   /** A function's run, in milliseconds (the sandbox stops it). */

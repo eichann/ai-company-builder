@@ -37,6 +37,7 @@ export const cloudDeliverySchema = `
       pass_hash TEXT,
       run_token_hash TEXT,
       run_id TEXT,
+      run_generation INTEGER CHECK (run_generation IS NULL OR run_generation >= 1),
       outcome_code TEXT CHECK (outcome_code IS NULL OR (length(outcome_code) BETWEEN 1 AND 60 AND outcome_code NOT GLOB '*[^A-Z0-9_]*')),
       quota_until TEXT,
       reason TEXT NOT NULL DEFAULT 'scheduled' CHECK (reason IN ('scheduled', 'handover', 'lease_lost')),
@@ -89,6 +90,8 @@ export function migrateCloudDeliveryReason(conn: Database.Database): void {
     conn.exec("ALTER TABLE ai_cloud_deliveries ADD COLUMN subject_kind TEXT NOT NULL DEFAULT 'occurrence' CHECK (subject_kind IN ('occurrence', 'work'))")
   }
   if (cols.size > 0 && !cols.has('lease_id')) conn.exec('ALTER TABLE ai_cloud_deliveries ADD COLUMN lease_id TEXT')
+  // A work's run (概念の棚卸し 12-21 2-1): the generation this delivery's claim made (its runner's lookup after a lost answer).
+  if (cols.size > 0 && !cols.has('run_generation')) conn.exec('ALTER TABLE ai_cloud_deliveries ADD COLUMN run_generation INTEGER CHECK (run_generation IS NULL OR run_generation >= 1)')
 }
 
 /**

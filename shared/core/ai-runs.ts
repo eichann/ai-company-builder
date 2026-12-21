@@ -38,8 +38,15 @@ export type AiRunState = typeof AI_RUN_STATES[number]
  * (the record's 「AI の番」, record tokens, the route scope, the minutes' read-back); every other kind
  * is refused there (`.claude/rules/ai-turns.md` "Execution runs on the server").
  */
-export const AI_RUN_SUBJECT_KINDS = ['record', 'occurrence', 'outside-work'] as const
+export const AI_RUN_SUBJECT_KINDS = ['record', 'occurrence', 'outside-work', 'work'] as const
 export type AiRunSubjectKind = typeof AI_RUN_SUBJECT_KINDS[number]
+
+/**
+ * The step of a 任せた仕事's run on its member's own cloud runner (概念の棚卸し 12-21 2-1, owner decision 3): subject kind `work`,
+ * id the work's. The run core holds it (claim, generation, lease, failure places); the work keeps only the request — what it is
+ * for, when it is done, who checks, its one line and its result — and answers whether a run may take it (services/works).
+ */
+export const WORK_CLOUD_RUN_STEP = 'work-cloud'
 
 /**
  * The step of an outside work's run on its responsible member's PC (outside-works.md "The responsible member's PC"):
