@@ -2,8 +2,10 @@
  * 「任せた仕事」's one-liners (shared/core/works.ts `workLine`, design 2026-12-19 §3.1): what is finished and what comes next
  * before where it runs, the stop said as a stop, and the cloud promised only when it can take the work.
  */
+import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
-import { WORK_MOVES, workLine, workMoveAllowed, type WorkLineFacts } from '../../../shared/core/works'
+import { migrateWorkResult } from '../../src/db/schema/works'
+import { WORK_CLOUD_WAITS, WORK_CLOUD_WAIT_WORDS, WORK_MOVES, workCloudWaitOf, workLine, workMoveAllowed, type WorkLineFacts } from '../../../shared/core/works'
 
 const base: WorkLineFacts = { state: 'running', place: 'auto', kind: 'company', runner: 'pc', progress: { done: 8, total: 30, unit: '社', step: '調査' }, cloud: null, readerChecks: false }
 
@@ -33,5 +35,53 @@ describe('任せた仕事の1行は、済んだことと次のことを平らな
     for (const s of ['done', 'stopped', 'dropped'] as const) {
       for (const move of Object.keys(WORK_MOVES) as Array<keyof typeof WORK_MOVES>) expect(workMoveAllowed(move, s), `${move} from ${s}`).toBe(false)
     }
+  })
+})
+
+describe('クラウドが仕事を受けなかった理由は、決まった短い理由にまとめ、本人には一言と次にすることで言う', () => {
+  it('実行係・配る側の答えは、決まった理由のどれかになる（知らない答えは「始められませんでした」、答えそのものは残さない）', () => {
+    expect(workCloudWaitOf('NOT_CONNECTED')).toBe('NOT_CONNECTED')
+    expect(workCloudWaitOf('REVOKED')).toBe('RUNNER_STOPPED')
+    expect(workCloudWaitOf('DAILY_LIMIT')).toBe('DAY_LIMIT')
+    expect(workCloudWaitOf('RUNNER_NOT_SET_UP')).toBe('NOT_SET_UP')
+    expect(workCloudWaitOf('QUOTA_WAIT')).toBe('QUOTA_WAIT')
+    expect(workCloudWaitOf('OUTSIDE_WINDOW')).toBe('OUTSIDE_WINDOW')
+    expect(workCloudWaitOf('DAY_LIMIT')).toBe('DAY_LIMIT')
+    for (const busy of ['BUSY', 'COMPANY_BUSY', 'CAPACITY']) expect(workCloudWaitOf(busy)).toBe('BUSY')
+    expect(workCloudWaitOf('CLOUD_NOT_SET_UP')).toBe('NOT_SET_UP')
+    for (const other of ['START_NOT_ANSWERED', 'NO_ANSWER', 'SOMETHING_NEW', '<script>', '']) expect(workCloudWaitOf(other)).toBe('NOT_STARTED')
+  })
+
+  it('「クラウド」の仕事がつないでいないため待つときは、なぜ待つかと、PCのアプリの設定でつなぐことを言う', () => {
+    const line = workLine({ ...base, state: 'waiting', runner: null, progress: null, place: 'cloud', cloudWait: 'NOT_CONNECTED' })
+    expect(line).toContain('つながっていません')
+    expect(line).toContain('設定')
+    expect(line).not.toContain('始まるのを待っています')
+  })
+
+  it('保存した分があれば、残っていることも言う。「自動」なら、PCで開いても始められると言う', () => {
+    expect(workLine({ ...base, state: 'waiting', runner: null, cloudWait: 'QUOTA_WAIT' })).toBe(`保存済みの8社分は残っています。クラウドでまだ始められていません。${WORK_CLOUD_WAIT_WORDS.QUOTA_WAIT}PCでアプリを開いても始められます。`)
+  })
+
+  it('どの理由の言葉にも、機械の名前（大文字の符号）は出ない', () => {
+    for (const w of WORK_CLOUD_WAITS) {
+      expect(WORK_CLOUD_WAIT_WORDS[w].length).toBeGreaterThan(0)
+      expect(WORK_CLOUD_WAIT_WORDS[w]).not.toMatch(/[A-Z_]{3,}/)
+    }
+  })
+})
+
+describe('すでにある会社の任せた仕事の表にも、理由の欄が足される（中身はそのまま）', () => {
+  it('理由の欄が無い表に、何度動かしても一度だけ足し、決まった形の符号しか入らない', () => {
+    const conn = new Database(':memory:')
+    conn.exec('CREATE TABLE ai_works (company_id TEXT, id TEXT, result TEXT)')
+    conn.prepare("INSERT INTO ai_works VALUES ('c', 'w', NULL)").run()
+    migrateWorkResult(conn)
+    migrateWorkResult(conn)
+    const cols = (conn.prepare('PRAGMA table_info(ai_works)').all() as Array<{ name: string }>).map(c => c.name)
+    expect(cols.filter(c => c === 'cloud_wait')).toHaveLength(1)
+    conn.prepare("UPDATE ai_works SET cloud_wait = 'NOT_CONNECTED'").run()
+    expect(() => conn.prepare("UPDATE ai_works SET cloud_wait = 'the runner said: login abc'").run()).toThrow()
+    conn.close()
   })
 })
