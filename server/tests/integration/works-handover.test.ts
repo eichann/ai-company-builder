@@ -294,3 +294,42 @@ describe('クラウドが受けなかった仕事は、なぜ待つかを本人�
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', cloudWait: null })
   })
 })
+
+describe('再現（4原則の点検 指摘3）：先に並んだ200件が動かせなくても、201件目の仕事は待たされない', () => {
+  /** `n` works of a member, older than any made after them, written as they are stored. */
+  const older = (n: number, userId: string, state: 'waiting' | 'running') => {
+    const insert = db.prepare(`INSERT INTO ai_works (company_id, id, user_id, title, goal, done_when, checker_id, place, kind, source, state, runner, version, created_at, updated_at)
+      VALUES (?, ?, ?, '仕事', '目的', '終わりの条件', ?, 'cloud', 'company', 'phone', ?, ?, 1, ?, ?)`)
+    const at = new Date(nowMs - 60 * 60_000).toISOString()
+    const ids = Array.from({ length: n }, (_, i) => `wk_${userId === 'u-bob' ? 'b' : 'c'}${i.toString(16).padStart(31, '0')}`)
+    db.prepare(`DELETE FROM ai_works WHERE company_id = ? AND user_id = ? AND id LIKE 'wk_b000%'`).run(CO, userId)
+    db.transaction(() => { for (const id of ids) insert.run(CO, id, userId, userId, state, state === 'running' ? 'cloud' : null, at, at) })()
+    return ids
+  }
+
+  it.each([
+    ['AI を止められた人', () => { stops = { 'u-bob': { all: true, tools: [] } } }],
+    ['会社を離れた人', () => { gone.add('u-bob') }],
+    ['契約をつないでいない人', () => { connected = new Set(['u-alice']) }],
+  ])('%s の仕事が200件並んでいても、別の人の201件目が同じ見回りで渡る', async (_who, unrunnable) => {
+    connected = new Set(['u-alice', 'u-bob'])
+    older(200, 'u-bob', 'waiting')
+    unrunnable()
+    const mine = await work({ place: 'cloud' })
+    await works.sweep(CO)
+    expect(offers.map(o => o.workId)).toEqual([mine.id])
+  })
+
+  it('動いている仕事が200件並んでいても、実行の切れた201件目が待ちに戻る', async () => {
+    const ids = older(201, 'u-bob', 'running')
+    gone.add('u-bob')
+    // The first 200 are held by live runs; the last one's run is over (none open).
+    const run = db.prepare(`INSERT INTO ai_runs (id, company_id, subject_kind, record_id, step, user_id, state, generation, attempts, device_id, conversation_id, claim_expires_at, created_at, updated_at)
+      VALUES (?, ?, 'work', ?, 'work-cloud', 'u-bob', 'running', 1, 0, 'cloud-runner-bob', 'c', ?, ?, ?)`)
+    const at = new Date(nowMs).toISOString()
+    db.transaction(() => { for (const id of ids.slice(0, 200)) run.run(`run-${id}`, CO, id, new Date(nowMs + 60_000).toISOString(), at, at) })()
+    await works.sweep(CO)
+    const states = (db.prepare('SELECT id, state FROM ai_works WHERE company_id = ? AND user_id = ?').all(CO, 'u-bob') as Json[]).filter(r => ids.includes(r.id))
+    expect(states.filter(r => r.state === 'waiting').map(r => r.id)).toEqual([ids[200]])
+  })
+})

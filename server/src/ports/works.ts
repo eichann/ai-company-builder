@@ -40,6 +40,9 @@ export interface WorkRow {
 
 export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result' | 'cloudWait'>>
 
+/** The last work of a page read (the next page begins after it). */
+export type WorkPageEnd = Pick<WorkRow, 'updatedAt' | 'id'>
+
 export interface WorkRepository {
   insert(row: WorkRow): void
   byId(companyId: string, id: string): WorkRow | null
@@ -51,13 +54,13 @@ export interface WorkRepository {
   ofChecker(companyId: string, userId: string, limit: number): WorkRow[]
   /** A company's running works held under an older build's hold (`lease_id`) that lapsed by `now` (the sweep), at most `limit`. */
   lapsedHolds(companyId: string, now: string, limit: number): WorkRow[]
-  /** A company's running works under no older build's hold: a run of the run core holds each (the sweep looks at its lease). */
-  runningWithoutHold(companyId: string, limit: number): WorkRow[]
+  /** A company's running works under no older build's hold: a run of the run core holds each (the sweep looks at its lease). A page at a time. */
+  runningWithoutHold(companyId: string, limit: number, after?: WorkPageEnd | null): WorkRow[]
   /**
    * A company's waiting works whose place and kind may leave the PC, longest waiting first — not those whose run waits for a
    * person (they never move by themselves). A page at a time: `after` is the last one read. The sweep checks the rest.
    */
-  cloudCandidates(companyId: string, limit: number, after?: Pick<WorkRow, 'updatedAt' | 'id'> | null): WorkRow[]
+  cloudCandidates(companyId: string, limit: number, after?: WorkPageEnd | null): WorkRow[]
   /** How many of a member's works are not finished. */
   openCount(companyId: string, userId: string): number
   /**
