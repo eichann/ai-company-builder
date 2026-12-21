@@ -105,7 +105,7 @@ const FRAME_HELPER = `(() => {
     if (found.length === 1) {
       found[0].setAttribute('data-acb-demo-target', '')
       // What to press is on view when the step opens, wherever the screen was left.
-      if (lastFound !== 1) { const r = found[0].getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) found[0].scrollIntoView({ block: 'center' }) }
+      if (lastFound !== 1) { const r = found[0].getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (!at || !(found[0].contains(at) || at.contains(found[0]))) found[0].scrollIntoView({ block: 'center' }) }
     }
     if (found.length !== lastFound) { lastFound = found.length; say({ kind: 'target', found: found.length }) }
   }

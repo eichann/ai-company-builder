@@ -19,8 +19,10 @@
       const waiting = !sent && run && run.wait && run.state !== 'ended'
       const proposal = deal.documents.find(d => d.kind === 'proposal')
       const quote = window.desk.quoteReady(deal)
+      // A run that is just closing is not started again (it would answer the old one).
+      const closing = run && !run.wait && run.state === 'running'
       const ready = !!proposal && quote.ok
-      const stopped = !sent && run && run.events.some(e => e.kind === 'cancelled')
+      const stopped = !sent && run && run.state === 'ended' && run.events.some(e => e.kind === 'cancelled')
       const [aProposal, aQuote] = of(doc, 'attachment')
       const thing = (file, ok, text, view, go) => el('li', { 'data-ready': ok }, icon(ok ? 'clip' : 'clock'), el('div', {}, el('b', {}, file.text), el('span', {}, text)), button(go, () => app.show(view), { quiet: true }))
       return el('div', { class: 'letter-page' },
@@ -37,7 +39,7 @@
             : el('section', { class: 'send-box' },
               el('h2', {}, waiting ? 'ACB の窓で確かめています' : '送る前に確かめます'),
               el('p', {}, waiting ? '重なって出ている窓で、宛先と添付を見てから送ってください。閉じても、下書きは残ります。' : stopped ? '送らずに止めました。もう一度、確かめて送れます。' : 'ACB の窓が重なって出ます。宛先と添付を見て、送るのはそこで押します。'),
-              button(waiting ? 'もう一度、窓を開く' : '確かめて送る', () => void (waiting ? app.confirm(run) : app.start(STEP)), { primary: true, icon: 'send', disabled: !ready }),
+              button(waiting ? 'もう一度、窓を開く' : '確かめて送る', () => void (waiting ? app.confirm(run) : app.start(STEP)), { primary: true, icon: 'send', disabled: !ready || closing }),
               ready ? null : el('p', { class: 'why-not' }, !proposal ? '提案書ができると送れます。' : quote.why))))
     },
   })

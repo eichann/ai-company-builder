@@ -3,7 +3,7 @@
 .demo-page { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 .demo-acb { position: relative; flex: 1; min-width: 0; min-height: 0; }
 /* The app draws itself as high as the window: here it has what the guide leaves. */
-.demo-page .demo-acb > * { height: 100%; }
+.demo-acb > :first-child { height: 100%; }
 .demo-bar { position: relative; z-index: 2147483000; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 20px; padding: 10px 16px; background: #1b2430; color: #fff; }
 .demo-bar button { cursor: pointer; }
 .demo-bar-when { display: grid; justify-items: start; gap: 2px; min-width: 96px; }
@@ -21,7 +21,7 @@
 .demo-bar-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 26px; margin-top: 2px; }
 .demo-bar-ask { padding: 3px 12px; border-radius: 999px; font-size: 12px; background: #fff; color: #1b2430; }
 .demo-more { position: absolute; top: calc(100% + 8px); right: 16px; width: 340px; max-height: 70vh; overflow-y: auto; border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / .28); background: var(--color-surface-sunken); color: var(--color-text); padding: 12px; display: grid; gap: 12px; }
-.demo-phone { position: fixed; z-index: 40; right: 40px; top: 170px; width: 300px; padding: 8px; border-radius: 28px; background: #1b2430; box-shadow: 0 18px 50px rgb(0 0 0 / .35); }
+.demo-phone { position: absolute; z-index: 40; right: 40px; top: 84px; width: 300px; padding: 8px; border-radius: 28px; background: #1b2430; box-shadow: 0 18px 50px rgb(0 0 0 / .35); }
 .demo-phone-owner { display: flex; justify-content: center; align-items: center; gap: 4px; padding: 4px 0 8px; font-size: 11px; color: #dbe2ea; }
 .demo-phone-screen { border-radius: 20px; padding: 16px; }
 #consult-now:empty { display: none; }
@@ -32,7 +32,7 @@
 }
 @media (max-width: 640px) { .demo-bar { grid-template-columns: 1fr; } .demo-bar-when { display: flex; gap: 10px; align-items: baseline; } .demo-bar-say { font-size: 12px; } .demo-bar-buttons { flex-wrap: wrap; justify-content: flex-start; } }
 /* The demo-only look at the outside systems, beside the plugin's screen (over the consultation's column). */
-.demo-out { position: fixed; z-index: 45; right: 12px; top: 100px; height: 566px; max-height: calc(100vh - 112px); width: 404px; display: flex; flex-direction: column; padding: 16px; border-radius: 14px; border: 2px dashed #8793a3; background: #eef1f4; color: #1f2733; box-shadow: 0 18px 50px rgb(0 0 0 / .22); font-size: 13px; }
+.demo-out { position: absolute; z-index: 45; right: 12px; top: 12px; height: 566px; max-height: calc(100% - 24px); width: 404px; display: flex; flex-direction: column; padding: 16px; border-radius: 14px; border: 2px dashed #8793a3; background: #eef1f4; color: #1f2733; box-shadow: 0 18px 50px rgb(0 0 0 / .22); font-size: 13px; }
 .demo-out header { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .demo-out h2 { font-size: 15px; font-weight: 700; }
 .demo-out header p { font-size: 11px; color: #55606e; }

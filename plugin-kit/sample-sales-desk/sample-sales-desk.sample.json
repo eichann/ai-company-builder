@@ -19,6 +19,9 @@
     { "id": "meeting-000002", "type": "meeting", "title": "みなと商事 初回の説明", "state": "read", "fields": { "meeting_at": "2026-12-08T01:00:00.000Z", "assignee": "u-sato", "attendees": "佐藤", "external_count": 1, "summary_text": "FAX とメールの注文を表に写す作業に、毎日2時間かかっている。まず業務部の60人で使えるかを知りたい。" }, "links": { "bundle": "deal-000001" } },
     { "id": "interaction-000001", "type": "interaction", "title": "次回の商談の日程について", "state": "handled", "fields": { "occurred_at": "2026-12-14T02:10:00.000Z", "channel": "email", "counterpart_text": "みなと商事 岸本さん", "assignee": "u-sato" }, "links": { "bundle": "deal-000001" } },
     { "id": "task-000001", "type": "task", "title": "みなと商事に見積を送る", "state": "todo", "fields": { "assignee": "u-sato", "due": "2027-01-09", "purpose": "年明けに見積がほしいと頼まれた" }, "links": { "bundle": "deal-000001" } },
+    { "id": "task-000002", "type": "task", "title": "あおぞら製作の契約書を確かめる", "state": "in_progress", "fields": { "assignee": "u-sato", "requested_by": "u-takahashi", "due": "2026-12-21", "purpose": "3工場ぶんの開始日と支払いの時期が、商談で決めたとおりになっているかを見る。直す所があれば、今日中に先方の法務へ返す。" }, "links": { "bundle": "deal-000002" } },
+    { "id": "task-000003", "type": "task", "title": "しおかぜ倉庫に、説明の日の候補を3つ送る", "state": "todo", "fields": { "assignee": "u-sato", "due": "2026-12-23", "purpose": "初回の説明の日を決める" }, "links": { "bundle": "deal-000003" } },
+    { "id": "task-000004", "type": "task", "title": "やまびこ旅行の見積の返事を聞く", "state": "todo", "fields": { "assignee": "u-sato", "due": "2027-01-07", "purpose": "予約センターの沢口さんに電話する" }, "links": { "bundle": "deal-000004" } },
     { "id": "meeting-000003", "type": "meeting", "title": "あおぞら製作 契約の条件", "state": "read", "fields": { "meeting_at": "2026-12-16T06:00:00.000Z", "assignee": "u-sato", "attendees": "佐藤・高橋", "external_count": 3, "summary_text": "3工場まとめて4月から始めることで合意。契約書はお客さまの法務が確かめている。" }, "links": { "bundle": "deal-000002" } }
   ]
 }

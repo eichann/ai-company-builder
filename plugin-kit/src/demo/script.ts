@@ -78,6 +78,8 @@ export interface DemoStep {
   press?: DemoPress | DemoSheetPress | DemoApprovalPress | DemoAppPress
   /** A place of ACB's own on view instead of the plugin's screen. */
   app?: 'tasks' | 'inbox'
+  /** With `app`: a record the person has open there. */
+  open?: string
   /** The world file's `notice` moves on to this point (from 1) a moment after the step opens. */
   notice?: number
   /** The story's time in Japan (`2026-12-21T15:20`). */
@@ -219,7 +221,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'notice'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・notice・screen・go・ai・shows・press・then・consult）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'notice', 'open'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・notice・screen・go・ai・shows・press・then・consult）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -256,6 +258,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
     if (s.at !== undefined && !(typeof s.at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s.at))) out.push(`${where}: at は 2026-12-21T15:20 の形で書いてください`)
     if (s.go !== undefined && !(Array.isArray(s.go) && s.go.length > 0 && s.go.every(g => str(g)))) out.push(`${where}: go は押すボタンの文字の並びです`)
     if (s.app !== undefined && s.app !== 'tasks' && s.app !== 'inbox') out.push(`${where}: app は tasks か inbox です`)
+    if (s.open !== undefined && !(s.app && loaded.data.records.some(r => r.id === s.open))) out.push(`${where}: open は、app の手順で開いておく見本の記録の id です`)
     if (s.notice !== undefined && !(typeof s.notice === 'number' && world?.notice[s.notice - 1])) out.push(`${where}: notice は world の notice の何番目か（1から）です`)
     let ai: AiOutput | undefined
     if (s.ai !== undefined) {
@@ -266,7 +269,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
     steps.push({
       title: stepTitle ?? '', say: typeof s.say === 'string' ? s.say : '', as, asName: person.name,
       screen: { id: screen.id, label: screen.label, entry: screen.entry, hello: screen.hello },
-      ...(s.app === 'tasks' || s.app === 'inbox' ? { app: s.app } : {}), ...(typeof s.notice === 'number' ? { notice: s.notice } : {}),
+      ...(s.app === 'tasks' || s.app === 'inbox' ? { app: s.app } : {}), ...(typeof s.open === 'string' ? { open: s.open } : {}), ...(typeof s.notice === 'number' ? { notice: s.notice } : {}),
       ...(typeof s.at === 'string' ? { at: s.at } : {}), ...(Array.isArray(s.go) ? { go: s.go as string[] } : {}),
       ...(ai ? { ai } : {}), shows: checksOf(s.shows, where, out), ...(press ? { press } : {}), then,
       ...(consulted ? { consult: consulted } : {}),

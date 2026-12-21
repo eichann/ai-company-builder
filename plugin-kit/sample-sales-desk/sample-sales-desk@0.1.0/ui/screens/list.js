@@ -1,7 +1,7 @@
 // 案件の一覧: 段階ごとの件数と金額、AI が反映したこと、今日やること、全部の案件。
 (() => {
   const { el, icon, button, man, day, time, date, STAGES, stageLabel, CONFIDENCE, app } = window.desk
-  const FIELD = { confidence: '確度', next_step: '次のアクション', amount: '金額', close_date: '受注予定日', stage: '段階', next_due: '日にち' }
+  const FIELD = { confidence: '確度', next_step: '次のアクション', amount: '金額', close_date: '受注予定日', stage: '段階', next_due: '次のアクションの日' }
   const short = (field, v) => (field === 'amount' ? man(v) : field === 'confidence' ? CONFIDENCE[v] || '—' : field === 'stage' ? stageLabel(v) : /_(?:due|date)$/.test(field) ? day(v) : String(v ?? '—'))
 
   /** What the AI wrote after a meeting, until the person has opened that deal. */

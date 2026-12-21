@@ -31,7 +31,7 @@
       places.set(o.label, p)
     }
     if (!places.size) return null
-    const NAMES = { ...Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f.label])), stage: '段階', next_due: '日にち' }
+    const NAMES = { ...Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f.label])), stage: '段階', next_due: '次のアクションの日' }
     return el('section', { class: 'written' }, el('h2', {}, '書き込んだ先'),
       el('ul', {}, [...places].map(([label, p]) => el('li', { 'data-writing': p.writing }, icon(p.writing ? 'clock' : 'check'),
         el('div', {}, el('b', {}, `${label}${/[A-Za-z]$/.test(label) ? ' ' : ''}${p.writing ? 'に書いています…' : `に書きました ${time(p.at)}`}`), el('small', {}, p.fields.map(k => NAMES[k]).filter(Boolean).join('・')))))),

@@ -10,7 +10,7 @@
 // - A run that waits to send opens the core's mail card (the real MailDraftCard) in a dialog; sending settles the run.
 // - The consult is the real chat: a question sent there gets the scripted answer as a mocked chat-server turn, with
 //   the real tool rows; each tool's result reaches the screen as the contract's consult events (consult.events).
-// - The guide (left) walks the demo's script: it presses what the script says (on the screen, the mail card, the chat),
+// - The guide (one line above ACB) walks the demo's script: it presses what the script says (on the screen, the mail card, the chat),
 //   checks what the screen shows, and keeps the viewer's notes. It is the only part that is not ACB.
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -358,7 +358,10 @@ const recordCard = (recordId: string) => {
   if (!member || !got || !got.ok) return null
   const def = world.typeOf(member, got.value.record.type)
   const view = summaryView(got.value.record as never, def as never)
-  const fields = Object.entries(got.value.record.fields).filter(([, v]) => v != null && v !== '').map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, value: String(v) }))
+  // A meeting's card shows what the AI read of it.
+  const summary = got.value.record.fields.summary_text
+  if (typeof summary === 'string') view.summary = summary
+  const fields = Object.entries(got.value.record.fields).filter(([k, v]) => k !== 'summary_text' && v != null && v !== '').map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, value: String(v) }))
   return { record: { ...view, typeLabel: def?.label ?? got.value.record.type }, version: got.value.record.version, fields, history: [], links: [] }
 }
 /** とまり's one conversation, kept for this page only. */
@@ -391,6 +394,22 @@ const api: Partial<ElectronAPI> = {
   },
   callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => frameAnswer(await bridge.call(op as PluginBridgeOp, (args ?? {}) as Record<string, unknown>)),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
+  getTaskCard: async (_c, recordId) => {
+    const base = recordCard(recordId)
+    const rec = world.record(recordId)
+    if (!base || !rec) return { success: false, offline: false, error: '（デモ）見本にない記録です' }
+    const f = rec.fields ?? {}
+    const text = (k: string) => (typeof f[k] === 'string' ? f[k] : null)
+    const person = (id: string | null) => data.sample.people.find(p => p.id === id)?.name.replace(/（.*）$/, '') ?? null
+    const bundle = recordCard(String(rec.links?.bundle ?? ''))
+    return { success: true, card: {
+      record: { ...base.record, summary: '', state: rec.state, version: base.version }, due: text('due'), tags: [], purpose: text('purpose'), fields: [],
+      roles: { assignee: true, requester: false, okGiver: false, reviewer: false }, names: { assignee: person(text('assignee')), requester: person(text('requested_by')), reviewer: null },
+      reviewerId: null, assigneeId: text('assignee'), self: { id: bridge.viewer, name: person(bridge.viewer) }, whenDone: null, bundle: bundle?.record ?? null, teamMode: false, canSetBundle: false,
+      origin: null, fromIncoming: false, review: null, actions: [], canSetTags: false, canEdit: { title: false, purpose: false }, okLine: null, prepSummary: null, prepared: [], files: [], localFiles: [], driveFiles: [],
+      links: [], history: [], runs: [], people: [], wait: null, holidays: [],
+    } }
+  },
   listPersonSteps: async () => [],
   // The core's send confirmation answers from the run's draft; sending settles the run (nothing leaves the page).
   getOutboundMail: async () => (sheets.current ? { success: true, draft: draftOf(sheets.current) } : { success: false, offline: false, code: null, error: '（デモ）' }),
@@ -675,6 +694,7 @@ function Guide() {
       if (step.app) {
         document.querySelector<HTMLButtonElement>(`[data-destination="${step.app}"]`)?.click()
         openedFor = index
+        if (step.open) await runCommand('record.open', { recordId: step.open }).catch(() => {})
         // Its way in ACB's own place (お知らせ's tab), pressed as the member would.
         for (const name of step.go ?? []) { await until(() => !!appButton(name), 3000); appButton(name)?.click(); await sleep(300) }
         const missing = await checkIn(step, step.shows)
@@ -702,7 +722,7 @@ function Guide() {
       toFrame(frameOf(step), { kind: 'target', press: onScreen })
       // The viewer went ahead of the script and did this already: it says so and goes on.
       if (press && !('sheet' in press) && step.then.length > 0 && (await askFrame(step, { kind: 'done', press: onScreen, checks: step.then })).length === 0) {
-        if (live && !wasPressed) { wasPressed = true; setPressed(true); setState({ tone: 'ok', text: 'ここは、もう済んでいます。［次へ］で進みます' }) }
+        if (live && !wasPressed) { wasPressed = true; setPressed(true); setState({ tone: 'ok', text: GO_ON }) }
         return
       }
       const missing = await checkIn(step, step.shows)
@@ -858,10 +878,8 @@ function Page() {
   return (
     <div className="demo-page">
       <Guide />
-      <div className="demo-acb"><AppShell pluginPreview={pluginPreview} /></div>
+      <div className="demo-acb"><AppShell pluginPreview={pluginPreview} /><Phone /><Outside /></div>
       <SendSheet />
-      <Phone />
-      <Outside />
     </div>
   )
 }

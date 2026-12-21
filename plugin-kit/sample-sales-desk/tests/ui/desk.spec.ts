@@ -37,7 +37,7 @@ async function open(page: Page): Promise<string[]> {
 test('お知らせは1件のまま中身が進み、押すと案件の「商談のあと」が開く', async ({ page }) => {
   await open(page)
   await page.locator('[data-destination="inbox"]').click()
-  await page.getByRole('button', { name: 'お知らせ' }).click()
+  await page.locator('button', { hasText: 'お知らせ' }).first().click()
   const rows = page.locator('[data-inbox-row]')
   await expect(rows).toHaveText([/AI が読み始めました/], WAIT)
   await page.locator('#next').click()
