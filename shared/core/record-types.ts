@@ -561,6 +561,23 @@ export function linkPersonWho(w: string): { link: string; field: string } | null
   return m ? { link: m[1], field: m[2] } : null
 }
 
+/** `link:<name>.<field>` (decision version 6): a person field the linked interface requires. */
+function linkPersonKnown(w: string, links: TypeDefinition['links']): boolean {
+  const lp = linkPersonWho(w)
+  const l = lp && Object.prototype.hasOwnProperty.call(links, lp.link) ? links[lp.link] : undefined
+  return !!lp && !!l && l.targetIsInterface === true && interfaceDef(l.target)?.fields[lp.field] === 'person'
+}
+
+/** Whether a `who` entry names something a type with these fields and links has (or an actor / role every type may name). Pure. */
+export function whoEntryKnown(w: string, def: Pick<TypeDefinition, 'fields' | 'links'>): boolean {
+  if ((ACTION_ACTORS as readonly string[]).includes(w) || ROLE_REF_RE.test(w)) return true
+  if (Object.prototype.hasOwnProperty.call(def.fields, w) && def.fields[w].kind === 'person') return true
+  // `link:<name>` (task version 13): who reads the record that record link points to.
+  const link = linkWhoName(w)
+  if (link !== null) return Object.prototype.hasOwnProperty.call(def.links, link) && def.links[link].target !== 'file'
+  return linkPersonKnown(w, def.links)
+}
+
 /**
  * What an interface asks of a type that claims it (`implements`): server
  * fields of these kinds, a choice field offering at least these options, and
@@ -1017,15 +1034,8 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       const who = list(a.who)
       // `role:<name>` (plan C3): a business role, held by whom the company assigns (plugin-roles.ts);
       // a plugin package may name only roles it declares (validatePluginPackage).
-      // `link:<name>` (task version 13): who reads the record that record link points to.
-      const linkWhoOk = (w: string) => { const l = linkWhoName(w); return l !== null && links[l] !== undefined && links[l].target !== 'file' }
-      // `link:<name>.<field>` (decision version 6): a person field the linked interface requires.
-      const linkPersonOk = (w: string) => {
-        const lp = linkPersonWho(w)
-        const l = lp ? links[lp.link] : undefined
-        return !!lp && !!l && l.targetIsInterface === true && interfaceDef(l.target)?.fields[lp.field] === 'person'
-      }
-      const entryOk = (w: unknown) => typeof w === 'string' && (personFields.has(w) || (ACTION_ACTORS as readonly string[]).includes(w) || ROLE_REF_RE.test(w) || linkWhoOk(w) || linkPersonOk(w))
+      const linkPersonOk = (w: string) => linkPersonKnown(w, links)
+      const entryOk = (w: unknown) => typeof w === 'string' && whoEntryKnown(w, { fields, links })
       const whoOk = !!who && who.length > 0 && who.every(entryOk)
       if (!whoOk) err(`操作「${aname}」の who は人の欄の名前か ${ACTION_ACTORS.join(' / ')} か role:<役割の名前> か link:<記録へのつながりの名前> か link:<共通の型へのつながり>.<その人の欄> で書いてください`)
       // `who_fallback` (decision version 6): who may act only while none of `who`'s own people — its

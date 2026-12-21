@@ -24,6 +24,12 @@ export interface SampleRecord {
   fields?: Record<string, string | number | boolean | null>
   /** Record links: link name → record id (or ids). */
   links?: Record<string, string | string[]>
+  /**
+   * How many days before the sample company opens it last moved (absent: just now). Counted from the time the screens
+   * are opened, so a demo shows the same 「N日動いていない」 on any day. The preview, the screen tests and the demo only:
+   * a test company's server stamps its own clock.
+   */
+  movedDaysAgo?: number
 }
 
 export interface SampleData {
@@ -85,6 +91,7 @@ export function sampleDataProblems(data: SampleData, manifest: PluginManifest, t
     ids.add(r.id)
     const t = types.get(r.type)
     if (!t) { out.push(`${r.id}: 型「${r.type}」はこのプラグインにも本体にもありません`); continue }
+    if (r.movedDaysAgo !== undefined && !(Number.isInteger(r.movedDaysAgo) && r.movedDaysAgo >= 0 && r.movedDaysAgo <= 3650)) out.push(`${r.id}: movedDaysAgo は 0〜3650 の整数（日）です`)
     if (!t.states.includes(r.state)) out.push(`${r.id}: 状態「${r.state}」は型「${r.type}」にありません`)
     for (const [f, v] of Object.entries(r.fields ?? {})) {
       const def = Object.prototype.hasOwnProperty.call(t.fields, f) ? t.fields[f] : undefined

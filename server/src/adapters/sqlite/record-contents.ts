@@ -17,6 +17,7 @@
  *   its hash and the references stay (trigger `record_contents_immutable`).
  */
 import type Database from 'better-sqlite3'
+import { coreTypeOf } from '../../../shared/core/core-type-extension'
 import {
   contentExpiry, contentFieldNames, contentRef, erasedText, parseContentRef, retentionClassOf, type RetentionClass,
 } from '../../../shared/core/record-contents'
@@ -74,6 +75,8 @@ export function sqliteContentStore(conn: Database.Database, companyId: string) {
         Object.assign(all, def.fields ?? {})
       } catch { /* an unreadable definition adds nothing */ }
     }
+    // A core type's own fields as this build has them: its row may be missing (a company's file took the number).
+    Object.assign(all, coreTypeOf(type)?.fields ?? {})
     const out = contentFieldNames(type, all)
     typeCache.set(type, out)
     return out

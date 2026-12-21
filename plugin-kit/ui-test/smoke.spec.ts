@@ -21,8 +21,9 @@ for (const slot of slots) {
   test(`${slot.label}: loads and calls the bridge cleanly`, async ({ kit }) => {
     const frame = await kit.open(slot.id)
     await kit.settle()
+    // The screen's own errors first: a script that did not load calls nothing, and that is the reason to read.
+    expect(kit.problems(), '画面でエラーが出ました').toEqual([])
     expect(kit.calls().length, '画面が橋を一度も呼びませんでした（acb-bridge.js を読み込んでいますか）').toBeGreaterThan(0)
-    expect(kit.problems()).toEqual([])
     expect(strayEmptyValues(await frame.locator('body').innerText())).toEqual([])
   })
 }
