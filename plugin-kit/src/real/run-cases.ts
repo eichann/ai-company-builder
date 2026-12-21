@@ -5,6 +5,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { canonicalJson } from '../contract'
 import type { Answer } from './api'
 import { parseCase, type AcceptanceCase, type Step } from './cases'
 import { fill } from './control'
@@ -37,6 +38,8 @@ function observed(a: Answer, writes: number): Record<string, unknown> {
     state: d.approval?.state ?? d.operation?.state ?? d.record?.state ?? d.state ?? null,
     total: typeof d.total === 'number' ? d.total : null,
     writes,
+    // A 業務の関数's answer, compared as one canonical text (key order does not matter).
+    answer: d.answer !== undefined ? canonicalJson(d.answer) : null,
   }
 }
 
@@ -107,6 +110,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
       }
       case 'fault': return w.sink('POST', '/__fake/faults', r.fault)
       case 'sink': return null
+      case 'compute': return req('POST', `${api}/plugin-bridge`, { pluginId: w.pluginId, version: manifestVersion, op: 'compute.run', args: { name: r.compute, ...(r.input !== undefined ? { input: r.input } : {}) } })
     }
   }
 
@@ -121,6 +125,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     const bad = Object.entries(expected).filter(([k, want]) => {
       const v = got[k]
       if (k === 'status' && want === '2xx') return !(typeof v === 'number' && v >= 200 && v < 300)
+      if (k === 'answer') return v !== canonicalJson(want)
       return Array.isArray(want) ? !want.includes(v) : v !== want
     })
     if (bad.length) {

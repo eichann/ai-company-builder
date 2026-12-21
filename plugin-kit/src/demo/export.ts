@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
+import { functionExpression } from '../contract'
 import { loadPlugin } from '../load'
 import { slotsOf } from '../preview-server'
 import { dataSourceProblem, strayContacts } from './guard'
@@ -199,7 +200,11 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   const problems = strayContacts(readFileSync(opts.data, 'utf8'), [
     ...script.sources,
     ...[...files].filter(([p]) => /\.(?:html|js|mjs|css|json|svg)$/.test(p)).map(([p, b]) => ({ where: p, text: Buffer.from(b).toString('utf8') })),
+    ...Object.entries(loaded.check.pkg.functions).map(([where, text]) => ({ where, text })),
   ])
+  // The 業務の関数's files: pure, so the page runs them itself (player.ts `pageFunctions`), each a script allowed by its hash.
+  const functionScripts = Object.entries(loaded.check.pkg.functions)
+    .map(([file, source]) => inlineSafe(`(globalThis.__acbFunctions ||= {})[${JSON.stringify(file)}] = ${functionExpression(source)};`, 'script'))
   const frames: Record<string, string> = {}
   const scripts: string[] = []
   for (const entry of new Set(script.steps.map(s => s.screen.entry))) {
@@ -212,7 +217,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   // One policy for the page and its screens' frame: nothing from the network, only these scripts.
   const policy = [
     "default-src 'none'",
-    `script-src ${[...new Set([player, ...scripts])].map(sha256).join(' ')}`,
+    `script-src ${[...new Set([player, ...functionScripts, ...scripts])].map(sha256).join(' ')}`,
     "style-src 'unsafe-inline'", 'img-src data:', 'font-src data:', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
   for (const entry of Object.keys(frames)) frames[entry] = frames[entry].replace(CSP_SLOT, policy)
@@ -247,6 +252,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
 <div class="frame-wrap"><iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="プラグインの画面"></iframe></div>
 </div>
 <script type="application/json" id="acb-demo-data">${json}</script>
+${functionScripts.map(s => `<script>${s}</script>`).join('\n')}
 <script>${player}</script>
 </body></html>
 `

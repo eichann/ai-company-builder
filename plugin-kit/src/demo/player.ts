@@ -6,7 +6,8 @@
  * anything on the screens; ［最初から］ starts the sample company again. Notes (「ここが分かりにくい」) stay in
  * the page until written out as a JSON file.
  */
-import { createFakeBridge } from '../fake-bridge'
+import { createFakeBridge, type RunFunction } from '../fake-bridge'
+import { computeAnswerProblem, computeInputOf } from '../contract'
 import { createWorld } from '../world'
 import type { PluginManifest, TypeDefinition } from '../contract'
 import type { SampleData } from '../sample-data'
@@ -36,7 +37,21 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const frame = $<HTMLIFrameElement>('frame')
 
 let world = newWorld()
-let bridge = createFakeBridge(world)
+/**
+ * The plugin's function files, put in the page as scripts of their own (export.ts, allowed by their hash): each is
+ * pure, so the page runs it itself and the answer is held to the declared output as the kit and the server hold it.
+ */
+const pageFunctions: RunFunction = async (c, input, rows) => {
+  const f = c.rule.kind === 'function' ? (globalThis as { __acbFunctions?: Record<string, unknown> }).__acbFunctions?.[c.rule.file] : undefined
+  if (typeof f !== 'function') return { ok: false, message: '関数のファイルを動かせません' }
+  let answer: unknown
+  try {
+    answer = JSON.parse(JSON.stringify(f(JSON.parse(JSON.stringify(computeInputOf(c, input))), JSON.parse(JSON.stringify(rows)))))
+  } catch (e) { return { ok: false, message: `関数の中でエラーになりました: ${(e as Error).message}` } }
+  const problem = computeAnswerProblem(c, answer, new Set(Object.values(rows).flatMap(l => l.map(x => x.id))))
+  return problem === null ? { ok: true, answer: answer as Record<string, unknown> } : { ok: false, message: problem }
+}
+let bridge = createFakeBridge(world, { runFunction: pageFunctions })
 let index = 0
 let pressed = false
 let entering = 0
@@ -214,7 +229,7 @@ function finish() {
 
 function restart() {
   world = newWorld()
-  bridge = createFakeBridge(world)
+  bridge = createFakeBridge(world, { runFunction: pageFunctions })
   void enter(0)
 }
 

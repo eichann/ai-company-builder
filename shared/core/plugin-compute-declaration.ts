@@ -60,7 +60,7 @@ export type ComputeComparison = typeof COMPUTE_COMPARISONS[number]
 
 export type ComputeScalar = number | string | boolean | null
 export type ComputeInput = Record<string, ComputeScalar>
-export interface ComputeRow { id: string; title: string; state: string; fields: Record<string, unknown> }
+export interface ComputeRow { id: string; title: string; state: string | null; fields: Record<string, unknown> }
 export type ComputeRows = Record<string, ComputeRow[]>
 
 export interface ComputeInputSpec { kind: ComputeValueKind; label: string | null }
