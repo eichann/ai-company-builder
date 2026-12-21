@@ -47,8 +47,8 @@ test('送る途中で変わってしまう値は、下見でもアプリと同�
       port.postMessage({ id, op, args })
     })
     const ask = (id: string, limit: unknown) => send(id, 'records.query', { limit })
-    return Promise.all([ask('v1', NaN), ask('v2', undefined), ask('v3', new Date(0)), ask('v4', new Array(2)), ask('v5', Object.assign([1], { note: 'x' })), ask('v6', looped), ask('v7', 1), send('v8', 'me.roles', undefined)])
+    return Promise.all([ask('v1', NaN), ask('v2', undefined), ask('v3', new Date(0)), ask('v4', new Array(2)), ask('v5', Object.assign([1], { note: 'x' })), ask('v6', looped), ask('v7', 1), send('v8', 'records.query', undefined)])
   })
-  // The seventh is carried as it is, and the server's table answers it (no type was given). No arguments at all is a call with none.
-  expect(answers).toEqual([...Array.from({ length: 6 }, () => 'args must be JSON'), 'type', 'ok'])
+  // The last two are carried — no arguments at all is a call with none — and the server's table answers them (no type was given).
+  expect(answers).toEqual([...Array.from({ length: 6 }, () => 'args must be JSON'), 'type', 'type'])
 })
