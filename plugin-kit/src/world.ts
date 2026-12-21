@@ -12,7 +12,7 @@
  * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
  */
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, mayLeaveOut, givesNothing, NOTHING_GIVEN, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, setsRecordTitle,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, setsRecordTitle,
   type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, type SampleRecord } from './sample-data'
@@ -225,7 +225,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       fields[name] = v
     }
     // A correction that changes nothing: no entry, no new version (act.ts).
-    if (isCorrection(action) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
+    if (isCorrection(asGiven(action, rawArgs)) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
     row.rec = { ...row.rec, title, state: toState, fields }
     row.version++
     row.updatedAt = now()

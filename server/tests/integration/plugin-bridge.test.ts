@@ -51,6 +51,7 @@ const ACTIONS = `actions:
   win:         { label: 受注にする, from: [open], to: won, who: [assignee] }
   pick_stage:  { label: 段階を選ぶ, from: [open], who: [assignee, ai], args: { stage: choice }, via: [plugin] }
   fix_some:    { label: 一部だけ直す, from: [open], who: [assignee, owner, ai], args: { next_step: text, close_date: date, owner: person }, optional: [next_step, close_date, owner], notify: [assignee], via: [screen, plugin] }
+  fix_words:   { label: 言葉を直す, from: [open], who: [assignee], args: { next_step: text, close_date: date }, optional: [next_step, close_date], via: [plugin] }
   hold:        { label: 止める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin] }
 ---`
 
@@ -547,6 +548,14 @@ describe('an action whose arguments may be left out (`optional`)', () => {
     for (const args of [{}, undefined]) expect(await act('fix_some', args)).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
     expect(await act('fix_some', { next_step: null })).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
     expect(await act('fix_some', { close_date: 'いつか' })).toMatchObject({ ok: false, body: { code: 'BAD_VALUE' } })
+    expect(versionOf(mine)).toBe(v)
+  })
+
+  it('the same words again, with the rest left out, change nothing: no entry, no new version', async () => {
+    const v = versionOf(mine)
+    const r = await act('fix_words', { next_step: (await fields()).next_step })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.value.entry).toBeNull()
     expect(versionOf(mine)).toBe(v)
   })
 

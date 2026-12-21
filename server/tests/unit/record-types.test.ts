@@ -42,7 +42,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { parseYamlLite } from '../../../shared/core/yaml-lite'
-import { aiAskedNeedsSetting, autoMatchesIdentity, canonicalTypeJson, compareTypeDefinitions, normalizeRecordTitle, normalizeTagsValue, setsRecordTitle, parseTagsValue, parseTypeFile, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type TypeDefinition } from '../../../shared/core/record-types'
+import { aiAskedNeedsSetting, asGiven, autoMatchesIdentity, canonicalTypeJson, compareTypeDefinitions, isCorrection, normalizeRecordTitle, normalizeTagsValue, setsRecordTitle, parseTagsValue, parseTypeFile, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type TypeDefinition } from '../../../shared/core/record-types'
 import { newRecordId, parseRecordFile } from '../../../shared/core/records'
 import { companyExtensionConflicts } from '../../../shared/core/plugin-type-upgrade'
 import { CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
@@ -672,8 +672,23 @@ describe('arguments that may be left out (`optional`)', () => {
     }
   })
 
+  it('a later version may not make one required again: the version before, gone back to, still leaves it out', () => {
+    const def = (version: number, action: string) => { const r = parse(action); if (!r.ok) throw new Error(r.errors.join()); return { ...r.definition, version } }
+    const loose = def(1, 'args: { place: text, heads: number }, optional: [heads]')
+    expect(compareTypeDefinitions(loose, def(2, 'args: { place: text, heads: number }')).breaking.join()).toContain('heads')
+    expect(compareTypeDefinitions(def(1, 'args: { place: text }'), { ...loose, version: 2 }).breaking).toEqual([])
+  })
+
+  it('a call is a correction of words by what it gives, not by what it could have given', () => {
+    const r = parse('args: { place: text, due: date }, optional: [place, due]')
+    if (!r.ok) throw new Error(r.errors.join())
+    expect(isCorrection(asGiven(r.definition.actions.fix, { place: 'B1' }))).toBe(true)
+    expect(isCorrection(asGiven(r.definition.actions.fix, { place: 'B1', due: '2026-12-25' }))).toBe(false)
+  })
+
   it('never the person the work is handed to or who is told: leaving them out would tell and hand to whoever was there', () => {
     expect(errors('args: { assignee: person }, hand_to: assignee, optional: [assignee]').join()).toContain('optional に、hand_to・notify')
+    expect(errors('args: { next_actor: person }, hand_to: assignee, optional: [next_actor]').join()).toContain('next_actor')
     expect(errors('args: { assignee: person }, notify: [assignee], optional: [assignee]').join()).toContain('optional に、hand_to・notify')
   })
 })

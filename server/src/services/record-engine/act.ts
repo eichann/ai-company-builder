@@ -1,7 +1,7 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
 import { FULL_ACCESS_ROLES, findPrivateScope } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { actionWho, asGiven, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from '../../../shared/core/records'
@@ -641,7 +641,8 @@ export function acting(ctx: EngineContext) {
       // leave it 引き受け待ち; the assignee acting (「引き受ける」) accepts. A correction of words (件名・目的を直す,
       // `isCorrection`) is no part of it, whoever runs it (owner decision 2026-11-28): the state, `accepted_by` and
       // `next_actor` stay as they are, so nobody is told 「引き受けました」.
-      const acceptance = isCorrection(action) ? null : acceptanceOf(row.type)
+      const correction = isCorrection(asGiven(action, rawArgs))
+      const acceptance = correction ? null : acceptanceOf(row.type)
       if (acceptance) {
         const originChange = linkChanges.find(l => l.name === acceptance.origin)
         nextState = applyAcceptance(deps, {
@@ -696,7 +697,7 @@ export function acting(ctx: EngineContext) {
       const expected = b.expectedVersion as number
       if (expected !== current.version) return conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT', { version: current.version })
       // A correction that changes nothing (the same 件名, the same 目的): no entry, no new version, not one of the turn's.
-      if (isCorrection(action) && changes.length === 0) {
+      if (correction && changes.length === 0) {
         const unchanged = { record: summaryOf(records, row.id, reader), entry: null }
         return ok({ unchanged, write: () => true, finish: async () => unchanged })
       }

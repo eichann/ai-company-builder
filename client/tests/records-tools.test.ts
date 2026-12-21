@@ -723,3 +723,17 @@ test('an argument a type lets be left out (`optional`) is optional for the AI to
   assert.deepEqual((spec.request(given) as { body: { args: unknown } }).body.args, { waiting_on: '返事' })
   assert.equal(spec.schema.safeParse({ id: 'visit-abcdef12', expectedVersion: 1, due: '2026-12-25' }).success, false)
 })
+
+test('a type\'s own field called `note` is not the action\'s reason: each has its own key, and the reason never lands in the field', () => {
+  const visit = structuredClone(TYPES.find(t => t.name === 'task')!)
+  visit.name = 'visit'
+  visit.actions = { fix: { ...structuredClone(visit.actions.wait), who: ['ai'], note: 'required', args: { note: 'text', waiting_on: 'text' }, optional: ['note'] } }
+  const spec = actionToolSpecs([visit]).find(s => s.name === 'visit__fix')!
+  const given = { id: 'visit-abcdef12', expectedVersion: 1, waiting_on: '返事', note: '理由' }
+  assert.equal(spec.schema.safeParse(given).success, true)
+  const sent = (input: Record<string, unknown>) => (spec.request(input) as { body: { note?: unknown; args: unknown } }).body
+  assert.deepEqual([sent(given).note, sent(given).args], ['理由', { waiting_on: '返事' }])
+  assert.deepEqual(sent({ ...given, note_value: '欄の値' }).args, { note: '欄の値', waiting_on: '返事' })
+  // The reason stays required.
+  assert.equal(spec.schema.safeParse({ ...given, note: undefined }).success, false)
+})

@@ -172,6 +172,8 @@ test('a business plugin\'s 案件 gets its own type\'s actions the same way; the
     '  lose: { label: 失注にする, from: [open], to: lost, who: [owner], note: required }',
     '  set_stage: { label: 段階を変える, from: [open], who: [owner], args: { stage: choice } }',
     '  label_it: { label: 印をつける, from: [open], who: [owner], args: { marks: tags } }',
+    '  only_marks: { label: 印だけ直す, from: [open], who: [owner], args: { marks: tags }, optional: [marks] }',
+    '  on_tab: { label: タブから直す, from: [open], who: [owner], args: { stage: choice }, via: [plugin] }',
     '  fix: { label: まとめて直す, from: [open], who: [owner], args: { stage: choice, heads: number, marks: tags, purpose: text }, optional: [stage, heads, marks, purpose] }',
     '  relate: { label: 関係をつなぐ, from: [open], who: [owner], links: [related] }',
     '  ai_note: { label: AI がまとめる, from: [open], to: won, who: [ai] }',
@@ -180,11 +182,12 @@ test('a business plugin\'s 案件 gets its own type\'s actions the same way; the
   assert.ok(parsed.ok, JSON.stringify(parsed))
   const deal = parsed.definition
   const open = bundleActionsOf(deal, 'open', { owner: 'u-sato' }, 'u-sato', people)
-  assert.deepEqual(names(open), { main: '受注にする', more: ['失注にする', '段階を変える', '印をつける', 'まとめて直す'] })
+  assert.deepEqual(names(open), { main: '受注にする', more: ['失注にする', '段階を変える', '印をつける', '印だけ直す', 'まとめて直す'] })
   const by = (n: string) => open!.more.find(a => a.action === n)!
   assert.deepEqual(by('set_stage').args, [{ name: 'stage', label: '段階', kind: 'choice', value: null, options: [{ value: 'a', label: 'はじめ' }, { value: 'b', label: 'おわり' }] }])
   // No input for 印 (tags): shown, with what it cannot ask for; left out where the type lets it be.
   assert.deepEqual([by('label_it').cannotAsk, by('label_it').args], [['印'], []])
+  assert.deepEqual(by('only_marks').cannotAsk, ['印'])
   assert.deepEqual([by('fix').cannotAsk, by('fix').args.map(a => [a.name, a.optional])], [undefined, [['stage', true], ['heads', true], ['purpose', true]]])
   assert.deepEqual([open!.more[0].ends, open!.more[0].noteRequired], [true, true])
   assert.deepEqual(names(bundleActionsOf(deal, 'lost', { owner: 'u-sato' }, 'u-sato', people)), { main: '商談に戻す', more: [] })
@@ -257,4 +260,8 @@ test('what a press sends: required values all, the ones that may be left out onl
   const must = { onlySets: true, args: [arg('place', 'text', '会議室', false)] }
   assert.equal(bundleArgsToSend(must, { place: '' }), null)
   assert.deepEqual(bundleArgsToSend(must, { place: '会議室' }), { place: '会議室' })
+  // An untouched time or day goes as stored (the input shows less of it); a number written another way is the same number.
+  const at = '2026-12-25T08:25:44.500Z'
+  const times = { onlySets: true, args: [arg('at', 'datetime', at, false), arg('on', 'date', '2026-12-25T10:00', false), arg('heads', 'number', '3')] }
+  assert.deepEqual(bundleArgsToSend(times, { at: bundleArgShown(times.args[0]), on: '2026-12-25', heads: '3.0' }), { at, on: '2026-12-25T10:00' })
 })

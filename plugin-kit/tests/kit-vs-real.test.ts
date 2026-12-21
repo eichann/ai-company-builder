@@ -183,6 +183,7 @@ const ACTS: Array<[string, Record<string, unknown>, number]> = [
   ['u-aoyama', act('fix_some', { args: {} }), 3],
   ['u-aoyama', act('fix_some', { args: { memo: null } }), 3],
   ['u-aoyama', act('fix_some', { args: { memo: '一部だけ' } }), 3],
+  ['u-aoyama', act('fix_some', { args: { memo: '一部だけ' } }), 4],
 ]
 
 test('記録の操作：下見と本物で、答えも、操作の後の記録も同じ', async () => {

@@ -689,6 +689,11 @@ const UNDO_TOOL: RecordToolSpec = {
   request: input => ({ method: 'POST', path: `/item/${enc(String(input.id))}/undo`, body: { version: input.version, expectedVersion: input.expectedVersion, ...(input.note !== undefined ? { note: input.note } : {}) } }),
 }
 
+/** What every action tool takes besides the action's own arguments. */
+const ACTION_TOOL_KEYS: ReadonlySet<string> = new Set(['id', 'expectedVersion', 'note', 'links'])
+/** An argument's key in the tool's input: its name, or `<name>_value` where a type's field shares a name with the above (the reason is not the field). */
+const argKey = (arg: string): string => (ACTION_TOOL_KEYS.has(arg) ? `${arg}_value` : arg)
+
 /**
  * The state-changing tools for these types (one per action, and creating server-only records).
  * `features` (the company's 「使う機能」, records.md "Features on and off"; default: all on): a type
@@ -774,14 +779,14 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         if (isActorArg(t.name, name, arg)) continue
         // A core default (task version 12: 返事待ち's 見込み): the AI should say it; left out, the server fills it.
         const byDefault = argDefaultOf(t.name, name, arg)
-        shape[arg] = byDefault
+        shape[argKey(arg)] = byDefault
           ? kindSchema(kind, t.fields[arg]?.options).optional().describe(`${fieldLabel(t, arg)}：いつごろ来そうか。相手の言葉（「金曜までに」「来週」）や中身から考えて必ず入れる。省くと ${byDefault.businessDays} 営業日後になる。日付（YYYY-MM-DD）か日時（YYYY-MM-DDTHH:MM） / when it is expected: always give it (from what they said or the matter); left out = ${byDefault.businessDays} business days later`)
           // The record's own title (task version 16 「件名を直す」): the one title rule, one line.
           : arg === RECORD_TITLE_ARG && setsRecordTitle(t, a)
             ? z.string().min(1).max(RECORD_TITLE_MAX).describe(`新しい件名（1行・${RECORD_TITLE_MAX}文字まで。改行は入れない） / the new title: one line, up to ${RECORD_TITLE_MAX} characters`)
             : kindSchema(kind, t.fields[arg]?.options)
         // `optional`: left out, the field stays as it is.
-        if (mayLeaveOut(a, arg)) shape[arg] = shape[arg].optional().describe(`${fieldLabel(t, arg)}：直すときだけ入れる。省くと今のまま / left out = unchanged${shape[arg].description ? `。${shape[arg].description}` : ''}`)
+        if (mayLeaveOut(a, arg)) shape[argKey(arg)] = shape[argKey(arg)].optional().describe(`${fieldLabel(t, arg)}：直すときだけ入れる。省くと今のまま / left out = unchanged${shape[argKey(arg)].description ? `。${shape[argKey(arg)].description}` : ''}`)
       }
       // Record links the action sets (task: set_bundle → bundle, finish_prep → prepared). Left out = unchanged.
       const links = a.links ?? []
@@ -824,7 +829,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         description: `${ownOnly ? `メンバーがこの会話で頼んだときだけ。${ownOnly.map(f => fieldLabel(t, f)).join('も')}もメンバー本人の記録にだけ使える（ほかの人が関わる記録は断られる）。 / Only when the member asked in this conversation, and only on a record of theirs alone.\n` : ''}「${t.label}」の「${a.label}」（${from} → ${a.to ? shownState(a.to) : '状態はそのまま'}${t.stateLabels ? '。メンバーには状態を表示名で言う / say a state by its label to the member' : ''}）。${a.note === 'required' ? 'note（ひとことの理由）が必須。' : ''}${defaultNote}${appWords}${aiNote}\n` +
           `${t.name}.${name}: from ${a.from ? a.from.join('/') : 'any state'} to ${a.to ?? 'the same state'}.${a.note === 'required' ? ' `note` is required.' : ''}${defaulted.length > 0 ? ` Give ${defaulted.join(', ')} too (when it passes, the task returns to its assignee for a follow-up).` : ''}`,
         request: input => {
-          const args = Object.fromEntries(Object.keys(a.args).filter(k => input[k] !== undefined && !isActorArg(t.name, name, k)).map(k => [k, input[k]]))
+          const args = Object.fromEntries(Object.keys(a.args).filter(k => input[argKey(k)] !== undefined && !isActorArg(t.name, name, k)).map(k => [k, input[argKey(k)]]))
           return {
             method: 'POST', path: `/item/${enc(String(input.id))}/actions/${enc(name)}`,
             body: { expectedVersion: input.expectedVersion, ...(input.note !== undefined ? { note: input.note } : {}), args, ...(input.links !== undefined ? { links: input.links } : {}) },

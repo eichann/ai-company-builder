@@ -3,7 +3,7 @@
 // message body. Links out go to Google / Slack, where the member's own permission decides. Pure.
 import type { RecordSummary } from '../../shared/types/records'
 import type { AiRunView } from '../../shared/types/ai-runs'
-import { actionWho, mayLeaveOut, type FieldKind, type TypeDefinition } from '../../shared/core/record-types'
+import { actionWho, mayLeaveOut, reaches, type FieldKind, type TypeDefinition } from '../../shared/core/record-types'
 import { connectorAppLinkFor } from '../../shared/core/builtin-connectors'
 import type { ViewersLabel } from '../../shared/types/viewers'
 import { personInWhoOrFallback, recordActionChoices } from './record-actions'
@@ -134,11 +134,15 @@ export function bundleArgsToSend(action: Pick<BundleAction, 'args' | 'onlySets'>
   const args: Record<string, string | number | boolean> = {}
   for (const x of action.args) {
     const v = (values[x.name] ?? '').trim()
-    if (v === '' || (x.optional && v === bundleArgShown(x).trim())) {
+    if (v === '') {
       if (!x.optional) return null
       continue
     }
     if (x.kind === 'number' && !Number.isFinite(Number(v))) return null
+    // Untouched: what is stored goes, not the shorter form the input shows (a time's seconds, a day's time).
+    const untouched = x.value !== null && (v === bundleArgShown(x).trim() || (x.kind === 'number' && Number(v) === Number(x.value)))
+    if (untouched && x.optional) continue
+    if (untouched && (x.kind === 'date' || x.kind === 'datetime')) { args[x.name] = x.value as string; continue }
     args[x.name] = x.kind === 'number' ? Number(v) : x.kind === 'boolean' ? v === 'true' : x.kind === 'datetime' ? new Date(v).toISOString() : v
   }
   return action.onlySets && action.args.length > 0 && Object.keys(args).length === 0 ? null : args
@@ -207,16 +211,19 @@ export function bundleActionsOf(def: Pick<TypeDefinition, 'actions' | 'fields' |
   const offered: BundleAction[] = recordActionChoices(def as TypeDefinition, state).flatMap(c => {
     const a = def.actions[c.action]
     if (c.links.length > 0 || (a.who.length === 1 && a.who[0] === 'ai')) return []
+    // Only from the plugin's own screen (`via` without `screen`): the server refuses it here.
+    if (!reaches(a, { from: 'core', by: 'person' })) return []
     // The type's `who_fallback` too (project v2: 責任者を替える on one without a 責任者, owner FB #34).
     if (!personInWhoOrFallback(a, actionWho(a, fields), def, fields, me)) return []
     const args: BundleActionArg[] = []
     const cannotAsk: string[] = []
+    const leftOut: string[] = []
     for (const [name, kind] of Object.entries(a.args)) {
       const shown = BUNDLE_ARG_KINDS[kind]
       const label = def.fields[name]?.label ?? name
       const optional = mayLeaveOut(a, name)
       // One that may be left out simply is; the rest of the action still works.
-      if (!shown) { if (!optional) cannotAsk.push(label); continue }
+      if (!shown) { (optional ? leftOut : cannotAsk).push(label); continue }
       const now = fields[name]
       const value = typeof now === 'string' && now ? now : typeof now === 'number' || typeof now === 'boolean' ? String(now) : null
       const f = def.fields[name]
@@ -226,6 +233,8 @@ export function bundleActionsOf(def: Pick<TypeDefinition, 'actions' | 'fields' |
         ...(optional ? { optional: true as const } : {}),
       })
     }
+    // Nothing left to fill in, and it does nothing else.
+    if (args.length === 0 && a.to === null) cannotAsk.push(...leftOut)
     const ends = !finished && a.to !== null && def.final.includes(a.to)
     return [{ action: c.action, title: c.title, ends, noteRequired: c.noteRequired, noteOffered: ends && a.note === 'optional', args, onlySets: a.to === null, ...(cannotAsk.length > 0 ? { cannotAsk } : {}) }]
   })
