@@ -9,7 +9,8 @@
  * - a note is required where the type says so;
  * - state and ledger are written together, with before/after for the state
  *   and every server field changed; a stale `expectedVersion` changes nothing;
- * - an undo is a new entry, refused when something changed since;
+ * - an undo is a new entry, refused when something changed since, and for a field matched with an outside system
+ *   (the gate `server/src/services/record-engine/undo.ts`; with the real routes: integration/plugin-operations.test.ts);
  * - any version of a record can be replayed from the ledger;
  * - the engine tells exactly whom the action names (never the actor, never
  *   another company), and writes the milestone line only on milestones;
