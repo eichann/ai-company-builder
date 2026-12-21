@@ -1,13 +1,20 @@
 /**
  * Whose cloud runner is whose (the runner's number of each member), and the runners whose records are to be removed because
- * their member left (db/schema/member-runners.ts). A number is marked by the database itself when its membership ends.
+ * their member left or disconnected it (db/schema/member-runners.ts). A number is marked by the database itself when its membership ends.
  */
 export interface MemberRunnerRepository {
   /** The member's runner number, or null: they never connected one since they joined. */
   numberOf(companyId: string, userId: string): string | null
   /** The member's runner number, made now if they have none (`fresh` is used then). Only for a member. */
   numberFor(companyId: string, userId: string, fresh: string, at: string): string
-  /** The number's member left: nothing it sends or is sent counts any more (true also after the removal is confirmed). */
+  /**
+   * The member disconnects their runner: they have none from now on, and its number is marked to be removed as when they
+   * leave (the same mark, the same retry). The number, or null: they had none.
+   */
+  disconnect(companyId: string, userId: string): string | null
+  /** A runner the member disconnected is not confirmed as removed yet. */
+  removing(companyId: string, userId: string): boolean
+  /** The number's member left or disconnected it: nothing it sends or is sent counts any more (true also after the removal is confirmed). */
   removed(runnerId: string): boolean
   /** Numbers whose removal is not confirmed, the one asked longest ago (or never) first. */
   toRemove(limit: number): string[]

@@ -260,6 +260,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     of: (companyId, userId) => memberRunners.numberOf(companyId, userId),
     make: (companyId, userId) => memberRunners.numberFor(companyId, userId, newRunnerNumber(), new Date().toISOString()),
   }) : null
+  /** The member has a runner (it may still not be connected); false: never connected, or disconnected. A given starter keeps its own. */
+  const hasRunner = (companyId: string, userId: string) => runnerHttp === null || memberRunners.numberOf(companyId, userId) !== null
   const options: ServiceOptions = { ...givenOptions, cloudRunnerStarter: givenOptions.cloudRunnerStarter !== undefined ? givenOptions.cloudRunnerStarter : runnerHttp }
   // Every storage step that can take a private folder away from someone runs inside
   // holdingTickets.track, or throws (lib/reader-change-gate.ts, private-folders.md "Access removed").
@@ -586,8 +588,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
     // The hand-over to the cloud (ports/works.ts), through the cloud dispatch (services/jobs/cloud-dispatch.ts `offerWork`):
-    // only where cloud runs are set up. The member's own connection is the runner's to know (its start answers
-    // `NOT_CONNECTED`); ACB knows only who never had a runner (`connectedNow`), so here it is the deployment's. Bound late: the dispatch is built below.
+    // only where cloud runs are set up. The member's own connection is the runner's to know (`connectedNow`; its start answers
+    // `NOT_CONNECTED`); ACB knows who has no runner at all (`hasRunner`). Bound late: the dispatch is built below.
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     // A finished work's 「確かめる」 for its checker: the records' service writer (built below), while their やること are made by themselves.
     checkTasks: {
@@ -599,7 +601,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // Works go to the cloud only when the operator turns them on (`CLOUD_RUNNER_WORKS=on`): a deliberate switch, after the
     // deployed runner is one that runs them (its folders read through the runner route, its result kept on the work).
     handoff: options.cloudRunnerStarter && (givenOptions.cloudRunnerStarter !== undefined || process.env.CLOUD_RUNNER_WORKS === 'on') ? {
-      connected: () => true,
+      connected: hasRunner,
       // Asked of the runner before a hand-over (bound late: built below); not answered or not set up: not known.
       connectedNow: async (companyId, userId) => {
         const member = access.memberOf(companyId, userId)
@@ -1126,6 +1128,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, deliveries: cloudDeliveries, starter: options.cloudRunnerStarter ?? null, tokenDigest: sha256TokenDigest,
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    hasRunner,
     aiStops: member => agentStops.policyFor(member),
     // The company's own limits (one settings place, owner decision 12/20; today's values by default).
     limitsOf: companyId => companyCloudLimits(cloudDeliveries, companyId),

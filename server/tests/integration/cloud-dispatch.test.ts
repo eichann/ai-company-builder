@@ -66,7 +66,7 @@ async function acceptedCloudJob(user: string, minutes = 15): Promise<string> {
 }
 
 const deliveries = sqliteCloudDeliveries(db)
-function dispatchWith(starter: ReturnType<typeof fakeCloudRunnerStarter> | null, companyLimits = false) {
+function dispatchWith(starter: ReturnType<typeof fakeCloudRunnerStarter> | null, companyLimits = false, hasRunner?: (co: string, user: string) => boolean) {
   const lines: string[] = []
   const line = (tag: string, what: string, fields?: Record<string, unknown>) => { lines.push(`[${tag}] ${what} ${JSON.stringify(fields ?? {})}`) }
   const dispatch = createCloudDispatch({
@@ -74,6 +74,7 @@ function dispatchWith(starter: ReturnType<typeof fakeCloudRunnerStarter> | null,
     tokenDigest: sha256TokenDigest, timeZoneOf: () => 'Asia/Tokyo',
     memberOf: (co, user) => services.access.memberOf(co, user),
     aiStops: member => services.agentStops.policyFor(member),
+    ...(hasRunner ? { hasRunner } : {}),
     ...(companyLimits ? { limitsOf: (co: string) => companyCloudLimits(deliveries, co) } : {}),
     log: { info: line, warn: line } as Json,
   })
@@ -155,6 +156,20 @@ describe('クラウドの仕事の回は、夜のあいだだけ本人の実行�
     const [d] = rows()
     expect(deliveries.insert({ ...toRow(d), id: 'cdl.second', attempt: 2, userId: 'cd-bob' })).toBe(false)
     expect(rows()).toHaveLength(1)
+  })
+
+  it('つながりを切った人の回は配らず、試みの数も使わない。もう一度つないだら同じ夜に配る', async () => {
+    await dueAtNight(['cd-alice'])
+    let connected = false
+    const { dispatch } = dispatchWith(fakeCloudRunnerStarter(), false, () => connected)
+    for (let i = 0; i < 5; i++) expect(dispatch.scan(CO)).toBe(0)
+    expect(rows()).toEqual([])
+    connected = true
+    expect(dispatch.scan(CO)).toBe(1)
+    // Reserved, then disconnected before the start: not started.
+    connected = false
+    expect(await dispatch.startReserved(CO)).toBe(0)
+    expect(rows()[0]).toMatchObject({ state: 'ended', outcome_code: 'NOT_CONNECTED' })
   })
 
   it('1人に同時に1件、会社で同時に3件まで', async () => {

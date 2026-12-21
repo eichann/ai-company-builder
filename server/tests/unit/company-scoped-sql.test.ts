@@ -303,6 +303,9 @@ const BY_TOKEN = 'the company is not known before the token: this lookup is what
 
 /** file → statements without a company condition (normalized whitespace; each occurrence listed). */
 const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
+  'adapters/sqlite/member-runners.ts': [
+    ['DELETE FROM ai_cloud_member_disconnects WHERE runner_id = ?', 'the runner confirmed: its mark names no company, and a runner number is one member\'s only (random, unique)'],
+  ],
   'adapters/sqlite/agent-events.ts': [
     ['SELECT ${COLUMNS} FROM agent_events WHERE ${w.sql}${cursor} ORDER BY at DESC, seq DESC LIMIT ?', BUILT_WHERE],
     ["SELECT strftime('%Y-%m-%d', at, ?) AS day, user_id, category, ${denied} AS denied, COUNT(*) AS n FROM agent_events WHERE ${w.sql} GROUP BY day, user_id, category, denied ORDER BY day ASC, user_id ASC, category ASC", BUILT_WHERE],

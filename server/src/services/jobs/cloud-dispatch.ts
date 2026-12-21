@@ -65,6 +65,11 @@ export interface CloudDispatchDeps {
   timeZoneOf: (companyId: string) => string
   /** The member as they are in the company now (services/access.ts `memberOf`), or null when they left. */
   memberOf: (companyId: string, userId: string) => RunSubjectMember | null
+  /**
+   * Whether the member has a cloud runner at all (ports/member-runners.ts): never connected, or disconnected → nothing is handed
+   * out for them and no try is used up. Absent → not known, the runner's start answers.
+   */
+  hasRunner?: (companyId: string, userId: string) => boolean
   /** The stop in force for this member (agent-stops.ts `policyFor`). */
   aiStops: (member: RunSubjectMember) => AgentStopPolicy
   /** The company's cloud limits now (cloud-limits.ts; absent → today's defaults). Read at each judgement. */
@@ -161,6 +166,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     const definition = found.definition
     const member = deps.memberOf(companyId, definition.actingUser)
     if (member === null) return { code: 'OWNER_LEFT' }
+    if (deps.hasRunner?.(companyId, member.userId) === false) return { code: 'NOT_CONNECTED' }
     if (aiStopCovers(deps.aiStops(member), 'cloud-run')) return { code: 'AI_STOPPED' }
     if (quotaWaits(companyId, member.userId, nowMs)) return { code: 'QUOTA_WAIT' }
     const open = deliveries.openOfMember(companyId, member.userId).filter(d => d.id !== counting?.id).length
@@ -184,6 +190,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
     if (cloudNightOnlyFor(limits, 'work') && cloudNightOf(local, limits.night) === null) return 'OUTSIDE_WINDOW'
     const member = deps.memberOf(companyId, userId)
     if (member === null) return 'OWNER_LEFT'
+    if (deps.hasRunner?.(companyId, userId) === false) return 'NOT_CONNECTED'
     if (aiStopCovers(deps.aiStops(member), 'cloud-run')) return 'AI_STOPPED'
     if (quotaWaits(companyId, userId, nowMs)) return 'QUOTA_WAIT'
     const open = deliveries.openOfMember(companyId, userId).filter(x => x.id !== counting?.id).length
