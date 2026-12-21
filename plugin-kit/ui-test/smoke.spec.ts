@@ -3,11 +3,12 @@
  * records, file actions): it loads in the app's frame, gets its bridge, and runs without a console error,
  * a CSP refusal, a request leaving the machine or a call the bridge refuses as not this screen's, and never shows
  * 「null」 or 「undefined」 to a member (a field with no value, put on screen as it came).
+ * Then the screens a company sees on the day it starts, with no record at all: the same, and not a blank page.
  * `acb-kit test-ui` runs it for every plugin; the plugin repository's CI requires it to pass before merge.
  */
-import { expect, pluginUnderTest, test } from './fixtures'
-import { loadPlugin } from '../src/load'
-import { FRAME_MIN_WIDTH, slotsOf } from '../src/preview-server'
+import { expect, pluginUnderTest, test, watch } from './fixtures'
+import { loadPlugin, onTheFirstDay } from '../src/load'
+import { FRAME_MIN_WIDTH, slotsOf, startPreviewServer } from '../src/preview-server'
 import { strayEmptyValues } from '../src/screen-text'
 
 const { dir, data } = pluginUnderTest()
@@ -25,6 +26,38 @@ for (const slot of slots) {
     expect(kit.problems(), '画面でエラーが出ました').toEqual([])
     expect(kit.calls().length, '画面が橋を一度も呼びませんでした（acb-bridge.js を読み込んでいますか）').toBeGreaterThan(0)
     expect(strayEmptyValues(await frame.locator('body').innerText())).toEqual([])
+  })
+}
+
+// A section of a record has no first day: it is only shown on a record.
+for (const slot of slotsOf(onTheFirstDay(loadPlugin(dir, data)))) {
+  test(`記録がまだ1件もない会社の ${slot.label}: エラーなく開き、真っ白でない`, async ({ page }) => {
+    const server = await startPreviewServer(onTheFirstDay(loadPlugin(dir, data)))
+    try {
+      const kit = await watch(page, server)
+      const body = (await kit.open(slot.id)).locator('body')
+      await kit.settle()
+      expect(kit.problems(), '記録がまだない会社で、画面でエラーが出ました').toEqual([])
+      expect(strayEmptyValues(await body.innerText())).toEqual([])
+      const shown = await body.evaluate(b => {
+        const seen = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
+        // What is left without the headings and the things to press: does the screen say anything to who opens it?
+        const words = document.createTreeWalker(b, NodeFilter.SHOW_TEXT)
+        let said = ''
+        for (let n = words.nextNode(); n; n = words.nextNode()) {
+          const at = n.parentElement!
+          if (seen(at) && !at.closest('h1, h2, h3, h4, h5, h6, button, [role=button], [role=tab], a, label, select, th, script, style')) said += n.textContent!.trim()
+        }
+        return {
+          blank: (b as HTMLElement).innerText.trim() === '' && !Array.from(b.querySelectorAll('input, textarea, img, svg, canvas')).some(seen),
+          loading: Array.from(b.querySelectorAll('[aria-busy=true]')).some(seen),
+          said: said !== '',
+        }
+      })
+      expect(shown.blank, '記録がまだない会社では、画面が真っ白です。まだ何もないことと、最初に何をすればよいかを出してください').toBe(false)
+      expect(shown.loading, '記録がまだない会社では、画面が「読み込み中」（aria-busy）のまま終わりません').toBe(false)
+      if (!shown.said) console.log(`確かめてください: 記録がまだない会社の ${slot.label} には、見出しとボタンのほかに文がありません。最初に何をすればよいかが分かるか、見てください`)
+    } finally { await server.close() }
   })
 }
 
