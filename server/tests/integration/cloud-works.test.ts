@@ -174,6 +174,8 @@ describe('任せた仕事は、クラウドへ配る仕組みに乗って本人�
     expect(runs.renew(creds(claim.runToken), { generation: 1 })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
     expect(ok(runs.stop(creds(claim.runToken)))).toEqual({ stopped: true })
     expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '結果' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    // Looked up before the settle: a stopped run never answers "done".
+    expect(runs.run(creds(claim.runToken)).ok).toBe(false)
     dispatch.scan(CO)
     expect(workDeliveries()[0]).toMatchObject({ state: 'ended', outcome_code: 'RUN_ENDED' })
     // Its run ended with it: no open run is left behind, and the stop is not a finish.
@@ -528,6 +530,52 @@ describe('任せた仕事の実行は、実行の仕組み（ai_runs）が持つ
     // Left out before the limit: with room for one, the one that can go is the one read.
     expect(sqliteWorks(db).cloudCandidates(CO, 1).map(r => r.id)).toEqual([next.id])
     expect(ok(works.get(alice, stuck.id)).state).toBe('waiting')
+  })
+
+  it('進められない仕事が1ページぶん先に並んでいても、後ろの仕事まで見て渡す（1回の見回りで同じ仕事を2度は聞かない）', async () => {
+    db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-gone', 'u-cw-gone', ?, 'member', ?, ?)`).run(CO, TS, TS)
+    const blocked = await work({ checker: 'u-cw-gone' })
+    db.prepare(`DELETE FROM memberships WHERE company_id = ? AND user_id = 'u-cw-gone'`).run(CO)
+    nowMs += 1000
+    const next = await work()
+    // Pages of one: the first holds only the work nothing can run.
+    const real = sqliteWorks(db)
+    const asked: string[] = []
+    const small = createWorkService({
+      works: { ...real, cloudCandidates: (co, _limit, after) => real.cloudCandidates(co, 1, after) }, memberships: sqliteMembershipRepository(db), companyData: sqliteCompanyData(db), clock, ids: randomIds,
+      aiStops, placeExists: async () => true, log: log as never, memberOf, handoff: { connected: () => true, offer: async o => { asked.push(o.workId); nowMs += 1; return { taken: false, code: 'BUSY' } } },
+    })
+    await small.sweep(CO)
+    expect(asked).toEqual([next.id])
+    expect(ok(works.get(alice, blocked.id)).state).toBe('waiting')
+  })
+
+  it('引き受けの途中（実行が結びつく前）を読んだ見回りは、結びついた後の配る予約を期限切れにしない', async () => {
+    await work()
+    await works.sweep(CO)
+    const [d] = deliveries.open(CO)
+    const halfway = { ...d, state: 'claimed' as const, runId: null, deadlineAt: new Date(nowMs - 1).toISOString() }
+    ok(await runs.claim(creds(starter.asked[0].pass)) as never)
+    const late = createCloudDispatch({
+      companyData: sqliteCompanyData(db), deliveries: { ...deliveries, open: () => [halfway] }, starter, transactions: sqliteTransactions(db), clock, ids: randomIds, tokenDigest: sha256TokenDigest,
+      timeZoneOf: () => 'Asia/Tokyo', memberOf, aiStops: aiStops as never, workMayStart: (co, id) => works.runMayStart(co, id), workRunHolds: (co, id, run) => works.runHolds(co, id, run), log,
+    })
+    late.scan(CO)
+    expect(workDeliveries()[0]).toMatchObject({ state: 'claimed' })
+  })
+
+  it('終わりは実行・仕事・配る予約がまとめて決まる（配る予約が動いていたら、どれも終わらない）', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    const strict = createCloudRuns({
+      deliveries: { ...deliveries, move: (co, id, from, change, at) => (change.outcomeCode === 'FINISHED' ? false : deliveries.move(co, id, from, change, at)) }, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
+      memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('x') }) as never, shelfContent: (() => { throw new Error('x') }) as never, nextNightAfterQuota: () => new Date(nowMs).toISOString(),
+      works: { ...works, claimable: d => dispatch.workClaimable(d) }, transactions: sqliteTransactions(db), log,
+    })
+    expect(() => strict.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '結果' })).toThrow()
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', result: null })
+    expect(runOfWork(w.id).state).toBe('running')
   })
 
   it('見回りが読んだ直後に引き受けられた配る予約は、閉じない（別の処理との競合）', async () => {

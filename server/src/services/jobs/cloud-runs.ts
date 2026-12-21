@@ -471,11 +471,17 @@ export function createCloudRuns(deps: CloudRunsDeps) {
         && (deps.jobRuns.cloud.turn(r.caller.member, r.runId)?.meetings?.length ?? 0) > 0) {
         return refuse('bad-request', '会議が見つかった回は「することがない」で終われません。', { code: 'JOB_NOTHING_REFUSED' })
       }
-      const finished = deps.runs.finish(r.caller.member, r.runId, body, 'cloud-runner')
+      // The run's end and its delivery's together: nothing sees a finished run whose delivery still looks unfinished.
+      const end = () => {
+        const f = deps.runs.finish(r.caller.member, r.runId, body, 'cloud-runner')
+        if (f.ok && isWorkRun && !ended(r.caller, f.value.run.state === 'done' ? 'FINISHED' : 'FINISHED_FAILED')) throw new Error('work finish: the delivery moved')
+        return f
+      }
+      const finished = isWorkRun && deps.transactions ? deps.transactions.run(end) : end()
       if (!finished.ok) return coded(finished)
       // Whatever the finish did (done, or a failure that waits for its retry time or a person), this delivery is over: the
       // runner's work for it ended, and a retry is the next delivery's (the dispatch hands the run out again when it may).
-      ended(r.caller, finished.value.run.state === 'done' ? 'FINISHED' : 'FINISHED_FAILED')
+      if (!isWorkRun) ended(r.caller, finished.value.run.state === 'done' ? 'FINISHED' : 'FINISHED_FAILED')
       deps.log.info('cloud-runner', 'finished', { company: logId(r.caller.delivery.companyId), run: logId(r.runId), state: logCode(finished.value.run.state) })
       return ok({ run: runView(finished.value.run) })
     },
@@ -574,6 +580,8 @@ export function createCloudRuns(deps: CloudRunsDeps) {
         return state === null || !d.runGeneration ? GONE() : ok({ run: { id: d.runId as string, generation: d.runGeneration, state, claimExpiresAt: null, createdAt: d.createdAt } })
       }
       const got = deps.runs.get(caller.member, caller.delivery.runId, 'cloud-runner')
+      // A work's delivery still claimed whose run is closed: it was stopped (a finish ends both together) — never "done".
+      if (got.ok && d.kind === 'work' && got.value.run.state === 'done') return GONE()
       return got.ok ? ok({ run: runView(got.value.run) }) : coded(got)
     },
 

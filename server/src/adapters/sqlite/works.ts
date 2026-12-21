@@ -62,11 +62,12 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'running' AND lease_id IS NOT NULL AND lease_until IS NOT NULL AND lease_until <= ? ORDER BY lease_until, rowid LIMIT ?`, companyId, now, limit),
     runningWithoutHold: (companyId, limit) =>
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'running' AND lease_id IS NULL ORDER BY updated_at, rowid LIMIT ?`, companyId, limit),
-    cloudCandidates: (companyId, limit) =>
+    cloudCandidates: (companyId, limit, after) =>
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'waiting' AND place <> 'pc' AND kind = 'company'
         AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ai_works.company_id AND r.subject_kind = 'work' AND r.record_id = ai_works.id
           AND r.closed_at IS NULL AND r.state IN (${AI_RUN_PERSON_STATES.map(() => '?').join(', ')}))
-        ORDER BY updated_at, rowid LIMIT ?`, companyId, ...AI_RUN_PERSON_STATES, limit),
+        ${after ? 'AND (updated_at > ? OR (updated_at = ? AND id > ?))' : ''}
+        ORDER BY updated_at, id LIMIT ?`, companyId, ...AI_RUN_PERSON_STATES, ...(after ? [after.updatedAt, after.updatedAt, after.id] : []), limit),
     openCount(companyId, userId) {
       return (conn.prepare("SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND user_id = ? AND state IN ('draft', 'waiting', 'running', 'check')").get(companyId, userId) as { n: number }).n
     },

@@ -293,6 +293,9 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       // deadline; claimed — over once its run no longer runs, or its lease ran out (the runner went silent: the work waits again).
       if (d.kind === 'work') {
         const run = d.state === 'claimed' && d.runId ? handle.aiRuns.byId(d.runId) : null
+        // Another process bound its run (and gave it the run's own deadline) after this list was read: not over (Codex, #7).
+        const now = d.state === 'claimed' ? deliveries.byId(companyId, d.id) : d
+        if (now === null || now.runId !== d.runId || now.deadlineAt !== d.deadlineAt) continue
         if (d.state !== 'claimed') {
           // Only while still unclaimed: another process's claim (which moved the work on) keeps its delivery (Codex, #7).
           const unclaimed = ['reserved', 'started'] as const
