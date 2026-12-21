@@ -51,13 +51,16 @@ test('the answer lost after the server made the work: ［やめる］ finds it a
   const card = cardOf(page)
   await card.getByRole('button', { name: '任せる', exact: true }).click()
   await expect(card.getByRole('alert')).toContainText('任せられたか確かめられませんでした')
+  await expect(card).not.toContainText('押すまで、何も始まりません')
+  // Drawn again meanwhile (the conversation opened again): it still knows it was pressed.
+  await page.getByRole('button', { name: '開き直す' }).click()
   await card.getByRole('button', { name: 'やめる' }).click()
   await expect(card).toContainText('任せる方が届いていて、仕事ができていました。やめるなら［止める］を押してください。')
   await expect(card).not.toContainText(NOTHING_MADE)
   await card.getByRole('button', { name: '止める' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: '止める' }).click()
   await expect(card.getByRole('status')).toHaveText('止めました。この仕事は、もう動きません。')
-  await expect(acts(page)).toHaveText(['任せる cloud', 'やめたい', 'stop 1'])
+  await expect(acts(page)).toHaveText(['任せる cloud', 'やめたい card-1', 'stop 1'])
   expectNoPageErrors(state)
 })
 
@@ -84,7 +87,7 @@ test('the server not answering: ［やめる］ says it is not known and stays; 
   await card.getByRole('button', { name: '任せる', exact: true }).click()
   await card.getByRole('button', { name: 'やめる' }).click()
   await expect(card.getByRole('status')).toContainText(NOTHING_MADE)
-  await expect(acts(page)).toHaveText(['任せる cloud', 'やめたい'])
+  await expect(acts(page)).toHaveText(['任せる cloud', 'やめたい card-1'])
   expectNoPageErrors(none)
 })
 

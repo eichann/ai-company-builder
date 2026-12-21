@@ -2,7 +2,7 @@
 // and no chat-server route or AI tool reaches this handler: the work is made by the member's own press, as an approval is.
 //   works:start    what the card may offer now, and the work it already made → `GET /me/work-start`
 //   works:create   the card as shown and the place it said → `POST /me/works` with `confirm: true` (handed over at once)
-//   works:withdraw ［やめる］ after a lost answer: the same press id as a draft, then dropped → the work it made, or none for good
+//   works:withdraw ［やめる］ after a lost answer: → `POST /me/work-withdraw`: the work that press made, or none for good
 //   works:act      ［止める］ / ［クラウドで始める］ on that work → `POST /me/works/:id/stop` | `/confirm`
 import { WORK_KINDS, WORK_PLACES, isWorkId, parseWorkInput } from '../../../../shared/core/works'
 import { WORKS_NOT_READ_TEXT, WORKS_OFFLINE_TEXT, WORK_ACTS, type WorkBrief, type WorkCreateResult, type WorkStartResult, type WorkWithdrawResult } from '../../../shared/work-proposals'
@@ -23,8 +23,6 @@ const OFFLINE: WorkCreateResult = { success: false, offline: true, code: null, e
 
 const NOT_READ = (code: string | null = null): WorkCreateResult => ({ success: false, offline: true, code, error: WORKS_NOT_READ_TEXT })
 const NOT_SUPPORTED_TEXT = 'この会社のサーバーでは、まだ仕事を任せられません（サーバーの更新が必要です）。'
-/** The refusals of a hand-over (services/works): said only after no work of the press id was found. */
-const NONE_MADE = new Set(['WORK_CANNOT_START', 'WORK_PLACE', 'WORK_CHECKER', 'WORK_CHECKER_PLACE', 'WORK_LIMIT'])
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 /** The server's work, checked (null: not one). A button the server does not name is not there (a server before it). */
@@ -69,14 +67,9 @@ export function createWorksApi(deps: WorksDeps) {
     async create(companyId: unknown, input: unknown): Promise<WorkCreateResult> {
       const press = pressOf(companyId, input)
       if (!press) return BAD_INPUT
-      let r = await call(press.companyId, 'POST', 'works', { ...press.input, confirm: true })
-      let work = r?.status === 201 ? workOf(r.data) : null
-      // A draft a ［やめる］ left half way (its drop never arrived), and now ［任せる］: handed over as it is.
-      if (work?.state === 'draft') {
-        r = await call(press.companyId, 'POST', `works/${work.id}/confirm`, { version: work.version, place: press.input.place })
-        work = r?.status === 200 ? workOf(r.data) : null
-      }
+      const r = await call(press.companyId, 'POST', 'works', { ...press.input, confirm: true })
       if (r === null) return OFFLINE
+      const work = r.status === 201 ? workOf(r.data) : null
       if (work) return { success: true, work }
       // A server before 任せた仕事: said as such, never as an error code.
       if (r.status === 404 && r.code === null) return { success: false, offline: false, code: 'WORKS_NOT_SUPPORTED', error: NOT_SUPPORTED_TEXT }
@@ -86,22 +79,14 @@ export function createWorksApi(deps: WorksDeps) {
     },
 
     /**
-     * ［やめる］ when it is not known whether the press arrived. The same press id is sent as a draft: the server answers the work
-     * that press made, or keeps the id on a draft which is then dropped — so the press, arriving late, finds it and makes nothing.
+     * ［やめる］ when it is not known whether the press arrived: the server answers the work that press made, or keeps the press as
+     * dropped, so it makes nothing when it arrives late. Any other answer (a server without this one too): still not known.
      */
     async withdraw(companyId: unknown, input: unknown): Promise<WorkWithdrawResult> {
       const press = pressOf(companyId, input)
-      if (!press) return { success: false }
-      const r = await call(press.companyId, 'POST', 'works', { ...press.input, confirm: false })
-      // Refused in the works' own words: the server looked for the press id first, so there is none.
-      if (r !== null && r.status < 500 && r.code !== null && NONE_MADE.has(r.code)) return { success: true, work: null }
-      let work = r?.status === 201 ? workOf(r.data) : null
-      if (work?.state === 'draft') {
-        const dropped = await call(press.companyId, 'POST', `works/${work.id}/drop`, { version: work.version })
-        work = dropped?.status === 200 ? workOf(dropped.data) : null
-      }
-      if (!work) return { success: false }
-      return { success: true, work: work.state === 'dropped' ? null : work }
+      const r = press && await call(press.companyId, 'POST', 'work-withdraw', press.input)
+      const work = r?.status === 200 ? workOf(r.data) : null
+      return work ? { success: true, work: work.state === 'dropped' ? null : work } : { success: false }
     },
 
     /** What the card may offer now, and the work it already made (nothing is made or changed). */

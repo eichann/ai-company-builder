@@ -149,61 +149,17 @@ test('［止める］と［クラウドで始める］は、その仕事と見�
   assert.equal(sent.length, 2)
 })
 
-/** A server that keeps works by press id as services/works does (`create` answers the id's work first; its own tests hold that). */
-function worksServer() {
-  const byRef = new Map<string, { state: string; version: number }>()
-  const view = (w: { state: string; version: number }) => ({ ...WORK, ...w, can: { stop: w.state === 'waiting' } })
-  let lose: 'nothing' | 'answer' | 'request' = 'nothing'
-  let refuse: { status: number; code: string | null } | null = null
-  const over = apiOver((url, init) => {
-    const body = init.body ? JSON.parse(String(init.body)) as { ref?: string; confirm?: boolean } : {}
-    const how = lose
-    if (how === 'request') throw new Error('down')
-    const move = /\/(confirm|drop)$/.exec(url)?.[1]
-    let w = byRef.get('card-1')
-    if (move && w) Object.assign(w, { state: move === 'drop' ? 'dropped' : 'waiting', version: w.version + 1 })
-    else if (!w && refuse) return new Response(JSON.stringify({ error: '断り', code: refuse.code }), { status: refuse.status })
-    else if (!w) byRef.set('card-1', w = { state: body.confirm ? 'waiting' : 'draft', version: 1 })
-    if (how === 'answer') throw new Error('timeout')
-    return new Response(JSON.stringify({ success: true, data: view(w!) }), { status: move ? 200 : 201 })
-  })
-  return { ...over, state: () => byRef.get('card-1')?.state ?? null, lose: (l: typeof lose) => { lose = l }, refuse: (r: typeof refuse) => { refuse = r } }
-}
-const press = () => workInputOfCard(readWorkProposalCard(CARD)!)
-
-test('［やめる］：答えが届かなかった［任せる］で仕事ができていれば、その仕事を返す（無かったことにしない）', async () => {
-  const s = worksServer()
-  s.lose('answer')
-  const lost = await s.api.create('co', press())
-  assert.equal(!lost.success && lost.offline, true)
-  s.lose('nothing')
-  const r = await s.api.withdraw('co', press())
-  assert.equal(r.success && r.work?.state, 'waiting')
-  assert.equal(s.state(), 'waiting')
-})
-
-test('［やめる］：届いていなければ、その押しを「やめた」と残し、遅れて届いても仕事にならない', async () => {
-  const s = worksServer()
-  assert.deepEqual(await s.api.withdraw('co', press()), { success: true, work: null })
-  assert.equal(s.state(), 'dropped')
-  const late = await s.api.create('co', press())
-  assert.equal(late.success && late.work.state, 'dropped')
-})
-
-test('［やめる］：サーバーに聞けないうちは「無い」と言わない。途中で切れても、もう一度押せば片付き、［任せる］なら任せられる', async () => {
-  const s = worksServer()
-  s.lose('request')
-  assert.deepEqual(await s.api.withdraw('co', press()), { success: false })
-  s.lose('answer') // kept as a draft, and the answer lost: neither handed over nor settled
-  assert.deepEqual(await s.api.withdraw('co', press()), { success: false })
-  assert.equal(s.state(), 'draft')
-  s.lose('nothing')
-  const handed = await s.api.create('co', press())
-  assert.equal(handed.success && handed.work.state, 'waiting')
-  // Only the hand-over's own refusals say there is none; signed out or a failure does not.
-  for (const [status, code, known] of [[409, 'WORK_CANNOT_START', true], [401, 'UNAUTHORIZED', false], [404, null, false], [500, 'WORK_LIMIT', false]] as const) {
-    const t = worksServer()
-    t.refuse({ status, code })
-    assert.equal((await t.api.withdraw('co', press())).success, known, String(status))
-  }
+test('［やめる］：答えが届かなかった押しと同じ番号でサーバーに聞き、できていた仕事か「無い」だけを返す。答えが無ければ「分からない」', async () => {
+  const press = workInputOfCard(readWorkProposalCard(CARD)!)
+  const answers = (status: number, body: unknown) => apiOver(() => new Response(JSON.stringify(body), { status }))
+  const made = answers(200, { success: true, data: WORK })
+  assert.deepEqual(await made.api.withdraw('co', press), { success: true, work: WORK })
+  assert.equal(made.sent.length, 1)
+  assert.equal(made.sent[0].url, 'work-withdraw')
+  assert.equal((made.sent[0].body as { ref: string }).ref, 'card-1')
+  assert.deepEqual(await answers(200, { success: true, data: { ...WORK, state: 'dropped' } }).api.withdraw('co', press), { success: true, work: null })
+  // Never 「無い」 from anything else: signed out, a server before it, a failure, an unreadable answer, no answer.
+  for (const [status, body] of [[401, {}], [404, {}], [409, { code: 'WORK_CANNOT_START' }], [500, {}], [200, {}]] as const) assert.deepEqual(await answers(status, body).api.withdraw('co', press), { success: false }, String(status))
+  assert.deepEqual(await apiOver(() => { throw new Error('down') }).api.withdraw('co', press), { success: false })
+  assert.deepEqual(await made.api.withdraw('co', { ...press, ref: null }), { success: false })
 })

@@ -327,6 +327,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works` }), MEMBERS),
   r('GET /api/companies/:companyId/me/work-start', w => ({ path: `${C(w)}/me/work-start` }), MEMBERS),
   r('POST /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works`, body: {} }), [400, 400, 400, 400, 404, 401], 'no title'),
+  r('POST /api/companies/:companyId/me/work-withdraw', w => ({ path: `${C(w)}/me/work-withdraw`, body: {} }), [400, 400, 400, 400, 404, 401], 'no title'),
   r('GET /api/companies/:companyId/me/works/:workId', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/works/:workId/confirm', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/confirm`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/works/:workId/drop', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/drop`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),

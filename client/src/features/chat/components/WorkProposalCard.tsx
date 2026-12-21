@@ -16,6 +16,12 @@ type Person = { kind: 'self' } | { kind: 'reading' } | { kind: 'name'; name: str
 type WorkPort = WorkProposalPort & MemberNamePort
 
 /**
+ * The cards pressed whose answer is not known: only the server can say whether there is a work. Kept past the card's own life (the
+ * conversation scrolled or opened again while the press is still on its way).
+ */
+const UNSURE = new Set<string>()
+
+/**
  * 「任せる案」 (client/shared/work-proposals.ts), drawn by the app from the AI's cut-out of the conversation. Nothing exists until the
  * member presses ［任せる］: then the one 任せた仕事 is made with their session (`works:create`)).
  * Where it runs, and whether it can be handed over at all, is the server's answer now (`works:start`, shared/core/works.ts
@@ -29,8 +35,12 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   const [person, setPerson] = useState<Person>(card.checker === null ? { kind: 'self' } : { kind: 'reading' })
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<{ tone: StateBoxTone; text: string; final: boolean } | null>(null)
-  // A press was sent and its answer is not known: only the server can say whether there is a work.
-  const [unsure, setUnsure] = useState(false)
+  const [unsure, setUnsureShown] = useState(() => UNSURE.has(card.id))
+  const setUnsure = (on: boolean) => {
+    if (on) UNSURE.add(card.id)
+    else UNSURE.delete(card.id)
+    setUnsureShown(on)
+  }
   const asked = useRef(false)
   const answered = useContext(CardAnsweredContext)
 
@@ -42,9 +52,10 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   const askStart = () => (port ? readWorkStart(card, port) : readWorkStart(card))
   const take = (r: WorkStartResult) => {
     if (!r.success || !r.work) return
-    // A draft: a ［やめる］ that stopped half way. The card is still to be answered, by the server.
-    if (r.work.state === 'draft') setUnsure(true)
-    else setWork(r.work)
+    setUnsure(false)
+    setWork(r.work)
+    // Its press arrived (the answer was lost, or the card was drawn again): answered.
+    answered?.(card.id)
   }
   const readStart = () => {
     setStart(null)
@@ -72,19 +83,21 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   }
   const press = async () => {
     if (busy || !checkerKnown || !place) return
+    const before = unsure
     setBusy(true)
     setOutcome(null)
+    setUnsure(true)
     try {
       const r = await (port ? pressWorkProposal(card, place, port) : pressWorkProposal(card, place))
       if (r.success) {
         handedOver(r.work)
       } else {
         setOutcome({ tone: r.offline ? 'error' : 'warn', text: r.error, final: false })
-        if (!r.offline) return
+        // Refused: none was made by it. (A press before it whose answer was lost: still the server's to say.)
+        if (!r.offline) return setUnsure(before)
         // The answer was lost: the server is asked by the same press id, and a work it made is shown.
-        setUnsure(true)
         const now = await askStart()
-        if (now.success && now.work && now.work.state !== 'draft') handedOver(now.work)
+        if (now.success && now.work) handedOver(now.work)
       }
     } finally {
       setBusy(false)
@@ -99,6 +112,8 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
     try {
       let made: WorkBrief | null = null
       if (unsure || !start?.success) {
+        // Its answer may be lost too: from here on only the server can say.
+        setUnsure(true)
         const settled = await (port ? withdrawWorkProposal(card, port) : withdrawWorkProposal(card))
         if (!settled.success) {
           setOutcome({ tone: 'error', text: W.declineUnknown, final: false })
@@ -149,7 +164,7 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
         <Briefcase size={15} weight="bold" aria-hidden className="text-text-muted" />
         {W.heading}
       </div>
-      {!finished && <p className="mt-1 text-small text-text-muted">{W.lead}</p>}
+      {!finished && !unsure && <p className="mt-1 text-small text-text-muted">{W.lead}</p>}
       <div className="mt-2 space-y-1 text-small">
         {row(W.title, card.title, 'data-work-title')}
         {row(W.goal, card.goal)}

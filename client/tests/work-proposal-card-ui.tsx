@@ -36,7 +36,7 @@ let down = false
 
 let report: (line: string) => void = () => {}
 installElectronAPI({
-  getWorkStart: async (_companyId, kind) => down ? { success: false, error: WORKS_NOT_READ_TEXT } : ({ success: true, ...workStart({ kind: kind as WorkKind, offered: true, connected: true, stopped: false }), work: made }),
+  getWorkStart: async (_companyId, kind, ref) => down || ref !== card.id ? { success: false, error: WORKS_NOT_READ_TEXT } : ({ success: true, ...workStart({ kind: kind as WorkKind, offered: true, connected: true, stopped: false }), work: made }),
   createWork: async (_companyId, input) => {
     report(`任せる ${(input as { place: string }).place}`)
     if (CASE !== 'lost-none') made ??= brief('waiting', 'cloud', 1)
@@ -46,11 +46,12 @@ installElectronAPI({
     }
     return { success: true, work: made! }
   },
-  withdrawWork: async () => {
-    report('やめたい')
+  withdrawWork: async (_companyId, input) => {
+    report(`やめたい ${(input as { ref: string }).ref}`)
     return CASE === 'lost-dead' ? { success: false } : { success: true, work: made }
   },
-  actOnWork: async (_companyId, _workId, act, version) => {
+  actOnWork: async (_companyId, workId, act, version) => {
+    if (workId !== made?.id) return LOST
     report(`${act} ${version}`)
     made = act === 'stop' ? brief('stopped', 'cloud', version + 1) : brief('waiting', 'cloud', version + 1)
     return { success: true, work: made }
@@ -61,11 +62,13 @@ const parts = [{ type: 'text', text: '任せる案を出しました。' }, { ty
 
 function Preview() {
   const [acts, setActs] = useState<string[]>([])
+  const [opened, setOpened] = useState(0)
   report = line => setActs(p => [...p, line])
   return (
     <main className="min-h-screen bg-bg p-8 text-text">
       <p className="mb-4 text-caption text-text-muted">表示確認用の人工データ。本番の記録は変えません。</p>
-      <section className="mx-auto max-w-xl"><AssistantMessageParts parts={parts} isStreaming={false} markdown /></section>
+      <button type="button" onClick={() => setOpened(n => n + 1)}>開き直す</button>
+      <section key={opened} className="mx-auto max-w-xl"><AssistantMessageParts parts={parts} isStreaming={false} markdown /></section>
       <ul aria-label="受け取った操作">{acts.map((a, i) => <li key={i}>{a}</li>)}</ul>
     </main>
   )

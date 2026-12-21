@@ -21,7 +21,7 @@ import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-
 import { AI_RUN_PERSON_STATES, WORK_CLOUD_RUN_STEP } from '../../../shared/core/ai-runs'
 import {
   WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_NOT_CONNECTED_RETRY_MS, WORK_OPEN_PER_MEMBER, WORK_CLOUD_REASON_WORDS, WORK_KINDS, WORK_PC_ONLY_REFUSED, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workCloudWaitOf, workLine, workMoveAllowed, workStart,
-  type WorkCloudReason, type WorkKind, type WorkMove, type WorkRunPlace,
+  type WorkCloudReason, type WorkInput, type WorkKind, type WorkMove, type WorkRunPlace, type WorkState,
 } from '../../../shared/core/works'
 import type { WorkStartAnswer, WorkView } from '../../../shared/types/works'
 import type { SafeLog } from '../../lib/error-log'
@@ -202,6 +202,18 @@ export function createWorkService(deps: WorkServiceDeps) {
     if (checks === null) return CHECKER_REFUSED()
     const checkerReads = readerOf(checks)
     return inputs.every(p => checkerReads.file(p)) ? ok(true) : CHECKER_CANNOT_READ()
+  }
+
+  /** A new work of the member's, as they asked it. */
+  function rowOf(member: Member, input: WorkInput, state: WorkState): WorkRow {
+    const at = clock.now()
+    return {
+      companyId: member.companyId, id: newWorkId(deps.ids.newId().replace(/-/g, '').toLowerCase()),
+      userId: member.userId, title: input.title, goal: input.goal, inputs: input.inputs, doneWhen: input.doneWhen, due: input.due, checkerId: input.checker ?? member.userId,
+      place: input.place, kind: input.kind, source: input.source, conversationId: input.conversationId, ref: input.ref,
+      state, runner: null, leaseUntil: null, leaseId: null,
+      progressDone: null, progressTotal: null, progressUnit: null, progressStep: null, version: 1, createdAt: at, updatedAt: at,
+    }
   }
 
   /** A requester's move, compare-and-set at `version` (null: the version read now). */
@@ -401,16 +413,25 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (again) return ok(view(again, member))
       if (!fits.ok) return fits
       if (works.openCount(member.companyId, member.userId) >= WORK_OPEN_PER_MEMBER) return TOO_MANY()
-      const at = clock.now()
-      const row: WorkRow = {
-        companyId: member.companyId, id: newWorkId(deps.ids.newId().replace(/-/g, '').toLowerCase()),
-        userId: member.userId, title: input.title, goal: input.goal, inputs: input.inputs, doneWhen: input.doneWhen, due: input.due, checkerId: checker,
-        place: input.place, kind: input.kind, source: input.source, conversationId: input.conversationId, ref: input.ref,
-        state: confirm ? 'waiting' : 'draft', runner: null, leaseUntil: null, leaseId: null,
-        progressDone: null, progressTotal: null, progressUnit: null, progressStep: null, version: 1, createdAt: at, updatedAt: at,
-      }
+      const row = rowOf(member, input, confirm ? 'waiting' : 'draft')
       works.insert(row)
       deps.log.info('works', 'A work was made', { work: logId(row.id), source: logCode(input.source), state: logCode(row.state) })
+      return ok(view(row, member))
+    },
+
+    /**
+     * ［やめる］ on a card whose press may or may not have arrived (its answer was lost): the work that press (`ref`) made, as it is
+     * now; or, none made, the press is kept as dropped — so it makes nothing when it arrives late (`create` answers a ref's work
+     * first). No await: either this or the press comes first. Nothing is checked, as nothing is handed over.
+     */
+    withdraw(member: Member, raw: unknown): Outcome<WorkView> {
+      const parsed = parseWorkInput(raw)
+      if (!parsed.ok || parsed.input.ref === null) return BAD_INPUT(parsed.ok ? ['ref'] : parsed.problems)
+      const made = works.byRef(member.companyId, member.userId, parsed.input.ref)
+      if (made) return ok(view(made, member))
+      const row = rowOf(member, parsed.input, 'dropped')
+      works.insert(row)
+      deps.log.info('works', 'A press was withdrawn', { work: logId(row.id) })
       return ok(view(row, member))
     },
 

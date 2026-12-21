@@ -224,13 +224,28 @@ describe('任せた仕事は、本人の押した版でだけ動き、止めた�
   })
 
   it('答えが届かなかった［任せる］のあとの［やめる］：できていればその仕事が返り、無ければ、遅れて届いた［任せる］も仕事にならない', async () => {
-    // What the app sends for it: the same press id as a draft, then its drop (client/electron/features/works/ipc.ts `withdraw`).
     const made = ok(await works.create(alice, input({ ref: 'card-lost' })))
-    expect(ok(await works.create(alice, input({ ref: 'card-lost', confirm: false })))).toMatchObject({ id: made.id, state: 'waiting' })
-    const none = ok(await works.create(alice, input({ ref: 'card-late', confirm: false })))
-    ok(works.drop(alice, none.id, { version: none.version }))
+    expect(ok(works.withdraw(alice, input({ ref: 'card-lost' })))).toMatchObject({ id: made.id, state: 'waiting', can: { stop: true } })
+    const none = ok(works.withdraw(alice, input({ ref: 'card-late' })))
+    expect(none.state).toBe('dropped')
     expect(ok(await works.create(alice, input({ ref: 'card-late' })))).toMatchObject({ id: none.id, state: 'dropped' })
     expect(works.runMayStart(CO, none.id)).toBe(false)
+    // Another member's same ref is not touched; without a ref there is nothing to withdraw.
+    expect(ok(works.withdraw(bob, input({ ref: 'card-lost' }))).id).not.toBe(made.id)
+    expect(code(works.withdraw(alice, input({ ref: null })))).toBe('BAD_WORK')
+  })
+
+  it('［任せる］を確かめている途中に［やめる］が決まったら、その［任せる］は仕事を作らない（断られる条件でも同じ）', async () => {
+    let go = () => {}
+    const gate = new Promise<void>(r => { go = r })
+    const slow = createWorkService({ ...deps, aiStops: () => ({ all: false, tools: [] }), placeExists: async () => { await gate; return true } })
+    const late = slow.create(alice, input({ ref: 'card-race' }))
+    connected = new Set()
+    const withdrawn = ok(works.withdraw(alice, input({ ref: 'card-race' })))
+    expect(withdrawn.state).toBe('dropped')
+    connected = new Set(['u-alice'])
+    go()
+    expect(ok(await late)).toMatchObject({ id: withdrawn.id, state: 'dropped' })
   })
 
   it('［止める］はどの途中からでも効き、止めた仕事はデータベースでも二度と変わらない', async () => {
