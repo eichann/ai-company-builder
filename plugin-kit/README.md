@@ -150,3 +150,88 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
   （どこにも送りません）。
 - **見本のデータだけ**: 見本データ（`<id>.sample.json`）以外からは書き出しません。台本・AI の出力・画面に、
   見本にない本物らしいメールアドレスや電話番号があれば断ります（例には `example.com` などを使います）。
+
+## AI が動く画面のデモ（Rundown 型）: 実行の出来事を再生する
+
+画面を押すと AI が動き、進み具合が流れ、AI が聞いてきたらボタンで答え、成果物が出て、送る前に本体の確かめの窓が開く。
+そういう画面を、**AI もサーバーも使わずに**、1枚の HTML で見せられます。AI の動きは「出来事の台本」を再生します。
+
+- 見本: `sample-show/`（番組づくり（見本）。① ネタ → ② 専門家 → ③ 準備 → ④ 台本。決めて押すところは3回（ネタを決める・依頼を送る・台本を送る）で、ほかに AI を始める・頼む人を選ぶ所があります。横の相談つき）。
+  これを写して始めてください。キットの CI が毎回 test-ui と export-demo を通しています。
+- 出来事の形は ACB の約束（`shared/core/run-events.ts`、版 1）です。本物の実行の仕組みも同じ約束で出来事を送るので、
+  画面はそのままで本物につながります（アプリに入るのは、本物ができてアプリを出した後です）。
+- **アプリを出す必要はありません。** 今のアプリは `acb.runs` を「まだ無い操作」として断ります。`check` はそのことを「参考」で知らせます（直すところにはなりません）。
+
+### 画面の側: `acb.runs`
+
+`ui/acb-bridge.js`（`acb-kit sync-parts` で最新にします）に入っています。見た目は自由です（ACB は決めません）。
+
+| 呼び方 | すること |
+|---|---|
+| `acb.runs.start(recordId, 手順の名前)` | その記録で手順を始めます。`{ runId }` が返ります（同じ記録・手順に自分の終わっていない実行があればそれが返り、ほかの人の実行があれば断られます） |
+| `acb.runs.list(recordId)` | その記録の実行（自分の物）を新しい順に。画面を開き直した時に、続きを読むのに使います |
+| `acb.runs.watch(runId, 出来事ごとの関数, { onState })` | 出来事を1つずつ順に渡します。終わったら自分で止まります。知らない種類は `{ notYet: true }` で来ます（何も出さないか、静かな1行を出します） |
+| `acb.runs.answer(runId, waitId, { choice })` / `{ text }` | AI の問いに答えます（1回だけ。2回目は断られます） |
+| `acb.runs.confirm(runId, waitId)` | 本体の確かめの窓を開いてもらいます。**送る・承認は画面では押せません**（窓は本体の物で、自動でも開きます） |
+| `acb.runs.stop(runId)` | 止めます。続けるのは本体の画面からだけです（今のデモには続けるボタンがないので、止めた実行はデモでは続けられません） |
+
+出来事の種類（版 1）: `run_started`（始まった）・`activity`（進み具合の1行）・`said_ai`（AI の一言）・`show`（候補カードなど、形はプラグインが決めるデータ）・
+`ask` / `answered`（問いと答え）・`deliverable`（成果物）・`confirm` / `confirmed` / `cancelled`（送る前の確かめと、その結果）・
+`confirm_unsure`（送れたか分からない。分かるまで止まる）・`milestone`（区切り）・`run_stopped` / `run_resumed`・`run_done` / `run_failed`（実行の居場所を表す `run_` の付く種類は、本体が実行の今の状態から作ります。サーバーの中の「実行の記録」とは別の物です）。
+描き方の見本は `sample-show/sample-show-making@0.1.0/ui/index.js` です。
+
+### 台本の書き方
+
+`demo/script.yaml` に、手順ごとの実行の台本（`runs:`）と、横の相談の問いと答え（`consult:`）を足します。
+
+```yaml
+runs:
+  topic_pick: runs/topic.yaml        # plugin.yaml の steps の名前 → 実行の台本のファイル
+consult:
+  - { q: この3案で、いちばん弱いところは？, a: 案3は計算の話が多く… }
+steps:
+  - title: 収録を開く
+    screen: タブ「番組づくり」
+    press: { button: AI にネタを探してもらう }   # 画面のボタン
+    then: [案1で行く]                           # AI が問いを出すまで待って確かめます
+  - title: 横の AI に相談する
+    consult: この3案で、いちばん弱いところは？   # 横の相談に聞く手順
+  # …（ここに「案1で行く」「見本 一郎さんに頼む」を押す手順。全体は sample-show/demo/script.yaml）
+  - title: 依頼メールを送る
+    press: { sheet: 送る }                       # 本体の確かめの窓のボタン（送る／承認する／やめる／この下書きを捨てる。［やめる］は閉じるだけで、実行は待ったまま）
+```
+
+実行の台本（`runs/topic.yaml`）は、出来事を上から順に書きます。各行に `pause:`（その前に待つミリ秒）を書けます。
+
+```yaml
+label: ネタを決める
+events:
+  - activity: 今週のニュースを集めています
+    icon: search
+  - show: { shape: topic_cards, title: ネタの候補, data: topic-cards.json }   # data は JSON のファイルか、その場に書く
+  - ask: どの案で行きますか？
+    choices: { t1: 案1で行く, t2: 案2で行く }
+    freeText: true                                  # 書いて答えてもよい問い
+    then:                                           # 答えごとの続き（書いた答えは text）。そのあと下へ続きます
+      t1: [{ act: { action: decide_topic, args: { topic: …, angle: … } } }]
+  - deliverable: { form: document, title: 企画メモ, lines: [ … ] }
+  - confirm: { action: send, title: 依頼メールを送る }
+    sheet: { to: guest@example.com, subject: …, body: …, attachments: [ … ] }   # 本体の窓に出す中身（デモだけ）
+    then: { sent: [ … ], discarded: [ … ] }
+  - run_done: ネタが決まりました
+```
+
+- 書けるのは AI が出す物（`activity`・`said_ai`・`show`・`ask`・`confirm`・`milestone`）と、記録・成果物・終わり（`deliverable`・`run_done`・`run_failed`）、
+  記録を変える `act` だけです。答え・送った結果は、見る人が押した時にデモが出します（台本には書けません）。
+- `sheet` の中の `{{欄の名前}}` は、その記録の欄の今の値に置き換わります（例: `to: "{{guest_email}}"`）。本物の本体も、自分の下書きを読み直して窓に出します。
+- `act` は型の操作のうち、AI ができる物（`who` に `ai`）だけです。見本の画面は、実行が終わった時に記録が次の手順のある状態に進んでいれば、その手順を自分で始めます。
+- 書き出す前に、どの答えの道も約束どおりかを確かめます（選ぶものも書く欄もない問い、送る前の確かめに `sheet` が無い、などは断ります）。
+- 連絡先は見本データにある物か、`example.com` などの例示用のドメインだけです（本物らしいアドレス・電話番号は断ります）。
+- 下見（`preview --serve`）と画面のテストでも、同じ実行の台本（`runs:`）が再生されます。下見には確かめの窓も横の相談もないので、送る所で止まったままになります（窓と相談は、書き出したデモで見ます）。
+
+### テスト会社で動かした実行から写す（これから）
+
+本物の実行の仕組み（流れ B）ができると、テスト会社（`preview --real`）で動かした実行の出来事を、そのまま台本に写せるようにします。
+写した出来事も同じ約束なので、手で書いた台本と同じように再生・確かめができます。
+<!-- TODO(流れ B): `acb-kit runs capture --as <人> --record <id> --step <手順>` で、テスト会社の runs.events を runs/<手順>.yaml に書き出す。
+     答え・送った結果（answered / confirmed / cancelled）は then の枝に直し、act は台本の act に直す（src/demo/run-script.ts の形）。 -->

@@ -15,6 +15,10 @@
  *       press: { button: 打ち合わせをした, in: みほん商事 新規導入 }   # the button the step is about
  *       then: [{ text: 打ち合わせのあと, in: みほん商事 新規導入 }]     # seen after it is pressed
  *
+ * A plugin whose AI works in runs adds `runs:` (each step's events) and `consult:` (the side consult's questions and
+ * answers); see run-script.ts. A step may then press a button of the core's sheet (`press: { sheet: 送る }`) or ask
+ * the side consult one of its questions (`consult: この3案で、いちばん弱いところは？`).
+ *
  * `in` narrows to the card (li, tr, article, section, [data-record], .acb-card) holding that text; a text is
  * also found in a field's value. A recorded AI output (`ai:`, relative to the script) is a JSON file the FDE copies
  * from the test company (`preview --real`) or writes by hand; the demo marks it 「AI の出力（記録）」:
@@ -27,9 +31,15 @@ import { dirname, resolve } from 'node:path'
 import { parseYamlLite, type TypeDefinition } from '../contract'
 import type { Loaded } from '../load'
 import type { Slot } from '../preview-server'
+import type { RunScript } from '../run-player'
+import { readRunScripts, type ConsultItem } from './run-script'
 
 export interface DemoCheck { text: string; in?: string }
 export interface DemoPress { button: string; in?: string }
+/** A button of the core's (fake) sheet, outside the plugin's screen. */
+export interface DemoSheetPress { sheet: string }
+/** The sheet's buttons, as the demo's sheet draws them. */
+export const SHEET_BUTTONS = ['送る', '承認する', 'やめる', 'この下書きを捨てる'] as const
 
 export interface AiOutput {
   recorded: { from: string; on: string }
@@ -53,11 +63,18 @@ export interface DemoStep {
   screen: Pick<Slot, 'id' | 'label' | 'entry' | 'hello'>
   ai?: AiOutput
   shows: DemoCheck[]
-  press?: DemoPress
+  press?: DemoPress | DemoSheetPress
+  /** One of the script's consult questions, asked beside the screen. */
+  consult?: string
   then: DemoCheck[]
 }
 
-export interface DemoScript { title: string; plugin: string; steps: DemoStep[]; sources: Array<{ where: string; text: string }> }
+export interface DemoScript {
+  title: string; plugin: string; steps: DemoStep[]; sources: Array<{ where: string; text: string }>
+  /** Each step's AI run (empty: the plugin has none in its demo). */
+  runs: RunScript[]
+  consult: ConsultItem[]
+}
 
 const RECORDED_FROM = ['preview --real', '手書き']
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -134,13 +151,16 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   const title = str(y.title)
   if (!title) out.push('台本に title（デモの名前）を書いてください')
   if (!Array.isArray(y.steps) || y.steps.length === 0) return { ok: false, problems: [...out, '台本に steps（手順の並び）を書いてください'] }
+  const runParts = readRunScripts(y, path, loaded, sources)
+  out.push(...runParts.problems)
+  const hasRuns = runParts.runs.length > 0
   const steps: DemoStep[] = []
   let as = loaded.data.viewer
   let screen: Slot | null = null
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・screen・ai・shows・press・then）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・screen・ai・shows・press・then・consult）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -153,12 +173,22 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       else screen = slot
     }
     if (!screen) { if (s.screen === undefined) out.push(`${where}: screen（見せる画面）を書いてください`); return }
-    let press: DemoPress | undefined
+    let press: DemoPress | DemoSheetPress | undefined
     if (s.press !== undefined) {
-      if (isObj(s.press) && str(s.press.button) && (s.press.in === undefined || str(s.press.in))) press = { button: str(s.press.button)!, ...(s.press.in !== undefined ? { in: str(s.press.in)! } : {}) }
+      if (isObj(s.press) && s.press.sheet !== undefined) {
+        if (typeof s.press.sheet === 'string' && (SHEET_BUTTONS as readonly string[]).includes(s.press.sheet) && Object.keys(s.press).length === 1) press = { sheet: s.press.sheet }
+        else out.push(`${where}: press の sheet は本体の確かめの窓のボタン（${SHEET_BUTTONS.join(' / ')}）です`)
+        if (!hasRuns) out.push(`${where}: 確かめの窓は、AI の実行（runs）が送る前に開きます。台本に runs を書いてください`)
+      } else if (isObj(s.press) && str(s.press.button) && (s.press.in === undefined || str(s.press.in))) press = { button: str(s.press.button)!, ...(s.press.in !== undefined ? { in: str(s.press.in)! } : {}) }
       else out.push(`${where}: press は { button: ボタンの文字, in: カードの文字 } で書いてください`)
     }
     const then = checksOf(s.then, where, out)
+    let consulted: string | undefined
+    if (s.consult !== undefined) {
+      if (typeof s.consult === 'string' && runParts.consult.some(c => c.q === s.consult)) consulted = s.consult
+      else out.push(`${where}: consult は台本の consult に書いた問いのどれかです`)
+      if (press) out.push(`${where}: consult の手順には press を書きません（横の相談に聞くだけの手順です）`)
+    }
     if (then.length > 0 && !press) out.push(`${where}: then は press のあとに見えるものです（press を書いてください）`)
     let ai: AiOutput | undefined
     if (s.ai !== undefined) {
@@ -170,7 +200,8 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       title: stepTitle ?? '', say: typeof s.say === 'string' ? s.say : '', as, asName: person.name,
       screen: { id: screen.id, label: screen.label, entry: screen.entry, hello: screen.hello },
       ...(ai ? { ai } : {}), shows: checksOf(s.shows, where, out), ...(press ? { press } : {}), then,
+      ...(consulted ? { consult: consulted } : {}),
     })
   })
-  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources } }
+  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult } }
 }

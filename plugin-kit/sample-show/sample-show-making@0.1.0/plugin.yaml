@@ -1,0 +1,40 @@
+# 番組づくり（見本）: the kit's sample of a plugin whose screen is the main thing and whose AI works in runs
+# (run-event contract, shared/core/run-events.ts). A short Rundown: ① ネタ → ② 専門家 → ③ 準備 → ④ 台本, three taps,
+# and the side consult. Records in ACB only; fictional names and example.com addresses only. The FDE copies this.
+id: sample-show-making
+label: 番組づくり（見本）
+version: 0.1.0
+kind: official
+contract: 2
+description: 1回分の収録を、ネタ選びから台本まで AI と一緒に進める（見本）
+types: [episode]
+
+steps:
+  topic_pick:
+    label: ネタを決める
+    for: { type: episode, state: topic }
+    start: person
+    procedure: { default: steps/topic-pick.md, overridable: true }
+    tools: [records, web_research]
+  expert_ask:
+    label: 専門家に頼む
+    for: { type: episode, state: expert }
+    start: person
+    procedure: { default: steps/expert-ask.md, overridable: true }
+    tools: [records, web_research, outbound_draft]
+  prep:
+    label: 収録の準備
+    for: { type: episode, state: prep }
+    start: person
+    procedure: { default: steps/prep.md, overridable: true }
+    tools: [records]
+  script_write:
+    label: 台本を書く
+    for: { type: episode, state: script }
+    start: person
+    procedure: { default: steps/script-write.md, overridable: true }
+    tools: [records, files_read, outbound_draft]
+
+ui:
+  bridge: 1
+  tab: { label: 番組づくり, icon: Clapperboard, entry: ui/index.html }

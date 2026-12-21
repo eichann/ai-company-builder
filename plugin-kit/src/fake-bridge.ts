@@ -13,12 +13,19 @@
  *
  * `GATE` is keyed by every op of `PLUGIN_BRIDGE_OPS`: a new op in the contract fails the kit's typecheck until
  * the fake answers it.
+ *
+ * Runs (`RUN_OPS`: `runs.*` and the core's `ui.confirm`, shared/core/run-events.ts) are not in the app yet: it answers
+ * them `UNKNOWN_OP`, and so does this bridge — unless a run player (run-player.ts, a script of events) is attached, as
+ * the demo and a preview with a demo script do. Then they are answered the way the run engine will (stream B): only on
+ * a record the screen reads, only a declared step of the record's type and state, one refusal for all of that.
  */
 import {
   BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   type HandedCreate, type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
+import { RUN_OPS, parseRunOpArgs, type RunOp } from './contract'
+import type { RunPlayer } from './run-player'
 
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
@@ -214,6 +221,9 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   },
 }
 
+/** How often a screen reads a run's events again in the kit (the app's will say 2–3 s: design 2-6). */
+export const RUN_POLL_MS = 300
+
 const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409 }
 const NOT_AVAILABLE_TEXT = 'いまはこの画面から使えません'
 
@@ -235,7 +245,9 @@ export interface BridgeLogEntry {
   opened?: unknown
 }
 
-export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
+const isRunOp = (op: unknown): op is RunOp => typeof op === 'string' && Object.prototype.hasOwnProperty.call(RUN_OPS, op)
+
+export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -260,9 +272,78 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates }, args)
   }
 
+  /** A record of the plugin's handed types the viewer reads now, or null. */
+  const readable = (recordId: unknown) => {
+    const member = world.memberOf(viewer)
+    if (!member || typeof recordId !== 'string') return null
+    const got = world.get(member, recordId)
+    return got.ok && pluginTypes.has(got.value.record.type) ? got.value.record : null
+  }
+  /** The viewer's own run, of a record they still read (else it is not there for them). */
+  const runOf = (player: RunPlayer, runId: unknown) => {
+    const run = player.all().find(r => r.runId === runId)
+    return run && run.by === viewer && readable(run.recordId) ? run : null
+  }
+
+  /** A run op, answered by the attached player as the run engine will (one refusal for every reason the gate says no). */
+  async function runCall(player: RunPlayer, op: RunOp, raw: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+    const refuse = frameAnswer(refused())
+    const a = parseRunOpArgs(op, raw)
+    if (!granted || !a) return refuse
+    switch (op) {
+      case 'runs.start': {
+        const record = readable(a.recordId)
+        // The same request again answers the run it made, even after the record moved on.
+        const asked = record && player.requested(viewer, record.id, a.step as string, a.requestId as string)
+        if (asked) return { ok: true, data: { runId: asked, reused: true } }
+        const step = Object.prototype.hasOwnProperty.call(manifest.steps, a.step as string) ? manifest.steps[a.step as string] : undefined
+        // A declared step a person starts (never one the AI's turn runs by itself), of this record's type, in the state
+        // the step is for (the engine does not run a record that left it).
+        if (!record || !step || step.start !== 'person' || step.for.type !== record.type || step.for.state !== record.state || !player.has(a.step as string)) return refuse
+        const r = await player.start(record.id, a.step as string, a.requestId as string, viewer)
+        return r.ok ? { ok: true, data: { runId: r.runId, ...(r.reused ? { reused: true } : {}) } } : refuse
+      }
+      case 'runs.list':
+        return readable(a.recordId) ? { ok: true, data: { runs: player.list(a.recordId as string, viewer) } } : refuse
+      case 'runs.events': {
+        const run = runOf(player, a.runId)
+        const r = run && await player.events(run.runId, viewer, a.after as number, a.version as number, 'screen')
+        return r && r.ok ? { ok: true, data: { events: r.events, state: r.state, retryAfterMs: RUN_POLL_MS } } : refuse
+      }
+      case 'runs.answer': {
+        const run = runOf(player, a.runId)
+        if (!run) return refuse
+        const r = await player.answer(run.runId, a.waitId as string, { ...(a.choice !== undefined ? { choice: a.choice as string } : {}), ...(a.text !== undefined ? { text: a.text as string } : {}) }, { by: viewer, from: 'screen' })
+        if (r.ok) return { ok: true, data: { accepted: true } }
+        return r.code === 'BAD_ANSWER'
+          ? { ok: false, error: { code: BRIDGE_ERROR.badRequest, message: '選べるもののどれかで答えてください' } }
+          : { ok: false, error: { code: 'RUN_NOT_WAITING', message: 'この問いには、もう答えられません' } }
+      }
+      case 'runs.stop': {
+        const run = runOf(player, a.runId)
+        const r = run && player.stop(run.runId, viewer)
+        return r && r.ok ? { ok: true, data: { stopped: r.stopped } } : refuse
+      }
+      case 'ui.confirm': {
+        // The core's own: it opens its sheet or nothing; the screen never learns more than whether it opened.
+        const run = runOf(player, a.runId)
+        const r = run && player.confirm(run.runId, a.waitId as string, viewer)
+        return r && r.ok ? { ok: true, data: { opened: r.opened } } : refuse
+      }
+    }
+  }
+
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */
   async function onFrameMessage(data: unknown): Promise<({ id: string | number } & PluginBridgeAnswer) | null> {
     const at = new Date().toISOString()
+    const msg = isObj(data) ? data : null
+    // Runs: only with a player attached (the app does not have them yet, and answers UNKNOWN_OP as parseBridgeMessage does).
+    if (opts.runs && msg && isRunOp(msg.op) && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
+      const args = msg.args === undefined ? {} : msg.args
+      const answer = isObj(args) ? await runCall(opts.runs, msg.op, args) : frameAnswer(refused())
+      log.push({ at, op: msg.op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) })
+      return { id: msg.id, ...answer }
+    }
     const envelope = parseBridgeMessage(data)
     if (!envelope.ok) {
       log.push({ at, op: String((data as { op?: unknown } | null)?.op ?? '?'), ok: false, code: envelope.code })
