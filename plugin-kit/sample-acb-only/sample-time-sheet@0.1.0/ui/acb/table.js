@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.1.0 needs base>=1.0 parts.css>=1.0 sha256:32a2725cb56b820f0dba49db170157ed116ec8fd0f4e9bc48a047e198e1cfa0c */
+/* acb-kit part: table 1.1.0 needs base>=1.0 parts.css>=1.0 sha256:c3c7dbddccf7aafe8dd79c78e1a1999864e98787a1406e8bdb720a22c7d4db6a */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -40,6 +40,7 @@ window.acbUi.table = options => {
   let lines = 0
   /** A button in the table is held down: rows that move now would take it from under the finger. */
   let pressing = false
+  let releasing = 0
   let drawn = 0
   let waiting = 0
 
@@ -237,8 +238,8 @@ window.acbUi.table = options => {
   box.addEventListener('focusout', e => { if (e.target.matches('input, textarea, select, [contenteditable]') || box.querySelector('tr[data-gone]')) later() })
   box.addEventListener('acb-ui-settled', later)
   // A press on the scroll bar is on the box itself, and nobody tells when it ends.
-  box.addEventListener('pointerdown', e => { if (e.target !== box && e.button === 0) pressing = true })
-  const released = () => { if (pressing) setTimeout(() => { pressing = false; render() }) }
+  box.addEventListener('pointerdown', e => { if (e.target !== box && e.button === 0) { clearTimeout(releasing); pressing = true } })
+  const released = () => { if (pressing) { clearTimeout(releasing); releasing = setTimeout(() => { pressing = false; render() }) } }
   for (const type of ['pointerup', 'pointercancel', 'blur', 'dragend']) window.addEventListener(type, released)
   box.addEventListener('scroll', () => {
     if (wrap) return

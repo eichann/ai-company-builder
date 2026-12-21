@@ -36,7 +36,7 @@ window.acbUi.edit = (() => {
       const places = kind === 'money' ? PLACES[mark || unit] : part.length
       if (/[1-9]/.test(part.slice(places))) return { error: '1円より細かい金額は書けません' }
       const digits = (whole + part.slice(0, places).padEnd(places, '0')).replace(/^0+/, '')
-      if (digits.replace(/0+$/, '').length > 15 || digits.length - places > 15) return { error: '桁が多すぎます。15桁までで書いてください' }
+      if (digits.length > 15 || places > 15) return { error: '桁が多すぎます。15桁までで書いてください' }
       const n = kind === 'money' ? Number(digits) : Number(`${whole || 0}.${part || 0}`)
       return { value: n === 0 ? 0 : minus ? -n : n }
     }
@@ -138,7 +138,7 @@ window.acbUi.edit = (() => {
       if (!open || saving) return
       const f = field()
       const half = f.validity?.badInput
-      if (!half && f.value === typed(from)) { words = ''; close(back); return }
+      if (!half && f.value === typed(from) && (from.kind !== 'choice' || f.value === '')) { words = ''; close(back); return }
       const got = half ? { error: '日付を、日まで入れてください' }
         : from.kind === 'choice' && f.value !== '' ? { value: listOf(from)[[...f.options].filter(x => x.value !== '').indexOf(f.selectedOptions[0])].value } : read(from.kind, f.value, from)
       if (got.error) { words = got.error; show(); return }

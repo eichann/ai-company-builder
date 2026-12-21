@@ -718,7 +718,7 @@ test('金額と数：読み方', async ({ sheet }) => {
   expect(await read('number', '１，２００．５')).toEqual({ value: 1200.5 })
   expect((await read('number', '3万円')).error).toBeTruthy()
   // Never another number than the one written.
-  for (const [kind, text] of [['number', '９００７１９９２５４７４０９９３'], ['number', '9'.repeat(400)], ['number', '1.2345678901234567'], ['money', '9'.repeat(310)], ['money', '0.00001円'], ['money', '1.00005万円']] as const) expect((await read(kind, text)).error, text).toBeTruthy()
+  for (const [kind, text] of [['number', '９００７１９９２５４７４０９９３'], ['number', '9'.repeat(400)], ['number', '1.2345678901234567'], ['money', '9'.repeat(310)], ['money', '0.00001円'], ['money', '1.00005万円'], ['money', '999999999999999万円'], ['number', `0.${'0'.repeat(400)}1`]] as const) expect((await read(kind, text)).error, text).toBeTruthy()
   expect(await read('money', '1.2300円', { unit: '万円' })).toHaveProperty('error')
   expect(await read('money', '0.29万円')).toEqual({ value: 2900 })
   expect(await read('number', '.05')).toEqual({ value: 0.05 })
@@ -780,6 +780,12 @@ test('選ぶ欄：選んだら保存する。もう選べない値も、開い�
   await field(sheet).selectOption('u2')
   await expect(words(sheet)).toHaveText('担当 二')
   expect(await sent(sheet)).toEqual(['v1 "u2"'])
+  // Two that read the same but are not.
+  await editPage(sheet, { id: 'z', kind: 'choice', value: 1, options: [{ value: 1, label: '旧' }, { value: '1', label: '新' }] })
+  await words(sheet).click()
+  await field(sheet).selectOption({ label: '新' })
+  expect(await sent(sheet)).toEqual(['v1 "u2"', 'v1 "1"'])
+  await sheet.evaluate(() => { window.pressed.pop() })
   // What must be there cannot be emptied, and one that is still empty can be opened and left.
   await editPage(sheet, { id: 'r', kind: 'choice', required: true, value: null, options: ['a'] })
   await words(sheet).click()
@@ -903,14 +909,17 @@ test('欄を出るために押したボタンは、並べ替えで逃げない',
   await editTable(sheet, 20)
   await sheet.getByRole('button', { name: /^案件 0の金額/ }).click()
   await sheet.getByLabel('案件 0の金額').fill('99999')
+  // The press that opened the field is let go late (a slow machine): that is not this press.
+  await sheet.evaluate(() => { const real = window.setTimeout; window.setTimeout = ((run: () => void, ms = 0) => real(run, ms || 30)) as typeof window.setTimeout })
+  await sheet.locator('th', { hasText: '案件 5' }).dispatchEvent('pointerdown', { button: 0 })
+  await sheet.locator('th', { hasText: '案件 5' }).dispatchEvent('pointerup')
   const go = (await sheet.locator('tr[data-record="d3"] button', { hasText: '進める' }).boundingBox())!
   await sheet.mouse.move(go.x + 5, go.y + 5)
   await sheet.mouse.down()
-  await frames(sheet)
+  await sheet.waitForTimeout(80)
   await sheet.mouse.up()
   expect(await sheet.evaluate(() => window.pressed)).toEqual(['d3'])
-  await frames(sheet)
-  expect((await titles(sheet)).at(-1)).toBe('案件 0')
+  await expect.poll(async () => (await titles(sheet)).at(-1)).toBe('案件 0')
 })
 
 test('表の中では行の高さが変わらず、直し方の文は全部見える', async ({ sheet }) => {
