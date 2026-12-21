@@ -1,4 +1,4 @@
-/* acb-kit part: batch 1.0.0 needs base>=1.0 table>=1.1 ask>=1.0 edit>=1.1 parts.css>=1.3 */
+/* acb-kit part: batch 1.0.0 needs base>=1.0 table>=1.2 ask>=1.0 edit>=1.1 parts.css>=1.3 */
 // What an AI or a calculation proposes for many records: look it through, put right what is wrong, and say OK once.
 //
 //   const plan = acbUi.batch({
@@ -14,6 +14,9 @@
 // fields: what may be put right, written as for `edit` (kind · unit · options · required). send(p): one call for one
 // record; give its answer back as it is. p: { id, version, title, before, after, changed: only the values that differ }.
 // load(): read the records again and `set`; called after every round, because only the records tell what is so.
+// order(p, { state, changes }): a number, smaller is higher: what a person must look at first, such as
+// `(p, r) => (r.state === 'refused' ? 0 : p.unclear ? 1 : r.changes ? 2 : 3)`. Without it, what does not change is last.
+// The order is made when proposals first come and when what is done is put away; between, no row moves by itself.
 // verb: what the button does · columns: your own columns (as in `table`; a row is a proposal) · empty · wrap: false for
 // more than about 1,000 rows. plan.el · plan.set(proposals) · plan.busy: a round is under way (`set` waits for `load`).
 // One after the other, and no record twice in a round. A refused one does not stop the others; one whose answer never came
@@ -30,7 +33,7 @@ window.acbUi.batch = (() => {
   const NAMES = [['done', '済んだ物'], ['asked', '承認をお願いした物'], ['refused', '断られた物'], ['unsure', '届いたか分からない物'], ['waiting', 'まだの物']]
 
   return function batch(options) {
-    const { label, verb, fields, send, load, columns = [], empty = '案はありません。', wrap = true } = options
+    const { label, verb, fields, send, load, columns = [], empty = '案はありません。', wrap = true, order = (p, r) => (r.changes ? 0 : 1) } = options
     if (!label || !verb || !fields?.length || typeof send !== 'function' || typeof load !== 'function') throw new Error('batch: label・verb（ボタンの言葉）・fields・send・load を書いてください')
     const mine = `batch ${++made}`
     const box = own(el('section', { class: 'acb-ui-batch', 'aria-label': label }))
@@ -48,6 +51,7 @@ window.acbUi.batch = (() => {
     const open = r => !r.gone && (r.state === 'waiting' || r.state === 'refused')
     const seen = r => !r.hidden && !(r.gone && r.state === 'waiting')
     const chosen = () => [...rows.values()].filter(r => open(r) && r.on && differing(r).length)
+    const ordered = list => list.map(([id, r]) => ({ id, r, at: order(r.p, { state: r.state, changes: differing(r).length }) })).sort((a, b) => a.at - b.at).map(x => [x.id, x.r])
     const count = state => [...rows.values()].filter(r => seen(r) && r.state === state && (state !== 'waiting' || differing(r).length)).length
 
     /** Nothing more can be done with it here. */
@@ -96,7 +100,7 @@ window.acbUi.batch = (() => {
             el('button', { key: 'on', type: 'button', class: 'acb-button', disabled: !off, onclick: all(true) }, '全部入れる'),
             el('button', { key: 'off', type: 'button', class: 'acb-button', disabled: !n, onclick: all(false) }, '全部外す'),
             count('unsure') ? el('button', { key: 'again', type: 'button', class: 'acb-button', onclick: () => { note = ''; void reload() } }, '届いたか確かめる') : null,
-            [...rows.values()].some(over) ? el('button', { key: 'tidy', type: 'button', class: 'acb-button', onclick: () => { for (const r of rows.values()) if (over(r)) r.hidden = true; show() } }, '済んだ物を隠す') : null,
+            [...rows.values()].some(over) ? el('button', { key: 'tidy', type: 'button', class: 'acb-button', onclick: () => { for (const r of rows.values()) if (over(r)) r.hidden = true; rows = new Map(ordered([...rows])); show() } }, '済んだ物を隠す') : null,
           ],
           off && !busy ? el('span', { key: 'left', class: 'acb-muted' }, `外している物 ${off}件`) : null),
         el('p', { class: 'acb-ui-batch-said', role: 'status' }, progress || (reading && '読み直しています') || (round ? NAMES.map(([s, name]) => [name, count(s)]).filter(([, k]) => k).map(([name, k]) => `${name} ${k}件`).join('・') : '')),
@@ -128,6 +132,9 @@ window.acbUi.batch = (() => {
             changed.map(f => el('div', { key: f.key }, `${f.label}: ${edit.words(f, p.before[f.key]) || 'なし'} → ${edit.words(f, p.after[f.key]) || 'なし'}`))))))
       } finally { if (!yes) { busy = false; show() } }
       if (!yes) return
+      // As it was looked at: results come in where the rows stand, though a heading was sorting by them.
+      list.keep()
+      rows = new Map([...list.rows.map(p => [p.id, rows.get(p.id)]), ...[...rows].filter(([, r]) => !seen(r))])
       stop = false
       round = true
       for (const [i, { r, p }] of agreed.entries()) {
@@ -192,7 +199,8 @@ window.acbUi.batch = (() => {
         const next = new Map(proposals.map(given => { const p = structuredClone(given); const r = rows.get(p.id); return [p.id, r ? take(r, p) : { p, edits: {}, on: true, state: 'waiting', said: '' }] }))
         // What the round did is still told, and what the person chose holds when the proposal comes back.
         for (const [id, r] of rows) if (!next.has(id)) next.set(id, { ...r, gone: true })
-        rows = next
+        // Those already here keep their places; new ones come after them.
+        rows = new Map([...[...rows.keys()].map(id => [id, next.get(id)]), ...ordered([...next].filter(([id]) => !rows.has(id)))])
         show()
       },
     }

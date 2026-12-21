@@ -3,7 +3,7 @@
 // Main asks the company server with the member's session; nothing here holds minutes text.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { MeetingAutoReadMode } from '../../../../shared/core/minutes'
-import type { MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, InviteSet, MeetingPressResult, MinutesNoticesResult } from '../../../shared/minutes-app'
+import type { MeetingFindingsPressKind, MeetingFindingsResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, InviteSet, MeetingPressResult, MinutesNoticesResult } from '../../../shared/minutes-app'
 
 /** Watching a company's received minutes: main checks with the server (start, every 10 minutes) while subscribed. */
 export type MinutesReads = ElectronPort<'watchMinutes' | 'getMinutesNotices' | 'onMinutesChanged'>
@@ -85,6 +85,19 @@ export function onMeetingsMayHaveChanged(companyId: string, listener: () => void
 
 export async function requestMeetingReading(companyId: string, meetingId: string, expectedVersion: number, writes: MeetingWrites = window.electronAPI): Promise<MeetingPressResult> {
   return (await writes.requestMeetingReading(companyId, meetingId, expectedVersion)) ?? { success: false, error: 'できませんでした。' }
+}
+
+/** 「会議で分かったこと」 on the meeting card, and hiding it from the meeting's people (the server decides who may). */
+export type MeetingFindingsPort = ElectronPort<'getMeetingFindings' | 'pressMeetingFindings'>
+
+export async function getMeetingFindings(companyId: string, meetingId: string, port: MeetingFindingsPort = window.electronAPI): Promise<MeetingFindingsResult> {
+  return (await port.getMeetingFindings(companyId, meetingId)) ?? { success: true, findings: null }
+}
+
+export async function pressMeetingFindings(
+  companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string, port: MeetingFindingsPort = window.electronAPI,
+): Promise<MeetingFindingsResult> {
+  return (await port.pressMeetingFindings(companyId, meetingId, press, version, finding)) ?? { success: false, error: 'できませんでした。' }
 }
 
 /** Asks the 議事録 feature again (Google merges what was allowed): null, or why not. */

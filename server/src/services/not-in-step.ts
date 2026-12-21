@@ -10,4 +10,10 @@
 import { refuse } from './outcome'
 
 export const NOT_IN_STEP = { error: 'この手順では使えない操作です', code: 'NOT_IN_STEP' } as const
-export const notInStep = () => refuse('forbidden', NOT_IN_STEP.error, { code: NOT_IN_STEP.code })
+/**
+ * The refusal. `'write'`: a record write of a step's run nobody is at — it says what to do, so the run hands the wish to
+ * its person (it names no record, type or step).
+ */
+export const notInStep = (of?: 'write') => refuse('forbidden', of === 'write'
+  ? 'この手順が自動で進む間は、この操作はできません。もう一度は試さず、したかったことを、担当の人へのお願いとしてこの相談の最後に書いてください'
+  : NOT_IN_STEP.error, { code: NOT_IN_STEP.code })

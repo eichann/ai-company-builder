@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
 import { functionExpression } from '../contract'
 import { loadPlugin } from '../load'
+import { clockScript } from '../sample-clock'
 import { slotsOf } from '../preview-server'
 import { dataSourceProblem, strayContacts } from './guard'
 import type { DemoData } from './player'
@@ -107,9 +108,10 @@ const CSP_SLOT = '__ACB_DEMO_CSP__'
 const FRAME_HELPER_STYLE = '[data-acb-demo-target]{outline:3px solid #f5a524;outline-offset:3px;border-radius:6px;animation:acb-demo-glow 1.4s ease-in-out infinite}@keyframes acb-demo-glow{50%{outline-color:#fde2b0}}'
 
 /** One screen's document with its files inline, and the scripts it runs (for the policy's hashes). */
-function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: string[]): { html: string; scripts: string[] } {
+function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: string[], today: string | undefined): { html: string; scripts: string[] } {
   const text = (p: string) => Buffer.from(files.get(p)!).toString('utf8')
-  const scripts: string[] = [FRAME_HELPER]
+  const clock = today ? clockScript(today) : null
+  const scripts: string[] = [FRAME_HELPER, ...(clock ? [clock] : [])]
   const dataUrl = (from: string, ref: string) => {
     const p = packagePath(from, ref)
     if (!p) return ref
@@ -145,7 +147,7 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
   })
   html = html.replace(/<style>([\s\S]*?)<\/style>/gi, (_m, body: string) => `<style>${css(entry, body)}</style>`)
   html = html.replace(/(<(?:img|source)\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2/gi, (_m, head: string, q: string, ref: string) => `${head}${q}${dataUrl(entry, ref)}${q}`)
-  const head = `<meta http-equiv="Content-Security-Policy" content="${CSP_SLOT}"><style>${FRAME_HELPER_STYLE}</style><script>${FRAME_HELPER}</script>`
+  const head = `<meta http-equiv="Content-Security-Policy" content="${CSP_SLOT}"><style>${FRAME_HELPER_STYLE}</style><script>${FRAME_HELPER}</script>${clock ? `<script>${clock}</script>` : ''}`
   html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, h => `${h}${head}`) : `${head}${html}`
   return { html, scripts }
 }
@@ -210,7 +212,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   const frames: Record<string, string> = {}
   const scripts: string[] = []
   for (const entry of new Set(script.steps.map(s => s.screen.entry))) {
-    const screen = inlineScreen(entry, files, problems)
+    const screen = inlineScreen(entry, files, problems, loaded.data.today)
     frames[entry] = screen.html
     scripts.push(...screen.scripts)
   }
