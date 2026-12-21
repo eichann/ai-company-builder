@@ -14,7 +14,7 @@ import { readableRows } from '../readable-row'
 import { recordReader } from '../record-access'
 import type { Member } from '../access'
 import { stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
-import { notInStepRun } from '../not-in-step'
+import { notInStep } from '../not-in-step'
 import { ok, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
 import { boundStepOf, inRunConversation, parsePluginRunStep, stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation, stepOf, type RunStepOf } from '../plugin-operation-checks'
@@ -80,7 +80,7 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
       if (runId === null) return null
       const step = await stepNow(member, { runId, conversationId: null })
       if (step === null) return null
-      return step !== false && stepRunMayWrite(step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStepRun()
+      return step !== false && stepRunMayWrite(step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
     },
   }
 }

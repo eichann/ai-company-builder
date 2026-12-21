@@ -40,15 +40,15 @@ export async function connectorRoleRefusal(c: Context, h: RecordTokenHolder, rol
   return c.json({ error: NOT_IN_STEP.error, code: NOT_IN_STEP.code }, 403)
 }
 
-/** The AI route of this request, as shared/core/ai-turn-routes.ts lists it. */
-const aiRouteOf = (c: Context) => `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
+/** The AI route this request asks, as shared/core/ai-turn-routes.ts lists it, and its path's parameters. */
+const aiRouteOf = (c: Context) => [`${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`, c.req.param()] as const
 
 /**
  * An act route asked by a run of a business plugin's step (nobody there): only what the step may write
  * (`runWriteRefusal`). Asked by the act guard for every route, so a new act route starts refused.
  */
 export async function stepRunRefusal(c: Context, h: RecordTokenHolder): Promise<Response | null> {
-  const write = pluginStepWrite(aiRouteOf(c), c.req.param())
+  const write = pluginStepWrite(...aiRouteOf(c))
   const refused = write && await pluginRunGate.runWriteRefusal(h.member, { runId: h.run?.id ?? null, conversationId: h.conversationId }, write)
   return refused ? refusal(c, refused) : null
 }
@@ -94,7 +94,7 @@ export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHo
   if (holder instanceof Response) return holder
   // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
   if (holder.run) {
-    const refused = aiRuns.routeRefusal(holder.member, holder.run.id, aiRouteOf(c), c.req.param())
+    const refused = aiRuns.routeRefusal(holder.member, holder.run.id, ...aiRouteOf(c))
     if (refused) return c.json(refused.body, 403)
   }
   return holder
