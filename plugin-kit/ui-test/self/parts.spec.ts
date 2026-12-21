@@ -1177,6 +1177,35 @@ test('まとめて送る：読み直しが終わらなくても、1分で画面�
   await expect(said(sheet)).toHaveText('済んだ物 3件')
 })
 
+test('まとめて送る：初めは見る必要のある物が上。送っている間も送った後も、見ていた順のまま', async ({ sheet }) => {
+  const shown = () => sheet.locator('.acb-ui-batch tbody tr[data-record]').evaluateAll(l => l.map(n => n.getAttribute('data-record')).join(''))
+  await batchPage(sheet, { b: 'refused' })
+  // What does not change is last, wherever it was given.
+  expect(await shown()).toBe('abdc')
+  // Sorted by a heading whose values the round itself changes; the records come back in another order.
+  await sheet.getByRole('columnheader', { name: '結果' }).getByRole('button').click()
+  await expect.poll(shown).toBe('cabd')
+  await sheet.evaluate(() => { window.company.records = Object.fromEntries(Object.entries(window.company.records).reverse()) })
+  await agree(sheet)
+  expect(await shown()).toBe('cabd')
+  // The writer's own order: refused, then unclear.
+  await sheet.evaluate(() => {
+    const { draw, batch } = window.acbUi
+    const list = ['a', 'b', 'c', 'd'].map(id => ({ id, version: 1, title: id, unclear: id === 'c', before: { amount: 1 }, after: { amount: id === 'a' ? 1 : 2 } }))
+    window.plan = batch({ label: '案', verb: '直す', fields: [{ key: 'amount', label: '見込み', kind: 'money' }],
+      order: (p: { unclear: boolean }, r: { state: string; changes: number }) => (r.state === 'refused' ? 0 : p.unclear ? 1 : r.changes ? 2 : 3),
+      send: async (p: { id: string }) => (p.id === 'd' ? { ok: false, error: { code: 'NO', message: 'だめ' } } : { ok: true, data: {} }), load: () => {} })
+    window.plan.set(list)
+    draw(window.app, window.plan.el)
+  })
+  expect(await shown()).toBe('cbda')
+  await sheet.getByLabel('bを入れる').click()
+  await agree(sheet)
+  expect(await shown()).toBe('cbda')
+  await sheet.getByRole('button', { name: '済んだ物を隠す' }).click()
+  await expect.poll(shown).toBe('dba')
+})
+
 test('まとめて送る：承認に回っただけの物は、済んだとは言わない', async ({ sheet }) => {
   await batchPage(sheet, { a: 'asked' })
   await agree(sheet)

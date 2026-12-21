@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.1.0 needs base>=1.0 parts.css>=1.0 sha256:32a2725cb56b820f0dba49db170157ed116ec8fd0f4e9bc48a047e198e1cfa0c */
+/* acb-kit part: table 1.2.0 needs base>=1.0 parts.css>=1.0 sha256:cbbe28e769dfc004d0109af02c809cad736abb93d361edea9c21956f63d2b203 */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -261,6 +261,8 @@ window.acbUi.table = options => {
     },
     /** Other columns (a year's months); the rows stay. */
     columns(list) { useColumns(list); sortRows(); render() },
+    /** The order shown now becomes the order given, and no heading sorts it: for values that change while they are looked at. */
+    keep() { rows = [...shownRows]; sort = null; sortRows(); render() },
     /** The rows in the order shown now. */
     get rows() { return [...shownRows] },
   }
