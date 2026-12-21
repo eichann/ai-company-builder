@@ -27,13 +27,15 @@ const clock = { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }
 let stops: Record<string, { all: boolean; tools: string[] }> = {}
 let connected = new Set<string>(['u-alice'])
 const offers: WorkCloudOffer[] = []
+/** Members who left the company. */
+const gone = new Set<string>()
 let answer: (o: WorkCloudOffer) => Promise<{ taken: true } | { taken: false; code: string }> = async () => ({ taken: true })
 const log = { info: () => {}, warn: () => {} }
 const handoff = { connected: (_c: string, u: string) => connected.has(u), offer: (o: WorkCloudOffer) => { offers.push(o); return answer(o) } }
 const make = (withHandoff = true) => createWorkService({
   works: sqliteWorks(db), memberships: sqliteMembershipRepository(db), companyData: sqliteCompanyData(db), clock, ids: randomIds,
   aiStops: who => stops[who.userId] ?? { all: false, tools: [] }, placeExists: async () => true, handoff: withHandoff ? handoff : null, log: log as never,
-  memberOf: (companyId, userId) => ({ companyId, userId, role: 'member' as const }),
+  memberOf: (companyId, userId) => (gone.has(userId) ? null : { companyId, userId, role: 'member' as const }),
 })
 const works = make()
 
@@ -65,6 +67,7 @@ beforeEach(() => {
   stops = {}
   connected = new Set(['u-alice'])
   offers.length = 0
+  gone.clear()
   answer = async () => ({ taken: true })
 })
 
@@ -156,6 +159,16 @@ describe('前の版の受け持ちで動いている仕事は、その受け持�
     expect(works.cloudTurn(CO, w.id, OLD_LEASE)).toMatchObject({ workId: w.id })
     expect(works.cloudReturned(CO, w.id, OLD_LEASE, 'finished', PROGRESS, '30社の比較表')).toBe(true)
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', result: '30社の比較表' })
+  })
+
+  it('前の版の受け持ちの仕事も、確かめる人が会社を離れたら続けられず、できたものも受けない', async () => {
+    const w = await work({ place: 'cloud', checker: 'u-bob' })
+    heldTheOldWay(w.id)
+    gone.add('u-bob')
+    expect(works.cloudMayContinue(CO, w.id, OLD_LEASE)).toBe(false)
+    expect(works.cloudHolds(CO, w.id, OLD_LEASE)).toBe(false)
+    expect(works.cloudReturned(CO, w.id, OLD_LEASE, 'finished', undefined, '結果')).toBe(false)
+    expect(works.cloudReturned(CO, w.id, OLD_LEASE, 'gave_back')).toBe(true)
   })
 
   it('前の版の受け持ちが切れたら、仕事は待ちに戻り、次からは実行の仕組みで渡る（古い番号ではもう続けられない）', async () => {

@@ -57,9 +57,9 @@ export interface WorkRepository {
   runningWithoutHold(companyId: string, limit: number): WorkRow[]
   /**
    * A company's waiting works whose place and kind may leave the PC, longest waiting first — not those whose run waits for a
-   * person (left out before `limit`: they never move by themselves and would fill it). The sweep checks the rest.
+   * person (they never move by themselves). A page at a time: `after` is the last one read. The sweep checks the rest.
    */
-  cloudCandidates(companyId: string, limit: number): WorkRow[]
+  cloudCandidates(companyId: string, limit: number, after?: Pick<WorkRow, 'updatedAt' | 'id'> | null): WorkRow[]
   /** The work whose checker's やること this is, or null. */
   byCheckTask(companyId: string, taskId: string): WorkRow | null
   /** A company's works waiting for a check whose checker's やること is done already (an answer the work missed), at most `limit`. */

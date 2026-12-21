@@ -472,8 +472,19 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (!handoff) return 0
       let taken = 0
       let asked = 0
-      for (const listed of works.cloudCandidates(companyId, SWEEP_MAX)) {
-        if (asked >= OFFERS_PER_SWEEP) break
+      // Every waiting work is looked at, a page at a time (works nothing can run never hide the ones behind them), each once: a
+      // refused one goes to the end of the line and is not asked again in this sweep.
+      const seen = new Set<string>()
+      let page = works.cloudCandidates(companyId, SWEEP_MAX)
+      for (let i = 0; page.length > 0 && asked < OFFERS_PER_SWEEP; i++) {
+        if (i === page.length) {
+          page = works.cloudCandidates(companyId, SWEEP_MAX, page[page.length - 1])
+          i = -1
+          continue
+        }
+        const listed = page[i]
+        if (seen.has(listed.id)) continue
+        seen.add(listed.id)
         // Read again now (an earlier offer's await may have let it be stopped or taken meanwhile).
         const row = works.byId(companyId, listed.id)
         if (!row || row.state !== 'waiting' || oldHold(row) || !runnable(row)) continue
@@ -528,7 +539,7 @@ export function createWorkService(deps: WorkServiceDeps) {
      */
     cloudMayContinue(companyId: string, workId: string, leaseId: string): boolean {
       const row = cloudHeld(companyId, workId, leaseId)
-      if (!row || !mayGoToCloud(row)) return false
+      if (!row || !runnable(row)) return false
       return works.move(companyId, row.id, row.version, ['running'], { leaseUntil: later(WORK_CLOUD_LEASE_MS) }, clock.now())
     },
 
@@ -538,7 +549,7 @@ export function createWorkService(deps: WorkServiceDeps) {
      */
     cloudHolds(companyId: string, workId: string, leaseId: string): boolean {
       const row = cloudHeld(companyId, workId, leaseId)
-      return !!row && mayGoToCloud(row)
+      return !!row && runnable(row)
     },
 
     /**
@@ -565,7 +576,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       const row = cloudHeld(companyId, workId, leaseId)
       if (!row) return false
       // A result is taken only while the cloud may still hold it (stopped, left, disconnected: no result); giving back always.
-      if (outcome === 'finished' && !mayGoToCloud(row)) return false
+      if (outcome === 'finished' && !runnable(row)) return false
       // What the cloud made, kept on the work (never in the repository); a finish without one is not a finish.
       const made = result === undefined ? null : parseWorkResult(result)
       if (outcome === 'finished' && made === null) return false
