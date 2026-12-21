@@ -107,7 +107,7 @@ export async function approve(w: RealWorld, id: string, person: string): Promise
   return { status: r.status, code: r.body?.code ?? null }
 }
 
-export const nameOf = (s: Step) => `${String(s.raw.operation)}（${String(s.raw.record)}）`
+export const nameOf = (s: Step) => `${String(s.raw.operation)}（${String(s.raw.record ?? '新しい記録')}）`
 
 /** The cases' steps that ask for an approval, one per record and operation (a second one would only replace the first). */
 export function askingSteps(cases: AcceptanceCase[]): Step[] {
