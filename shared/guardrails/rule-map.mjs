@@ -14,8 +14,10 @@
 //    without can be removed unnoticed. Best effort: it proves a test reads the file, not that one fails without it.
 // 2. Each exception to a guard carries `理由: … 期限: YYYY-MM-DD 承認: <オーナー | role | 未>` on its line or the line
 //    above, and the date has not passed. An exception is: an eslint-disable of a guard rule (GUARD_RULES) anywhere,
-//    any eslint-disable in a gate file, the ratchet's baseline (one note in its header), and a non-zero allowance
-//    in the mail-read count of guardrails-checks.mjs. 承認: 未 waits for the owner; it is still bound by its date.
+//    any eslint-disable in a gate file, the ratchet's baseline (one note in its header), a non-zero allowance
+//    in the mail-read count of guardrails-checks.mjs, and each line raising the service areas' baseline
+//    (server/tests/unit/service-areas-allowances.txt). 承認: 未 waits for the owner; it is still bound by its date
+//    (a service-area line with 承認: 未 also fails the Lint job's `service-areas.ts --base`: it allows nothing yet).
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -47,6 +49,7 @@ const STRUCTURAL_TESTS = [
 ]
 const BASELINE_PATH = 'shared/guardrails/unguarded-calls-baseline.txt'
 const MAIL_READ_ALLOWANCES = 'shared/guardrails/guardrails-checks.mjs'
+const AREA_ALLOWANCES = 'server/tests/unit/service-areas-allowances.txt'
 
 const NOTE = /理由:\s*\S.*?期限:\s*(\d{4}-\d{2}-\d{2})\s+承認:\s*\S+/u
 const JAPANESE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
@@ -82,6 +85,12 @@ export function findExceptions(texts, gateFiles, today) {
     if (file === BASELINE_PATH) {
       const header = lines.filter(l => l.startsWith('#'))
       out.push({ file, line: 1, what: 'ratchet baseline', problem: noteProblem(header, today) })
+      continue
+    }
+    if (file === AREA_ALLOWANCES) {
+      lines.forEach((l, i) => {
+        if (l.trim() && !l.trim().startsWith('#')) out.push({ file, line: i + 1, what: 'service-area allowance', problem: noteProblem([l], today) })
+      })
       continue
     }
     if (file === MAIL_READ_ALLOWANCES) {
@@ -149,7 +158,7 @@ export function collect(today = new Date().toISOString().slice(0, 10)) {
   })).filter(d => d.names.length)
   // shared/guardrails/ itself is left out of the eslint-disable scan: its self-tests spell exceptions as text.
   const scanned = Object.fromEntries(files.filter(f => !f.startsWith('shared/guardrails/')).map(f => [f, read(f)]))
-  for (const f of [BASELINE_PATH, MAIL_READ_ALLOWANCES]) scanned[f] = read(f)
+  for (const f of [BASELINE_PATH, MAIL_READ_ALLOWANCES, AREA_ALLOWANCES]) scanned[f] = read(f)
   const exceptions = findExceptions(scanned, gateFiles, today)
   return { gates, ratchet, lint, structural, decisions, exceptions }
 }
