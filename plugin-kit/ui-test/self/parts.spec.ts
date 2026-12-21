@@ -1451,6 +1451,22 @@ test('コピー：どんな文でも、表計算の読み方で元の行と列�
   expect(await sheet.evaluate(() => window.pressed)).toEqual([])
 })
 
+test('コピー：数と日付の列は、負の数でもそのまま。印を付けるのは文だけ', async ({ sheet }) => {
+  await copyPage(sheet)
+  await sheet.evaluate(() => {
+    const rows = [[-5, '-5', -50_000, '-50000', '2026-01-02', '-5'], [-0.5, ' -0.5 ', -1, '-1', null, '-5件'], [0, '=1+1', null, '+1', '-', '5']]
+    const kinds: [string, Record<string, unknown>][] = [['数', { kind: 'number' }], ['数の字', { kind: 'number' }], ['金額', { kind: 'money', unit: '万円' }], ['金額の字', { kind: 'money', unit: '万円' }], ['日', { kind: 'date' }], ['文', {}]]
+    window.acbUi.draw(window.app, window.acbUi.copy({ rows: () => rows, columns: kinds.map(([label, o], i) => ({ key: `k${i}`, label, ...o, value: (r: unknown[]) => r[i] })) }))
+  })
+  await press(sheet)
+  expect((await copied(sheet)).text.split('\r\n').slice(1).map(l => l.split('\t'))).toEqual([
+    ['-5', '-5', '-5', '-5', '2026/01/02', "'-5"],
+    ['-0.5', '-0.5', '-0.0001', '-0.0001', '', "'-5件"],
+    // What is no number or day there is words after all, and is marked as they are.
+    ['0', "'=1+1", '', "'+1", "'-", '5'],
+  ])
+})
+
 test('コピー：描いていない行も入る。できなかった時は、選べる文を出す', async ({ sheet }) => {
   await copyPage(sheet, { count: 4000 })
   await press(sheet)
