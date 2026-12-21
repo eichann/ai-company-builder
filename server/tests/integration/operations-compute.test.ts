@@ -46,6 +46,10 @@ compute:
     function: functions/ranking.js
 `
 const RANKING = 'function compute(input, rows) {\n  return { order: rows.deal.map(r => ({ deal: r.id })).sort((a, b) => (a.deal < b.deal ? -1 : 1)) }\n}\n'
+/** An action of the deal type the plugin's screen may run. */
+const ACTIONS = `actions:
+  set_next:    { label: 次のアクションを決める, from: [open], who: [assignee], args: { next_step: text }, via: [screen, plugin] }
+---`
 const HANDS = `
 hands:
   bridge:
@@ -74,6 +78,8 @@ function shelve(version: string, bridgeVersion: number): void {
   const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', `version: ${version}`)
     .replace('\nupgrade:', `${COMPUTE}${HANDS}\nupgrade:`).replace('  bridge: 1\n', `  bridge: ${bridgeVersion}\n`)
   writeFileSync(join(dir, 'plugin.yaml'), yaml)
+  const dealFile = join(dir, 'types', 'deal.md')
+  writeFileSync(dealFile, readFileSync(dealFile, 'utf8').replace(/\nfinal: \[won, lost\]\n---/, `\nfinal: [won, lost]\n${ACTIONS}`))
   mkdirSync(join(dir, 'functions'))
   writeFileSync(join(dir, 'functions', 'ranking.js'), RANKING)
 }
@@ -193,6 +199,52 @@ describe('業務の関数（compute.run）：プラグインの画面が、自�
     const again = await bridge(member, 'records.create', { type: 'deal', title: '値引きの案件', requestId: 'req-compute-01', fields: { stage: 'quote' }, computed: no })
     expect(again.ok && again.value.value.reused).toBe(true)
     expect((db.prepare('SELECT COUNT(*) AS n FROM compute_confirmations').get() as Json).n).toBe(1)
+  })
+
+  describe('確かめた答えの比べ直しと保存は、記録の書き込みと同じひとまとまり', () => {
+    const rowOf = (id: string) => db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json
+    const kept = () => (db.prepare('SELECT COUNT(*) AS n FROM compute_confirmations').get() as Json).n
+    const records = () => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ?').get(CO) as Json).n
+    const setStage = (id: string, stage: string) => db.prepare(`UPDATE record_state SET fields = json_set(fields, '$.stage', ?) WHERE company_id = ? AND record_id = ?`).run(stage, CO, id)
+    /** The order as the screen shows it now, to confirm with. */
+    const shownOrder = async () => ({ name: 'ranking', answer: (await bridge(member, 'compute.run', { name: 'ranking' })).value.value.answer })
+    const setNext = (computed: Json, next: string) => bridge(member, 'records.act', { recordId: shown[0], action: 'set_next', expectedVersion: rowOf(shown[0]).version, args: { next_step: next }, computed })
+
+    it('関数が読む型の記録を作る・変える時も、自分の書き込みを「変わった」と数えずに通り、答えが残る', async () => {
+      const before = kept()
+      const made = await bridge(member, 'records.create', { type: 'deal', title: '順番を見て作る', requestId: 'req-compute-20', fields: { stage: 'quote' }, computed: await shownOrder() })
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      const acted = await setNext(await shownOrder(), '順番を見て決めた')
+      expect(acted.ok, JSON.stringify(acted)).toBe(true)
+      expect(kept()).toBe(before + 2)
+      expect(db.prepare('SELECT op, target, target_version FROM compute_confirmations ORDER BY seq DESC LIMIT 1').get())
+        .toEqual({ op: 'act', target: shown[0], target_version: rowOf(shown[0]).version })
+    })
+
+    it('計算した後、書き込む直前に読んだ記録が変わったら、作るのも変えるのも止まり、何も残らない', async () => {
+      const [k, n, v] = [kept(), records(), rowOf(shown[0]).version]
+      const order = await shownOrder()
+      // Another person's change lands after the answer was computed again and before the write starts.
+      const { checkPlace, act } = services.recordEngine
+      const place = vi.spyOn(services.recordEngine, 'checkPlace').mockImplementation(async (...a: Json[]) => { const r = await checkPlace(...a); setStage(shown[1], 'final'); return r })
+      const acting = vi.spyOn(services.recordEngine, 'act').mockImplementation(async (...a: Json[]) => { setStage(shown[1], 'quote'); return act(...a) })
+      try {
+        expect((await bridge(member, 'records.create', { type: 'deal', title: '遅れた案件', requestId: 'req-compute-21', fields: { stage: 'quote' }, computed: order })).body?.code).toBe('COMPUTE_CHANGED')
+        expect((await setNext(order, '遅れた一手')).body?.code).toBe('COMPUTE_CHANGED')
+        expect([place.mock.calls.length, acting.mock.calls.length]).toEqual([1, 1])
+      } finally { place.mockRestore(); acting.mockRestore() }
+      expect([kept(), records(), rowOf(shown[0]).version]).toEqual([k, n, v])
+    })
+
+    it('答えを残せない時は記録も変えない', async () => {
+      const before = rowOf(shown[0])
+      const order = await shownOrder()
+      db.exec(`CREATE TRIGGER oc_no_confirmations BEFORE INSERT ON compute_confirmations BEGIN SELECT RAISE(ABORT, 'no room'); END`)
+      try {
+        await expect(setNext(order, '残らない一手')).rejects.toThrow('no room')
+      } finally { db.exec('DROP TRIGGER oc_no_confirmations') }
+      expect(rowOf(shown[0])).toEqual(before)
+    })
   })
 
   it('会社の外の人・止めたプラグインには答えない', async () => {

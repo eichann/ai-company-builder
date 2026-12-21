@@ -53,13 +53,13 @@ import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/t
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordAudience, RecordRow } from '../ports/records'
-import type { Transactions } from '../ports/transactions'
+import type { HeldInWrite, Transactions } from '../ports/transactions'
 import { hashCanonical as fixedHash } from '../lib/content-hash'
 import { logError, logId, logCode } from '../lib/error-log'
 import type { Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
 import { approveShown, approvedText } from './approved-content'
-import { ok, refuse, type InWrite, type Outcome, type Refusal } from './outcome'
+import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
@@ -598,7 +598,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     },
 
     /** Make (or find the identical pending) approval request for an operation. Body as the operation's, plus `basis?: { meetingId?, quote? }`. */
-    async request(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, inWrite?: InWrite): Promise<Outcome<ApprovalRequested>> {
+    async request(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
       // The AI emergency stop stops requests made by the AI too (people's still work; design §4-5):
       // prepareApproval refuses it (ACB_STOPPED), as the AI's token does as a whole.
       const prepared = await operations.prepareApproval(member, actor, pluginId, recordId, operation, body)
@@ -670,6 +670,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           // met nor mentioned — they get their own.
           const shared = source ? pendingOnSource(member, opName, source)[0] : undefined
           if (shared) { existing = { id: shared.recordId, by: shared.by }; return }
+          failure = held?.check() ?? null
+          if (failure) throw new Error('refused-by-caller')
           // The core types are stored by every index run; a company whose map was never indexed gets them here.
           ensureCoreTypes(handle.records, deps.clock.now())
           const fixedNow = fixed.fix(member.companyId, 'approval', id, canonical)
@@ -688,9 +690,7 @@ export function createApprovalService(deps: ApprovalDeps) {
             note: '承認をお願いしました',
           })
           if (!made.ok) { failure = writeFailure(made); throw new Error('not-created') }
-          // What the caller holds in the same write (a confirmed answer): refused → no request is made.
-          const held = inWrite?.(id) ?? null
-          if (held) { failure = held; throw new Error('refused-in-write') }
+          held?.keep(id)
         })
       } catch (err) {
         if (failure) return failure

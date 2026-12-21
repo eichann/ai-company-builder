@@ -94,7 +94,9 @@ export interface WorkActionTools {
  * service) is one more key here and one tool builder in the door.
  */
 export interface ToolsOf {
-  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools; compute: ComputeTools }
+  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
+  /** The plugin's 業務の関数, the door's own (it computes; it changes nothing of the records it reads). */
+  compute: { compute: ComputeTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
 }
 export type OperationSource = keyof ToolsOf

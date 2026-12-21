@@ -212,6 +212,23 @@ describe('making a request', () => {
     expect(again).toMatchObject({ existing: true, approval: { id: approval.id } })
   })
 
+  it('お願いと一緒に確かめる物・残す物は、お願いを作るのと同じひとまとまり（断れば・残せなければ、お願いも作らない。前のお願いが答えなら何も残さない）', async () => {
+    const id = recordOf('1000000001')
+    const count = () => (db.prepare(`SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'`).get(CO) as Json).n
+    const ask = (held: Json) => services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { amount: 1777000 }, note: '一緒に残す' }, held)
+    const kept: string[] = []
+    const n = count()
+    const refusal = { ok: false, kind: 'conflict', body: { error: '変わりました', code: 'COMPUTE_CHANGED' } }
+    expect(await ask({ check: () => refusal, keep: (t: string) => { kept.push(t) } })).toEqual(refusal)
+    expect(await ask({ check: () => null, keep: () => { throw new Error('no room') } })).toMatchObject({ ok: false, body: { code: 'APPROVAL_NOT_RECORDED' } })
+    expect([count(), kept]).toEqual([n, []])
+    const held = { check: () => null, keep: (t: string) => { kept.push(t) } }
+    const made = await ask(held)
+    expect(made, JSON.stringify(made)).toMatchObject({ ok: true, value: { existing: false } })
+    expect(await ask(held)).toMatchObject({ ok: true, value: { existing: true } })
+    expect([count(), kept]).toEqual([n + 1, [made.value.approval.id]])
+  })
+
   it('fixed content is never rewritten (trigger); only its text may be cleared by retention', async () => {
     const { approval } = await aiAsksAmount('1000000001', 1550000)
     expect(() => db.prepare('UPDATE fixed_payloads SET canonical = ? WHERE company_id = ? AND owner_id = ?').run('{}', CO, approval.id)).toThrow(/never rewritten/)
