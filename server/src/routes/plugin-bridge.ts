@@ -8,11 +8,13 @@
  *
  * The app's main process calls it for the frame (which has no network). Every
  * call runs as the member; the bridge refuses with one answer (403
- * PLUGIN_BRIDGE_REFUSED). Non-members get 404 like every company route.
+ * PLUGIN_BRIDGE_REFUSED), save what the call alone tells (an op the bridge
+ * does not have, arguments of another shape or too large). Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { PLUGIN_BRIDGE_OPS } from '../../shared/types/plugin-bridge'
+import { bodyLimit } from 'hono/body-limit'
+import { MAX_BRIDGE_REQUEST_BYTES, bridgeArgsRefusal } from '../../shared/types/plugin-bridge-args'
 import { services } from '../composition'
 import { body, companyMember } from './guards'
 import { refusal } from './respond'
@@ -23,11 +25,13 @@ const { operationsDoor } = services
 const BridgeCall = z.object({
   pluginId: z.string().min(1).max(40),
   version: z.string().min(1).max(20),
-  op: z.enum(PLUGIN_BRIDGE_OPS),
+  op: z.string().min(1).max(64),
   args: z.record(z.string(), z.unknown()),
 }).strict()
 
-pluginBridgeRoute.post('/plugin-bridge', companyMember, body(BridgeCall), async (c) => {
+const callLimit = bodyLimit({ maxSize: MAX_BRIDGE_REQUEST_BYTES, onError: c => c.json(bridgeArgsRefusal({ kind: 'size' }).body, 413) })
+
+pluginBridgeRoute.post('/plugin-bridge', companyMember, callLimit, body(BridgeCall), async (c) => {
   const result = await operationsDoor.bridge(c.var.member, c.var.body)
   if (!result.ok) return refusal(c, result)
   c.header('Cache-Control', 'no-store')

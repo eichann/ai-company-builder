@@ -57,6 +57,9 @@ test('a package\'s declaration gives the four slots; anything this app cannot sh
   const handing = MANIFEST.replace('bridge: 1', 'bridge: 2').replace('\nui:', '\nhands:\n  bridge:\n    program_plan: {}\nui:')
   assert.match(handing, /hands:/)
   assert.notEqual(screensOfPackage(REF, handing, ALL_FILES), null)
+  // What the screen needs of the app itself (`ui.app`): this app has 1.
+  assert.notEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 1\n  app: 1'), ALL_FILES), null)
+  assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 1\n  app: 2'), ALL_FILES), null)
   // A bridge version this app does not speak, a declaration that does not parse, contract 1.
   assert.notEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 3'), ALL_FILES), null)
   assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 4'), ALL_FILES), null)

@@ -23,14 +23,16 @@
  *      core's screens (read filters, `who`…);
  * 4. that this still holds: after any await, before anything is answered, the grant, the membership and the record
  *    are asked again (records-tools.ts `stillNow` / `holdsNow`, authorization review follow-ups #1210・#1211);
- * 5. the one refusal (`PLUGIN_BRIDGE_REFUSED`) that tells nothing apart — another company's plugin, one turned off,
+ * 5. the one refusal (`PLUGIN_BRIDGE_REFUSED`) that tells nothing apart (but an op the bridge does not have, and
+ *    arguments of another shape: the call alone shows them) — another company's plugin, one turned off,
  *    a type that is not the plugin's, a record the person cannot read and a missing one look the same.
  *
  * What a record shows, an action's rules, an approval's conditions stay in their own areas (records, record engine,
  * approvals), reached through `deps`. A change made through the bridge is recorded as the person's, with `via` =
  * the plugin and version (ledger cause `plugin`).
  */
-import { PLUGIN_BRIDGE_VERSION, bridgeSpeaks } from '../../../shared/types/plugin-bridge'
+import { PLUGIN_BRIDGE_VERSION, bridgeSpeaks, type PluginBridgeOp } from '../../../shared/types/plugin-bridge'
+import { bridgeArgsProblem, bridgeArgsRefusal } from '../../../shared/types/plugin-bridge-args'
 import type { DistributedPlugin } from '../../../shared/types/plugins'
 import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import type { WorkSource } from '../../../shared/core/works'
@@ -41,7 +43,7 @@ import type { PluginShelf } from '../plugins'
 import type { HandedFields } from './handed'
 import { createRecordsTools, type RecordsToolsDeps } from './records-tools'
 import type { ZodType } from 'zod'
-import { refused, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
+import { refused, unknownOp, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
 export interface OperationsDoorDeps extends RecordsToolsDeps {
@@ -192,6 +194,12 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
    */
   async function call(caller: Caller, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
     const op = listedFor(caller.surface, name)
+    if (caller.surface === 'bridge') {
+      // Told apart, for a screen's author: only what the call itself shows, before the company or a record is looked at.
+      if (!op) return unknownOp()
+      const problem = bridgeArgsProblem(op.name as PluginBridgeOp, args)
+      if (problem) return { ok: false, ...bridgeArgsRefusal(problem) }
+    }
     const parsed = op?.input.safeParse(args)
     if (!op || !parsed?.success) return refused()
     const grant = await grantOf(caller)

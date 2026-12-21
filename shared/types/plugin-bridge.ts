@@ -6,6 +6,8 @@
  *   POST /api/companies/:companyId/plugin-bridge   PluginBridgeRequest
  *     → 200 { success: true, data: <the op's answer> } (approvals.request: 202)
  *     → 403 PLUGIN_BRIDGE_REFUSED (one answer for every reason the bridge refuses)
+ *     → 400 UNKNOWN_OP (no such op) · BAD_REQUEST (`error`: the argument, plugin-bridge-args.ts) · 413 (too large):
+ *       what the call alone shows, before the company or a record is looked at
  *     → 400 { error: 'Invalid request body' } (not this shape)
  *     → the op's own refusal once the bridge let it through (VERSION_CONFLICT, NOT_ALLOWED…)
  *
@@ -53,7 +55,7 @@ export interface PluginBridgeRequest {
   version: string
   op: PluginBridgeOp
   /**
-   * Per op:
+   * Per op (each argument's shape: plugin-bridge-args.ts `BRIDGE_ARGS`):
    * - `records.query`: `{ type, state?, fields?, linkedTo?, link?, sort?, text?, limit?, offset?, countOnly? }`
    *   (`type` one of the plugin's types; answer RecordQueryResult)
    * - `records.get`: `{ recordId }` (a record of the plugin's types; answer RecordDetail with only
