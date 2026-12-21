@@ -49,7 +49,7 @@ const pageFunctions: RunFunction = async (c, input, rows) => {
     const f = make()
     if (typeof f !== 'function') return { ok: false, message: '関数の中でエラーになりました: function compute がありません' }
     answer = JSON.parse(JSON.stringify(f(JSON.parse(JSON.stringify(computeInputOf(c, input))), JSON.parse(JSON.stringify(rows)))))
-  } catch (e) { return { ok: false, message: `関数の中でエラーになりました: ${(e as Error).message}` } }
+  } catch (e) { return { ok: false, message: `関数の中でエラーになりました: ${e instanceof Error ? e.message : String(e)}` } }
   const problem = computeAnswerProblem(c, answer, new Set(Object.values(rows).flatMap(l => l.map(x => x.id))))
   return problem === null ? { ok: true, answer: answer as Record<string, unknown> } : { ok: false, message: problem }
 }

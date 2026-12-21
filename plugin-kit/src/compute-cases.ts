@@ -11,9 +11,21 @@ import type { Loaded } from './load'
 import type { AcceptanceCase } from './real/cases'
 
 const STATUS: Record<string, number> = { forbidden: 403, 'bad-request': 400, conflict: 409, 'not-found': 404, unavailable: 503 }
-/** {record:<id>} / {user:<id>} in a case, read against the sample itself (the ids are the sample's). */
-const sampleIds = (v: unknown): unknown => typeof v === 'string' ? v.replace(/\{(?:record|user):([^}]+)\}/g, '$1')
-  : Array.isArray(v) ? v.map(sampleIds) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sampleIds(x)])) : v
+/**
+ * {record:<id>} / {user:<id>} in a case, read against the sample itself (the ids are the sample's); one the sample
+ * does not have is a problem, as on the test company (control.ts `fill`).
+ */
+function sampleIds(loaded: Loaded, v: unknown, unknown: string[]): unknown {
+  if (typeof v === 'string') {
+    return v.replace(/\{(record|user):([^}]+)\}/g, (all, kind: string, id: string) => {
+      const known = kind === 'user' ? loaded.world.memberOf(id) !== null : loaded.data.records.some(r => r.id === id)
+      if (!known) unknown.push(`「${all}」: ${id} は見本にありません`)
+      return id
+    })
+  }
+  return Array.isArray(v) ? v.map(x => sampleIds(loaded, x, unknown))
+    : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sampleIds(loaded, x, unknown)])) : v
+}
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 export interface ComputeStepResult { case: string; step: number; pass: boolean; problems: string[] }
@@ -30,7 +42,7 @@ export async function runComputeSteps(loaded: Loaded, cases: readonly Acceptance
       if (loaded.world.memberOf(as) === null) problems.push(`「${as}」は見本の人にいません`)
       else {
         bridge.viewAs(as)
-        const args = { name: s.raw.compute, ...(s.raw.input !== undefined ? { input: sampleIds(s.raw.input) } : {}) }
+        const args = { name: s.raw.compute, ...(s.raw.input !== undefined ? { input: sampleIds(loaded, s.raw.input, problems) } : {}) }
         const r = await bridge.call('compute.run', args as Record<string, unknown>)
         const got = r.ok
           ? { status: r.value.status, code: null, answer: canonicalJson((r.value.value as { answer: unknown }).answer) }
@@ -40,8 +52,8 @@ export async function runComputeSteps(loaded: Loaded, cases: readonly Acceptance
         const wantStatus = 'status' in expect ? expect.status : '2xx'
         const statusOk = wantStatus === '2xx' ? got.status >= 200 && got.status < 300 : Array.isArray(wantStatus) ? wantStatus.includes(got.status) : wantStatus === got.status
         if (!statusOk) problems.push(`status: ${JSON.stringify(wantStatus)} のはずが ${got.status}${'error' in got ? `（${got.error}）` : ''}`)
-        if ('code' in expect && expect.code !== got.code) problems.push(`code: ${String(expect.code)} のはずが ${String(got.code)}`)
-        if ('answer' in expect && canonicalJson(sampleIds(expect.answer)) !== got.answer) problems.push(`answer: ${canonicalJson(expect.answer)} のはずが ${String(got.answer)}`)
+        if ('code' in expect && !(Array.isArray(expect.code) ? expect.code.includes(got.code) : expect.code === got.code)) problems.push(`code: ${String(expect.code)} のはずが ${String(got.code)}`)
+        if ('answer' in expect && canonicalJson(sampleIds(loaded, expect.answer, problems)) !== got.answer) problems.push(`answer: ${canonicalJson(expect.answer)} のはずが ${String(got.answer)}`)
       }
       out.push({ case: c.file, step: n + 1, pass: problems.length === 0, problems })
     }
