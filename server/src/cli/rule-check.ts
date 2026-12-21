@@ -5,6 +5,8 @@
  *
  *   node --import tsx src/cli/rule-check.ts <folder of the package: …/<id>@<version>> [<companyId>]
  *
+ * Run it inside the server's container: never open the running database from the host.
+ *
  * **Changes nothing** (the database is opened read-only). Prints internal names, counts and record ids only — never a
  * value, a title, a person, a label or a rule's words:
  *   company <companyId>
