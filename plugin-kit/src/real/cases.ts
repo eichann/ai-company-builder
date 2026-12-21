@@ -39,7 +39,7 @@ export const STEP_ACTIONS = ['operation', 'act', 'approve', 'approval', 'read', 
 export type StepAction = (typeof STEP_ACTIONS)[number]
 
 /** Other keys each action takes (besides `expect`, `save`). `as` is required where listed first. */
-const STEP_KEYS: Record<StepAction, { as: boolean; keys: string[] }> = {
+export const STEP_KEYS: Record<StepAction, { as: boolean; keys: string[] }> = {
   operation: { as: true, keys: ['record', 'fields', 'input', 'note'] },
   act: { as: true, keys: ['record', 'args', 'note'] },
   approve: { as: true, keys: ['reason'] },
