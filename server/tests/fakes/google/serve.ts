@@ -9,10 +9,15 @@
  * `FAKE_GOOGLE_REDIRECT_URIS` (comma-separated) lists the redirect URIs the
  * client accepts; `FAKE_GOOGLE_INTERNAL_DOMAIN` makes it an internal app.
  *
+ * `FAKE_GOOGLE_SEED_FILE`: start from this JSON seed (seed.ts `GoogleSeed`) instead of the default one (the plugin
+ * kit's test company writes it from its sample's meetings); `FAKE_GOOGLE_PORT=0` takes a free port (printed in the
+ * listening line).
+ *
  * Refuses to start under NODE_ENV=production: this is not part of the
  * production image (server/Dockerfile copies only server/src and shared).
  */
 import { serve } from '@hono/node-server'
+import { readFileSync } from 'node:fs'
 import { createFakeGoogle, FAKE_GOOGLE_SECRET_PREFIX } from './fake-google'
 
 if (process.env.NODE_ENV === 'production') {
@@ -30,7 +35,8 @@ if (!clientSecret.startsWith(FAKE_GOOGLE_SECRET_PREFIX)) {
 const redirectUris = (process.env.FAKE_GOOGLE_REDIRECT_URIS ?? 'http://localhost:3001/api/oauth/google/callback,http://127.0.0.1:3001/api/oauth/google/callback')
   .split(',').map(s => s.trim()).filter(Boolean)
 
-const fake = createFakeGoogle({ controlRoutes: true })
+const seedFile = process.env.FAKE_GOOGLE_SEED_FILE
+const fake = createFakeGoogle({ controlRoutes: true, ...(seedFile ? { seed: JSON.parse(readFileSync(seedFile, 'utf8')) } : {}) })
 fake.addClient({ clientId, clientSecret, redirectUris, internalDomain: process.env.FAKE_GOOGLE_INTERNAL_DOMAIN || undefined })
 
 const server = serve({ fetch: fake.app.fetch, port, hostname: '127.0.0.1' }, info => {
