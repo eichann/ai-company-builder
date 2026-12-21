@@ -179,6 +179,18 @@ export function untrustDriveFolder(companyId: string, folderId: string, port: Dr
   return port.untrustDriveFolder(companyId, folderId)
 }
 
+/** 「ほかの人の予定」: the member's own list of other people's calendars on the company server. */
+export type CalendarOthersPort = ElectronPort<'getCalendarOthers' | 'addCalendarOther' | 'removeCalendarOther'>
+export function getCalendarOthers(companyId: string, port: CalendarOthersPort = window.electronAPI) {
+  return port.getCalendarOthers(companyId)
+}
+export function addCalendarOther(companyId: string, calendar: string, port: CalendarOthersPort = window.electronAPI) {
+  return port.addCalendarOther(companyId, calendar)
+}
+export function removeCalendarOther(companyId: string, calendar: string, port: CalendarOthersPort = window.electronAPI) {
+  return port.removeCalendarOther(companyId, calendar)
+}
+
 export type GoogleRelayPort = ElectronPort<'getGoogleRelay' | 'setGoogleRelay'>
 
 export function getGoogleRelay(companyId: string, port: GoogleRelayPort = window.electronAPI) {

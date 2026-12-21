@@ -8,6 +8,11 @@
  *   GET /me/calendar/upcoming    any member: my own events from today, `?days=` 1…14
  *                                (default 14; else 400), for とまり's tool (N10); a private
  *                                event answers its time only; nothing stored
+ *   GET /me/calendar/others      any member: my own list of other people's calendars to read
+ *                                (「見る予定」, shared/core/calendar-others.ts) — addresses only
+ *   POST /me/calendar/others     `{ calendar }`: put one on my list (of the company's domain,
+ *                                only when the calendar service shows it to me now)
+ *   DELETE /me/calendar/others?calendar=   take one off my list
  *
  * No permission / the connection off or stopped → 200 with an empty list and a
  * reason, not an error. `Cache-Control: no-store`. Non-members get 404 like every
@@ -17,15 +22,18 @@
  *   GET /busy?from=&to=          the member's AI: when the token's member is taken, the times only
  *                                (calendar.md "Free slots for the AI"); inside a plugin step's run
  *                                only when the step declares `calendar.read`
+ *   GET /others?from=&to=        the member's AI: the calendars on the member's list, read now with
+ *                                the member's own permission (a calendar not shown to them now is
+ *                                left out, its name too); the same gate as /busy
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
 import { refusal } from './respond'
-import { aiReads, companyMember, type RecordTokenEnv } from './guards'
-import { connectorRoleRefusal } from './record-ai-auth'
+import { aiReads, companyMember, serviceBody, type RecordTokenEnv } from './guards'
+import { connectorRoleRefusal, tokenHeld } from './record-ai-auth'
 
 export const calendarRoute = new Hono()
-const { calendar } = services
+const { calendar, calendarOthers } = services
 
 calendarRoute.get('/me/calendar/today', companyMember, async (c) => {
   const result = await calendar.today(c.var.member)
@@ -41,6 +49,27 @@ calendarRoute.get('/me/calendar/upcoming', companyMember, async (c) => {
   return c.json({ success: true, data: result.value })
 })
 
+calendarRoute.get('/me/calendar/others', companyMember, (c) => {
+  const result = calendarOthers.list(c.var.member)
+  c.header('Cache-Control', 'no-store')
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+calendarRoute.post('/me/calendar/others', companyMember, serviceBody, async (c) => {
+  const result = await calendarOthers.add(c.var.member, c.var.body)
+  c.header('Cache-Control', 'no-store')
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+calendarRoute.delete('/me/calendar/others', companyMember, (c) => {
+  const result = calendarOthers.remove(c.var.member, c.req.query('calendar'))
+  c.header('Cache-Control', 'no-store')
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
 export const recordsAiCalendarRoute = new Hono<RecordTokenEnv>()
 
 recordsAiCalendarRoute.get('/busy', aiReads, async (c) => {
@@ -49,6 +78,17 @@ recordsAiCalendarRoute.get('/busy', aiReads, async (c) => {
   const gate = await connectorRoleRefusal(c, h, 'calendar.read')
   if (gate) return gate
   const result = await calendar.busy(h.member, c.req.query('from'), c.req.query('to'))
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+recordsAiCalendarRoute.get('/others', aiReads, async (c) => {
+  const h = c.var.holder
+  c.header('Cache-Control', 'no-store')
+  const gate = await connectorRoleRefusal(c, h, 'calendar.read')
+  if (gate) return gate
+  // The token asked again after the reads (stopped, revoked, its member gone meanwhile → nothing answered).
+  const result = await calendarOthers.read(h.member, c.req.query('from'), c.req.query('to'), () => tokenHeld(c, h))
   if (!result.ok) return refusal(c, result)
   return c.json({ success: true, data: result.value })
 })

@@ -9,6 +9,7 @@ import { useGoogle } from '../hooks/useGoogle'
 import { googlePermissionKey } from '../../../shared/lib/googlePermission'
 import { GoogleRelayCard } from './GoogleRelayCard'
 import { DriveTrustedFolders } from './DriveTrustedFolders'
+import { CalendarOthersCard } from './CalendarOthersCard'
 
 export function GoogleSection({ companyId }: { companyId: string }) {
   const { loadRef, data, error, message, busy, waiting, connect, disconnect, setArchive, setDrive } = useGoogle(companyId)
@@ -73,6 +74,7 @@ export function GoogleSection({ companyId }: { companyId: string }) {
             )}
             {message && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{message}</p>}
           </Card>
+          {view.account && <CalendarOthersCard companyId={companyId} />}
           {view.archive && (
             <Card className="space-y-2 p-5" data-testid="google-archive">
               <p className="text-body font-medium">{GOOGLE_FEATURE_LABEL.inbox_archive}</p>

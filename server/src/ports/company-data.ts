@@ -43,6 +43,7 @@ import type { RecordMigrationRepository } from './record-migrations'
 import type { ScopeRepository } from './scopes'
 import type { SecondOpinionSettingRepository } from './second-opinion'
 import type { MailVisibilityRepository } from './mail-visibility'
+import type { CalendarPickRepository } from './calendar-picks'
 import type { SecurityAlertRepository } from './security-alerts'
 import type { SkillUseRepository } from './skill-uses'
 import type { InsightRepository } from './insights'
@@ -99,6 +100,8 @@ export interface CompanyData {
   readonly connectors: ConnectorRepository
   /** Google Drive: what members picked with Google Picker, and the puts' receipts (ports/google-drive.ts). */
   readonly googleDrive: GoogleDriveRepository
+  /** Each member's own list of other people's calendars to read (ports/calendar-picks.ts). */
+  readonly calendarPicks: CalendarPickRepository
   /** Outbound mail: drafts, their recipients per version, typed addresses, send attempts (ports/outbound-mail.ts). */
   readonly outbound: OutboundMailRepository
   /** Fixed content of approval requests and outbound mail, per version (ports/fixed-payloads.ts). */

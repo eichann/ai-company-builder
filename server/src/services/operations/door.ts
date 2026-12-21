@@ -39,6 +39,7 @@ import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { WorkSource } from '../../../shared/core/works'
+import type { CalendarOthersView } from '../../../shared/types/calendar'
 import type { Member } from '../access'
 import { ok, type Outcome } from '../outcome'
 import type { PluginShelf } from '../plugins'
@@ -81,6 +82,11 @@ export interface OperationsDoorDeps {
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
+  /**
+   * Other people's calendars on the member's own list, each read now with the member's own permission
+   * (services/calendar-others.ts `read`): one the calendar service does not show them now is left out, its name too.
+   */
+  calendarOthers(member: Member, from: string, to: string): Promise<Outcome<CalendarOthersView>>
   /** 任せた仕事 (services/works): the member's own, through its own rules (who sees what, the moves at the version shown). */
   works: {
     list(member: Member, view: 'mine' | 'check'): Outcome<unknown>
@@ -197,6 +203,21 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
   }
 
   /**
+   * The calendar tools, written once: the member's own list, read as them (the calendar service decides on every read
+   * what they see). After the reads' await the membership is asked again before anything is answered.
+   */
+  function calendarTools(member: Member): ToolsOf['calendar'] {
+    return {
+      read: {
+        async others(body) {
+          const r = await deps.calendarOthers(member, body.from, body.to)
+          return deps.memberNow(member.companyId, member.userId) ? r : refused()
+        },
+      },
+    }
+  }
+
+  /**
    * Run one listed operation with the tools of its source and kind (no other way to call `run`). A source the caller
    * has no scope in (null) is the one refusal. A read answers with no await.
    */
@@ -206,6 +227,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     switch (op.source) {
       case 'records': if (tools.records === null) return refused(); ran = runWith(op, tools.records, input); break
       case 'works': if (tools.works === null) return refused(); ran = runWith(op, tools.works, input); break
+      case 'calendar': if (tools.calendar === null) return refused(); ran = runWith(op, tools.calendar, input); break
       default: return unreachable(op)
     }
     const r = ran instanceof Promise ? await ran : ran
@@ -478,6 +500,9 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     return run(op, parsed.data, {
       records: scope.records ? recordsTools(caller, scope.member, scope.records) : null,
       works: worksTools(scope.member, scope.workSource),
+      // Only an entrance where the member comes as themself with no plugin's grant: a plugin's screen reads no
+      // calendar until its declaration can hand one (and the bridge lists the operation).
+      calendar: scope.records === null ? calendarTools(scope.member) : null,
     })
   }
 

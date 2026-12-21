@@ -35,6 +35,35 @@ export interface CalendarReader {
   busyBetween(companyId: string, userId: string, fromMs: number, toMs: number, timeZone: string): Promise<CalendarBusyRead>
 }
 
+declare const visibleMark: unique symbol
+/**
+ * One event of another person's calendar as the calendar service showed it to the member just now: made only by the
+ * service's own reader (gate: services/google-calendar-others.ts), which alone decides whether a title may be told.
+ */
+export type VisibleCalendarEvent = {
+  readonly id: string | null
+  /** null: the calendar shows this member times only, or the event is marked private. */
+  readonly title: string | null
+  readonly startMs: number
+  readonly endMs: number
+  readonly allDay: boolean
+  readonly busy: boolean
+  readonly [visibleMark]: true
+}
+
+/** Why another person's calendar was not read: not shown to this member now (no name told), or one of the own calendar's reasons. */
+export type OtherCalendarRead =
+  | { ok: true; detail: 'full' | 'free-busy'; events: VisibleCalendarEvent[] }
+  | { ok: false; reason: 'not-visible' | CalendarTodayReason }
+
+/**
+ * Reading a calendar other than the member's own (shared/core/calendar-others.ts): only what the calendar service lets
+ * `userId` see now, read with their own permission. Every page or no answer. Never throws for a provider failure.
+ */
+export interface OtherCalendarReader {
+  eventsOf(companyId: string, userId: string, calendar: string, fromMs: number, toMs: number, timeZone: string): Promise<OtherCalendarRead>
+}
+
 /** A taken time, as instants. */
 export interface CalendarBusy { startMs: number; endMs: number }
 

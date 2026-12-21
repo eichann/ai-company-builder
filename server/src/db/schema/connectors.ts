@@ -71,6 +71,16 @@ export const connectorSchema = `
       change TEXT NOT NULL
     );
 
+    -- Other people's calendars a member chose to read (shared/core/calendar-others.ts): the addresses only, each
+    -- member's own list; the calendar service decides on every read what this member may see.
+    CREATE TABLE IF NOT EXISTS calendar_picks (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL,
+      calendar TEXT NOT NULL,
+      added_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, user_id, calendar)
+    );
+
     -- Google Drive (google-drive.md): what a person picked with Google Picker
     -- (only these may be read or written into by ACB; drive.file holds Google to
     -- the same) — Google's ids, the name and type Google gave; expires.

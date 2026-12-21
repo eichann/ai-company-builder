@@ -173,6 +173,7 @@ import { createSourceSlots } from './services/source-slots'
 import { builtinBrokerService } from '../shared/core/key-broker'
 import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
 import { googleCalendarWritable } from './services/google-calendar'
+import { createCalendarOthersService } from './services/calendar-others'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
 import { wireInboxLane } from './composition/inbox'
 import { wirePluginsLane } from './composition/plugins'
@@ -883,6 +884,18 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
   })
 
+  // Other people's calendars a member chose to read (shared/core/calendar-others.ts): only what the calendar service
+  // shows the member now, through the role 予定を読む.
+  const calendarOthers = createCalendarOthersService({
+    reader: coreConnectors.roleProviders.otherCalendars,
+    picks: companyId => shared.companyData.forCompany(companyId).calendarPicks,
+    clock: shared.clock,
+    // No per-company zone yet (calendar.md): the one place a setting would replace.
+    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    domainOf: companyId => shared.companyData.forCompany(companyId).connectors.client()?.domain ?? null,
+    memberNow: (companyId, userId) => access.memberOf(companyId, userId),
+  })
+
   // Outbound mail (milestone 4 G8, outbound-mail.md; composition/outbound-mail.ts).
   const { outboundMail } = wireOutboundMail({
     shared, companies: repos.companies, memberships: repos.memberships, memberOf: access.memberOf,
@@ -1051,6 +1064,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
+      // Other people's calendars on the member's own list (the member's own permission, read now).
+      calendarOthers: (m, from, to) => calendarOthers.read(m, from, to),
       works: {
         list: (m, view) => works.list(m, view),
         create: (m, b) => works.create(m, b),
@@ -1184,6 +1199,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     memberOAuth,
     minutes,
     calendar,
+    calendarOthers,
     pluginShelf,
     plugins,
     pluginImport,

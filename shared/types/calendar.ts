@@ -63,3 +63,53 @@ export interface CalendarBusyView {
   companyHolidays: string[]
   reason: CalendarTodayReason | null
 }
+
+/**
+ * One event of another person's calendar the member may see (shared/core/calendar-others.ts). Only these: never a
+ * description, a place, a guest, an attachment or a call link. `title` is null when the calendar shows that person's
+ * times only (free/busy) or the event is marked private.
+ */
+export interface CalendarOtherEvent {
+  /** The calendar's own id of the event; null when the calendar shows times only and gives none. */
+  id: string | null
+  title: string | null
+  /** ISO 8601 (UTC). An all-day event spans its own days (the company's midnights), cut to the span read. */
+  start: string
+  end: string
+  allDay: boolean
+  /** Takes the time (false: shown as available). */
+  busy: boolean
+}
+
+/** One calendar of the member's list, as read now. */
+export interface CalendarOtherCalendar {
+  /** The calendar's address (its owner), as the member put it on their list. */
+  calendar: string
+  /** `full`: titles and times; `free-busy`: the calendar shows this member its times only. */
+  detail: 'full' | 'free-busy'
+  /** By start time. */
+  events: CalendarOtherEvent[]
+}
+
+/**
+ * `GET /api/records-ai/calendar/others?from=&to=` and the operation `calendar.others`: the calendars on the member's
+ * list, each read now with the member's own permission (nothing stored). A calendar that cannot be read now — not
+ * shown to the member any more, or not answering — is left out whole, its address too; `notShown` counts them.
+ * Not being able to read at all is not an error: `calendars` is empty and `reason` says why.
+ */
+export interface CalendarOthersView {
+  from: string
+  to: string
+  timeZone: string
+  calendars: CalendarOtherCalendar[]
+  notShown: number
+  reason: CalendarTodayReason | null
+}
+
+/** `GET /api/companies/:id/me/calendar/others`: the member's own list of calendars to read (「見る予定」). */
+export interface CalendarPicksView {
+  calendars: Array<{ calendar: string; addedAt: string }>
+  /** The company's own domain: only addresses there can be added (null: not set up, nothing can be added). */
+  domain: string | null
+  max: number
+}

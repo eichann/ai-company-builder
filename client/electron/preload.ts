@@ -270,6 +270,9 @@ const api: ElectronAPI = {
   recreatePluginOperation: (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string) =>
     invoke('pluginOperations:recreate', companyId, pluginId, operationId, confirm, conversationId),
   getCalendarToday: (companyId: string, options?: CalendarTodayOptions) => invoke('calendar:today', companyId, options),
+  getCalendarOthers: (companyId: string) => invoke('calendar:othersList', companyId),
+  addCalendarOther: (companyId: string, calendar: string) => invoke('calendar:othersAdd', companyId, calendar),
+  removeCalendarOther: (companyId: string, calendar: string) => invoke('calendar:othersRemove', companyId, calendar),
   getTaskList: (companyId: string, options?: TaskListOptions) => invoke('tasks:list', companyId, options),
   getArchivedTasks: (companyId: string, cursor: ArchiveCursor) => invoke('tasks:archived', companyId, cursor),
   createTask: (companyId: string, input: TaskCreateInput) => invoke('tasks:create', companyId, input),

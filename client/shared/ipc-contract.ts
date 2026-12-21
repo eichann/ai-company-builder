@@ -66,7 +66,7 @@ import type { RecordsTablePage, RecordsTableQuery } from './records-table'
 import type { AfterMeetingChange, AfterMeetingNoteResult, AfterMeetingRead } from './after-meeting'
 import type { ConsultationTopicsResult } from './consultation-topics'
 import type { RecordLineage } from './record-lineage'
-import type { CalendarTodayOptions, CalendarTodayResult } from './calendar'
+import type { CalendarPicksResult, CalendarTodayOptions, CalendarTodayResult } from './calendar'
 import type { ArchiveCursor, ArchivedTasksResult, BundleChoicesResult, BundleCreateInput, BundleKindsAnswer, RecordLinkInput, TaskActInput, TaskCreateInput, TaskDriveChoice, TaskDriveLinkOptions, TaskDriveLinkResult, TaskListOptions, TaskListResult, TaskProposalsResult, TaskWriteResult, TypedFileTarget } from './tasks'
 import type { DroppedThing, DropLinkResult } from './link-drop'
 import type { TagSuggestions } from './tag-suggest'
@@ -722,6 +722,10 @@ export interface IpcInvokeChannels {
   // 「今日の予定」 (calendar.md): the member's own meetings today, read by the server now (nothing stored).
   /** Not being able to read the calendar is an empty list with a reason (`data.reason`), not a failure. */
   'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
+  // 「ほかの人の予定」: the member's own list of other people's calendars (addresses only; the server asks Google at the add).
+  'calendar:othersList': { args: [companyId: string]; result: CalendarPicksResult }
+  'calendar:othersAdd': { args: [companyId: string, calendar: string]; result: CalendarPicksResult }
+  'calendar:othersRemove': { args: [companyId: string, calendar: string]; result: CalendarPicksResult }
   // The task list (tasks.ts): read and changed with the member's session in main; the server decides who may.
   'tasks:list': { args: [companyId: string, options?: TaskListOptions]; result: TaskListResult }
   /** The folded 「アーカイブ」: archived tasks, newest first, 20 per call from `cursor` (start: 0 / 0). */
@@ -1496,6 +1500,9 @@ export interface ElectronAPI {
   recreatePluginOperation: Invoke<'pluginOperations:recreate'>
   // 「今日の予定」 for the task list (provider-neutral; no attendee address ever).
   getCalendarToday: Invoke<'calendar:today'>
+  getCalendarOthers: Invoke<'calendar:othersList'>
+  addCalendarOther: Invoke<'calendar:othersAdd'>
+  removeCalendarOther: Invoke<'calendar:othersRemove'>
   // The task list (やることの一覧).
   getTaskList: Invoke<'tasks:list'>
   getArchivedTasks: Invoke<'tasks:archived'>
