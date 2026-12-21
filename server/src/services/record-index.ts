@@ -36,7 +36,7 @@
  */
 import { checkTypeFile, coreTypeDefinitions } from '../../shared/core/core-types'
 import {
-  companyFileProblems, companyPartAsType, compareCompanyParts, composeCoreType, coreDifferences, coreTypeOf, takenCompanyParts, type UnusedTypePart,
+  companyFileProblems, companyPartAsType, compareCompanyParts, composeCoreType, coreDifferences, coreTypeOf, unusedCompanyParts, type UnusedTypePart,
 } from '../../shared/core/core-type-extension'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { findPrivateScope } from '../../shared/core/permissions'
@@ -110,23 +110,12 @@ export function isCompanyAdded(type: CurrentType | undefined, action: string): b
   return type?.core !== undefined && !Object.prototype.hasOwnProperty.call(type.core.actions, action)
 }
 
-/** What the company's newest file for a core type (`rows`: that type's) holds and `core` does not let be in force. */
-function unusedOf(core: TypeDefinition, rows: RecordTypeRow[]): UnusedTypePart[] {
-  const newest = (source: RecordTypeRow['source'], until?: string) => rows
-    .filter(r => r.source === source && (until === undefined || r.createdAt <= until)).reduce<RecordTypeRow | undefined>((a, r) => (!a || r.version > a.version ? r : a), undefined)
-  const file = newest('file')
-  if (!file) return []
-  const company = storedTypeDefinition(file.definition)
-  const before = newest('core', file.createdAt)
-  return [...composeCoreType(core, company).unused, ...(before ? takenCompanyParts(core, storedTypeDefinition(before.definition), company) : [])]
-}
-
 /** What of the company's own parts of core types is stored but not in force (stored before the rule, or the core changed). */
 export function unusedTypeParts(records: RecordRepository): Array<{ type: string; storedAt: string; unused: UnusedTypePart[] }> {
   const all = records.typeVersions()
   return [...newestRows(records)].flatMap(([type, rows]) => {
     const core = rows.file ? coreInForce(type, rows) : undefined
-    const unused = core ? unusedOf(core, all.filter(r => r.name === type)) : []
+    const unused = core ? unusedCompanyParts(core, all.filter(r => r.name === type)) : []
     return rows.file && unused.length > 0 ? [{ type, storedAt: rows.file.createdAt, unused }] : []
   })
 }
@@ -231,7 +220,7 @@ function applyCoreTypeFile(records: RecordRepository, core: TypeDefinition, def:
   const reused = reusedRetiredNames(files, companyPartAsType(core, def))
   if (reused.length > 0) return { kind: 'retired_name_reused', detail: reused.slice(0, 5).join(' / ') }
   // Also when the file no longer says what could not be used: its row is what that is read from.
-  if (change.changed || unusedOf(core, rows).length > 0) {
+  if (change.changed || unusedCompanyParts(core, rows).length > 0) {
     // The rows' own numbers, not the one in force: every version is one row.
     const last = Math.max(0, ...rows.map(r => r.version))
     if (def.version <= last) return { kind: 'type_version', detail: `定義を変えたときは version を ${last} より大きくしてください（今は ${def.version}）` }

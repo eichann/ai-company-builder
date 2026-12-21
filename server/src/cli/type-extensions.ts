@@ -22,12 +22,12 @@
  */
 import Database from 'better-sqlite3'
 import { SERVICE_STATE_TYPES } from '../../shared/core/core-types'
-import { companyTypePart } from '../../shared/core/core-type-extension'
+import { companyTypePart, unusedCompanyParts } from '../../shared/core/core-type-extension'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { sqliteCompanyData } from '../adapters/sqlite/company-data'
 import { moveCompanyRecordsToCoreState } from '../adapters/sqlite/records'
 import type { RecordRepository } from '../ports/records'
-import { currentTypes, unusedTypeParts } from '../services/record-index'
+import { currentTypes } from '../services/record-index'
 
 /** The core's states a stuck record may be moved to: unfinished, no proposal; a machine the core runs only where it starts. */
 const movableTo = (core: TypeDefinition): string[] =>
@@ -45,7 +45,7 @@ function eachState(records: RecordRepository, type: string, states: string[] | n
 
 function companyLines(companyId: string, records: RecordRepository): string[] {
   const lines = [`company ${companyId}`]
-  const unused = new Map(unusedTypeParts(records).map(u => [u.type, u.unused]))
+  const stored = records.typeVersions()
   for (const [type, t] of [...currentTypes(records)].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const { core } = t
     if (!core) continue
@@ -60,7 +60,7 @@ function companyLines(companyId: string, records: RecordRepository): string[] {
     for (const [f, n] of holding) lines.push(`  ${type} adds field ${f} records ${n}`)
     for (const l of Object.keys(added.links)) lines.push(`  ${type} adds link ${l}`)
     for (const a of Object.keys(added.actions)) lines.push(`  ${type} adds action ${a}`)
-    for (const u of unused.get(type) ?? []) {
+    for (const u of unusedCompanyParts(core, stored.filter(r => r.name === type))) {
       if (u.part !== 'state') { lines.push(`  ${type} unused ${u.part} ${u.name}`); continue }
       let n = 0
       eachState(records, type, [u.name], () => { n++ })

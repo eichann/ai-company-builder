@@ -165,3 +165,17 @@ export function coreDifferences(core: TypeDefinition, company: TypeDefinition): 
   if (differs(rest(core), rest(company))) out.push('名前・状態などの決まり')
   return out
 }
+
+/** A stored version of a type, as the server keeps it (server/src/ports/records.ts `RecordTypeRow`). */
+type StoredRow = { version: number; source: string; definition: string; createdAt: string }
+
+/** What the company's newest file for a core type (`rows`: that type's stored versions) holds and `core` does not let be in force. */
+export function unusedCompanyParts(core: TypeDefinition, rows: readonly StoredRow[]): UnusedTypePart[] {
+  const newest = (source: string, until?: string) => rows
+    .filter(r => r.source === source && (until === undefined || r.createdAt <= until)).reduce<StoredRow | undefined>((a, r) => (!a || r.version > a.version ? r : a), undefined)
+  const file = newest('file')
+  if (!file) return []
+  const company = storedTypeDefinition(file.definition)
+  const before = newest('core', file.createdAt)
+  return [...composeCoreType(core, company).unused, ...(before ? takenCompanyParts(core, storedTypeDefinition(before.definition), company) : [])]
+}
