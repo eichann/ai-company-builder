@@ -35,6 +35,8 @@ import { companyFileViews, runnerCompanyFiles } from './adapters/company-files'
 import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
 import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
 import { sqliteJobRunSteps } from './adapters/sqlite/job-run-steps'
+import { sqliteMemberRunners } from './adapters/sqlite/member-runners'
+import { newRunnerNumber } from './lib/cloud-runner-number'
 import { httpCloudRunner } from './adapters/cloud-runner-http'
 import { createCloudRunnerConnection } from './services/jobs/cloud-runner-connection'
 import type { CloudRunnerStarter } from './ports/cloud-runner'
@@ -253,7 +255,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // The member runners' Worker (クラウド実行): from the environment unless a caller (a test) gave its own starter. Not set up
   // (no URL, key or runner key): no starter, and the dispatch reserves nothing.
   const runnerSetup = givenOptions.cloudRunnerStarter === undefined ? cloudRunnerSetup() : null
-  const runnerHttp = runnerSetup ? httpCloudRunner(runnerSetup) : null
+  const memberRunners = sqliteMemberRunners(conn)
+  const runnerHttp = runnerSetup ? httpCloudRunner(runnerSetup, {
+    of: (companyId, userId) => memberRunners.numberOf(companyId, userId),
+    make: (companyId, userId) => memberRunners.numberFor(companyId, userId, newRunnerNumber(), new Date().toISOString()),
+  }) : null
   const options: ServiceOptions = { ...givenOptions, cloudRunnerStarter: givenOptions.cloudRunnerStarter !== undefined ? givenOptions.cloudRunnerStarter : runnerHttp }
   // Every storage step that can take a private folder away from someone runs inside
   // holdingTickets.track, or throws (lib/reader-change-gate.ts, private-folders.md "Access removed").
@@ -1139,7 +1145,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // 「自分の契約をつなぐ」: the member's own page on their runner, and whether it is connected (never the login).
   const cloudRunnerConnection = createCloudRunnerConnection({
-    connections: runnerHttp, aiStops: member => agentStops.policyFor(member), log: safeLog,
+    connections: runnerHttp, removals: { ...shared, runners: memberRunners, remover: runnerHttp }, aiStops: member => agentStops.policyFor(member), log: safeLog,
     // Connected now: the member's works refused for not being connected are asked again at the next sweep.
     connectedNow: (companyId, userId) => works.cloudConnected(companyId, userId),
   })
@@ -1148,6 +1154,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     aiStops: member => agentStops.policyFor(member),
+    runnerRemoved: runnerId => memberRunners.removed(runnerId),
     minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
     shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
     nextNightAfterQuota: (companyId, nowMs) => nightAfterQuota(nowMs, DEFAULT_COMPANY_TIME_ZONE, companyCloudLimits(cloudDeliveries, companyId).night),

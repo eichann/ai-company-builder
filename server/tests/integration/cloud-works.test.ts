@@ -19,6 +19,7 @@ import { sqliteWorks } from '../../src/adapters/sqlite/works'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { sqliteCloudDeliveries } from '../../src/adapters/sqlite/cloud-deliveries'
+import { sqliteMemberRunners } from '../../src/adapters/sqlite/member-runners'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds, sha256TokenDigest } from '../../src/adapters/system'
 import { createCloudDispatch } from '../../src/services/jobs/cloud-dispatch'
@@ -56,8 +57,9 @@ let nowMs = Date.parse('2026-12-20T03:00:00.000Z') // 12:00 in Tokyo: daytime
 const clock = { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }
 let stops: Record<string, { all: boolean; tools: string[] }> = {}
 const log = { info: () => {}, warn: () => {} }
+const memberRunners = sqliteMemberRunners(db)
 const deliveries = sqliteCloudDeliveries(db)
-const starter = fakeCloudRunnerStarter(r => ({ accepted: true, runnerId: 'runner-cw-alice', externalStartId: `start-${r.deliveryId}` }))
+const starter = fakeCloudRunnerStarter(r => ({ accepted: true, runnerId: memberRunners.numberOf(CO, r.userId) ?? 'runner-cw-alice', externalStartId: `start-${r.deliveryId}` }))
 const aiStops = (who: { userId: string }) => stops[who.userId] ?? { all: false, tools: [] }
 const memberOf = (companyId: string, userId: string) => services.access.memberOf(companyId, userId)
 
@@ -81,7 +83,7 @@ const aiRuns = createAiRunService({
   subjects: runSubjectsByKind({ record: createRecordRunSubjects({ aiTurnOf: () => 'not-found' }), work: works.runSubjects }),
 })
 const runs = createCloudRuns({
-  deliveries, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
+  deliveries, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY, runnerRemoved: memberRunners.removed,
   memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
   nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
   works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders, runTurn: works.runTurn, runReaders: works.runReaders, runHolds: works.runHolds, runGaveBack: works.runGaveBack },
@@ -89,10 +91,12 @@ const runs = createCloudRuns({
   // The member's own view of the company files is lib/company-files.ts's (tested there); here what it would answer.
   companyFiles: {
     tree: async (_m, path) => { filesAsked.push(`tree:${path}`); return { commit: 'c', path, entries: FOLDER_FILES.filter(f => f.startsWith(`${path}/`)).map(f => ({ name: f.split('/').pop(), path: f, type: 'file', size: 10 })), truncated: false } },
-    content: async (_m, path) => { filesAsked.push(`file:${path}`); return { commit: 'c', path, size: 10, startLine: 1, endLine: 1, hasMore: false, truncated: false, content: `${path} の本文` } },
+    content: async (_m, path) => { filesAsked.push(`file:${path}`); whileReading(); return { commit: 'c', path, size: 10, startLine: 1, endLine: 1, hasMore: false, truncated: false, content: `${path} の本文` } },
   },
 })
 const filesAsked: string[] = []
+/** What happens elsewhere while a file is read. */
+let whileReading = () => {}
 const FOLDER_FILES = ['営業部/競合/A社.md', '営業部/競合/B社.md']
 const creds = (pass: string) => ({ key: KEY, runnerId: 'runner-cw-alice', authorization: `Bearer ${pass}` })
 
@@ -112,6 +116,7 @@ beforeAll(() => {
   db.prepare("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES (?, ?, '', 'company', ?)").run(`${CO}-root`, CO, TS)
   db.prepare("INSERT INTO scope_rules (id, company_id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, ?, 'everyone', NULL, 1, 1, ?)").run(`${CO}-root-r`, CO, `${CO}-root`, TS)
   for (const [user, role] of [[alice.userId, 'member'], [owner.userId, 'owner']]) db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${user}`, user, CO, role, TS, TS)
+  memberRunners.numberFor(CO, alice.userId, 'runner-cw-alice', TS)
 })
 
 beforeEach(() => {
@@ -182,6 +187,44 @@ describe('任せた仕事は、クラウドへ配る仕組みに乗って本人�
     expect(db.prepare("SELECT state, closed_at IS NOT NULL AS closed FROM ai_runs WHERE company_id = ? AND subject_kind = 'work' AND record_id = ?").get(CO, w.id)).toEqual({ state: 'done', closed: 1 })
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'stopped', result: null })
     expect(runs.run(creds(claim.runToken)).ok).toBe(false)
+  })
+
+  it('会社を離れた人の実行係の番号は、離れる前に渡した合言葉も、引き受けた仕事の印も通らない（戻ってきたあとも）', async () => {
+    const carol = { companyId: CO, userId: 'u-cw-carol', role: 'member' as const }
+    const join = () => { db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-carol', carol.userId, CO, 'member', TS, TS) }
+    join()
+    const old = memberRunners.numberFor(CO, carol.userId, 'm-old-number-of-carol', TS)
+    const oldCreds = (pass: string) => ({ key: KEY, runnerId: old, authorization: `Bearer ${pass}` })
+    const asCarol = async (title: string) => ok(await works.create(carol, { title, goal: '調べる', inputs: [], doneWhen: '表がある', place: 'cloud', kind: 'company', source: 'chat', confirm: true })) as Json
+    setLimits({ runsAtOncePerMember: 2 })
+    ok(await works.create(carol, { title: '1つめ', goal: '調べる', inputs: ['営業部/競合'], doneWhen: '表がある', place: 'cloud', kind: 'company', source: 'chat', confirm: true }))
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(oldCreds(starter.asked[0].pass)) as never) as Json
+    expect(ok(runs.stop(oldCreds(claim.runToken)))).toEqual({ stopped: false })
+    await asCarol('2つめ')
+    await works.sweep(CO)
+    expect(starter.asked).toHaveLength(2)
+    // They leave while a file is being read: what was read is not handed over.
+    expect((await runs.workFiles(oldCreds(claim.runToken), 'content', '営業部/競合/A社.md', 1)).ok).toBe(true)
+    whileReading = () => { ok(services.companies.removeMember(owner, carol.userId) as never) }
+    expect(await runs.workFiles(oldCreds(claim.runToken), 'content', '営業部/競合/A社.md', 1)).toMatchObject({ ok: false, body: { code: 'RUNNER_UNKNOWN' } })
+    whileReading = () => {}
+    join()
+    expect(await runs.claim(oldCreds(starter.asked[1].pass))).toMatchObject({ ok: false, body: { code: 'RUNNER_UNKNOWN' } })
+    expect(runs.finish(oldCreds(claim.runToken), { generation: 1, outcome: 'done', result: '結果' })).toMatchObject({ ok: false, body: { code: 'RUNNER_UNKNOWN' } })
+    db.prepare("DELETE FROM memberships WHERE id = 'm-carol'").run()
+  })
+
+  it('管理者が AI を止めた人は、仕事は断られたまま、つないだ実行係の番号は残る（消す印も付かない）', async () => {
+    await work()
+    await works.sweep(CO)
+    // The admin's own stop (services/agent-stops.ts), as the runner's route reads it.
+    ok(services.agentStops.stop(owner, { userId: alice.userId }) as never)
+    stops = { [alice.userId]: services.agentStops.policyFor(alice) }
+    expect(await runs.claim(creds(starter.asked[0].pass))).toMatchObject({ ok: false, body: { code: 'AI_STOPPED' } })
+    expect(memberRunners.numberOf(CO, alice.userId)).toBe('runner-cw-alice')
+    expect(memberRunners.removed('runner-cw-alice')).toBe(false)
+    for (const s of (ok(services.agentStops.get(owner) as never) as Json).active) services.agentStops.release(owner, s.id)
   })
 
   it('仕事の配る予約では、定期の仕事の道（Skill・議事録・段）は通らない', async () => {
@@ -379,7 +422,7 @@ describe('実行係が読むのは、できたものを読む人みんなが読�
   // Below 総務 are a private folder and a plain folder only alice reads, and a plain folder only bob reads; bob reads 総務 itself.
   const bob = { companyId: CO, userId: 'u-cw-bob', role: 'member' as const }
   const realRuns = () => createCloudRuns({
-    deliveries, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
+    deliveries, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY, runnerRemoved: memberRunners.removed,
     memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
     nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
     works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders, runTurn: works.runTurn, runReaders: works.runReaders, runHolds: works.runHolds, runGaveBack: works.runGaveBack },
@@ -572,7 +615,7 @@ describe('任せた仕事の実行は、実行の仕組み（ai_runs）が持つ
     await works.sweep(CO)
     const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
     const strict = createCloudRuns({
-      deliveries: { ...deliveries, move: (co, id, from, change, at) => (change.outcomeCode === 'FINISHED' ? false : deliveries.move(co, id, from, change, at)) }, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
+      deliveries: { ...deliveries, move: (co, id, from, change, at) => (change.outcomeCode === 'FINISHED' ? false : deliveries.move(co, id, from, change, at)) }, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY, runnerRemoved: memberRunners.removed,
       memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('x') }) as never, shelfContent: (() => { throw new Error('x') }) as never, nextNightAfterQuota: () => new Date(nowMs).toISOString(),
       works: { ...works, claimable: d => dispatch.workClaimable(d) }, transactions: sqliteTransactions(db), log,
     })

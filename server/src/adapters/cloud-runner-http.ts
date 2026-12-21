@@ -9,11 +9,13 @@
  *   URL fragment: never sent to a server log). ACB never sees the login.
  * - `status`: whether the member's subscription is connected, and until when.
  *
- * The runner's id is derived from the company and the member (one runner per member), so nothing needs storing here.
- * Nothing is logged but codes.
+ * - `remove`: `POST <url>/revoke { token }`: the runner forgets its member's record for good, and says so; asked again, the same.
+ *
+ * Which runner is a member's comes from `numbers` (ports/member-runners.ts). Nothing is logged but codes.
  */
-import { createHash, createPrivateKey, randomBytes, sign, type KeyObject } from 'node:crypto'
+import { createPrivateKey, randomBytes, sign, type KeyObject } from 'node:crypto'
 import { RUNNER_TOKEN_MAX_LIFE_S, RUNNER_TOKEN_PREFIX, acbOriginOf, type RunnerTokenClaims, type RunnerTokenPurpose } from '../../shared/core/cloud-runs'
+import type { RunnerRecordRemover } from '../ports/member-runners'
 import type { CloudRunnerConnections, CloudRunnerStarter, CloudRunnerStartRequest, CloudRunnerStartAnswer } from '../ports/cloud-runner'
 
 export interface CloudRunnerSetup {
@@ -25,18 +27,20 @@ export interface CloudRunnerSetup {
   acbOrigin: string
 }
 
-
 const CALL_TIMEOUT_MS = 20_000
 const CODE_RE = /^[A-Z0-9_]{1,60}$/
 
-/** One runner per member: its id from the company and the member (`RUNNER_ID_RE`: 8–64 of [A-Za-z0-9_-]). */
-export function runnerIdOf(companyId: string, userId: string): string {
-  return `m${createHash('sha256').update(`acb-runner\n${companyId}\n${userId}`).digest('hex').slice(0, 40)}`
-}
-
 const b64url = (b: Buffer) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
-export function httpCloudRunner(setup: CloudRunnerSetup, fetchFn: typeof fetch = fetch): CloudRunnerStarter & CloudRunnerConnections {
+/** Which runner is a member's (ports/member-runners.ts): the one they have, and the one made when they first connect. */
+export interface RunnerNumbers {
+  of(companyId: string, userId: string): string | null
+  make(companyId: string, userId: string): string
+}
+/** What a removal's token says where the others name the company and the member: the runner reads neither. */
+const NOBODY = 'gone'
+
+export function httpCloudRunner(setup: CloudRunnerSetup, numbers: RunnerNumbers, fetchFn: typeof fetch = fetch): CloudRunnerStarter & CloudRunnerConnections & RunnerRecordRemover {
   const origin = acbOriginOf(setup.acbOrigin)
   if (!origin) throw new Error('cloud runner: PUBLIC_URL is not an origin the runner accepts')
   let key: KeyObject
@@ -48,10 +52,10 @@ export function httpCloudRunner(setup: CloudRunnerSetup, fetchFn: typeof fetch =
   if (key.asymmetricKeyType !== 'ed25519') throw new Error('cloud runner: CLOUD_RUNNER_SIGNING_KEY is not Ed25519')
   const base = setup.url.replace(/\/+$/, '')
 
-  function token(purpose: RunnerTokenPurpose, companyId: string, userId: string, extra: Partial<RunnerTokenClaims> = {}): string {
+  function token(purpose: RunnerTokenPurpose, runner: string, companyId: string, userId: string, extra: Partial<RunnerTokenClaims> = {}): string {
     const iat = Math.floor(Date.now() / 1000)
     const claims: RunnerTokenClaims = {
-      v: 1, purpose, runner: runnerIdOf(companyId, userId), company: companyId, member: userId, acb: origin as string,
+      v: 1, purpose, runner, company: companyId, member: userId, acb: origin as string,
       iat, exp: iat + RUNNER_TOKEN_MAX_LIFE_S[purpose] - 30, jti: b64url(randomBytes(24)), ...extra,
     }
     const head = `${RUNNER_TOKEN_PREFIX}.${b64url(Buffer.from(JSON.stringify(claims), 'utf8'))}`
@@ -69,9 +73,10 @@ export function httpCloudRunner(setup: CloudRunnerSetup, fetchFn: typeof fetch =
 
   return {
     async start(request: CloudRunnerStartRequest): Promise<CloudRunnerStartAnswer> {
-      const runnerId = runnerIdOf(request.companyId, request.userId)
+      const runnerId = numbers.of(request.companyId, request.userId)
+      if (runnerId === null) return { accepted: false, code: 'NOT_CONNECTED' }
       const answer = await post('/start', {
-        token: token('start', request.companyId, request.userId, { occurrence: request.occurrenceId }),
+        token: token('start', runnerId, request.companyId, request.userId, { occurrence: request.occurrenceId }),
         pass: request.pass, delivery: request.deliveryId,
       })
       // No answer, or one that does not say (a Worker that failed): no answer — the delivery stays as it is and lapses.
@@ -83,12 +88,14 @@ export function httpCloudRunner(setup: CloudRunnerSetup, fetchFn: typeof fetch =
     },
 
     async connectLink(companyId, userId, label) {
-      const t = token('connect', companyId, userId, { label: label.slice(0, 80) || 'あなた' })
+      const t = token('connect', numbers.make(companyId, userId), companyId, userId, { label: label.slice(0, 80) || 'あなた' })
       return `${base}/connect#t=${t}`
     },
 
     async status(companyId, userId) {
-      const a = await post('/status', { token: token('status', companyId, userId) }).catch(() => null)
+      const runnerId = numbers.of(companyId, userId)
+      if (runnerId === null) return { connected: false, cli: null, expiresAt: null, quotaWaitUntil: null, lastRunAt: null }
+      const a = await post('/status', { token: token('status', runnerId, companyId, userId) }).catch(() => null)
       if (!a || typeof a.logins !== 'object' || a.logins === null) return null
       const logins = a.logins as Record<string, { connected?: unknown; expiresAt?: unknown }>
       const cli = logins.claude?.connected === true ? 'claude' : logins.codex?.connected === true ? 'codex' : null
@@ -98,6 +105,11 @@ export function httpCloudRunner(setup: CloudRunnerSetup, fetchFn: typeof fetch =
         expiresAt: cli ? str(logins[cli]?.expiresAt) : null,
         quotaWaitUntil: str(a.quotaWaitUntil), lastRunAt: str(a.lastRunAt),
       }
+    },
+
+    async remove(runnerId) {
+      const a = await post('/revoke', { token: token('revoke', runnerId, NOBODY, NOBODY) }).catch(() => null)
+      return a?.ok === true
     },
   }
 }
