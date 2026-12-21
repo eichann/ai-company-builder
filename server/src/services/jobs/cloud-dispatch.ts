@@ -70,10 +70,17 @@ export interface CloudDispatchDeps {
   /** The company's cloud limits now (cloud-limits.ts; absent → today's defaults). Read at each judgement. */
   limitsOf?: (companyId: string) => CloudLimits
   /**
-   * 任せた仕事 (#1348): whether the cloud still holds this work under this hold id (read only; services/works `cloudHolds`).
-   * Absent → no work is ever handed out here.
+   * 任せた仕事 (#1348) held under an older build's hold: whether the cloud still holds it under this hold id (read only; services/works
+   * `cloudHolds`) — only the deliveries made before the run core took works over ask it.
    */
   workHeld?: (companyId: string, workId: string, leaseId: string) => boolean
+  /**
+   * 任せた仕事 (概念の棚卸し 12-21 2-1): whether a run may take the work now (services/works `runMayStart`: waiting, no older hold, the
+   * cloud may take it and it can be done as asked, its run free). Absent → no work is ever handed out here.
+   */
+  workMayStart?: (companyId: string, workId: string) => boolean
+  /** Whether that run still holds the work and the cloud may run it (services/works `runHolds`): a claimed delivery's settle asks. */
+  workRunHolds?: (companyId: string, workId: string, runId: string) => boolean
   log: SafeLog
 }
 
@@ -168,8 +175,10 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
    * member is in the company and their unattended AI not stopped, no quota wait, the company's window for works (any time
    * by default) and the member's runs at once and per day (`counting`: the delivery being started, not counted twice).
    */
-  function workRefusal(companyId: string, userId: string, workId: string, leaseId: string, nowMs: number, counting: CloudDeliveryRow | null): string | null {
-    if (!deps.workHeld || !deps.workHeld(companyId, workId, leaseId)) return 'WORK_MOVED_ON'
+  function workRefusal(companyId: string, userId: string, workId: string, leaseId: string | null, nowMs: number, counting: CloudDeliveryRow | null): string | null {
+    // An older build's delivery asks its hold; every other asks whether a run may take the work now.
+    const may = leaseId !== null ? deps.workHeld?.(companyId, workId, leaseId) === true : deps.workMayStart?.(companyId, workId) === true
+    if (!may) return 'WORK_MOVED_ON'
     const limits = limitsOf(companyId)
     const local = companyNow(nowMs, deps.timeZoneOf(companyId))
     if (cloudNightOnlyFor(limits, 'work') && cloudNightOf(local, limits.night) === null) return 'OUTSIDE_WINDOW'
@@ -185,33 +194,42 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
   }
 
   /**
-   * The works service's offer of a 任せた仕事 (ports/works.ts `WorkCloudHandoff.offer`, #1348): idempotent per hold id — the
-   * same offer asked again answers what became of its delivery. A new one: judged (`workRefusal`) and reserved in one
-   * transaction with the company's runs at once, then started at once. Taken only when the member's runner accepted the start.
+   * A 任せた仕事's delivery, in the caller's transaction: the judgement (`workRefusal`: a run may take it now, the member, the stop,
+   * the quota wait, the window and caps), the company's runs at once, then the row (`reserved`, no hold: the runner's claim takes
+   * the work through the run core). The row, or the refusal's code.
    */
-  async function offerWork(offer: { companyId: string; userId: string; workId: string; version: number; leaseId: string }): Promise<{ taken: true } | { taken: false; code: string }> {
+  function reserveWork(companyId: string, userId: string, workId: string, reason: CloudDeliveryRow['reason'], nowMs: number): CloudDeliveryRow | string {
+    if (!deps.starter) return 'CLOUD_NOT_SET_UP'
+    const refusal = workRefusal(companyId, userId, workId, null, nowMs, null)
+    if (refusal !== null) return refusal
+    if (deliveries.open(companyId).length >= limitsOf(companyId).runsAtOncePerCompany) return 'COMPANY_BUSY'
+    const tries = deliveries.ofOccurrence(companyId, workId)
+    if (tries.some(t => (OPEN_STATES as readonly string[]).includes(t.state))) return 'HELD'
+    const at = new Date(nowMs).toISOString()
+    const row: CloudDeliveryRow = {
+      companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: workId, kind: 'work', leaseId: null, attempt: tries.length + 1, userId,
+      state: 'reserved', deadlineAt: new Date(nowMs + CLOUD_CLAIM_WITHIN_MS).toISOString(), night: cloudDayOf(companyNow(nowMs, deps.timeZoneOf(companyId)), limitsOf(companyId).night),
+      minutes: CLOUD_WORK_MINUTES_COUNTED, runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null,
+      reason, createdAt: at, updatedAt: at,
+    }
+    return deliveries.insert(row) ? row : 'HELD'
+  }
+
+  /**
+   * The works service's offer of a 任せた仕事 (ports/works.ts `WorkCloudHandoff.offer`): idempotent per work while a delivery of it
+   * is open — asked again, that delivery's answer. A new one: reserved (`reserveWork`) and started at once. Taken only when the
+   * member's runner accepted the start.
+   */
+  async function offerWork(offer: { companyId: string; userId: string; workId: string }): Promise<{ taken: true } | { taken: false; code: string }> {
     const starter = deps.starter
     if (!starter) return { taken: false, code: 'CLOUD_NOT_SET_UP' }
-    const { companyId, userId, workId, leaseId } = offer
+    const { companyId, userId, workId } = offer
     const answerOf = (d: CloudDeliveryRow): { taken: true } | { taken: false; code: string } =>
-      d.state === 'started' || d.state === 'claimed' || (d.state === 'ended' && d.outcomeCode === 'FINISHED') ? { taken: true } : { taken: false, code: d.outcomeCode ?? 'NOT_STARTED' }
-    const before = deliveries.byLease(companyId, leaseId)
+      d.state === 'started' || d.state === 'claimed' ? { taken: true } : { taken: false, code: d.outcomeCode ?? 'NOT_STARTED' }
+    const before = deliveries.ofOccurrence(companyId, workId).find(d => (OPEN_STATES as readonly string[]).includes(d.state))
     if (before) return before.state === 'reserved' ? { taken: false, code: 'NOT_STARTED' } : answerOf(before)
     const nowMs = clock.nowMs()
-    const at = new Date(nowMs).toISOString()
-    const made = deps.transactions.run((): CloudDeliveryRow | string => {
-      const refusal = workRefusal(companyId, userId, workId, leaseId, nowMs, null)
-      if (refusal !== null) return refusal
-      if (deliveries.open(companyId).length >= limitsOf(companyId).runsAtOncePerCompany) return 'COMPANY_BUSY'
-      const tries = deliveries.ofOccurrence(companyId, workId)
-      const row: CloudDeliveryRow = {
-        companyId, id: `cdl.${deps.ids.newId().replace(/-/g, '').toLowerCase()}`, occurrenceId: workId, kind: 'work', leaseId, attempt: tries.length + 1, userId,
-        state: 'reserved', deadlineAt: new Date(nowMs + CLOUD_CLAIM_WITHIN_MS).toISOString(), night: cloudDayOf(companyNow(nowMs, deps.timeZoneOf(companyId)), limitsOf(companyId).night),
-        minutes: CLOUD_WORK_MINUTES_COUNTED, runnerId: null, externalStartId: null, passHash: null, runTokenHash: null, runId: null, outcomeCode: null, quotaUntil: null,
-        reason: 'scheduled', createdAt: at, updatedAt: at,
-      }
-      return deliveries.insert(row) ? row : 'HELD'
-    })
+    const made = deps.transactions.run(() => reserveWork(companyId, userId, workId, 'scheduled', nowMs))
     if (typeof made === 'string') {
       deps.log.info('cloud-dispatch', 'work not offered', { company: logId(companyId), work: logId(workId), code: logCode(made) })
       return { taken: false, code: made }
@@ -263,12 +281,26 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
   function settle(companyId: string, handle: CompanyData, nowMs: number): void {
     const at = new Date(nowMs).toISOString()
     for (const d of deliveries.open(companyId)) {
-      // A 任せた仕事's delivery (#1348): over once the cloud no longer holds the work under its hold id (stopped, lapsed,
-      // returned — the works service decides), or, not claimed, at its deadline.
-      if (d.kind === 'work') {
-        const held = !!d.leaseId && deps.workHeld?.(companyId, d.occurrenceId, d.leaseId) === true
+      // A 任せた仕事's delivery made under an older build's hold: over once the cloud no longer holds the work under it (stopped,
+      // lapsed, returned — the works service decides), or, not claimed, at its deadline.
+      if (d.kind === 'work' && d.leaseId) {
+        const held = deps.workHeld?.(companyId, d.occurrenceId, d.leaseId) === true
         if (!held) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'ended', outcomeCode: 'WORK_MOVED_ON' }, at)
         else if (d.state !== 'claimed' && nowMs >= Date.parse(d.deadlineAt)) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'lapsed', outcomeCode: 'NOT_CLAIMED' }, at)
+        continue
+      }
+      // A 任せた仕事's delivery (its run the run core's): not claimed yet — over once the work no longer waits for a run, or at its
+      // deadline; claimed — over once its run no longer runs, or its lease ran out (the runner went silent: the work waits again).
+      if (d.kind === 'work') {
+        const run = d.state === 'claimed' && d.runId ? handle.aiRuns.byId(d.runId) : null
+        if (d.state !== 'claimed') {
+          if (deps.workMayStart?.(companyId, d.occurrenceId) !== true) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'ended', outcomeCode: 'WORK_MOVED_ON' }, at)
+          else if (nowMs >= Date.parse(d.deadlineAt)) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'lapsed', outcomeCode: 'NOT_CLAIMED' }, at)
+        } else if (d.runId !== null && (!run || run.state !== 'running')) deliveries.move(companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: 'RUN_ENDED' }, at)
+        // Stopped, its member gone or disconnected meanwhile: the work moved on under its run.
+        else if (d.runId !== null && run && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs && deps.workRunHolds?.(companyId, d.occurrenceId, d.runId) === false) deliveries.move(companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: 'WORK_MOVED_ON' }, at)
+        else if (run && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) <= nowMs) deliveries.move(companyId, d.id, ['claimed'], { state: 'lapsed', outcomeCode: 'RUN_LEASE_LOST' }, at)
+        else if (nowMs >= Date.parse(d.deadlineAt)) deliveries.move(companyId, d.id, ['claimed'], { state: 'lapsed', outcomeCode: 'RUN_DEADLINE' }, at)
         continue
       }
       const occ = handle.jobs.occurrence(d.occurrenceId)
@@ -367,7 +399,7 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       const at = new Date(nowMs).toISOString()
       const occ = d.kind === 'work' ? null : handle.jobs.occurrence(d.occurrenceId)
       const go: { code: string | null } = nowMs >= Date.parse(d.deadlineAt) ? { code: 'NOT_CLAIMED' }
-        : d.kind === 'work' ? { code: workRefusal(companyId, d.userId, d.occurrenceId, d.leaseId ?? '', nowMs, d) }
+        : d.kind === 'work' ? { code: workRefusal(companyId, d.userId, d.occurrenceId, d.leaseId ?? null, nowMs, d) }
         : occ ? mayGo(companyId, handle, occ, nowMs, d, d.reason) : { code: 'OCCURRENCE_MOVED_ON' }
       if (go.code !== null) {
         if (deliveries.closeUnstarted(companyId, d.id, go.code === 'NOT_CLAIMED' ? 'lapsed' : 'ended', go.code, at)) {
@@ -437,10 +469,18 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
      * member, the stop, the quota wait, the caps — and the same day it was counted against (#4: a 06:59 start claimed at 07:01).
      */
     workClaimable(d: CloudDeliveryRow): boolean {
-      if (d.kind !== 'work' || !d.leaseId) return false
+      if (d.kind !== 'work') return false
       const nowMs = clock.nowMs()
       const today = cloudDayOf(companyNow(nowMs, deps.timeZoneOf(d.companyId)), limitsOf(d.companyId).night)
-      return today === d.night && workRefusal(d.companyId, d.userId, d.occurrenceId, d.leaseId, nowMs, d) === null
+      return today === d.night && workRefusal(d.companyId, d.userId, d.occurrenceId, d.leaseId ?? null, nowMs, d) === null
+    },
+    /**
+     * A work's run handed over to the cloud (cloud-handover.ts, in the hand-over's transaction): its delivery, as a continuation.
+     * The refusal's code, or null when made; the start is asked right after.
+     */
+    reserveWorkContinuation(companyId: string, userId: string, workId: string, nowMs: number): string | null {
+      const made = reserveWork(companyId, userId, workId, 'handover', nowMs)
+      return typeof made === 'string' ? made : null
     },
     /** Whether the cloud continues the occurrence's run now (an open continuation delivery): no PC claims it meanwhile. */
     continuing(companyId: string, occurrenceId: string): boolean {

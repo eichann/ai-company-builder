@@ -23,7 +23,9 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds, sha256TokenDigest } from '../../src/adapters/system'
 import { createCloudDispatch } from '../../src/services/jobs/cloud-dispatch'
 import { createCloudRuns } from '../../src/services/jobs/cloud-runs'
-import { companyCloudLimits } from '../../src/services/jobs/cloud-handover'
+import { companyCloudLimits, createCloudHandover } from '../../src/services/jobs/cloud-handover'
+import { createAiRunService } from '../../src/services/ai-runs'
+import { createRecordRunSubjects, runSubjectsByKind } from '../../src/services/run-subjects'
 import { fakeCloudRunnerStarter } from '../helpers/fake-cloud-runner-starter'
 import { Hono, type Context } from 'hono'
 import { createAcbHttp } from '../../../runner/src/acb-http'
@@ -68,14 +70,19 @@ const works = createWorkService({
 dispatch = createCloudDispatch({
   companyData: sqliteCompanyData(db), deliveries, starter, transactions: sqliteTransactions(db), clock, ids: randomIds, tokenDigest: sha256TokenDigest,
   timeZoneOf: () => 'Asia/Tokyo', memberOf, aiStops: aiStops as never, limitsOf: co => companyCloudLimits(deliveries, co),
-  workHeld: (co, id, lease) => works.cloudHolds(co, id, lease), log,
+  workHeld: (co, id, lease) => works.cloudHolds(co, id, lease), workMayStart: (co, id) => works.runMayStart(co, id), workRunHolds: (co, id, run) => works.runHolds(co, id, run), log,
+})
+// The run core, with the works as a run's subject (as composition.ts wires it): a work's run is a run of it.
+const aiRuns = createAiRunService({
+  companyData: sqliteCompanyData(db), clock, ids: randomIds, transactions: sqliteTransactions(db), tokenDigest: sha256TokenDigest, aiStops: aiStops as never,
+  subjects: runSubjectsByKind({ record: createRecordRunSubjects({ aiTurnOf: () => 'not-found' }), work: works.runSubjects }),
 })
 // eslint-disable-next-line prefer-const
 const runs = createCloudRuns({
-  deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
+  deliveries, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
   memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
   nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
-  works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders },
+  works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders, runTurn: works.runTurn, runReaders: works.runReaders, runHolds: works.runHolds, runGaveBack: works.runGaveBack },
   transactions: sqliteTransactions(db), log,
   // The member's own view of the company files is lib/company-files.ts's (tested there); here what it would answer.
   companyFiles: {
@@ -117,11 +124,13 @@ describe('任せた仕事は、クラウドへ配る仕組みに乗って本人�
   it('昼でも渡り、実行係は仕事の中身を受け取り、終わると確かめる人の確認を待つ', async () => {
     const w = await work()
     await works.sweep(CO)
-    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
-    expect(workDeliveries()).toMatchObject([{ occurrence_id: w.id, state: 'started', user_id: alice.userId }])
+    // Offered, not held: the runner's claim takes it through the run core.
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting' })
+    expect(workDeliveries()).toMatchObject([{ occurrence_id: w.id, state: 'started', user_id: alice.userId, lease_id: null }])
     const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
-    expect(claim).toMatchObject({ kind: 'work', work: { workId: w.id, goal: '競合30社を調べて比較表にする', doneWhen: '30社の比較表がある' } })
-    expect(ok(runs.renew(creds(claim.runToken), { generation: 1 }))).toMatchObject({ run: { id: w.id, generation: 1 } })
+    expect(claim).toMatchObject({ kind: 'work', run: { generation: 1 }, work: { workId: w.id, goal: '競合30社を調べて比較表にする', doneWhen: '30社の比較表がある' } })
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
+    expect(ok(runs.renew(creds(claim.runToken), { generation: 1 }))).toMatchObject({ run: { id: claim.run.id, generation: 1 } })
     expect(ok(runs.stop(creds(claim.runToken)))).toEqual({ stopped: false })
     expect(ok(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '30社の比較表', progress: { done: 30, total: 30, unit: '社', step: '比較表' } }))).toMatchObject({ run: { state: 'done' } })
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', runner: null })
@@ -147,11 +156,11 @@ describe('任せた仕事は、クラウドへ配る仕組みに乗って本人�
     expect(starter.asked).toHaveLength(1)
   })
 
-  it('同じお願い（同じ受け持ちの id）を2回されても、配る予約は1つ', async () => {
+  it('同じ仕事のお願いを2回されても（答えが消えた・次の見回り）、開いている配る予約は1つ', async () => {
     const w = await work()
     await works.sweep(CO)
-    const [d] = workDeliveries()
-    expect(await dispatch.offerWork({ companyId: CO, userId: alice.userId, workId: w.id, version: 1, leaseId: d.lease_id })).toEqual({ taken: true })
+    expect(await dispatch.offerWork({ companyId: CO, userId: alice.userId, workId: w.id })).toEqual({ taken: true })
+    await works.sweep(CO)
     expect(workDeliveries()).toHaveLength(1)
   })
 
@@ -243,7 +252,7 @@ describe('読めなくなったフォルダは、実行係に名前を出さな�
     const claim = await runs.claim(creds(starter.asked[0].pass))
     expect(claim).toMatchObject({ ok: false, body: { code: 'DELIVERY_GONE' } })
     expect(JSON.stringify(claim)).not.toContain('秘密')
-    expect(works.cloudTurn(CO, w.id, workDeliveries()[0].lease_id)).toBeNull()
+    expect(works.runMayStart(CO, w.id)).toBe(false)
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
   })
 
@@ -307,8 +316,10 @@ describe('実行係は、仕事が名指した会社のフォルダだけを、�
     const w = await work()
     await works.sweep(CO)
     const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
-    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done' })).toMatchObject({ ok: false, body: { code: 'RUN_SUPERSEDED' } })
+    expect(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done' })).toMatchObject({ ok: false, body: { code: 'WORK_NO_RESULT' } })
     expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', result: null })
+    // The run did not move either: the runner may still send its result.
+    expect(ok(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'done', result: '結果' }))).toMatchObject({ run: { state: 'done' } })
   })
 })
 
@@ -345,7 +356,9 @@ describe('できたものを読める人', () => {
     db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret', 'cw-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
     await work({ inputs: ['人事部/秘密'], checker: 'u-cw-bob' })
     await works.sweep(CO)
-    expect(await runs.claim(creds(starter.asked[0].pass))).toMatchObject({ ok: false, body: { code: 'DELIVERY_GONE' } })
+    // Not even offered: a run may not take it (what it made could never be shown to its checker).
+    expect(workDeliveries()).toEqual([])
+    expect(starter.asked).toEqual([])
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret'`).run(CO)
   })
 })
@@ -355,10 +368,10 @@ describe('実行係が読むのは、できたものを読む人みんなが読�
   // Below 総務 are a private folder and a plain folder only alice reads, and a plain folder only bob reads; bob reads 総務 itself.
   const bob = { companyId: CO, userId: 'u-cw-bob', role: 'member' as const }
   const realRuns = () => createCloudRuns({
-    deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
+    deliveries, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
     memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
     nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
-    works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders },
+    works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders, runTurn: works.runTurn, runReaders: works.runReaders, runHolds: works.runHolds, runGaveBack: works.runGaveBack },
     transactions: sqliteTransactions(db), log,
     companyFiles: runnerCompanyFiles(sqliteCompanyData(db), () => true),
   })
@@ -427,5 +440,110 @@ describe('実行係が読むのは、できたものを読む人みんなが読�
     } finally {
       db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-bob', 'u-cw-bob', ?, 'member', ?, ?)`).run(CO, TS, TS)
     }
+  })
+})
+
+describe('任せた仕事の実行は、実行の仕組み（ai_runs）が持つ：本物の世代と期限、動かす道はいつも1つ（概念の棚卸し 12-21 2-1）', () => {
+  /** A work held under an older build's hold (what the builds before this one made when they offered it). */
+  const OLD_LEASE = 'old0lease0of0an0older0build0000'
+  const heldTheOldWay = (id: string) =>
+    db.prepare("UPDATE ai_works SET state = 'running', runner = 'cloud', lease_id = ?, lease_until = ?, version = version + 1 WHERE company_id = ? AND id = ?").run(OLD_LEASE, new Date(nowMs + 15 * 60_000).toISOString(), CO, id)
+  const runOfWork = (id: string) => db.prepare("SELECT * FROM ai_runs WHERE company_id = ? AND subject_kind = 'work' AND record_id = ? ORDER BY created_at DESC LIMIT 1").get(CO, id) as Json
+
+  it('再現：実行係が見る世代と期限は本物（取り直すと世代が上がり、期限は問い合わせのたびに作り直さない）', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const first = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(first.run).toMatchObject({ generation: 1, claimExpiresAt: runOfWork(w.id).claim_expires_at })
+    const asked = ok(runs.run(creds(first.runToken))).run.claimExpiresAt
+    nowMs += 60_000
+    expect(ok(runs.run(creds(first.runToken))).run.claimExpiresAt).toBe(asked)
+    // Its runner went silent: the run's lease runs out, the work waits again and the next claim takes the same run over.
+    nowMs += 10 * 60_000
+    dispatch.scan(CO)
+    await works.sweep(CO)
+    const second = ok(await runs.claim(creds(starter.asked[starter.asked.length - 1].pass)) as never) as Json
+    expect(second.run).toMatchObject({ id: first.run.id, generation: 2 })
+    expect(ok(works.get(alice, w.id)).state).toBe('running')
+    // The older generation's writes are refused (fencing), the newer one's taken.
+    expect(runs.finish(creds(first.runToken), { generation: 1, outcome: 'done', result: '古い結果' }).ok).toBe(false)
+    expect(ok(runs.finish(creds(second.runToken), { generation: 2, outcome: 'done', result: '新しい結果' }))).toMatchObject({ run: { state: 'done' } })
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', result: '新しい結果' })
+  })
+
+  it('前の版の受け持ちで動いている仕事は、実行の仕組みでは取れない（その受け持ちの道だけが動かす）', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    // An older build's hold takes it first (the deploy's moment): the run core's claim is refused, the work untouched.
+    heldTheOldWay(w.id)
+    expect(await runs.claim(creds(starter.asked[0].pass))).toMatchObject({ ok: false })
+    // The run core itself refuses it too (in the claim's transaction), whatever asked it.
+    expect(await aiRuns.claimCloudWork(alice, w.id, 'runner-cw-alice')).toMatchObject({ ok: false, body: { code: 'WORK_NOT_RUNNABLE' } })
+    expect(runOfWork(w.id)).toBeUndefined()
+    expect(works.cloudMayContinue(CO, w.id, OLD_LEASE)).toBe(true)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
+  })
+
+  it('実行が持っている仕事は、古い道（受け持ちの番号）では続けられず、終われない', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    ok(await runs.claim(creds(starter.asked[0].pass)) as never)
+    expect(works.cloudMayContinue(CO, w.id, OLD_LEASE)).toBe(false)
+    expect(works.cloudReturned(CO, w.id, OLD_LEASE, 'finished', undefined, '結果')).toBe(false)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', result: null })
+  })
+
+  it('一時的な失敗は、実行の待ち時間まで渡さない。人が見る失敗は渡し直さず、本人に止まったと言う', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    ok(runs.finish(creds(claim.runToken), { generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'CLI_FAILED' } }))
+    expect(ok(works.get(alice, w.id)).state).toBe('waiting')
+    starter.asked.length = 0
+    await works.sweep(CO)
+    expect(starter.asked).toEqual([])
+    // Not asked at all (never refused): no reason is kept that would tell the member it could not start.
+    expect(ok(works.get(alice, w.id)).cloudWait).toBeNull()
+    nowMs += 6 * 60_000
+    await works.sweep(CO)
+    expect(starter.asked).toHaveLength(1)
+    const again = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    ok(runs.finish(creds(again.runToken), { generation: again.run.generation, outcome: 'failed', failure: { class: 'bad-input', code: 'RESULT_NOT_A_RESULT' } }))
+    const now = ok(works.get(alice, w.id))
+    expect(now.state).toBe('waiting')
+    expect(now.line).toBe('入力や情報が足りないため止まりました。内容を確かめてください')
+    starter.asked.length = 0
+    nowMs += 60 * 60_000
+    await works.sweep(CO)
+    expect(starter.asked).toEqual([])
+  })
+
+  it('使える量が尽きたら（実行の道）、失敗に数えずに実行を返し、仕事は待ちに戻り、その人の待ちが残る', async () => {
+    const w = await work()
+    await works.sweep(CO)
+    const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json
+    expect(runs.quotaWait(creds(claim.runToken), { generation: 1 }).ok).toBe(true)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting' })
+    expect(runOfWork(w.id)).toMatchObject({ state: 'open', attempts: 0 })
+    expect(deliveries.quotaWaitUntil(CO, alice.userId)).not.toBeNull()
+    expect(workDeliveries()[0]).toMatchObject({ state: 'quota_wait' })
+  })
+})
+
+describe('任せた仕事の実行も、PC の［クラウドで続ける］（cloud-handover.ts）でクラウドへ渡る', () => {
+  it('仕事の実行を返すと、仕事は待ちに戻り、続きの配る予約がすぐ作られて起動を頼む', async () => {
+    const w = await work()
+    // Held by a PC's run (no PC claims a work yet: the run core's hand-over is faked here; its own tests are the run core's).
+    db.prepare("UPDATE ai_works SET state = 'running', runner = 'pc', version = version + 1 WHERE company_id = ? AND id = ?").run(CO, w.id)
+    const handover = createCloudHandover({
+      runs: { handOver: (_m, runId, _b, reserve) => { const refused = reserve({ id: runId, subject: { kind: 'work', id: w.id } } as never, new Date(nowMs).toISOString()); return refused ?? { ok: true, value: { run: { id: runId } as never } } } },
+      dispatch, deliveries, jobRuns: services.jobRuns, clock, aiStops: aiStops as never, log,
+      works: { runGaveBack: (co, id) => works.runGaveBack(co, id) },
+    })
+    expect(handover.handOver(alice, 'run-of-the-pc', { generation: 1 }).ok).toBe(true)
+    expect(ok(works.get(alice, w.id)).state).toBe('waiting')
+    await new Promise(r => setTimeout(r, 0))
+    expect(workDeliveries()).toMatchObject([{ occurrence_id: w.id, reason: 'handover', lease_id: null }])
+    expect(starter.asked.map(a => a.occurrenceId)).toEqual([w.id])
   })
 })

@@ -9,11 +9,18 @@
  *   that is private: never which). The run reads them as the requester, so it never reads more than they do.
  * - **Moves**: `WORK_MOVES` only, compare-and-set on the version the press saw (a stop on the version read now: a stop
  *   always wins over a progress report). A finished work never changes (a database trigger).
+ * - **Running it** (概念の棚卸し 12-21 2-1, owner decision 3): a work keeps only the request — what it is for, when it is done,
+ *   who checks, its one line and its result. Its execution is a run of the run core (`ai_runs`, subject kind `work`, step
+ *   `WORK_CLOUD_RUN_STEP`): claim, generation, lease and where a failure goes are the run's. This service answers only whether a
+ *   run may take the work (`runSubjects`) and what the work becomes when the run ends. A work still held under the hold of the
+ *   builds before (`lease_id`, `lease_until`) finishes on it (`cloudMayContinue` … `cloudReturned`); no run takes such a work,
+ *   and nothing makes such a hold any more.
  * - Logs carry ids and codes only — never a title, a goal or a folder.
  */
 import { AI_STOPPED_WORDS, aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
+import { AI_RUN_PERSON_STATES, AI_RUN_STATE_LABELS, WORK_CLOUD_RUN_STEP, type AiRunState } from '../../../shared/core/ai-runs'
 import {
-  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_NOT_CONNECTED_RETRY_MS, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workCloudWaitOf, workLine, workMoveAllowed,
+  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_NOT_CONNECTED_RETRY_MS, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workCloudWaitOf, workLine, workMoveAllowed,
   type WorkCloudReason, type WorkMove, type WorkRunPlace,
 } from '../../../shared/core/works'
 import type { WorkView } from '../../../shared/types/works'
@@ -22,6 +29,7 @@ import { logCode, logId } from '../../lib/error-log'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { MembershipRepository } from '../../ports/memberships'
+import type { RunSubjects } from '../../ports/run-subjects'
 import type { WorkCloudHandoff, WorkRepository, WorkRow } from '../../ports/works'
 import { memberNow, type Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
@@ -38,8 +46,12 @@ const NOT_NOW = (move: WorkMove) => refuse('conflict', move === 'stop' ? 'この
 const NOT_YOURS = () => refuse('forbidden', 'これは、仕事を任せた本人だけができます。', { code: 'WORK_NOT_REQUESTER' })
 /** The member's unattended AI is stopped: the one sentence of the stop (never who or why). */
 const STOPPED = () => refuse('unavailable', AI_STOPPED_WORDS, { code: 'AI_STOPPED' })
-const NOT_HELD = () => refuse('conflict', 'このPCは、この仕事を受け持っていません（止められたか、ほかで動いています）。', { code: 'WORK_NOT_HELD' })
-const NOT_FOR_PC = () => refuse('conflict', 'この仕事は、PCでは動かさない設定です。', { code: 'WORK_NOT_FOR_PC' })
+/** A run may not take the work now (moved on, stopped, held under an older build's hold, not the cloud's to run). */
+const NOT_RUNNABLE = () => refuse('conflict', 'この仕事は、いまは進められません。', { code: 'WORK_NOT_RUNNABLE' })
+/** The runner's run no longer holds the work (stopped, moved on, left): the runner's contract code for it (shared/types/cloud-runner.ts). */
+const RUN_GONE = () => refuse('conflict', 'この仕事は、もうこの実行係のものではありません。', { code: 'RUN_SUPERSEDED' })
+/** A run's finish without what it made: not a finish (the run stays as it was). */
+const NO_RESULT = () => refuse('bad-request', 'できたものの無い「終わった」は受けません。', { code: 'WORK_NO_RESULT' })
 
 /** At most this many works are looked at by one sweep of a company. */
 const SWEEP_MAX = 200
@@ -116,11 +128,13 @@ export function createWorkService(deps: WorkServiceDeps) {
     // Why the cloud did not take it: the requester's, and only while it still waits (a cloud fact, like `cloud`).
     const kept = own && row.state === 'waiting' ? row.cloudWait ?? null : null
     const cloudWait = kept === 'NOT_CONNECTED' && connectedSinceRefusal(row) ? null : kept
+    // Its run waits for a person (bad input, a permission, an outside result to check): said as the run says it, to its requester.
+    const stuck = own && row.state === 'waiting' ? personStateOf(row) : null
     return {
       id: row.id, title: row.title, goal: row.goal, inputs, inputsHidden: own ? row.inputs.length - inputs.length : 0, doneWhen: row.doneWhen, due: row.due,
       requesterId: row.userId, checkerId: row.checkerId, place: row.place, kind: row.kind, source: row.source,
       conversationId: own ? row.conversationId : null, state: row.state, runner: own ? row.runner : null, progress, cloud, cloudWait,
-      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId }),
+      line: stuck ? AI_RUN_STATE_LABELS[stuck] : workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId }),
       can: {
         confirm: own && workMoveAllowed('confirm', row.state),
         drop: own && workMoveAllowed('drop', row.state),
@@ -184,32 +198,133 @@ export function createWorkService(deps: WorkServiceDeps) {
     return ok(view(works.byId(member.companyId, row.id)!, member))
   }
 
-  /**
-   * The member's own work, running on this PC under the hold the body names, and the hold not lapsed (a lapsed hold is not
-   * renewed: the work waits again, and the PC takes it anew).
-   */
-  function heldByPc(member: Member, workId: string, body: unknown): WorkRow | Refusal {
-    const row = visible(member, workId)
-    if (!row) return NOT_FOUND()
-    if (row.userId !== member.userId) return NOT_YOURS()
-    const leaseId = isObject(body) && typeof body.leaseId === 'string' ? body.leaseId : null
-    if (row.state !== 'running' || row.runner !== 'pc' || leaseId === null || row.leaseId !== leaseId) return NOT_HELD()
-    if (row.leaseUntil === null || Date.parse(row.leaseUntil) <= clock.nowMs()) return NOT_HELD()
-    return row
-  }
-  const newLeaseId = () => deps.ids.newId().replace(/-/g, '').toLowerCase()
-  /** The cloud may take or keep this work now: its own reasons (place, kind, connected, stop) and its member still a member. */
   /** The work the cloud holds under this hold id now — running, the cloud's, this id, its hold not lapsed — or null. */
   const cloudHeld = (companyId: string, workId: string, leaseId: string): WorkRow | null => {
     const row = isWorkId(workId) ? works.byId(companyId, workId) : null
     if (!row || row.state !== 'running' || row.runner !== 'cloud' || row.leaseId !== leaseId) return null
     return row.leaseUntil !== null && Date.parse(row.leaseUntil) > clock.nowMs() ? row : null
   }
+  /** The cloud may take or keep this work now: its own reasons (place, kind, connected, stop) and its member still a member. */
   const mayGoToCloud = (row: WorkRow) => cloudOf(row) === null && deps.memberships.roleOf(row.companyId, row.userId) !== null
-  const isRefusal = (v: WorkRow | Refusal): v is Refusal => (v as Refusal).ok === false
   const later = (ms: number) => new Date(clock.nowMs() + ms).toISOString()
-  /** The member's unattended AI is stopped now (the PC's run and the cloud's hand-over both ask). */
-  const stoppedNow = (member: Pick<Member, 'companyId' | 'userId'>) => aiStopCovers(deps.aiStops(member), 'unattended-run')
+  /** Held under a hold of the builds before the run core took works over: only that hold's road finishes it. */
+  const oldHold = (row: WorkRow) => row.leaseId !== null
+  const runsOf = (row: WorkRow) => deps.companyData.forCompany(row.companyId).aiRuns.runsOf({ kind: 'work', id: row.id })
+  /** The work's run not closed yet, if any (one per work at a time: the run core's open index). */
+  const openRunOf = (row: WorkRow) => runsOf(row).find(r => r.closedAt === null) ?? null
+  /** Its open run waits for a person (never taken again by itself): the run's state, else null. */
+  function personStateOf(row: WorkRow): AiRunState | null {
+    const r = openRunOf(row)
+    return r && (AI_RUN_PERSON_STATES as readonly string[]).includes(r.state) ? r.state as AiRunState : null
+  }
+  /**
+   * Whether a run may take the work now as far as its run is concerned: none open, or the one open is free to take — its
+   * lease over, given back, or its retry time come (never one waiting for a person).
+   */
+  function runFree(row: WorkRow, nowMs: number): boolean {
+    const r = openRunOf(row)
+    if (!r) return true
+    if (r.state === 'running') return r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) <= nowMs
+    if (r.state === 'retry_later') return r.retryAt === null || Date.parse(r.retryAt) <= nowMs
+    return r.state === 'open'
+  }
+  /** The work as its run holds it now: running, no older hold, this run its live one (state running, lease not over). */
+  function heldByRun(companyId: string, workId: string, runId: string): WorkRow | null {
+    const row = isWorkId(workId) ? works.byId(companyId, workId) : null
+    if (!row || row.state !== 'running' || oldHold(row)) return null
+    const r = deps.companyData.forCompany(companyId).aiRuns.byId(runId)
+    if (!r || r.subject.kind !== 'work' || r.subject.id !== workId || r.state !== 'running') return null
+    return r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > clock.nowMs() ? row : null
+  }
+  /**
+   * What the cloud runner is to do for this work (its claim): the work's own words, the folders it may read and what was saved
+   * so far — or null when it cannot be done as asked: a folder the requester no longer reads (never named to the runner), or
+   * a checker (if another) who left or does not read every folder (Codex on #1369).
+   */
+  function turnOf(row: WorkRow): { workId: string; title: string; goal: string; doneWhen: string; due: string | null; inputs: string[]; progress: { done: number; total: number | null; unit: string | null; step: string | null } | null } | null {
+    if (!mayGoToCloud(row)) return null
+    const member = deps.memberOf?.(row.companyId, row.userId) ?? null
+    if (member === null) return null
+    const seen = view(row, member)
+    if (seen.inputsHidden > 0) return null
+    if (row.checkerId !== row.userId) {
+      const checker = deps.memberOf?.(row.companyId, row.checkerId) ?? null
+      if (checker === null) return null
+      const checkerReads = readerOf(checker)
+      if (!row.inputs.every(p => checkerReads.file(p))) return null
+    }
+    const progress = row.progressDone === null ? null : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
+    return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress }
+  }
+  const readersOf = (row: WorkRow) => (row.checkerId === row.userId ? [row.userId] : [row.userId, row.checkerId])
+
+  /**
+   * The work as a run's subject (ports/run-subjects.ts; the run core asks, services/ai-runs.ts): only its requester's own cloud
+   * runner's run (`WORK_CLOUD_RUN_STEP`), only a work handed over and waiting — or running under its own run, never under an
+   * older build's hold — that the cloud may take and can do as asked; the run takes it in the claim's transaction, and its
+   * finish moves it (done → waiting for its checker with what it made; anything else → waiting again).
+   */
+  const runSubjects: RunSubjects<Refusal> = {
+    resolve(member, subject, step) {
+      if (subject.kind !== 'work' || step !== WORK_CLOUD_RUN_STEP || !isWorkId(subject.id)) return NOT_FOUND()
+      const row = works.byId(member.companyId, subject.id)
+      if (!row || row.userId !== member.userId) return NOT_FOUND()
+      if ((row.state !== 'waiting' && row.state !== 'running') || turnOf(row) === null) return NOT_RUNNABLE()
+      return ok({ pin: null })
+    },
+    claiming(member, subject) {
+      // First in the claim's transaction, before any run is looked at: a work held under an older build's hold, moved on, or not
+      // the member's is not taken (the older hold's road finishes it: exactly one road runs a work).
+      if (subject.kind !== 'work') return null
+      const row = isWorkId(subject.id) ? works.byId(member.companyId, subject.id) : null
+      if (!row || row.userId !== member.userId) return NOT_FOUND()
+      return (row.state === 'waiting' || row.state === 'running') && !oldHold(row) ? null : NOT_RUNNABLE()
+    },
+    claimed(member, run) {
+      // The run takes the work, in the claim's transaction (a compare-and-set: a stop or another move meanwhile rolls it back).
+      // An older build's hold was refused first in this same transaction (`claiming`).
+      const row = works.byId(member.companyId, run.subject.id)
+      if (!row) return NOT_RUNNABLE()
+      if (row.state === 'running') return null
+      return row.state === 'waiting' && works.move(member.companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'cloud', leaseUntil: null, cloudWait: null }, clock.now()) ? null : NOT_RUNNABLE()
+    },
+    finishing(member, run, body) {
+      const row = works.byId(member.companyId, run.subject.id)
+      if (!row || row.state !== 'running' || oldHold(row)) return RUN_GONE()
+      const p = body.progress === undefined ? null : parseWorkProgress(body.progress)
+      const saved = p ? { progressDone: p.done, progressTotal: p.total, progressUnit: p.unit, progressStep: p.step } : {}
+      const at = clock.now()
+      if (run.state === 'done') {
+        // What the cloud made, kept on the work (never in the repository): only while the cloud may still run it (stopped, left,
+        // disconnected: no result), and a finish without one is not a finish.
+        const made = body.result === undefined ? null : parseWorkResult(body.result)
+        if (made === null) return NO_RESULT()
+        if (!mayGoToCloud(row)) return RUN_GONE()
+        if (!works.move(member.companyId, row.id, row.version, ['running'], { state: 'check', runner: null, result: made, ...saved }, at)) return RUN_GONE()
+        deps.log.info('works', 'A run finished a work', { work: logId(row.id) })
+        return null
+      }
+      // Given back, failed or waiting for a person: the work waits again with what was saved. Whether and when a run takes it
+      // again is the run's (its retry time, or a person); a work a run held goes without the grace a never-taken 「自動」 one has.
+      if (!works.move(member.companyId, row.id, row.version, ['running'], { state: 'waiting', runner: null, ...saved }, at)) return RUN_GONE()
+      deps.log.info('works', 'A run gave a work back', { work: logId(row.id), state: logCode(run.state) })
+      return null
+    },
+    renewRefusal(member, run) {
+      // Stopped, left, disconnected or moved on meanwhile: the runner stops its AI.
+      const row = works.byId(member.companyId, run.subject.id)
+      return row && row.state === 'running' && !oldHold(row) && mayGoToCloud(row) ? null : RUN_GONE()
+    },
+    // A work's run reaches no record route and binds no record token: its runner reads through its own route only.
+    routeRefusal() { return NOT_RUNNABLE() },
+    hides(member, run) {
+      const row = isWorkId(run.subject.id) ? works.byId(member.companyId, run.subject.id) : null
+      return !row || row.userId !== member.userId
+    },
+    bindsTokens() { return false },
+    afterDone() { /* the work moved in the finish (`finishing`) */ },
+    afterFailed() { /* the work moved in the finish (`finishing`) */ },
+  }
 
   return {
     /** The member's works (`mine`), or those they check (`check`). */
@@ -278,73 +393,27 @@ export function createWorkService(deps: WorkServiceDeps) {
     },
 
     /**
-     * The member's PC takes a waiting work: never a 「クラウド」 work, never one another place holds, never while the member's
-     * unattended AI is stopped. The answer carries the hold's own id (`leaseId`): only that PC reports, finishes or lets go,
-     * and its hold lasts `WORK_PC_LEASE_MS` unless a report renews it before then.
-     */
-    claim(member: Member, workId: string): Outcome<WorkView & { leaseId: string }> {
-      const row = visible(member, workId)
-      if (!row) return NOT_FOUND()
-      if (row.userId !== member.userId) return NOT_YOURS()
-      if (row.place === 'cloud') return NOT_FOR_PC()
-      if (stoppedNow(member)) return STOPPED()
-      if (row.state !== 'waiting') return NOT_HELD()
-      const leaseId = newLeaseId()
-      if (!works.move(member.companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'pc', leaseUntil: later(WORK_PC_LEASE_MS), leaseId, cloudWait: null }, clock.now())) return NOT_HELD()
-      deps.log.info('works', 'A PC took a work', { work: logId(row.id) })
-      return ok({ ...view(works.byId(member.companyId, row.id)!, member), leaseId })
-    },
-
-    /** The PC's report: how far it got (§3.1 「30社中8社」), renewing its hold. Refused once stopped (it then stops too). */
-    report(member: Member, workId: string, body: unknown): Outcome<WorkView> {
-      const held = heldByPc(member, workId, body)
-      if (isRefusal(held)) return held
-      if (stoppedNow(member)) return STOPPED()
-      const progress = isObject(body) && body.progress !== undefined ? parseWorkProgress(body.progress) : null
-      if (isObject(body) && body.progress !== undefined && progress === null) return BAD_INPUT(['progress'])
-      // A report that arrives late (an older one after a newer) never takes the count back.
-      const stale = progress !== null && held.progressDone !== null && progress.done < held.progressDone
-      const change = { leaseUntil: later(WORK_PC_LEASE_MS), ...(progress && !stale ? { progressDone: progress.done, progressTotal: progress.total, progressUnit: progress.unit, progressStep: progress.step } : {}) }
-      if (!works.move(member.companyId, held.id, held.version, ['running'], change, clock.now())) return NOT_HELD()
-      return ok(view(works.byId(member.companyId, held.id)!, member))
-    },
-
-    /** The PC finished: the work waits for its checker. */
-    finish(member: Member, workId: string, body: unknown): Outcome<WorkView> {
-      const held = heldByPc(member, workId, body)
-      if (isRefusal(held)) return held
-      // Stopped meanwhile: no result is taken (the PC lets go instead).
-      if (stoppedNow(member)) return STOPPED()
-      if (!works.move(member.companyId, held.id, held.version, ['running'], { state: 'check', runner: null, leaseUntil: null, leaseId: null }, clock.now())) return NOT_HELD()
-      deps.log.info('works', 'A work is ready to check', { work: logId(held.id) })
-      return ok(view(works.byId(member.companyId, held.id)!, member))
-    },
-
-    /**
-     * The PC lets go (closing, or ［クラウドで続行］): the work waits again with what is saved, and — if the cloud may take it —
-     * goes to the cloud at the next sweep without the grace a never-taken work gets.
-     */
-    release(member: Member, workId: string, body: unknown): Outcome<WorkView> {
-      const held = heldByPc(member, workId, body)
-      if (isRefusal(held)) return held
-      const at = clock.now()
-      // `leaseUntil` kept (as now) marks "a PC held it": the sweep hands it over at once.
-      if (!works.move(member.companyId, held.id, held.version, ['running'], { state: 'waiting', runner: null, leaseUntil: at, leaseId: null }, at)) return NOT_HELD()
-      deps.log.info('works', 'A PC let a work go', { work: logId(held.id) })
-      return ok(view(works.byId(member.companyId, held.id)!, member))
-    },
-
-    /**
-     * One sweep of a company (the server's timer): a PC's hold that lapsed lets the work wait again (引き継ぎ中); a waiting
-     * work the cloud may take — allowed, connected, its kind, nobody stopped, no PC holding it — is offered to the dispatch,
-     * at any time of day (a time window, if any, is the dispatch's company setting, never this code's). The server never
-     * runs a work. Returns how many the cloud took.
+     * One sweep of a company (the server's timer): an older build's hold that lapsed lets the work wait again; a work whose run's
+     * lease ran out (its runner vanished) waits again too; a waiting work the cloud may take — allowed, connected, its kind,
+     * nobody stopped, its run free to take — is offered to the dispatch, at any time of day (a time window, if any, is the
+     * dispatch's company setting, never this code's). The offer makes no hold: the member's runner's claim takes the work through
+     * the run core (`runSubjects`). The server never runs a work. Returns how many the cloud took.
      */
     async sweep(companyId: string): Promise<number> {
-      // Holds that lapsed (a PC that stopped answering, a cloud runner that never came or went silent): the work waits again.
+      // Holds of the builds before that lapsed (a runner that went silent): the work waits again — then a run takes it.
       for (const row of works.lapsedHolds(companyId, clock.now(), SWEEP_MAX)) {
         if (works.move(companyId, row.id, row.version, ['running'], { state: 'waiting', runner: null, leaseId: null }, clock.now())) {
           deps.log.info('works', 'A hold lapsed; the work waits again', { work: logId(row.id), runner: logCode(row.runner) })
+        }
+      }
+      // A run's lease that ran out: the work waits again (the next claim takes the same run over, its generation raised).
+      const nowMs = clock.nowMs()
+      for (const row of works.runningWithoutHold(companyId, SWEEP_MAX)) {
+        const r = openRunOf(row)
+        const live = r !== null && r.state === 'running' && r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > nowMs
+        if (live) continue
+        if (works.move(companyId, row.id, row.version, ['running'], { state: 'waiting', runner: null }, clock.now())) {
+          deps.log.info('works', 'A run lapsed; the work waits again', { work: logId(row.id) })
         }
       }
       const handoff = deps.handoff
@@ -353,40 +422,35 @@ export function createWorkService(deps: WorkServiceDeps) {
       let asked = 0
       for (const listed of works.cloudCandidates(companyId, SWEEP_MAX)) {
         if (asked >= OFFERS_PER_SWEEP) break
-        // Read again now (an earlier offer's await may have let it be stopped or taken by the PC meanwhile).
+        // Read again now (an earlier offer's await may have let it be stopped or taken meanwhile).
         const row = works.byId(companyId, listed.id)
-        if (!row || row.state !== 'waiting' || !mayGoToCloud(row)) continue
-        // 「自動」 waits a while for the member's PC first, unless a PC already held it and let go.
-        if (row.place === 'auto' && row.leaseUntil === null && Date.parse(row.updatedAt) + WORK_PC_GRACE_MS > clock.nowMs()) continue
+        if (!row || row.state !== 'waiting' || oldHold(row) || !mayGoToCloud(row)) continue
+        // Its run waits for a person, or for its retry time: not offered (the run decides when it may go again).
+        if (!runFree(row, clock.nowMs())) continue
+        // 「自動」 waits a while for the member's PC first, unless something already held it (an older hold, or a run).
+        if (row.place === 'auto' && row.leaseUntil === null && runsOf(row).length === 0 && Date.parse(row.updatedAt) + WORK_PC_GRACE_MS > clock.nowMs()) continue
         // Refused because the member's own subscription is not connected: their runner would refuse every minute until they
         // connect, so it is asked again only now and then (`cloudConnected` clears it at once when their settings show it).
         if (row.cloudWait === 'NOT_CONNECTED' && !connectedSinceRefusal(row) && Date.parse(row.updatedAt) + WORK_NOT_CONNECTED_RETRY_MS > clock.nowMs()) continue
-        // The hold is the cloud's **before** the offer (a fast runner's first `cloudMayContinue` finds it), under a new hold id
-        // that every call back names; it lapses unless the runner asks within `WORK_CLOUD_LEASE_MS`.
-        const leaseId = newLeaseId()
-        if (!works.move(companyId, row.id, row.version, ['waiting'], { state: 'running', runner: 'cloud', leaseUntil: later(WORK_CLOUD_LEASE_MS), leaseId, cloudWait: null }, clock.now())) continue
         asked += 1
         const offeredAtMs = clock.nowMs()
         let answer
         try {
-          answer = await withTimeout(handoff.offer({ companyId, userId: row.userId, workId: row.id, version: row.version + 1, leaseId }), OFFER_WAIT_MS)
+          answer = await withTimeout(handoff.offer({ companyId, userId: row.userId, workId: row.id }), OFFER_WAIT_MS)
         } catch { answer = { taken: false as const, code: 'NO_ANSWER' } }
         if (answer.taken) {
           taken += 1
+          // Why it waited before is no longer true (only at the version offered: a claim meanwhile moved it on).
+          if (row.cloudWait) works.move(companyId, row.id, row.version, ['waiting'], { cloudWait: null }, clock.now())
           deps.log.info('works', 'A work went to the cloud', { work: logId(row.id) })
           continue
         }
-        // Not taken: back to waiting (only if still this hold; it goes to the end of the line by its new time).
-        // Only at the version the offer made: a runner that claimed meanwhile (its `cloudMayContinue` moved the version) keeps
-        // it — an answer that came late never lets a PC take a work the cloud runs (Codex on the dispatch's wiring, #1).
-        // Why, kept on the work as a stable code (never the answer itself): the member's one-liner says it and what to do.
-        // A 「not connected」 answer to an offer made before the member connected is stale: nothing is kept, so the next sweep asks.
+        // Not taken: why, kept on the work as a stable code (never the answer itself) — only at the version offered (a runner
+        // that claimed meanwhile moved it on). A 「not connected」 answer to an offer made before the member connected is stale:
+        // nothing is kept, so the next sweep asks.
         const wait = workCloudWaitOf(answer.code)
         const stale = wait === 'NOT_CONNECTED' && (connectedSince.get(memberKey(companyId, row.userId)) ?? -Infinity) >= offeredAtMs
-        const now = works.byId(companyId, row.id)
-        if (now && now.state === 'running' && now.runner === 'cloud' && now.leaseId === leaseId && now.version === row.version + 1) {
-          works.move(companyId, row.id, now.version, ['running'], { state: 'waiting', runner: null, leaseUntil: row.leaseUntil, leaseId: null, cloudWait: stale ? null : wait }, clock.now())
-        }
+        works.move(companyId, row.id, row.version, ['waiting'], { cloudWait: stale ? null : wait }, clock.now())
         deps.log.info('works', 'The cloud did not take a work', { work: logId(row.id), code: logCode(answer.code) })
       }
       return taken
@@ -432,23 +496,7 @@ export function createWorkService(deps: WorkServiceDeps) {
      */
     cloudTurn(companyId: string, workId: string, leaseId: string): { workId: string; title: string; goal: string; doneWhen: string; due: string | null; inputs: string[]; progress: { done: number; total: number | null; unit: string | null; step: string | null } | null } | null {
       const row = cloudHeld(companyId, workId, leaseId)
-      if (!row || !mayGoToCloud(row)) return null
-      // The folders as the requester reads them now (a private folder they lost is never named to the runner): one they no
-      // longer read means the work cannot be done as asked — no turn (Codex on the dispatch's wiring, #3).
-      const member = deps.memberOf?.(companyId, row.userId) ?? null
-      if (member === null) return null
-      const seen = view(row, member)
-      if (seen.inputsHidden > 0) return null
-      // Its checker (if another) is to read what the run makes: one who left or does not read every folder now would never
-      // see it, and the runner reads only what they read too — no turn either (Codex on this PR).
-      if (row.checkerId !== row.userId) {
-        const checker = deps.memberOf?.(companyId, row.checkerId) ?? null
-        if (checker === null) return null
-        const checkerReads = readerOf(checker)
-        if (!row.inputs.every(p => checkerReads.file(p))) return null
-      }
-      const progress = row.progressDone === null ? null : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
-      return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress }
+      return row ? turnOf(row) : null
     },
 
     /**
@@ -457,8 +505,7 @@ export function createWorkService(deps: WorkServiceDeps) {
      */
     cloudReaders(companyId: string, workId: string, leaseId: string): string[] | null {
       const row = cloudHeld(companyId, workId, leaseId)
-      if (!row) return null
-      return row.checkerId === row.userId ? [row.userId] : [row.userId, row.checkerId]
+      return row ? readersOf(row) : null
     },
 
     /** The cloud finished (the work waits for its checker) or gave it back (it waits again with what is saved). */
@@ -478,6 +525,44 @@ export function createWorkService(deps: WorkServiceDeps) {
         : { state: 'waiting', runner: null, leaseUntil: at, leaseId: null, ...saved }, at)
       if (moved) deps.log.info('works', 'The cloud returned a work', { work: logId(row.id), outcome: logCode(outcome) })
       return moved
+    },
+
+    /** The run core's subject for works (services/run-subjects.ts `runSubjectsByKind`, wired in composition.ts). */
+    runSubjects,
+
+    /**
+     * The runner route's reads for a work its run holds (cloud-runs.ts, the run's own pass): what it is to do (the claim's
+     * answer and every file read), and who will read what it makes — only while that run holds it (else null).
+     */
+    runTurn(companyId: string, workId: string, runId: string) {
+      const row = heldByRun(companyId, workId, runId)
+      return row ? turnOf(row) : null
+    },
+    runReaders(companyId: string, workId: string, runId: string): string[] | null {
+      const row = heldByRun(companyId, workId, runId)
+      return row ? readersOf(row) : null
+    },
+    /** Whether that run holds the work and the cloud may still run it (the runner's `GET /stop`). */
+    runHolds(companyId: string, workId: string, runId: string): boolean {
+      const row = heldByRun(companyId, workId, runId)
+      return !!row && mayGoToCloud(row)
+    },
+    /**
+     * Whether a run may take the work now (the dispatch asks before it offers, at its start and at the runner's claim): waiting,
+     * no older hold, the cloud may take it and it can be done as asked, its run free to take.
+     */
+    runMayStart(companyId: string, workId: string): boolean {
+      const row = isWorkId(workId) ? works.byId(companyId, workId) : null
+      return !!row && row.state === 'waiting' && !oldHold(row) && turnOf(row) !== null && runFree(row, clock.nowMs())
+    },
+    /**
+     * The subscription's quota ran out during the work's run (cloud-runs.ts, in the run's give-back transaction): the work waits
+     * again with what was saved; nothing counts as a failure.
+     */
+    runGaveBack(companyId: string, workId: string): boolean {
+      const row = isWorkId(workId) ? works.byId(companyId, workId) : null
+      if (!row || row.state !== 'running' || oldHold(row)) return false
+      return works.move(companyId, row.id, row.version, ['running'], { state: 'waiting', runner: null }, clock.now())
     },
 
     /** ［止める］: from any unfinished state, whatever version a runner wrote meanwhile (a stop always wins). */

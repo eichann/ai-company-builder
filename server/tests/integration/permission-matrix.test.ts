@@ -330,7 +330,6 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/works/:workId/confirm', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/confirm`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/works/:workId/drop', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/drop`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/works/:workId/stop', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/stop` }), [404, 404, 404, 404, 404, 401]),
-  r('POST /api/companies/:companyId/me/works/:workId/claim', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/claim`, body: { leaseId: 'x' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/works/:workId/report', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/report`, body: { leaseId: 'x' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/works/:workId/finish', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/finish`, body: { leaseId: 'x' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/works/:workId/release', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/release`, body: { leaseId: 'x' } }), [404, 404, 404, 404, 404, 401]),
