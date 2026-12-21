@@ -146,9 +146,9 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
 | `acb.runs.confirm(runId, waitId)` | 本体の確かめの窓を開いてもらいます。**送る・承認は画面では押せません**（窓は本体の物で、自動でも開きます） |
 | `acb.runs.stop(runId)` | 止めます。続けるのは本体の画面からだけです（今のデモには続けるボタンがないので、止めた実行はデモでは続けられません） |
 
-出来事の種類（版 1）: `started`（始まった）・`activity`（進み具合の1行）・`said_ai`（AI の一言）・`show`（候補カードなど、形はプラグインが決めるデータ）・
+出来事の種類（版 1）: `run_started`（始まった）・`activity`（進み具合の1行）・`said_ai`（AI の一言）・`show`（候補カードなど、形はプラグインが決めるデータ）・
 `ask` / `answered`（問いと答え）・`deliverable`（成果物）・`confirm` / `confirmed` / `cancelled`（送る前の確かめと、その結果）・
-`confirm_unsure`（送れたか分からない。分かるまで止まる）・`milestone`（区切り）・`stopped` / `resumed`・`finished` / `failed`。
+`confirm_unsure`（送れたか分からない。分かるまで止まる）・`milestone`（区切り）・`run_stopped` / `run_resumed`・`run_done` / `run_failed`（実行の居場所を表す `run_` の付く種類は、本体が実行の今の状態から作ります。サーバーの中の「実行の記録」とは別の物です）。
 描き方の見本は `sample-show/sample-show-making@0.1.0/ui/index.js` です。
 
 ### 台本の書き方
@@ -189,10 +189,10 @@ events:
   - confirm: { action: send, title: 依頼メールを送る }
     sheet: { to: guest@example.com, subject: …, body: …, attachments: [ … ] }   # 本体の窓に出す中身（デモだけ）
     then: { sent: [ … ], discarded: [ … ] }
-  - finished: ネタが決まりました
+  - run_done: ネタが決まりました
 ```
 
-- 書けるのは AI が出す物（`activity`・`said_ai`・`show`・`ask`・`confirm`・`milestone`）と、記録・成果物・終わり（`deliverable`・`finished`・`failed`）、
+- 書けるのは AI が出す物（`activity`・`said_ai`・`show`・`ask`・`confirm`・`milestone`）と、記録・成果物・終わり（`deliverable`・`run_done`・`run_failed`）、
   記録を変える `act` だけです。答え・送った結果は、見る人が押した時にデモが出します（台本には書けません）。
 - `sheet` の中の `{{欄の名前}}` は、その記録の欄の今の値に置き換わります（例: `to: "{{guest_email}}"`）。本物の本体も、自分の下書きを読み直して窓に出します。
 - `act` は型の操作のうち、AI ができる物（`who` に `ai`）だけです。見本の画面は、実行が終わった時に記録が次の手順のある状態に進んでいれば、その手順を自分で始めます。
