@@ -15,6 +15,9 @@
  *   run may take the work (`runSubjects`) and what the work becomes when the run ends. A work still held under the hold of the
  *   builds before (`lease_id`, `lease_until`) finishes on it (`cloudMayContinue` … `cloudReturned`); no run takes such a work,
  *   and nothing makes such a hold any more.
+ * - **Checking it** (概念の棚卸し 12-21 2-8, owner decision 7): a work whose checker is another member asks them with one やること,
+ *   theirs alone, made with the finish; its 完了 ends the work (the one way a check ends). A work its requester checks
+ *   themselves makes none. A work that moves on before the check takes the やること back.
  * - Logs carry ids and codes only — never a title, a goal or a folder.
  */
 import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
@@ -25,13 +28,15 @@ import {
 } from '../../../shared/core/works'
 import type { WorkStartAnswer, WorkView } from '../../../shared/types/works'
 import type { SafeLog } from '../../lib/error-log'
-import { logCode, logId } from '../../lib/error-log'
+import { logCode, logErrorName, logId } from '../../lib/error-log'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { MembershipRepository } from '../../ports/memberships'
 import type { Transactions } from '../../ports/transactions'
 import type { RunSubjects } from '../../ports/run-subjects'
-import type { WorkCloudHandoff, WorkPageEnd, WorkRepository, WorkRow } from '../../ports/works'
+import type { WorkCheckTaskWriter, WorkCloudHandoff, WorkPageEnd, WorkRepository, WorkRow } from '../../ports/works'
+import { WORK_CHECK_ACTOR } from '../../../shared/core/core-types'
+import { newRecordId } from '../../../shared/core/records'
 import { memberNow, type Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { recordReader } from '../record-access'
@@ -72,6 +77,13 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => new Promise((r
 })
 
 /**
+ * What the checker's やること says to do (the result is read where works are: the phone page's 「確かめる仕事」), with what was asked —
+ * the checker sees that on the work already — so two works of one title are told apart.
+ */
+const checkPurpose = (goal: string) =>
+  `AI に任せた仕事ができあがりました。スマホのページの「確かめる仕事」でできたものを読み、よければこのやることを完了にしてください。\n\n頼まれた内容：${goal.length <= 300 ? goal : `${goal.slice(0, 300)}…`}`
+
+/**
  * Every work of a sweep's query, read a page at a time: works nothing can be done for (their people stopped or gone) never hide
  * the ones behind them (4原則の点検 12-21, finding 3).
  */
@@ -104,6 +116,11 @@ export interface WorkServiceDeps {
   transactions?: Transactions
   /** End the work's open run for good (the run core's, services/ai-runs.ts `endOf`): a stopped work's run never goes on. */
   endRun?: (companyId: string, workId: string, code: string) => void
+  /**
+   * The checker's やること: the records' service writer, and whether やること are made for this member by themselves (「使う記録」).
+   * Absent: none is made (the checker still finds the work in 「確かめる仕事」).
+   */
+  checkTasks?: { writer: WorkCheckTaskWriter; madeFor: (companyId: string, userId: string) => boolean }
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -309,6 +326,44 @@ export function createWorkService(deps: WorkServiceDeps) {
   }
 
   /**
+   * A finished work's one 「確かめる」 for its checker (another member), in the finish's own transaction: owner-only for them (they
+   * see the work's title already; the result stays on the work, read under its own rule). Its id, or null when none was made.
+   */
+  function askCheck(row: WorkRow): string | null {
+    const tasks = deps.checkTasks
+    if (!tasks || row.checkerId === row.userId || !tasks.madeFor(row.companyId, row.checkerId)) return null
+    if (!deps.companyData.forCompany(row.companyId).records.settings().enabled) return null
+    const id = newRecordId('task', deps.ids.newId())
+    const made = tasks.writer.create(row.companyId, {
+      type: 'task', id, title: `確かめる：${row.title}`, personalOwner: row.checkerId, actor: WORK_CHECK_ACTOR, note: '任せた仕事ができあがりました',
+      fields: { assignee: row.checkerId, requested_by: row.checkerId, purpose: checkPurpose(row.goal) },
+      // No notice of its own (as a job's やること): it is in 「あなたの番」 — and nothing is sent for a finish that rolls back.
+      quiet: true,
+    })
+    if (!made.ok) deps.log.warn('works', 'A check was not asked', { work: logId(row.id), code: logCode(made.reason) })
+    return made.ok ? id : null
+  }
+  /** The work moved on before its check ended: its やること is taken back (one the checker already closed stays as it is). */
+  function takeCheckBack(row: WorkRow): void {
+    if (!deps.checkTasks || !row.checkTaskId) return
+    const task = deps.companyData.forCompany(row.companyId).records.states([row.checkTaskId])[0]
+    if (!task || !['todo', 'in_progress', 'waiting', 'review', 'declined', 'preparing'].includes(task.state ?? '')) return
+    const taken = deps.checkTasks.writer.transition(row.companyId, {
+      recordId: row.checkTaskId, action: 'dismiss', expectedVersion: task.version, to: 'dismissed', note: '任せた仕事が止められたため、確かめは要らなくなりました', quiet: true, actor: WORK_CHECK_ACTOR,
+    })
+    if (!taken.ok) deps.log.warn('works', 'A check was not taken back', { work: logId(row.id), code: logCode(taken.reason) })
+  }
+  /**
+   * The やること was finished: the work is done — only from `check`, only the one its last finish asked, and only when its checker
+   * finished it (their own AI at their request counts as them; someone it was handed to does not: they may not even read it).
+   */
+  function checked(row: WorkRow): void {
+    const task = row.checkTaskId ? deps.companyData.forCompany(row.companyId).records.ledger(row.checkTaskId).filter(e => e.toState === 'done' && e.fromState !== 'done').at(-1) : undefined
+    if (task?.actorId !== row.checkerId) return
+    if (works.move(row.companyId, row.id, row.version, ['check'], { state: 'done' }, clock.now())) deps.log.info('works', 'A work was checked', { work: logId(row.id) })
+  }
+
+  /**
    * The work as a run's subject (ports/run-subjects.ts; the run core asks, services/ai-runs.ts): only its requester's own cloud
    * runner's run (`WORK_CLOUD_RUN_STEP`), only a work handed over and waiting — or running under its own run, never under an
    * older build's hold — that the cloud may take and can do as asked; the run takes it in the claim's transaction, and its
@@ -350,7 +405,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         const made = body.result === undefined ? null : parseWorkResult(body.result)
         if (made === null) return NO_RESULT()
         if (!runnable(row)) return RUN_GONE()
-        if (!works.move(member.companyId, row.id, row.version, ['running'], { state: 'check', runner: null, result: made, ...saved }, at)) return RUN_GONE()
+        if (!works.move(member.companyId, row.id, row.version, ['running'], { state: 'check', runner: null, result: made, checkTaskId: askCheck(row), ...saved }, at)) return RUN_GONE()
         deps.log.info('works', 'A run finished a work', { work: logId(row.id) })
         return null
       }
@@ -485,6 +540,16 @@ export function createWorkService(deps: WorkServiceDeps) {
           deps.log.info('works', 'A hold lapsed; the work waits again', { work: logId(row.id), runner: logCode(row.runner) })
         }
       }
+      // A finished work whose checker's やること was not made (its write failed, or their switch was off then): asked now.
+      for (const row of everyPage((limit, after) => works.checksNotAsked(companyId, limit, after))) {
+        const ask = () => {
+          const id = askCheck(row)
+          if (id !== null && !works.move(companyId, row.id, row.version, ['check'], { checkTaskId: id }, clock.now())) throw new Error('work check: the work moved')
+        }
+        try { if (deps.transactions) deps.transactions.run(ask); else ask() } catch { /* it moved meanwhile: looked at again */ }
+      }
+      // A check that ended while the work missed it (the process stopped between the two): the work is done now.
+      for (const row of everyPage((limit, after) => works.checkedElsewhere(companyId, limit, after))) checked(row)
       // A run's lease that ran out: the work waits again (the next claim takes the same run over, its generation raised).
       const nowMs = clock.nowMs()
       for (const row of everyPage((limit, after) => works.runningWithoutHold(companyId, limit, after))) {
@@ -605,10 +670,24 @@ export function createWorkService(deps: WorkServiceDeps) {
       const saved = p ? { progressDone: p.done, progressTotal: p.total, progressUnit: p.unit, progressStep: p.step } : {}
       const at = clock.now()
       const moved = works.move(companyId, row.id, row.version, ['running'], outcome === 'finished'
-        ? { state: 'check', runner: null, leaseUntil: null, leaseId: null, result: made, ...saved }
+        ? { state: 'check', runner: null, leaseUntil: null, leaseId: null, result: made, checkTaskId: askCheck(row), ...saved }
         : { state: 'waiting', runner: null, leaseUntil: at, leaseId: null, ...saved }, at)
       if (moved) deps.log.info('works', 'The cloud returned a work', { work: logId(row.id), outcome: logCode(outcome) })
       return moved
+    },
+
+    /**
+     * The record engine's after-act (composition.ts): a 「確かめる」 this service made was finished by its checker → its work is done.
+     * Never throws (the checker's own action stands; the sweep catches up).
+     */
+    checkActed(companyId: string, change: { type: string; entry: { recordId: string; toState: string | null } }): void {
+      if (change.type !== 'task' || change.entry.toState !== 'done') return
+      try {
+        const row = works.byCheckTask(companyId, change.entry.recordId)
+        if (row && row.state === 'check') checked(row)
+      } catch (e) {
+        deps.log.warn('works', 'A finished check was not taken', { company: logId(companyId), error: logErrorName(e) })
+      }
     },
 
     /** The run core's subject for works (services/run-subjects.ts `runSubjectsByKind`, wired in composition.ts). */
@@ -652,9 +731,12 @@ export function createWorkService(deps: WorkServiceDeps) {
     /** ［止める］: from any unfinished state, whatever version a runner wrote meanwhile (a stop always wins). */
     stop(member: Member, workId: string): Outcome<WorkView> {
       const stopIt = () => {
+        const before = visible(member, workId)
         const moved = moveOwn(member, workId, 'stop', null)
         // Its run ends with it (whoever holds it: every later call of the runner is refused).
         if (moved.ok) deps.endRun?.(member.companyId, workId, 'WORK_STOPPED')
+        // …and so does its checker's やること, if it waited for one.
+        if (moved.ok && before?.state === 'check') takeCheckBack(before)
         return moved
       }
       const r = deps.transactions ? deps.transactions.run(stopIt) : stopIt()

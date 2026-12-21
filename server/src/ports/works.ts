@@ -33,12 +33,14 @@ export interface WorkRow {
   result?: string | null
   /** Why the cloud did not take it the last time it was offered (`WorkCloudWait`), or null; the next hold clears it. */
   cloudWait?: WorkCloudWait | null
+  /** The やること its checker (another member) got when it was finished, or null (概念の棚卸し 12-21 2-8). */
+  checkTaskId?: string | null
   version: number
   createdAt: string
   updatedAt: string
 }
 
-export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result' | 'cloudWait'>>
+export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result' | 'cloudWait' | 'checkTaskId'>>
 
 /** The last work of a page read (the next page begins after it). */
 export type WorkPageEnd = Pick<WorkRow, 'updatedAt' | 'id'>
@@ -61,6 +63,12 @@ export interface WorkRepository {
    * person (they never move by themselves). A page at a time: `after` is the last one read. The sweep checks the rest.
    */
   cloudCandidates(companyId: string, limit: number, after?: WorkPageEnd | null): WorkRow[]
+  /** The work whose checker's やること this is, or null. */
+  byCheckTask(companyId: string, taskId: string): WorkRow | null
+  /** A company's works waiting for another member's check with no やること of it (not made at the finish), a page at a time. */
+  checksNotAsked(companyId: string, limit: number, after?: WorkPageEnd | null): WorkRow[]
+  /** A company's works waiting for a check whose checker's やること is done already (an answer the work missed), a page at a time. */
+  checkedElsewhere(companyId: string, limit: number, after?: WorkPageEnd | null): WorkRow[]
   /** How many of a member's works are not finished. */
   openCount(companyId: string, userId: string): number
   /**
@@ -97,4 +105,19 @@ export interface WorkCloudHandoff {
    */
   connectedNow?(companyId: string, userId: string): Promise<boolean | null>
   offer(offer: WorkCloudOffer): Promise<WorkCloudAnswer>
+}
+
+/**
+ * The checker's やること (概念の棚卸し 12-21 2-8): what the works service asks of the records' service writer
+ * (services/record-engine/service-writer.ts, handed in by composition.ts). A task a service makes, owner-only for the checker.
+ */
+export interface WorkCheckTaskWriter {
+  create(companyId: string, input: {
+    type: 'task'; id: string; title: string; personalOwner: string; fields: Record<string, string>; note: string; quiet: true
+    actor: { id: string; kind: 'external'; source: string }
+  }): { ok: true } | { ok: false; reason: string }
+  transition(companyId: string, input: {
+    recordId: string; action: string; expectedVersion: number; to: 'dismissed'; note: string; quiet: true
+    actor: { id: string; kind: 'external'; source: string }
+  }): { ok: true } | { ok: false; reason: string }
 }
