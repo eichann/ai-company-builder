@@ -241,7 +241,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
     }
     // One pending request per operation, record and input: asking again answers the first (approvals.ts).
-    const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input) && x.state !== 'sent_back')
+    const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input) && x.state === 'pending')
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
     const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
     const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, requestedAt: now(), state: 'pending' }

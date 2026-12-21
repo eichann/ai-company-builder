@@ -73,7 +73,7 @@
     return el('aside', { class: 'after-side' }, written(deal),
       el('section', {}, el('h2', {}, 'お客さまのこと'), el('dl', { class: 'facts' }, facts.map(([k, label]) => {
         const note = deal.marks.get(k)
-        return el('div', { 'data-marked': !!note }, el('dt', {}, label), el('dd', {}, f[k] || 'まだ分かっていません', note ? el('span', { class: 'mark-note' }, icon('flag'), note) : null))
+        return el('div', { 'data-marked': !!note }, el('dt', {}, label), el('dd', {}, f[k] || 'まだ分かっていません', note ? [el('span', { class: 'mark-note' }, icon('flag'), note), el('small', { class: 'mark-title' }, deal.marks.title)] : null))
       }))),
       el('section', {}, el('h2', {}, 'つながっている物'), deal.linked.length ? el('ul', { class: 'linked' }, deal.linked.map(x => el('li', {}, el('button', { type: 'button', class: 'linked-row', onclick: () => app.openRecord(x.id) },
         icon(KIND[x.kind] || 'file'), el('span', {}, el('b', {}, x.title), el('small', {}, `${x.kindLabel}・${x.at ? (/T/.test(x.at) ? date(x.at) : `${day(x.at)} まで`) : ''}`)))))) : el('p', { class: 'acb-muted' }, 'まだありません。商談やメールがこの案件につながると、ここに並びます。')))

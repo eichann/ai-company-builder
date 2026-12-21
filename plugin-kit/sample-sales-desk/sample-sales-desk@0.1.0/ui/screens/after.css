@@ -54,3 +54,4 @@
 .linked-row small { font-size: 12px; color: var(--color-text-muted); }
 @container (max-width: 820px) { .after { grid-template-columns: 1fr; } .after-side { grid-template-columns: 1fr 1fr; gap: 24px; } }
 @container (max-width: 560px) { .change, .change-cols, .after-side { grid-template-columns: 1fr; gap: 8px; } .change-cols { display: none; } }
+.mark-title { display: block; font-size: 11px; font-weight: 400; color: var(--color-text-muted); }

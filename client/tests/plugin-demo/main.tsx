@@ -97,7 +97,7 @@ const nextSheet = () => {
 }
 const newPlayer = () => createRunPlayer(data.runs, {
   now: () => performance.now(),
-  ...(story.at ? { stamp: storyNow } : {}),
+  stamp: storyNow,
   make: (recordId, document) => assumed?.make(document, recordId) ?? null,
   act: async (recordId, act, by) => {
     const member = world.memberOf(by)
@@ -161,8 +161,8 @@ const openAgain = () => {
 
 // --- The core's send confirmation: the real mail card over the draft the run made --------------------------------
 /** What the viewer changed in the card (the draft is the core's own: the plugin's screen does not see it). */
-const sheetEdits = new Map<string, { version: number; subject?: string; body?: string; attachments?: string[] }>()
-const editSheet = (s: SheetRequest, change: { subject?: string; body?: string; attachments?: string[] }) => { const key = `${s.runId}${s.waitId}`; const e = sheetEdits.get(key); sheetEdits.set(key, { ...e, ...change, version: (e?.version ?? 1) + 1 }) }
+const sheetEdits = new Map<string, { version: number; subject?: string; body?: string }>()
+const editSheet = (s: SheetRequest, change: { subject?: string; body?: string }) => { const key = `${s.runId}${s.waitId}`; const e = sheetEdits.get(key); sheetEdits.set(key, { ...e, ...change, version: (e?.version ?? 1) + 1 }) }
 const draftOf = (s: SheetRequest, state: OutboundMailView['state'] = 'draft'): OutboundMailView => {
   const edited = sheetEdits.get(`${s.runId}${s.waitId}`)
   const run = player.all().find(r => r.runId === s.runId)
@@ -178,7 +178,7 @@ const draftOf = (s: SheetRequest, state: OutboundMailView['state'] = 'draft'): O
     interactionId: null, from: 'demo@example.com', to: to ? [{ ref: `r${'1'.repeat(24)}`, email: to, name: toName || to, source: 'thread', firstTime: false }] : [], cc: [],
     subject: edited?.subject ?? (c?.subject ? put(c.subject) : s.title), body: edited?.body ?? (c ? put(c.body) : ''), bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null,
     sentAt: state === 'sent' ? storyNow() : null, providerMessageId: null, lastChangedBy: edited ? 'human' : 'ai', updatedAt: storyNow(),
-    ...((edited?.attachments ?? c?.attachments)?.length ? { attachments: (edited?.attachments ?? c?.attachments)!.map((name, i) => ({ name, size: 120_000 + i, sha256: Array.from(name, ch => ch.charCodeAt(0).toString(16)).join('').padEnd(64, '0').slice(0, 64), bytesDeleted: false })) } : {}),
+    ...(c?.attachments?.length ? { attachments: c.attachments.map((name, i) => ({ name, size: 120_000 + i, sha256: Array.from(name, ch => ch.charCodeAt(0).toString(16)).join('').padEnd(64, '0').slice(0, 64), bytesDeleted: false })) } : {}),
   } as OutboundMailView
 }
 async function settleSheet(outcome: 'sent' | 'discarded') {
@@ -236,8 +236,8 @@ function openRecord(): { id: string; title: string } | null {
 /** Said instead of the script's answer when it would not be true of what is open now. */
 function notAbout(item: ConsultItem): string | null {
   const open = openRecord()
-  if (!item.about || !open || open.id === item.about) return null
-  return `いま開いているのは「${open.title}」です。このデモで答えを用意してあるのは「${world.record(item.about)?.title ?? ''}」なので、そちらを開いてから聞いてください。`
+  if (!item.about || open?.id === item.about) return null
+  return `${open ? `いま開いているのは「${open.title}」です` : 'いまは、どの案件も開いていません'}。このデモで答えを用意してあるのは「${world.record(item.about)?.title ?? ''}」なので、そちらを開いてから聞いてください。`
 }
 
 function consultTurn(item: ConsultItem | undefined): Response {
@@ -428,11 +428,8 @@ const api: Partial<ElectronAPI> = {
     return { success: true, draft: draftOf(s) }
   },
   openOutboundMailAttachment: async () => ({ success: false, offline: false, error: 'デモなので、添付のファイルは開けません。中身はプラグインの画面で読めます。' }),
-  removeOutboundMailAttachment: async (_c, _id, sha256) => {
-    const s = sheets.current
-    if (!s) return { success: false, offline: false, code: null, error: '（デモ）' }
-    editSheet(s, { attachments: (draftOf(s).attachments ?? []).filter(f => f.sha256 !== sha256).map(f => f.name) })
-    return { success: true, draft: draftOf(s) }
+  removeOutboundMailAttachment: async () => {
+    return { success: false, offline: false, code: null, error: 'デモなので、付いているファイルは外せません。' }
   },
   sendOutboundMail: async () => {
     const s = sheets.current
@@ -604,6 +601,8 @@ function markApp(name: string | null) {
 }
 /** The approver's press, on their phone. */
 let approvalStep: string | null = null
+/** The approval on the phone: the oldest that waits. */
+const askedFirst = () => assumed?.approvals().filter(a => a.state === 'pending').pop()
 function decideApproval(id: string, label: string) {
   if (assumed?.decide(id, label === '承認する' ? 'approved' : 'sent_back', label === '承認する' ? undefined : '割引の理由をひとこと添えてください')) { if (approvalStep) onPressed?.() }
 }
@@ -742,12 +741,15 @@ function Guide() {
     try {
       if (!pressed && (press || step.consult)) {
         if (press && 'app' in press) {
-          await until(() => !!appButton(press.app), 5000)
+          // Not before its press is listened for (the step may still be opening).
+          await until(() => !!markedApp || pressedRef(), 8000)
+          if (pressedRef()) return
+          await until(() => !!appButton(press.app), 2000)
           appButton(press.app)?.click()
           await until(() => pressedRef(), 8000)
           if (!pressedRef()) { setState({ tone: strayed ? 'ok' : 'ng', text: strayed ? GO_ON : `台本の［${press.app}］が画面にありません` }); if (strayed) setPressed(true); return }
         } else if (press && 'approval' in press) {
-          const waiting = assumed?.approvals().find(a => a.state === 'pending')
+          const waiting = askedFirst()
           if (!waiting && strayed) { setPressed(true); setState({ tone: 'ok', text: GO_ON }); return }
           if (!waiting) { setState({ tone: 'ng', text: '承認を待っているお願いがありません' }); return }
           decideApproval(waiting.id, press.approval)
@@ -853,7 +855,7 @@ function Guide() {
 /** The oldest approval that waits, as the approver sees it on their phone: what is asked, before and after. */
 function Phone() {
   useSyncExternalStore(cb => { approvalListeners.add(cb); return () => { approvalListeners.delete(cb) } }, () => approvalsSeen)
-  const waiting = assumed?.approvals().filter(a => a.state === 'pending').pop()
+  const waiting = askedFirst()
   if (!waiting?.recordId) return null
   const rec = world.record(waiting.recordId)
   const name = (id: string | undefined) => data.sample.people.find(p => p.id === id)?.name.replace(/（.*）$/, '') ?? ''

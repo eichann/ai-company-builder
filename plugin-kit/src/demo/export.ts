@@ -121,19 +121,21 @@ const FRAME_HELPER = `(() => {
     if (m.kind === 'target') { target = m.press; pressed = false; lastFound = -1; mark(); if (!observing) { observing = true; new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true, characterData: true }) } }
     if (m.kind === 'press') {
       const start = Date.now()
+      let first = false
       const tryPress = async () => {
         const b = target && buttons(target)
-        if (b && b.length >= 1 && !final(target)) { b[0].click(); setTimeout(tryPress, 400); return }
+        if (b && b.length >= 1 && !final(target) && !first) { first = true; b[0].click(); setTimeout(tryPress, 400); return }
         if (target && target.fill && final(target)) { await typeIn(target); if (!target.button) return }
         const last = target && buttons(target)
-        if (last && last.length === 1) { last[0].setAttribute('data-acb-demo-target', ''); last[0].click() } else if (Date.now() - start < 5000) setTimeout(tryPress, 100); else say({ kind: 'press-failed' })
+        if (last && last.length === 1 && final(target)) { last[0].setAttribute('data-acb-demo-target', ''); last[0].click() } else if (Date.now() - start < 5000) setTimeout(tryPress, 100); else say({ kind: 'press-failed' })
       }
       tryPress()
     }
     // The way to the step's place: the buttons that lead there, unless the last one says it is there (aria-current).
     if (m.kind === 'go') void (async () => {
       const at = name => shown().find(b => named(b, name))
-      const there = () => { const b = at(m.names[m.names.length - 1]); return !!b && b.hasAttribute('aria-current') }
+      // There: the last place and the one it is in both say so (the same tab of another record is not it).
+      const there = () => m.names.slice(-2).every(n => [...document.querySelectorAll('[aria-current]')].some(b => b.getClientRects().length > 0 && named(b, n)))
       for (const name of m.names) { if (there()) break; for (let i = 0; i < 30 && !at(name); i++) await sleep(100); const b = at(name); if (b) { b.click(); await sleep(350) } }
       say({ kind: 'checked', id: m.id, missing: [] })
     })()

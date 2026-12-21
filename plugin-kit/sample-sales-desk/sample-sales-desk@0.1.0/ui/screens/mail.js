@@ -35,7 +35,7 @@
             thing(aProposal, !!proposal, proposal ? 'できています' : 'まだありません', 'proposal', '読む'),
             thing(aQuote, quote.ok, quote.text, 'quote', '見る'))),
           sent
-            ? el('section', { class: 'send-box', 'data-tone': 'ok' }, el('h2', {}, icon('check'), `送りました ${time(sent)}`), el('p', {}, `提案書と見積書（${quote.text}）を添えて、${of(doc, 'to_name')[0].text}に送りました。`), el('p', {}, `次のアクションを「${deal.record.fields.next_step}（${window.desk.day(deal.record.fields.next_due)} まで）」にしました。`))
+            ? el('section', { class: 'send-box', 'data-tone': 'ok' }, el('h2', {}, icon('check'), `送りました ${time(sent)}`), el('p', {}, `提案書と見積書を添えて、${of(doc, 'to_name')[0].text}に送りました。`), el('p', {}, `次のアクションを「${deal.record.fields.next_step}（${window.desk.day(deal.record.fields.next_due)} まで）」にしました。`))
             : el('section', { class: 'send-box' },
               el('h2', {}, waiting ? 'ACB の窓で確かめています' : '送る前に確かめます'),
               el('p', {}, waiting ? '重なって出ている窓で、宛先と添付を見てから送ってください。閉じても、下書きは残ります。' : stopped ? '送らずに止めました。もう一度、確かめて送れます。' : 'ACB の窓が重なって出ます。宛先と添付を見て、送るのはそこで押します。'),

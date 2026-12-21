@@ -16,8 +16,8 @@
     if (ui.computing === key) return
     ui.computing = key
     Promise.all([app.compute('quote_price', input), app.compute('discount_rule', { discount: input.discount })])
-      .then(([price, rule]) => { if (ui.computing !== key) return; ui.answer = { key, price, rule }; ui.failed = null; app.redraw() })
-      .catch(e => { if (ui.computing === key) { ui.failed = e.message; app.redraw() } })
+      .then(([price, rule]) => { if (ui.computing !== key) return; ui.answer = { key, price, rule }; ui.failed = null; app.update() })
+      .catch(e => { if (ui.computing === key) { ui.failed = e.message; app.update() } })
   }
 
   const fieldsOf = (input, total) => ({ quote_departments: input.departments, quote_people: input.people, quote_discount: input.discount, quote_state: 'decided', amount: total })
@@ -29,7 +29,7 @@
     const asked = deal.approvals.find(x => x.operation === OP && same(want, x.input.fields || {}))
     const pending = deal.approvals.find(x => x.state === 'pending')
     const who = (deal.approvers[OP] || [])[0] || '責任者'
-    if (asked && asked.state === 'approved') return { tone: 'ok', icon: 'check', title: `承認されました（${time(asked.at)}）`, text: `${asked.byName}さんが、割引 ${input.discount}% の見積を承認しました。この金額で送れます。`, next: button('お礼のメールへ進む', () => app.show('mail'), { next: true }) }
+    if (asked && asked.state === 'approved' && same(want, deal.record.fields)) return { tone: 'ok', icon: 'check', title: `承認されました（${time(asked.at)}）`, text: `${asked.byName}さんが、割引 ${input.discount}% の見積を承認しました。この金額で送れます。`, next: button('お礼のメールへ進む', () => app.show('mail'), { next: true }) }
     if (pending) return pending === asked
       ? { tone: 'wait', icon: 'clock', title: `${who}さんの確認待ち`, text: `${time(pending.askedAt)} にお願いしました。この画面は開いたままでかまいません。承認されると、ここが変わります。` }
       : { tone: 'wait', icon: 'clock', title: `${who}さんは、別の内容の見積を確かめています`, text: `お願いしたのは割引 ${pending.input.fields.quote_discount}% の見積です。答えが来てから、もう一度お願いできます。` }

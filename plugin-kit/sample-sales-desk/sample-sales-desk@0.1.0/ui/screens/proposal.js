@@ -37,7 +37,7 @@
       ui.before === b.id && b.before ? el('p', { class: 'passage-before' }, b.before) : null,
       chosen && !b.changedAt ? el('div', { class: 'passage-tools' }, ui.sent === b.id
         ? el('span', { class: 'passage-sent' }, '右の「AIへの相談」に入れました。文を確かめて、送ってください。')
-        : [button('短くしてもらう', () => { ui.sent = b.id; void app.consult(words, doc.id, b.id) }, { primary: true, icon: 'chat' }), el('span', {}, '右の「AIへの相談」に文が入ります。送るのはあなたです。')]) : null)
+        : [button('短くしてもらう', () => void app.consult(words, doc.id, b.id, () => { ui.sent = b.id }), { primary: true, icon: 'chat' }), el('span', {}, '右の「AIへの相談」に文が入ります。送るのはあなたです。')]) : null)
   }
 
   function paper(deal, doc, ui, run) {

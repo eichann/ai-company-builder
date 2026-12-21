@@ -85,6 +85,8 @@ async function doing(fn) {
 
 Object.assign(window.desk.app, {
   redraw: () => draw(true),
+  /** Something came in by itself: drawn, but never from under a press. */
+  update: () => draw(),
   deals: () => state.deals,
   open: (id, view) => void openDeal(id, view),
   show(view) { state.view = view; state.error = ''; scrollTo = 0; draw(true) },
@@ -92,7 +94,7 @@ Object.assign(window.desk.app, {
   correct: (field, value) => doing(async () => { await data('records.correct', { recordId: state.open, field, value, expectedVersion: state.deal.record.version }) }),
   undo: changeId => doing(async () => { await data('records.undo', { changeId }) }),
   /** The outside systems' side of the open deal. */
-  outside: () => doing(async () => { await data('outside.open', { recordId: state.open }) }),
+  outside: () => doing(async () => { const r = await data('outside.open', { recordId: state.open }); if (!r.opened) throw new Error('外での見え方は、書き出したデモの中でだけ見られます') }),
   act: (action, args) => doing(async () => { await data('records.act', { recordId: state.open, action, expectedVersion: state.deal.record.version, args }) }),
   askApproval: (operation, fields) => doing(async () => { await data('approvals.request', { recordId: state.open, operation, input: { expectedVersion: state.deal.record.version, fields } }) }),
   start: step => doing(async () => { const id = state.open; const { runId } = await acb.runs.start(id, step); if (id === state.open) follow(id, runId, step) }),
@@ -100,7 +102,7 @@ Object.assign(window.desk.app, {
   confirm: run => doing(() => acb.runs.confirm(run.runId, run.wait.waitId)),
   compute: async (name, input) => (await data('compute.run', { name, input })).answer,
   /** Words for ACB's consultation, and the part of the document they are about. The person sends them there. */
-  consult: (text, documentId, blockId) => doing(async () => { await data('consult.open', { recordId: state.open, text, documentId, blockId }) }),
+  consult: (text, documentId, blockId, done) => doing(async () => { const r = await data('consult.open', { recordId: state.open, text, documentId, blockId }); if (!r.opened) throw new Error('ここからは「AIへの相談」を開けません'); done() }),
   person: id => (state.people[id] || '').replace(/（.*）$/, ''),
 })
 
@@ -133,7 +135,7 @@ function showList() {
 function head() {
   const back = el('button', { type: 'button', class: 'crumb', 'aria-current': state.open ? false : 'page', onclick: showList }, '案件の一覧')
   return el('header', { class: 'desk-head' },
-    el('nav', { class: 'crumbs', 'aria-label': '今いる所' }, back, state.open ? [icon('right'), el('span', {}, (state.deals.find(d => d.id === state.open) || { fields: {} }).fields.customer)] : null),
+    el('nav', { class: 'crumbs', 'aria-label': '今いる所' }, back, state.open ? [icon('right'), el('span', { 'aria-current': 'true', 'aria-label': (state.deals.find(d => d.id === state.open) || {}).title }, (state.deals.find(d => d.id === state.open) || { fields: {} }).fields.customer)] : null),
     state.open && state.deal ? dealHead(state.deal) : null)
 }
 function dealHead(deal) {

@@ -40,6 +40,7 @@ test('お知らせは1件のまま中身が進み、押すと案件の「商談�
   await page.locator('button', { hasText: 'お知らせ' }).first().click()
   const rows = page.locator('[data-inbox-row]')
   await expect(rows).toHaveText([/AI が読み始めました/], WAIT)
+  await expect(page.locator('#check')).toHaveAttribute('data-state', 'ok', WAIT)
   await page.locator('#next').click()
   await expect(rows).toHaveText([/3か所直しました（HubSpot・係数表）/], WAIT)
   await rows.getByRole('button').first().click()
@@ -105,6 +106,12 @@ test('ほかの案件・ほかの答え・差し戻しでも、行き止まり�
   await press(page, 'もう一度お願いする')
   await page.getByRole('button', { name: '承認する' }).click()
   await sees(page, '承認されました（')
+  // Another quote decided since: the old approval does not stand for this one.
+  await frame(page).getByLabel('割引（%）', { exact: true }).fill('5')
+  await press(page, 'この見積に決める')
+  await sees(page, 'この見積に決めてあります')
+  await frame(page).getByLabel('割引（%）', { exact: true }).fill('20')
+  await sees(page, '15%を超えるので、高橋さんの承認が要ります')
 
   // Thrown away in ACB's window, then checked and sent: only the window sends.
   await press(page, 'お礼のメール')
