@@ -119,14 +119,15 @@ describe('the outside-systems record writer is handed to the connector plugin se
         expect(ok, `${f.path} passes its dependencies (with the writer) to ${callee}${from ? ` from ${from}` : ''}`).toBe(true)
       }
       // The dependencies as a whole (spread or not) only ever go to such a call, as its first argument: never
-      // returned, stored or passed elsewhere. `deps.<name>` reads one dependency; `deps.writer` only to call it.
+      // returned, stored or passed elsewhere. `deps.<name>` reads one dependency; `deps.writer` only to call it (to
+      // write, or to ask a type's rules about a write: that one only reads).
       const passed = depsPassedTo(f.source)
       for (const m of f.source.matchAll(/\bdeps\b/g)) {
         const at = m.index!
         const after = f.source.slice(at + 4, at + 40)
         const line = f.source.slice(f.source.lastIndexOf('\n', at) + 1, f.source.indexOf('\n', at))
         if (/^\s*\./.test(after)) {
-          if (/^\s*\.\s*writer\b/.test(after)) expect(/^\s*\.\s*writer\s*\.\s*apply\s*\(/.test(after), `${f.path} hands deps.writer on`).toBe(true)
+          if (/^\s*\.\s*writer\b/.test(after)) expect(/^\s*\.\s*writer\s*\.\s*(?:apply|unmetRules)\s*\(/.test(after), `${f.path} hands deps.writer on`).toBe(true)
           continue
         }
         if (/^\s*:/.test(after) || /^\s*const\s*\{[^}]*\}\s*=\s*deps\s*$/.test(line)) continue
@@ -138,7 +139,7 @@ describe('the outside-systems record writer is handed to the connector plugin se
         const at = m.index!
         const after = f.source.slice(at, at + 40)
         const line = f.source.slice(f.source.lastIndexOf('\n', at) + 1, f.source.indexOf('\n', at))
-        return !(/^writer\.apply\(/.test(after) || /^writer:\s*ExternalRecordWriter\b/.test(after)
+        return !(/^writer\.(?:apply|unmetRules)\(/.test(after) || /^writer:\s*ExternalRecordWriter\b/.test(after)
           || f.source[at - 1] === "'" || /^\s*const\s*\{[^}]*\}\s*=\s*deps\s*$/.test(line))
       })
       expect(loose.map(m => f.source.slice(m.index!, m.index! + 30)), `${f.path} hands the writer on`).toEqual([])

@@ -17,15 +17,15 @@ import {
   conflict, isObj, isoOf, notActive, notFound, operationOff, rawOf, stripTitle,
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
 } from './plugin-operation-common'
-import { attachedInput, noteOf, recordInput } from './plugin-operation-inputs'
+import { attachedInput, newRecordWrite, noteOf, recordInput } from './plugin-operation-inputs'
 import type { OperationRecords } from './plugin-operation-records'
-import type { OperationSending } from './plugin-operation-sending'
+import { refusedByRules, type OperationSending } from './plugin-operation-sending'
 import type { ActivePlugin } from './plugins'
 import { RECORDS_DISABLED } from '../records'
 
 export function createOperationApprovals(
   deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStops'> & {
-    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
+    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'unmetRules' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
     sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
     serialised: Serialised
@@ -72,6 +72,8 @@ export function createOperationApprovals(
         const policy = createPolicy(plugin, operation, op)
         if (policy === 'off') return operationOff()
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
+        const unmet = checks.unmetRules(member.companyId, plugin, newRecordWrite(plugin, op, given, actor))
+        if (unmet) return unmet
         const precheck = precheckFor(member, actor, plugin, op.who, null, place, () => true, true)
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok) return conflict(words(member.companyId, pluginId).accountUnconfirmable, 'ACCOUNT_CHANGED', { reason: account.reason })
@@ -138,6 +140,11 @@ export function createOperationApprovals(
             version: valuesOf(member.companyId, recordId).version, current: Object.fromEntries(names.map(n => [n, now[n] ?? null])),
           })
         }
+        // After what the outside holds was brought in: a field filled there is not missing.
+        const unmet = checks.unmetRules(member.companyId, plugin, {
+          object: op.object, recordId, asked, written: translated.properties, by: actor, gives: f => effectiveFieldPolicy(plugin, plugin.mapping, operation, f) !== 'off',
+        })
+        if (unmet) return unmet
         const now = valuesOf(member.companyId, recordId)
         const changes: ApprovalFieldChange[] = names.map(field => {
           const property = rules[field].from
@@ -302,16 +309,22 @@ export function createOperationApprovals(
         }
         const written = Object.fromEntries(payload.changes.map(c => [c.property, c.rawAfter]))
         const asked = Object.fromEntries(payload.changes.map(c => [c.field, c.after])) as Record<string, AcbValue>
+        // Judged again with the record as it is now: nothing sent, and the request stays pending until the fields are there.
+        const unmet = () => checks.unmetRules(companyId, plugin, { object: link.object, recordId, asked, written, by: { kind: 'human' } })
+        const refused = unmet()
+        if (refused) return refused
         const row0 = records.newRow(member, actor, plugin, {
           operation, accountId: payload.accountId, object: link.object, externalId, recordId,
           fields: JSON.stringify(asked), written: JSON.stringify(written), previous: JSON.stringify(Object.fromEntries(props.map(p => [p, now[p]]))), approvedBy: approver.userId,
         })
         // An earlier write may still arrive: nothing sent, the request stays pending.
         if (!repo.insertOpenOperation(row0)) return open()!
-        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true })
+        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true })
         // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).
         if (stoppedForApprover(settled)) return approverGone()
         if (stoppedForAi(settled)) return aiStoppedRefusal()
+        const stopped = refusedByRules(settled, unmet)
+        if (stopped) return stopped
         return settled.state === 'failed'
           ? refuse(settled.reason === 'rate-limited' ? 'rate-limited' : 'conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
           : ok(records.view(companyId, settled))

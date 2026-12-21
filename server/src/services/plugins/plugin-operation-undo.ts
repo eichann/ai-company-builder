@@ -17,13 +17,13 @@ import {
   type OperationActor, type PluginOperationDeps, type RunAnswer, type Serialised,
 } from './plugin-operation-common'
 import { receiptFor, type OperationRecords } from './plugin-operation-records'
-import type { OperationSending } from './plugin-operation-sending'
+import { refusedByRules, type OperationSending } from './plugin-operation-sending'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 
 export function createOperationUndo(
   deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer'> & {
-    checks: Pick<OperationChecks, 'opFor' | 'readable' | 'mayRun' | 'precheckFor' | 'valuesOf'>
+    checks: Pick<OperationChecks, 'opFor' | 'readable' | 'mayRun' | 'precheckFor' | 'valuesOf' | 'unmetRules'>
     records: Pick<OperationRecords, 'newRow' | 'answerFor' | 'refusalNow'>
     sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle'>
     serialised: Serialised
@@ -100,6 +100,10 @@ export function createOperationUndo(
       }
       // The ACB values the previous raw values stand for (for the record's copy); the write itself sends the raw values.
       const back = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, previous).values
+      const asked = Object.fromEntries(names.filter(n => n in back).map(n => [n, back[n]]))
+      const unmet = () => checks.unmetRules(member.companyId, plugin, { object: op.object, recordId, asked, written: previous, by: human })
+      const refused = unmet()
+      if (refused) return refused
       const undoRow = records.newRow(member, human, plugin, {
         operation: 'undo', accountId: op.accountId, object: op.object, externalId, recordId, undoOf: op.id,
         fields: JSON.stringify(Object.fromEntries(names.filter(n => n in back).map(n => [n, back[n]]))),
@@ -107,10 +111,10 @@ export function createOperationUndo(
       })
       const repo = companyData.forCompany(member.companyId).plugins
       if (!repo.insertOpenOperation(undoRow)) return open()!
-      const settled = await sending.sendAndSettle(member, human, plugin, undoRow, JSON.parse(undoRow.fields) as Record<string, AcbValue>, precheck,
+      const settled = await sending.sendAndSettle(member, human, plugin, undoRow, JSON.parse(undoRow.fields) as Record<string, AcbValue>, precheck, unmet,
         { action: `${pluginId}.undo`, note: `${UNDO_LABEL}（${op.id}）`, decision: false })
       if (settled.state === 'applied') repo.updateOperation(op.id, { undoneBy: settled.id }, clock.now())
-      return records.answerFor(member, settled)
+      return refusedByRules(settled, unmet) ?? records.answerFor(member, settled)
     }))
   }
 

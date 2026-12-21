@@ -21,6 +21,7 @@ import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUN
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
 import { linksShown, movesHiddenTarget, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, OUTSIDE_CHANGE_NOT_UNDOABLE, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
+import { rulesRefusal } from './type-rules'
 import type { ActorInput } from './types'
 import { NOTE_MAX } from '../../../shared/core/record-values'
 import { provenance } from './values'
@@ -241,6 +242,8 @@ export function undoing(ctx: EngineContext) {
         write: () => {
           // The member's setting again, inside the write (turned off meanwhile: nothing written).
           if (undoNeedsSetting && ctx.deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
+          const unmet = rulesRefusal(records, { type: row.type, before: now.fields, after: nextFields, by: actor, gives: () => false })
+          if (unmet) return unmet
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, latest)) return false
           // One of the turn's `AI_ASKED_PER_TURN`, taken with the write (a write refused gives it back).
           if (askedTurn && !records.takeAskedAction(member.userId, askedTurn.tokenId, AI_ASKED_PER_TURN)) throw new AskedLimitReached()
