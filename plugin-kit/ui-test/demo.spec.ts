@@ -21,6 +21,10 @@ const read = (() => { const loaded = loadPlugin(dir, data); return readDemoScrip
 if (!read.ok) throw new Error(read.problems.join('\n'))
 const steps = read.script.steps.length
 const hasAi = read.script.steps.some(s => s.ai)
+const hasRuns = read.script.runs.length > 0
+/** AI runs play between a press and what it shows: a step may wait for a few of them. */
+const settleMs = hasRuns ? 40_000 : 10_000
+test.beforeEach(() => { test.setTimeout(hasRuns ? 240_000 : 30_000) })
 
 /** Export the demo to a file and open it as a client would; every request and console error is kept. */
 async function openDemo(page: Page, from = { dir, data }) {
@@ -42,8 +46,8 @@ async function openDemo(page: Page, from = { dir, data }) {
 }
 
 const stepIs = async (page: Page, i: number) => {
-  await expect(page.locator('#step-count')).toHaveText(`${i + 1} / ${steps}`)
-  await expect(page.locator('#check')).toHaveAttribute('data-state', 'ok', { timeout: 10_000 })
+  await expect(page.locator('#step-count')).toHaveText(`${i + 1} / ${steps}`, { timeout: settleMs })
+  await expect(page.locator('#check')).toHaveAttribute('data-state', 'ok', { timeout: settleMs })
 }
 
 test('台本どおりに［次へ］だけで最後まで進み、どの手順でも画面が台本と合う', async ({ page }) => {
@@ -62,12 +66,17 @@ test('光っているボタンを見る人が自分で押しても、台本ど�
   const frame = page.frameLocator('#frame')
   for (let i = 0; i < steps; i++) {
     await stepIs(page, i)
-    if (read.ok && read.script.steps[i].press) {
-      // Every button the script names glows, once, for the viewer to press.
-      const target = frame.locator('[data-acb-demo-target]')
-      await expect(target).toHaveCount(1)
+    const step = read.ok ? read.script.steps[i] : null
+    if (step?.press || step?.consult) {
+      // Every button the script names glows, once, for the viewer to press: on the screen, on the core's sheet
+      // (outside the screen) or among the side consult's questions.
+      const target = step.press && 'sheet' in step.press ? page.locator('#sheet [data-acb-demo-target]')
+        : step.consult ? page.locator('#consult [data-acb-demo-target]')
+          : frame.locator('[data-acb-demo-target]')
+      await expect(target).toHaveCount(1, { timeout: settleMs })
+      await expect(target).toBeEnabled()
       await target.click()
-      await expect(page.locator('#check')).toHaveText(/台本どおりです/, { timeout: 10_000 })
+      await expect(page.locator('#check')).toHaveText(/台本どおりです/, { timeout: settleMs })
     }
     await page.getByRole('button', { name: i === steps - 1 ? 'おしまい' : '次へ' }).click()
   }
@@ -85,6 +94,33 @@ test('AI の出力（記録）を使う手順は、記録だと分かる印を�
     await page.getByRole('button', { name: '次へ' }).click()
   }
   throw new Error('AI の出力（記録）の印が一度も出ませんでした')
+})
+
+test('AI の実行: 送る前の確かめは画面の外の本体の窓に出て、開いている間は画面を押せず、何も外へ送らない', async ({ page }) => {
+  const at = read.ok ? read.script.steps.findIndex(s => s.press && 'sheet' in s.press) : -1
+  test.skip(at < 0, '台本に本体の確かめの窓を押す手順がありません')
+  const { requests, errors } = await openDemo(page)
+  for (let i = 0; i < at; i++) { await stepIs(page, i); await page.getByRole('button', { name: '次へ' }).click() }
+  await expect(page.locator('#sheet-wrap')).toBeVisible({ timeout: settleMs })
+  // The sheet is the page's, never inside the plugin's frame; the frame cannot be pressed meanwhile.
+  await expect(page.frameLocator('#frame').locator('#sheet')).toHaveCount(0)
+  expect(await page.locator('#frame').evaluate(f => (f as HTMLIFrameElement).inert)).toBe(true)
+  await expect(page.locator('#sheet')).toContainText('何も送りません')
+  // ［やめる］ only closes it: the run still waits, and nothing was sent.
+  await page.locator('#sheet-cancel').click()
+  await expect(page.locator('#sheet-wrap')).toBeHidden()
+  expect(await page.locator('#frame').evaluate(f => (f as HTMLIFrameElement).inert)).toBe(false)
+  expect(errors).toEqual([])
+  expect(requests).toEqual([])
+})
+
+test('横の相談は、台本に書いた答えだけを、画面の横に出す', async ({ page }) => {
+  test.skip(!read.ok || read.script.consult.length === 0, '台本に consult がありません')
+  await openDemo(page)
+  const first = read.ok ? read.script.consult[0] : null
+  await page.locator('#consult-asks button', { hasText: first!.q }).first().click()
+  await expect(page.locator('#consult-log .consult-a').last()).toHaveText(first!.a)
+  await expect(page.frameLocator('#frame').locator('body')).not.toContainText(first!.a)
 })
 
 test('感想は画面ごとに残り、JSON のファイルとして手元に書き出される（どこにも送らない）', async ({ page }) => {
