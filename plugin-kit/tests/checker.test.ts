@@ -100,18 +100,21 @@ test('ui-op: a screen calling an op the bridge does not have', () => {
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
 })
 
+/** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */
+const BRIDGE_1: Array<[string | RegExp, string]> = [['bridge: 3', 'bridge: 1'], [/# 業務の関数（表）[\s\S]*?\n(?=steps:)/, '']]
+
 test('ui-op: an op of bridge 2 on a screen of bridge 1 (an older app would show the screen and refuse the call)', () => {
   const call = "window.acb.call('me.roles', {}); window.acb.call('records.query'"
-  const one = variant({ 'ui/index.js': [["window.acb.call('records.query'", call]] })
+  const one = variant({ 'ui/index.js': [["window.acb.call('records.query'", call]], 'plugin.yaml': BRIDGE_1 })
   assert.ok(errors(one.findings, 'ui-op').some(f => f.message.includes('me.roles') && f.message.includes('bridge: 2')), JSON.stringify(one.findings))
-  const two = variant({ 'ui/index.js': [["window.acb.call('records.query'", call]], 'plugin.yaml': [['bridge: 1', 'bridge: 2']] })
+  const two = variant({ 'ui/index.js': [["window.acb.call('records.query'", call]], 'plugin.yaml': [...BRIDGE_1, ['bridge: 1', 'bridge: 2']] })
   assert.ok(!errors(two.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(two.findings))
 })
 
 test('ui-op: a bridge-2 op through an optional call, or in a second ops comment, is flagged too', () => {
-  const optional = variant({ 'ui/index.js': [["window.acb.call('records.query'", "window.acb.call?.('me.roles', {}); window.acb.call('records.query'"]] })
+  const optional = variant({ 'ui/index.js': [["window.acb.call('records.query'", "window.acb.call?.('me.roles', {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
   assert.ok(errors(optional.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(optional.findings))
-  const twice = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query\n// acb-kit ops: me.roles\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]] })
+  const twice = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query\n// acb-kit ops: me.roles\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
   assert.ok(errors(twice.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(twice.findings))
 })
 

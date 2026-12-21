@@ -5,12 +5,15 @@
  * function's tests.
  */
 import { strict as assert } from 'node:assert'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { quickJsEngine, packageFunctions } from '../src/compute-engine'
 import { runComputeSteps } from '../src/compute-cases'
 import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
-import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { SAMPLE_DATA, SAMPLE_DIR, createPlugin } from '../src/create'
 import { parseCase } from '../src/real/cases'
 import { runCompute, type ComputeEngine, type PluginCompute } from '../src/contract'
 
@@ -106,4 +109,17 @@ steps:
   const results = await runComputeSteps(loaded, [parsed.value])
   assert.deepEqual(results.map(r => r.pass), [true, true, false])
   assert.match(results[2].problems[0], /^answer: \{"order":\[\]\} のはずが \{"order":\[/)
+})
+
+test('見本から作るプラグインは、出ているアプリが読める橋の版で始まる（見本の業務の関数は見本に残る）', () => {
+  const into = mkdtempSync(join(tmpdir(), 'acb-kit-create-'))
+  try {
+    const { dir } = createPlugin('my-sales', '試し', into)
+    const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8')
+    assert.match(yaml, /^ {2}bridge: 1$/m)
+    assert.doesNotMatch(yaml, /compute|discount_approval/)
+    assert.match(readFileSync(join(SAMPLE_DIR, 'plugin.yaml'), 'utf8'), /discount_approval/)
+  } finally {
+    rmSync(into, { recursive: true, force: true })
+  }
 })
