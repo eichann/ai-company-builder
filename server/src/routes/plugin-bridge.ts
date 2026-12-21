@@ -25,8 +25,9 @@ const { operationsDoor } = services
 const BridgeCall = z.object({
   pluginId: z.string().min(1).max(40),
   version: z.string().min(1).max(20),
-  op: z.string().min(1).max(64),
-  args: z.record(z.string(), z.unknown()),
+  // Their shape is the door's to tell (UNKNOWN_OP, BAD_REQUEST).
+  op: z.string(),
+  args: z.unknown().optional(),
 }).strict()
 
 const callLimit = bodyLimit({ maxSize: MAX_BRIDGE_REQUEST_BYTES, onError: c => c.json(bridgeArgsRefusal({ kind: 'size' }).body, 413) })

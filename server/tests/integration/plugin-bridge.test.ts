@@ -413,8 +413,17 @@ describe('the ledger', () => {
     const bad = await call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'files.read', args: {} })
     expect(bad).toEqual({ status: 400, body: { error: 'unknown op', code: 'UNKNOWN_OP' } })
     const large = (args: Json) => call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'approvals.request', args })
-    // Too large as arguments, and as a whole request (never read into memory).
-    for (const n of [64_000, 300_000]) expect(await large({ recordId: deal, operation: 'update_deal', input: { note: 'x'.repeat(n) } })).toEqual({ status: 413, body: { error: 'args too large', code: 'BAD_REQUEST' } })
+    const TOO_LARGE = { status: 413, body: { error: 'args too large', code: 'BAD_REQUEST' } }
+    expect(await large({ recordId: deal, operation: 'update_deal', input: { note: 'x'.repeat(64_000) } })).toEqual(TOO_LARGE)
+    // The whole request over its limit is refused before it is read: not even the op is told.
+    expect(await call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'files.read', args: { x: 'x'.repeat(300_000) } })).toEqual(TOO_LARGE)
+    // No arguments, another shape, and a key a plain object would drop.
+    const raw = async (args: string) => {
+      const res: Response = await app.request(`/api/companies/${CO}/plugin-bridge`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: `{"pluginId":"sample-flow","version":"0.2.0","op":"me.roles"${args}}` })
+      return { status: res.status, body: await res.json() as Json }
+    }
+    for (const args of ['', ',"args":null', ',"args":[]']) expect(await raw(args)).toEqual({ status: 400, body: { error: 'args must be an object', code: 'BAD_REQUEST' } })
+    expect(await raw(',"args":{"__proto__":{"a":1}}')).toEqual({ status: 400, body: { error: 'unknown keys', code: 'BAD_REQUEST' } })
     // The widest arguments within the limit pass the size check.
     expect((await large({ recordId: deal, operation: 'nope', input: { note: 'あ'.repeat(63_000) } })).status).toBe(403)
   })

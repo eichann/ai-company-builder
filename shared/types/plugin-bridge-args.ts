@@ -2,7 +2,8 @@
  * The arguments of each op of a plugin screen's bridge, one copy: the server's door refuses by it
  * (services/operations/door.ts), and the app and the plugin kit read a call with it before sending. Exactly these
  * keys, so a screen cannot slip in anything the list does not name (an actor, provenance, attachments, another
- * plugin). What a value means (types, `via`, the person's rights) is the operation's own. Pure.
+ * plugin). A server sees a value only as JSON made it (NaN is null there, a hole in a list too): that a value is the
+ * same after JSON is the sender's to check, before it sends. What a value means (types, `via`, the person's rights) is the operation's own. Pure.
  */
 import { RECORD_ID_RE } from '../core/records'
 import { normalizeRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT } from '../core/record-types'
@@ -122,9 +123,9 @@ export function bridgeArgKeys(op: PluginBridgeOp): { keys: readonly string[]; re
   return { keys: Object.keys(a.checks), required: a.required }
 }
 
-/** What is wrong with a call's arguments, told from the arguments alone (no company, record or right was looked at). */
+/** What is wrong with a call's arguments, told from the arguments alone (no grant, record or right was looked at). */
 export type BridgeArgsProblem =
-  | { kind: 'shape' | 'size' }
+  | { kind: 'shape' | 'json' | 'size' }
   | { kind: 'unknown-keys'; keys: string[] }
   /** `key`: one of the op's own argument names (missing, or its value of another shape). */
   | { kind: 'value'; key: string }
@@ -132,7 +133,7 @@ export type BridgeArgsProblem =
 export function bridgeArgsProblem(op: PluginBridgeOp, args: unknown): BridgeArgsProblem | null {
   if (!isObj(args)) return { kind: 'shape' }
   let size = 0
-  try { size = JSON.stringify(args).length } catch { return { kind: 'shape' } }
+  try { size = JSON.stringify(args).length } catch { return { kind: 'json' } }
   if (size > MAX_BRIDGE_ARGS_CHARS) return { kind: 'size' }
   const { required, checks } = BRIDGE_ARGS[op]
   const names = Object.keys(checks)
@@ -144,6 +145,6 @@ export function bridgeArgsProblem(op: PluginBridgeOp, args: unknown): BridgeArgs
 
 /** The refusal of a problem, for a screen's author: the argument's own name at most, never what the call gave. */
 export function bridgeArgsRefusal(p: BridgeArgsProblem): { kind: 'bad-request' | 'too-large'; body: { error: string; code: 'BAD_REQUEST' } } {
-  const error = p.kind === 'value' ? p.key : p.kind === 'size' ? 'args too large' : p.kind === 'shape' ? 'args must be an object' : 'unknown keys'
+  const error = p.kind === 'value' ? p.key : p.kind === 'size' ? 'args too large' : p.kind === 'shape' ? 'args must be an object' : p.kind === 'json' ? 'args must be JSON' : 'unknown keys'
   return { kind: p.kind === 'size' ? 'too-large' : 'bad-request', body: { error, code: 'BAD_REQUEST' } }
 }

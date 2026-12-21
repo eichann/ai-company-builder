@@ -70,7 +70,7 @@ describe('画面の呼び出しの形の違いは、会社も記録も見る前�
       for (const value of bad[key]) expect(await call(op, { ...good, [key]: value }), `${key}: ${JSON.stringify(value)}`).toEqual(badRequest(key))
     }
     for (const key of required) {
-      const { [key]: _, ...rest } = good
+      const rest = Object.fromEntries(Object.entries(good).filter(([k]) => k !== key))
       expect(await call(op, rest), `without ${key}`).toEqual(badRequest(key))
     }
     // What the call gave is never answered back, not even its key.

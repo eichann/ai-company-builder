@@ -7,7 +7,7 @@
  *     → 200 { success: true, data: <the op's answer> } (approvals.request: 202)
  *     → 403 PLUGIN_BRIDGE_REFUSED (one answer for every reason the bridge refuses)
  *     → 400 UNKNOWN_OP (no such op) · BAD_REQUEST (`error`: the argument, plugin-bridge-args.ts) · 413 (too large):
- *       what the call alone shows, before the company or a record is looked at
+ *       what the call alone shows, before the plugin's grant or a record is looked at
  *     → 400 { error: 'Invalid request body' } (not this shape)
  *     → the op's own refusal once the bridge let it through (VERSION_CONFLICT, NOT_ALLOWED…)
  *
@@ -99,5 +99,5 @@ export interface PluginBridgeRequest {
   args: Record<string, unknown>
 }
 
-/** The bridge's one refusal: it does not tell a plugin that is off, stopped, changed or not here from an op, type, record or action it may not reach. */
+/** The bridge's one refusal: it does not tell a plugin that is off, stopped, changed or not here from a type, record or action it may not reach. */
 export const PLUGIN_BRIDGE_REFUSED = { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } as const

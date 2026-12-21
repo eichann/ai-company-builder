@@ -155,6 +155,9 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     expect(flowErrors(['  bridge: 1\n', '  bridge: 1\n  connect: [https://api.example]\n'])).toMatch(/通信できません/)
     expect(flowErrors(['state_group: mine }', 'state_group: mine, entry: ui/peek.html }'])).toMatch(/のぞき見は本体が描きます/)
     expect(flowErrors(['  bridge: 1\n', '  bridge: 4\n'])).toMatch(/bridge は橋の版/)
+    // What the screen needs of the app itself: a whole number from 1.
+    for (const app of ['0', '1.5', '"2"', '1000', 'true']) expect(flowErrors(['  bridge: 1\n', `  bridge: 1\n  app: ${app}\n`]), app).toMatch(/ui の app は/)
+    expect(flowErrors(['  bridge: 1\n', '  bridge: 1\n  app: 2\n'])).toBe('')
     // Bridge 2 (its new ops) is a version this build speaks.
     expect(flowErrors(['  bridge: 1\n', '  bridge: 2\n'])).toBe('')
     // A procedure is a file of the package; which company Skill replaces it is not the declaration's.

@@ -195,7 +195,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
   async function call(caller: Caller, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
     const op = listedFor(caller.surface, name)
     if (caller.surface === 'bridge') {
-      // Told apart, for a screen's author: only what the call itself shows, before the company or a record is looked at.
+      // Told apart, for a screen's author: only what the call itself shows, before the grant or a record is looked at.
       if (!op) return unknownOp()
       const problem = bridgeArgsProblem(op.name as PluginBridgeOp, args)
       if (problem) return { ok: false, ...bridgeArgsRefusal(problem) }
@@ -216,7 +216,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
   // (tests/unit/door-paths.test.ts).
   return {
     /** A plugin screen's bridge call (POST /plugin-bridge): the member, as the plugin version the frame runs. */
-    bridge(asked: Member, req: { pluginId: string; version: string; op: string; args: Record<string, unknown> }) {
+    bridge(asked: Member, req: { pluginId: string; version: string; op: string; args?: unknown }) {
       return call({ surface: 'bridge', member: asked, who: HUMAN, plugin: { id: req.pluginId, version: req.version } }, req.op, req.args)
     },
     /**
