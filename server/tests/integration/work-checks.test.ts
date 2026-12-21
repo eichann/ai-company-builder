@@ -1,0 +1,121 @@
+/**
+ * 任せた仕事's check (概念の棚卸し 12-21 2-8, owner decision 7), over the composed services (the real run core and record engine):
+ * a work whose checker is another member asks them with one やること, theirs alone; its 完了 ends the work. A work its requester
+ * checks makes none. Each test names the decision it guards; each guard was broken once and its test failed.
+ */
+import { describe, it, expect, beforeAll, vi } from 'vitest'
+
+vi.mock('../../src/lib/auth', () => ({
+  getUserFromRequest: vi.fn().mockResolvedValue(null),
+  getUsersByIds: vi.fn().mockReturnValue(new Map()),
+  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
+}))
+import { db, initDatabase } from '../../src/db'
+import { createServices } from '../../src/composition'
+import { fakeCloudRunnerStarter } from '../helpers/fake-cloud-runner-starter'
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any
+const CO = 'wc-co'
+const TS = '2026-12-21T00:00:00.000Z'
+const owner = { companyId: CO, userId: 'wc-owner', role: 'owner' as const }
+const alice = { companyId: CO, userId: 'wc-alice', role: 'member' as const }
+const bob = { companyId: CO, userId: 'wc-bob', role: 'member' as const }
+const starter = fakeCloudRunnerStarter(() => ({ accepted: true, runnerId: 'runner-wc-alice', externalStartId: 'start-1' }))
+const { works, aiRuns, records, recordEngine } = createServices(db, undefined, { cloudRunnerStarter: starter })
+
+const ok = <T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T => {
+  if (!r.ok) throw new Error(JSON.stringify(r.body))
+  return r.value
+}
+/** A work of alice's, run once by her cloud runner to its end. */
+async function finished(checker: string | null, title = '競合の比較表'): Promise<Json> {
+  const w = ok(await works.create(alice, { title, goal: '競合を比べる', inputs: [], doneWhen: '表がある', place: 'cloud', kind: 'company', source: 'chat', confirm: true, checker })) as Json
+  const { run } = ok(await aiRuns.claimCloudWork(alice, w.id, 'runner-wc-alice'))
+  ok(aiRuns.finish(alice, run.id, { generation: run.generation, outcome: 'done', result: 'A社の利益率は秘密の数字です' }, 'cloud-runner'))
+  return ok(works.get(alice, w.id))
+}
+const taskIdOf = (workId: string) => (db.prepare('SELECT check_task_id AS t FROM ai_works WHERE company_id = ? AND id = ?').get(CO, workId) as { t: string | null }).t
+const taskState = (id: string) => db.prepare('SELECT state, version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json
+const human = (userId: string) => ({ id: userId, kind: 'human' as const, source: null })
+
+beforeAll(async () => {
+  initDatabase()
+  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, owner.userId, TS, TS)
+  for (const m of [owner, alice, bob]) db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, CO, m.role, TS, TS)
+  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
+  ensureCompanyScope(db, CO)
+  db.prepare("INSERT INTO record_settings (company_id, enabled, updated_by, updated_at) VALUES (?, 1, ?, ?) ON CONFLICT (company_id) DO UPDATE SET enabled = 1").run(CO, owner.userId, TS)
+  await records.refreshIndex(owner)
+})
+
+describe('確かめが要る任せた仕事（確かめる人が別の人）は、その人のやることとつながり、完了で終わる', () => {
+  it('できあがると確かめる人だけのやることが1つでき、できたものの中身は入らない', async () => {
+    const w = await finished(bob.userId)
+    expect(w.state).toBe('check')
+    const id = taskIdOf(w.id) as string
+    const seen = ok(await records.get(bob, id)) as Json
+    expect(seen.record).toMatchObject({ title: '確かめる：競合の比較表' })
+    expect(JSON.stringify([seen, taskState(id)])).not.toContain('秘密の数字')
+    expect(JSON.parse(taskState(id).fields)).toMatchObject({ assignee: bob.userId, requested_by: bob.userId })
+    // The requester and the owner do not read it: it is the checker's own.
+    expect((await records.get(alice, id)).ok).toBe(false)
+    expect((await records.get(owner, id)).ok).toBe(false)
+  })
+
+  it('確かめる人が完了にすると、仕事も終わる（まだ終わっていない仕事の数からも外れる）', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    ok(await recordEngine.act(bob, human(bob.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'done', line: '確認が済みました。', result: 'A社の利益率は秘密の数字です' })
+  })
+
+  it('頼んだ本人が確かめる仕事では、やることを作らない', async () => {
+    const w = await finished(null)
+    expect(w.state).toBe('check')
+    expect(taskIdOf(w.id)).toBeNull()
+  })
+
+  it('確かめる前に止めた仕事のやることは下げる。済んだやることは触らない', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    ok(works.stop(alice, w.id))
+    expect(taskState(id).state).toBe('dismissed')
+    const other = await finished(bob.userId)
+    const otherTask = taskIdOf(other.id) as string
+    ok(await recordEngine.act(bob, human(bob.userId), otherTask, 'dismiss', { expectedVersion: taskState(otherTask).version }))
+    const version = taskState(otherTask).version
+    ok(works.stop(alice, other.id))
+    expect(taskState(otherTask)).toMatchObject({ state: 'dismissed', version })
+  })
+
+  it('ほかのやることを完了にしても、仕事は動かない', async () => {
+    const w = await finished(bob.userId)
+    works.checkActed(CO, { type: 'task', entry: { recordId: 'task-somebodyelse00', toState: 'done' } })
+    works.checkActed(CO, { type: 'task', entry: { recordId: taskIdOf(w.id) as string, toState: 'in_progress' } })
+    expect(ok(works.get(alice, w.id)).state).toBe('check')
+  })
+
+  it('完了の知らせを取りこぼしても、次の見回りで仕事が終わる', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    db.prepare("UPDATE record_state SET state = 'done', version = version + 1 WHERE company_id = ? AND record_id = ?").run(CO, id)
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).state).toBe('done')
+  })
+
+  it.each([
+    ['会社が記録を使わない', () => db.prepare('UPDATE record_settings SET enabled = 0 WHERE company_id = ?').run(CO), () => db.prepare('UPDATE record_settings SET enabled = 1 WHERE company_id = ?').run(CO)],
+    ['確かめる人が「やること」を使わない', () => db.prepare('INSERT INTO member_record_switches (company_id, user_id, choices, updated_at) VALUES (?, ?, ?, ?)').run(CO, bob.userId, JSON.stringify({ tasks: 'off' }), TS), () => db.prepare('DELETE FROM member_record_switches WHERE company_id = ?').run(CO)],
+  ])('%s なら、やることは作らず、仕事は「確かめる仕事」に残る', async (_name, off, on) => {
+    off()
+    try {
+      const w = await finished(bob.userId)
+      expect(w.state).toBe('check')
+      expect(taskIdOf(w.id)).toBeNull()
+      expect(ok(works.list(bob, 'check')).works.map((x: Json) => x.id)).toContain(w.id)
+    } finally { on() }
+  })
+})
