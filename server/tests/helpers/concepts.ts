@@ -221,15 +221,16 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'operations-door', label: '業務の操作の口', area: 'operations', tables: [],
     definition: '業務の操作の一覧と、その入口（プラグインの橋・スマホ）。操作の中身は持ち主の区画の道具。',
   },
+  {
+    id: 'compute', label: '業務の関数', area: 'operations', ops: ['compute'], tables: [],
+    definition: 'プラグインが宣言した表・関数で、渡した値から答えを出す。記録は変えない（確定の時の計算し直しと保存は #1379）。',
+    differsFrom: { 'approved-content': '「計算の答えが同じ」ことを守る。承認した中身が変わっていないことは fixed_payloads。' },
+  },
   // ── 予定（まだ表も操作もない） ──
   {
     id: 'run-events', label: '実行のできごと（画面向け）', area: null, tables: [],
     definition: '実行の様子を画面へ伝える契約（尋ねる・確かめる・見せる・成果物・終わり、#1368）。runs.* が入る時に持ち主を決める。',
     differsFrom: { 'ai-runs': 'finished で実行は終わり。ai_run_events の finished とは意味が違う（棚卸し 2-5）。' },
-  },
-  {
-    id: 'compute', label: '業務の関数', area: null, tables: [],
-    definition: 'プラグインの関数を囲いの中で計算し、確定の時にもう一度計算して確かめる（#1373・#1379）。表と操作が入る時に持ち主を決める。',
   },
   {
     id: 'deliverables', label: '成果物', area: null, tables: [],
@@ -240,7 +241,7 @@ export const CONCEPTS: readonly Concept[] = [
 ]
 
 /** Where an operation's tools come from (its `source`) → the area that provides them. */
-export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works' }
+export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations' }
 
 /**
  * Files that write tables whose area is not the area of a service with the same name. Every other writer is an
