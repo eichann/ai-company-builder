@@ -13,6 +13,48 @@ const FINAL = "('done', 'stopped', 'dropped')"
  */
 const CLOUD_WAIT_COLUMN = "cloud_wait TEXT CHECK (cloud_wait IS NULL OR (length(cloud_wait) BETWEEN 1 AND 40 AND cloud_wait NOT GLOB '*[^A-Z_]*'))"
 
+/**
+ * A work's turns (クラウド実行 付録F 「計算は使い捨て、会話は続く」): the member's follow-ups (［続けて頼む］), and what each turn
+ * before the present one made — moved here from the work when the next one is asked, so a word is in one place only (the
+ * present result is the work's own). Turn 1 is the work's own request (`request` null: its goal). They are the work's text:
+ * read by its rule (services/works `view`), kept, archived and erased with it.
+ */
+const workTurnSchema = `
+    CREATE TABLE IF NOT EXISTS ai_work_turns (
+      company_id TEXT NOT NULL,
+      work_id TEXT NOT NULL,
+      turn INTEGER NOT NULL CHECK (turn >= 1),
+      request TEXT,
+      result TEXT,
+      asked_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, work_id, turn),
+      FOREIGN KEY (company_id, work_id) REFERENCES ai_works(company_id, id) ON DELETE CASCADE,
+      CHECK ((turn = 1) = (request IS NULL))
+    );
+    CREATE TRIGGER IF NOT EXISTS ai_work_turns_fixed BEFORE UPDATE ON ai_work_turns
+      WHEN NEW.company_id IS NOT OLD.company_id OR NEW.work_id IS NOT OLD.work_id OR NEW.turn IS NOT OLD.turn
+        OR NEW.request IS NOT OLD.request OR NEW.asked_at IS NOT OLD.asked_at OR OLD.result IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'ai_work_turns: what a turn asked or made never changes'); END;
+`
+
+/**
+ * The conversation a member's runner keeps for a work, as the runner calls it (an opaque id; the conversation itself never
+ * comes here): the last one only. It hangs on the member's runner number (db/schema/member-runners.ts), so it ends with it
+ * whichever way that goes — disconnected, left, the company deleted — and nothing here then says the work can be continued.
+ */
+const workConversationSchema = `
+    CREATE TABLE IF NOT EXISTS ai_work_conversations (
+      company_id TEXT NOT NULL,
+      work_id TEXT NOT NULL,
+      runner_id TEXT NOT NULL REFERENCES ai_cloud_member_runners(runner_id) ON DELETE CASCADE,
+      conversation_id TEXT NOT NULL,
+      kept_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, work_id),
+      FOREIGN KEY (company_id, work_id) REFERENCES ai_works(company_id, id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_work_conversations_runner ON ai_work_conversations(runner_id);
+`
+
 export const workSchema = `
     CREATE TABLE IF NOT EXISTS ai_works (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -46,6 +88,8 @@ export const workSchema = `
       ${CLOUD_WAIT_COLUMN},
       -- The やること its checker (another member) got when it was finished (records, type task): its 完了 ends the work.
       check_task_id TEXT CHECK (check_task_id IS NULL OR length(check_task_id) BETWEEN 6 AND 120),
+      -- Which turn it is on (クラウド実行 付録F): 1, then one more for each ［続けて頼む］ (ai_work_turns keeps each).
+      turn INTEGER NOT NULL DEFAULT 1 CHECK (turn >= 1),
       -- Moves by one on every change: a press names the version it saw.
       version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
       created_at TEXT NOT NULL,
@@ -65,7 +109,13 @@ export const workSchema = `
     CREATE TRIGGER IF NOT EXISTS ai_works_final BEFORE UPDATE ON ai_works
       WHEN OLD.state IN ${FINAL}
       BEGIN SELECT RAISE(ABORT, 'ai_works: a finished work never changes'); END;
-`
+${workTurnSchema}${workConversationSchema}`
+
+/** クラウド実行 付録F: which turn a work is on (a column added to a table that may exist already). Idempotent. */
+export function migrateWorkTurn(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(ai_works)').all() as Array<{ name: string }>).map(c => c.name))
+  if (cols.size > 0 && !cols.has('turn')) conn.exec('ALTER TABLE ai_works ADD COLUMN turn INTEGER NOT NULL DEFAULT 1 CHECK (turn >= 1)')
+}
 
 /** Columns added to a table that may exist already (idempotent): what the cloud made (クラウド実行), and why it did not take a work. */
 export function migrateWorkResult(conn: Database.Database): void {

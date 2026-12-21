@@ -134,10 +134,10 @@ export const CONCEPTS: readonly Concept[] = [
   },
   // ── 任せた仕事 ──
   {
-    id: 'works', label: '任せた仕事', area: 'works', ops: ['works'], tables: ['ai_works'],
-    definition: '相談から切り出した1件の頼みごと（目的・読むもの・終わりの条件・確かめる人）。',
+    id: 'works', label: '任せた仕事', area: 'works', ops: ['works'], tables: ['ai_works', 'ai_work_turns', 'ai_work_conversations'],
+    definition: '相談から切り出した1件の頼みごと（目的・読むもの・終わりの条件・確かめる人）と、［続けて頼む］の回（何回目の依頼に何ができたか）。',
     differsFrom: {
-      'ai-runs': '頼みごとそのもの。預かり・世代・期限・失敗の行き先は ai_runs（対象 work）が持ち、works は「実行してよいか」と結果だけを答える（棚卸し 2-1）。',
+      'ai-runs': '頼みごとそのもの。預かり・世代・期限・失敗の行き先は ai_runs（対象 work）が持ち、works は「実行してよいか」と結果だけを答える（棚卸し 2-1）。回（turn）は依頼の番号で、世代でも失敗の数でもない。runner_attempt_id は実行係が付ける id で、回数ではない（棚卸し 2-7）。',
       'outside-works': '外の仕事は、業務プラグインが外のサービスの1件に紐づけて持つ下書き。名前だけが似ている。',
     },
   },

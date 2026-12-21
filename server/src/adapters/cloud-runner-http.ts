@@ -87,6 +87,14 @@ export function httpCloudRunner(setup: CloudRunnerSetup, numbers: RunnerNumbers,
       return { accepted: false, code, ...(until ? { quotaWaitUntil: until } : {}) }
     },
 
+    async conversationKept(companyId, userId, workId, conversationId) {
+      const runnerId = numbers.of(companyId, userId)
+      if (runnerId === null) return false
+      const a = await post('/status', { token: token('status', runnerId, companyId, userId), conversation: { work: workId, id: conversationId } }).catch(() => null)
+      // A runner that does not know the question leaves it out.
+      return typeof a?.conversationKept === 'boolean' ? a.conversationKept : null
+    },
+
     async connectLink(companyId, userId, label) {
       const t = token('connect', numbers.make(companyId, userId), companyId, userId, { label: label.slice(0, 80) || 'あなた' })
       return `${base}/connect#t=${t}`

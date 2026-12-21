@@ -24,6 +24,7 @@ const TS = '2026-12-21T00:00:00.000Z'
 const owner = { companyId: CO, userId: 'wc-owner', role: 'owner' as const }
 const alice = { companyId: CO, userId: 'wc-alice', role: 'member' as const }
 const bob = { companyId: CO, userId: 'wc-bob', role: 'member' as const }
+vi.stubEnv('CLOUD_RUNNER_FOLLOW_UPS', 'on')
 const starter = fakeCloudRunnerStarter(() => ({ accepted: true, runnerId: 'runner-wc-alice', externalStartId: 'start-1' }))
 const { works, aiRuns, records, recordEngine } = createServices(db, undefined, { cloudRunnerStarter: starter })
 
@@ -35,7 +36,7 @@ const ok = <T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T => {
 async function finished(checker: string | null, title = '競合の比較表'): Promise<Json> {
   const w = ok(await works.create(alice, { title, goal: '競合を比べる', inputs: [], doneWhen: '表がある', place: 'cloud', kind: 'company', source: 'chat', confirm: true, checker })) as Json
   const { run } = ok(await aiRuns.claimCloudWork(alice, w.id, 'runner-wc-alice'))
-  ok(aiRuns.finish(alice, run.id, { generation: run.generation, outcome: 'done', result: 'A社の利益率は秘密の数字です' }, 'cloud-runner'))
+  ok(aiRuns.finish(alice, run.id, { generation: run.generation, outcome: 'done', result: 'A社の利益率は秘密の数字です', conversation: 'conv-turn-1' }, 'cloud-runner'))
   return ok(works.get(alice, w.id))
 }
 const taskIdOf = (workId: string) => (db.prepare('SELECT check_task_id AS t FROM ai_works WHERE company_id = ? AND id = ?').get(CO, workId) as { t: string | null }).t
@@ -46,6 +47,7 @@ beforeAll(async () => {
   initDatabase()
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, owner.userId, TS, TS)
   for (const m of [owner, alice, bob]) db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, CO, m.role, TS, TS)
+  db.prepare('INSERT INTO ai_cloud_member_runners (company_id, user_id, runner_id, created_at) VALUES (?, ?, ?, ?)').run(CO, alice.userId, 'runner-wc-alice', TS)
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
   ensureCompanyScope(db, CO)
   db.prepare("INSERT INTO record_settings (company_id, enabled, updated_by, updated_at) VALUES (?, 1, ?, ?) ON CONFLICT (company_id) DO UPDATE SET enabled = 1").run(CO, owner.userId, TS)
@@ -93,6 +95,30 @@ describe('確かめが要る任せた仕事（確かめる人が別の人）は�
     const version = taskState(otherTask).version
     ok(works.stop(alice, other.id))
     expect(taskState(otherTask)).toMatchObject({ state: 'dismissed', version })
+  })
+
+  it('確かめる前に［続けて頼む］と、前のやることは下がり、次のできあがりで新しく1つできる', async () => {
+    const w = await finished(bob.userId)
+    const first = taskIdOf(w.id) as string
+    ok(await works.followUp(alice, w.id, { version: w.version, note: '価格の列も足して' }))
+    expect(taskState(first).state).toBe('dismissed')
+    expect(taskIdOf(w.id)).toBeNull()
+    const { run } = ok(await aiRuns.claimCloudWork(alice, w.id, 'runner-wc-alice'))
+    ok(aiRuns.finish(alice, run.id, { generation: 1, outcome: 'done', result: 'v2', turn: 2, continued: 'conv-turn-1' }, 'cloud-runner'))
+    const second = taskIdOf(w.id) as string
+    expect(second).not.toBe(first)
+    expect(taskState(second).state).toBe('todo')
+  })
+
+  it('確かめる人が完了にした直後に止まって仕事に伝わっていなくても、続けて頼むとその完了が勝つ', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    const missed = vi.spyOn(works, 'checkActed').mockImplementation(() => {})
+    try {
+      ok(await recordEngine.act(bob, human(bob.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+    } finally { missed.mockRestore() }
+    expect(await works.followUp(alice, w.id, { version: w.version, note: '価格の列も足して' })).toMatchObject({ ok: false, body: { code: 'WORK_CHANGED' } })
+    expect(ok(works.get(alice, w.id)).state).toBe('done')
   })
 
   it('確かめる人が渡した相手が完了にしても、確かめたことにはならない。確かめる人がやり直して完了にすると終わる', async () => {

@@ -19,6 +19,9 @@ let askSent = null
 const PLACE_WORDS = { auto: 'クラウド', pc: 'このPCのみ', cloud: 'クラウド' }
 // Where a work can start right now, as the server says (`GET /me/work-start`): the page offers nothing else.
 let startPlaces = []
+// ［続けて頼む］ words being written, by work (and the version they were written on): kept while the lists are drawn again
+// (another card pressed, ［読み直す］), dropped once sent or when the work changed. In this page only, never stored.
+const followUpDrafts = new Map()
 
 function notice(text) {
   const n = $('notice')
@@ -75,8 +78,35 @@ function workCard(w) {
   if (w.state === 'draft') li.append(row('頼みたいこと', w.goal), row('何ができたら終わりか', w.doneWhen), row('動く場所', PLACE_WORDS[w.place] || ''))
   if (w.due) li.append(row('期限', w.due))
   // What the cloud made (クラウド実行): shown as text (el() sets textContent), for the requester and the one who checks it.
+  // The turns (クラウド実行 付録F, the requester's only): the follow-up asked, and while it waits or runs, what the turn before made
+  // (said to be the earlier one). The full conversation view is a later screen.
+  const turns = w.turns || []
+  const last = turns.length ? turns[turns.length - 1] : null
+  if (last && last.request && w.state !== 'check') li.append(row('続けて頼んだこと', last.request))
+  const answered = turns.filter((t) => t.result)
   if (w.result) li.append(row('できたもの', w.result))
+  else if (answered.length && w.state !== 'check') li.append(row('前回のできたもの', answered[answered.length - 1].result))
   const actions = el('div', 'actions')
+  // ［続けて頼む］: a few words under the work; it goes on in the cloud as the same conversation.
+  if (w.can.followUp) {
+    const more = el('textarea')
+    more.rows = 2
+    more.maxLength = 1000
+    more.setAttribute('aria-label', '続けて頼むこと')
+    more.placeholder = '例：価格の列も足してください'
+    const draftKey = company + ' ' + w.id + ' ' + w.version
+    more.value = followUpDrafts.get(draftKey) || ''
+    more.addEventListener('input', () => { followUpDrafts.set(draftKey, more.value) })
+    li.append(more)
+    actions.append(button('続けて頼む', 'primary', async () => {
+      const r = await op('works.continue', { workId: w.id, version: w.version, note: more.value })
+      notice(r.ok ? '続けて頼みました。' + r.data.line : r.error)
+      if (r.ok) {
+        followUpDrafts.delete(draftKey)
+        await load()
+      }
+    }))
+  }
   if (w.can.confirm) {
     actions.append(button('任せる', 'primary', async () => {
       const r = await op('works.confirm', { workId: w.id, version: w.version })
