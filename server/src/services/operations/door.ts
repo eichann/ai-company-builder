@@ -218,6 +218,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     // One case per source (a new source fails to compile until it has one); the kind is read off the operation.
     switch (op.source) {
       case 'records': if (tools.records === null) return refused(); ran = runWith(op, tools.records, input); break
+      case 'compute': if (tools.compute === null) return refused(); ran = runWith(op, tools.compute, input); break
       case 'works': if (tools.works === null) return refused(); ran = runWith(op, tools.works, input); break
       default: return unreachable(op)
     }
@@ -226,11 +227,11 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
   }
 
   /**
-   * The records tools, written once: every tool keeps to the grant's scope itself (an operation cannot reach past it
+   * The records tools, and the plugin's 業務の関数 on what the same grant hands it, written once: every tool keeps to the grant's scope itself (an operation cannot reach past it
    * by leaving a check out), and after any await asks the grant, the membership and the record again (`stillNow` /
    * `holdsNow`). `asked`: who the entrance said came; `member`: that membership as the scope read it.
    */
-  function recordsTools({ member: asked, who }: Caller, member: Member, plugin: Grant): ToolsOf['records'] {
+  function recordsTools({ member: asked, who }: Caller, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute'> {
     const caller: { member: Member; actor: ActorInput } = { member, actor: { kind: who.kind, via: { plugin: plugin.id, version: plugin.version } } }
     /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
     const recordOf = (recordId: unknown, as: Member = caller.member) => {
@@ -573,7 +574,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         return r.ok ? ok({ answer: r.value.answer }) : r
       },
     }
-    return { read, 'declared-action': act, 'approval-request': ask, compute }
+    return { records: { read, 'declared-action': act, 'approval-request': ask }, compute: { compute } }
   }
 
   /**
@@ -591,7 +592,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     const scope = grant && scopeOf(caller, grant, op)
     if (!scope) return refused()
     return run(op, parsed.data, {
-      records: scope.records ? recordsTools(caller, scope.member, scope.records) : null,
+      ...(scope.records ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null }),
       works: worksTools(scope.member, scope.workSource),
     })
   }
