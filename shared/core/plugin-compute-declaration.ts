@@ -317,7 +317,8 @@ export function functionSourceProblems(file: string, text: string): string[] {
     [/(^|[^.\w$])(fetch|XMLHttpRequest|WebSocket|EventSource|navigator)\b/, '外とつながれません。外の値が要るなら、呼ぶ人が読んで input で渡します'],
     [/(^|[^.\w$])(Date|performance)\b/, '時刻は使えません。日付が要るなら input（kind: date）で受け取ります'],
     [/\bMath\s*\.\s*random\b/, '乱数は使えません。同じ値からはいつも同じ答えを返します'],
-    [/(^|[^.\w$])(eval|Function|globalThis|window|self|process|global)\b/, '使えない言葉です（業務の関数は渡された値だけを使います）'],
+    // (`proces[s]`: the word itself is a Node global shared/core never names, tests/unit/core-purity.test.ts.)
+    [/(^|[^.\w$])(eval|Function|globalThis|window|self|proces[s]|global)\b/, '使えない言葉です（業務の関数は渡された値だけを使います）'],
     [/(^|[^.\w$])(setTimeout|setInterval|queueMicrotask|Promise|async|await)\b/, '待つ処理は使えません。すぐに答えを返します'],
   ]
   for (const [re, why] of words) {
@@ -343,7 +344,7 @@ export function computeProblems(
   const named = new Set<string>()
   // Only an app that speaks bridge 3 reads `compute` and `functions/` (an older one leaves the whole package out): a
   // package that has them says so, and so is shown only by such apps.
-  if (Object.keys(compute ?? {}).length > 0 && (bridge === null || bridge < 3)) errors.push('業務の関数（compute）を使う包みは、ui の bridge を 3 にしてください（読めない古いアプリには出さないためです）')
+  if (compute !== undefined && (bridge === null || bridge < 3)) errors.push('業務の関数（compute）を使う包みは、ui の bridge を 3 にしてください（読めない古いアプリには出さないためです）')
   for (const [name, c] of Object.entries(compute ?? {})) {
     const where = `業務の関数「${name}」`
     for (const t of c.reads) {

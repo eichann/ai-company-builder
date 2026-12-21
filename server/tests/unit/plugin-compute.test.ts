@@ -133,6 +133,9 @@ describe('業務の関数の宣言：表と関数を書け、直す所を日本�
   it('業務の関数を使う包みは橋の3版の画面（読めない古いアプリには出さない）', () => {
     const r = validatePluginPackage({ manifest: base.replace('  bridge: 3\n', '  bridge: 2\n').replace('\nupgrade:', `${DISCOUNT}\nupgrade:`), types, steps, ui })
     expect(r.ok ? [] : r.errors).toEqual(['業務の関数（compute）を使う包みは、ui の bridge を 3 にしてください（読めない古いアプリには出さないためです）'])
+    // An empty `compute` is still a key an older app cannot read.
+    const empty = validatePluginPackage({ manifest: base.replace('  bridge: 3\n', '  bridge: 2\n').replace('\nupgrade:', '\ncompute: {}\nupgrade:'), types, steps, ui })
+    expect(empty.ok).toBe(false)
   })
 
   it('表の答えは1行でも大きすぎてはいけない', () => {

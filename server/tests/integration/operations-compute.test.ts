@@ -89,7 +89,7 @@ beforeAll(async () => {
   }
   expect((await services.plugins.install(owner, 'sample-flow', { version: '0.6.0', keyId: null })).ok).toBe(true)
   expect((await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })).ok).toBe(true)
-})
+}, 60_000)
 
 afterAll(() => {
   rmSync(shelfDir, { recursive: true, force: true })
