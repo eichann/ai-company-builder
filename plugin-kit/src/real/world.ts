@@ -40,6 +40,8 @@ export interface RealWorldOptions {
   pluginDir: string
   /** The fixture (sample.json with its `real` section). */
   fixturePath: string
+  /** Other versions of the same plugin put on the shelf too (upgrade-test); the company starts on `pluginDir`'s. */
+  otherVersionDirs?: string[]
   /** Where the world's files go (default: a new folder under the system's temp folder). */
   home?: string
   log?: (line: string) => void
@@ -85,6 +87,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   if (manifest.uses && !fixture.connectorDir) throw new Error('つなぎ先を使うプラグインです: 見本データの real.connector に練習用のつなぎ先の版のフォルダを書いてください')
   if (!manifest.uses && fixture.connectorDir) throw new Error('このプラグインはつなぎ先を使いません: 見本データの real.connector を消してください')
   const connectorDir = fixture.connectorDir
+  const versionDirs = [opts.pluginDir, ...(opts.otherVersionDirs ?? [])].map(d => resolve(d))
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
   const dirs = { data: join(home, 'data'), saved: join(home, 'data-start'), shelf: join(home, 'shelf'), secrets: join(home, 'secrets') }
@@ -100,7 +103,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     writeFileSync(join(home, WORLD_MARK), `${process.pid}\n`, { mode: 0o600 })
     for (const d of [dirs.data, dirs.shelf, dirs.secrets]) mkdirSync(d, { recursive: true, mode: 0o700 })
     mkdirSync(join(dirs.data, 'repos'), { recursive: true })
-    cpSync(opts.pluginDir, join(dirs.shelf, basename(resolve(opts.pluginDir))), { recursive: true })
+    for (const dir of versionDirs) cpSync(dir, join(dirs.shelf, basename(dir)), { recursive: true })
     writeFileSync(kekFile, randomBytes(32).toString('base64'), { mode: 0o600 })
     if (connectorDir) {
       cpSync(connectorDir, join(dirs.shelf, basename(connectorDir)), { recursive: true })
@@ -130,8 +133,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     await sinkProc?.stop()
     takeRefused()
   }
-  /** The shelf's packages (`<id>@<version>`): the plugin and its connector (when it has one). */
-  const shelf = [basename(resolve(opts.pluginDir)), ...(connectorDir ? [basename(connectorDir)] : [])]
+  /** The shelf's packages (`<id>@<version>`): the plugin's versions and its connector (when it has one). */
+  const shelf = [...versionDirs.map(d => basename(d)), ...(connectorDir ? [basename(connectorDir)] : [])]
   const startAll = async () => {
     // ACB only: no practice service, and the server gets no outside address to send to (the guard still refuses any).
     sinkProc = connectorDir ? await startSink(seedFile, PRACTICE_KEY) : null

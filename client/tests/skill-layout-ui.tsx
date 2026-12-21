@@ -462,8 +462,8 @@ const api: Partial<ElectronAPI> = {
           ], done: 1, total: ROWS + 1,
         } : { groups: [], done: 0, total: 0 }),
         actions: {
-        main: { action: 'finish', title: '終える', ends: true, noteRequired: false, noteOffered: false, args: [] },
-        more: [{ action: 'cancel', title: 'やめる', ends: true, noteRequired: false, noteOffered: true, args: [] }], people: [],
+        main: { action: 'finish', title: '終える', ends: true, onlySets: false, noteRequired: false, noteOffered: false, args: [] },
+        more: [{ action: 'cancel', title: 'やめる', ends: true, onlySets: false, noteRequired: false, noteOffered: true, args: [] }], people: [],
       } },
     } }
     : recordId === RECORD_TASK.id
