@@ -276,6 +276,8 @@ describe('keeping what a reading found', () => {
     const stale = await finish(token, [FINDING], { expectedVersion: 1 })
     expect(stale.status).toBe(409)
     expect([stateNow().state, findingRows()]).toEqual(['reading', 0])
+    // A newer app asks its AI for findings only where the server says it takes them.
+    expect((await call(null, 'GET', '/api/records-ai/types', undefined, token)).body.data.meetingFindings).toBe(true)
     const old = await call(null, 'POST', `/api/records-ai/item/${meetingId}/actions/finish_reading`, { expectedVersion: stateNow().version, args: { summary_text: '研修の相談' } }, token)
     expect(old.status, old.text).toBe(200)
     expect((await see('mf-sato')).body.data.items).toEqual([])

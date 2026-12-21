@@ -680,7 +680,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     },
 
     /** Every current definition as written (an interface's old or new name alike: records.md "Interface names"). */
-    types(member: Member, runId?: string): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[]; retiredTypes?: TypeRetirements }> {
+    types(member: Member, runId?: string): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[]; retiredTypes?: TypeRetirements; meetingFindings: true }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
@@ -695,6 +695,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       const retiredTypes = retiredOf(member)
       return ok({
         types, features: featuresOf(member),
+        // This server takes 「会議で分かったこと」 with the end of a reading: a newer app asks its AI for them only then.
+        meetingFindings: true,
         ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}),
         ...(Object.keys(retiredTypes).length > 0 ? { retiredTypes } : {}),
       })
