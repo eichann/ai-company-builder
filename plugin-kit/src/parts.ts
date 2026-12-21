@@ -2,11 +2,11 @@
  * The kit's screen parts, copied into a plugin's `ui/` (the frame reads nothing outside its own package).
  *
  * A copy belongs to the plugin: its writer may change it, and the kit never writes over a changed one unasked. A copy's
- * first line carries the sha256 of the rest, so whether it was changed is read from the file itself. `ui/acb-look.css`
+ * first line carries the sha256 of everything else in it, so whether it was changed is read from the file itself. `ui/acb-look.css`
  * (the values the parts take) is the writer's from the start: written once, never again.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -21,15 +21,19 @@ const optional = () => readdirSync(join(FROM, 'acb')).filter(f => f.endsWith('.j
 /** The parts a screen may ask for by name (`sync-parts <version> table`). */
 export const partNames = (): string[] => optional().map(f => f.replace(/\.js$/, '')).filter(n => n !== 'base')
 
-const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+/** Windows line ends are the checkout's doing, not the writer's. */
+const lf = (text: string) => text.replace(/\r\n/g, '\n')
+const sha = (text: string) => createHash('sha256').update(lf(text)).digest('hex')
+/** A copy's own sha: of the file as it is without that sha, so its first line counts too. */
+const stampOf = (text: string) => sha(lf(text).replace(/^(.*?) sha256:[0-9a-f]{64} \*\/\n/, '$1 */\n'))
 const HEADER_RE = /^\/\* acb-kit part: (\S+)(?: (\d+\.\d+\.\d+))?((?: needs)?(?: [a-z.-]+>=\d+\.\d+)*)(?: sha256:([0-9a-f]{64}))? \*\/\n/
 
 export interface PartHeader { name: string; version: string | null; needs: { name: string; atLeast: string }[]; sha: string | null; body: string }
 export function readHeader(text: string): PartHeader | null {
-  const m = HEADER_RE.exec(text)
+  const m = HEADER_RE.exec(lf(text))
   if (!m) return null
   const needs = [...m[3].matchAll(/([a-z.-]+)>=(\d+\.\d+)/g)].map(n => ({ name: n[1], atLeast: n[2] }))
-  return { name: m[1], version: m[2] ?? null, needs, sha: m[4] ?? null, body: text.slice(m[0].length) }
+  return { name: m[1], version: m[2] ?? null, needs, sha: m[4] ?? null, body: lf(text).slice(m[0].length) }
 }
 
 function kitText(file: string): string {
@@ -38,13 +42,14 @@ function kitText(file: string): string {
   return `/* The app's design tokens (copied by acb-kit from shared/design-tokens; do not edit here). */\n${tokens}`
 }
 
-/** The kit's file as it is written into a plugin: its first line holds the sha256 of the rest. */
+/** The kit's file as it is written into a plugin, with its sha256 in the first line. */
 export function stamped(file: string): string {
   const text = kitText(file)
   const h = readHeader(text)
   const needs = h && h.needs.length ? ` needs ${h.needs.map(n => `${n.name}>=${n.atLeast}`).join(' ')}` : ''
   const body = h ? h.body : text
-  return `/* acb-kit part: ${h?.name ?? file}${h?.version ? ` ${h.version}` : ''}${needs} sha256:${sha(body)} */\n${body}`
+  const first = `/* acb-kit part: ${h?.name ?? file}${h?.version ? ` ${h.version}` : ''}${needs}`
+  return `${first} sha256:${sha(`${first} */\n${body}`)} */\n${body}`
 }
 
 /** What the kit wrote before copies had their first line (2026-12-17 to -22). */
@@ -53,7 +58,7 @@ const BEFORE = (): Record<string, string[]> => JSON.parse(readFileSync(join(FROM
 /** Whether the plugin's writer changed the copy (a file the kit never wrote counts as changed). */
 export function isChanged(file: string, text: string): boolean {
   const h = readHeader(text)
-  return h && h.sha ? h.sha !== sha(h.body) : !(BEFORE()[file] ?? []).includes(sha(text))
+  return h && h.sha ? h.sha !== stampOf(text) : !(BEFORE()[file] ?? []).includes(sha(text))
 }
 
 export interface SyncAsk {
@@ -71,25 +76,36 @@ const least = (version: string | null, atLeast: string) => {
   const [x, y] = atLeast.split('.').map(Number)
   return a === x && b >= y
 }
-const fileOf = (name: string) => (BASIC.includes(name) ? name : name === 'parts.css' ? 'acb/parts.css' : `acb/${name.replace(/^acb\//, '').replace(/\.js$/, '')}.js`)
+const fileOf = (given: string) => {
+  const name = given.replace(/^(ui\/)?(acb\/)?/, '')
+  return BASIC.includes(name) ? name : name === 'parts.css' ? 'acb/parts.css' : `acb/${name.replace(/\.js$/, '')}.js`
+}
+/** A link among the folders and the file itself, a broken one too: writing would change a file of somewhere else. */
+const isLink = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true
 
 /**
  * Renew the copies a plugin has and add the ones asked for. All or nothing: with a changed copy not named in `replace`,
  * nothing is written unless `rest` says to go on around it (the parts work together, and a changed one was never tried
- * beside the new ones).
+ * beside the new ones). A part that only comes in anew is added beside a changed one: its `needs` say whether they fit.
  */
 export function syncParts(versionDir: string, ask: SyncAsk = {}): SyncResult {
   const ui = join(versionDir, 'ui')
   const at = (file: string) => join(ui, ...file.split('/'))
   const problems: string[] = []
+  if (!existsSync(join(versionDir, 'plugin.yaml'))) return { written: [], changed: [], problems: [`${versionDir} に plugin.yaml がありません（版のフォルダを書いてください）`] }
   const kitHas = new Set([...BASIC, 'acb/parts.css', ...optional().map(f => `acb/${f}`)])
-  const wanted = new Set([...BASIC, ...[...kitHas].filter(f => existsSync(at(f)))])
+  const wanted = new Set([...BASIC, ...[...kitHas].filter(f => existsSync(at(f)) && readHeader(readFileSync(at(f), 'utf8')) !== null)])
   for (const name of [...(ask.add ?? []), ...(ask.replace ?? [])]) {
     const file = fileOf(name)
     if (kitHas.has(file)) wanted.add(file)
     else problems.push(`「${name}」という部品はありません（${partNames().join(' / ')}）`)
   }
   if ([...wanted].some(f => f.startsWith('acb/'))) { wanted.add('acb/base.js'); wanted.add('acb/parts.css') }
+
+  for (const f of [...wanted, LOOK]) for (const path of new Set([ui, dirname(at(f)), at(f)])) {
+    if (isLink(path)) problems.push(`${path} は、ほかの場所へのリンクです。書くとリンクの先が変わるので、何もしていません`)
+  }
+  if (problems.length) return { written: [], changed: [], problems: [...new Set(problems)] }
 
   const replace = new Set((ask.replace ?? []).map(fileOf))
   const changed: string[] = []
@@ -100,20 +116,26 @@ export function syncParts(versionDir: string, ask: SyncAsk = {}): SyncResult {
     const kept = now !== null && isChanged(file, now) && !replace.has(file)
     const text = kept ? now : stamped(file)
     if (kept) changed.push(file)
-    else if (now !== text) write.set(file, text)
+    else if (now === null || lf(now) !== text) write.set(file, text)
     const h = readHeader(text)
     if (h) versions.set(h.name, h)
   }
-  for (const h of versions.values()) for (const n of h.needs) {
+  // Only what is written now must fit; what is already there is the writer's.
+  for (const text of write.values()) { const h = readHeader(text)!; for (const n of h.needs) {
     const has = versions.get(n.name)
-    if (!least(has?.version ?? null, n.atLeast)) problems.push(`${h.name} には ${n.name} ${n.atLeast} 以上が要りますが、${has?.version ? `${has.version} です` : 'ありません'}`)
-  }
+    if (!least(has?.version ?? null, n.atLeast)) problems.push(`${h.name} には ${n.name} ${n.atLeast} 以上が要りますが、${has?.version ? `${has.version} です` : 'ありません（1行目の版が読めません）'}`)
+  } }
   const onlyAdding = [...write.keys()].every(f => !existsSync(at(f)))
   if (problems.length || (changed.length && !ask.rest && !onlyAdding)) return { written: [], changed: changed.map(f => `ui/${f}`), problems }
   if (wanted.has('acb/base.js') && !existsSync(at(LOOK))) write.set(LOOK, readFileSync(join(FROM, LOOK), 'utf8'))
-  for (const [file, text] of write) {
-    mkdirSync(dirname(at(file)), { recursive: true })
-    writeFileSync(at(file), text)
-  }
+  // Whole files beside the old ones first, so stopping halfway leaves no cut file.
+  const temp = (file: string) => `${at(file)}.acb-kit-new`
+  try {
+    for (const [file, text] of write) {
+      mkdirSync(dirname(at(file)), { recursive: true })
+      writeFileSync(temp(file), text)
+    }
+    for (const file of write.keys()) renameSync(temp(file), at(file))
+  } finally { for (const file of write.keys()) rmSync(temp(file), { force: true }) }
   return { written: [...write.keys()].sort().map(f => `ui/${f}`), changed: changed.map(f => `ui/${f}`), problems }
 }

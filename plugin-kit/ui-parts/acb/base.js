@@ -5,8 +5,9 @@
 //   const { el, draw } = window.acbUi
 //   draw(app, el('h1', {}, '案件'), list.map(r => el('li', { key: r.id }, r.title)), table.el)
 //
-// Call `draw` as often as you like. What is the same (its `key`, or its kind and order) is not made again, so its
-// scroll place, focus, opened <details> and half-typed words stay.
+// Call `draw` as often as you like. What is the same (its `key`, or its kind and its place in the call) is not made again,
+// so its scroll place, focus, opened <details> and half-typed words stay. `cond ? el(…) : null` keeps its place while null.
+// A field that must be empty again after it was sent: give it another `key`.
 // An element you made once and keep to show again later: acbUi.own(el(…)), or another draw may fill it with something else.
 window.acbUi = (() => {
   /** What `el` made: the handlers, attributes and values given last. A node made another way is never changed, only placed. */
@@ -17,9 +18,28 @@ window.acbUi = (() => {
   const LIVE = ['value', 'checked', 'open']
   let drawing = false
 
-  const flat = children => children.flat(Infinity).filter(c => c != null && c !== '' && typeof c !== 'boolean')
-    .flatMap(c => (c instanceof DocumentFragment ? [...c.childNodes] : [c]))
-  const nodeOf = c => (c instanceof Node ? c : document.createTextNode(String(c)))
+  /** A node's place in the call that gave it ('0', '2.1'): one left out this time (null) leaves its place, so the next is not taken for it. */
+  const places = new WeakMap()
+  /** Children (lists of them, text, null) → nodes, each with its place. */
+  function nodesOf(children, before = '') {
+    return children.flatMap((c, i) => {
+      const place = `${before}${i}`
+      if (c == null || c === '' || typeof c === 'boolean') return []
+      if (Array.isArray(c)) return nodesOf(c, `${place}.`)
+      if (c instanceof DocumentFragment) return nodesOf([...c.childNodes], `${place}.`)
+      const node = c instanceof Node ? c : document.createTextNode(String(c))
+      places.set(node, place)
+      return [node]
+    })
+  }
+
+  const isField = n => /^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName)
+  const isEditable = n => n.hasAttribute('contenteditable') && n.getAttribute('contenteditable') !== 'false'
+  const ticks = n => n.tagName === 'INPUT' && (n.type === 'checkbox' || n.type === 'radio')
+  /** What a field holds, as the browser gives it back (its own line ends, no choice that is not there). */
+  const held = n => (isEditable(n) ? n.innerHTML : ticks(n) ? String(n.checked) : n.multiple && n.tagName === 'SELECT' ? JSON.stringify([...n.selectedOptions].map(o => o.value)) : n.value)
+  /** The person changed it and the screen has not taken it yet; a date typed halfway has no value to compare. */
+  const changedByPerson = n => made.has(n) && (isField(n) || isEditable(n)) && (held(n) !== made.get(n).given || n.validity?.badInput === true)
 
   function listen(node, type) {
     node.addEventListener(type, e => {
@@ -36,7 +56,7 @@ window.acbUi = (() => {
    */
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag)
-    const m = { on: {}, attrs: {}, live: {}, own: false }
+    const m = { on: {}, attrs: {}, live: {}, given: '', own: false }
     made.set(node, m)
     for (const [name, v] of Object.entries(attrs || {})) {
       if (name === 'key') { if (v != null) m.attrs['data-key'] = String(v) }
@@ -45,19 +65,17 @@ window.acbUi = (() => {
       else if (v !== false && v != null) m.attrs[name] = v === true ? '' : String(v)
     }
     for (const [k, v] of Object.entries(m.attrs)) node.setAttribute(k, v)
-    for (const c of flat(children)) {
-      if (!(c instanceof Node) || !c.isConnected) { node.append(c); continue }
+    for (const c of nodesOf(children)) {
+      if (!c.isConnected) { node.append(c); continue }
       const mark = document.createComment('')
+      places.set(mark, places.get(c))
       holds.set(mark, c)
       node.append(mark)
       // Placed without `draw` (append): it moves then.
       queueMicrotask(() => { if (mark.isConnected) mark.replaceWith(c) })
     }
-    if (tag === 'select' && m.live.value === undefined && !node.multiple) {
-      const chosen = [...node.options].find(o => o.hasAttribute('selected'))
-      if (chosen) m.live.value = chosen.value
-    }
     for (const [k, v] of Object.entries(m.live)) node[k] = typeof v === 'boolean' ? v : String(v)
+    if (isField(node) || isEditable(node)) m.given = held(node)
     return node
   }
 
@@ -76,16 +94,27 @@ window.acbUi = (() => {
     // A handler that is gone stays known as null, so the listener is not added a second time later.
     was.on = { ...Object.fromEntries(Object.keys(was.on).map(k => [k, null])), ...now.on }
     was.attrs = now.attrs
-    patch(o, [...n.childNodes])
-    for (const [k, v] of Object.entries(now.live)) {
-      const before = was.live[k]
-      const shown = typeof v === 'boolean' ? v : String(v)
+    const kept = changedByPerson(o)
+    const chosen = o.tagName === 'SELECT' ? new Set([...o.selectedOptions].map(x => x.value)) : null
+    const given = chosen && new Set([...n.selectedOptions].map(x => x.value))
+    if (!(kept && isEditable(o))) patch(o, [...n.childNodes])
+    if (isField(o)) {
       // A choice that is sent when it is made shows what is so, not what was pressed: refused, it goes back.
-      const sent = now.on.change && (o.tagName === 'SELECT' || k === 'checked')
-      const typed = k === 'value' && before !== undefined && o[k] !== String(before)
-      if (sent ? o[k] !== shown : before !== v && !typed) o[k] = shown
+      const sent = now.on.change && (chosen || ticks(o))
+      if (chosen) {
+        // Its options may be others now: the choice is put back by its value, not by where it stood.
+        const back = kept && !sent && [...o.options].some(x => chosen.has(x.value)) ? chosen : given
+        for (const x of o.options) if (x.selected !== back.has(x.value)) x.selected = back.has(x.value)
+        if (back.size === 0) o.selectedIndex = -1
+      } else if (ticks(o)) { if (sent || !kept) { if (o.checked !== n.checked) o.checked = n.checked } }
+      else if (!kept && now.given !== was.given) o.value = now.given
+    }
+    for (const [k, v] of Object.entries(now.live)) {
+      if (k !== 'open' && isField(o) && (!ticks(o) || k === 'checked')) continue
+      if (was.live[k] !== v) o[k] = typeof v === 'boolean' ? v : String(v)
     }
     was.live = now.live
+    was.given = now.given
   }
 
   /** Marks inside a new element → the nodes they stand for. */
@@ -102,23 +131,27 @@ window.acbUi = (() => {
     const staying = new Set(next)
     const old = [...parent.childNodes]
     const keyed = new Map(old.filter(o => keyOf(o) !== null).map(o => [keyOf(o), o]))
-    const free = old.filter(o => keyOf(o) === null && !staying.has(o))
+    const byPlace = new Map(old.filter(o => keyOf(o) === null && !staying.has(o)).map(o => [places.get(o), o]))
     const keys = new Set()
-    const use = next.map(n => {
+    const use = next.map((n, i) => {
       if (n.parentNode === parent) return n
+      const place = places.get(wanted[i])
       const key = keyOf(n)
       if (key !== null && keys.has(key)) { console.error(`同じ key が2つあります: ${key}`); return n }
       if (key !== null) keys.add(key)
-      const at = key === null ? free.findIndex(o => same(o, n)) : -1
-      const o = key === null ? (at < 0 ? null : free.splice(at, 1)[0]) : keyed.get(key)
+      const o = key === null ? byPlace.get(place) : keyed.get(key)
       if (!o || !same(o, n)) return n
       update(o, n)
+      places.set(o, place)
       return o
     })
     const kept = new Set(use)
     for (const o of old) if (!kept.has(o)) o.remove()
+    // Words being put together (Japanese input) break when their field moves: the others move around the one with the focus.
+    const still = document.activeElement && use.find(n => n.parentNode === parent && n.contains(document.activeElement))
     let at = parent.firstChild
     for (const n of use) {
+      if (n === still) while (at !== n) { const before = at; at = at.nextSibling; parent.insertBefore(before, n.nextSibling) }
       if (n === at) { at = at.nextSibling; continue }
       settle(n)
       parent.insertBefore(n, at)
@@ -138,7 +171,7 @@ window.acbUi = (() => {
     const outer = drawing
     drawing = true
     try {
-      patch(root, flat(children).map(nodeOf))
+      patch(root, nodesOf(children))
       if (active && active !== document.activeElement && active !== document.body && active.isConnected) active.focus({ preventScroll: true })
     } finally { drawing = outer }
     for (const [n, [top, left]] of scrolled) {
@@ -146,10 +179,10 @@ window.acbUi = (() => {
       if (n.scrollLeft !== left) n.scrollLeft = left
     }
   }
-  const holdsAny = (children, n) => flat(children).some(c => c instanceof Node && c.contains(n))
+  const holdsAny = (children, n) => children.flat(Infinity).some(c => c instanceof Node && c.contains(n))
 
-  /** Whether something typed inside is not what the screen gave (half-typed words). */
-  const typing = root => [...root.querySelectorAll('input, textarea')].some(n => made.has(n) && made.get(n).live.value !== undefined && n.value !== String(made.get(n).live.value))
+  /** Whether something inside was typed, chosen or ticked and is not what the screen gave. */
+  const typing = root => [...root.querySelectorAll('input, textarea, select, [contenteditable]')].some(changedByPerson)
 
   const number = n => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('ja-JP', { maximumFractionDigits: 10 }) : '')
   return {

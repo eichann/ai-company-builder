@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.0.0 needs base>=1.0 parts.css>=1.0 sha256:d1adb4037ff4d522f290117c1dee17d1eade168eabab32455386f946d565c846 */
+/* acb-kit part: table 1.0.0 needs base>=1.0 parts.css>=1.0 sha256:d7e1f5100da3c5980ad5538c687910dd0c4568a025ca4e034875e294ca3e1dcd */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -24,16 +24,19 @@ window.acbUi.table = options => {
   const { label, empty = 'まだありません。', pin = 0, wrap = false } = options
   if (!label) throw new Error('table: label（読み上げる名前）を書いてください')
   const OVER = 8
-  const CONTROLS = 'a[href], button, input, select, textarea, summary'
+  const CONTROLS = 'a[href], button, input, select, textarea, summary, [contenteditable]'
   let columns = []
   let rows = []
   let shownRows = []
   let sort = options.sort || null
   let rowHeight = 36
   let seen = []
-  /** The cell the arrow keys stand on: row -1 is the heading. */
+  /** The cell the arrow keys stand on: a row's part ('thead', 'tbody', 'tfoot') and key, and the column's. */
   let at = null
-  let drawn = ''
+  /** The rows the arrow keys go through: those kept that left the list, the list, the totals. */
+  let lines = 0
+  let goneCount = 0
+  let drawn = 0
   let waiting = 0
 
   function useColumns(list) {
@@ -81,8 +84,8 @@ window.acbUi.table = options => {
     return el('th', { ...cellAttrs(c, i), scope: 'col', 'aria-sort': dir ? `${dir}ending` : sorts ? 'none' : null },
       sorts ? el('button', { type: 'button', class: 'acb-ui-sort', onclick: () => pressSort(c.key) }, c.label, el('span', { 'aria-hidden': 'true' }, dir === 'asc' ? '▲' : dir === 'desc' ? '▼' : '')) : c.label)
   }
-  function bodyRow(r, index, gone) {
-    return el('tr', { 'data-record': r.id, ...(options.row ? options.row(r) : {}), key: r.id, 'data-gone': gone, 'aria-rowindex': gone ? null : index + 2 },
+  function bodyRow(r, line, gone) {
+    return el('tr', { 'data-record': r.id, ...(options.row ? options.row(r) : {}), key: r.id, 'data-gone': gone, 'aria-rowindex': line + 2 },
       columns.map((c, i) => {
         const shown = shownOf(c, r)
         return el(i === 0 ? 'th' : 'td', { ...cellAttrs(c, i), scope: i === 0 ? 'row' : null, title: !c.cell && !wrap && shown.length > 12 ? shown : null },
@@ -98,32 +101,38 @@ window.acbUi.table = options => {
   /** The rows drawn now: a busy one that left the list is still shown from here. */
   let known = new Map()
 
+  const firstRow = () => Math.max(0, Math.floor(box.scrollTop / rowHeight) - goneCount - OVER)
   function render() {
     waiting = 0
+    const focused = box.contains(document.activeElement)
     const view = box.clientHeight || 600
-    const from = wrap ? 0 : Math.max(0, Math.floor(box.scrollTop / rowHeight) - OVER)
+    const from = wrap ? 0 : firstRow()
     const to = wrap ? shownRows.length : Math.min(shownRows.length, from + Math.ceil(view / rowHeight) + OVER * 2)
     const busy = busyRows()
     const places = new Map(busy.length ? shownRows.map((r, i) => [String(r.id), i]) : [])
     const gone = busy.filter(id => !places.has(id) && known.has(id))
     const indexes = [...new Set([...busy.map(id => places.get(id)).filter(i => i !== undefined), ...Array.from({ length: Math.max(0, to - from) }, (_, k) => from + k)])].sort((a, b) => a - b)
-    const body = gone.map(id => bodyRow(known.get(id), 0, true))
+    goneCount = gone.length
+    const body = gone.map((id, i) => bodyRow(known.get(id), i, true))
     let next = 0
     for (const i of indexes) {
-      body.push(gap(`before ${i}`, i - next), bodyRow(shownRows[i], i, false))
+      body.push(gap(`before ${i}`, i - next), bodyRow(shownRows[i], goneCount + i, false))
       next = i + 1
     }
     body.push(gap('end', shownRows.length - next))
     known = new Map([...gone.map(id => [id, known.get(id)]), ...indexes.map(i => [String(shownRows[i].id), shownRows[i]])])
     const foot = shownRows.length && options.foot ? options.foot(shownRows) : []
-    draw(box, el('table', { role: 'grid', 'aria-label': label, 'aria-rowcount': shownRows.length + 1 + foot.length, 'aria-colcount': columns.length },
+    lines = goneCount + shownRows.length + foot.length
+    draw(box, el('table', { role: 'grid', 'aria-label': label, 'aria-rowcount': lines + 1, 'aria-colcount': columns.length },
       el('colgroup', {}, columns.map((c, i) => el('col', { key: c.key, style: seen[i] ? `width:${seen[i]}px` : null }))),
       el('thead', {}, el('tr', { 'aria-rowindex': 1 }, columns.map(headCell))),
       el('tbody', {}, body.some(Boolean) ? body : el('tr', { key: 'gap none' }, el('td', { class: 'acb-ui-none', colspan: columns.length }, empty))),
-      foot.length ? el('tfoot', {}, foot.map((f, n) => el('tr', { key: f.key, 'aria-rowindex': shownRows.length + 2 + n }, columns.map((c, i) => el(i === 0 ? 'th' : 'td', { ...cellAttrs(c, i), scope: i === 0 ? 'row' : null }, f.cells[c.key]))))) : null))
-    drawn = `${from} ${to}`
+      foot.length ? el('tfoot', {}, foot.map((f, n) => el('tr', { key: f.key, 'aria-rowindex': goneCount + shownRows.length + 2 + n }, columns.map((c, i) => el(i === 0 ? 'th' : 'td', { ...cellAttrs(c, i), scope: i === 0 ? 'row' : null }, f.cells[c.key]))))) : null))
+    drawn = from
     measure()
     tabs()
+    // The button somebody pressed may be gone from its cell: the keys go on from that cell.
+    if (focused && document.activeElement === document.body) stoppedAt()?.focus({ preventScroll: true })
   }
 
   /** The rows' real height (the size of words is the screen's to choose) and the widest each column has been, so columns do not jump while scrolling. */
@@ -142,16 +151,17 @@ window.acbUi.table = options => {
     if (h > 0 && Math.abs(h - rowHeight) > 0.5) { rowHeight = h; seen = []; later() }
   }
 
-  const rowAt = i => (i < 0 ? box.querySelector('thead tr') : box.querySelector(`tbody tr[aria-rowindex="${i + 2}"]`))
+  const rowAt = i => box.querySelector(`tr[aria-rowindex="${i + 2}"]`)
+  const placeOf = cell => ({ part: cell.closest('thead, tbody, tfoot').tagName, id: cell.parentElement.getAttribute('data-key'), key: cell.dataset.cell })
+  const stoppedAt = () => at && [...box.querySelectorAll(`${at.part} [data-cell]`)].find(c => { const p = placeOf(c); return p.id === at.id && p.key === at.key })
   const cellAt = (i, key) => [...(rowAt(i)?.children || [])].find(c => c.dataset.cell === key) || null
   const controlsOf = cell => [...cell.querySelectorAll(CONTROLS)]
   /** A cell that holds one button is that button; any other cell is itself, and Enter goes inside. */
   const standOn = cell => { const all = controlsOf(cell); return all.length === 1 && all[0].tagName === 'BUTTON' ? all[0] : cell }
   /** One stop for Tab: the cell the arrow keys stand on, and what is inside it. */
   function tabs() {
-    const i = at ? (at.id === null ? -1 : shownRows.findIndex(r => String(r.id) === at.id)) : -1
-    const here = (at && cellAt(i, at.key)) || cellAt(-1, columns[0].key)
-    for (const cell of box.querySelectorAll('thead [data-cell], tbody [data-cell]')) {
+    const here = stoppedAt() || cellAt(-1, columns[0].key)
+    for (const cell of box.querySelectorAll('[data-cell]')) {
       const on = cell === here
       const stand = standOn(cell)
       cell.tabIndex = on && stand === cell ? 0 : -1
@@ -159,11 +169,11 @@ window.acbUi.table = options => {
     }
   }
   function go(i, c) {
-    const row = Math.max(-1, Math.min(shownRows.length - 1, i))
+    const row = Math.max(-1, Math.min(lines - 1, i))
     const col = Math.max(0, Math.min(columns.length - 1, c))
     const key = columns[col].key
-    at = { id: row < 0 ? null : String(shownRows[row].id), key }
-    if (row >= 0 && !wrap) {
+    const listed = row >= 0 && row < goneCount + shownRows.length
+    if (listed && !wrap) {
       const head = box.querySelector('thead').offsetHeight
       const foot = box.querySelector('tfoot')?.offsetHeight || 0
       const top = row * rowHeight
@@ -173,6 +183,14 @@ window.acbUi.table = options => {
     }
     const cell = cellAt(row, key)
     if (!cell) return
+    if (listed && !wrap) {
+      // Kept rows and rounding: where it really stands.
+      const [c, b] = [cell.getBoundingClientRect(), box.getBoundingClientRect()]
+      const [top, bottom] = [b.top + box.querySelector('thead').offsetHeight, b.top + box.clientHeight - (box.querySelector('tfoot')?.offsetHeight || 0)]
+      if (c.top < top) box.scrollTop -= top - c.top
+      else if (c.bottom > bottom) box.scrollTop += c.bottom - bottom
+    }
+    at = placeOf(cell)
     standOn(cell).focus({ preventScroll: true })
     if (wrap) cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     else if (col >= pin) {
@@ -184,25 +202,24 @@ window.acbUi.table = options => {
 
   box.addEventListener('keydown', e => {
     const cell = e.target.closest('[data-cell]')
-    if (!cell || e.isComposing || e.defaultPrevented || cell.closest('tfoot')) return
+    if (!cell || e.isComposing || e.defaultPrevented) return
     const inside = e.target !== cell && standOn(cell) !== e.target
     if (inside && e.key === 'Escape') { e.preventDefault(); cell.tabIndex = 0; cell.focus(); return }
-    if (inside && e.target.matches('input, select, textarea')) return
+    if (inside && (e.target.matches('input, select, textarea') || e.target.isContentEditable)) return
     if (e.key === 'Enter' && e.target === cell) { const first = controlsOf(cell)[0]; if (first) { e.preventDefault(); first.focus() } return }
-    const tr = cell.parentElement
-    const i = tr.closest('thead') ? -1 : shownRows.findIndex(r => String(r.id) === tr.getAttribute('data-key'))
+    const i = Number(cell.parentElement.getAttribute('aria-rowindex')) - 2
     const c = columns.findIndex(x => x.key === cell.dataset.cell)
     const page = Math.max(1, Math.floor(box.clientHeight / rowHeight) - 2)
     const all = e.ctrlKey || e.metaKey
-    const to = { ArrowDown: [i + 1, c], ArrowUp: [i - 1, c], ArrowRight: [i, c + 1], ArrowLeft: [i, c - 1], PageDown: [i + page, c], PageUp: [Math.max(0, i - page), c], Home: [all ? 0 : i, 0], End: [all ? shownRows.length - 1 : i, columns.length - 1] }[e.key]
+    const to = { ArrowDown: [i + 1, c], ArrowUp: [i - 1, c], ArrowRight: [i, c + 1], ArrowLeft: [i, c - 1], PageDown: [i + page, c], PageUp: [Math.max(0, i - page), c], Home: [all ? 0 : i, 0], End: [all ? lines - 1 : i, columns.length - 1] }[e.key]
     if (!to || e.altKey || e.shiftKey) return
     e.preventDefault()
     go(...to)
   })
   box.addEventListener('focusin', e => {
     const cell = e.target.closest('[data-cell]')
-    if (!cell || cell.closest('tfoot')) return
-    at = { id: cell.closest('thead') ? null : cell.parentElement.getAttribute('data-key'), key: cell.dataset.cell }
+    if (!cell) return
+    at = placeOf(cell)
     tabs()
   })
 
@@ -210,8 +227,7 @@ window.acbUi.table = options => {
   box.addEventListener('focusout', () => { if (box.querySelector('tr[data-gone]')) later() })
   box.addEventListener('scroll', () => {
     if (wrap) return
-    const from = Math.max(0, Math.floor(box.scrollTop / rowHeight) - OVER)
-    if (!drawn.startsWith(`${from} `)) later()
+    if (drawn !== firstRow()) later()
   }, { passive: true })
   // Shown, or another size of screen or words: measured again.
   let width = 0

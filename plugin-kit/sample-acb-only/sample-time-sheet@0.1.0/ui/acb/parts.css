@@ -1,4 +1,4 @@
-/* acb-kit part: parts.css 1.0.0 sha256:28a470838a343d11680ee128aa55b61a084c3bcf77c316f3e99e722fe80c33f5 */
+/* acb-kit part: parts.css 1.0.0 sha256:c3e13f6ad0a187a6f7530d873a48591491d6ad512a8ce11ecd75a11151b83e07 */
 /* How the parts in ui/acb/ look. Every size, colour and width comes from a value in acb-look.css (the app's design
    tokens when that file is not loaded), so change them there. */
 .acb-ui-table { overflow: auto; position: relative; max-height: var(--acb-table-height, 70vh); border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); font-size: var(--acb-text, var(--font-size-body)); }

@@ -290,3 +290,161 @@ test('id のない行・同じ id・同じ列の名前は、何を直すかを�
   expect(said[1]).toContain('id')
   expect(said[2]).toContain('key')
 })
+
+test('出たり消えたりする物があっても、隣の物と取り違えない（打った文・押したボタン）', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw } = window.acbUi
+    window.again = more => draw(window.app,
+      more?.on ? el('input', { 'aria-label': '理由' }) : null, el('input', { 'aria-label': 'メモ' }),
+      [more?.on ? el('button', { onclick: () => { window.pressed.push('削除') } }, '削除') : null, el('button', { onclick: () => { window.pressed.push('開く') } }, '開く')])
+    window.again()
+  })
+  await sheet.getByLabel('メモ').pressSequentially('あとで')
+  await sheet.evaluate(() => window.again({ on: true }))
+  await expect(sheet.getByLabel('メモ')).toHaveValue('あとで')
+  await expect(sheet.getByLabel('メモ')).toBeFocused()
+  await expect(sheet.getByLabel('理由')).toHaveValue('')
+  await sheet.evaluate(() => window.again())
+  await sheet.getByRole('button', { name: '開く' }).focus()
+  await sheet.evaluate(() => window.again({ on: true }))
+  await sheet.keyboard.press('Enter')
+  expect(await sheet.evaluate(() => window.pressed)).toEqual(['開く'])
+})
+
+test('選択肢が増えても後から届いても、選んだ物と渡した値は変わらない', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw } = window.acbUi
+    window.again = more => draw(window.app, ['触らない', '選ぶ'].map(name => el('select', { 'aria-label': name, value: 'b' }, (more?.options as string[]).map(v => el('option', { value: v }, v)))))
+    window.again({ options: [] })
+    window.again({ options: ['a', 'b', 'c'] })
+  })
+  await expect(sheet.getByLabel('触らない')).toHaveValue('b')
+  await sheet.getByLabel('選ぶ').selectOption('c')
+  await sheet.evaluate(() => window.again({ options: ['x', 'a', 'b', 'c'] }))
+  await expect(sheet.getByLabel('触らない')).toHaveValue('b')
+  await expect(sheet.getByLabel('選ぶ')).toHaveValue('c')
+  // The choice is no longer there: back to what the screen gave.
+  await sheet.evaluate(() => window.again({ options: ['a', 'b'] }))
+  await expect(sheet.getByLabel('選ぶ')).toHaveValue('b')
+})
+
+test('日本語の変換の途中で行が動いても、文字が重ならず、欄を出た時の change も届く', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw, table } = window.acbUi
+    window.t = table({ label: '表', columns: [{ key: 'memo', label: 'メモ', cell: (r: { id: string }) => el('input', { 'aria-label': r.id, value: '', onchange: (e: Event) => { window.pressed.push((e.target as HTMLInputElement).value) } }) }] })
+    window.t.set(['a', 'b', 'c'].map(id => ({ id })))
+    draw(window.app, window.t.el)
+  })
+  const keys = await sheet.context().newCDPSession(sheet)
+  await sheet.getByLabel('c').focus()
+  await keys.send('Input.imeSetComposition', { text: 'にほん', selectionStart: 3, selectionEnd: 3 })
+  await sheet.evaluate(() => window.t.set(['c', 'a', 'b'].map(id => ({ id }))))
+  await sheet.evaluate(() => window.t.set(['a', 'b'].map(id => ({ id }))))
+  await keys.send('Input.insertText', { text: '日本語' })
+  await expect(sheet.getByLabel('c')).toHaveValue('日本語')
+  await sheet.getByLabel('a', { exact: true }).focus()
+  expect(await sheet.evaluate(() => window.pressed)).toEqual(['日本語'])
+})
+
+test('チェック・選択・途中の日付・書き込める欄も打ちかけ。巻いても、渡した値が変わっても残る', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw, table } = window.acbUi
+    window.t = table({ label: '表', columns: [{ key: 'title', label: '名前', value: (r: { id: string }) => r.id }, { key: 'edit', label: '欄', cell: (r: { id: string; day?: string }) => [
+      el('input', { type: 'checkbox', 'aria-label': `${r.id} 済み` }),
+      el('select', { 'aria-label': `${r.id} 確度` }, ['30%', '50%'].map(v => el('option', {}, v))),
+      el('input', { type: 'date', 'aria-label': `${r.id} 日`, value: r.day }),
+      el('textarea', { 'aria-label': `${r.id} 文` }),
+      el('div', { contenteditable: 'true', 'aria-label': `${r.id} 自由`, style: 'min-width:4em' }, 'もと'),
+    ] }] })
+    window.t.set(Array.from({ length: 2000 }, (_, i) => ({ id: `r${i}` })))
+    draw(window.app, window.t.el)
+  })
+  await sheet.getByLabel('r1 済み').check()
+  await sheet.getByLabel('r2 確度').selectOption('50%')
+  await sheet.getByLabel('r3 日').focus()
+  await sheet.keyboard.type('12')
+  await sheet.getByLabel('r4 文').fill('長い文')
+  await sheet.getByLabel('r5 自由').click()
+  await sheet.getByLabel('r5 自由').selectText()
+  await sheet.keyboard.press('ArrowRight')
+  await sheet.keyboard.type('XYZ')
+  await sheet.keyboard.press('ArrowLeft')
+  await expect(sheet.getByLabel('r5 自由')).toBeFocused()
+  await sheet.getByLabel('r0 済み').focus()
+  await box(sheet).evaluate(n => { n.scrollTop = 40_000 })
+  await frames(sheet)
+  expect(await box(sheet).evaluate(n => n.scrollTop)).toBe(40_000)
+  await sheet.evaluate(() => window.t.set(window.t.rows.map(r => ({ ...r, day: '2026-01-05' }))))
+  await box(sheet).evaluate(n => { n.scrollTop = 0 })
+  await frames(sheet)
+  expect(await box(sheet).evaluate(n => n.scrollTop)).toBe(0)
+  await expect(sheet.getByLabel('r1 済み')).toBeChecked()
+  await expect(sheet.getByLabel('r2 確度')).toHaveValue('50%')
+  expect(await sheet.getByLabel('r3 日').evaluate((n: HTMLInputElement) => [n.value, n.validity.badInput])).toEqual(['', true])
+  await expect(sheet.getByLabel('r4 文')).toHaveValue('長い文')
+  await expect(sheet.getByLabel('r5 自由')).toHaveText('もとXYZ')
+  await expect(sheet.getByLabel('r6 日')).toHaveValue('2026-01-05')
+})
+
+test('改行の書き方が違うだけの文は打ちかけにしない。欄でない物の値（進み具合）はいつも新しくする', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw } = window.acbUi
+    window.again = more => draw(window.app, el('textarea', { 'aria-label': '文', value: more?.text }), el('progress', { max: 100, value: more?.done }))
+    window.again({ text: 'a\r\nb', done: 30 })
+    window.again({ text: '直した', done: 60 })
+  })
+  await expect(sheet.getByLabel('文')).toHaveValue('直した')
+  expect(await sheet.locator('progress').evaluate((n: HTMLProgressElement) => n.value)).toBe(60)
+})
+
+test('一覧から外れた打ちかけの行も、合計の行も、矢印と読み上げの行の番号に入る', async ({ sheet }) => {
+  await bigTable(sheet, 4000)
+  await sheet.evaluate(() => {
+    const { table, draw, el } = window.acbUi
+    const rows = window.t.rows
+    window.t = table({ label: '合計つき', columns: [{ key: 'title', label: '案件', value: (r: { title: string }) => r.title }, { key: 'memo', label: 'メモ', cell: (r: { title: string }) => el('input', { 'aria-label': `${r.title}のメモ` }) }], foot: (all: unknown[]) => [{ key: 'sum', cells: { title: '合計', memo: `${all.length}件` } }] })
+    window.t.set(rows)
+    draw(window.app, window.t.el)
+  })
+  for (const n of [3, 4, 5]) await sheet.getByLabel(`案件 ${n}のメモ`).fill('x')
+  await sheet.evaluate(() => window.t.set(window.t.rows.filter(r => !['d3', 'd4', 'd5'].includes(r.id))))
+  // Focus stays in the kept row; the arrows go on from there.
+  await sheet.keyboard.press('Escape')
+  await sheet.keyboard.press('ArrowLeft')
+  await expect(sheet.locator('tr[data-record="d5"] [data-cell="title"]')).toBeFocused()
+  await sheet.keyboard.press('ArrowDown')
+  await expect(sheet.locator('tr[data-record="d0"] [data-cell="title"]')).toBeFocused()
+  await sheet.keyboard.press('ArrowUp')
+  await sheet.keyboard.press('ArrowUp')
+  await expect(sheet.locator('tr[data-record="d4"] [data-cell="title"]')).toBeFocused()
+  // The kept rows' height counts: the row the keys come to is never under the totals.
+  for (let i = 0; i < 4; i++) {
+    await sheet.keyboard.press('PageDown')
+    const [on, sum] = await Promise.all([sheet.locator(':focus').boundingBox(), sheet.locator('tfoot tr').boundingBox()])
+    expect(on!.y + on!.height).toBeLessThanOrEqual(sum!.y + 2)
+  }
+  await sheet.keyboard.press('Control+End')
+  await expect(sheet.getByRole('gridcell', { name: '3997件' })).toBeFocused()
+  await sheet.keyboard.press('ArrowUp')
+  const last = sheet.locator('tr[data-record="d3999"] [data-cell="memo"]')
+  await expect(last).toBeFocused()
+  const [cell, foot] = await Promise.all([last.boundingBox(), sheet.locator('tfoot tr').boundingBox()])
+  expect(cell!.y + cell!.height).toBeLessThanOrEqual(foot!.y + 2)
+  const numbers = await sheet.locator('.acb-ui-table tr[aria-rowindex]').evaluateAll(list => list.map(n => Number(n.getAttribute('aria-rowindex'))))
+  expect(new Set(numbers).size).toBe(numbers.length)
+  expect(Math.max(...numbers)).toBe(4002)
+  await expect(sheet.getByRole('grid')).toHaveAttribute('aria-rowcount', '4002')
+})
+
+test('押したボタンがなくなっても、矢印はそのます目から続く', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw, table } = window.acbUi
+    window.t = table({ label: '表', columns: [{ key: 'title', label: '名前', value: (r: { id: string }) => r.id }, { key: 'go', label: '次', cell: (r: { id: string; done?: boolean }) => (r.done ? null : el('button', { onclick: () => window.t.set(window.t.rows.map(x => (x.id === r.id ? { ...x, done: true } : x))) }, '終えた')) }] })
+    window.t.set([{ id: 'a' }, { id: 'b' }])
+    draw(window.app, window.t.el)
+  })
+  await sheet.locator('tr[data-record="a"] button').click()
+  await expect(sheet.locator('tr[data-record="a"] [data-cell="go"]')).toBeFocused()
+  await sheet.keyboard.press('ArrowDown')
+  await expect(sheet.locator('tr[data-record="b"] button')).toBeFocused()
+})

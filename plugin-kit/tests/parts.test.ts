@@ -3,7 +3,7 @@
  * unasked, and a plugin that uses no part gets none.
  */
 import { strict as assert } from 'node:assert'
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -47,8 +47,8 @@ test('書き換えた部品があると、ほかも含めて何も書かず、�
   syncParts(p.dir, { add: ['table'] })
   p.write('acb/table.js', p.read('acb/table.js').replace('まだありません。', 'なし'))
   // An older copy of the kit's, unchanged by its writer: it would be renewed on its own.
-  const old = 'body { margin: 0; }\n'
-  p.write('acb-parts.css', `/* acb-kit part: acb-parts.css sha256:${createHash('sha256').update(old).digest('hex')} */\n${old}`)
+  const [first, old] = ['/* acb-kit part: acb-parts.css', 'body { margin: 0; }\n']
+  p.write('acb-parts.css', `${first} sha256:${createHash('sha256').update(`${first} */\n${old}`).digest('hex')} */\n${old}`)
   assert.equal(isChanged('acb-parts.css', p.read('acb-parts.css')), false)
   const before = all(p)
   assert.deepEqual(syncParts(p.dir), { written: [], changed: ['ui/acb/table.js'], problems: [] })
@@ -81,6 +81,61 @@ test('書き換えて残した古い base の上に、それでは動かない�
   assert.equal(p.has('acb/table.js'), false)
 })
 
+test('1行目だけの書き換えも書き換え。Windows の改行になっただけの写しは、書き換えではない', () => {
+  const p = plugin()
+  syncParts(p.dir, { add: ['table'] })
+  p.write('acb/table.js', p.read('acb/table.js').replace('needs base>=1.0', 'needs base>=1.1'))
+  assert.deepEqual(syncParts(p.dir).changed, ['ui/acb/table.js'])
+  syncParts(p.dir, { replace: ['ui/acb/table.js'] })
+  for (const f of ['acb-bridge.js', 'acb/table.js']) p.write(f, p.read(f).replaceAll('\n', '\r\n'))
+  assert.deepEqual(syncParts(p.dir), { written: [], changed: [], problems: [] })
+})
+
+test('書き換えた物があっても、まだない部品は足せる。その時、ほかは新しくしない', () => {
+  const p = plugin()
+  p.write('acb-parts.css', 'body { margin: 0; }\n')
+  const r = syncParts(p.dir, { add: ['table'] })
+  assert.deepEqual(r.written, ['ui/acb-look.css', 'ui/acb/base.js', 'ui/acb/parts.css', 'ui/acb/table.js'])
+  assert.deepEqual(r.changed, ['ui/acb-parts.css'])
+  assert.equal(p.read('acb-parts.css'), 'body { margin: 0; }\n')
+})
+
+test('自分で書いた同じ名前のファイルは、部品と取り違えない', () => {
+  const p = plugin()
+  mkdirSync(join(p.dir, 'ui', 'acb'))
+  p.write('acb/table.js', 'const mine = 1\n')
+  assert.deepEqual(syncParts(p.dir), { written: [], changed: [], problems: [] })
+  assert.deepEqual(syncParts(p.dir, { add: ['table'] }).changed, ['ui/acb/table.js'])
+  assert.equal(p.read('acb/table.js'), 'const mine = 1\n')
+})
+
+test('リンクの先のファイルには書かない（切れたリンクも）。版のフォルダでない所には何も作らない', () => {
+  const p = plugin()
+  const shared = join(p.dir, '..', 'shared.css')
+  writeFileSync(shared, 'mine\n')
+  rmSync(join(p.dir, 'ui', 'acb-parts.css'))
+  symlinkSync(shared, join(p.dir, 'ui', 'acb-parts.css'))
+  symlinkSync(join(p.dir, '..', 'nowhere.js'), join(p.dir, 'ui', 'acb-look.css'))
+  const r = syncParts(p.dir, { add: ['table'], replace: ['acb-parts.css'] })
+  assert.equal(r.problems.length, 2)
+  assert.equal(readFileSync(shared, 'utf8'), 'mine\n')
+  assert.equal(existsSync(join(p.dir, '..', 'nowhere.js')) || p.has('acb'), false)
+  const wrong = join(p.dir, '..', 'typo@0.1.0')
+  assert.match(syncParts(wrong).problems.join(), /plugin\.yaml がありません/)
+  assert.equal(existsSync(wrong), false)
+})
+
+test('途中で書けなくなっても、前のファイルはそのまま残る', () => {
+  const p = plugin()
+  syncParts(p.dir, { add: ['table'] })
+  p.write('acb/table.js', `${p.read('acb/table.js')}// mine\n`)
+  p.write('acb/base.js', `${p.read('acb/base.js')}// mine\n`)
+  const before = all(p)
+  mkdirSync(join(p.dir, 'ui', 'acb', 'table.js.acb-kit-new'))
+  assert.throws(() => syncParts(p.dir, { replace: ['base', 'table'] }))
+  for (const [f, text] of Object.entries(before)) assert.equal(p.read(f), text, f)
+})
+
 test('ない部品の名前は、ある名前を言って断る。コマンドは書き換えを残した時に 1 で終わる', () => {
   const p = plugin()
   assert.match(syncParts(p.dir, { add: ['chart'] }).problems.join(), /「chart」という部品はありません（.*table/)
@@ -96,9 +151,9 @@ test('ない部品の名前は、ある名前を言って断る。コマンド�
 test('部品の中身を変えたら、版も上げる（同じ版の名前で違う中身を出さない）', () => {
   // On a change: raise the version in the part's first line, then write the new pair here.
   const RELEASED: Record<string, string> = {
-    'acb/base.js': '1.0.0 891d4d2ccdbf',
-    'acb/parts.css': '1.0.0 28a470838a34',
-    'acb/table.js': '1.0.0 d1adb4037ff4',
+    'acb/base.js': '1.0.0 17f8dd2beab0',
+    'acb/parts.css': '1.0.0 c3e13f6ad0a1',
+    'acb/table.js': '1.0.0 d7e1f5100da3',
   }
   const now = Object.fromEntries(['acb/base.js', 'acb/parts.css', ...partNames().map(n => `acb/${n}.js`)].map(f => { const h = readHeader(stamped(f))!; return [f, `${h.version} ${h.sha!.slice(0, 12)}`] }))
   assert.deepEqual(now, RELEASED)

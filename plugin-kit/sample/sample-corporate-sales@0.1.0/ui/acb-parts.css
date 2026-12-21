@@ -1,4 +1,4 @@
-/* acb-kit part: acb-parts.css sha256:f5d8b6f1adee352282d4ab41af46cb33173b392636a1c91682d32326ad86ce48 */
+/* acb-kit part: acb-parts.css sha256:4acc1fb49dacaf1add90ab22efcaf0b3fa2c7c9905015037ea64b3c278d82e38 */
 /* The kit's screen parts (copied into a plugin's ui/ by `acb-kit create`), on the app's design tokens
    (acb-tokens.css, copied beside it). Use the semantic names only, like the core's screens do. */
 body { margin: 0; font-family: var(--font-family-body); font-size: var(--font-size-body); color: var(--color-text); background: var(--color-bg); }
