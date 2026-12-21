@@ -292,6 +292,7 @@ async function main(): Promise<number> {
       if (cases.length === 0) { console.log(`ケースがありません（${dir}）`); return failed ? 1 : 0 }
       console.log(`テスト会社を作っています（本物のサーバー）… ケース ${cases.length}`)
       const w = await startRealWorld({ pluginDir: pos[0], fixturePath: data })
+      for (const n of w.notes) console.log(`・ ${n}`)
       let results
       try {
         results = await runCases(w, cases, loadVersion(pos[0]), r => {
