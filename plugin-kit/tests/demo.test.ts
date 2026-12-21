@@ -59,10 +59,10 @@ test('見本データ（*.sample.json）でないものからはデモを書き�
 })
 
 test('見本にない本物らしいメールアドレスが台本や AI の出力（記録）にあれば書き出さない', async () => {
-  const problems = await refusal(variant('ai/reflect-meeting.json', t => t.replace('議事録から:', '議事録から（yamada@hontou-no-kaisha-xyz.co.jp さんより）:')))
+  const problems = await refusal(variant('ai/reflect-meeting.json', t => t.replace('会議の要約から:', '会議の要約から（yamada@hontou-no-kaisha-xyz.co.jp さんより）:')))
   assert.deepEqual(problems, ['ai/reflect-meeting.json: 見本にないメールアドレス「yamada@hontou-no-kaisha-xyz.co.jp」（作りものには example.com などの例示用のドメインを使ってください）'])
   // An example domain is never a real address.
-  assert.deepEqual(await refusal(variant('ai/reflect-meeting.json', t => t.replace('議事録から:', '議事録から（yamada@mihon-shoji.example）:'))), [])
+  assert.deepEqual(await refusal(variant('ai/reflect-meeting.json', t => t.replace('会議の要約から:', '会議の要約から（yamada@mihon-shoji.example）:'))), [])
 })
 
 test('見本にない電話番号が台本にあれば書き出さず、見本にある番号なら書き出す', async () => {

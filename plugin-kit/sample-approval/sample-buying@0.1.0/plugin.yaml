@@ -1,0 +1,50 @@
+# 見本の備品の購入: a plugin in ACB only whose work needs a person's OK (no connector, so no approval request of the core's).
+# How the OK is made: a state only a role may move on (`approve`), the turn handed to a named person (`hand_to`), the
+# company's own numbers in a record (buying_rule), the rule in a function, and the AI drafting only. Fictional names only.
+id: sample-buying
+label: 見本の備品の購入
+version: 0.1.0
+kind: official
+contract: 2
+description: 備品を買いたい人の頼みを受けて、高いものは OK をもらい、注文の文を用意する（見本）
+types: [purchase, order_rule]
+
+roles:
+  manager: { label: 購入の承認者, description: 高い買い物に OK を出し、購入の決まりを直す人 }
+
+hands:
+  bridge:
+    purchase:
+      # approved_amount cannot be in `create` (`on_create: refuse`): only `approve` writes it.
+      create: { fields: [assignee, requested_by, approver, amount, level], place: company }
+    order_rule: {}
+
+compute:
+  amount_check:
+    label: OK が要るか
+    input:
+      amount: { kind: number, label: 金額（円） }
+    output:
+      level: { kind: text }
+      limit: { kind: number }
+    reads: [order_rule]
+    function: functions/amount-check.js
+  missed_ok:
+    label: OK をもらわずに進んだ高い買い物
+    input: {}
+    output:
+      found: { kind: list, of: { purchase: record, amount: number } }
+    reads: [purchase, order_rule]
+    function: functions/missed-ok.js
+
+steps:
+  draft_order:
+    label: 注文の文を下書きする
+    for: { type: purchase, state: writing }
+    start: ai_turn
+    procedure: { default: steps/draft-order.md, overridable: true }
+    tools: [records]
+
+ui:
+  bridge: 3
+  tab: { label: 備品の購入, icon: ShoppingCart, entry: ui/index.html }

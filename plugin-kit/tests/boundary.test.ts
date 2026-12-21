@@ -2,6 +2,9 @@
  * The kit stays beside the core: no core package imports it, and the kit reaches the core only through its
  * public contracts (shared/core, shared/types, the app's pure bridge helpers in client/shared) — the server is
  * touched only by the contract test that checks the fake against it.
+ *
+ * It also keeps the list of the ways a type definition comes in, for the core and the kit alike: CI runs the kit's
+ * tests when any of the trees walked here changes (.github/scripts/changed-areas.sh `KIT`), the server's only for some.
  */
 import { strict as assert } from 'node:assert'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -61,4 +64,31 @@ test('the kit imports only the core\'s public contracts', () => {
     }
   }
   assert.deepEqual(bad, [])
+})
+
+test('型の定義が入ってくる道は、ここで確かめた道だけ（新しい道は、この一覧に足して承認の決まりを通す）', () => {
+  // Every place that reads a type file or stores a type version, and what holds the core's machines there
+  // (that each refuses a bad `approval`: server/tests/unit/approval-type-start.test.ts).
+  const KNOWN: Record<string, string> = {
+    'shared/core/record-types.ts': 'parseTypeFile / validateTypeDefinition themselves',
+    'shared/core/core-types.ts': 'the core definitions, and checkTypeFile (parse + serviceMachineProblems)',
+    'server/src/services/record-index.ts': 'company type files through checkTypeFile; the core types as shipped',
+    'server/src/services/plugins/plugin-service-common.ts': 'plugin types, only from shelf packages validatePluginPackage accepted (no core type name; acb-kit runs the same check)',
+    'shared/core/plugin-package.ts': 'a plugin package\'s types; a core type\'s name is refused first (plugin-business-declaration.ts)',
+    'server/src/lib/push-check/check.ts': 'compares before / after for breaking changes only; the index decides what is stored',
+    'server/src/adapters/sqlite/records.ts': 'the repository write itself, and the startup move to a core version (the core definition)',
+    'server/src/ports/records.ts': 'the port',
+    'plugin-kit/src/reference.ts': 'checks a made-up example to list what may be written (acb-kit reference); nothing is stored',
+  }
+  const PATTERN = /\b(parseTypeFile|validateTypeDefinition|insertTypeVersion)\s*\(|INSERT INTO record_types\b/
+  const found: string[] = []
+  for (const tree of ['server/src', 'shared', 'plugin-kit/src', 'admin/src', 'admin/app', 'client/electron', 'client/shared']) {
+    try { statSync(join(REPO, tree)) } catch { continue }
+    for (const f of files(join(REPO, tree))) {
+      const at = relative(REPO, f)
+      if (!/\.(?:ts|tsx|mjs)$/.test(f) || /\.test\.|\/tests\//.test(at)) continue
+      if (PATTERN.test(readFileSync(f, 'utf8'))) found.push(at)
+    }
+  }
+  assert.deepEqual(found.sort(), Object.keys(KNOWN).sort())
 })
