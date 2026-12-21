@@ -93,6 +93,13 @@ test('前からの承認待ちを承認できなくする本体は、承認待�
   assert.match(bad, /前からの承認待ち 1 件.*\n.*update_deal（deal-000001）: 承認できません（HTTP 409 APPROVAL_STALE）/)
 })
 
+test('起動した時に承認を待たずに外へ書く本体と、役割の人が消える本体は、入れ替えの所で落ちる', { skip: heavy, timeout: 300_000 }, async () => {
+  const early = await run(brokenCore('index.ts', "import './env'\n", "import './env'\nawait fetch(`${process.env.ACB_FAKE_HUBSPOT_URL}/crm/objects/2026-03/deals`, { method: 'POST' })\n"))
+  assert.match(early, /入れ替えただけでは、外に何も書かない.*\n.*外への書き込みが出ました/)
+  const fewer = await run(brokenCore('routes/plugins.ts', 'pluginRoles.roles(member, c.req.param(\'pluginId\'))', "{ ok: true, value: { roles: [] } } as never"))
+  assert.match(fewer, /変わらない.*\n.*役割/)
+})
+
 test('起動しない本体は、起動の所で落ちる', { skip: heavy, timeout: 300_000 }, async () => {
   assert.match(await run(brokenCore('index.ts', "import './env'\n", "import './env'\nthrow new Error('broken at start')\n")), /候補の本体が起動し.*\n.*止まりました/)
 })
