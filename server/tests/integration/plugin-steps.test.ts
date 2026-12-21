@@ -278,6 +278,11 @@ describe('a step’s work is pinned at its first run', () => {
     expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(fresh.value.run.id)))).toMatchObject({ creates: ['task', 'project'], actions: ['deal.reflected', 'task.set_due'] })
     expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(again.value.run.id))).creates).toEqual(['task'])
     expect(await refresh(fresh.value.run.id, b)).not.toEqual(NOT_IN_STEP)
+    // The other way round: the pinned version names another type's action, the one installed now does not say.
+    expect((await install('0.1.0')).ok).toBe(true)
+    try {
+      expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(fresh.value.run.id))).actions).toEqual(['deal.reflected'])
+    } finally { expect((await install('0.2.0')).ok).toBe(true) }
   })
 
   it('keeps the pinned version listed for the apps while its work is open (not once it is finished)', async () => {

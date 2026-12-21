@@ -573,6 +573,15 @@ describe("a step's run with nobody there writes only the records its step may", 
     expect(await send(runOf('sample-sales__work'), 'POST', '/plugins/sample-sales/create/create_deal', body)).toMatchObject(REFUSED)
   })
 
+  it('writing the record\'s fields through a connector operation is not stopped here: refreshed, and an update asked for', async () => {
+    const deal = recordOf('1000000001')
+    const operation = (step: string, name: string, body: unknown = {}) => send(runOf(step), 'POST', `/plugins/sample-sales/records/${deal}/operations/${name}`, body)
+    expect((await operation('sample-sales__work', 'refresh_deal')).status).toBe(200)
+    const { version } = db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal) as Json
+    const asked = await operation('sample-sales__ask', 'update_deal', { expectedVersion: version, fields: { next_step: '見積の送付' }, note: '打ち合わせにもとづく' })
+    expect(asked, JSON.stringify(asked.body)).toMatchObject({ status: 202 })
+  })
+
   it('says what: those actions and types only, another type\'s included; nothing of its own type left out', async () => {
     const said = runOf('sample-sales__said')
     expect((await due(said, await task())).status).toBe(200)
@@ -624,6 +633,35 @@ describe("a step's run with nobody there writes only the records its step may", 
       const cols = Object.keys(row).filter(k => k !== 'id' && k !== 'company_id')
       db.prepare(`UPDATE ai_runs SET ${cols.map(k => `${k} = @${k}`).join(', ')} WHERE id = @id`).run(row)
     }
+  })
+
+  it('the type is the stored record\'s, not what its id reads like', async () => {
+    const id = await task()
+    db.prepare("UPDATE records SET type = 'deal' WHERE company_id = ? AND id = ?").run(CO, id)
+    try { expect(await due(runOf('sample-sales__tidy'), id)).toMatchObject(REFUSED) } finally { db.prepare("UPDATE records SET type = 'task' WHERE company_id = ? AND id = ?").run(CO, id) }
+    expect((await due(runOf('sample-sales__tidy'), id)).status).toBe(200)
+  })
+
+  it('the plugin switched off while the body comes in: refused, nothing written', async () => {
+    const id = await task()
+    const token = await tokenFor(runOf('sample-sales__tidy'))
+    currentUser.id = null
+    const version = () => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
+    const before = version()
+    const body = new ReadableStream<Uint8Array>({
+      async pull(out) {
+        expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: false })).ok).toBe(true)
+        out.enqueue(new TextEncoder().encode(JSON.stringify({ expectedVersion: before, args: { due: '2026-11-20' } })))
+        out.close()
+      },
+    }, { highWaterMark: 0 })
+    try {
+      const res: Response = await app.request(new Request(`http://localhost/api/records-ai/item/${id}/actions/set_due`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': crypto.randomUUID() }, body, duplex: 'half',
+      } as RequestInit))
+      expect({ status: res.status, body: await res.json() }).toMatchObject(REFUSED)
+      expect(version()).toBe(before)
+    } finally { expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: true })).ok).toBe(true) }
   })
 
   it('a stopped or switched-off plugin\'s run writes nothing; a core step\'s run is not its business', async () => {
