@@ -612,6 +612,7 @@ describe("a step's run with nobody there writes only the records its step may", 
 
   it('a token issued without its run is still held to the run claimed now in its conversation, until the run waits for a person', async () => {
     const runId = runOf('sample-sales__said')
+    const row = db.prepare('SELECT * FROM ai_runs WHERE id = ?').get(runId) as Json
     // The conversation `send(null)` uses.
     db.prepare("UPDATE ai_runs SET conversation_id = 'conv-rg-consult' WHERE id = ?").run(runId)
     try {
@@ -619,7 +620,10 @@ describe("a step's run with nobody there writes only the records its step may", 
       expect((await make(null)).status).toBe(201)
       db.prepare("UPDATE ai_runs SET state = 'waiting_person', device_id = NULL, claim_expires_at = NULL, failure_class = 'bad-input', failure_code = 'UNFINISHED' WHERE id = ?").run(runId)
       expect((await send(null, 'POST', '/item', { type: 'project', title: '続きの企画', folder: '営業部' })).status).toBe(201)
-    } finally { db.prepare("UPDATE ai_runs SET conversation_id = 'conv-done' WHERE id = ?").run(runId) }
+    } finally {
+      const cols = Object.keys(row).filter(k => k !== 'id' && k !== 'company_id')
+      db.prepare(`UPDATE ai_runs SET ${cols.map(k => `${k} = @${k}`).join(', ')} WHERE id = @id`).run(row)
+    }
   })
 
   it('a stopped or switched-off plugin\'s run writes nothing; a core step\'s run is not its business', async () => {
