@@ -70,6 +70,8 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
         ${after ? 'AND (updated_at > ? OR (updated_at = ? AND id > ?))' : ''}
         ORDER BY updated_at, id LIMIT ?`, companyId, ...AI_RUN_PERSON_STATES, ...(after ? [after.updatedAt, after.updatedAt, after.id] : []), limit),
     byCheckTask: (companyId, taskId) => many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND check_task_id = ? LIMIT 1`, companyId, taskId)[0] ?? null,
+    checksNotAsked: (companyId, limit) =>
+      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'check' AND check_task_id IS NULL AND checker_id <> user_id ORDER BY updated_at, id LIMIT ?`, companyId, limit),
     checkedElsewhere: (companyId, limit) =>
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'check' AND check_task_id IN
         (SELECT record_id FROM record_state WHERE company_id = ? AND state = 'done') ORDER BY updated_at, rowid LIMIT ?`, companyId, companyId, limit),

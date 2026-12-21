@@ -60,6 +60,9 @@ describe('確かめが要る任せた仕事（確かめる人が別の人）は�
     expect(seen.record).toMatchObject({ title: '確かめる：競合の比較表' })
     expect(JSON.stringify([seen, taskState(id)])).not.toContain('秘密の数字')
     expect(JSON.parse(taskState(id).fields)).toMatchObject({ assignee: bob.userId, requested_by: bob.userId })
+    // What was asked is on it (two works of one title are told apart), and no notice was sent (it is in 「あなたの番」).
+    expect(JSON.stringify(seen)).toContain('競合を比べる')
+    expect(db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND user_id = ?').get(CO, bob.userId)).toEqual({ n: 0 })
     // The requester and the owner do not read it: it is the checker's own.
     expect((await records.get(alice, id)).ok).toBe(false)
     expect((await records.get(owner, id)).ok).toBe(false)
@@ -91,6 +94,40 @@ describe('確かめが要る任せた仕事（確かめる人が別の人）は�
     expect(taskState(otherTask)).toMatchObject({ state: 'dismissed', version })
   })
 
+  it('確かめる人が渡した相手が完了にしても、確かめたことにはならない。確かめる人がやり直して完了にすると終わる', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    // Handed to someone else (as if shared and reassigned): their 完了 is not the checker's check.
+    db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, id)
+    db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(owner.userId, CO, id)
+    ok(await recordEngine.act(owner, human(owner.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).state).toBe('check')
+    ok(await recordEngine.act(bob, human(bob.userId), id, 'reopen', { expectedVersion: taskState(id).version }))
+    ok(await recordEngine.act(bob, human(bob.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+    expect(ok(works.get(alice, w.id)).state).toBe('done')
+  })
+
+  it('できあがった時に作れなかったやることは、作れるようになったら次の見回りで1つだけ作る', async () => {
+    db.prepare('UPDATE record_settings SET enabled = 0 WHERE company_id = ?').run(CO)
+    const w = await finished(bob.userId)
+    expect(taskIdOf(w.id)).toBeNull()
+    db.prepare('UPDATE record_settings SET enabled = 1 WHERE company_id = ?').run(CO)
+    await works.sweep(CO)
+    const id = taskIdOf(w.id) as string
+    expect(taskState(id).state).toBe('todo')
+    await works.sweep(CO)
+    expect(taskIdOf(w.id)).toBe(id)
+  })
+
+  it('ほかの人に見てもらっている途中のやることも、仕事が止まれば下がる', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    db.prepare("UPDATE record_state SET state = 'review' WHERE company_id = ? AND record_id = ?").run(CO, id)
+    ok(works.stop(alice, w.id))
+    expect(taskState(id).state).toBe('dismissed')
+  })
+
   it('ほかのやることを完了にしても、仕事は動かない', async () => {
     const w = await finished(bob.userId)
     works.checkActed(CO, { type: 'task', entry: { recordId: 'task-somebodyelse00', toState: 'done' } })
@@ -101,7 +138,11 @@ describe('確かめが要る任せた仕事（確かめる人が別の人）は�
   it('完了の知らせを取りこぼしても、次の見回りで仕事が終わる', async () => {
     const w = await finished(bob.userId)
     const id = taskIdOf(w.id) as string
-    db.prepare("UPDATE record_state SET state = 'done', version = version + 1 WHERE company_id = ? AND record_id = ?").run(CO, id)
+    const missed = vi.spyOn(works, 'checkActed').mockImplementation(() => {})
+    try {
+      ok(await recordEngine.act(bob, human(bob.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+    } finally { missed.mockRestore() }
+    expect(ok(works.get(alice, w.id)).state).toBe('check')
     await works.sweep(CO)
     expect(ok(works.get(alice, w.id)).state).toBe('done')
   })

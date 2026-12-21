@@ -62,6 +62,8 @@ export interface WorkRepository {
   cloudCandidates(companyId: string, limit: number, after?: Pick<WorkRow, 'updatedAt' | 'id'> | null): WorkRow[]
   /** The work whose checker's やること this is, or null. */
   byCheckTask(companyId: string, taskId: string): WorkRow | null
+  /** A company's works waiting for another member's check with no やること of it (not made at the finish), at most `limit`. */
+  checksNotAsked(companyId: string, limit: number): WorkRow[]
   /** A company's works waiting for a check whose checker's やること is done already (an answer the work missed), at most `limit`. */
   checkedElsewhere(companyId: string, limit: number): WorkRow[]
   /** How many of a member's works are not finished. */
@@ -102,7 +104,7 @@ export interface WorkCloudHandoff {
  */
 export interface WorkCheckTaskWriter {
   create(companyId: string, input: {
-    type: 'task'; id: string; title: string; personalOwner: string; fields: Record<string, string>; note: string
+    type: 'task'; id: string; title: string; personalOwner: string; fields: Record<string, string>; note: string; quiet: true
     actor: { id: string; kind: 'external'; source: string }
   }): { ok: true } | { ok: false; reason: string }
   transition(companyId: string, input: {

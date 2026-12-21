@@ -635,7 +635,7 @@ export const SERVICE_TRANSITIONS: Readonly<Record<string, ReadonlyArray<{ from: 
     { from: ['todo', 'in_progress', 'waiting'], to: 'done' },
     // 「確かめる」 of a 任せた仕事 that moved on (stopped, asked for more) before its checker finished: nothing is left to check.
     // The works service asks it of the やること it made only.
-    { from: ['todo', 'in_progress', 'waiting'], to: 'dismissed' },
+    { from: ['todo', 'in_progress', 'waiting', 'review', 'declined'], to: 'dismissed' },
   ],
 }
 

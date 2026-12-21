@@ -68,8 +68,14 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => new Promise((r
   p.then(v => { clearTimeout(t); resolve(v) }, e => { clearTimeout(t); reject(e) })
 })
 
-/** What the checker's やること says to do (the result is read where works are: the phone page's 「確かめる仕事」). */
-const WORK_CHECK_PURPOSE = 'AI に任せた仕事ができあがりました。スマホのページの「確かめる仕事」でできたものを読み、よければこのやることを完了にしてください。'
+/**
+ * What the checker's やること says to do (the result is read where works are: the phone page's 「確かめる仕事」), with what was asked —
+ * the checker sees that on the work already — so two works of one title are told apart.
+ */
+const checkPurpose = (goal: string) =>
+  `AI に任せた仕事ができあがりました。スマホのページの「確かめる仕事」でできたものを読み、よければこのやることを完了にしてください。\n\n頼まれた内容：${goal.length <= 300 ? goal : `${goal.slice(0, 300)}…`}`
+/** At most this many works without their やること are looked at by one sweep. */
+const CHECKS_MAX = 1000
 
 /** How many works a list answers. */
 export const WORKS_LISTED = 100
@@ -285,10 +291,13 @@ export function createWorkService(deps: WorkServiceDeps) {
   function askCheck(row: WorkRow): string | null {
     const tasks = deps.checkTasks
     if (!tasks || row.checkerId === row.userId || !tasks.madeFor(row.companyId, row.checkerId)) return null
+    if (!deps.companyData.forCompany(row.companyId).records.settings().enabled) return null
     const id = newRecordId('task', deps.ids.newId())
     const made = tasks.writer.create(row.companyId, {
       type: 'task', id, title: `確かめる：${row.title}`, personalOwner: row.checkerId, actor: WORK_CHECK_ACTOR, note: '任せた仕事ができあがりました',
-      fields: { assignee: row.checkerId, requested_by: row.checkerId, purpose: WORK_CHECK_PURPOSE },
+      fields: { assignee: row.checkerId, requested_by: row.checkerId, purpose: checkPurpose(row.goal) },
+      // No notice of its own (as a job's やること): it is in 「あなたの番」 — and nothing is sent for a finish that rolls back.
+      quiet: true,
     })
     if (!made.ok) deps.log.warn('works', 'A check was not asked', { work: logId(row.id), code: logCode(made.reason) })
     return made.ok ? id : null
@@ -297,14 +306,19 @@ export function createWorkService(deps: WorkServiceDeps) {
   function takeCheckBack(row: WorkRow): void {
     if (!deps.checkTasks || !row.checkTaskId) return
     const task = deps.companyData.forCompany(row.companyId).records.states([row.checkTaskId])[0]
-    if (!task || !['todo', 'in_progress', 'waiting'].includes(task.state ?? '')) return
+    if (!task || !['todo', 'in_progress', 'waiting', 'review', 'declined'].includes(task.state ?? '')) return
     const taken = deps.checkTasks.writer.transition(row.companyId, {
       recordId: row.checkTaskId, action: 'dismiss', expectedVersion: task.version, to: 'dismissed', note: '任せた仕事が止められたため、確かめは要らなくなりました', quiet: true, actor: WORK_CHECK_ACTOR,
     })
     if (!taken.ok) deps.log.warn('works', 'A check was not taken back', { work: logId(row.id), code: logCode(taken.reason) })
   }
-  /** Its checker finished the やること: the work is done (only from `check`, only the one its last finish asked). */
+  /**
+   * The やること was finished: the work is done — only from `check`, only the one its last finish asked, and only when its checker
+   * finished it (their own AI at their request counts as them; someone it was handed to does not: they may not even read it).
+   */
   function checked(row: WorkRow): void {
+    const task = row.checkTaskId ? deps.companyData.forCompany(row.companyId).records.ledger(row.checkTaskId).filter(e => e.toState === 'done').at(-1) : undefined
+    if (task?.actorId !== row.checkerId) return
     if (works.move(row.companyId, row.id, row.version, ['check'], { state: 'done' }, clock.now())) deps.log.info('works', 'A work was checked', { work: logId(row.id) })
   }
 
@@ -455,6 +469,14 @@ export function createWorkService(deps: WorkServiceDeps) {
         if (works.move(companyId, row.id, row.version, ['running'], { state: 'waiting', runner: null, leaseId: null }, clock.now())) {
           deps.log.info('works', 'A hold lapsed; the work waits again', { work: logId(row.id), runner: logCode(row.runner) })
         }
+      }
+      // A finished work whose checker's やること was not made (its write failed, or their switch was off then): asked now.
+      for (const row of works.checksNotAsked(companyId, CHECKS_MAX)) {
+        const ask = () => {
+          const id = askCheck(row)
+          if (id !== null && !works.move(companyId, row.id, row.version, ['check'], { checkTaskId: id }, clock.now())) throw new Error('work check: the work moved')
+        }
+        try { if (deps.transactions) deps.transactions.run(ask); else ask() } catch { /* it moved meanwhile: looked at again */ }
       }
       // A check that ended while the work missed it (the process stopped between the two): the work is done now.
       for (const row of works.checkedElsewhere(companyId, SWEEP_MAX)) checked(row)
