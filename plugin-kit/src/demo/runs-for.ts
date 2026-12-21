@@ -9,6 +9,12 @@ import type { RunScript } from '../run-player'
 import { demoScriptFor } from './export'
 import { readRunScripts } from './run-script'
 
+// TODO(stream B, the real run engine): once a test company (`preview --real`) runs steps, add
+// `acb-kit runs capture --as <person> --record <id> --step <step>` that reads its `runs.events` (core reader, version
+// RUN_EVENTS_VERSION) and writes demo/runs/<step>.yaml in run-script.ts's form: the runner's events as they are,
+// `answered` / `confirmed` / `cancelled` turned into the `then` branch taken, record changes into `act`. The captured
+// file is then checked and played exactly like a hand-written one (README: 「テスト会社で動かした実行から写す」).
+
 /** The runs of the demo script beside `dir` (none when there is no script or it has no `runs:`); throws on a broken one. */
 export function demoRunsFor(dir: string, loaded: Loaded, script: string | null = demoScriptFor(dir, existsSync)): RunScript[] {
   if (!script) return []
