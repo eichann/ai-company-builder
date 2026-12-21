@@ -111,6 +111,23 @@ steps:
   assert.match(results[2].problems[0], /^answer: \{"order":\[\]\} のはずが \{"order":\[/)
 })
 
+test('ケースの中で作る記録を使う compute の手順は、合っているとも違うとも言わず、動かしていないと言う', async () => {
+  const loaded = withCompute()
+  const viewer = loaded.world.data.viewer
+  const parsed = parseCase('acceptance/made.yaml', `name: 作った記録で計算する
+kind: example
+steps:
+  - { as: ${viewer}, screen: { op: records.create, args: { type: deal } }, save: 作った案件 }
+  - { as: ${viewer}, compute: order, input: { skill: "{record:作った案件}" } }
+  - { as: ${viewer}, compute: order, input: { skill: "{record:deal-000001}" } }
+  - { as: ${viewer}, count: deal, save: 数 }
+  - { as: ${viewer}, compute: order, input: { skill: "{record:数}" } }
+`)
+  assert.ok(parsed.ok, JSON.stringify(parsed))
+  const results = await runComputeSteps(loaded, [parsed.value])
+  assert.deepEqual(results.map(r => [r.step, r.pass, r.made]), [[2, false, ['作った案件']], [3, true, undefined], [5, false, undefined]])
+})
+
 test('見本から作るプラグインは、出ているアプリが読める橋の版で始まる（見本の業務の関数は見本に残る）', () => {
   const into = mkdtempSync(join(tmpdir(), 'acb-kit-create-'))
   try {

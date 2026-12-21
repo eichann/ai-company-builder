@@ -255,7 +255,7 @@ export function renderReference(part: Part): string {
     ].join('\n\n')
     case 'case': return [
       head, ...placesText('case'),
-      ['■ steps[]（1つの手順に、することを1つ。どれにも expect、承認の操作には save が書ける）', ...caseSteps().map(s => row(`${s.action}${s.keys.length ? `（一緒に書く: ${s.keys.join('・')}）` : ''}`, s.means))].join('\n'),
+      ['■ steps[]（1つの手順に、することを1つ。どれにも expect、承認の操作と、記録を作る・動かす手順には save が書ける。save の名前は、あとの手順で record・read と {record:名前} に使える）', ...caseSteps().map(s => row(`${s.action}${s.keys.length ? `（一緒に書く: ${s.keys.join('・')}）` : ''}`, s.means))].join('\n'),
       ['■ steps[].expect', ...caseExpects().map(e => row(e.key, e.means))].join('\n'),
     ].join('\n\n')
     case 'screen': return [
