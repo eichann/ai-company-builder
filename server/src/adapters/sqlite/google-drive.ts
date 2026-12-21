@@ -256,6 +256,10 @@ export function sqliteGoogleDriveRepository(conn: Database.Database, companyId: 
       const r = conn.prepare(`SELECT ${PUT_COLUMNS} FROM google_drive_puts WHERE company_id = ? AND user_id = ? AND id = ?`).get(companyId, userId, id) as PutRow | undefined
       return r ? toPut(r) : null
     },
+    putOfRequest(userId, requestKey) {
+      const r = conn.prepare(`SELECT ${PUT_COLUMNS} FROM google_drive_puts WHERE company_id = ? AND user_id = ? AND request_key = ?`).get(companyId, userId, requestKey) as PutRow | undefined
+      return r ? toPut(r) : null
+    },
     putOfFile(userId, fileId) {
       const r = conn.prepare(`SELECT ${PUT_COLUMNS} FROM google_drive_puts WHERE company_id = ? AND user_id = ? AND file_id = ? AND state = 'done'
         ORDER BY created_at DESC, id LIMIT 1`).get(companyId, userId, fileId) as PutRow | undefined

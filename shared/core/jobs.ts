@@ -72,6 +72,8 @@ export type JobState = 'draft' | 'active' | 'paused' | 'retired'
 
 export const JOB_NAME_MAX = 60
 export const JOB_TASK_TITLE_MAX = 80
+/** Its summary's. Every instruction to the AI states these two from here (the cloud's said 400 and lost the answers over 300). */
+export const JOB_TASK_SUMMARY_MAX = 300
 
 /**
  * A job's id: `job.` + 32 lowercase hex. An occurrence's: `occ.` + 32 lowercase hex. An occurrence id
@@ -1453,7 +1455,7 @@ export function jobRunRouteAllowed(grant: JobGrant, route: string, meetingFound?
  * What a PC job's run hands back when it finishes done (`POST /ai-runs/:runId/finish { jobResult }`):
  * `nothing` — the check found nothing new (no AI ran), the occurrence ends `nothing`; or the one やること
  * the server makes for the responsible person (owner-only, its id from the occurrence: one by
- * construction), `title` one line ≤ `JOB_TASK_TITLE_MAX`, `summary` ≤ 300 or null. Never a place: the
+ * construction), `title` one line ≤ `JOB_TASK_TITLE_MAX`, `summary` ≤ `JOB_TASK_SUMMARY_MAX` or null. Never a place: the
  * server places it.
  */
 export type JobRunResult = 'nothing' | { title: string; summary: string | null }
@@ -1464,7 +1466,7 @@ export function parseJobRunResult(v: unknown): JobRunResult | null {
   const title = typeof v.title === 'string' ? v.title.normalize('NFC').trim() : ''
   // eslint-disable-next-line no-control-regex
   if (title.length === 0 || title.length > JOB_TASK_TITLE_MAX || /[\u0000-\u001f\u007f]/.test(title)) return null
-  if (v.summary !== undefined && v.summary !== null && (typeof v.summary !== 'string' || v.summary.length > 300)) return null
+  if (v.summary !== undefined && v.summary !== null && (typeof v.summary !== 'string' || v.summary.length > JOB_TASK_SUMMARY_MAX)) return null
   const summary = typeof v.summary === 'string' && v.summary.trim() !== '' ? v.summary.normalize('NFC') : null
   return { title, summary }
 }

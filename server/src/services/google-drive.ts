@@ -38,7 +38,7 @@ import {
   DRIVE_READ_PDF_MAX_BYTES, DRIVE_READ_TEXT_MAX, DRIVE_TEXT_FOOTER, DRIVE_TEXT_HEADER, driveAudience, driveAudienceUnion, type DriveAudience, driveDocFetchesOutside, driveFolderReachesOutside, drivePutForm, driveRevisionOf, isDriveId, isDrivePickMode,
   type DrivePermissionLike,
 } from '../../shared/core/google-drive'
-import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
+import { mayHaveLeft, sendOutcomeOf, storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import { INSTRUCTION_LIKE_WORDS } from '../../shared/core/instruction-like'
 import { neutralizeOutsideText, outsideTextFlags } from '../../shared/core/outside-text'
@@ -1422,7 +1422,11 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         if (e.folderId !== row.folderId || e.name !== row.name || e.sha256 !== row.sha256 || e.mimeType !== row.mimeType || e.updatedFileId !== row.updatedFileId) {
           return refuse('conflict', 'この requestKey は別のファイルに使われています。', { code: 'DRIVE_PUT_KEY_REUSED' })
         }
-        if (e.state === 'sending') return refuse('conflict', 'このファイルはいま Google Drive に置いているところです。', { code: 'DRIVE_PUT_IN_PROGRESS' })
+        if (e.state === 'sending') {
+          // It may be in Drive already: a run's key keeps it as unknown (`effect`), never as "nothing happened".
+          const effect = WriteEffect.ofSend(storedWriteOutcome('drive-put', e.state), { kind: 'drive-put', id: e.id })
+          return { ...refuse('conflict', 'このファイルはいま Google Drive に置いているところです。', { code: 'DRIVE_PUT_IN_PROGRESS' }), ...(effect ? { effect } : {}) }
+        }
         // done, or unknown (looked up again; never re-sent).
         return ok({ drivePut: putView(await reconcile(member.companyId, e)), existing: true })
       }
@@ -1809,7 +1813,13 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       if (row.state === 'declined') {
         return body.action === 'decline' ? ok({ state: 'declined' }) : refuse('conflict', 'この上書きは、やめにしてあります。続けるときは、AI にもう一度頼んでください。', { code: 'DRIVE_CONFIRMATION_DECLINED' })
       }
-      if (row.state === 'written') return refuse('conflict', 'この上書きは、もう済んでいます。', { code: 'DRIVE_CONFIRMATION_DONE' })
+      if (row.state === 'written') {
+        // `written` = pressed and sent, never sent again; whether it is in Drive is the put's to say (its answer may be lost).
+        const sent = repo.putOfRequest(member.userId, row.requestKey)
+        const now = sent ? await reconcile(member.companyId, sent) : null
+        if (now && now.state !== 'done') return ok({ state: 'unknown', drivePut: putView(now), recordId: null })
+        return refuse('conflict', 'この上書きは、もう済んでいます。', { code: 'DRIVE_CONFIRMATION_DONE' })
+      }
       const BUSY = refuse('conflict', 'いま上書きしているところです。', { code: 'DRIVE_CONFIRMATION_BUSY' })
       if (body.action === 'decline') {
         // Only while nobody's press is being written (a decline never reports a write it did not stop).

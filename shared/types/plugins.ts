@@ -4,7 +4,7 @@
  * versions and history. Owner/admin only (the admin page 「つなぎ先」, P8).
  * No answer ever holds a key value: an install names the key by id.
  */
-import type { SendFailureKind } from '../core/send-outcome'
+import type { PluginWriteState, SendFailureKind } from '../core/send-outcome'
 import type { FieldPolicy, OperationKind, OperationReach, PluginKind, PluginRole, PluginStepProcedurePin, PluginStepStart, UndoKind } from '../core/plugins'
 
 /** Why a company's plugin cannot run now (each kill switch and each missing piece). */
@@ -212,7 +212,7 @@ export interface PluginOperationRecordView {
   /** The record's title now (null when it has none). */
   recordTitle: string | null
   /** pending / sent-unknown / external-ok / applied / observed / failed. */
-  state: 'pending' | 'sent-unknown' | 'external-ok' | 'applied' | 'observed' | 'failed'
+  state: PluginWriteState
   /**
    * The ACB fields and values asked for; for a create, what it carries in ACB
    * words (log_meeting: `title`, `at`, `body`, `outcome`; create_deal: `title` and its fields).
