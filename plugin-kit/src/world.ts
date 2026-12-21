@@ -1,17 +1,19 @@
 /**
  * The sample company in memory: what the fake bridge's gate reads and writes. It answers in the server's
  * shapes (RecordQueryResult, RecordDetail, the engine's refusals with their codes) so a screen written
- * against it meets the same answers on staging. It is a small stand-in for the record engine, not a copy:
- * it follows the engine's order of checks for an action (missing → no such action → `via` → version → state
- * → who (with `who_unless`) → note → arguments and their values → version; a correction that changes nothing
- * writes nothing) and stops there — no acceptance, delegates, audiences, notices, record links or decisions sent
- * with an action (accepted, not checked), no ledger provenance. What it cannot know (who really holds a role in a
- * company, `link:` who-entries) it answers on the safe side; staging is where a plugin meets the real engine.
- * tests/world.test.ts holds it to the engine's answers on the cases the bridge contract test cannot see.
+ * against it meets the same answers on staging. It is a small stand-in for the record engine, not a copy: what a
+ * query may ask and what a value may be are the server's own rules (shared/core/record-query.ts, record-values.ts);
+ * the order of an action's checks follows the engine's (missing → no such action → `via` → version → state → who
+ * (with `who_unless`) → note → arguments and their values → version; a correction that changes nothing writes
+ * nothing). Record links and decisions sent with an action, someone's OK (`ok_from`) and searches by an interface, a
+ * person across records, a file or a finish date it does not reproduce, and says so (`KIT_NOT_REPRODUCED`). What it
+ * cannot know (who really holds a role in a company, `link:` who-entries) it answers on the safe side. **Who may read a
+ * record, and which folder one may be put in, it does not ask**: everyone in the sample reads everything.
+ * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
  */
 import {
-  actionWho, isCorrection, normalizeRecordTitle, roleOfWho, callOf, reaches,
-  type ActionDef, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, setsRecordTitle,
+  type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, type SampleRecord } from './sample-data'
 
@@ -24,23 +26,19 @@ const refuse = (kind: Refusal['kind'], error: string, code?: string, extra: Reco
   ({ ok: false, kind, body: { error, ...(code ? { code } : {}), ...extra } })
 const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 
-interface Row { rec: SampleRecord; version: number; updatedAt: string }
+/** `touched`: the order records were changed in (0: as the sample has them) — the latest first, as the server lists them. */
+interface Row { rec: SampleRecord; version: number; updatedAt: string; touched: number }
 
 export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; state: 'pending' }
 
-/** An argument's value as the engine accepts it (record-engine/values.ts `checkValue`, the kinds a plugin's action uses), else null. */
-function argValue(kind: string, v: unknown, options: string[] | undefined): string | number | boolean | null {
-  switch (kind) {
-    case 'text': return typeof v === 'string' && v.length <= 500 ? v.normalize('NFC') : null
-    case 'long_text': return typeof v === 'string' && v.length <= 20_000 ? v.normalize('NFC') : null
-    case 'number': return typeof v === 'number' && Number.isFinite(v) ? v : null
-    case 'boolean': return typeof v === 'boolean' ? v : null
-    case 'date': return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?$/.test(v) ? v : null
-    case 'datetime': return typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null
-    case 'choice': return typeof v === 'string' && (options ?? []).includes(v) ? v : null
-    default: return typeof v === 'string' && v.length <= 200 ? v : null
-  }
-}
+/** As the engine's `bad` (record-engine/refusals.ts). */
+const bad = (error: string, code = 'BAD_REQUEST') => refuse('bad-request', error, code)
+/**
+ * What the practice company does not reproduce: said so, never an answer the real one might not give. (On a test
+ * company it runs as it is: `acb-kit preview --real`, `acb-kit test`.)
+ */
+export const KIT_NOT_REPRODUCED = 'KIT_NOT_REPRODUCED'
+const notReproduced = (what: string) => refuse('conflict', `下見では${what}を再現できません。テスト会社（acb-kit preview --real）で確かめてください`, KIT_NOT_REPRODUCED)
 
 export const SAMPLE_COMPANY = 'sample-company'
 
@@ -61,11 +59,12 @@ export const nameOf = (data: SampleData, id: string): string => data.people.find
 export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string }) {
   const { manifest, types, data } = input
   const now = input.now ?? (() => '2026-12-17T09:00:00.000Z')
-  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: structuredClone(r), version: 0, updatedAt: now() }]))
+  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: structuredClone(r), version: 1, updatedAt: now(), touched: 0 }]))
   const approvals = new Map<string, ApprovalRequest>()
   /** A screen's create's request key → the record it makes (the server derives the id from the key). */
   const madeIds = new Map<string, string>()
   let approvalSeq = 0
+  let touches = 0
 
   const memberOf = (userId: string): Member | null => {
     const p = data.people.find(x => x.id === userId)
@@ -74,9 +73,14 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   const summary = (row: Row): RecordSummary => {
     const t = types.get(row.rec.type)
     const fields: RecordSummary['fields'] = {}
-    for (const [k, def] of Object.entries(t?.fields ?? {})) if (def.source === 'server') fields[k] = (row.rec.fields?.[k] ?? null) as RecordSummary['fields'][string]
+    for (const [k, def] of Object.entries(t?.fields ?? {})) if (def.source === 'server') {
+      // A field with no value: null on a record read in from a connected service, not there on one made in ACB.
+      const v = Array.isArray(row.rec.fields?.[k]) ? JSON.stringify(row.rec.fields[k]) : row.rec.fields?.[k]
+      if (v !== undefined || manifest.uses) fields[k] = (v ?? null) as RecordSummary['fields'][string]
+    }
     return { id: row.rec.id, type: row.rec.type, typeVersion: t?.version ?? null, title: row.rec.title, summary: '', path: null, state: row.rec.state, fields, version: row.version, updatedAt: row.updatedAt }
   }
+  const isMember = (id: string) => data.people.some(p => p.id === id)
   const linkIds = (rec: SampleRecord, name: string): string[] => {
     const v = rec.links?.[name]
     return v === undefined ? [] : Array.isArray(v) ? v : [v]
@@ -84,93 +88,73 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
 
   /** A query as the server's (records.ts); `whole`: every match, not a page (`queryAll`, for counts and sums). */
   function query(_member: Member, body: unknown, whole = false): Outcome<RecordQueryResult> {
-    const q = (body ?? {}) as Record<string, unknown>
+    const q = parseRecordQuery(body)
+    if (typeof q === 'string') return refuse('bad-request', q)
+    if (q.implements || q.actor || q.linkedToFile || q.finishedSince) return notReproduced('この探し方')
     let list = [...rows.values()]
-    if (typeof q.type === 'string') {
-      if (!types.has(q.type)) return refuse('bad-request', `Unknown type ${q.type}`)
+    if (q.type) {
+      const def = types.get(q.type)
+      if (!def) return refuse('bad-request', `Unknown type ${q.type}`)
+      const problem = queryProblem(q, def)
+      if (problem !== null) return refuse('bad-request', problem)
       list = list.filter(r => r.rec.type === q.type)
     }
-    // The query service's refusals (server/src/services/records.ts): unknown states, non-server fields, ordering on
-    // a field that is not a date, date-and-time or number.
-    const def = typeof q.type === 'string' ? types.get(q.type) : undefined
-    if (def) {
-      const states = q.state === undefined ? [] : Array.isArray(q.state) ? q.state : [q.state]
-      if (!states.every(s => def.states.includes(s as string))) return refuse('bad-request', `Unknown state of ${q.type as string}`)
-      for (const f of Object.keys((q.fields ?? {}) as object)) {
-        if (def.fields[f]?.source !== 'server') return refuse('bad-request', `Field ${f} is not a server field of ${q.type as string}`)
-      }
-      const ordered = [
-        ...Object.entries((q.fields ?? {}) as Record<string, unknown>).filter(([, w]) => w !== null && typeof w === 'object' && !Array.isArray(w) && !('in' in w)).map(([f]) => f),
-        ...(q.sort && typeof q.sort === 'object' ? [(q.sort as { field?: string }).field ?? ''] : []),
-      ]
-      if (ordered.some(f => def.fields[f]?.source !== 'server' || !['date', 'datetime', 'number'].includes(def.fields[f].kind))) {
-        return refuse('bad-request', `${ordered.join(', ')} must be date, date-and-time or number fields of ${q.type as string}`)
-      }
+    const value = (r: Row, field: string) => summary(r).fields[field] ?? null
+    /** A value of another kind than the bound is in no range (as in the server's database). */
+    const within = (v: unknown, bound: unknown, hit: (order: number) => boolean) => bound === undefined || (typeof v === typeof bound && hit((v as number) < (bound as number) ? -1 : v === bound ? 0 : 1))
+    if (q.ids) list = list.filter(r => q.ids!.includes(r.rec.id))
+    if (q.state) list = list.filter(r => q.state!.includes(r.rec.state))
+    for (const f of q.fields) list = list.filter(r => f.values.includes(value(r, f.name)))
+    for (const c of q.contains) list = list.filter(r => parseTagsValue(value(r, c.name)).includes(c.tag))
+    for (const w of q.ranges) {
+      list = list.filter(r => { const v = value(r, w.name); return v !== null && within(v, w.gte, o => o >= 0) && within(v, w.lt, o => o < 0) })
     }
-    if (q.state !== undefined) {
-      const states = Array.isArray(q.state) ? q.state : [q.state]
-      list = list.filter(r => states.includes(r.rec.state))
+    if (q.link) {
+      const { name, id } = q.link
+      if (!rows.has(id)) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
+      list = list.filter(r => linkIds(r.rec, name).includes(id))
     }
-    if (q.fields && typeof q.fields === 'object') {
-      for (const [f, want] of Object.entries(q.fields as Record<string, unknown>)) {
-        list = list.filter(r => {
-          const v = r.rec.fields?.[f] ?? null
-          if (want && typeof want === 'object' && !Array.isArray(want)) {
-            const w = want as { in?: unknown[]; gte?: string | number; lt?: string | number }
-            if (w.in) return w.in.includes(v)
-            if (v === null) return false
-            return (w.gte === undefined || v >= w.gte) && (w.lt === undefined || v < w.lt)
-          }
-          return v === want
-        })
-      }
-    }
-    if (q.link && typeof q.link === 'object') {
-      const l = q.link as { name?: string; id?: string }
-      list = list.filter(r => typeof l.name === 'string' && typeof l.id === 'string' && linkIds(r.rec, l.name).includes(l.id))
-    }
-    if (q.linkedTo && typeof q.linkedTo === 'object') {
+    if (q.linkedTo) {
       // Both directions, one or two hops, the start itself left out (records.ts `linkedTo`).
-      const { id, hops } = q.linkedTo as { id?: string; hops?: number }
-      if (typeof id !== 'string' || !rows.has(id)) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
+      const { id, hops } = q.linkedTo
+      if (!rows.has(id)) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
       const neighbours = (of: string) => [...Object.values(rows.get(of)?.rec.links ?? {}).flat(), ...linkIdsTo(of)]
       const reached = new Set(neighbours(id))
       if (hops === 2) for (const n of [...reached]) for (const m of neighbours(n)) reached.add(m)
       reached.delete(id)
       list = list.filter(r => reached.has(r.rec.id))
     }
-    if (typeof q.text === 'string' && q.text !== '') list = list.filter(r => r.rec.title.includes(q.text as string))
-    if (q.sort && typeof q.sort === 'object') {
-      const s = q.sort as { field?: string; order?: 'asc' | 'desc' }
-      const sign = s.order === 'desc' ? -1 : 1
-      list.sort((a, b) => {
-        const x = a.rec.fields?.[s.field ?? ''] ?? null
-        const y = b.rec.fields?.[s.field ?? ''] ?? null
-        if (x === y) return 0
-        if (x === null) return 1
-        if (y === null) return -1
-        return (x < y ? -1 : 1) * sign
-      })
-    }
+    // (As SQLite's LIKE: A–Z either way.)
+    const plain = (s: string) => s.replace(/[A-Z]/g, c => c.toLowerCase())
+    if (q.text) list = list.filter(r => plain(r.rec.title).includes(plain(q.text!)))
+    // The latest changed first; by a field when asked, records without it last.
+    list.sort((a, b) => {
+      if (q.sort) {
+        const [x, y] = [value(a, q.sort.field), value(b, q.sort.field)]
+        if (x !== y) return x === null ? 1 : y === null ? -1 : (x < y ? -1 : 1) * (q.sort.order === 'desc' ? -1 : 1)
+      }
+      return b.touched - a.touched || (a.rec.id < b.rec.id ? -1 : 1)
+    })
     const total = list.length
     if (whole) return { ok: true, value: { total, records: list.map(summary) } }
-    if (q.countOnly === true) return { ok: true, value: { total, records: [] } }
-    const offset = typeof q.offset === 'number' ? q.offset : 0
-    const limit = typeof q.limit === 'number' ? Math.min(q.limit, 200) : 50
-    return { ok: true, value: { total, records: list.slice(offset, offset + limit).map(summary) } }
+    if (q.countOnly) return { ok: true, value: { total, records: [] } }
+    return { ok: true, value: { total, records: list.slice(q.offset, q.offset + q.limit).map(summary) } }
   }
   const linkIdsTo = (id: string): string[] => [...rows.values()].filter(r => Object.values(r.rec.links ?? {}).flat().includes(id)).map(r => r.rec.id)
+
+  /** A link that says where the record came from (`origin`) is not removed by hand. */
+  const madeWith = (source: Row, name: string) => (types.get(source.rec.type)?.links[name]?.origin ? { fixed: true as const, origin: true as const } : {})
 
   function get(_member: Member, recordId: string): Outcome<RecordDetail> {
     const row = rows.get(recordId)
     if (!row) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
     const links: RecordLinkView[] = []
     for (const [name, v] of Object.entries(row.rec.links ?? {})) {
-      for (const id of Array.isArray(v) ? v : [v]) { const r = rows.get(id); if (r) links.push({ name, direction: 'out', record: summary(r) }) }
+      for (const id of Array.isArray(v) ? v : [v]) { const r = rows.get(id); if (r) links.push({ name, direction: 'out', record: summary(r), ...madeWith(row, name) }) }
     }
     for (const other of rows.values()) {
       for (const [name, v] of Object.entries(other.rec.links ?? {})) {
-        if ((Array.isArray(v) ? v : [v]).includes(recordId)) links.push({ name, direction: 'in', record: summary(other) })
+        if ((Array.isArray(v) ? v : [v]).includes(recordId)) links.push({ name, direction: 'in', record: summary(other), ...madeWith(other, name) })
       }
     }
     return { ok: true, value: { record: summary(row), links } }
@@ -190,38 +174,65 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
     }
     const b = body as Record<string, unknown> | null
-    if (typeof b !== 'object' || b === null || Array.isArray(b)) return refuse('bad-request', 'The body must be an object')
-    if (!Number.isInteger(b.expectedVersion) || (b.expectedVersion as number) < 0) return refuse('bad-request', 'expectedVersion: the version you saw', 'VERSION_REQUIRED')
+    if (typeof b !== 'object' || b === null || Array.isArray(b)) return bad('The body must be an object')
+    if (!Number.isInteger(b.expectedVersion) || (b.expectedVersion as number) < 0) return bad('expectedVersion: the version you saw', 'VERSION_REQUIRED')
     const note = b.note === undefined ? '' : b.note
-    if (typeof note !== 'string') return refuse('bad-request', 'note: text')
+    if (typeof note !== 'string' || note.length > NOTE_MAX) return bad(`note: up to ${NOTE_MAX} characters`)
     if (action.from && !action.from.includes(row.rec.state)) return refuse('conflict', 'いまの状態ではこの操作はできません', 'ACTION_NOT_ALLOWED_IN_STATE', { state: row.rec.state })
+    if (action.whoFallback) return notReproduced('担当がいない時だけほかの人ができる操作')
     const allowed = actionWho(action, row.rec.fields ?? {}).some(w => holdersOf(w, row.rec, data).includes(member.userId) || (w === 'ai' && actor.kind === 'ai'))
-    if (!allowed) return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
-    if (action.note === 'required' && note.trim() === '') return refuse('bad-request', 'この操作にはひとことのメモが要ります', 'NOTE_REQUIRED')
+    if (!allowed) {
+      if (actor.kind === 'human' && (action.okFrom ?? []).some(w => row.rec.fields?.[w] === member.userId)) return notReproduced('ほかの人の OK をもらって進める操作')
+      return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
+    }
+    if (action.note === 'required' && note.trim() === '') return bad('この操作にはひとことのメモが要ります', 'NOTE_REQUIRED')
     const rawArgs = (b.args ?? {}) as Record<string, unknown>
-    for (const k of Object.keys(rawArgs)) if (!(k in action.args)) return refuse('bad-request', `Unknown argument ${k}`)
-    const args: Record<string, string | number | boolean> = {}
+    if (typeof rawArgs !== 'object' || Array.isArray(rawArgs)) return bad('args must be an object')
+    for (const k of Object.keys(rawArgs)) if (!(k in action.args)) return bad(`Unknown argument ${k}`)
+    const args: Record<string, string | number | boolean | null> = {}
+    let title = row.rec.title
     for (const [name, kind] of Object.entries(action.args)) {
-      if (rawArgs[name] === undefined || rawArgs[name] === null) return refuse('bad-request', `${name} is required`, 'ARG_REQUIRED')
-      const v = argValue(kind, rawArgs[name], def.fields[name]?.options)
-      if (v === null) return refuse('bad-request', `${name}: a ${kind} value${kind === 'choice' ? ` (${(def.fields[name]?.options ?? []).join(' / ')})` : ''}`, 'BAD_VALUE')
+      if (rawArgs[name] === undefined || rawArgs[name] === null) return bad(`${name} is required`, 'ARG_REQUIRED')
+      if (name === RECORD_TITLE_ARG && setsRecordTitle(def, action)) {
+        const t = normalizeRecordTitle(rawArgs[name])
+        if ('error' in t) return bad(t.error, 'BAD_VALUE')
+        title = t.title
+        continue
+      }
+      const v = checkValue({ ...def.fields[name], kind }, rawArgs[name], isMember)
+      if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
       args[name] = v
     }
+    const links = b.links ?? {}
+    if (typeof links !== 'object' || Array.isArray(links)) return bad('links must be an object')
+    for (const name of Object.keys(links)) if (!(action.links ?? []).includes(name)) return bad(`This action does not set the link ${name}`, 'BAD_LINK')
+    if (Object.keys(links).length > 0) return notReproduced('つながりを変える操作')
+    if (action.to === null && Object.keys(action.args).length === 0) return bad('links: the records to link', 'LINKS_REQUIRED')
+    if (b.decision !== undefined) return notReproduced('判断の根拠をつけた操作')
     if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
-    const changes: Array<{ field: string; before: unknown; after: unknown }> = []
+    const fromState = row.rec.state
+    const toState = action.to ?? fromState
     const fields = { ...(row.rec.fields ?? {}) }
-    for (const [name, v] of Object.entries(args)) {
+    const changes: LedgerEntry['changes'] = []
+    if (toState !== fromState) changes.push({ field: 'state', before: fromState, after: toState })
+    if (title !== row.rec.title) changes.push({ field: RECORD_TITLE_CHANGE, before: row.rec.title, after: title })
+    const next: Record<string, string | number | boolean | null> = { ...args }
+    if (action.handTo && implementsInterface(def, 'work')) next.next_actor = next[action.handTo] ?? fields[action.handTo] ?? null
+    for (const [name, v] of Object.entries(next)) {
       if ((fields[name] ?? null) !== v) changes.push({ field: name, before: fields[name] ?? null, after: v })
       fields[name] = v
     }
     // A correction that changes nothing: no entry, no new version (act.ts).
     if (isCorrection(action) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
-    const fromState = row.rec.state
-    if (action.to) row.rec.state = action.to
-    row.rec.fields = fields
+    row.rec = { ...row.rec, title, state: toState, fields }
     row.version++
     row.updatedAt = now()
-    const entry = { version: row.version, action: actionName, actor: member.userId, at: row.updatedAt, fromState, toState: row.rec.state, note: note || null, changes }
+    row.touched = ++touches
+    const entry: LedgerEntry = {
+      recordId, version: row.version, action: actionName, fromState, toState, actorId: member.userId, actorKind: actor.kind, actorSource: null,
+      at: row.updatedAt, note, changes, attachments: [], decision: null, isDecision: action.decision, typeVersion: def.version, reversesVersion: null,
+      proposedBy: null, conversationId: null, runId: null, ...(actor.via ? { via: actor.via } : {}),
+    }
     return { ok: true, value: { record: summary(row), entry } }
   }
 
@@ -248,38 +259,39 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
    * can know: a server type, a title by the engine's rule, server fields that are not money with values of their kind,
    * the first state, links to records that exist; an id already there is `ID_TAKEN`. Places and audiences: none here.
    */
-  function create(_member: Member, _actor: Actor, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }> {
+  function create(member: Member, _actor: Actor, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }> {
     const b = (body ?? {}) as Record<string, unknown>
     const def = typeof b.type === 'string' ? types.get(b.type) : undefined
-    if (!def) return refuse('bad-request', 'Unknown type', 'TYPE_UNKNOWN')
-    if (def.storage === 'file') return refuse('bad-request', 'Records of this type are files: create the file', 'FILE_RECORD')
+    if (!def) return bad('Unknown type', 'TYPE_UNKNOWN')
+    if (def.storage === 'file') return bad('Records of this type are files: create the file', 'FILE_RECORD')
     const titled = normalizeRecordTitle(b.title)
-    if ('error' in titled) return refuse('bad-request', titled.error)
-    if (rows.has(chosen.id)) return refuse('bad-request', 'This record was already made', 'ID_TAKEN')
-    const isPerson = (v: unknown) => typeof v === 'string' && data.people.some(p => p.id === v)
+    if ('error' in titled) return bad(titled.error)
+    if (rows.has(chosen.id)) return bad('This record was already made', 'ID_TAKEN')
     const fields: Record<string, string | number | boolean | null> = {}
     for (const [name, value] of Object.entries((b.fields ?? {}) as Record<string, unknown>)) {
       const f = own(def.fields, name)
-      if (!f || f.source !== 'server') return refuse('bad-request', `${name} is not a server field of ${def.name}`)
-      if (f.money) return refuse('bad-request', `「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
-      const tags = f.kind === 'tags' && Array.isArray(value) && value.length <= 20 && value.every(t => typeof t === 'string' && t.length >= 1 && t.length <= 40)
-        ? JSON.stringify(value) : null
-      const v = value === null ? null : f.kind === 'person' ? (isPerson(value) ? value as string : null) : f.kind === 'tags' ? tags : argValue(f.kind, value, f.options)
-      if (value !== null && v === null) return refuse('bad-request', `${name}: a ${f.kind} value`, 'BAD_VALUE')
+      if (!f || f.source !== 'server') return bad(`${name} is not a server field of ${def.name}`)
+      if (f.money) return bad(`「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
+      const v = checkValue(f, value, isMember)
+      if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
       fields[name] = v
     }
+    // What the engine fills when nobody is named (create.ts): a まとまり's 責任者, who asks and whose turn it is.
+    if (implementsInterface(def, 'bundle') && def.fields.owner?.kind === 'person' && def.fields.owner.source === 'server') fields.owner ??= member.userId
+    if (implementsInterface(def, 'work')) { fields.requested_by ??= member.userId; fields.next_actor ??= fields.assignee ?? null }
     const state = typeof b.state === 'string' ? b.state : def.initial
-    if (state !== def.initial && !(def.createStates ?? []).includes(state ?? '')) return refuse('bad-request', 'state', 'BAD_STATE')
+    if (state !== def.initial && !(def.createStates ?? []).includes(state ?? '')) return bad(`state: ${[def.initial, ...(def.createStates ?? [])].filter(Boolean).join(' / ')}`, 'BAD_STATE')
     const links: Record<string, string | string[]> = {}
     for (const [name, v] of Object.entries((b.links ?? {}) as Record<string, unknown>)) {
-      if (!own(def.links, name)) return refuse('bad-request', `${name} is not a link of ${def.name}`)
+      if (!own(def.links, name)) return bad(`${name} is not a link of ${def.name}`)
       const all = Array.isArray(v) ? v : [v]
-      if (!all.every(x => typeof x === 'string')) return refuse('bad-request', `${name}: a record id`)
+      if (all.length > 50) return bad('At most 50 targets per link')
+      if (!all.every(x => typeof x === 'string')) return bad(`${name}: a record id`)
       const ids = all as string[]
-      if (!ids.every(id => rows.has(id))) return refuse('bad-request', 'つなぐ記録が見つかりません', 'LINK_TARGET_NOT_FOUND')
+      if (!ids.every(id => rows.has(id))) return bad('つなぐ先の記録が見つかりません', 'LINK_TARGET_NOT_FOUND')
       links[name] = Array.isArray(v) ? ids : ids[0]
     }
-    const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now() }
+    const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now(), touched: ++touches }
     rows.set(chosen.id, row)
     return { ok: true, value: { record: summary(row) } }
   }

@@ -16,7 +16,7 @@ async function load() {
       el('div', { class: 'acb-row' },
         el('strong', {}, r.title),
         el('span', { class: 'acb-chip' }, stateLabel(r.state, STATE_LABELS))),
-      // 期日のない頼みごとに「null」と出さない（値のない欄は null で届く）。
+      // 期日のない頼みごとに「null」と出さない（値のない欄は null で届くか、項目ごと無い）。
       el('span', { class: 'acb-muted' }, r.fields.due ? `期日 ${r.fields.due}` : '期日はまだ決まっていません'),
       el('div', { class: 'acb-row' },
         next ? el('button', { class: 'acb-button', onclick: () => step(r, next) }, next.label) : null,
