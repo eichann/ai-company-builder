@@ -376,7 +376,8 @@ export interface Allowance {
   line: number
 }
 
-const ALLOWANCE_LINE = /^(edge \S+|entry \S+ \S+|entrance \S+)(?:\s+\+(\d+))?\s+#\s*理由:\s*\S.*?期限:\s*(\d{4}-\d{2}-\d{2})\s+承認:\s*(\S+)/u
+// `write <file> <table>` and `op <name>` are the concept registry's (tests/helpers/concepts.ts), in the same file.
+const ALLOWANCE_LINE = /^(edge \S+|entry \S+ \S+|entrance \S+|write \S+ \S+|op \S+)(?:\s+\+(\d+))?\s+#\s*理由:\s*\S.*?期限:\s*(\d{4}-\d{2}-\d{2})\s+承認:\s*(\S+)/u
 
 /** The allowance lines (`#` lines and blank lines are notes); a line that does not read is returned in `bad`. */
 export function parseAllowances(text: string): { allowances: Allowance[]; bad: number[] } {
