@@ -1,3 +1,4 @@
+// これを外すと起きる事故：区画をまたぐ import の基準値を PR の中で書き上げれば通り、またぐ import が 3 日で 21 増えた（#1337・#1349・#1361）
 /**
  * The areas of server/src/services, and what crosses between them (the structure survey of 12/18 §1,
  * plus 共通の土台 for what every area uses).
@@ -10,11 +11,21 @@
  * file still flat in services/ belongs to the area that lists it (a name ending in "/" lists a folder).
  * A service file in no area fails the test (tests/unit/service-areas.test.ts).
  *
- *   pnpm tsx tests/helpers/service-areas.ts            # print the summary
- *   pnpm tsx tests/helpers/service-areas.ts --update   # write the baseline (only lower)
- *   pnpm tsx tests/helpers/service-areas.ts --update --table-changed   # after AREAS itself changed (say why in the PR)
+ * The baseline (service-areas-baseline.json) only goes down. Until 12/21 a change could raise it in its own PR
+ * (`--table-changed`, or by hand): the test compared the tree with the committed numbers, so a raised number passed.
+ * Now a raise against the base branch's baseline needs an allowance line in service-areas-allowances.txt with
+ * `理由: … 期限: YYYY-MM-DD 承認: <who>`; CI (`--base`) counts only approved ones (承認: 未 fails) not past their
+ * date. What is raised:
+ * - `edge <from>→<to> +N`: import statements from one area into another (into 共通の土台 is free: every area uses it);
+ * - `entry <area> <name>`: a name another area, or routes / composition / cli / lib, newly takes from an area;
+ * - `entrance <area> +N`: how many names an area gives (its index.ts's exports, or a flat area's taken names).
+ *
+ *   pnpm tsx tests/helpers/service-areas.ts                 # print the summary
+ *   pnpm tsx tests/helpers/service-areas.ts --update        # write the baseline (lower; a raise only with its allowance line)
+ *   pnpm tsx tests/helpers/service-areas.ts --base <ref>    # CI: every raise against <ref>'s baseline has an approved allowance
  */
 import ts from 'typescript'
+import { execFileSync } from 'child_process'
 import { readdirSync, readFileSync, statSync, existsSync, writeFileSync } from 'fs'
 import { dirname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
@@ -23,6 +34,10 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 export const SRC = resolve(HERE, '../../src')
 export const SERVICES = join(SRC, 'services')
 export const BASELINE_FILE = resolve(HERE, '../unit/service-areas-baseline.json')
+export const ALLOWANCES_FILE = resolve(HERE, '../unit/service-areas-allowances.txt')
+const ROOT = resolve(HERE, '../../..')
+const BASELINE_REL = 'server/tests/unit/service-areas-baseline.json'
+const ALLOWANCES_REL = 'server/tests/unit/service-areas-allowances.txt'
 
 export const AREAS = {
   foundation: {
@@ -261,6 +276,11 @@ export interface Summary {
   usedByAreas: Record<Area, string[]>
   /** Per area, the names routes, composition, cli, lib and adapters take from it. */
   usedByOutside: Record<Area, string[]>
+  /**
+   * Per area, how many names it gives: its index.ts's exports once it has its own folder, else the distinct names
+   * taken from it (by other areas or from outside). Only goes down.
+   */
+  entrance: Record<Area, number>
 }
 
 /** A name as an entry: 'file#name' while the area is flat, plain 'name' once it has an index. */
@@ -284,10 +304,15 @@ export function summarize(s: Survey): Summary {
   }
   const sorted = (r: Record<Area, Set<string>>) =>
     Object.fromEntries(AREA_NAMES.map(a => [a, [...r[a]].sort()])) as Record<Area, string[]>
+  const entrance = Object.fromEntries(AREA_NAMES.map(a => {
+    const index = (FOLDER_AREAS as readonly string[]).includes(a) ? s.files.find(f => f.path === `${a}/index`) : undefined
+    return [a, index ? index.exported.length : new Set([...byAreas[a], ...byOutside[a]]).size]
+  })) as Record<Area, number>
   return {
     edges: Object.fromEntries(Object.entries(edges).sort(([a], [b]) => a.localeCompare(b))),
     usedByAreas: sorted(byAreas),
     usedByOutside: sorted(byOutside),
+    entrance,
   }
 }
 
@@ -316,22 +341,119 @@ export function readBaseline(): Summary {
   return JSON.parse(readFileSync(BASELINE_FILE, 'utf8')) as Summary
 }
 
+/** One thing a baseline gives more room to than the one before it (see the header). */
+export interface Raise {
+  /** `edge jobs→records`, `entry jobs <name>` or `entrance jobs`. */
+  key: string
+  /** How much more (1 for a name). */
+  by: number
+}
+
+/** What `now` allows that `before` did not. Imports into 共通の土台 are free; its entry and entrance are not. */
+export function raisesOver(before: Partial<Summary>, now: Summary): Raise[] {
+  const out: Raise[] = []
+  for (const [k, v] of Object.entries(now.edges)) {
+    const was = before.edges?.[k] ?? 0
+    if (v > was && !k.endsWith('→foundation')) out.push({ key: `edge ${k}`, by: v - was })
+  }
+  for (const a of AREA_NAMES) {
+    const was = new Set([...(before.usedByAreas?.[a] ?? []), ...(before.usedByOutside?.[a] ?? [])])
+    for (const n of new Set([...now.usedByAreas[a], ...now.usedByOutside[a]])) if (!was.has(n)) out.push({ key: `entry ${a} ${n}`, by: 1 })
+    // A baseline from before the entrance was counted has nothing to compare with.
+    const wasSize = before.entrance?.[a]
+    if (wasSize !== undefined && now.entrance[a] > wasSize) out.push({ key: `entrance ${a}`, by: now.entrance[a] - wasSize })
+  }
+  return out
+}
+
+export interface Allowance {
+  key: string
+  by: number
+  /** 承認 names someone (not 未). */
+  approved: boolean
+  /** 期限, YYYY-MM-DD. */
+  until: string
+  line: number
+}
+
+const ALLOWANCE_LINE = /^(edge \S+|entry \S+ \S+|entrance \S+)(?:\s+\+(\d+))?\s+#\s*理由:\s*\S.*?期限:\s*(\d{4}-\d{2}-\d{2})\s+承認:\s*(\S+)/u
+
+/** The allowance lines (`#` lines and blank lines are notes); a line that does not read is returned in `bad`. */
+export function parseAllowances(text: string): { allowances: Allowance[]; bad: number[] } {
+  const allowances: Allowance[] = []
+  const bad: number[] = []
+  text.split('\n').forEach((raw, i) => {
+    const l = raw.trim()
+    if (!l || l.startsWith('#')) return
+    const m = l.match(ALLOWANCE_LINE)
+    if (!m) { bad.push(i + 1); return }
+    allowances.push({ key: m[1], by: m[2] ? Number(m[2]) : 1, approved: m[4] !== '未', until: m[3], line: i + 1 })
+  })
+  return { allowances, bad }
+}
+
+/**
+ * The raises no allowance covers. An allowance counts when it names the raise's key, is not past `today` and — unless
+ * `anyApproval` (a local `--update`, so the author can prepare the line) — is approved. Its `+N` covers up to N.
+ */
+export function uncovered(raises: Raise[], allowances: Allowance[], today: string, anyApproval = false): Raise[] {
+  return raises.flatMap(r => {
+    const room = allowances.filter(a => a.key === r.key && a.until >= today && (anyApproval || a.approved)).reduce((n, a) => n + a.by, 0)
+    return r.by > room ? [{ key: r.key, by: r.by - room }] : []
+  })
+}
+
+/** The message for raises nobody allowed (Japanese, for whoever opened the PR): exactly the lines to add. */
+export function allowanceMessage(missing: Raise[], pending: Allowance[]): string {
+  const lines = [
+    '区画をまたぐ使い方が、基準より増えています。増やすには、オーナーの承認を書いた行が要ります。',
+    'まず、その区画がもう出している名前を使えないか、コードをその区画の中へ移せないかを考えてください。',
+    `それでも増やすなら、${ALLOWANCES_REL} に次の行を足し、PR でオーナーに承認をお願いしてください。`,
+    '承認されたら「承認: 未」を「承認: オーナー」に書き換えます。「未」のままでは CI は通りません。',
+    ...missing.map(r => `  ${r.key}${r.key.startsWith('entry ') ? '' : ` +${r.by}`}  # 理由: <なぜ区画をまたぐ必要があるか> 期限: <YYYY-MM-DD、これを外す日> 承認: 未`),
+  ]
+  if (pending.length) lines.push(`承認を待っている行: ${pending.map(a => `${ALLOWANCES_REL}:${a.line}`).join(', ')}`)
+  return lines.join('\n')
+}
+
+const today = () => new Date().toISOString().slice(0, 10)
+
+export function readAllowances(): { allowances: Allowance[]; bad: number[] } {
+  return parseAllowances(existsSync(ALLOWANCES_FILE) ? readFileSync(ALLOWANCES_FILE, 'utf8') : '')
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const s = survey()
   const sum = summarize(s)
   console.log(printSummary(s, sum))
+  const { allowances, bad } = readAllowances()
+  if (bad.length) {
+    console.error(`::error file=${ALLOWANCES_REL}::読めない行があります（${bad.join(', ')} 行目）。形: "edge a→b +1  # 理由: … 期限: YYYY-MM-DD 承認: …"`)
+    process.exit(1)
+  }
+  const baseAt = process.argv.indexOf('--base')
+  if (baseAt >= 0) {
+    // CI: the committed baseline against the base branch's (the test already holds the tree to the committed one).
+    let baseText: string | undefined
+    try {
+      baseText = execFileSync('git', ['show', `${process.argv[baseAt + 1]}:${BASELINE_REL}`], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    } catch { /* the base has no baseline yet */ }
+    if (baseText !== undefined) {
+      const missing = uncovered(raisesOver(JSON.parse(baseText) as Partial<Summary>, readBaseline()), allowances, today())
+      if (missing.length) {
+        const pending = allowances.filter(a => !a.approved && missing.some(m => m.key === a.key))
+        for (const l of allowanceMessage(missing, pending).split('\n')) console.error(`::error file=${BASELINE_REL}::${l.trim()}`)
+        process.exit(1)
+      }
+      console.log('\nservice areas: the baseline grew only where an approved allowance says so')
+    }
+  }
   if (process.argv.includes('--update')) {
-    if (existsSync(BASELINE_FILE) && !process.argv.includes('--table-changed')) {
-      // Only lower: an import pair counted more, or an area's entry taking more names, is not written.
-      // --table-changed is for a change of AREAS itself (a file given to another area), which moves counts.
-      const base = readBaseline()
-      const raised = [
-        ...Object.entries(sum.edges).filter(([k, v]) => v > (base.edges[k] ?? 0)).map(([k]) => k),
-        ...AREA_NAMES.filter(a => sum.usedByAreas[a].length > (base.usedByAreas[a]?.length ?? 0)
-          || sum.usedByOutside[a].length > (base.usedByOutside[a]?.length ?? 0)).map(a => `${a} entry`),
-      ]
-      if (raised.length > 0) {
-        console.error(`\nnot written: the baseline only goes down (${raised.join(', ')})`)
+    if (existsSync(BASELINE_FILE)) {
+      // Lower freely; a raise only with its allowance line written (approved or not yet: CI waits for the approval).
+      const missing = uncovered(raisesOver(readBaseline(), sum), allowances, today(), true)
+      if (missing.length > 0) {
+        console.error(`\n基準は書きませんでした。\n${allowanceMessage(missing, [])}`)
         process.exit(1)
       }
     }
