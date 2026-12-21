@@ -17,8 +17,8 @@
  *   and nothing makes such a hold any more.
  * - Logs carry ids and codes only — never a title, a goal or a folder.
  */
-import { AI_STOPPED_WORDS, aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
-import { AI_RUN_PERSON_STATES, AI_RUN_STATE_LABELS, WORK_CLOUD_RUN_STEP, type AiRunState } from '../../../shared/core/ai-runs'
+import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
+import { AI_RUN_PERSON_STATES, WORK_CLOUD_RUN_STEP } from '../../../shared/core/ai-runs'
 import {
   WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_NOT_CONNECTED_RETRY_MS, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workCloudWaitOf, workLine, workMoveAllowed,
   type WorkCloudReason, type WorkMove, type WorkRunPlace,
@@ -44,8 +44,6 @@ const TOO_MANY = () => refuse('conflict', `まだ終わっていない任せた�
 const CHANGED = () => refuse('conflict', 'この仕事は、表示のあとに変わりました。読み直してから、もう一度押してください。', { code: 'WORK_CHANGED' })
 const NOT_NOW = (move: WorkMove) => refuse('conflict', move === 'stop' ? 'この仕事はもう終わっています。' : 'この仕事は、もう任せたあとです。', { code: 'WORK_STATE' })
 const NOT_YOURS = () => refuse('forbidden', 'これは、仕事を任せた本人だけができます。', { code: 'WORK_NOT_REQUESTER' })
-/** The member's unattended AI is stopped: the one sentence of the stop (never who or why). */
-const STOPPED = () => refuse('unavailable', AI_STOPPED_WORDS, { code: 'AI_STOPPED' })
 /** A run may not take the work now (moved on, stopped, held under an older build's hold, not the cloud's to run). */
 const NOT_RUNNABLE = () => refuse('conflict', 'この仕事は、いまは進められません。', { code: 'WORK_NOT_RUNNABLE' })
 /** The runner's run no longer holds the work (stopped, moved on, left): the runner's contract code for it (shared/types/cloud-runner.ts). */
@@ -128,13 +126,13 @@ export function createWorkService(deps: WorkServiceDeps) {
     // Why the cloud did not take it: the requester's, and only while it still waits (a cloud fact, like `cloud`).
     const kept = own && row.state === 'waiting' ? row.cloudWait ?? null : null
     const cloudWait = kept === 'NOT_CONNECTED' && connectedSinceRefusal(row) ? null : kept
-    // Its run waits for a person (bad input, a permission, an outside result to check): said as the run says it, to its requester.
-    const stuck = own && row.state === 'waiting' ? personStateOf(row) : null
+    // Its run waits for a person (bad input, too many failures in a row): its requester is told it stopped.
+    const stuck = own && row.state === 'waiting' && waitsForPerson(row)
     return {
       id: row.id, title: row.title, goal: row.goal, inputs, inputsHidden: own ? row.inputs.length - inputs.length : 0, doneWhen: row.doneWhen, due: row.due,
       requesterId: row.userId, checkerId: row.checkerId, place: row.place, kind: row.kind, source: row.source,
       conversationId: own ? row.conversationId : null, state: row.state, runner: own ? row.runner : null, progress, cloud, cloudWait,
-      line: stuck ? AI_RUN_STATE_LABELS[stuck] : workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId }),
+      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId, stuck }),
       can: {
         confirm: own && workMoveAllowed('confirm', row.state),
         drop: own && workMoveAllowed('drop', row.state),
@@ -212,10 +210,10 @@ export function createWorkService(deps: WorkServiceDeps) {
   const runsOf = (row: WorkRow) => deps.companyData.forCompany(row.companyId).aiRuns.runsOf({ kind: 'work', id: row.id })
   /** The work's run not closed yet, if any (one per work at a time: the run core's open index). */
   const openRunOf = (row: WorkRow) => runsOf(row).find(r => r.closedAt === null) ?? null
-  /** Its open run waits for a person (never taken again by itself): the run's state, else null. */
-  function personStateOf(row: WorkRow): AiRunState | null {
+  /** Its open run waits for a person (never taken again by itself). */
+  function waitsForPerson(row: WorkRow): boolean {
     const r = openRunOf(row)
-    return r && (AI_RUN_PERSON_STATES as readonly string[]).includes(r.state) ? r.state as AiRunState : null
+    return r !== null && (AI_RUN_PERSON_STATES as readonly string[]).includes(r.state)
   }
   /**
    * Whether a run may take the work now as far as its run is concerned: none open, or the one open is free to take — its

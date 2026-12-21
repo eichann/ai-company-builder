@@ -13,7 +13,6 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { randomIds } from '../../src/adapters/system'
 import type { WorkCloudOffer } from '../../src/ports/works'
-import { AI_STOPPED_WORDS } from '../../../shared/core/agent-stop'
 import { WORK_CLOUD_LEASE_MS, WORK_CLOUD_WAIT_WORDS, WORK_NOT_CONNECTED_RETRY_MS, WORK_PC_GRACE_MS } from '../../../shared/core/works'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -42,7 +41,6 @@ const ok = <T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T => {
   if (!r.ok) throw new Error(JSON.stringify(r.body))
   return r.value
 }
-const code = (r: { ok: boolean; body?: { code?: unknown } }) => (r.ok ? 'ok' : r.body?.code)
 const work = async (o: Record<string, unknown> = {}): Promise<Json> => ok(await works.create(alice, {
   title: '競合30社の比較表', goal: '競合30社を調べて比較表にする', inputs: [], doneWhen: '30社の比較表がある', place: 'auto', kind: 'company', source: 'chat', confirm: true, ...o,
 }))

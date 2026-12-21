@@ -34,6 +34,7 @@ import { createRunnerLog } from '../../../runner/src/log'
 import { createRunMachine, type Step } from '../../../runner/src/run-machine'
 import type { Workspace } from '../../../runner/src/ports'
 import { CLOUD_RUNNER_HEADERS } from '../../../shared/types/cloud-runner'
+import { WORK_STUCK_WORDS } from '../../../shared/core/works'
 import { execFileSync } from 'child_process'
 import { mkdirSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
@@ -77,7 +78,6 @@ const aiRuns = createAiRunService({
   companyData: sqliteCompanyData(db), clock, ids: randomIds, transactions: sqliteTransactions(db), tokenDigest: sha256TokenDigest, aiStops: aiStops as never,
   subjects: runSubjectsByKind({ record: createRecordRunSubjects({ aiTurnOf: () => 'not-found' }), work: works.runSubjects }),
 })
-// eslint-disable-next-line prefer-const
 const runs = createCloudRuns({
   deliveries, runs: aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
   memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
@@ -511,7 +511,7 @@ describe('任せた仕事の実行は、実行の仕組み（ai_runs）が持つ
     ok(runs.finish(creds(again.runToken), { generation: again.run.generation, outcome: 'failed', failure: { class: 'bad-input', code: 'RESULT_NOT_A_RESULT' } }))
     const now = ok(works.get(alice, w.id))
     expect(now.state).toBe('waiting')
-    expect(now.line).toBe('入力や情報が足りないため止まりました。内容を確かめてください')
+    expect(now.line).toBe(WORK_STUCK_WORDS)
     starter.asked.length = 0
     nowMs += 60 * 60_000
     await works.sweep(CO)
