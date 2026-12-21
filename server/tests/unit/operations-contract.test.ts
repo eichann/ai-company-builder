@@ -5,7 +5,7 @@
  * released readers ignore.
  */
 import { describe, expect, it } from 'vitest'
-import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, bridgeVersionOf } from '../../shared/types/plugin-bridge'
+import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_VERSION, bridgeSpeaks } from '../../shared/types/plugin-bridge'
 import { OPERATIONS } from '../../src/services/operations/registry'
 import { committedText, contractNow, contractText } from '../helpers/operations-contract'
 // @ts-expect-error -- a plain .mjs module (no types): the same check CI runs against the base commit
@@ -31,7 +31,7 @@ describe('出したアプリが読む操作の契約は、操作の一覧と同�
     expect([bridgeSpeaks(1, 'records.act'), bridgeSpeaks(1, 'records.count'), bridgeSpeaks(2, 'compute.run'), bridgeSpeaks(3, 'compute.run')]).toEqual([true, false, false, true])
     for (const op of ['records.delete', 'works.list', 'ui.open', 'toString']) expect([op, bridgeSpeaks(PLUGIN_BRIDGE_VERSION, op)]).toEqual([op, false])
     // Listed for a version nobody can declare yet = an op no screen can call: raise the version with the list.
-    expect(PLUGIN_BRIDGE_OPS.filter(op => bridgeVersionOf(op)! > PLUGIN_BRIDGE_VERSION)).toEqual([])
+    expect(PLUGIN_BRIDGE_OPS.filter(op => !bridgeSpeaks(PLUGIN_BRIDGE_VERSION, op))).toEqual([])
   })
 
   it('消す・種類や答えを変える・入口や断りを減らす・引数を必須にする／消す／型を変えると、変更元の版と比べて落ちる', () => {
