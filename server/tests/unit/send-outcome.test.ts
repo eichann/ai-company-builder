@@ -105,8 +105,8 @@ describe('送った記録（outbound_sends）には、確かめた人に合っ�
 describe('外への書き込みの控え（plugin_operations・google_drive_puts）の読み方は1つ（概念の棚卸し 12-21 §2-2）', () => {
   const ref = { kind: 'plugin-operation', id: 'op-1' }
 
-  it('送ったが答えがまだ（pending・sending）は「分からない」：済んだとは読まず、もう一度送らない', () => {
-    for (const [table, word] of [['plugin-operation', 'pending'], ['plugin-operation', 'sent-unknown'], ['drive-put', 'sending'], ['drive-put', 'unknown']] as const) {
+  it('送ったが答えがまだ（pending・sending）・外に値はあるが誰が書いたか分からない（observed）は「分からない」：済んだとは読まず、もう一度送らない', () => {
+    for (const [table, word] of [['plugin-operation', 'pending'], ['plugin-operation', 'sent-unknown'], ['plugin-operation', 'observed'], ['drive-put', 'sending'], ['drive-put', 'unknown']] as const) {
       const o = storedWriteOutcome(table, word)
       expect(o.state, word).toBe('unknown')
       expect(mayHaveLeft(o), word).toBe(true)
@@ -115,7 +115,7 @@ describe('外への書き込みの控え（plugin_operations・google_drive_puts
   })
 
   it('外が受け取った言葉だけが「済んだ」、失敗（failed）だけが「送れていない」（何も残らない）', () => {
-    for (const word of ['external-ok', 'applied', 'observed'] as const) {
+    for (const word of ['external-ok', 'applied'] as const) {
       expect(storedWriteOutcome('plugin-operation', word).state, word).toBe('sent')
     }
     expect(storedWriteOutcome('drive-put', 'done').state).toBe('sent')

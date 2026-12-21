@@ -16,7 +16,7 @@
  */
 import { batchKey, batchOf, batchTitle, batchWindowStart, parseBatchKey, type MoneyBatchSetting } from '../../shared/core/money-batch'
 import { companyDayOf } from '../../shared/core/company-day'
-import { sendOutcomeOf, type SendOutcome } from '../../shared/core/send-outcome'
+import { sendOutcomeOf, storedWriteOutcome, type SendOutcome } from '../../shared/core/send-outcome'
 import type { ApprovalBatchCard, ApprovalBatchItem, ApprovalBatchResult, ApprovalView } from '../../shared/types/approvals'
 import type { PluginOperationRecordView } from '../../shared/types/plugins'
 import type { PluginApprovalPayload } from '../../shared/core/approvals'
@@ -46,16 +46,8 @@ export interface ApprovalBatchDeps {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** 送れた / 送れていない / 分からない of the operation an approval ran (a state not known here is 分からない). */
-function outcomeOfOperation(state: string | null): SendOutcome {
-  switch (state) {
-    case 'applied':
-    case 'external-ok': return sendOutcomeOf({ ok: true })
-    // Refused by the outside system, or stopped before it left: the operation record says nothing went out.
-    case 'failed': return sendOutcomeOf({ ok: false, kind: 'refused' })
-    default: return sendOutcomeOf({ ok: false, kind: 'unknown' })
-  }
-}
+/** 送れた / 送れていない / 分からない of the operation an approval ran: the one reading of its stored word (a word not known there is 分からない). */
+const outcomeOfOperation = (state: string | null): SendOutcome => storedWriteOutcome('plugin-operation', state)
 const NOTHING_LEFT = sendOutcomeOf({ ok: false, kind: 'not-sent' })
 
 export function createApprovalBatches(deps: ApprovalBatchDeps) {

@@ -105,7 +105,9 @@ const STORED_WRITE: { 'plugin-operation': Record<PluginWriteState, SendOutcome>;
     'sent-unknown': UNKNOWN,
     'external-ok': SENT,
     applied: SENT,
-    observed: SENT,
+    // The intended values were seen outside after an unknown answer, but someone else may have written them: not
+    // ACB's confirmed success (plugin-operation-sending.ts `reconcileUpdate`), so never 送れた.
+    observed: UNKNOWN,
     // Stored only when the service refused it or nothing left ACB.
     failed: SendOutcome.fromAnswer({ ok: false, kind: 'refused' }),
   },
@@ -141,8 +143,8 @@ export class WriteEffect {
     }
   }
 
-  /** Something ACB itself made and stored (a record, an approval request): done. */
-  static madeHere(ref: { kind: string; id: string }): WriteEffect {
+  /** Something ACB itself made and stored (a record, an approval request): done. Never an outside write's (`ofSend`). */
+  static madeHere(ref: { kind: 'record' | 'approval'; id: string }): WriteEffect {
     return new WriteEffect('done', ref)
   }
 }
