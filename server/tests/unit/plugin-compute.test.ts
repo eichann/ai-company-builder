@@ -16,7 +16,7 @@ const FLOW = join(__dirname, '../fixtures/plugins/sample-flow')
 const types = { deal: readFileSync(join(FLOW, 'types/deal.md'), 'utf8'), customer: readFileSync(join(FLOW, 'types/customer.md'), 'utf8') }
 const steps = { 'steps/proposal.md': readFileSync(join(FLOW, 'steps/proposal.md'), 'utf8'), 'steps/read-minutes.md': readFileSync(join(FLOW, 'steps/read-minutes.md'), 'utf8') }
 const ui = ['ui/index.html', 'ui/deal.html']
-const base = readFileSync(join(FLOW, 'plugin.yaml'), 'utf8')
+const base = readFileSync(join(FLOW, 'plugin.yaml'), 'utf8').replace('  bridge: 1\n', '  bridge: 3\n')
 
 const DISCOUNT = `
 compute:
@@ -115,6 +115,7 @@ describe('業務の関数の宣言：表と関数を書け、直す所を日本�
 
   it('関数は外・時刻・乱数・他のファイルを使えない（文字列とコメントの中は数えない）', () => {
     expect(functionSourceProblems('functions/a.js', PURE)).toEqual([])
+    expect(functionSourceProblems('functions/a.js', 'function compute() { return { r: "Date // Time" } }\n')).toEqual([])
     const bad = (code: string) => functionSourceProblems('functions/a.js', `function compute(input, rows) {\n${code}\n}\n`)
     expect(bad('return { at: Date.now() }')).toEqual(['functions/a.js: 「Date」: 時刻は使えません。日付が要るなら input（kind: date）で受け取ります'])
     expect(bad('return { n: Math.random() }')).toEqual(['functions/a.js: 「Math.random」: 乱数は使えません。同じ値からはいつも同じ答えを返します'])
@@ -127,6 +128,22 @@ describe('業務の関数の宣言：表と関数を書け、直す所を日本�
       'functions/a.js: 「export」: 他のファイルを読み込めません（import / export は使えません。1つのファイルに書きます）',
     ])
     expect(functionSourceProblems('functions/a.js', `function compute() { return {} }\n// ${'x'.repeat(64 * 1024)}`)[0]).toBe('functions/a.js: 関数のファイルは 64 KB までです')
+  })
+
+  it('業務の関数を使う包みは橋の3版の画面（読めない古いアプリには出さない）', () => {
+    const r = validatePluginPackage({ manifest: base.replace('  bridge: 3\n', '  bridge: 2\n').replace('\nupgrade:', `${DISCOUNT}\nupgrade:`), types, steps, ui })
+    expect(r.ok ? [] : r.errors).toEqual(['業務の関数（compute）を使う包みは、ui の bridge を 3 にしてください（読めない古いアプリには出さないためです）'])
+  })
+
+  it('表の答えは1行でも大きすぎてはいけない', () => {
+    const extra = Array.from({ length: 12 }, (_, i) => `a${i}`)
+    const big = DISCOUNT
+      .replace('      approver: { kind: text }\n', '      approver: { kind: text }\n' + extra.map(a => `      ${a}: { kind: text }\n`).join(''))
+      .replace('then: { needs_approval: true, approver: 部長 }', `then: { needs_approval: true, approver: 部長${extra.map(a => `, ${a}: "${'長'.repeat(2000)}"`).join('')} }`)
+      .replace('then: { needs_approval: true, approver: 課長 }', `then: { needs_approval: true, approver: 課長${extra.map(a => `, ${a}: ""`).join('')} }`)
+      .replace('then: { needs_approval: true, approver: 課長 }', `then: { needs_approval: true, approver: 課長${extra.map(a => `, ${a}: ""`).join('')} }`)
+      .replace('otherwise: { needs_approval: false, approver: "" }', `otherwise: { needs_approval: false, approver: ""${extra.map(a => `, ${a}: ""`).join('')} }`)
+    expect(errorsOf(big)).toEqual(['業務の関数「discount_approval」の table の 1 行目の then の答えが大きすぎます（64 KB まで）'])
   })
 
   it('contract: 1 や、つなぎ先の包みには書けない', () => {
@@ -148,8 +165,12 @@ describe('表の答え：上から最初に当たる行、どれにも当たら�
     expect(answer({ discount_rate: 6, customer_rank: 'regular' })).toEqual({ needs_approval: false, approver: '' })
   })
 
-  it('空の値（渡さない・null）はどの比べ方にも当たらない', () => {
+  it('空の値（渡さない・null）はどの比べ方にも当たらない（ne にも）', () => {
     expect(answer({})).toEqual({ needs_approval: false, approver: '' })
+    const ne = computeOf(DISCOUNT.replace('customer_rank: { in: [new, trial] }', 'customer_rank: { ne: regular }')).discount_approval
+    const neRule = ne.rule as Extract<PluginCompute['rule'], { kind: 'table' }>
+    expect(runTable(neRule, computeInputOf(ne, { discount_rate: 6, customer_rank: 'trial' }))).toEqual({ needs_approval: true, approver: '課長' })
+    expect(runTable(neRule, computeInputOf(ne, { discount_rate: 6 }))).toEqual({ needs_approval: false, approver: '' })
     expect(answer({ discount_rate: null, amount: 5_000_000 })).toEqual({ needs_approval: false, approver: '' })
   })
 
@@ -165,6 +186,9 @@ describe('表の答え：上から最初に当たる行、どれにも当たら�
     expect(computeInputProblem(c, { discount: 16 })).toBe('「discount」はこの関数の input にありません')
     expect(computeInputProblem(c, { discount_rate: Number.NaN })).toBe('「discount_rate」は数で渡してください')
     expect(computeInputProblem(c, { customer_rank: 'x'.repeat(2001) })).toBe('「customer_rank」は文字で渡してください')
+    const dated = computeOf(DISCOUNT.replace('customer_rank: { kind: text }', 'customer_rank: { kind: text }\n      due: { kind: date }')).discount_approval
+    expect(computeInputProblem(dated, { due: '2026-02-28' })).toBeNull()
+    expect(computeInputProblem(dated, { due: '2026-02-31' })).toBe('「due」は日付（2026-12-21 の形）で渡してください')
     expect(computeInputProblem(c, [16])).toBe('input は「名前: 値」の形で渡してください')
     expect(computeInputProblem(c, { constructor: 1 })).toBe('「constructor」はこの関数の input にありません')
   })

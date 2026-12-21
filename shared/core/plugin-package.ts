@@ -89,7 +89,7 @@ export function validatePluginPackage(input: {
     errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned), ...handsProblems(manifest.hands, owned, manifest.uses))
     // The types a 業務の関数 reads are those handed to the screens (every type of the plugin when `hands.bridge` is not written).
     const bridgeTypes = manifest.hands?.bridge !== undefined ? new Set(handedTypes(manifest, 'bridge').keys()) : null
-    errors.push(...computeProblems(manifest.compute, manifest.types, bridgeTypes, input.functions ?? {}))
+    errors.push(...computeProblems(manifest.compute, manifest.ui?.bridge ?? null, manifest.types, bridgeTypes, input.functions ?? {}))
     if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned } }

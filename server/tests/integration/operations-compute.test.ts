@@ -70,7 +70,6 @@ function shelve(version: string, bridgeVersion: number): void {
 beforeAll(async () => {
   shelfDir = makeTempDir('acb-oc-shelf-')
   shelve('0.6.0', 3)
-  shelve('0.5.0', 2)
   process.env.PLUGINS_DIR = shelfDir
   vi.spyOn(console, 'log').mockImplementation(() => {})
 
@@ -79,7 +78,7 @@ beforeAll(async () => {
   const db = dbModule.db
   services = (await import('../../src/composition')).services
   const loaded = await services.pluginShelf.load()
-  expect(loaded.loaded, JSON.stringify(loaded.refused)).toEqual(expect.arrayContaining(['sample-flow@0.6.0', 'sample-flow@0.5.0']))
+  expect(loaded.loaded, JSON.stringify(loaded.refused)).toEqual(expect.arrayContaining(['sample-flow@0.6.0']))
 
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'x', ts(), ts())
@@ -116,14 +115,11 @@ describe('業務の関数（compute.run）：プラグインの画面が、自�
     expect((await bridge(member, 'compute.run', { name: 'discount_approval', input: { secret_field: 1 } })).body.code).toBe('COMPUTE_INPUT')
   })
 
-  it('宣言にない関数・他の引数・古い版の画面（bridge 2）からは、いつもの1つの断り', async () => {
+  // (A screen of bridge 2 asking compute.run: plugin-kit/tests/server-contract.test.ts — such a package is not shelved.)
+  it('宣言にない関数・他の引数からは、いつもの1つの断り', async () => {
     expect(await bridge(member, 'compute.run', { name: 'nothing_here' })).toEqual(REFUSED)
     expect(await bridge(member, 'compute.run', { name: 'constructor' })).toEqual(REFUSED)
     expect(await bridge(member, 'compute.run', { name: 'discount_approval', recordId: 'deal-000001' })).toEqual(REFUSED)
-    // The screen of bridge 2 does not speak compute.run (its app may not either), even with the same declaration.
-    expect((await services.plugins.install(owner, 'sample-flow', { version: '0.5.0', keyId: null })).ok).toBe(true)
-    expect(await bridge(member, 'compute.run', { name: 'discount_approval', input: { discount_rate: 16 } }, '0.5.0')).toEqual(REFUSED)
-    expect((await services.plugins.install(owner, 'sample-flow', { version: '0.6.0', keyId: null })).ok).toBe(true)
   })
 
   it('関数は、サーバーの囲いができるまでサーバーでは動かさない（断る）', async () => {

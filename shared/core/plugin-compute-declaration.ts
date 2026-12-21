@@ -43,6 +43,7 @@
  *
  * The one copy of these rules, for the server's door, the kit's checker, fake bridge and demo alike.
  */
+import { isCalendarDate } from './business-days'
 import { isStr, unknownKeys } from './plugin-declaration-rules'
 import { ONTOLOGY_NAME_RE } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
@@ -102,7 +103,6 @@ export const COMPUTE_LIMITS = {
 
 /** `functions/<file>.js`: one level, plain names. */
 export const FUNCTION_FILE_RE = /^functions\/[a-z0-9][a-z0-9_-]{0,63}\.js$/
-const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
 
 const own = <T>(o: Readonly<Record<string, T>>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 const isScalar = (v: unknown): v is ComputeScalar => v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
@@ -114,7 +114,7 @@ export function isComputeValue(kind: ComputeValueKind, v: unknown): boolean {
     case 'number': return typeof v === 'number' && Number.isFinite(v)
     case 'text': return typeof v === 'string' && v.length <= COMPUTE_LIMITS.textChars
     case 'boolean': return typeof v === 'boolean'
-    case 'date': return typeof v === 'string' && DATE_RE.test(v)
+    case 'date': return isCalendarDate(v)
   }
 }
 
@@ -283,6 +283,7 @@ function tableProblems(where: string, c: PluginCompute, rule: Extract<ComputeRul
       else if (!isComputeValue(o.kind, then[k])) errors.push(`${at}の「${k}」は${KIND_WORDS[o.kind]}で書いてください`)
     }
     for (const k of Object.keys(then)) if (!own(c.output, k)) errors.push(`${at}の「${k}」は output にない答えです`)
+    if (new TextEncoder().encode(JSON.stringify(then)).length > COMPUTE_LIMITS.answerBytes) errors.push(`${at}の答えが大きすぎます（${COMPUTE_LIMITS.answerBytes / 1024} KB まで）`)
   }
   rule.rows.forEach((r, i) => {
     const at = `${where}の table の ${i + 1} 行目`
@@ -306,10 +307,9 @@ function tableProblems(where: string, c: PluginCompute, rule: Extract<ComputeRul
 export function functionSourceProblems(file: string, text: string): string[] {
   const errors: string[] = []
   if (new TextEncoder().encode(text).length > COMPUTE_LIMITS.functionBytes) errors.push(`${file}: 関数のファイルは ${COMPUTE_LIMITS.functionBytes / 1024} KB までです`)
-  const code = text
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/\/\/[^\n]*/g, ' ')
-    .replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g, '""')
+  // One left-to-right pass, so a comment marker inside a string (or a quote inside a comment) is read as what it is.
+  const code = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g,
+    m => (m.startsWith('/') ? ' ' : '""'))
   if (!/(^|\n)\s*function\s+compute\s*\(/.test(code)) errors.push(`${file}: function compute(input, rows) { … } を書いてください（答えを return します）`)
   const words: Array<[RegExp, string]> = [
     [/(^|[^.\w$])(import|export)\b/, '他のファイルを読み込めません（import / export は使えません。1つのファイルに書きます）'],
@@ -334,12 +334,16 @@ export function functionSourceProblems(file: string, text: string): string[] {
  */
 export function computeProblems(
   compute: Readonly<Record<string, PluginCompute>> | undefined,
+  bridge: number | null,
   types: readonly string[],
   bridgeTypes: ReadonlySet<string> | null,
   functionFiles: Readonly<Record<string, string>>,
 ): string[] {
   const errors: string[] = []
   const named = new Set<string>()
+  // Only an app that speaks bridge 3 reads `compute` and `functions/` (an older one leaves the whole package out): a
+  // package that has them says so, and so is shown only by such apps.
+  if (Object.keys(compute ?? {}).length > 0 && (bridge === null || bridge < 3)) errors.push('業務の関数（compute）を使う包みは、ui の bridge を 3 にしてください（読めない古いアプリには出さないためです）')
   for (const [name, c] of Object.entries(compute ?? {})) {
     const where = `業務の関数「${name}」`
     for (const t of c.reads) {
@@ -387,8 +391,8 @@ export function computeInputOf(c: Pick<PluginCompute, 'input'>, input: Record<st
 }
 
 function holds(cond: ComputeCondition, v: ComputeScalar): boolean {
-  // An empty input matches no comparison but `ne` (it is not the value written).
-  if (v === null) return cond.op === 'ne'
+  // An empty input matches no comparison (not even `ne`): a row for 「空なら」 is the table's otherwise.
+  if (v === null) return false
   const w = cond.value
   switch (cond.op) {
     case 'eq': return v === w
