@@ -41,6 +41,8 @@ const BAD_INPUT = (problems: string[]) => refuse('bad-request', '任せる仕事
 /** One answer for a folder that is not the member's to read and one that is private: never which. */
 const PLACE_REFUSED = () => refuse('conflict', '読めないフォルダが入っています。あなたが読めるフォルダだけにしてください。', { code: 'WORK_PLACE' })
 const CHECKER_REFUSED = () => refuse('conflict', '確かめる人が、この会社のメンバーにいません。', { code: 'WORK_CHECKER' })
+/** The cloud reads only what both read (`readAsAsked`): such a work would never start. Never which folder. */
+const CHECKER_CANNOT_READ = () => refuse('conflict', '確かめる人が読めないフォルダが入っているため、始められません。フォルダか、確かめる人を選び直してください。', { code: 'WORK_CHECKER_PLACE' })
 const TOO_MANY = () => refuse('conflict', `まだ終わっていない任せた仕事が${WORK_OPEN_PER_MEMBER}件あります。どれかを終えるか止めてから、もう一度任せてください。`, { code: 'WORK_LIMIT' })
 const CHANGED = () => refuse('conflict', 'この仕事は、表示のあとに変わりました。読み直してから、もう一度押してください。', { code: 'WORK_CHANGED' })
 const NOT_NOW = (move: WorkMove) => refuse('conflict', move === 'stop' ? 'この仕事はもう終わっています。' : 'この仕事は、もう任せたあとです。', { code: 'WORK_STATE' })
@@ -182,7 +184,7 @@ export function createWorkService(deps: WorkServiceDeps) {
 
   /**
    * May the requester hand this over now: every folder exists and is theirs to read (one answer for both), and the checker
-   * is still a member. Read again after the awaits (a private folder made, or its readers changed, meanwhile counts).
+   * is still a member who reads them too (else no run could take it). Read again after the awaits (a private folder made, or its readers changed, meanwhile counts).
    */
   async function handable(member: Member, inputs: readonly string[], checker: string): Promise<Outcome<true>> {
     if (checker !== member.userId && deps.memberships.roleOf(member.companyId, checker) === null) return CHECKER_REFUSED()
@@ -196,8 +198,10 @@ export function createWorkService(deps: WorkServiceDeps) {
     if (now === null) return NOT_FOUND()
     const reads = readerOf(now)
     if (!inputs.every(p => reads.file(p))) return PLACE_REFUSED()
-    if (checker !== member.userId && deps.memberships.roleOf(member.companyId, checker) === null) return CHECKER_REFUSED()
-    return ok(true)
+    const checks = checker === member.userId ? now : deps.memberOf(member.companyId, checker)
+    if (checks === null) return CHECKER_REFUSED()
+    const checkerReads = readerOf(checks)
+    return inputs.every(p => checkerReads.file(p)) ? ok(true) : CHECKER_CANNOT_READ()
   }
 
   /** A requester's move, compare-and-set at `version` (null: the version read now). */

@@ -116,7 +116,7 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
         <div data-work-place className="mt-2 text-small">
           {cannot === null
             ? row(W.place, place ? WORK_PLACE_WORDS[place] : W.placeReading)
-            : <p className="text-text">{cannot}{!start?.success && <button type="button" className="ml-2 text-link" onClick={readStart}>{W.reread}</button>}</p>}
+            : <p className="text-text">{cannot}{card.kind !== 'this_pc' && <button type="button" className="ml-2 text-link" onClick={readStart}>{W.reread}</button>}</p>}
         </div>
       )}
       {work && outcome?.final !== true && <div role="status" data-work-line className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.plain}`}>{work.line}</div>}

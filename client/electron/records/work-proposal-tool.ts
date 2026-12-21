@@ -30,7 +30,7 @@ const SPEC: RecordToolDescriptor = {
   }).strict(),
   description: '相談が「話」から「やってほしい仕事」（例「30社を調べて比較表にして」）に変わったとき、その仕事を「任せる案」のカードにして画面に出す。' +
     'AI は仕事を作らない：メンバーがカードの［任せる］を押すと、1つの「任せた仕事」になる（目的・読むもの・終わりの条件・期限・確かめる人と、この会話へのリンクを持つ）。' +
-    '相談だけのときは使わない（むやみに仕事を増やさない）。カードを出したら「カードから任せられます」とだけ伝え、「任せました」「始めました」とは言わない。\n' +
+    '相談だけのときは使わない（むやみに仕事を増やさない）。カードを出したら、出したことだけを伝える（いま任せられるかはカードが言う）。「任せました」「始めました」とは言わない。\n' +
     'When the talk turns into a task, propose it as the app\'s card. You never create it: the member\'s press does. Not for mere talk. Never say it was handed or started.',
 }
 

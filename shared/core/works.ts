@@ -335,7 +335,8 @@ function progressWords(p: WorkProgress | null): string {
  * state code; a stop is said as a stop.
  */
 export function workLine(f: WorkLineFacts): string {
-  if (f.readerChecks && (f.state === 'waiting' || f.state === 'running')) return '任せた人のもとで進んでいます。できあがると、確認のお願いが届きます。'
+  if (f.readerChecks && f.state === 'waiting') return 'まだできあがっていません。できあがると、確認のお願いが届きます。'
+  if (f.readerChecks && f.state === 'running') return '任せた人のもとで進んでいます。できあがると、確認のお願いが届きます。'
   const done = progressWords(f.progress)
   const saved = f.progress && f.progress.done > 0 ? `保存済みの${f.progress.done}${f.progress.unit}分` : null
   switch (f.state) {

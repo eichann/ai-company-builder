@@ -121,6 +121,7 @@ test('サーバーの断りは平らな日本語のまま伝え、つながら�
 const apiOver = (answer: (url: string, init: RequestInit) => Response) => {
   const sent: Array<{ method: string; url: string; body: unknown }> = []
   const fetch = (async (url: string, init: RequestInit) => {
+    assert.equal(new Headers(init.headers).get('Cookie'), 's=1')
     sent.push({ method: String(init.method), url: url.replace('https://acb.example/api/companies/co/me/works', ''), body: init.body ? JSON.parse(String(init.body)) : null })
     return answer(url, init)
   }) as unknown as typeof globalThis.fetch

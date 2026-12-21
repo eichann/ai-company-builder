@@ -362,7 +362,10 @@ describe('できたものを読める人', () => {
     db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('cw-r-secret', 'cw-r-secret-bob')`).run(CO)
     db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret', 'cw-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    // Bob reads it when it is handed over (else it is refused before it is made), and loses it before the cloud takes it.
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret-bob', 'cw-s-secret', 'user', 'u-cw-bob', 1, 0, ?)`).run(CO, TS)
     await work({ inputs: ['人事部/秘密'], checker: 'u-cw-bob' })
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret-bob'`).run(CO)
     await works.sweep(CO)
     // Not even offered: a run may not take it (what it made could never be shown to its checker).
     expect(workDeliveries()).toEqual([])
@@ -694,6 +697,7 @@ describe('出している場所は、どれも任せれば本当に始まる（�
       for (const kind of WORK_KINDS) {
         const before = ok(works.list(alice, 'mine')).works.length
         const r = await works.create(alice, { title: '調べもの', goal: '調べる', inputs: [], doneWhen: '表がある', place, kind, source: 'chat', confirm: true }) as Json
+        expect(r.ok, `${place}/${kind}`).toBe(place !== 'pc' && kind === 'company')
         if (r.ok) expect(await starts(r.value), `${place}/${kind}`).toBe(true)
         else {
           expect(r.body.code, `${place}/${kind}`).toBe('WORK_CANNOT_START')

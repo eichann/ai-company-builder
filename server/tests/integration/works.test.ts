@@ -106,7 +106,8 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
   })
 
   it('確かめる人には目的と状態だけを見せ、読むフォルダと元の会話は見せない。押せるボタンもない', async () => {
-    const w = ok(await works.create(alice, input({ checker: 'u-bob', inputs: ['経理部', '営業部'] })))
+    const w = ok(await works.create(alice, input({ checker: 'u-bob', inputs: ['営業部'] })))
+    db.prepare("UPDATE ai_works SET inputs = ? WHERE company_id = ? AND id = ?").run(JSON.stringify(['経理部', '営業部']), CO, w.id)
     const seen = ok(works.get(bob, w.id))
     expect(seen).toMatchObject({ title: '競合30社の比較表', inputs: [], inputsHidden: 0, conversationId: null, can: { confirm: false, drop: false, stop: false } })
     expect(JSON.stringify(seen)).not.toContain('経理部')
@@ -122,6 +123,12 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
 
   it('確かめる人は、この会社のメンバーだけ', async () => {
     expect(code(await works.create(alice, input({ checker: 'u-stranger' })))).toBe('WORK_CHECKER')
+  })
+
+  it('確かめる人が読めないフォルダの仕事は、始められないので作る前に断る（どのフォルダかは言わない）', async () => {
+    const r = await works.create(alice, input({ checker: 'u-bob', inputs: ['経理部', '営業部'] }))
+    expect(code(r)).toBe('WORK_CHECKER_PLACE')
+    expect(JSON.stringify(r)).not.toContain('経理部')
   })
 
   it('確かめる人に見せるのは目的と状態だけ（進み具合・動いている場所・クラウドの事情も見せない）', async () => {
@@ -148,6 +155,11 @@ describe('任せた仕事は1つの記録で、任せた人だけが中身のす
     EXISTS.delete('営業部')
     try { expect(ok(await works.create(alice, input({ ref: 'card-123' }))).id).toBe(a.id) } finally { EXISTS.add('営業部') }
     expect((db.prepare('SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND ref = ?').get(CO, 'card-123') as Json).n).toBe(1)
+    // Two presses at once, the second one's folders gone meanwhile: it answers the work the first made, not a refusal.
+    const answers = [true, false]
+    const slow = createWorkService({ ...deps, aiStops: () => ({ all: false, tools: [] }), placeExists: async () => { const yes = answers.shift()!; await new Promise(r => setTimeout(r, yes ? 5 : 30)); return yes } })
+    const [first, second] = await Promise.all([slow.create(alice, input({ ref: 'card-twice' })), slow.create(alice, input({ ref: 'card-twice' }))])
+    expect(ok(second).id).toBe(ok(first).id)
     // Another member's same ref is their own press.
     expect(ok(await works.create(bob, input({ ref: 'card-123' }))).id).not.toBe(a.id)
   })
