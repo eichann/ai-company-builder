@@ -25,9 +25,10 @@
     }
   },
   "kinds": {
-    "started": {
+    "run_started": {
       "since": 1,
       "writer": "server",
+      "fromRunState": true,
       "toScreen": true,
       "sealed": [
         "record",
@@ -399,12 +400,13 @@
         }
       }
     },
-    "stopped": {
+    "run_stopped": {
       "since": 1,
       "writer": "server",
+      "fromRunState": true,
       "toScreen": true,
       "sealed": [],
-      "about": "The person stopped the run: the AI does nothing until they go on (`resumed`, from the core only). An open wait stays open (a confirm still waits for its result); what was sent stays sent.",
+      "about": "The person stopped the run: the AI does nothing until they go on (`run_resumed`, from the core only). An open wait stays open (a confirm still waits for its result); what was sent stays sent.",
       "fields": {
         "text": {
           "type": "string",
@@ -412,17 +414,19 @@
         }
       }
     },
-    "resumed": {
+    "run_resumed": {
       "since": 1,
       "writer": "server",
+      "fromRunState": true,
       "toScreen": true,
       "sealed": [],
       "about": "The person went on with a stopped run (from the core; never the screen).",
       "fields": {}
     },
-    "finished": {
+    "run_done": {
       "since": 1,
       "writer": "server",
+      "fromRunState": true,
       "toScreen": true,
       "ends": true,
       "sealed": [],
@@ -434,9 +438,10 @@
         }
       }
     },
-    "failed": {
+    "run_failed": {
       "since": 1,
       "writer": "server",
+      "fromRunState": true,
       "toScreen": true,
       "ends": true,
       "sealed": [],

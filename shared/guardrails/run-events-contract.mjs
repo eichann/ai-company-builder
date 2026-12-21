@@ -18,7 +18,7 @@ export const RUN_EVENTS_CONTRACT_PATH = 'shared/types/run-events-contract.json'
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const has = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k)
-const KIND_KEYS = ['since', 'writer', 'toScreen', 'sealed', 'sealedWords', 'opens', 'closes', 'ends', 'sideConsult']
+const KIND_KEYS = ['since', 'writer', 'fromRunState', 'toScreen', 'sealed', 'sealedWords', 'opens', 'closes', 'ends', 'sideConsult']
 const isVersion = v => Number.isSafeInteger(v) && v >= 1
 
 /** A field's released spec against its spec now (`where` names it), one line per break. */
