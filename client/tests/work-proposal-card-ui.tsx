@@ -2,7 +2,7 @@
 // Preview page for the 「任せる案」 card (client/shared/work-proposals.ts) over a small fake server: works by card id, made by
 // `createWork`. `?case=`: `can` (the cloud starts it), `this-pc` (needs this PC), `kept` (the card already made a work kept for
 // the PC only), `lost-*` (the press's answer never comes: `lost-made` the server made the work, `lost-seen` the same and it answers
-// again at once, `lost-none` the press never reached it, `lost-dead` it never answers again). Every call is listed, so the spec checks what a press sent. Fictional data only.
+// again at once, `lost-late` the press is still on its way: a lookup finds none yet, `lost-none` the press never reached it, `lost-dead` it never answers again). Every call is listed, so the spec checks what a press sent. Fictional data only.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { UIMessage } from 'ai'
@@ -36,12 +36,12 @@ let down = false
 
 let report: (line: string) => void = () => {}
 installElectronAPI({
-  getWorkStart: async (_companyId, kind, ref) => down || ref !== card.id ? { success: false, error: WORKS_NOT_READ_TEXT } : ({ success: true, ...workStart({ kind: kind as WorkKind, offered: true, connected: true, stopped: false }), work: made }),
+  getWorkStart: async (_companyId, kind, ref) => down || ref !== card.id ? { success: false, error: WORKS_NOT_READ_TEXT } : ({ success: true, ...workStart({ kind: kind as WorkKind, offered: true, connected: true, stopped: false }), work: CASE === 'lost-late' ? null : made }),
   createWork: async (_companyId, input) => {
     report(`任せる ${(input as { place: string }).place}`)
     if (CASE !== 'lost-none') made ??= brief('waiting', 'cloud', 1)
     if (CASE.startsWith('lost')) {
-      down = CASE !== 'lost-seen'
+      down = CASE !== 'lost-seen' && CASE !== 'lost-late'
       return LOST
     }
     return { success: true, work: made! }

@@ -52,8 +52,6 @@ test('the answer lost after the server made the work: ［やめる］ finds it a
   await card.getByRole('button', { name: '任せる', exact: true }).click()
   await expect(card.getByRole('alert')).toContainText('任せられたか確かめられませんでした')
   await expect(card).not.toContainText('押すまで、何も始まりません')
-  // Drawn again meanwhile (the conversation opened again): it still knows it was pressed.
-  await page.getByRole('button', { name: '開き直す' }).click()
   await card.getByRole('button', { name: 'やめる' }).click()
   await expect(card).toContainText('任せる方が届いていて、仕事ができていました。やめるなら［止める］を押してください。')
   await expect(card).not.toContainText(NOTHING_MADE)
@@ -98,5 +96,18 @@ test('a card never pressed is declined without making anything', async ({ page }
   await card.getByRole('button', { name: 'やめる' }).click()
   await expect(card.getByRole('status')).toContainText(NOTHING_MADE)
   await expect(acts(page)).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('the press still on its way and the card drawn again: it remembers it was pressed, so ［やめる］ asks the server', async ({ page }) => {
+  const state = await openPreview(page, 'work-proposal-card', { case: 'lost-late' })
+  const card = cardOf(page)
+  await card.getByRole('button', { name: '任せる', exact: true }).click()
+  await expect(card.getByRole('alert')).toContainText('任せられたか確かめられませんでした')
+  await page.getByRole('button', { name: '開き直す' }).click()
+  await expect(card.locator('[data-work-place]')).toHaveText('動く場所クラウド')
+  await card.getByRole('button', { name: 'やめる' }).click()
+  await expect(card).toContainText('仕事ができていました')
+  await expect(card).not.toContainText(NOTHING_MADE)
   expectNoPageErrors(state)
 })
