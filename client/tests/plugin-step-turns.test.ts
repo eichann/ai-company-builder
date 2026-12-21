@@ -111,6 +111,17 @@ test('the tool ceiling maps each declared tool and nothing else', () => {
   assert.equal(parsePluginStepTurns({ turns: 'x' }), null)
 })
 
+test('a step that says what it may do offers exactly that; a step that says nothing keeps its own type', () => {
+  const said = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'], actions: ['meeting.close', 'deal.note'], creates: ['task'] }, 'deal')
+  assert.deepEqual(['deal__note', 'meeting__close', 'deal__win', 'records_create', 'decisions_record', 'records_get'].map(n => said.allowsRecordTool(n)), [true, true, false, true, false, true])
+  assert.deepEqual(said.createTypes, ['task'])
+  const none = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'], actions: [], creates: [] }, 'deal')
+  assert.deepEqual(['deal__note', 'records_create', 'decisions_record'].map(n => none.allowsRecordTool(n)), [false, false, false])
+  const silent = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'] }, 'deal')
+  assert.deepEqual(['deal__note', 'meeting__close', 'records_create', 'decisions_record'].map(n => silent.allowsRecordTool(n)), [true, false, true, true])
+  assert.equal('createTypes' in silent, false)
+})
+
 test('a procedure not on this PC gives the run back for later; nothing is sent to the AI', async () => {
   const server = fakeServer()
   const claims = claimsFor(server, { readProcedure: async () => null })

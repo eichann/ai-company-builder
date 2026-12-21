@@ -210,6 +210,22 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
     expect(bad(...Array.from({ length: 4 }, (_, i) => `{ label: a${i}, entry: ui/index.html, kinds: [file] }`))).toMatch(/file_actions は 3 つまで/)
   })
 
+  it('a step says what it may do to records when it runs by itself: known actions and types, with the records tool', () => {
+    const at = 'tools: [records, plugin_operations, files_read, files_write]'
+    const say = (extra: string, tools = at) => flowErrors([at, `${tools}\n    ${extra}`])
+    const parsed = valid(flowWith([at, `${at}\n    actions: [task.set_due]\n    creates: [task, decision]`])).manifest
+    expect(parsed.steps.prepare_proposal).toMatchObject({ actions: ['task.set_due'], creates: ['task', 'decision'] })
+    // Not said is not the same as nothing.
+    expect(parsed.steps.read_minutes).not.toHaveProperty('actions')
+    expect(say('actions: [task.fly]')).toMatch(/「task.fly」は、このプラグインの types にも本体の型にもない操作です/)
+    expect(say('actions: [set_due]')).toMatch(/「型の名前.操作の名前」の並び/)
+    expect(say('creates: [lead, task]')).toMatch(/creates「lead」は/)
+    expect(say('creates: [task, task]')).toMatch(/同じ物が2回/)
+    expect(say('creates: [task]', 'tools: [plugin_operations]')).toMatch(/tools に records も/)
+    // A person's step running by itself hands over a やること.
+    expect(say('creates: [decision]')).toMatch(/creates に task も/)
+  })
+
   it('checks steps, frames, roles and upgrade points against the types and the files', () => {
     expect(flowErrors(['for: { type: deal, state: open }', 'for: { type: lead, state: open }'])).toMatch(/型「lead」は、このプラグインの types にも本体の型にもありません/)
     expect(flowErrors(['for: { type: deal, state: open }', 'for: { type: deal, state: drafting }'])).toMatch(/状態「drafting」は型「deal」の states にありません/)

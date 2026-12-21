@@ -15,7 +15,7 @@ import { PLUGIN_ID_RE } from '../../../shared/core/plugin-declaration'
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
 import { ONTOLOGY_NAME_RE as STEP_NAME_RE } from '../../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../../shared/core/records'
-import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { automaticStepCeiling, stepRunMayWrite, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
 import { parseProcedurePin } from '../../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugin-declaration'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
@@ -95,8 +95,12 @@ export function parsePluginStepsOn(data: unknown): PluginStepOnRecord[] | null {
     const tools = names(v.tools)
     const roles = names(v.connectorRoles)
     if (!tools || !roles) continue
+    // What the step may do to records when it runs by itself (absent: it does not say, or an older server); malformed: left out.
+    const actions = v.actions === undefined ? undefined : names(v.actions)
+    const creates = v.creates === undefined ? undefined : names(v.creates)
+    if (actions === null || creates === null) continue
     out.push({
-      pluginId: v.pluginId, step: v.step, label: v.label, start: v.start, procedure: v.procedure, tools, connectorRoles: roles, pin: parseProcedurePin(v.pin),
+      pluginId: v.pluginId, step: v.step, label: v.label, start: v.start, procedure: v.procedure, tools, connectorRoles: roles, ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), pin: parseProcedurePin(v.pin),
       deliverableFolder: stepDeliverableFolder({ step: v.step, label: v.label, deliverableFolder: v.deliverableFolder }),
     })
   }
@@ -110,11 +114,13 @@ export function parsePluginStepsOn(data: unknown): PluginStepOnRecord[] | null {
  */
 export interface PluginStepToolAccess {
   allowsRecordTool(name: string): boolean
+  /** The types records_create may make (absent: any). */
+  createTypes?: readonly string[]
   builtinTools: string[]
 }
 
 const RECORD_TOOLS: Record<string, readonly string[]> = {
-  records: ['records_get', 'records_query', 'records_history', 'records_types', 'records_create', 'records_link_file', 'records_unlink_file', 'decisions_record'],
+  records: ['records_get', 'records_query', 'records_history', 'records_types', 'records_link_file', 'records_unlink_file'],
   approvals: ['approvals_list', 'approvals_show'],
   outbound_draft: ['mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show'],
 }
@@ -124,15 +130,23 @@ const BUILTIN_TOOLS: Record<string, readonly string[]> = {
   files_write: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit'],
 }
 
-export function pluginStepToolAccess(declared: { pluginId: string; tools: readonly string[] }, recordType: string, options: { automatic?: boolean } = {}): PluginStepToolAccess {
+export function pluginStepToolAccess(declared: { pluginId: string; tools: string[]; actions?: string[]; creates?: string[] }, recordType: string, options: { automatic?: boolean } = {}): PluginStepToolAccess {
   // A person's step run by itself never gets a tool that reaches outside (shared/core/plugin-step-runs.ts).
   const step = options.automatic ? automaticStepCeiling({ ...declared, connectorRoles: [] }) : declared
   const exact = new Set(step.tools.flatMap(t => RECORD_TOOLS[t] ?? []))
-  const typeActions = step.tools.includes('records') && STEP_NAME_RE.test(recordType) ? `${recordType}__` : null
+  const may = { ...step, for: { type: recordType, state: '' } }
+  // The server's own rule (`stepRunMayWrite`): what is offered here is what it will take.
+  const typeAction = (name: string) => {
+    const [type, action, ...more] = name.split('__')
+    return more.length === 0 && STEP_NAME_RE.test(type) && STEP_NAME_RE.test(action ?? '') && stepRunMayWrite(may, { kind: 'action', type, action })
+  }
+  const creating = (name: string) => name === 'records_create' ? step.tools.includes('records') && step.creates?.length !== 0
+    : name === 'decisions_record' && stepRunMayWrite(may, { kind: 'create', type: 'decision' })
   const operations = step.tools.includes('plugin_operations') ? `${step.pluginId}__` : null
   const own = (name: string, prefix: string | null) => prefix !== null && name.startsWith(prefix) && STEP_NAME_RE.test(name.slice(prefix.length))
   return {
-    allowsRecordTool: name => exact.has(name) || own(name, typeActions) || own(name, operations),
+    allowsRecordTool: name => exact.has(name) || creating(name) || typeAction(name) || own(name, operations),
+    ...(step.creates ? { createTypes: step.creates } : {}),
     builtinTools: [...new Set(step.tools.flatMap(t => BUILTIN_TOOLS[t] ?? []))],
   }
 }
