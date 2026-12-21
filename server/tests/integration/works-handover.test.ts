@@ -13,7 +13,7 @@ import { sqliteMembershipRepository } from '../../src/adapters/sqlite/membership
 import { randomIds } from '../../src/adapters/system'
 import type { WorkCloudOffer } from '../../src/ports/works'
 import { AI_STOPPED_WORDS } from '../../../shared/core/agent-stop'
-import { WORK_CLOUD_LEASE_MS, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS } from '../../../shared/core/works'
+import { WORK_CLOUD_LEASE_MS, WORK_CLOUD_WAIT_WORDS, WORK_NOT_CONNECTED_RETRY_MS, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS } from '../../../shared/core/works'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -131,8 +131,8 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
     answer = async () => ({ taken: false, code: 'QUOTA_WAIT' })
     await works.sweep(CO)
     const now = ok(works.get(alice, w.id))
-    expect(now).toMatchObject({ state: 'waiting', runner: null })
-    expect(now.line).toBe('接続が切れました。保存済みの8社分を確認し、再開を準備しています。')
+    expect(now).toMatchObject({ state: 'waiting', runner: null, cloudWait: 'QUOTA_WAIT' })
+    expect(now.line).toBe(`保存済みの8社分は残っています。クラウドでまだ始められていません。${WORK_CLOUD_WAIT_WORDS.QUOTA_WAIT}PCでアプリを開いても始められます。`)
     // No answer at all (the call threw): still waiting, asked again at the next sweep.
     answer = async () => { throw new Error('down') }
     await works.sweep(CO)
@@ -301,5 +301,109 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
     expect(code(works.report(alice, w.id, { leaseId }))).toBe('WORK_NOT_HELD')
     await works.sweep(CO)
     expect(ok(works.get(alice, w.id)).runner).not.toBe('pc')
+  })
+})
+
+describe('クラウドが受けなかった仕事は、なぜ待つかを本人に言い、つないでいない間は何度も聞かない', () => {
+  it('実行係が「契約がつながっていない」と断ると、本人の仕事に理由が残り、1行が設定でつなぐよう言う（確かめる人には出さない）', async () => {
+    const w = await work({ place: 'cloud', checker: 'u-bob' })
+    answer = async () => ({ taken: false, code: 'NOT_CONNECTED' })
+    await works.sweep(CO)
+    const mine = ok(works.get(alice, w.id))
+    expect(mine).toMatchObject({ state: 'waiting', cloudWait: 'NOT_CONNECTED' })
+    expect(mine.line).toContain(WORK_CLOUD_WAIT_WORDS.NOT_CONNECTED)
+    const listed = ok(works.list(alice, 'mine')).works.find(x => x.id === w.id)!
+    expect(listed.cloudWait).toBe('NOT_CONNECTED')
+    const theirs = ok(works.get(bob, w.id))
+    expect(theirs.cloudWait).toBeNull()
+    expect(theirs.line).not.toContain('つながっていません')
+  })
+
+  it('知らない答えは「始められませんでした」として残し、答えそのものは残さない', async () => {
+    const w = await work({ place: 'cloud' })
+    answer = async () => ({ taken: false, code: 'SOMETHING_NEW' })
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).cloudWait).toBe('NOT_STARTED')
+    const raw = db.prepare('SELECT cloud_wait FROM ai_works WHERE company_id = ? AND id = ?').get(CO, w.id) as { cloud_wait: string }
+    expect(raw.cloud_wait).toBe('NOT_STARTED')
+  })
+
+  it('つないでいないと断られた仕事は、毎分は聞かず、しばらく（15分）たってからもう一度聞く', async () => {
+    const w = await work({ place: 'cloud' })
+    answer = async () => ({ taken: false, code: 'NOT_CONNECTED' })
+    await works.sweep(CO)
+    expect(offers).toHaveLength(1)
+    nowMs += 60_000
+    await works.sweep(CO)
+    expect(offers).toHaveLength(1)
+    nowMs += WORK_NOT_CONNECTED_RETRY_MS
+    answer = async () => ({ taken: true })
+    await works.sweep(CO)
+    expect(offers.map(o => o.workId)).toEqual([w.id, w.id])
+    // Taken: the reason is gone with the wait.
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud', cloudWait: null })
+  })
+
+  it('混み合っているなど、ほかの理由で断られた仕事は、次の見回りでもう一度聞く', async () => {
+    const w = await work({ place: 'cloud' })
+    answer = async () => ({ taken: false, code: 'BUSY' })
+    await works.sweep(CO)
+    nowMs += 60_000
+    await works.sweep(CO)
+    expect(offers.map(o => o.workId)).toEqual([w.id, w.id])
+    expect(ok(works.get(alice, w.id)).cloudWait).toBe('BUSY')
+  })
+
+  it('本人が契約をつないだと分かったら、待たずに次の見回りで聞く（ほかの人の仕事には触れない）', async () => {
+    const w = await work({ place: 'cloud' })
+    answer = async () => ({ taken: false, code: 'NOT_CONNECTED' })
+    await works.sweep(CO)
+    works.cloudConnected(CO, 'u-bob')
+    nowMs += 60_000
+    await works.sweep(CO)
+    expect(offers).toHaveLength(1)
+    const before = ok(works.get(alice, w.id))
+    works.cloudConnected(CO, 'u-alice')
+    const after = ok(works.get(alice, w.id))
+    expect(after.cloudWait).toBeNull()
+    expect(after.line).not.toContain('つながっていません')
+    // Nothing moved (an 「自動」 work's wait for the PC is not started again).
+    expect(after.version).toBe(before.version)
+    answer = async () => ({ taken: true })
+    await works.sweep(CO)
+    expect(offers).toHaveLength(2)
+  })
+
+  it('聞いている最中につないだら、その時の「つながっていない」の答えは残さず、次の見回りで聞く', async () => {
+    const w = await work({ place: 'cloud' })
+    answer = async () => { nowMs += 1000; works.cloudConnected(CO, 'u-alice'); nowMs += 1000; return { taken: false, code: 'NOT_CONNECTED' } }
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).cloudWait).toBeNull()
+    answer = async () => ({ taken: true })
+    nowMs += 60_000
+    await works.sweep(CO)
+    expect(offers).toHaveLength(2)
+  })
+
+  it('つないだ後にもう一度「つながっていない」と言われたら、また理由を出して間を空ける', async () => {
+    const w = await work({ place: 'cloud' })
+    works.cloudConnected(CO, 'u-alice')
+    nowMs += 1000
+    answer = async () => ({ taken: false, code: 'NOT_CONNECTED' })
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).cloudWait).toBe('NOT_CONNECTED')
+    nowMs += 60_000
+    await works.sweep(CO)
+    expect(offers).toHaveLength(1)
+  })
+
+  it('PCが受け持つと、前の理由は消える', async () => {
+    const w = await work()
+    nowMs += WORK_PC_GRACE_MS + 1
+    answer = async () => ({ taken: false, code: 'QUOTA_WAIT' })
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).cloudWait).toBe('QUOTA_WAIT')
+    const { leaseId } = ok(works.claim(alice, w.id))
+    expect(ok(works.release(alice, w.id, { leaseId }))).toMatchObject({ state: 'waiting', cloudWait: null })
   })
 })

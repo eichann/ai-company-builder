@@ -35,8 +35,8 @@ test('every former settings item has a section the member reaches (nothing dropp
 test('each section is in exactly one group, and every section is listed', () => {
   const ids = SETTINGS_GROUPS.flatMap(group => group.items.map(item => item.id))
   assert.equal(new Set(ids).size, ids.length)
-  // 使う記録 (2026-12-12) is new: it had no item before the reordering.
-  assert.deepEqual([...new Set([...Object.values(BEFORE), 'records'])].sort(), [...ids].sort())
+  // 使う記録 (2026-12-12) and クラウドで動かす (2026-12-21) are new: they had no item before the reordering.
+  assert.deepEqual([...new Set([...Object.values(BEFORE), 'records', 'cloud'])].sort(), [...ids].sort())
 })
 
 test('grouped by what the member wants to do, with 詳しい設定 (the .env keys and AI environment) folded last', () => {

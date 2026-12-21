@@ -286,6 +286,19 @@ Object.assign(window, {
     ...(MANUAL && params.get('slack') === 'connected' ? {
       getSlackStatus: async () => ({ success: true, data: { available: true, reason: null, connected: true, status: 'active', features: ['read', 'notices'], featuresOff: [], practice: false, seen: ['read', 'notices'] } }),
     } : {}),
+    // 「クラウドで動かす」: not connected until ［クラウドに自分の契約をつなぐ］ was pressed (main would open the runner's page);
+    // the press is counted on the window (`cloudConnectPressed`), and the next read answers connected.
+    getCloudRunnerStatus: async () => ({
+      success: true,
+      data: (window as unknown as { cloudConnectPressed?: number }).cloudConnectPressed
+        ? { setUp: true, connected: true, cli: 'claude', expiresAt: '2027-01-20T00:00:00.000Z', quotaWaitUntil: null, lastRunAt: null }
+        : { setUp: true, connected: false, cli: null, expiresAt: null, quotaWaitUntil: null, lastRunAt: null },
+    }),
+    connectCloudRunner: async () => {
+      const w = window as unknown as { cloudConnectPressed?: number }
+      w.cloudConnectPressed = (w.cloudConnectPressed ?? 0) + 1
+      return { success: true }
+    },
     getWorkSwitches: async () => ({ success: true, switches: mySwitches() }),
     ...recordSwitchesApi(params),
     // とまり's settings on this PC (T14): kept as main would; `?tomari=off` the agent answered auto compaction is turned off,
