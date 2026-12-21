@@ -22,10 +22,11 @@ export async function playDemo(html: string): Promise<string[]> {
     writeFileSync(file, html)
     const page = await browser.newPage()
     await page.goto(pathToFileURL(file).href)
+    // The end is player.ts `finish`'s own words (a step may be titled anything, 「おしまい」 included).
     // No named function in here: tsx marks names with a helper the page does not have.
     const at = () => page.evaluate(() => {
       const [count, title, check] = ['step-count', 'step-title', 'check'].map(id => document.getElementById(id)?.textContent ?? '')
-      return { count, title, check, state: document.getElementById('check')?.dataset.state, ended: (document.getElementById('next') as HTMLButtonElement).disabled && title === 'おしまい' }
+      return { count, title, check, state: document.getElementById('check')?.dataset.state, ended: check === 'デモはここまでです' }
     })
     /** Until the page says something settled that is not `before` (a step's text says when it is entered and pressed). */
     const settled = async (done: (s: Awaited<ReturnType<typeof at>>) => boolean) => {
