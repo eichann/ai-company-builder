@@ -177,3 +177,28 @@ test('画面の文字に null / undefined があれば見つけ、言葉の一�
   assert.equal(strayEmptyValues('担当: undefined さん').length, 1)
   assert.deepEqual(strayEmptyValues('期日はまだ決まっていません nullable annulled'), [])
 })
+
+test('type-rule: 足りないと言われても入れる操作がない欄を求める決まりは、名前を出して知らせる', () => {
+  const root = tmp()
+  const dir = join(root, 'sample-time-sheet@0.1.0')
+  cpSync(join(KIT, 'sample-acb-only', 'sample-time-sheet@0.1.0'), dir, { recursive: true })
+  const type = join(dir, 'types/work_entry.md')
+  const text = readFileSync(type, 'utf8')
+  const withRule = (rule: string) => {
+    writeFileSync(type, text.replace('actions:\n', `rules:\n  ${rule}\nactions:\n`))
+    return checkFolder(dir).findings.filter(f => f.rule === 'type-rule' && f.where.includes('rules.')).map(f => f.message).join()
+  }
+  assert.match(withRule('long_day: { when: { hours: { gte: 6 } }, need: { work_date: { filled: true } }, say: 見本 }'), /欄 「日付」（work_date） を、後から入れる操作がありません/)
+  assert.equal(withRule('dated: { when: { work_date: { gte: "2026-12-01" } }, need: { hours: { gt: 0 } }, say: 見本 }'), '')
+})
+
+test('下見: 決まりに合っていない今の記録の数と、どれに何が足りないかを書く（決まりがなければ書かない）', () => {
+  assert.doesNotMatch(renderPreview(loadPlugin(SAMPLE_DIR, SAMPLE_DATA).world), /合っていない/)
+  const dir = join(tmp(), 'sample-corporate-sales@0.1.0')
+  cpSync(SAMPLE_DIR, dir, { recursive: true })
+  const type = join(dir, 'types/deal.md')
+  writeFileSync(type, readFileSync(type, 'utf8').replace('actions:\n', 'rules:\n  high_first: { when: { confidence: b }, need: { next_step: { filled: true }, close_date: { filled: true } }, say: 見本 }\nactions:\n'))
+  const out = renderPreview(loadPlugin(dir, SAMPLE_DATA).world)
+  assert.match(out, /合っていない今の記録 1件（見本の会社で）/)
+  assert.match(out, /「みほん商事 新規導入」（deal-000001）: 決まり「high_first」に 受注予定日 が足りません/)
+})

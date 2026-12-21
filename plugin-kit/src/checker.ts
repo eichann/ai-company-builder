@@ -29,6 +29,7 @@
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
+ * - `type-rule`         a rule of a type asking for a field no action sets; that no server holds `rules` yet (warnings).
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
@@ -38,11 +39,12 @@ import {
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
+import { unreachableNeeds } from './type-rules'
 import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action'
+  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action' | 'type-rule'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -82,7 +84,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   const add = (rule: RuleId, severity: Severity, where: string, message: string) => findings.push({ rule, severity, where, message })
   for (const p of pkg.layoutProblems) add('package', 'error', pkg.folderName, p)
   if (pkg.manifest === null) return { findings, manifest: null, types: {}, fingerprint: null, pkg }
-  const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions })
+  const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions, typeRules: true })
   if (!parsed.ok) {
     for (const e of parsed.errors) add('package', 'error', 'plugin.yaml', e + typeNameMatch(e, pkg.manifest))
     return { findings, manifest: null, types: {}, fingerprint: fingerprintOf(pkg), pkg }
@@ -96,6 +98,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...waitingFindings(manifest, types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...createFindings(types))
+  findings.push(...ruleFindings(manifest, types))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
   findings.push(...uiFindings(manifest, types, pkg))
@@ -120,6 +123,19 @@ export function typeNameMatch(message: string, manifestText: string): string {
   }
   const hit = words.filter(w => TYPE_LAYER_WORDS.includes(w))
   return hit.length ? `（当たったところ: 「${hit.join('」「')}」は置き場所を表す言葉です。この言葉を外してください）` : ''
+}
+
+export function ruleFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
+  return Object.entries(types).filter(([, t]) => t.rules).flatMap(([name, t]): Finding[] => {
+    const where = `types/${name}.md: rules`
+    return [
+      { rule: 'type-rule', severity: 'warning', where, message: 'いまのサーバーは、決まり（rules）の入った型をまだ受け取りません。下見と確かめだけに使えます' },
+      ...unreachableNeeds(manifest, t).map((u): Finding => ({
+        rule: 'type-rule', severity: 'warning', where: `${where}.${u.rule}`,
+        message: `決まり「${u.rule}」が求める欄 ${u.fields.map(f => `「${t.fields[f].label}」（${f}）`).join('・')} を、後から入れる操作がありません。足りないと断られた人が直せないので、その欄を args に持つ操作を足してください`,
+      })),
+    ]
+  })
 }
 
 /** A person on a plugin's screen: the call its bridge makes. */

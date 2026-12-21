@@ -3,10 +3,10 @@
  * screen's `records.query`): one copy for the server's query (services/records.ts) and the plugin kit's practice
  * company (plugin-kit/src/world.ts), so a screen is refused there as it is here.
  */
+import type { Scalar } from './comparisons'
 import { interfaceNameProblem, isInterfaceName, normalizeTag, ONTOLOGY_NAME_RE, RETIRED_INTERFACE_NAMES, type FieldKind, type TypeDefinition } from './record-types'
 import { fileLinkPath, RECORD_ID_RE } from './records'
 
-type Scalar = string | number | boolean | null
 const isScalar = (v: unknown): v is Scalar => v === null || ['string', 'number', 'boolean'].includes(typeof v)
 
 export interface ParsedRecordQuery {

@@ -72,6 +72,7 @@ export const EXAMPLE_TYPE: Doc = {
     bundle: { label: 'まとまり', interface: 'bundle', cardinality: 'one' },
     files: { label: '資料', target: 'file', cardinality: 'many' },
   },
+  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本' } },
   states: ['open', 'drafting', 'done'], state_labels: { open: '受けた' }, initial: 'open', final: ['done'],
   create_states: ['drafting'], proposal_states: ['drafting'], place_follows: 'customer', auto_match: false,
   actions: {
@@ -93,7 +94,7 @@ const document = (d: Doc) => Object.entries(d).map(([k, v]) => `${k}: ${asYaml(v
 /** What the real check says of each file: its refusals ([] = fine). */
 export const CHECKS = {
   plugin: { example: EXAMPLE_PLUGIN, run: (d: Doc): string[] => { const r = parsePluginManifest(document(d)); return r.ok ? [] : r.errors } },
-  type: { example: EXAMPLE_TYPE, run: (d: Doc): string[] => { const r = validateTypeDefinition('order', d); return r.ok ? [] : r.errors } },
+  type: { example: EXAMPLE_TYPE, run: (d: Doc): string[] => { const r = validateTypeDefinition('order', d, { rules: true }); return r.ok ? [] : r.errors } },
   case: { example: EXAMPLE_CASE, run: (d: Doc): string[] => { const r = parseCase('example.yaml', document(d)); return r.ok ? [] : r.problems } },
 } as const
 export type FileKind = keyof typeof CHECKS
@@ -135,6 +136,7 @@ export const PLACES: readonly Place[] = [
   { id: 'type', file: 'type', title: 'types/<型>.md の先頭（--- の間）', at: [[]] },
   { id: 'field', file: 'type', title: 'fields.<欄>', at: [['fields', 'counterpart_kind'], ['fields', 'customer_id'], ['fields', 'amount'], ['fields', 'ok_note']] },
   { id: 'link', file: 'type', title: 'links.<つながり>', at: [['links', 'customer'], ['links', 'bundle']] },
+  { id: 'type_rule', file: 'type', title: 'rules.<決まり>', at: [['rules', 'checked']] },
   { id: 'action', file: 'type', title: 'actions.<操作>', at: [['actions', 'finish']] },
   { id: 'case', file: 'case', title: 'acceptance/<ケース>.yaml', at: [[]] },
 ]

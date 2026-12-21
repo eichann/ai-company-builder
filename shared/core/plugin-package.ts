@@ -34,6 +34,8 @@ export function validatePluginPackage(input: {
   ui?: readonly string[]
   /** Contract 2: `functions/<file>.js` → its text (the 業務の関数 `compute` names). */
   functions?: Record<string, string>
+  /** Whether the reader holds a type's `rules` (`TypeParseOptions`); without it a type with rules is refused. */
+  typeRules?: boolean
 }): PluginParsed<PluginPackage> {
   const m = parsePluginManifest(input.manifest)
   if (!m.ok) return m
@@ -59,7 +61,7 @@ export function validatePluginPackage(input: {
   for (const name of manifest.types) {
     const text = input.types[name]
     if (text === undefined) { errors.push(`型「${name}」のファイル types/${name}.md がありません`); continue }
-    const t = parseTypeFile(name, text)
+    const t = parseTypeFile(name, text, { rules: input.typeRules })
     if (!t.ok) errors.push(...t.errors.map(e => `types/${name}.md: ${e}`))
     else if (t.definition.storage !== 'server') errors.push(`型「${name}」: 取り込んだ記録はファイルを作らないため、storage は server です`)
     else owned[name] = t.definition
