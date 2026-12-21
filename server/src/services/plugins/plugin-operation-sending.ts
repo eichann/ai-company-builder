@@ -1,3 +1,4 @@
+// これを外すと起きる事故：届いたか分からない書き込みの上に次を送り、遅れて届いた古い値が外の新しい値を消す（#1405）
 /**
  * Sending a typed operation and settling it (plugins.md "Typed operations",
  * "Creates"): one PATCH / POST / DELETE for an operation row already written
