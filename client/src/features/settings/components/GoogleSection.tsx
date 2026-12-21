@@ -1,7 +1,7 @@
 // Settings → 「Google」: the member allows ACB to read their calendar and the
 // meeting notes, and later to send mail, with their own company Google account.
 // The browser does the allowing; the app never holds anything of it.
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { SpinnerGap } from '@phosphor-icons/react'
 import { Button, Callout, Card, SectionHeader } from '../../../shared/ui/primitives'
 import { GOOGLE_ARCHIVE_STOP_TEXT, GOOGLE_ARCHIVE_TEXT, GOOGLE_DRIVE_OFF_TEXT, GOOGLE_DRIVE_TEXT, GOOGLE_FEATURE_LABEL, GOOGLE_PRACTICE_TEXT, GOOGLE_RENEW_MINUTES_TEXT, googleSectionView } from '../../../../shared/google'
@@ -9,7 +9,8 @@ import { useGoogle } from '../hooks/useGoogle'
 import { googlePermissionKey } from '../../../shared/lib/googlePermission'
 import { GoogleRelayCard } from './GoogleRelayCard'
 import { DriveTrustedFolders } from './DriveTrustedFolders'
-import { CalendarOthersCard } from './CalendarOthersCard'
+// Loaded when the section opens (the renderer's startup budget, scripts/check-bundle-size.mjs).
+const CalendarOthersCard = lazy(() => import('./CalendarOthersCard').then(m => ({ default: m.CalendarOthersCard })))
 
 export function GoogleSection({ companyId }: { companyId: string }) {
   const { loadRef, data, error, message, busy, waiting, connect, disconnect, setArchive, setDrive } = useGoogle(companyId)
@@ -75,7 +76,7 @@ export function GoogleSection({ companyId }: { companyId: string }) {
             {message && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{message}</p>}
           </Card>
           {/* Shown without a permission too: a list kept from before stays removable. */}
-          <CalendarOthersCard companyId={companyId} />
+          <Suspense fallback={null}><CalendarOthersCard companyId={companyId} /></Suspense>
           {view.archive && (
             <Card className="space-y-2 p-5" data-testid="google-archive">
               <p className="text-body font-medium">{GOOGLE_FEATURE_LABEL.inbox_archive}</p>
