@@ -42,6 +42,7 @@ import type { RecordRepository } from './records'
 import type { RecordMigrationRepository } from './record-migrations'
 import type { ScopeRepository } from './scopes'
 import type { SecondOpinionSettingRepository } from './second-opinion'
+import type { MeetingFindingsRepository } from './meeting-findings'
 import type { MailVisibilityRepository } from './mail-visibility'
 import type { SecurityAlertRepository } from './security-alerts'
 import type { SkillUseRepository } from './skill-uses'
@@ -91,6 +92,8 @@ export interface CompanyData {
   readonly orphanedScopes: OrphanedScopeReader
   /** The company map of the light ontology: switch, types, record index, links, state (ports/records.ts). */
   readonly records: RecordRepository
+  /** 「会議で分かったこと」: what a meeting's first reading kept (ports/meeting-findings.ts). */
+  readonly meetingFindings: MeetingFindingsRepository
   /** Moving records to new types: runs, the new records made per group, where each old record went (ports/record-migrations.ts). */
   readonly recordMigrations: RecordMigrationRepository
   /** Connector plugins: installs, mapping versions, history (ports/plugins.ts). */

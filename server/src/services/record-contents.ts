@@ -9,8 +9,11 @@
  *
  * Erasing a record's content also clears the text of its fixed content
  * (an approval's payload, a mail's body: `fixed_payloads`, approvals.md /
- * outbound-mail.md), which already keeps only its hash once cleared.
+ * outbound-mail.md), which already keeps only its hash once cleared. An approval may also hold a copy of a meeting's
+ * words (`basis`): it is cleared with the meeting, or with the finding whose words it holds. Fixed content has no
+ * smaller part to clear, so such a request reads as erased and, still waiting, has to be asked for again.
  */
+import { quotesOverlap } from '../../shared/core/minutes'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordContentEraser, RecordContentInfo } from '../ports/record-contents'
@@ -40,12 +43,39 @@ export function createRecordContentErasure(deps: RecordContentErasureDeps) {
       const handle = deps.companyData.forCompany(companyId)
       return deps.transactions.run(() => {
         const erased = deps.eraser.eraseRecord(companyId, recordId, reason, at)
-        let fixedPayloadsCleared = handle.fixedPayloads.clearBodies('approval', [recordId], at)
+        let fixedPayloadsCleared = handle.fixedPayloads.clearBodies('approval', [recordId, ...handle.fixedPayloads.approvalQuotes().filter(a => a.meetingId === recordId).map(a => a.approvalId)], at)
         const mail = handle.fixedPayloads.clearBodies('outbound_message', [recordId], at)
         if (mail > 0) handle.outbound.markBodyDeleted(recordId, at)
         fixedPayloadsCleared += mail
         return { erased, fixedPayloadsCleared }
       })
+    },
+
+    /**
+     * One finding of a meeting (「会議で分かったこと」): its statement, quote and speaker, and the approvals holding the same
+     * words (an approval naming another meeting is left alone). null = no such finding in this company.
+     */
+    eraseFinding(companyId: string, findingId: string, reason: string): { erased: string[]; approvalsCleared: string[] } | null {
+      if (!ERASE_REASON_RE.test(reason)) throw new Error('reason: a short word (a-z, 0-9, _ . : -)')
+      const at = deps.clock.now()
+      const handle = deps.companyData.forCompany(companyId)
+      return deps.transactions.run(() => {
+        const finding = handle.meetingFindings.find(findingId)
+        if (!finding) return null
+        // The words themselves are needed to find their copies: read before they are erased.
+        const { quote } = finding
+        const approvals = quote === null ? [] : [...new Set(handle.fixedPayloads.approvalQuotes()
+          .filter(a => (a.meetingId === null || a.meetingId === finding.recordId) && quotesOverlap(a.quote, quote)).map(a => a.approvalId))]
+        const erased = deps.eraser.eraseContents(companyId, finding.contentIds, reason, at)
+        handle.fixedPayloads.clearBodies('approval', approvals, at)
+        return { erased, approvalsCleared: approvals }
+      })
+    },
+
+    /** The numbers of a meeting's findings, for the operator to choose one; never their words. */
+    findings(companyId: string, recordId: string): Array<{ id: string; position: number; erased: boolean }> {
+      return deps.companyData.forCompany(companyId).meetingFindings.list(recordId)
+        .map((f, i) => ({ id: f.id, position: i + 1, erased: f.text === null && f.quote === null }))
     },
 
     /** These contents only (e.g. re-applying an erasure log after a restore). */

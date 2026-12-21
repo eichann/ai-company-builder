@@ -13,7 +13,8 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { ApprovalService } from '../services/approvals'
 import { createCalendarService } from '../services/calendar'
 import { createMinutesService, type MinutesServiceDeps } from '../services/minutes'
-import type { ServiceRecordWriter } from '../services/record-engine'
+import { createMeetingFindings } from '../services/meeting-findings'
+import type { RecordEngine, ServiceRecordWriter } from '../services/record-engine'
 import type { CoreConnectorsWiring } from './connectors'
 import type { CompositionShared } from './shared'
 
@@ -22,6 +23,8 @@ export interface MeetingsWiringDeps {
   memberships: Pick<MembershipRepository, 'listByCompany'>
   /** The engine's service writer (records.md "Service writer"). */
   serviceRecords: ServiceRecordWriter
+  /** The engine's own action, for finishing a reading with what it found. */
+  act: RecordEngine['act']
   /** The core roles 会議の記録を読む and 予定を読む (connector-roles.md). */
   roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'meetings' | 'calendar'>
   approvals: Pick<ApprovalService, 'useMeetingLink'>
@@ -71,6 +74,9 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
     },
   })
 
+  // 「会議で分かったこと」: kept with the end of the reading, shown to the meeting's people.
+  const meetingFindings = createMeetingFindings({ companyData: shared.companyData, clock: shared.clock, ids: shared.ids, minutes, act: deps.act })
+
   // 「これと同じ…です（作らない）」 may also make the request's meeting belong to that record (plugins.md "Similar records").
   approvals.useMeetingLink((member, meetingId, bundleId) => minutes.linkBundle(member, { kind: 'human', source: null }, meetingId, { bundleId }))
 
@@ -83,5 +89,5 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
     holidaysOf: deps.holidaysOf,
   })
 
-  return { minutes, calendar }
+  return { minutes, meetingFindings, calendar }
 }

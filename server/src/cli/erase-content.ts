@@ -6,6 +6,8 @@
  *   node --import tsx src/cli/erase-content.ts list    <companyId> <recordId>
  *   node --import tsx src/cli/erase-content.ts record  <companyId> <recordId> <reason>
  *   node --import tsx src/cli/erase-content.ts content <companyId> <reason> <contentId>...
+ *   node --import tsx src/cli/erase-content.ts findings <companyId> <meetingId>            (「会議で分かったこと」 of a meeting: numbers only)
+ *   node --import tsx src/cli/erase-content.ts finding <companyId> <findingId> <reason>   (one of them, and the approvals holding its words)
  *   node --import tsx src/cli/erase-content.ts expired
  *   node --import tsx src/cli/erase-content.ts holding <companyId> <itemId> <reason>   (a held item: contents and names)
  *
@@ -14,8 +16,9 @@
  * erasure log kept outside the product. Every erased id is printed as
  * `erased <companyId> <contentId>`: keep these lines in that log, because a
  * restore from a backup brings the text back and the same ids must be erased
- * again (`content <companyId> restore-reapply <ids…>`). Nothing here prints a
- * text.
+ * again (`content <companyId> restore-reapply <ids…>`). Lines `cleared approval …`
+ * are not contents: after a restore run `record` or `finding` again before `content`,
+ * while the words that find those approvals are still there. Nothing here prints a text.
  */
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv
@@ -52,6 +55,18 @@ async function main(argv: string[]): Promise<number> {
     const r = erasure.eraseContents(args[0], ids, args[1])
     for (const id of r.erased) console.log(`erased ${args[0]} ${id}`)
     console.log(`Erased ${r.erased.length} of ${ids.length} (the rest were already erased or are not this company's).`)
+    return 0
+  }
+  if (command === 'findings' && args.length === 2 && known(args[0])) {
+    for (const f of erasure.findings(args[0], args[1])) console.log(`${f.id} ${f.position}${f.erased ? ' erased' : ''}`)
+    return 0
+  }
+  if (command === 'finding' && args.length === 3 && known(args[0])) {
+    const r = erasure.eraseFinding(args[0], args[1], args[2])
+    if (!r) { console.error('No such finding in this company.'); return 1 }
+    for (const id of r.erased) console.log(`erased ${args[0]} ${id}`)
+    for (const id of r.approvalsCleared) console.log(`cleared approval ${args[0]} ${id}`)
+    console.log(`Erased ${r.erased.length} content(s) of finding ${args[1]}; cleared ${r.approvalsCleared.length} approval(s) holding its words. Tasks and decisions citing the same words are erased by their own record.`)
     return 0
   }
   if (command === 'expired' && args.length === 0) {
@@ -91,6 +106,8 @@ async function main(argv: string[]): Promise<number> {
     '  erase-content.ts list    <companyId> <recordId>',
     '  erase-content.ts record  <companyId> <recordId> <reason>',
     '  erase-content.ts content <companyId> <reason> <contentId>...',
+    '  erase-content.ts findings <companyId> <meetingId>',
+    '  erase-content.ts finding <companyId> <findingId> <reason>',
     '  erase-content.ts expired',
     '(an unknown company id is refused with this text)',
   ].join('\n'))

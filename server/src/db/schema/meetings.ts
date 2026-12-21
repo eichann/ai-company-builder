@@ -74,3 +74,39 @@ export function migrateMeetingAutoRead(conn: Database.Database): void {
       .run(new Date().toISOString())
   })()
 }
+
+/**
+ * 「会議で分かったこと」 (shared/core/meeting-findings.ts): which findings one reading of a meeting kept, in order. No text
+ * here: the statement, the quote and the speaker are each their own row of the content store (`record_contents`, of the
+ * meeting's record), so any of them is erased alone and the finding stays with its number. `read_version`: the meeting's
+ * version that finished the reading; `doc_version`: the documents the quotes were found in. Never rewritten; hiding one
+ * only sets `hidden_*` (trigger). Additive, idempotent.
+ */
+export function migrateMeetingFindings(conn: Database.Database): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS meeting_findings (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      id TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      read_version INTEGER NOT NULL CHECK (read_version >= 1),
+      position INTEGER NOT NULL CHECK (position >= 1),
+      text_content TEXT NOT NULL,
+      quote_content TEXT NOT NULL,
+      speaker_content TEXT,
+      doc_version TEXT NOT NULL,
+      read_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      hidden_at TEXT,
+      hidden_by TEXT,
+      PRIMARY KEY (company_id, id),
+      UNIQUE (company_id, record_id, read_version, position),
+      CHECK ((hidden_at IS NULL) = (hidden_by IS NULL))
+    );
+    CREATE TRIGGER IF NOT EXISTS meeting_findings_immutable BEFORE UPDATE ON meeting_findings
+    WHEN NEW.company_id IS NOT OLD.company_id OR NEW.id IS NOT OLD.id OR NEW.record_id IS NOT OLD.record_id
+      OR NEW.read_version IS NOT OLD.read_version OR NEW.position IS NOT OLD.position OR NEW.text_content IS NOT OLD.text_content
+      OR NEW.quote_content IS NOT OLD.quote_content OR NEW.speaker_content IS NOT OLD.speaker_content
+      OR NEW.doc_version IS NOT OLD.doc_version OR NEW.read_by IS NOT OLD.read_by OR NEW.created_at IS NOT OLD.created_at
+    BEGIN SELECT RAISE(ABORT, 'a meeting finding is never rewritten (only hidden or put back)'); END;
+  `)
+}

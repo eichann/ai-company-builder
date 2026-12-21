@@ -14,7 +14,9 @@
  *   ones stay). It starts `arrived` (議事録が届いた): nobody's turn, no AI turn;
  *   each attendee is told once. Stored: the meeting's title, time, attending
  *   member ids, the count of outside attendees, opaque Google ids and the
- *   minutes documents' versions. **No text of the minutes is ever stored or logged.**
+ *   minutes documents' versions. **The minutes' text is never stored whole and never logged**: what stays is
+ *   only the short quotes the server found in them (「会議で分かったこと」, services/meeting-findings.ts), in
+ *   the content store, where they can be erased.
  * - **Reading** starts from an attendee: their ［AI に読ませる］ (`requestReading`)
  *   makes it the AI's turn on their PC with their own Google permission (they become
  *   the assignee); ［読まない］ (`skipReading`) ends it for everyone. A member's
@@ -60,6 +62,7 @@ import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { TokenDigest } from '../ports/key-broker'
 import { MeetingReadFailed as GoogleReadFailed, type MeetEvent, type MeetingAttendee, type MeetingRecordsReader } from '../ports/meeting-records'
 import type { RecordRow } from '../ports/records'
+import type { MinutesDocument } from '../../shared/core/meeting-findings'
 import type { Member } from './access'
 import { isMeetingPerson, meetingAttendeeIds } from './meeting-people'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
@@ -566,9 +569,11 @@ export function createMinutesService(deps: MinutesServiceDeps) {
    * `keepEnd` (an app that reads in parts): a document over its room keeps its beginning and its
    * end, the middle skipped with a mark (`keepHeadAndTail`, minutes.md "Long minutes"); Google sends
    * the whole document either way, so this costs no more reading. Without it the end is cut as before.
+   * `documents`: the same texts without the headings and notes ACB puts between them (what a quote is looked for in).
    */
-  async function readDocuments(companyId: string, userId: string, ref: SourceRef, max: number, keepEnd = false): Promise<Outcome<{ text: string; truncated: boolean; versions: string[] }>> {
+  async function readDocuments(companyId: string, userId: string, ref: SourceRef, max: number, keepEnd = false): Promise<Outcome<{ text: string; truncated: boolean; versions: string[]; documents: MinutesDocument[] }>> {
     const versions: string[] = []
+    const documents: MinutesDocument[] = []
     let parts: Array<{ kind: 'notes' | 'transcript'; text: string | null }> = []
     let truncated = false
     const refused: GoogleReadFailed[] = []
@@ -587,6 +592,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
           const docRoom = Math.max(0, room - heading.length - 2)
           const got = keepEnd ? headAndTail(await meetings.docText(companyId, userId, d.id, MINUTES_TEXT_FETCH_MAX), docRoom) : await meetings.docText(companyId, userId, d.id, docRoom)
           parts.push({ kind: d.kind, text: take(heading, got) })
+          documents.push({ kind: d.kind, text: got.text })
         } catch (err) {
           if (!(err instanceof GoogleReadFailed) || !textRefused(err)) throw err
           refused.push(err)
@@ -596,7 +602,10 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const meetRecordAllowed = refused.length > 0 && refused.every(e => MEET_RECORD_REASONS.includes(e.result.googleReason ?? ''))
       if (meetRecordAllowed && !parts.some(p => p.kind === 'transcript' && p.text !== null) && room > 0) {
         const got = await meetRecordText(companyId, userId, ref.conference, Math.max(0, room - MEET_RECORD_HEADING.length - 2))
-        if (got) parts = [...parts.filter(p => p.kind !== 'transcript'), { kind: 'transcript', text: take(MEET_RECORD_HEADING, got) }]
+        if (got) {
+          parts = [...parts.filter(p => p.kind !== 'transcript'), { kind: 'transcript', text: take(MEET_RECORD_HEADING, got) }]
+          documents.push({ kind: 'transcript', text: got.text })
+        }
       }
     } catch (err) {
       if (err instanceof GoogleReadFailed) return googleRefusal(err)
@@ -606,7 +615,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       return textRefusal(refused.find(e => NO_COPY_REASONS.includes(e.result.googleReason ?? '')) ?? refused[0])
     }
     const text = parts.map(p => p.text ?? `${p.kind === 'notes' ? NOTES_HEADING : TRANSCRIPT_HEADING}\n${PART_REFUSED_NOTE}`).join('\n\n')
-    return ok({ text, truncated, versions })
+    return ok({ text, truncated, versions, documents })
   }
 
   /** A document's text within `max`, its beginning and end kept (`readDocuments`' `keepEnd`). */
@@ -1055,6 +1064,45 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         out.push({ id: row.id, title: row.title, at, arrivedAt: row.createdAt })
       }
       return out.sort((a, b) => Date.parse(a.arrivedAt) - Date.parse(b.arrivedAt) || (a.id < b.id ? -1 : 1)).slice(0, limit)
+    },
+
+    /**
+     * The meeting for one of its people, as it is now (the same check as its text). `attended`: the calendar put them on
+     * it. Someone an attendee added later is on its list, and may even have had their AI read it, without having been
+     * there. `isPrivate`: someone's calendar has marked the event private since.
+     */
+    meetingFor(member: Member, recordId: string): Outcome<{ id: string; state: string | null; version: number; assignee: string | null; sourceRef: string | null; attended: boolean; isPrivate: boolean }> {
+      const access = textAccess(member, recordId)
+      if (!access.ok) return access
+      const { records, row, now } = access.value
+      const text = (v: LedgerValue | undefined) => (typeof v === 'string' ? v : null)
+      const ref = parseRef(now.fields.source_ref)
+      return ok({
+        id: row.id, state: now.state, version: now.version, assignee: text(now.fields.assignee), sourceRef: text(now.fields.source_ref),
+        attended: records.listedBy(row.id, member.userId, GOOGLE_ACTOR.id) || meetingAttendeeIds(now.fields.attendees).includes(member.userId),
+        isPrivate: ref !== null && (records.meetingEvent(eventKey(ref.event))?.private ?? false),
+      })
+    },
+
+    /**
+     * The minutes' whole documents with the member's own Google permission, to look quotes up in: handed to a service,
+     * never to an answer. `isPrivate`: their own calendar says the event is private now. The caller asks `meetingFor`
+     * again after it: Google was awaited.
+     */
+    async documentsFor(member: Member, recordId: string): Promise<Outcome<{ documents: MinutesDocument[]; docVersion: string; isPrivate: boolean }>> {
+      const access = textAccess(member, recordId)
+      if (!access.ok) return access
+      const ref = parseRef(access.value.now.fields.source_ref)
+      if (!ref || ref.docs.length === 0) return refuse('conflict', 'この議事録の元の文書が分かりません。', { code: 'MINUTES_SOURCE_UNKNOWN' })
+      const read = await readDocuments(member.companyId, member.userId, ref, MINUTES_TEXT_FETCH_MAX)
+      if (!read.ok) return read
+      try {
+        const event = await meetings.event(member.companyId, member.userId, ref.event)
+        return ok({ documents: read.value.documents, docVersion: read.value.versions.join(','), isPrivate: event?.private ?? false })
+      } catch (err) {
+        if (err instanceof GoogleReadFailed) return googleRefusal(err)
+        throw err
+      }
     },
 
     /**

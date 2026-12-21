@@ -75,6 +75,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   holding_files: ['adapters/sqlite/holding.ts'],
   orphaned_scopes: ['adapters/orphaned-scopes.ts'],
   // The company map (records.md). record-contents.ts: the startup move of older texts into the content store.
+  meeting_findings: ['adapters/sqlite/meeting-findings.ts'],
   record_settings: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
   record_types: ['adapters/sqlite/records.ts'],
   records: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
@@ -92,7 +93,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   record_migration_made: ['adapters/sqlite/record-migrations.ts'],
   record_migration_destinations: ['adapters/sqlite/record-migrations.ts'],
   // The content store (records.md "The content store"): written through the records adapter, erased by the eraser.
-  record_contents: ['adapters/sqlite/record-contents.ts'],
+  record_contents: ['adapters/sqlite/record-contents.ts', 'adapters/sqlite/meeting-findings.ts'],
   // Execution runs of 「AI の番」 (records.md "Execution runs").
   ai_runs: ['adapters/sqlite/ai-runs.ts'],
   ai_run_operations: ['adapters/sqlite/ai-runs.ts'],
