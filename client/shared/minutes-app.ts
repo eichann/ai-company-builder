@@ -101,6 +101,23 @@ export type MeetingAutoReadResult =
   | { success: true; setting: MeetingAutoReadSetting }
   | { success: false; error: string }
 
+/** 「会議で分かったこと」 as its card shows it: only what the server answered this member, never decided here by who they are. */
+export interface MeetingFindingsView {
+  items: Array<{ id: string; text: string; /** null = erased. */ quote: string | null; /** As the AI read it; null = not known, or not shown to this member. */ saidBy: string | null }>
+  /** What was hidden; null for someone who is not told that anything is. `text` only for the one who hid it. */
+  hidden: Array<{ id: string; mine: boolean; by: string; text: string | null }> | null
+  /** Goes back with a press; null = this member hides nothing. */
+  version: string | null
+}
+
+/** `findings` null: nothing to show (an older server, or a meeting this member is not one of the people of), quietly. */
+export type MeetingFindingsResult =
+  | { success: true; findings: MeetingFindingsView | null }
+  /** `changed`: the list was not the one looked at any more; it is read again. */
+  | { success: false; error: string; changed?: true }
+
+export type MeetingFindingsPressKind = 'hide' | 'put-back'
+
 /**
  * Said on `window` (detail: the company id) when the member changed the setting in Settings: the
  * 「議事録が届きました」 block reads it again, so its suggestion never outlives a choice (Codex review).
@@ -190,7 +207,7 @@ export const MINUTES_ID_RE = /^(?:meeting|minutes)-[0-9a-z]{6,32}$/
 /** The 決まったこと lines of the minutes first message (only while 決めたこと is on). */
 const MINUTES_DECISION_LINES = [
   '   - 決まったこと：decisions_record。置き場所（folder）は minutes_read の答えの folder にし（答えの folder が null の、出席者だけの会議なら folder は付けない）、links の meeting にこの会議の id、quote に根拠の議事録の文をそのまま入れてください（key は付けない）。その件だけの一回限りの判断（特別な値引きなど）は exception: true にしてください。',
-  '     拾うのは、決める立場の人が「こうする」と言ったことと、誰かが言ってほかの人が反対しなかったことの両方です。said_by に誰が言ったか（議事録の呼び方のまま）、objection に反対が出たか（none・raised・unknown）を入れてください。「次回決めよう」「検討しよう」のような保留や、「たぶん A 社」のような見込みは残さないでください。残したものは「決めたことの案」で、決める立場の人が「そうです」と確かめるまでは決めたことではありません。',
+  '     拾うのは、はっきり合意したことです：決める立場の人が「こうする」と言い切ったこと、一人が言って相手が「はい」「それで」「承知しました」と受けたこと、誰かが言い切ってほかの人が反対しなかったこと。日にち・時間・場所・やり方だけでなく、避けること・入れないこと・だれが負担するかの合意も拾います。要約やほかの所に書いた合意も、ここから省かないでください。1件には1つの話だけを書きます：別の話はまとめずに分け、同じ話の細かい決めごとはその1件に入れます。希望・好み・考えを聞いただけのこと（「〜がいい」「できれば」「〜したい」に、受ける返事がはっきり無いもの）、事情や事実、「いったん」「考えます」「確かめます」と言って決まらずに終わったことは、合意ではありません：残さず、要約など会議のまとめの方へ。だれか一人がいつまでに何をするかだけの約束は宿題です。said_by に誰が言ったか（議事録の呼び方のまま）、objection に反対が出たか（none・raised・unknown）を入れてください。「次回決めよう」「検討しよう」のような保留や、「たぶん A 社」のような見込みは残さないでください。残したものは「決めたことの案」で、決める立場の人が「そうです」と確かめるまでは決めたことではありません。',
 ]
 
 /**

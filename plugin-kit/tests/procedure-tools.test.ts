@@ -7,11 +7,11 @@ import { procedureFindings } from '../src/procedure-tools'
 import { CONSULTATION_TOOLS, STEP_TOOL_MEANINGS } from '../src/reference-meanings'
 import { waitingFindings } from '../src/waiting-states'
 
-interface Make { procedure?: string; tools?: string; start?: string; actions?: string; work?: boolean }
+interface Make { procedure?: string; tools?: string; start?: string; actions?: string; work?: boolean; says?: string }
 const ASK = 'ask_ok: { label: OK をお願いする, from: [draft], to: waiting, who: [assignee], hand_to: approver }'
 
 /** A purchase waiting for a manager's OK, and an AI step that writes the order's text. */
-function plugin({ procedure = '記録を読む', tools = 'records', start = 'ai_turn', actions = ASK, work = true }: Make = {}) {
+function plugin({ procedure = '記録を読む', tools = 'records', start = 'ai_turn', actions = ASK, work = true, says = '' }: Make = {}) {
   const r = validatePluginPackage({
     manifest: `id: sample-buying
 label: 見本
@@ -28,7 +28,7 @@ compute:
     reads: [purchase]
     function: functions/amount-check.js
 steps:
-  draft_order: { label: 注文の文を書く, for: { type: purchase, state: writing }, start: ${start}, procedure: { default: steps/draft-order.md, overridable: true }, tools: [${tools}] }
+  draft_order: { label: 注文の文を書く, for: { type: purchase, state: writing }, start: ${start}, procedure: { default: steps/draft-order.md, overridable: true }, tools: [${tools}]${says} }
 ui: { bridge: 3, tab: { label: 購入, icon: Users, entry: ui/index.html } }
 `,
     types: {
@@ -113,6 +113,14 @@ test('手順の道具・欄の名前・ふつうの文・文例の中の言葉�
   ]
   for (const text of fine) assert.deepEqual(refused(text), [], text)
   assert.deepEqual(refused('`mail_draft_create` と `web_research`', { tools: 'records, outbound_draft, web_research' }), [])
+})
+
+test('手順の actions・creates に書いた操作と型は断らず、書いていない物を断る', () => {
+  const says = ', actions: [shop.close], creates: [task]'
+  assert.deepEqual(refused('`shop__close` を押し、`records_create` で作る', { says }), [])
+  assert.match(refused('`purchase__save_text` で残す', { says }).join(), /actions に「purchase\.save_text」がありません/)
+  assert.match(refused('`decisions_record` で残す', { says }).join(), /creates では、道具「decisions_record」/)
+  assert.match(refused('`records_create` で作る', { says: ', creates: []' }).join(), /creates では、道具「records_create」/)
 })
 
 test('人が始める手順はその人の相談として動くので、相談の道具は断らず、だれの AI にもない物だけ断る', () => {

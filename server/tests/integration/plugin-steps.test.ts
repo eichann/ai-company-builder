@@ -175,7 +175,7 @@ actions:
   ] as const) {
     const dir = join(shelfDir, `sample-sales@${version}`)
     if (version !== '0.1.0') cpSync(base, dir, { recursive: true })
-    writeFileSync(join(dir, 'plugin.yaml'), manifest.replace('version: 0.1.0', `version: ${version}`) + steps(tools) + upgrade)
+    writeFileSync(join(dir, 'plugin.yaml'), manifest.replace('version: 0.1.0', `version: ${version}`) + steps(tools).replace('connector_roles: [mail.read]\n', `connector_roles: [mail.read]\n    creates: [task, ${version === '0.1.0' ? 'decision' : 'project'}]\n${version === '0.1.0' ? '' : '    actions: [deal.reflected, task.set_due]\n'}`) + upgrade)
     mkdirSync(join(dir, 'steps'), { recursive: true })
     for (const s of ['work', 'prepare', 'fixed', 'reflect', 'propose']) writeFileSync(join(dir, 'steps', `${s}.md`), `# ${s} ${version}\n`)
   }
@@ -266,12 +266,23 @@ describe('a step’s work is pinned at its first run', () => {
     // What the app reads after its claim: the work's pin and the step it runs (narrowed by the pinned version).
     const work = (services.pluginSteps.stepsOn(member, a).value.steps as Json[]).find(st => st.step === 'work')
     expect(work).toMatchObject({ pin: { version: '0.1.0' }, tools: ['records'], procedure: 'steps/work.md' })
+    // Both versions say what a run may make: what both say.
+    expect(work.creates).toEqual(['task'])
+    // Only one says its actions: the other allows its own type's, so another type's is not added by the newer version.
+    expect(work.actions).toEqual(['deal.reflected'])
 
     // A work whose first run comes now runs 0.2.0, and may.
     const b = recordOf('1000000002')
     const fresh = await claim(b)
     expect(pinOf(fresh)).toMatchObject({ version: '0.2.0' })
+    expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(fresh.value.run.id)))).toMatchObject({ creates: ['task', 'project'], actions: ['deal.reflected', 'task.set_due'] })
+    expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(again.value.run.id))).creates).toEqual(['task'])
     expect(await refresh(fresh.value.run.id, b)).not.toEqual(NOT_IN_STEP)
+    // The other way round: the pinned version names another type's action, the one installed now does not say.
+    expect((await install('0.1.0')).ok).toBe(true)
+    try {
+      expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(fresh.value.run.id))).actions).toEqual(['deal.reflected'])
+    } finally { expect((await install('0.2.0')).ok).toBe(true) }
   })
 
   it('keeps the pinned version listed for the apps while its work is open (not once it is finished)', async () => {

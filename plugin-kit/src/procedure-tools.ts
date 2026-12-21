@@ -8,7 +8,7 @@
  * operation) and an action or operation that does not exist are refused.
  */
 import type { Finding } from './checker'
-import { BRIDGE_OPS, reaches, type PluginManifest, type TypeDefinition } from './contract'
+import { BRIDGE_OPS, reaches, stepRunMayWrite, type PluginManifest, type TypeDefinition } from './contract'
 import { CONSULTATION_TOOLS, STEP_TOOL_MEANINGS } from './reference-meanings'
 
 const own = <T>(o: Record<string, T> | undefined, k: string): T | null => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null)
@@ -52,8 +52,14 @@ export function procedureFindings(manifest: PluginManifest, types: Record<string
         if (!action) return `型「${prefix}」に操作「${rest}」はありません`
         if (!alone) return null
         if (!step.tools.includes('records')) return `「${name}」を使うには、手順「${step.label}」の tools に records が要ります`
-        if (prefix !== step.for.type) return `手順「${step.label}」の AI が押せるのは、型「${step.for.type}」の操作だけです（「${prefix}」の操作は押せません）`
+        if (!stepRunMayWrite(step, { kind: 'action', type: prefix, action: rest })) {
+          return step.actions ? `手順「${step.label}」の actions に「${prefix}.${rest}」がありません（自動で進む時、AI が押せるのは actions に書いた操作だけです）`
+            : `手順「${step.label}」の AI が押せるのは、型「${step.for.type}」の操作だけです（「${prefix}」の操作は、actions に書いた時だけ押せます）`
+        }
         return action.who.includes('ai') && reaches(action, { from: 'run', by: 'ai' }) ? null : `操作「${rest}」は AI が押せません（who に ai、via に run が要ります。人が押す操作なら、手順書には書かないでください）`
+      }
+      if (alone && step.creates && (name === 'records_create' ? step.creates.length === 0 : name === 'decisions_record' && !step.creates.includes('decision'))) {
+        return `手順「${step.label}」の creates では、道具「${name}」で作れる型がありません。creates に型を足すか、手順書から外してください`
       }
       if (alone && everyTool.has(name) && !has.has(name)) {
         const by = Object.entries(STEP_TOOL_MEANINGS).filter(([, m]) => m.tools.includes(name)).map(([t]) => t)

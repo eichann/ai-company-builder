@@ -10,6 +10,8 @@
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
  *                       is never the AI's turn (it would never start).
+ * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
+ *                       (a notice only); an action it says that the AI of such a run cannot take.
  * - `role-unassigned`   a role the flow uses that nobody in the sample company holds (approvals and turns
  *                       would wait for nobody); a declared role nothing uses (warning).
  * - `setting-unread`    a declared setting: the core does not apply settings yet (a core gap), and one that
@@ -19,6 +21,8 @@
  *                       (every such call is refused by the server's gate).
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
+ * - `ui-silent`         what the frame's sandbox ignores without a word to the person: printing, saving a file, the
+ *                       browser's own dialogs. In a library the plugin carries, only mentioned (info).
  * - `procedure-tool`    a step's procedure naming a tool, action or function its AI does not have (procedure-tools.ts).
  * - `waits-unannounced` an action into a state another role must move on, handing the turn to nobody (warning);
  * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
@@ -37,7 +41,7 @@ import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } fr
 import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'sample-data' | 'open-create'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
   | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -160,7 +164,20 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
       }
     }
   }
+  const all = typesWithCore(types)
   for (const [sname, step] of Object.entries(manifest.steps)) {
+    const where = `plugin.yaml: steps.${sname}`
+    const unsaid = step.tools.includes('records') ? (['actions', 'creates'] as const).filter(k => step[k] === undefined) : []
+    if (unsaid.length > 0) {
+      out.push({ rule: 'step-records', severity: 'info', where, message: `手順「${step.label}」が自動で進む時に、AI が使える操作（actions）と作ってよい型（creates）のうち、${unsaid.join(' と ')} が書かれていません。書くと、AI はその分だけに限られます（画面 ui のあるプラグインは、README の注意を見てください）` })
+    }
+    for (const name of step.actions ?? []) {
+      const [type, action] = name.split('.')
+      const a = all.get(type)?.actions[action]
+      if (a && (!a.who.includes('ai') || !reaches(a, { from: 'run', by: 'ai' }))) {
+        out.push({ rule: 'step-records', severity: 'error', where, message: `手順「${step.label}」の actions「${name}」は、自動で進む AI には動かせません（型の who に ai、via があれば run を足すか、actions から外してください）` })
+      }
+    }
     if (step.start !== 'ai_turn') continue
     const t = Object.prototype.hasOwnProperty.call(types, step.for.type) ? types[step.for.type] : null
     if (t && !TURN_FIELDS.some(f => t.fields[f]?.kind === 'person')) {
@@ -327,6 +344,69 @@ const NETWORK_PATTERNS: Array<{ re: RegExp; what: string }> = [
   { re: /\bimport\s*\(\s*['"`]https?:/, what: '外の場所からの読み込み' },
 ]
 
+/**
+ * What the frame (`sandbox="allow-scripts"` only) ignores: no error the screen can catch, nothing on the screen.
+ * `re` finds it named as the window's (called, or handed on: `addEventListener('click', window.print)`); `bare`, called by its name alone.
+ */
+const SILENT_PATTERNS: Array<{ re: RegExp; bare?: RegExp; name?: string; what: string }> = [
+  ...([
+    ['print', '印刷（print）は、画面の中では何も起きません。印刷の窓を開く橋の操作はまだありません。印刷のボタンは置かず、画面で読める形に出してください'],
+    ['alert', 'alert は、画面の中では何も出ません。知らせる文は、画面の中の文字か <dialog> の showModal() で出してください'],
+    ['confirm', 'confirm は、画面の中では何も出ず、いつも「いいえ」（false）になります。確かめる窓は <dialog> の showModal() で作ってください'],
+    ['prompt', 'prompt は、画面の中では何も出ず、いつも空（null）になります。入力の欄は、画面の中か <dialog> の showModal() に作ってください'],
+  ] as const).map(([name, what]) => ({
+    name, what,
+    re: new RegExp(`\\b(?:window|globalThis|self)\\s*(?:\\?\\.|\\.)\\s*${name}\\b(?!\\s*=(?!=))`, 'g'),
+    // Not a member (`x.confirm(`), and not a definition (`confirm() {`).
+    bare: new RegExp(`(?<![\\w$.]|\\bfunction\\s+)${name}\\s*\\((?![^()]*\\)\\s*\\{)`, 'g'),
+  })),
+  {
+    re: /\.download\s*=(?!=)|\bsetAttribute\s*\(\s*['"`]download['"`]|<a\b[^>]*\sdownload(?=[\s=>])|\bcreateObjectURL\s*\(|\bshowSaveFilePicker\s*\(/g,
+    what: 'ファイルの保存（download・Blob の URL）は、画面の中では何も起きません。ファイルを保存する橋の操作はまだありません。画面には表や文字で出して選んでコピーできる形にし、ファイルが要る時は手順（AI の仕事）で作ってください',
+  },
+]
+
+/** A library the plugin carries, not the FDE's own code: by its place, its name or the licence note it starts with. */
+const isLibrary = (path: string, text: string): boolean =>
+  /(?:^|\/)(?:vendors?|third[-_]party)\/|[.-]min\.m?js$/.test(path) || /^\s*\/(?:\*!|\*[^]{0,400}?@license|\/!)/.test(text)
+/** A line nobody writes by hand: minified code, a library's too (without its name saying so). */
+const MINIFIED_LINE = 1000
+
+/** Quoted text blanked (same length): a word in a sentence is not a call. */
+const withoutStrings = (code: string): string => code.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, q => ' '.repeat(q.length))
+
+/** The scripts of a page share their top level: a function of this name made there is the one called everywhere. */
+const definedForAll = (code: string, name: string): boolean =>
+  new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b|^(?:export\\s+)?(?:const|let|var)\\s+(?:${name}\\b|\\{[^}]*\\b${name}\\b[^}]*\\})|^import\\b[^;'"]*\\b${name}\\b`, 'm').test(code)
+/** The name is also made inside a function, or handed to one: which of the two a call means is not read here. */
+const definedInside = (code: string, name: string): boolean =>
+  new RegExp(`\\bfunction\\s+${name}\\b|\\b(?:const|let|var)\\s+(?:${name}\\b|\\{[^}]*\\b${name}\\b[^}]*\\})|\\([^()]*\\b${name}\\b[^()]*\\)\\s*(?:=>|\\{)|\\b${name}\\s*=>`).test(code)
+
+function silentFindings(path: string, text: string, isScript: boolean, own: Set<string>): Finding[] {
+  const code = isScript ? withoutComments(text) : text.replace(/<!--[\s\S]*?-->/g, m => m.replace(/[^\n]/g, ' '))
+  const calls = isScript ? withoutStrings(code) : ''
+  const texts = code.split('\n')
+  const library = isScript && isLibrary(path, text)
+  return SILENT_PATTERNS.flatMap(p => {
+    const lineOf = (m: RegExpMatchArray) => code.slice(0, m.index).split('\n').length
+    const named = [...(p.name ? calls : code).matchAll(p.re)].map(lineOf)
+    const bare = p.bare && !own.has(p.name!) ? [...calls.matchAll(p.bare)].map(lineOf) : []
+    const unsure = p.name !== undefined && definedInside(calls, p.name)
+    const carried = (l: number) => library || (isScript && texts[l - 1].length > MINIFIED_LINE)
+    const say = (severity: Severity, found: number[], before = ''): Finding[] => {
+      const lines = [...new Set(found)].sort((a, b) => a - b)
+      const all = lines.length > 1 ? `（${lines.slice(0, 10).join('・')} 行目${lines.length > 10 ? ' ほか' : ''}）` : ''
+      return lines.length ? [{ rule: 'ui-silent', severity, where: `${path}:${lines[0]}`, message: `${before}${p.what}${all}` }] : []
+    }
+    const written = bare.filter(l => !carried(l))
+    return [
+      ...say('error', [...named.filter(l => !carried(l)), ...(unsure ? [] : written)]),
+      ...say('info', unsure ? written : [], `自分で作った ${p.name} を呼んでいるなら、そのままで構いません。`),
+      ...say('info', [...named, ...bare].filter(carried), '同梱のライブラリの中にあります。この画面で使っていなければ、そのままで構いません。'),
+    ]
+  })
+}
+
 /** A script with its comments blanked (line numbers kept), so a comment's `fetch()` or example call is not read as code. */
 export function withoutComments(text: string): string {
   return text
@@ -342,6 +422,11 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
+  if (manifest.ui && manifest.ui.app !== null) {
+    out.push({ rule: 'ui-app', severity: manifest.ui.app > 1 ? 'error' : 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app は、まだ書かないでください。今配られているアプリは、app と書いてある版（1 でも）の画面を出しません' })
+  }
+  const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
+  const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
   for (const f of pkg.files) {
     if (!f.path.startsWith('ui/')) continue
     const isScript = /\.(?:js|mjs)$/.test(f.path)
@@ -364,6 +449,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `${m[0]}> は画面の中では使えません` })
       }
     }
+    if (isScript || isHtml) out.push(...silentFindings(f.path, text, isScript, ownNames))
     if (!isScript) continue
     const code = withoutComments(text)
     for (const p of NETWORK_PATTERNS) {

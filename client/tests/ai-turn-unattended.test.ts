@@ -147,3 +147,57 @@ test('after earlier runs were put back (version > 2), an unattended run can stil
   await tools.execute('meeting__finish_reading', { id: MEETING, expectedVersion: told.version, summary_text: '要約' })
   assert.deepEqual(record, { state: 'read', version: 8 })
 })
+
+/** The tools of a turn against a server whose types' answer is `types`; the finish's body as sent, answered by `finish`. */
+async function readingTools(types: Record<string, unknown>, finish: (path: string, body: unknown) => [number, unknown]) {
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname
+    if (path.endsWith('/me/record-tokens')) return json(201, { data: { token: 'acb_rec_x', tokenId: 't1', scope: 'act' } })
+    if (path === '/api/records-ai/types') return json(200, { data: { types: coreTypeDefinitions().filter(t => t.name === 'meeting').map(definition => ({ definition })), ...types } })
+    if (path === '/api/records-ai/plugins') return json(200, { data: { plugins: [] } })
+    return json(...finish(path, JSON.parse(String(init?.body))))
+  }) as typeof globalThis.fetch
+  const access = await createRecordsApi({ baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch }).openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
+  return (await createRecordTools(access!))!
+}
+
+test('a reading ends with what it found: the findings are required, sent as they are, and a refusal names which cannot be kept', async () => {
+  const id = 'meeting-0a1b2c3d4e5f6071'
+  const sent: Array<{ path: string; body: unknown }> = []
+  const tools = await readingTools({ meetingFindings: true }, (path, body) => {
+    sent.push({ path, body })
+    return sent.length === 1
+      ? [400, { error: '残せない「分かったこと」があります。', code: 'FINDINGS_PROBLEMS', problems: [{ index: 0, problem: 'quote-not-found' }] }]
+      : [200, { data: { recordId: id, version: 3, state: 'read', findings: { kept: 0, notKept: 'all-had-problems', leftOut: [{ index: 0, problem: 'quote-not-found' }], notice: 'お知らせ' } } }]
+  })
+  const end = { id, expectedVersion: 2, summary_text: '要約' }
+  assert.match(await tools.execute('meeting__finish_reading', end), /findings/)
+  assert.equal(sent.length, 0, 'nothing is sent without the findings')
+
+  const findings = [{ text: '会場は先方の会議室になりそう', quote: '会場はうちの会議室で', saidBy: null }]
+  const refused = JSON.parse(await tools.execute('meeting__finish_reading', { ...end, findings }))
+  assert.deepEqual([refused.code, refused.problems], ['FINDINGS_PROBLEMS', [{ index: 0, problem: 'quote-not-found' }]])
+  assert.match(await tools.execute('meeting__finish_reading', { ...end, findings, leaveOutProblems: true }), /お知らせ/)
+  const path = `/api/records-ai/minutes/${id}/finish`
+  const body = { expectedVersion: 2, args: { summary_text: '要約' }, findings }
+  assert.deepEqual(sent, [{ path, body }, { path, body: { ...body, leaveOutProblems: true } }])
+})
+
+test('ending a reading waits longer than other calls: the server opens the minutes again first', async () => {
+  const waits = new Map<string, number | undefined>()
+  const access = {
+    scope: 'act', boundToRun: true, memberTurn: false, close: async () => {},
+    call: async (_m: string, path: string, _b?: unknown, _s?: AbortSignal, opts?: { timeoutMs?: number }) => {
+      waits.set(path, opts?.timeoutMs)
+      if (path === '/types') return { types: coreTypeDefinitions().filter(t => t.name === 'meeting').map(definition => ({ definition })), meetingFindings: true }
+      return path === '/plugins' ? { plugins: [] } : { findings: { notice: 'お知らせ' } }
+    },
+  }
+  const tools = (await createRecordTools(access as never))!
+  const id = 'meeting-0a1b2c3d4e5f6071'
+  await tools.execute('meeting__start_reading', { id, expectedVersion: 1 })
+  await tools.execute('meeting__finish_reading', { id, expectedVersion: 2, summary_text: '要約', findings: [] })
+  assert.equal(waits.get(`/item/${id}/actions/start_reading`), undefined)
+  assert.ok((waits.get(`/minutes/${id}/finish`) ?? 0) >= 60_000)
+})

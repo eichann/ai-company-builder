@@ -12,7 +12,8 @@ The core app is not changed here. The kit (`plugin-kit/` of the public core, ver
   types/<name>.md          a record type: fields, links, states, actions (who, via, note, args)
   steps/<name>.md          a step's procedure (what the AI does in that state)
   functions/<name>.js      a 業務の関数 a table cannot express
-  ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit
+  ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit; ui/acb/ = its optional parts
+                           (a table…, yours to change), ui/acb-look.css = their sizes and colours (kit README 画面の部品)
 <id>.sample.json           the sample company: people, roles, settings, records (fictional names only);
                            its "real" section says who is in the audience and, with a connector, which one
 connectors/<id>@<version>/ with a connector only: its package the test company installs (a copy; never released from here)
@@ -31,7 +32,8 @@ may be a link to a checkout of `.acb-core-ref`), and run the kit as `node ../cor
 
 **How to use the kit is in one place: `../core/plugin-kit/README.md`** — the commands and what each one proves, the
 bridge's operations per version, 業務の関数 (`compute`), `hands`, waivers, the demo. Read it before writing; this file
-holds only what this repository adds.
+holds only what this repository adds. To build from a customer's material, follow the skill `build-business-plugin`
+(`.claude/skills/`).
 
 The fake bridge (`preview --serve`, `test-ui`) is for how screens look. Whether people may see, act and approve is
 decided by the core: check it with `test` and `preview --real` before calling a change done. Both work for a plugin with

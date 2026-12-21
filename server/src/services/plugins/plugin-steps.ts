@@ -116,10 +116,15 @@ interface InstalledStep {
 /** The step's ceiling: the installed declaration, narrowed by the pinned one (never widened). */
 function narrowed(installed: PluginStep, pinned: PluginStep | null): PluginStep {
   if (!pinned) return installed
+  // What both allow; a version that does not say allows its own type's actions and any create (`stepRunMayWrite`).
+  const both = (a: string[], b: PluginStep) => a.filter(n => (b.actions ? b.actions.includes(n) : n.startsWith(`${b.for.type}.`)))
+  const actions = installed.actions ? both(installed.actions, pinned) : pinned.actions ? both(pinned.actions, installed) : undefined
+  const creates = installed.creates && pinned.creates ? installed.creates.filter(t => pinned.creates?.includes(t)) : installed.creates ?? pinned.creates
   return {
     ...pinned,
     tools: installed.tools.filter(t => pinned.tools.includes(t)),
     connectorRoles: installed.connectorRoles.filter(r => pinned.connectorRoles.includes(r)),
+    ...(actions ? { actions } : {}), ...(creates ? { creates } : {}),
   }
 }
 
@@ -273,6 +278,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
   const stepView = (companyId: string, pluginId: string, name: string, step: PluginStep): PluginStepView => ({
     pluginId, step: name, label: step.label, start: step.start, procedure: step.procedure.default, tools: [...step.tools], connectorRoles: [...step.connectorRoles],
+    ...(step.actions ? { actions: [...step.actions] } : {}), ...(step.creates ? { creates: [...step.creates] } : {}),
     deliverableFolder: deliverableFolderOf(name, step.label, settingOf(companyId, pluginId, name).deliverableFolder),
   })
 

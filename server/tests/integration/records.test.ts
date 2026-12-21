@@ -29,6 +29,7 @@ import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import type { AddressInfo } from 'net'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { CORE_TYPE_FILES, TASK_VERSION } from '../../../shared/core/core-types'
 
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
 vi.mock('../../src/lib/auth', () => ({
@@ -234,6 +235,46 @@ describe('the company map, end to end', () => {
     expect(list.map(t => t.definition.name)).toContain('customer')
     const problems = await api('u-owner', 'GET', '/problems')
     expect(problems.body.data?.problems).toContainEqual(expect.objectContaining({ path: '.acb/types/customer.md', kind: 'type_file_removed' }))
+  })
+
+  it('a file for a core type: only the company’s own part is held — an older copy of the core’s part is accepted, taking away its own field is not', async () => {
+    resetToRemote()
+    const TASK = (version: number, memo: boolean) => CORE_TYPE_FILES.task.replace(/^version: \d+$/m, `version: ${version}`)
+      .replace(/^fields:\n/m, `fields:\n${memo ? '  x_memo: { label: 会社のメモ, kind: text, source: server }\n' : ''}  x_keep: { label: 残す, kind: text, source: server }\n`)
+    write('.acb/types/task.md', TASK(TASK_VERSION + 1, true))
+    commit('a company field on the core task')
+    expect(pushAs('owner').ok).toBe(true)
+    // A core field and the action writing it left out, as in a copy made before the core had them.
+    const older = TASK(TASK_VERSION + 2, true).replace(/^ {2}(set_purpose|purpose):.*\n/gm, '')
+    expect(older).not.toContain('purpose:')
+    write('.acb/types/task.md', older)
+    commit('an older copy of the core part')
+    expect(pushAs('owner').ok).toBe(true)
+    await services.records.refreshIndex(owner)
+    const list = (await api('u-owner', 'GET', '/types')).body.data?.types as Array<{ definition: { name: string; fields: object; actions: object } }>
+    const task = list.find(t => t.definition.name === 'task')!.definition
+    expect(Object.keys(task.fields)).toEqual(expect.arrayContaining(['x_memo', 'x_keep', 'purpose']))
+    expect(Object.keys(task.actions)).toContain('set_purpose')
+
+    write('.acb/types/task.md', TASK(TASK_VERSION + 3, false))
+    commit('take the company field away')
+    const refused = pushAs('owner')
+    expect(refused.ok).toBe(false)
+    expect(refused.output).toContain('欄「x_memo」を消す')
+    resetToRemote()
+
+    // What may not be added never lands, in a file there or a new one: once there, its name could not be corrected.
+    for (const [type, text] of [
+      ['task', TASK(TASK_VERSION + 4, true).replace('  x_keep:', '  memo: { label: 名前の決まりに合わない, kind: text, source: server }\n  x_keep:')],
+      ['meeting', CORE_TYPE_FILES.meeting.replace(/^fields:\n/m, 'fields:\n  memo: { label: 名前の決まりに合わない, kind: text, source: server }\n')],
+    ]) {
+      write(`.acb/types/${type}.md`, text)
+      commit('a name without the prefix')
+      const plain = pushAs('owner')
+      expect(plain.ok, type).toBe(false)
+      expect(plain.output, type).toContain('x_memo')
+      resetToRemote()
+    }
   })
 
   it('owners too cannot drop place_follows (what is made next would no longer follow its parent); adding it with a higher version is accepted', async () => {

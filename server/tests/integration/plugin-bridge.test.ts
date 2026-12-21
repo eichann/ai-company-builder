@@ -179,7 +179,7 @@ describe('a screen of bridge 1', () => {
 describe("the operation's scope", () => {
   it("only the plugin's own types: another type's record is the same answer as a missing one", async () => {
     expect(await bridge(member, 'records.query', { type: 'task' })).toEqual(REFUSED)
-    expect(await bridge(member, 'records.query', { type: 'deal', implements: 'work' })).toEqual(REFUSED)
+    expect(await bridge(member, 'records.query', { type: 'deal', implements: 'work' })).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'BAD_REQUEST' } })
     expect(await bridge(member, 'records.get', { recordId: task })).toEqual(REFUSED)
     expect(await bridge(member, 'records.get', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
     expect(await bridge(member, 'records.act', { recordId: task, action: 'complete', expectedVersion: 1 })).toEqual(REFUSED)
@@ -411,7 +411,21 @@ describe('the ledger', () => {
     const r = await call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.3.0', op: 'records.get', args: { recordId: deal } })
     expect(r).toEqual({ status: 403, body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } })
     const bad = await call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'files.read', args: {} })
-    expect(bad.status).toBe(400)
+    expect(bad).toEqual({ status: 400, body: { error: 'unknown op', code: 'UNKNOWN_OP' } })
+    const large = (args: Json) => call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'approvals.request', args })
+    const TOO_LARGE = { status: 413, body: { error: 'args too large', code: 'BAD_REQUEST' } }
+    expect(await large({ recordId: deal, operation: 'update_deal', input: { note: 'x'.repeat(64_000) } })).toEqual(TOO_LARGE)
+    // The whole request over its limit is refused before it is read: not even the op is told.
+    expect(await call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'files.read', args: { x: 'x'.repeat(300_000) } })).toEqual(TOO_LARGE)
+    // No arguments, another shape, and a key a plain object would drop.
+    const raw = async (args: string) => {
+      const res: Response = await app.request(`/api/companies/${CO}/plugin-bridge`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: `{"pluginId":"sample-flow","version":"0.2.0","op":"me.roles"${args}}` })
+      return { status: res.status, body: await res.json() as Json }
+    }
+    for (const args of ['', ',"args":null', ',"args":[]']) expect(await raw(args)).toEqual({ status: 400, body: { error: 'args must be an object', code: 'BAD_REQUEST' } })
+    expect(await raw(',"args":{"__proto__":{"a":1}}')).toEqual({ status: 400, body: { error: 'unknown keys', code: 'BAD_REQUEST' } })
+    // The widest arguments within the limit pass the size check.
+    expect((await large({ recordId: deal, operation: 'nope', input: { note: 'あ'.repeat(63_000) } })).status).toBe(403)
   })
 })
 
@@ -545,7 +559,7 @@ describe('an action whose arguments may be left out (`optional`)', () => {
 
   it('nothing given at all is refused and nothing is written; `null` is no way to empty a field', async () => {
     const v = versionOf(mine)
-    for (const args of [{}, undefined]) expect(await act('fix_some', args)).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
+    for (const args of [{}, null]) expect(await (args ? act('fix_some', args) : bridge(member, 'records.act', { recordId: mine, action: 'fix_some', expectedVersion: v }))).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
     expect(await act('fix_some', { next_step: null })).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
     expect(await act('fix_some', { close_date: 'いつか' })).toMatchObject({ ok: false, body: { code: 'BAD_VALUE' } })
     expect(versionOf(mine)).toBe(v)
