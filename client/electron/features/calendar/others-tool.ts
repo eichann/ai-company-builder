@@ -76,7 +76,7 @@ export function createCalendarOthersTools(access: RecordTurnAccess, signal?: Abo
     name: CALENDAR_OTHERS_TOOL, readOnly: true, pureRead: true,
     display: recordToolDisplay(CALENDAR_OTHERS_TOOL),
     schema,
-    description: `ACB の、ほかの人の予定を読む道具。メンバー本人が「見る予定」に入れた人のカレンダーを、本人の Google の権限でいま読む（本人が Google で見られるものだけ。読むだけ）。最大 ${CALENDAR_OTHERS_MAX_DAYS} 日分、今日の前後 ${CALENDAR_OTHERS_REACH_DAYS} 日まで。` +
+    description: `ACB の、ほかの人の予定を読む道具。メンバー本人が「見る予定」に入れた人のカレンダーを、本人の Google の権限でいま読む（本人が Google で見られるものだけ。読むだけ）。最大 ${CALENDAR_OTHERS_MAX_DAYS} 日分、今日の前後 ${CALENDAR_OTHERS_REACH_DAYS - 1} 日まで。` +
       'timesOnly が true の人は時間だけ（件名は見えない）。title が null の予定は件名が見えないもの。busyMinutes は時間の決まった予定の合計（重なりはまとめ、終日と「空き」の予定は除く）。' +
       'notShown は、いま読めなかった人の数（だれかは答えない）。\n' +
       `Reads the calendars on the member's own list ("見る予定") with the member's own Google permission — only what Google shows the member; read only; up to ${CALENDAR_OTHERS_MAX_DAYS} days.`,
@@ -95,7 +95,7 @@ export function createCalendarOthersTools(access: RecordTurnAccess, signal?: Abo
         return json({ error: `to は from 以降、${CALENDAR_OTHERS_MAX_DAYS} 日までにしてください。` })
       }
       const reach = CALENDAR_OTHERS_REACH_DAYS * DAY_MS
-      if (fromMs < now() - reach || toMs > now() + reach) return json({ error: `読めるのは今日の前後 ${CALENDAR_OTHERS_REACH_DAYS} 日までです。日付を近づけてください。` })
+      if (fromMs < now() - reach || toMs > now() + reach) return json({ error: `読めるのは今日の前後 ${CALENDAR_OTHERS_REACH_DAYS - 1} 日までです。日付を近づけてください。` })
       let answer: unknown
       try {
         answer = await access.call('GET', `/calendar/others?from=${encodeURIComponent(new Date(fromMs).toISOString())}&to=${encodeURIComponent(new Date(toMs).toISOString())}`, undefined, signal)

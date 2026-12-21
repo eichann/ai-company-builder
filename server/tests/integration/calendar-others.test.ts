@@ -169,6 +169,7 @@ afterAll(async () => {
 })
 
 describe('the member\'s list of other people\'s calendars', () => {
+  beforeEach(() => { db.prepare('DELETE FROM calendar_picks WHERE company_id = ?').run(CO) })
   it('only an address of the company\'s domain that Google shows the member goes on the list', async () => {
     expect((await add('co-sato', SECRETS.guest)).status).toBe(400)
     expect((await add('co-sato', 'someone@sub.div.example')).status).toBe(400)
@@ -319,7 +320,9 @@ describe('the operation calendar.others (the phone\'s entrance)', () => {
     expect(otherAsks(before)).toHaveLength(1)
   })
 
-  it('nothing is kept but the addresses: no title in any table or log line', () => {
+  it('nothing is kept but the addresses: no title in any table or log line', async () => {
+    // A read of its own first (this test may run alone).
+    expect((await others(await tokenOf('co-sato'))).body.data.calendars).toHaveLength(2)
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>
     const stored = tables.map(t => JSON.stringify(db.prepare(`SELECT * FROM "${t.name}"`).all())).join('\n')
     for (const title of [...Object.values(TITLES), SECRETS.description]) {
