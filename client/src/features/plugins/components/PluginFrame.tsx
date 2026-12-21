@@ -27,7 +27,7 @@ interface Props {
 /** A calm line where a plugin's screen cannot be shown (no alarm: the rest of the app works). */
 export function PluginCalmMessage({ text }: { text: string }) {
   return (
-    <div role="status" className="flex h-full min-h-[80px] items-center justify-center gap-2 px-6 text-center text-small text-gray-500 dark:text-zinc-400">
+    <div role="status" className="flex h-full min-h-20 items-center justify-center gap-2 px-6 text-center text-small text-text-muted">
       <PuzzlePiece size={14} />{text}
     </div>
   )

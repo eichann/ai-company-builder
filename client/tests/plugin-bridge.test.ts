@@ -37,8 +37,9 @@ test('the app relays a server operation it does not know, with its arguments as 
 
 test('a value JSON would change on the way is never sent, wherever it is and whatever the operation', () => {
   const round: Record<string, unknown> = {}; round.self = round
+  const holed = () => { const l = [1, 2, 3]; delete l[1]; return l }
   const deep = (v: unknown) => ({ recordId: REC, input: { expectedVersion: 1, fields: { amount: v } } })
-  const lost: unknown[] = [NaN, Infinity, undefined, new Date(0), new Map([['a', 1]]), new Set([1]), /x/, new Uint8Array(2), 1n, Object(1), new Array(2), [1, , 2], [undefined], [NaN], Object.assign([1], { note: 'x' }), Object.assign([1, , 3], { note: 'x' }), [[NaN]], round]
+  const lost: unknown[] = [NaN, Infinity, undefined, new Date(0), new Map([['a', 1]]), new Set([1]), /x/, new Uint8Array(2), 1n, Object(1), new Array(2), holed(), [undefined], [NaN], Object.assign([1], { note: 'x' }), Object.assign(holed(), { note: 'x' }), [[NaN]], round]
   for (const [i, v] of lost.entries()) for (const op of ['approvals.request', 'records.new_op', 'ui.open']) {
     const r = refused({ id: 1, op, args: deep(v) })
     assert.equal(r.code, 'BAD_REQUEST', `${i} ${op}`)
