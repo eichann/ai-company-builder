@@ -400,10 +400,10 @@
       "jobs#JobServiceDeps",
       "jobs#createJobService",
       "jobs/cloud-dispatch#createCloudDispatch",
+      "jobs/cloud-dispatch#nightAfterQuota",
       "jobs/cloud-handover#companyCloudLimits",
       "jobs/cloud-handover#createCloudHandover",
       "jobs/cloud-runner-connection#createCloudRunnerConnection",
-      "jobs/cloud-dispatch#nightAfterQuota",
       "jobs/cloud-runs#createCloudRuns",
       "second-opinion-setting#createSecondOpinionSettingService"
     ],
@@ -517,5 +517,22 @@
       "OperationsDoorDeps",
       "createOperationsDoor"
     ]
+  },
+  "entrance": {
+    "foundation": 40,
+    "company": 32,
+    "permissions": 27,
+    "records": 74,
+    "mail": 21,
+    "approvals": 16,
+    "notices": 4,
+    "jobs": 31,
+    "meetings": 15,
+    "connectors": 49,
+    "broker": 17,
+    "plugins": 35,
+    "works": 1,
+    "browser": 14,
+    "operations": 2
   }
 }
