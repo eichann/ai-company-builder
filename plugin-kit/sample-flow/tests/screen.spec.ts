@@ -26,7 +26,9 @@ test('はっきりしない物だけが見えていて、空の1件を残した�
   await expect(f.getByRole('dialog').getByRole('listitem')).toHaveCount(9)
   await f.getByRole('dialog').getByRole('button', { name: '9件を決める' }).click()
   await expect(f.locator('.acb-ui-batch-said')).toHaveText('済んだ物 9件・まだの物 1件')
-  await expect(f.getByText('AI の案が 1件できています。')).toBeVisible()
+  // The line above and the button below say the same.
+  await expect(f.getByText('AI の案が 1件できています。見てほしい物は 1件、はっきりしている物は 0件です。')).toBeVisible()
+  await expect(f.locator('.acb-ui-batch-aside')).toHaveText('済んだ物 7件を見る')
   await expect(f.getByText('この1か月、AI の案のまま決まった物 11件・直した物 2件')).toBeVisible()
   const calls = kit.calls().filter(c => c.op === 'records.act')
   expect(calls.length).toBe(9)

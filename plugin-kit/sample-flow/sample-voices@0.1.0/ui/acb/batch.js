@@ -1,4 +1,4 @@
-/* acb-kit part: batch 1.1.0 needs base>=1.0 table>=1.2 ask>=1.0 edit>=1.1 parts.css>=1.3 sha256:1eac881f1ab118f0069379d57b535abee3c48ee33a3a47d31f709e0afd9897e5 */
+/* acb-kit part: batch 1.1.0 needs base>=1.0 table>=1.2 ask>=1.0 edit>=1.1 parts.css>=1.3 sha256:06b2db1ba3794481baa4dad2a46012c0b6e56ff7141b09c96ee6cfdf911b7471 */
 // What an AI or a calculation proposes for many records: look it through, put right what is wrong, and say OK once.
 //
 //   const plan = acbUi.batch({
@@ -105,6 +105,9 @@ window.acbUi.batch = (() => {
     function show() {
       const inSight = [...rows.values()].filter(seen)
       const closed = inSight.filter(put)
+      // What the round did with them is told by its own name: they are no longer among those to decide.
+      const settled = NAMES.slice(0, 2)
+      const within = [[aside?.label, closed.filter(r => !settled.some(([s]) => s === r.state)).length], ...settled.map(([s, name]) => [name, closed.filter(r => r.state === s).length])].filter(([, k]) => k).map(([name, k]) => `${name} ${k}件`).join('・')
       list.set(inSight.filter(r => opened || !put(r)).map(r => r.p))
       const n = chosen().length
       const off = [...rows.values()].filter(r => ready(r) && !r.on && !held(r)).length
@@ -123,7 +126,7 @@ window.acbUi.batch = (() => {
           off && !busy ? el('span', { key: 'left', class: 'acb-muted' }, `外している物 ${off}件`) : null),
         el('p', { class: 'acb-ui-batch-said', role: 'status' }, progress || (reading && '読み直しています') || (round ? NAMES.map(([s, name]) => [name, count(s)]).filter(([, k]) => k).map(([name, k]) => `${name} ${k}件`).join('・') : '')),
         el('p', { class: 'acb-error', role: 'alert', hidden: !note }, note),
-        closed.length ? el('button', { key: 'aside', type: 'button', class: 'acb-button acb-ui-batch-aside', 'aria-expanded': String(opened), onclick: () => { opened = !opened; show() } }, `${aside.label} ${closed.length}件を${opened ? '閉じる' : '見る'}`) : null,
+        closed.length ? el('button', { key: 'aside', type: 'button', class: 'acb-button acb-ui-batch-aside', 'aria-expanded': String(opened), onclick: () => { opened = !opened; show() } }, `${within}を${opened ? '閉じる' : '見る'}`) : null,
         list.el)
     }
 

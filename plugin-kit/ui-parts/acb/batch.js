@@ -105,6 +105,9 @@ window.acbUi.batch = (() => {
     function show() {
       const inSight = [...rows.values()].filter(seen)
       const closed = inSight.filter(put)
+      // What the round did with them is told by its own name: they are no longer among those to decide.
+      const settled = NAMES.slice(0, 2)
+      const within = [[aside?.label, closed.filter(r => !settled.some(([s]) => s === r.state)).length], ...settled.map(([s, name]) => [name, closed.filter(r => r.state === s).length])].filter(([, k]) => k).map(([name, k]) => `${name} ${k}件`).join('・')
       list.set(inSight.filter(r => opened || !put(r)).map(r => r.p))
       const n = chosen().length
       const off = [...rows.values()].filter(r => ready(r) && !r.on && !held(r)).length
@@ -123,7 +126,7 @@ window.acbUi.batch = (() => {
           off && !busy ? el('span', { key: 'left', class: 'acb-muted' }, `外している物 ${off}件`) : null),
         el('p', { class: 'acb-ui-batch-said', role: 'status' }, progress || (reading && '読み直しています') || (round ? NAMES.map(([s, name]) => [name, count(s)]).filter(([, k]) => k).map(([name, k]) => `${name} ${k}件`).join('・') : '')),
         el('p', { class: 'acb-error', role: 'alert', hidden: !note }, note),
-        closed.length ? el('button', { key: 'aside', type: 'button', class: 'acb-button acb-ui-batch-aside', 'aria-expanded': String(opened), onclick: () => { opened = !opened; show() } }, `${aside.label} ${closed.length}件を${opened ? '閉じる' : '見る'}`) : null,
+        closed.length ? el('button', { key: 'aside', type: 'button', class: 'acb-button acb-ui-batch-aside', 'aria-expanded': String(opened), onclick: () => { opened = !opened; show() } }, `${within}を${opened ? '閉じる' : '見る'}`) : null,
         list.el)
     }
 
