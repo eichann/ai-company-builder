@@ -189,8 +189,8 @@ export function renderReport(f: Findings): Buffer | null {
     }
     if (f.typeChanges) {
       o.line()
-      o.line('以下の定義のファイルは、項目・状態・操作などを消したり名前を変えたりしています。')
-      o.line('いまは足す変更だけができます（オーナー・管理者も同じです）:')
+      o.line('以下の定義のファイルは、項目・状態・操作などを消す・名前を変える、または本体の型に足せない物を足しています。')
+      o.line('それぞれの理由を見て直してください（オーナー・管理者も同じです）:')
       const seen = new Set<string>()
       for (const l of nonEmptyLines(f.typeChanges)) {
         const t = l.indexOf('\t')
