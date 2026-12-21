@@ -700,7 +700,7 @@ export interface IpcInvokeChannels {
   /** 「見張りを足す」: a set watch's candidate from the member's choices (the server builds the rest), shown before 「管理者に出す」. */
   'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
   // 「任せた仕事」 (shared/core/works.ts): the 「任せる案」 card's ［任せる］, the member's own press with their session only.
-  /** What the card may offer now, and the work it already made (`GET /me/works/start`). */
+  /** What the card may offer now, and the work it already made (`GET /me/work-start`). */
   'works:start': { args: [companyId: string, kind: string, ref: string]; result: WorkStartResult }
   /** ［止める］ / ［クラウドで始める］ on the work the card made: the member's own press. */
   'works:act': { args: [companyId: string, workId: string, act: WorkAct, version: number]; result: WorkCreateResult }

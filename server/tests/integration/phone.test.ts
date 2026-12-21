@@ -173,7 +173,7 @@ async function runPage(answers: (path: string, body: Json) => Json) {
     fetch: async (path: string, init: { method?: string; body?: string; credentials: string }) => {
       const body = init.body ? JSON.parse(init.body) : null
       calls.push({ path, method: init.method ?? 'GET', body, credentials: init.credentials })
-      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) ?? (path.endsWith('/me/works/start') ? { places: ['cloud'], reason: null, text: '', work: null } : null) }) }
+      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) ?? (path.endsWith('/me/work-start') ? { places: ['cloud'], reason: null, text: '', work: null } : null) }) }
     },
   }
   new Function('document', 'window', PAGE_JS)(document, window)
@@ -185,7 +185,7 @@ async function runPage(answers: (path: string, body: Json) => Json) {
 describe('スマホのページは、サーバーが今始められると言った場所だけを出す', () => {
   const page = (start: Json, works: Json[] = []) => runPage(path => {
     if (path === '/api/companies') return [{ id: CO, name: 'テスト' }]
-    if (path.endsWith('/me/works/start')) return start
+    if (path.endsWith('/me/work-start')) return start
     if (path.endsWith('/phone/ops/works.list')) return { works }
     if (path.endsWith('/phone/ops/works.confirm')) return { line: '始まるのを待っています。' }
     return { approvals: [] }

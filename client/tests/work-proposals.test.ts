@@ -122,7 +122,7 @@ const apiOver = (answer: (url: string, init: RequestInit) => Response) => {
   const sent: Array<{ method: string; url: string; body: unknown }> = []
   const fetch = (async (url: string, init: RequestInit) => {
     assert.equal(new Headers(init.headers).get('Cookie'), 's=1')
-    sent.push({ method: String(init.method), url: url.replace('https://acb.example/api/companies/co/me/works', ''), body: init.body ? JSON.parse(String(init.body)) : null })
+    sent.push({ method: String(init.method), url: url.replace('https://acb.example/api/companies/co/me/', ''), body: init.body ? JSON.parse(String(init.body)) : null })
     return answer(url, init)
   }) as unknown as typeof globalThis.fetch
   return { sent, api: createWorksApi({ baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, log: { warn: () => {} } }) }
@@ -131,9 +131,9 @@ const apiOver = (answer: (url: string, init: RequestInit) => Response) => {
 test('カードが出す場所は、サーバーが今始められると言ったものだけ。答えられないサーバーでは何も出さない', async () => {
   const yes = apiOver(() => new Response(JSON.stringify({ success: true, data: { places: ['cloud', 'moon'], reason: null, text: '', work: null } }), { status: 200 }))
   assert.deepEqual(await yes.api.start('co', 'company', 'card-1'), { success: true, places: ['cloud'], text: '', work: null })
-  assert.deepEqual(yes.sent, [{ method: 'GET', url: '/start?kind=company&ref=card-1', body: null }])
-  // A server before this answer reads `start` as a work's id: it may keep works nothing starts, so nothing is offered.
-  const old = apiOver(() => new Response(JSON.stringify({ error: '任せた仕事が見つかりません。', code: 'WORK_NOT_FOUND' }), { status: 404 }))
+  assert.deepEqual(yes.sent, [{ method: 'GET', url: 'work-start?kind=company&ref=card-1', body: null }])
+  // A server before this answer has no such route: it may keep works nothing starts, so nothing is offered.
+  const old = apiOver(() => new Response('404 Not Found', { status: 404 }))
   assert.equal((await old.api.start('co', 'company', 'card-1')).success, false)
 })
 
@@ -142,8 +142,8 @@ test('［止める］と［クラウドで始める］は、その仕事と見�
   assert.deepEqual(await api.act('co', WORK.id, 'toCloud', 3), { success: true, work: WORK })
   await api.act('co', WORK.id, 'stop', 3)
   assert.deepEqual(sent, [
-    { method: 'POST', url: `/${WORK.id}/confirm`, body: { version: 3, place: 'cloud' } },
-    { method: 'POST', url: `/${WORK.id}/stop`, body: null },
+    { method: 'POST', url: `works/${WORK.id}/confirm`, body: { version: 3, place: 'cloud' } },
+    { method: 'POST', url: `works/${WORK.id}/stop`, body: null },
   ])
   for (const bad of [['../x', 'stop', 1], [WORK.id, 'approve', 1], [WORK.id, 'stop', '1']]) assert.equal((await api.act('co', ...bad as [unknown, unknown, unknown])).success, false)
   assert.equal(sent.length, 2)

@@ -17,7 +17,7 @@ let askRef = newRef()
 // What was last sent with `askRef`: a changed request gets a new id (else the server would answer the first draft).
 let askSent = null
 const PLACE_WORDS = { auto: 'クラウド', pc: 'このPCのみ', cloud: 'クラウド' }
-// Where a work can start right now, as the server says (`GET /me/works/start`): the page offers nothing else.
+// Where a work can start right now, as the server says (`GET /me/work-start`): the page offers nothing else.
 let startPlaces = []
 
 function notice(text) {
@@ -182,7 +182,7 @@ async function readStart(seq) {
   startPlaces = []
   $('ask-submit').disabled = true
   $('ask-start').textContent = 'いま任せられるか確かめています…'
-  const r = await api(companyPath() + '/me/works/start')
+  const r = await api(companyPath() + '/me/work-start')
   if (seq !== loadSeq) return
   if (r.ok) startPlaces = r.data.places
   $('ask-submit').disabled = startPlaces.length === 0

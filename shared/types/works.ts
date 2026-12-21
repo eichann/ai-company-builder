@@ -5,7 +5,7 @@
  *
  *   GET  /me/works?view=mine|check          the caller's works (mine: theirs, newest first; check: those they check)
  *   GET  /me/works/:workId                  one work: its requester or its checker (anyone else: the one 404)
- *   GET  /me/works/start?kind=&ref=         what may be handed over right now (`WorkStartAnswer`): the only places a screen offers
+ *   GET  /me/work-start?kind=&ref=         what may be handed over right now (`WorkStartAnswer`): the only places a screen offers
  *   POST /me/works { WorkInput, confirm? }  → 201 WorkView. `confirm: true` hands it over at once (the chat card's
  *                                           ［任せる］); else a draft for the member to confirm (a phone request)
  *   POST /me/works/:workId/confirm { version, place? }   ［任せる］ on a draft: the requester, at the version shown;
@@ -56,7 +56,7 @@ export interface WorkView {
   updatedAt: string
 }
 
-/** `GET /me/works/start`. `work`: the one this press (`ref`, the card's id) already made, or null. */
+/** `GET /me/work-start`. `work`: the one this press (`ref`, the card's id) already made, or null. */
 export interface WorkStartAnswer extends WorkStart {
   work: WorkView | null
 }
