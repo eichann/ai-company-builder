@@ -65,8 +65,8 @@ export function retryJobOccurrence(companyId: string, jobId: string, occurrenceI
   return writes.retryJobOccurrence(companyId, jobId, occurrenceId)
 }
 
-export function reconcileJobOccurrence(companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, writes: JobOccurrenceWrites = window.electronAPI) {
-  return writes.reconcileJobOccurrence(companyId, jobId, occurrenceId, key, done)
+export function reconcileJobOccurrence(companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen: string | undefined, writes: JobOccurrenceWrites = window.electronAPI) {
+  return writes.reconcileJobOccurrence(companyId, jobId, occurrenceId, key, done, seen)
 }
 
 export function sendJobFeedback(companyId: string, occurrenceId: string, kind: 'too_early' | 'made_anyway', writes: JobFeedbackWrites = window.electronAPI) {

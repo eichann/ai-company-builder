@@ -456,7 +456,7 @@ describe('「もう一度」 (B PR 5b)', () => {
       ...companyRoutes(),
       [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [jobView({ placement: 'a' })] }) },
       [`GET ${base}/jobs/${JOB_ID}/occurrences`]: {
-        body: ok({ occurrences: [occ(OCC, { outcomeCode: 'RESULT_UNKNOWN', retry: { allowed: false, why: 'JOB_RESULT_UNKNOWN' }, unknownOperations: [{ key: 'draft-1', kind: 'mail-draft' }] })] }),
+        body: ok({ occurrences: [occ(OCC, { outcomeCode: 'RESULT_UNKNOWN', retry: { allowed: false, why: 'JOB_RESULT_UNKNOWN' }, unknownOperations: [{ key: 'draft-1', kind: 'mail-draft', updatedAt: '2026-11-12T00:30:00.000Z' }] })] }),
       },
       [`POST ${base}/jobs/${JOB_ID}/occurrences/${OCC}/operations/draft-1/reconcile`]: { body: ok({ occurrenceId: OCC }) },
     })
@@ -469,7 +469,7 @@ describe('「もう一度」 (B PR 5b)', () => {
     await userEvent.click(within(history).getByRole('button', { name: '作られていなかった' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'はい' }))
-    await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ done: false }]))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ done: false, seen: '2026-11-12T00:30:00.000Z' }]))
   })
 })
 
