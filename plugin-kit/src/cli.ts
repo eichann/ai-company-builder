@@ -11,6 +11,9 @@
  *                                                    a disposable test company on the core's real server (src/real/)
  *   acb-kit test <version folder> [--cases dir] [--data f] [--base ref]
  *                                                    the acceptance cases (acceptance/*.yaml) against a test company
+ *   acb-kit upgrade-test <old version folder> <new version folder> [--cases dir] [--data f] [--base ref]
+ *                                                    a company on the old version is moved to the new one and back:
+ *                                                    what its people had must still be there (src/real/upgrade.ts)
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
@@ -44,6 +47,7 @@ import { controlCall, openControl } from './real/control'
 import { client } from './real/api'
 import { inspectCompany, renderInspect, type InspectReport } from './inspect'
 import { runCases } from './real/run-cases'
+import { upgradeTest, type Mark } from './real/upgrade'
 import { loadFixture } from './real/fixture'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
@@ -290,6 +294,16 @@ async function main(): Promise<number> {
       console.log(`\n合格 ${results.length - bad} / 不合格 ${bad}${failed ? ` / ケースの直すところ ${failed}` : ''}（承認済み ${cases.filter(c => c.approval === 'approved').length}・提案 ${cases.filter(c => c.approval === 'proposed').length}）`)
       return bad || failed ? 1 : 0
     }
+    case 'upgrade-test': {
+      if (!pos[0] || !pos[1]) { console.error('使い方: acb-kit upgrade-test <前の版のフォルダ> <新しい版のフォルダ> [--cases フォルダ] [--data 前の版の見本.json] [--base ref]'); return 2 }
+      const data = dataFor(pos[0], flags.data)
+      if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      const { cases, failed } = checkCases(casesDirOf(pos[0], flags.cases), typeof flags.base === 'string' ? flags.base : null)
+      const marks: Record<Mark, string> = { ok: '○ ', bad: '✗ ', note: '・ ', head: '\n--- ' }
+      const good = await upgradeTest({ beforeDir: pos[0], afterDir: pos[1], fixturePath: data, cases, say: (m, t) => console.log(marks[m] + t) })
+      console.log(good ? '\n前の版で使っていたものは、入れ替えても戻しても無事です' : '\n無事ではないところがあります（✗ の行）')
+      return good && !failed ? 0 : 1
+    }
     case 'inspect': {
       let report: InspectReport
       if (typeof flags.server === 'string') {
@@ -321,7 +335,7 @@ async function main(): Promise<number> {
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | test | cases | test-ui | export-demo | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | test | upgrade-test | cases | test-ui | export-demo | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
