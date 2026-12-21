@@ -9,6 +9,7 @@
 import { expect, pluginUnderTest, test, watch } from './fixtures'
 import { loadPlugin, onTheFirstDay } from '../src/load'
 import { FRAME_MIN_WIDTH, slotsOf, startPreviewServer } from '../src/preview-server'
+import type { Page } from '@playwright/test'
 import { strayEmptyValues } from '../src/screen-text'
 
 const { dir, data } = pluginUnderTest()
@@ -37,6 +38,13 @@ for (const slot of slotsOf(onTheFirstDay(loadPlugin(dir, data)))) {
       const kit = await watch(page, server)
       const body = (await kit.open(slot.id)).locator('body')
       await kit.settle()
+      // An error the screen shows with the sample's records too is said once, by the test above: only what is new here fails.
+      let also: string[] = []
+      if (kit.problems().length) {
+        test.setTimeout(test.info().timeout + 30_000)
+        also = await sampleProblems(page, slot.id)
+        test.skip(kit.problems().every(p => also.includes(p)), '記録のある見本でも同じエラーが出ています（上の試験で言っています）')
+      }
       const look = () => body.evaluate(b => {
         const seen = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
         // What is left without the headings and the things to press: does the screen say anything to who opens it?
@@ -55,7 +63,7 @@ for (const slot of slotsOf(onTheFirstDay(loadPlugin(dir, data)))) {
       // The last answer is in, but the screen may still be drawing it.
       let shown = await look()
       for (const until = Date.now() + 10_000; (shown.blank || shown.loading) && Date.now() < until; shown = await look()) await page.waitForTimeout(200)
-      expect(kit.problems(), '記録がまだない会社で、画面でエラーが出ました').toEqual([])
+      expect(kit.problems().filter(p => !also.includes(p)), '記録がまだない会社で、画面でエラーが出ました').toEqual([])
       expect(strayEmptyValues(await body.innerText())).toEqual([])
       expect(shown.blank, '記録がまだない会社では、画面が真っ白です。まだ何もないことと、最初に何をすればよいかを出してください').toBe(false)
       expect(shown.loading, '記録がまだない会社では、画面が「読み込み中」（aria-busy）のまま終わりません').toBe(false)
@@ -63,6 +71,21 @@ for (const slot of slotsOf(onTheFirstDay(loadPlugin(dir, data)))) {
       if (shown.said === '') console.log(`確かめてください: 記録がまだない会社の ${slot.label} には、見出しとボタンのほかに文がありません。最初に何をすればよいかが分かるか、見てください`)
     } finally { await server.close() }
   })
+}
+
+/** The errors a screen shows with the sample's records (opened beside it, in another page). */
+async function sampleProblems(page: Page, slotId: string): Promise<string[]> {
+  const server = await startPreviewServer(loadPlugin(dir, data))
+  const other = await page.context().newPage()
+  try {
+    const kit = await watch(other, server)
+    await kit.open(slotId)
+    await kit.settle()
+    return kit.problems()
+  } finally {
+    await other.close()
+    await server.close()
+  }
 }
 
 test('下見の画面の枠は、表がはみ出さない幅（800px 以上）をとる', async ({ kit, page }) => {
