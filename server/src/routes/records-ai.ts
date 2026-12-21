@@ -17,6 +17,7 @@
  *   GET  /minutes/:recordId/text[?paged=1] the minutes as outside text (tool minutes_read; G7, minutes.md):
  *                                         the assignee or an attendee, read now from Google with
  *                                         the member's own permission; never stored or logged
+ *   POST /minutes/:recordId/finish        (act) 「議事録を読み終える」 with what the reading found (services/minutes.ts `createMeetingFindings`)
  *   POST /minutes/:recordId/bundle        (act) refused for every token: 403 AI_LINKS_BY_CARD (kept for released apps; minutes.md)
  *
  *   GET  /plugins                         the running plugins' operations this AI may call (tools, P7)
@@ -107,6 +108,16 @@ recordsAiRoute.get('/minutes/:recordId/text', aiReads, async (c) => {
     paged: c.req.query('paged') === '1',
     // The token read again after Google answered: revoked, fenced, stopped or out of its run's grant → nothing leaves.
     current: () => { const now = holderAgain(c, h, 'read'); return now instanceof Response ? null : now.member },
+  }))
+})
+
+recordsAiRoute.post('/minutes/:recordId/finish', aiActs, serviceBody, async (c) => {
+  const h = c.var.holder
+  c.header('Cache-Control', 'no-store')
+  // The token read again after Google answered, and inside the write: revoked, fenced or stopped → nothing is kept.
+  return answer(c, await minutes.finishReading(h.member, aiActor(c, h), c.req.param('recordId'), c.var.body, () => {
+    const now = holderAgain(c, h)
+    return now instanceof Response ? null : now.member
   }))
 })
 

@@ -894,7 +894,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Meetings (composition/meetings.ts): the minutes intake (minutes.md), 「同じ…です」's meeting link, 「今日の予定」 (calendar.md).
   const { minutes, calendar } = wireMeetings({
-    shared, memberships: repos.memberships, serviceRecords, approvals,
+    shared, memberships: repos.memberships, serviceRecords, approvals, act: recordEngine.act,
     roleProviders: coreConnectors.roleProviders,
     meetingsOn: featureOn('meetings'),
     projectsOn: featureOn('projects'),

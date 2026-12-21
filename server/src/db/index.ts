@@ -20,7 +20,7 @@ import { migrateNotificationsForUser, notificationSchema } from './schema/notifi
 import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
 import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
-import { migrateMeetingAutoRead, migrateMeetingAutoSeries } from './schema/meetings'
+import { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateMeetingFindings } from './schema/meetings'
 import { migrateAiAskedColumns, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
@@ -192,6 +192,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateMeetingAutoSeries(conn)
   // 「届いた議事録を AI が自動で読む」: the members of that day start at off, once (minutes.md).
   migrateMeetingAutoRead(conn)
+  // 「会議で分かったこと」: a new table only.
+  migrateMeetingFindings(conn)
   migrateAgentEventSandbox(conn)
   // 「もう一方の AI に聞く」: made once, on for the companies that exist then (agents.ts).
   migrateSecondOpinionSetting(conn)

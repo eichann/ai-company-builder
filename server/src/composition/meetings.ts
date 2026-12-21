@@ -13,7 +13,7 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { ApprovalService } from '../services/approvals'
 import { createCalendarService } from '../services/calendar'
 import { createMinutesService, type MinutesServiceDeps } from '../services/minutes'
-import type { ServiceRecordWriter } from '../services/record-engine'
+import type { RecordEngine, ServiceRecordWriter } from '../services/record-engine'
 import type { CoreConnectorsWiring } from './connectors'
 import type { CompositionShared } from './shared'
 
@@ -22,6 +22,8 @@ export interface MeetingsWiringDeps {
   memberships: Pick<MembershipRepository, 'listByCompany'>
   /** The engine's service writer (records.md "Service writer"). */
   serviceRecords: ServiceRecordWriter
+  /** The engine's own action, for finishing a reading with what it found. */
+  act: RecordEngine['act']
   /** The core roles 会議の記録を読む and 予定を読む (connector-roles.md). */
   roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'meetings' | 'calendar'>
   approvals: Pick<ApprovalService, 'useMeetingLink'>
@@ -52,6 +54,7 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
     projectsOn: deps.projectsOn,
     typesNotSuggested: deps.typesNotSuggested,
     writer: serviceRecords,
+    act: deps.act,
     meetings: deps.roleProviders.meetings,
     tokenDigest: sha256TokenDigest,
     // 名寄せ (identity.md): built later with the inbox lane; called only after construction.

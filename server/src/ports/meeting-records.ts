@@ -69,6 +69,8 @@ export interface MeetingRecordsReader {
   meetEvents(companyId: string, userId: string, from: Date, to: Date): Promise<MeetEvent[]>
   /** One event of the member's calendar (null when it is not there any more). */
   event(companyId: string, userId: string, eventId: string): Promise<MeetEvent | null>
+  /** Is the event marked private in the member's calendar now, whether or not it still has its online meeting? (Not there: no.) */
+  eventIsPrivate(companyId: string, userId: string, eventId: string): Promise<boolean>
   /** The record of the meeting that started near the event (null when none yet). */
   conferenceFor(companyId: string, userId: string, event: MeetEvent): Promise<string | null>
   /** The record's generated documents (notes first). */

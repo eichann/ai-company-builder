@@ -79,4 +79,11 @@ describe('a step\'s routes', () => {
     // A step that drafts nothing has no look-up.
     expect(lookUp('reply-check', 'interaction-abcdef12', 'interaction-abcdef12')).toBe(false)
   })
+
+  it('a reading run finishes, with what it found, only its own meeting; no other step does', () => {
+    const m = matchAiRoute('POST', '/minutes/meeting-abcdef12/finish')!
+    expect(aiTurnRouteAllowed('minutes-reading', m.route, m.params, 'meeting-abcdef12')).toBe(true)
+    expect(aiTurnRouteAllowed('minutes-reading', m.route, m.params, 'meeting-other001')).toBe(false)
+    expect(aiTurnRouteAllowed('follow-up', m.route, m.params, 'meeting-abcdef12')).toBe(false)
+  })
 })

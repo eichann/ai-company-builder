@@ -347,6 +347,8 @@ export interface RecordRepository {
   /** What discovery knows of one calendar event (minutes.md): its record, a private mark, the back-off. */
   meetingEvent(eventKey: string): MeetingEventRow | null
   setMeetingEvent(eventKey: string, change: Partial<Omit<MeetingEventRow, 'eventKey'>>, at: string): void
+  /** Was the member put on the record's list by `by` (a member's id for 「招待する」, a service's for its own)? */
+  listedBy(id: string, userId: string, by: string): boolean
   /** Live records of `type` whose members-only list names the member. */
   listedRecordIds(userId: string, type: string): string[]
 

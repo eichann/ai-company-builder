@@ -76,6 +76,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   holding_files: ['adapters/sqlite/holding.ts'],
   orphaned_scopes: ['adapters/orphaned-scopes.ts'],
   // The company map (records.md). record-contents.ts: the startup move of older texts into the content store.
+  meeting_findings: ['adapters/sqlite/meeting-findings.ts'],
   record_settings: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
   record_types: ['adapters/sqlite/records.ts'],
   records: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],

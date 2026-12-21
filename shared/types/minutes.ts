@@ -3,6 +3,7 @@
  * meetings (`meeting` records, 会議) are found on the calendar and their minutes
  * (議事録, the meeting's content) are read where they are.
  */
+import type { FindingProblem } from '../core/meeting-findings'
 import type { MeetingIntake } from '../core/minutes'
 
 /** `POST /api/companies/:id/me/minutes/check` — what the member's own calendar showed now. */
@@ -253,4 +254,49 @@ export interface MeetingAutoSeriesResult {
   autoSeries: boolean
   /** Absent from an older server. */
   seriesChoice?: 'auto' | 'off' | null
+}
+
+/**
+ * `POST /api/records-ai/minutes/:recordId/finish` — 「議事録を読み終える」 with what the reading found, in one write.
+ * An older app finishes with the meeting's own action and keeps no findings.
+ */
+export interface MinutesFinishRequest {
+  expectedVersion: number
+  args: { summary_text: string }
+  findings: Array<{ text: string; quote: string; saidBy?: string | null }>
+  /** Finish now, without the findings that have a problem (absent: they are named and nothing is written). */
+  leaveOutProblems?: boolean
+}
+
+/** 400 `FINDINGS_PROBLEMS`: which findings (by place in the list) and why; the words themselves are not repeated. */
+export interface MinutesFindingProblem { index: number; problem: FindingProblem }
+
+export interface MinutesFinishResult {
+  recordId: string
+  version: number
+  state: string | null
+  findings: {
+    kept: number
+    /** Why nothing was kept although the reading finished; null when something was. */
+    notKept: 'none-given' | 'all-had-problems' | 'google-not-opened' | 'private-event' | null
+    leftOut: MinutesFindingProblem[]
+    /** What the AI is told about it, in plain words. */
+    notice: string
+  }
+}
+
+/** `GET /api/companies/:id/me/minutes/item/:recordId/findings` — 「会議で分かったこと」 for one of the meeting's people. */
+export interface MeetingFindings {
+  recordId: string
+  /** False for someone added to the meeting after it: who said it is for those who were there. */
+  speakersShown: boolean
+  items: Array<{
+    id: string
+    /** null = erased. */
+    text: string | null
+    /** The minutes' own words, found there by the server; null = erased (three years, or on request). */
+    quote: string | null
+    /** Who said it as the AI read it: nobody checked it (`checked` says so to every screen). null = not known, erased, or not shown. */
+    saidBy: { name: string; readBy: 'ai'; checked: false } | null
+  }>
 }

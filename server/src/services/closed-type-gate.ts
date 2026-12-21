@@ -33,7 +33,7 @@ export const RECORD_WRITE_CLASSES: Readonly<Record<keyof RecordRepository, Recor
   giveAudience: 'narrowing', audience: 'read', createAudience: 'company', setAudienceSubjects: 'audience', resolveAudience: 'read',
   addMembers: 'content', addMemberSets: 'content', removeMembers: 'narrowing', forgetMember: 'narrowing',
   meetingSeriesChoices: 'read', setMeetingSeriesChoice: 'company', meetingAutoRead: 'read', setMeetingAutoRead: 'company',
-  meetingEvent: 'read', setMeetingEvent: 'company', listedRecordIds: 'read',
+  meetingEvent: 'read', setMeetingEvent: 'company', listedBy: 'read', listedRecordIds: 'read',
   linksFrom: 'read', driveFileFixed: 'read', driveLinkSources: 'read', fileLinksTo: 'read',
   retargetFileLinks: 'location', moveFolder: 'location', placedIn: 'read', linksTo: 'read', replaceLinks: 'content',
   states: 'read', writeState: 'content', ledger: 'read', appendLedger: 'content',
