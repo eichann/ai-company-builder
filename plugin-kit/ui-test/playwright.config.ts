@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
+import { enterRun } from './run-depth'
+
+enterRun(process.env, process.pid, process.ppid)
 
 const here = dirname(fileURLToPath(import.meta.url))
 

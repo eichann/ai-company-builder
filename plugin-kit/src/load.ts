@@ -20,3 +20,9 @@ export function loadPlugin(dir: string, samplePath: string, now?: () => string):
   const world = createWorld({ manifest: check.manifest, types: typesWithCore(check.types), data, ...(now ? { now } : {}) })
   return { check, data, world }
 }
+
+/** The same company on the day the plugin is put in: its people, roles and settings, and no record yet. */
+export function onTheFirstDay(loaded: Loaded): Loaded {
+  const data = { ...loaded.data, records: [] }
+  return { ...loaded, data, world: createWorld({ manifest: loaded.world.manifest, types: loaded.world.types, data }) }
+}

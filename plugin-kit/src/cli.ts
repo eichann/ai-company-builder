@@ -30,8 +30,8 @@
  *   acb-kit real reset [--home d]                      back to the test company's start (a few seconds)
  *   acb-kit real call <person> <METHOD> <path> [json] [--home d]   a request as that person ({company}, {record:<id>} …)
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
- *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script] [--shots dir]
- *                                                    the demo's script (demo/script.yaml) runs too, when there is one
+ *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script | --no-demo] [--shots dir]
+ *                                                    the demo's script (demo/script.yaml) runs too, when there is one (not with --no-demo)
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit reference [plugin|type|case|screen|step|sample]
@@ -240,20 +240,24 @@ async function main(): Promise<number> {
       return 0
     }
     case 'test-ui': {
-      if (!pos[0]) { console.error('使い方: acb-kit test-ui <版のフォルダ> [--data 見本.json] [--specs フォルダ] [--shots 写真を残すフォルダ]'); return 2 }
+      if (!pos[0]) { console.error('使い方: acb-kit test-ui <版のフォルダ> [--data 見本.json] [--specs フォルダ] [--shots 写真を残すフォルダ] [--no-demo]'); return 2 }
       if ('shots' in flags && typeof flags.shots !== 'string') { console.error('--shots のあとに、写真を残すフォルダを書いてください'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
-      const demo = typeof flags.demo === 'string' ? flags.demo : demoScriptFor(pos[0], existsSync)
+      if (flags['no-demo'] && flags.demo) { console.error('--demo と --no-demo は一緒に使えません'); return 2 }
+      const found = typeof flags.demo === 'string' ? flags.demo : demoScriptFor(pos[0], existsSync)
+      if (found && flags['no-demo']) console.log(`デモの台本は動かしません（--no-demo）: ${found}`)
+      const demo = flags['no-demo'] ? null : found
       if (demo) console.log(`デモの台本も画面のテストとして動かします: ${demo}`)
       const cli = createRequire(join(KIT, 'package.json')).resolve('@playwright/test/cli')
       const r = spawnSync(process.execPath, [cli, 'test', '--config', join(KIT, 'ui-test', 'playwright.config.ts')], {
         stdio: 'inherit',
+        // Only what this call asks for: run from inside a screen test, it must not take on that run's own specs (it would run itself).
         env: {
           ...process.env, ACB_KIT_PLUGIN: resolve(pos[0]), ACB_KIT_DATA: resolve(data),
-          ...(typeof flags.specs === 'string' ? { ACB_KIT_SPECS: resolve(flags.specs) } : {}),
-          ...(typeof flags.shots === 'string' ? { ACB_KIT_SHOTS: resolve(flags.shots) } : {}),
-          ...(demo ? { ACB_KIT_DEMO: resolve(demo) } : {}),
+          ACB_KIT_SPECS: typeof flags.specs === 'string' ? resolve(flags.specs) : '',
+          ACB_KIT_SHOTS: typeof flags.shots === 'string' ? resolve(flags.shots) : '',
+          ACB_KIT_DEMO: demo ? resolve(demo) : '',
         },
       })
       return r.status ?? 1
