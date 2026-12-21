@@ -63,8 +63,22 @@ test('新しい版で操作を消した・引数を消した・足した・メ�
   assert.match(compareDeal(['who: [assignee, ai], args: { next_step: text }', 'who: [assignee, ai], links: [customer]']).breaking.join('\n'), /型「deal」の操作「set_next」: 引数「next_step」を消しています/)
   const linking = nextVersion(SAMPLE_DIR, { 'types/deal.md': [[SET_CONFIDENCE, SET_CONFIDENCE.replace('via:', 'links: [customer], via:')]] })
   assert.match(compareVersions(packageOf(linking), packageOf(SAMPLE_DIR)).breaking.join('\n'), /型「deal」の操作「set_confidence」: 決められるつながりから「customer」を消しています/)
-  assert.match(compareDeal(REASON_FIELD, [LOSE, LOSE.replace('note: required', 'note: required, args: { lost_reason: text }')]).breaking.join('\n'), /型「deal」の操作「lose」: 引数「lost_reason」を足しています/)
+  assert.match(compareDeal(REASON_FIELD, [LOSE, LOSE.replace('note: required', 'note: required, args: { lost_reason: text }')]).breaking.join('\n'), /型「deal」の操作「lose」: 必須の引数「lost_reason」を足しています/)
   assert.match(compareDeal(['decision: true, via: [screen, plugin] }\n  lose', 'decision: true, note: required, via: [screen, plugin] }\n  lose']).breaking.join('\n'), /型「deal」の操作「win」: メモ（note）を必須に/)
+})
+
+test('省いてよい引数を足す・そのまま・省いてよくするのは止めず、省けなくするのと、渡さない呼び方が断られるのは止める', () => {
+  const at = (version: number, args: string, to = 'to: lost, ') => packageOf(nextVersion(SAMPLE_DIR, { 'types/deal.md': [
+    ['version: 1', `version: ${version}`], REASON_FIELD, [LOSE, LOSE.replace('to: lost, ', to).replace('note: required', `note: required${args}`)],
+  ] }))
+  const [required, may] = [', args: { lost_reason: text }', ', args: { lost_reason: text }, optional: [lost_reason]']
+  assert.deepEqual(compareVersions(at(2, ''), at(3, may)).breaking, [])
+  assert.deepEqual(compareVersions(at(2, may), at(3, may)).breaking, [])
+  assert.deepEqual(compareVersions(at(2, required), at(3, may)).breaking, [])
+  assert.match(compareVersions(at(2, may), at(3, required)).breaking.join('\n'), /省いてよい引数「lost_reason」を必須に/)
+  // It no longer moves the record, and nothing it still does must be given.
+  assert.match(compareVersions(at(2, may), at(3, may, '')).breaking.join('\n'), /「lose」: 引数を渡さない呼び方が断られるようになります/)
+  assert.deepEqual(compareVersions(at(2, may, ''), at(3, may, '')).breaking, [])
 })
 
 test('型の版の番号を上げ忘れた変更と、消したつなぎ先への操作も落とす', () => {
@@ -79,6 +93,34 @@ test('できる人・始められる状態がせまくなる変更は、落と�
   assert.deepEqual(c.breaking, [])
   assert.match(c.notes.join('\n'), /「set_next」: できる人から assignee が外れます/)
   assert.match(c.notes.join('\n'), /「reopen」: 始められる状態から won が外れます/)
+})
+
+const AI_DRAFT = (from: string) => `  draft_plan: { label: 次の一手の案を出す, ${from}who: [ai], args: { next_step: text }, via: [run] }\n`
+const aiTurnNotes = (notes: string[]) => notes.filter(n => n.includes('AI の番'))
+
+test('人の番だった状態が新しい版で「AI の番」になる時は、型・状態・その操作の名前を言う（落とさない）', () => {
+  const c = compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [open], ')])
+  assert.deepEqual(c.breaking, [])
+  assert.equal(aiTurnNotes(c.notes).length, 1, c.notes.join('\n'))
+  assert.match(c.notes.join('\n'), /型「deal」の状態「open（進めている）」が、新しく「AI の番」になります（AI だけの操作 draft_plan が/)
+  // From any state: every state a person was working in, not the final ones nor the one that was the AI's already.
+  assert.equal(aiTurnNotes(compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('')]).notes).length, 1)
+  // An action that was for a person too, now the AI's alone.
+  assert.match(aiTurnNotes(compareDeal(['who: [assignee, ai], args: { next_step: text }', 'who: [ai], args: { next_step: text }']).notes).join(), /set_next/)
+})
+
+test('「あなたの番」から消えると言うのは、そこに出る型（work）だけ', () => {
+  const before = packageOf(SAMPLE_DIR)
+  const after = packageOf(nextVersion(SAMPLE_DIR, { 'types/deal.md': [V2, [SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [open], ')]] }))
+  const asWork = (p: typeof before) => ({ ...p, types: { ...p.types, deal: { ...p.types.deal, implements: ['bundle', 'work'] } } })
+  assert.doesNotMatch(aiTurnNotes(compareVersions(before, after).notes).join(), /あなたの番/)
+  assert.match(aiTurnNotes(compareVersions(asWork(before), asWork(after)).notes).join(), /「あなたの番」に出ている記録は、入れ替えた時にそこから消えます/)
+})
+
+test('前から AI の番の状態・人もできる操作・新しく足した状態なら、「AI の番になる」とは言わない', () => {
+  assert.deepEqual(aiTurnNotes(compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [after_meeting], ')]).notes), [])
+  assert.deepEqual(aiTurnNotes(compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [open], ').replace('[ai]', '[assignee, ai]')]).notes), [])
+  assert.deepEqual(aiTurnNotes(compareDeal(['states: [open,', 'states: [open, planning,'], [SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [planning], ')]).notes), [])
 })
 
 async function run(o: Omit<UpgradeOptions, 'say'>) {

@@ -6,11 +6,11 @@
 
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { RecordDetail } from '../../../../shared/types/records'
-import type { MeetingArrival, MeetingArrivals } from '../../../../shared/types/minutes'
+import type { MeetingArrival, MeetingArrivals, MeetingFindings, MeetingFindingsPress } from '../../../../shared/types/minutes'
 import { isMeetingAutoReadMode, type MeetingAutoReadMode } from '../../../../shared/core/minutes'
 import {
   MEETING_NO_ACCESS_TEXT, type MeetingAutoReadResult, MINUTES_ID_RE, MINUTES_OFFLINE_TEXT,
-  type MeetingArrivalsResult, type MeetingArrivalView, type MeetingCardStateResult, type InviteSet, type MeetingInviteChoicesResult, type MeetingInviteResult, type MeetingPressResult, type MinutesActionResult,
+  type MeetingFindingsPressKind, type MeetingFindingsResult, type MeetingFindingsView, type MeetingArrivalsResult, type MeetingArrivalView, type MeetingCardStateResult, type InviteSet, type MeetingInviteChoicesResult, type MeetingInviteResult, type MeetingPressResult, type MinutesActionResult,
 } from '../../../shared/minutes-app'
 import { reviewOf } from '../../../shared/task-card'
 import { safeLog, logLabel, type SafeLog } from '../../app-log'
@@ -56,6 +56,20 @@ function arrivalOf(x: unknown): MeetingArrival | null {
     ...(a.seriesChoice === 'auto' || a.seriesChoice === 'off' || a.seriesChoice === null ? { seriesChoice: a.seriesChoice } : {}),
     ...(a.askedAutomatically === true ? { askedAutomatically: true } : {}),
     ...(a.byOrganiser === true ? { byOrganiser: true } : {}),
+  }
+}
+
+/** The server's findings for this member (`me`; the words of what is hidden come only to the one who hid it), an erased statement left out; null when the answer is not of the shape. */
+function findingsOf(data: unknown, me: string | null): MeetingFindingsView | null {
+  const d = data as Partial<MeetingFindings> | undefined
+  if (!d || !Array.isArray(d.items)) return null
+  return {
+    items: d.items.flatMap(f => (typeof f?.id === 'string' && typeof f.text === 'string'
+      ? [{ id: f.id, text: f.text, quote: typeof f.quote === 'string' ? f.quote : null, saidBy: typeof f.saidBy?.name === 'string' ? f.saidBy.name : null }] : [])),
+    hidden: Array.isArray(d.hidden)
+      ? d.hidden.flatMap(h => (typeof h?.id === 'string' && typeof h.by === 'string' ? [{ id: h.id, mine: h.by === me || typeof h.text === 'string', by: h.by, text: typeof h.text === 'string' ? h.text : null }] : []))
+      : null,
+    version: typeof d.version === 'string' ? d.version : null,
   }
 }
 
@@ -215,6 +229,26 @@ export function createMeetingsApi(deps: MeetingsDeps) {
 
     /** ［読まない］: nobody is asked again; the record stays (取り消す is the generic undo of that entry). */
     skip: (companyId: string, id: string, expectedVersion: number) => press(companyId, id, 'skip', expectedVersion),
+
+    /** 「会議で分かったこと」: what the server shows this member. An older server and someone it does not show them to: nothing, quietly. */
+    async findings(companyId: string, id: string): Promise<MeetingFindingsResult> {
+      if (!COMPANY.test(companyId) || !MINUTES_ID_RE.test(id)) return BAD_INPUT
+      const [a, mine] = await Promise.all([call(companyId, 'GET', `${meetingPath(id)}/findings`), myId()])
+      if (a?.status === 403 || a?.status === 404) return { success: true, findings: null }
+      const findings = a?.status === 200 ? findingsOf(a.json?.data, mine) : null
+      return findings ? { success: true, findings } : { success: false, error: '会議で分かったことを読み込めませんでした。' }
+    },
+
+    /** ［隠す］［全部隠す］［元に戻す］, at the list shown; the server decides who may and answers the list after. */
+    async pressFindings(companyId: string, id: string, press: MeetingFindingsPressKind, version: string, finding: string): Promise<MeetingFindingsResult> {
+      if (!COMPANY.test(companyId) || !MINUTES_ID_RE.test(id)) return BAD_INPUT
+      const [a, mine] = await Promise.all([call(companyId, 'POST', `${meetingPath(id)}/findings/${press}`, { version, finding } satisfies MeetingFindingsPress), myId()])
+      if (!a) return { success: false, error: MINUTES_OFFLINE_TEXT }
+      const findings = a.status === 200 ? findingsOf(a.json?.data, mine) : null
+      if (findings) return { success: true, findings }
+      log.warn('[minutes] findings: answered', { status: a.status })
+      return { success: false, error: memberText(a, 'できませんでした。少し待ってからもう一度お試しください。'), ...(a.json?.code === 'FINDINGS_CHANGED' ? { changed: true as const } : {}) }
+    },
 
     /**
      * 「この定例は次から自動で読む」 / 「読まない」 / 「設定に従う」 (null): the member's own choice for the

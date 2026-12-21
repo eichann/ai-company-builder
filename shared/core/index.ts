@@ -20,6 +20,7 @@
  *   records.ts            record files (id / type / links frontmatter): parse, title, summary, ids
  *   record-ledger.ts      the state engine's ledger and replaying a record at a version
  *   core-types.ts         the core types task and interaction
+ *   core-type-extension.ts  what a company adds to a core type, laid over the core's definition
  *   upstream-path.ts      the one check of a path sent to an outside service (relay, plugins)
  *   plugins.ts            connector plugins: declaration, mapping, field policies, value translation
  *                         (re-exports the plugin-*.ts modules, one per responsibility)
@@ -62,6 +63,7 @@ export * from './record-types'
 export * from './records'
 export * from './record-ledger'
 export * from './core-types'
+export * from './core-type-extension'
 export * from './upstream-path'
 export * from './plugins'
 export * from './fixed-content'

@@ -5,6 +5,7 @@
  * FDE's reviewers and CI logs (never a real customer's name).
  */
 import { readFileSync } from 'node:fs'
+import { todayProblem } from './sample-clock'
 import { RECORD_ID_RE, coreTypeDefinitions, settingValueProblem, type PluginManifest, type TypeDefinition } from './contract'
 
 export interface SamplePerson {
@@ -24,11 +25,57 @@ export interface SampleRecord {
   fields?: Record<string, string | number | boolean | null>
   /** Record links: link name → record id (or ids). */
   links?: Record<string, string | string[]>
+  /**
+   * How many days before the sample company opens it last moved (absent: just now). Counted from the time the screens
+   * are opened, so a demo shows the same 「N日動いていない」 on any day. The preview, the screen tests and the demo only:
+   * a test company's server stamps its own clock.
+   */
+  movedDaysAgo?: number
+  /**
+   * A meeting (type `meeting`) only: when it was held, counted back from now so a sample does not grow old, and who was
+   * there. Its fields for these (日時・出席者・社外の人数) are made from it, in the preview and on a test company alike.
+   */
+  held?: SampleHeld
+}
+
+export interface SampleHeld {
+  daysAgo: number
+  /** People's ids: only they see the meeting in a real company. */
+  attendees: string[]
+  /** How many came from outside the company (absent: none). */
+  outside?: number
+}
+
+export const MEETING_TYPE = 'meeting'
+const HELD_FIELDS = ['meeting_at', 'occurred_at', 'attendees', 'external_count']
+
+/** The record with its fields made from `held`, as the server keeps them. */
+export function withHeld(rec: SampleRecord, nowMs: number): SampleRecord {
+  if (!rec.held) return rec
+  const at = new Date(nowMs - rec.held.daysAgo * 86_400_000 - 90 * 60_000).toISOString()
+  return { ...rec, fields: { ...rec.fields, meeting_at: at, occurred_at: at, attendees: JSON.stringify(rec.held.attendees), external_count: rec.held.outside ?? 0 } }
+}
+
+function heldProblems(r: SampleRecord, people: Set<string>): string[] {
+  const h = r.held as SampleHeld | null | undefined
+  if (h === undefined) return []
+  if (r.type !== MEETING_TYPE) return [`${r.id}: held は会議（型 ${MEETING_TYPE}）だけの欄です`]
+  if (typeof h !== 'object' || h === null || !Array.isArray(h.attendees) || h.attendees.length === 0) return [`${r.id}: held は { "daysAgo": 何日前か, "attendees": [出た人の id（1人以上）], "outside": 社外の人数 } の形です`]
+  const whole = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max
+  return [
+    ...Object.keys(h).filter(k => !['daysAgo', 'attendees', 'outside'].includes(k)).map(k => `${r.id}: held に「${k}」という欄はありません`),
+    ...(whole(h.daysAgo, 3650) ? [] : [`${r.id}: held.daysAgo は 0〜3650 の整数（日）です`]),
+    ...(h.outside === undefined || whole(h.outside, 50) ? [] : [`${r.id}: held.outside は 0〜50 の整数（人）です`]),
+    ...h.attendees.filter(a => !people.has(a)).map(a => `${r.id}: held.attendees の「${String(a)}」は people にいません`),
+    ...HELD_FIELDS.filter(f => r.fields && f in r.fields).map(f => `${r.id}: 欄「${f}」は held から入ります。fields からは消してください`),
+  ]
 }
 
 export interface SampleData {
   /** Whose eyes the screens and the preview use (a person's id). */
   viewer: string
+  /** The company's 「きょう」 (`YYYY-MM-DD`), for its screens too (sample-clock.ts). Absent: the real day. */
+  today?: string
   people: SamplePerson[]
   /** Role name (without `role:`) → the people holding it. */
   roles?: Record<string, string[]>
@@ -54,6 +101,8 @@ export function typesWithCore(own: Record<string, TypeDefinition>): Map<string, 
 export function sampleDataProblems(data: SampleData, manifest: PluginManifest, types: Map<string, TypeDefinition>): string[] {
   const out: string[] = []
   if (!data || typeof data !== 'object' || !Array.isArray(data.people) || !Array.isArray(data.records)) return ['見本データは { viewer, people, roles, settings, records } の形で書いてください']
+  const badDay = todayProblem(data.today)
+  if (badDay) out.push(badDay)
   const people = new Set<string>()
   for (const p of data.people) {
     if (typeof p?.id !== 'string' || !PERSON_ID_RE.test(p.id)) { out.push(`人の id「${String(p?.id)}」は英数字で書いてください`); continue }
@@ -85,6 +134,8 @@ export function sampleDataProblems(data: SampleData, manifest: PluginManifest, t
     ids.add(r.id)
     const t = types.get(r.type)
     if (!t) { out.push(`${r.id}: 型「${r.type}」はこのプラグインにも本体にもありません`); continue }
+    if (r.movedDaysAgo !== undefined && !(Number.isInteger(r.movedDaysAgo) && r.movedDaysAgo >= 0 && r.movedDaysAgo <= 3650)) out.push(`${r.id}: movedDaysAgo は 0〜3650 の整数（日）です`)
+    out.push(...heldProblems(r, people))
     if (!t.states.includes(r.state)) out.push(`${r.id}: 状態「${r.state}」は型「${r.type}」にありません`)
     for (const [f, v] of Object.entries(r.fields ?? {})) {
       const def = Object.prototype.hasOwnProperty.call(t.fields, f) ? t.fields[f] : undefined

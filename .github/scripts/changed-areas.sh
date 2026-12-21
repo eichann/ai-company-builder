@@ -53,6 +53,7 @@ SYNC=(
   shared/core/connector-roles.ts shared/core/names.ts shared/core/plugin-step-runs.ts
   shared/core/skill-autorun.ts shared/core/skill-shelf.ts shared/core/secret-patterns.ts
   shared/core/client-version.ts shared/core/push-limits.ts shared/core/local-folders.ts
+  shared/core/core-type-extension.ts shared/core/core-types.ts shared/core/approval-machine.ts shared/core/business-days.ts
   shared/types/private-folders.ts shared/package.json shared/tsconfig.json
   shared/testing/
   .github/scripts/sync-shard.mjs

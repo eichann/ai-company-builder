@@ -15,7 +15,7 @@ import type {
   RecordRow, RecordStateRow, RecordTypeRow,
   MeetingEventRow,
 } from '../../ports/records'
-import { BUNDLE_PART_ENDED_ACTION, coreTypeDefinitions, DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, MIGRATION_ACTOR, OUTSIDE_TIME_ACTION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
+import { BUNDLE_PART_ENDED_ACTION, CORE_STATE_ACTION, coreTypeDefinitions, DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, MIGRATION_ACTOR, OUTSIDE_TIME_ACTION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
 import { canonicalTypeJson, RETIRED_INTERFACE_NAMES, type TypeDefinition } from '../../../shared/core/record-types'
 import { driveLinkTarget } from '../../../shared/core/records'
 import { CONTENT_REF_PREFIX } from '../../../shared/core/record-contents'
@@ -321,6 +321,31 @@ export function migrateCompanyBundleParts(conn: Database.Database, companyId: st
 }
 
 /**
+ * A core type's live records in a state only the company's definition had (no longer used:
+ * shared/core/core-type-extension.ts) go to one of the core's — the operator's command (cli/type-extensions.ts, which
+ * says which states may be left and entered). As the startup moves: one ledger entry each by the migration actor, a
+ * compare-and-set on the version, no value changed. Returns how many moved.
+ */
+export function moveCompanyRecordsToCoreState(conn: Database.Database, companyId: string, m: { type: string; from: string; to: string; typeVersion: number; at: string }): number {
+  return conn.transaction(() => {
+    const rows = conn.prepare(`
+      SELECT s.record_id, s.version FROM record_state s JOIN records r ON r.company_id = s.company_id AND r.id = s.record_id
+      WHERE s.company_id = ? AND r.type = ? AND r.removed_at IS NULL AND s.state = ?
+    `).all(companyId, m.type, m.from) as Array<{ record_id: string; version: number }>
+    const write = conn.prepare('UPDATE record_state SET state = ?, version = version + 1, updated_at = ? WHERE company_id = ? AND record_id = ? AND version = ?')
+    for (const r of rows) {
+      if (write.run(m.to, m.at, companyId, r.record_id, r.version).changes !== 1) throw new Error('a record changed meanwhile')
+      insertMigrationLedgerRow(conn, companyId, {
+        recordId: r.record_id, version: r.version + 1, action: CORE_STATE_ACTION, fromState: m.from, toState: m.to, actorId: MIGRATION_ACTOR.id,
+        actorKind: MIGRATION_ACTOR.kind, actorSource: MIGRATION_ACTOR.source, at: m.at,
+        changes: JSON.stringify([{ field: 'state', before: m.from, after: m.to }]), typeVersion: m.typeVersion,
+      })
+    }
+    return rows.length
+  }).immediate()
+}
+
+/**
  * Task versions 9 and up (records.md "Task version 9"): every task of a company whose map holds the task
  * type is moved to `TASK_VERSION`. The core definition of that version is stored first when no
  * version at least as new is there (as `ensureCoreTypes` would on the next index run), so the
@@ -355,17 +380,20 @@ export function migrateCompanyProjectVersion(conn: Database.Database, companyId:
   return migrateCompanyCoreTypeVersion(conn, companyId, 'project', PROJECT_VERSION, at)
 }
 
-/** One core type's records moved to `version` (the core definition stored first when missing). */
+/** A core definition kept as its version's row, unless that number is taken (`ensureCoreTypes` and the startup moves alike). */
+function keepCoreTypeRow(conn: Database.Database, companyId: string, def: TypeDefinition, at: string): void {
+  conn.prepare(`INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, 'core', NULL, ?)
+    ON CONFLICT (company_id, name, version) DO NOTHING`).run(companyId, def.name, def.version, canonicalTypeJson(def), at)
+}
+
+/** One core type's records moved to `version` (the core definition kept first when missing). */
 function migrateCompanyCoreTypeVersion(conn: Database.Database, companyId: string, type: string, version: number, at: string): number {
   return conn.transaction(() => {
     const stored = conn.prepare(`SELECT MAX(version) AS v FROM record_types WHERE company_id = ? AND name = ?`).get(companyId, type) as { v: number | null }
     if (stored.v === null) return 0
-    if (stored.v < version) {
-      const def = coreTypeDefinitions().find(d => d.name === type)
-      if (!def || def.version !== version) throw new Error(`core ${type} definition is not at version ${version}`)
-      conn.prepare(`INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, 'core', NULL, ?)`)
-        .run(companyId, type, def.version, canonicalTypeJson(def), at)
-    }
+    const def = coreTypeDefinitions().find(d => d.name === type)
+    if (!def || def.version !== version) throw new Error(`core ${type} definition is not at version ${version}`)
+    keepCoreTypeRow(conn, companyId, def, at)
     return conn.prepare(`UPDATE records SET type_version = ? WHERE company_id = ? AND type = ? AND (type_version IS NULL OR type_version < ?)`)
       .run(version, companyId, type, version).changes
   })()
@@ -512,6 +540,8 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       conn.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(companyId, row.name, row.version, row.definition, row.source, row.commitSha, row.createdAt)
     },
+
+    keepCoreType: (def, at) => keepCoreTypeRow(conn, companyId, def, at),
 
     find(id) {
       const r = conn.prepare(`SELECT ${COLUMNS} FROM records WHERE company_id = ? AND id = ?`).get(companyId, id) as Row | undefined

@@ -52,6 +52,7 @@ export { isSystemOnly } from '../../shared/core/record-types'
 export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../shared/core/core-types'
 export { featuresFrom, toolAllowed } from '../../shared/core/features'
 export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'
+export { stepRunMayWrite } from '../../shared/core/plugin-step-runs'
 
 import { BRIDGE_LOCAL_OPS as LOCAL } from '../../client/shared/plugin-bridge-ops'
 import { PLUGIN_BRIDGE_OPS as SERVER } from '../../shared/types/plugin-bridge'

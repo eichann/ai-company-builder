@@ -5,6 +5,7 @@
  * change a finished record, and a screen test that catches 「null」 on screen.
  */
 import { strict as assert } from 'node:assert'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -97,6 +98,15 @@ test('雛形は CI と同じ並び（core/ と plugin/）で fixtures を読み�
   assert.match(workflow, /path: core\n/)
   for (const doc of ['README.md', 'CLAUDE.md']) assert.match(readFileSync(join(template, doc), 'utf8'), /core\/.*plugin\//, doc)
   assert.match(readFileSync(join(KIT, 'README.md'), 'utf8'), /"type": "module"/)
+})
+
+test('雛形の .gitignore は、テスト会社の置き場（サインインと鍵）と書き出したデモを git に入れない', () => {
+  const repo = tmp()
+  cpSync(join(KIT, 'templates', 'plugin-repo'), repo, { recursive: true })
+  execFileSync('git', ['init', '-q', repo])
+  const ignored = (path: string) => spawnSync('git', ['-C', repo, 'check-ignore', '-q', path]).status === 0
+  for (const path of ['.acb-kit/real/secrets/accounts.json', '.acb-kit/real/secrets/kek', 'my-plugin-0.1.0.demo.html']) assert.ok(ignored(path), path)
+  for (const path of ['my-plugin@0.1.0/plugin.yaml', 'my-plugin.sample.json', 'demo/script.yaml', 'acceptance/a1.yaml']) assert.ok(!ignored(path), path)
 })
 
 // 4. the hint for ops the checker cannot read

@@ -17,7 +17,7 @@
 *	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise by its name
 *	code	shared/core/record-types.ts	interfaceNameProblem	# the parser's refusal: a retired name (RETIRED_INTERFACE_NAMES) is answered with the name to write instead, anything else with the list
 *	code	shared/core/record-types.ts	interfaceProblems	# a definition keeps an interface's promise (fields, options, final states); against a proposal for interfaceImpact
-*	code	shared/core/record-types.ts	linkPersonOk	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
+*	code	shared/core/record-types.ts	linkPersonKnown	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
 *	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a work
 actor	code	client/shared/record-drop.ts	droppedRecordSummary	# a dropped record's summary lists its linked counterparts
 actor	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is called 相手 in the app's words
