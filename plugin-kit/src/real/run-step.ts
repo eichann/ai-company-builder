@@ -18,6 +18,8 @@ import { writesOut } from './run-cases'
 import { extraTools, openToolDoor, type StepAi, type StepAnswer } from './step-ai'
 import { NOT_HANDED, inputProblem, requestKey, stepTools } from './step-tools'
 import { changes, factsOf, type Say } from './company-use'
+import { loadFixture } from './fixture'
+import { meetingsNotSeen } from './meetings'
 import { startRealWorld, type RealWorld } from './world'
 
 export interface RunStepOptions {
@@ -90,6 +92,10 @@ export async function runStep(o: RunStepOptions): Promise<boolean> {
   if (!Object.hasOwn(declared, o.step)) throw new Error(`手順「${o.step}」はありません。ある手順: ${Object.keys(declared).join('、') || 'なし'}`)
   if (declared[o.step].start !== 'ai_turn') throw new Error(`手順「${o.step}」は人が始める手順（start: person）です。run-step で動かせるのは、AI の番で始まる手順（start: ai_turn）だけです`)
 
+  // Before a company is made: a meeting is seen by those who attended only, so the AI would not find it.
+  const notSeen = meetingsNotSeen(loadFixture(o.fixturePath).data, o.record)
+  if (notSeen.length) throw new Error(notSeen.join('\n'))
+
   const w = await startRealWorld({ pluginDir: o.pluginDir, fixturePath: o.fixturePath })
   try {
     if (!w.recordIds[o.record]) throw new Error(`記録「${o.record}」は見本にありません。ある記録: ${Object.keys(w.recordIds).join('、')}`)
@@ -122,6 +128,8 @@ export async function runStep(o: RunStepOptions): Promise<boolean> {
       procedure: readFileSync(join(o.pluginDir, step.procedure), 'utf8'),
     })
 
+    // What the sample could not be given, or the core changed while it was made (a meeting moves its 案件 on).
+    for (const n of w.notes) say('note', n)
     say('head', `「${step.label}」を ${o.record}（${start.type}、${start.state}）で、${person} の AI がする`)
     say('note', ['アプリが渡す最初の文（アプリと同じ関数で作ったもの）', ...message.split('\n').map(l => `    | ${l}`)].join('\n'))
     say('note', [`渡した道具 ${tools.length} 個（名前はアプリと同じ決まり。説明と引数の書き方はこのキットのもので、アプリとは文が違います）`, ...tools.map(t => `    ${t.name}${t.personOnly ? '（見えるが、AI には実行できない）' : ''}`)].join('\n'))

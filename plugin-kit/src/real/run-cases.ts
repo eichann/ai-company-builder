@@ -50,8 +50,13 @@ function observed(a: Answer, writes: number): Record<string, unknown> {
 
 export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: string): Promise<CaseResult> {
   const api = `/api/companies/${w.companyId}`
-  /** What a step saved: the approval request and the operation its answer named (either may be absent). */
-  const saved = new Map<string, { approval?: string; operation?: string }>()
+  /** What a step saved: the approval request, the operation and the record its answer named (each may be absent). */
+  const saved = new Map<string, { approval?: string; operation?: string; record?: string }>()
+  /** The names a step may use: the sample's records and those this case made and saved. */
+  const names = () => ({
+    companyId: w.companyId, pluginId: w.pluginId, userIds: w.userIds, outsideIds: w.outsideIds,
+    recordIds: { ...w.recordIds, ...Object.fromEntries([...saved].flatMap(([name, s]) => (s.record ? [[name, s.record]] : []))) },
+  })
   const savedId = (name: unknown, kind: 'approval' | 'operation') => {
     const id = saved.get(String(name))?.[kind]
     if (!id) throw new Error(`「${String(name)}」に${kind === 'approval' ? '承認のお願い' : '操作'}は保存されていません`)
@@ -62,8 +67,8 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
   const writesFrom = await writesOut(w)
   const writes = async () => (await writesOut(w)) - writesFrom
   const rec = (id: unknown) => {
-    const r = w.recordIds[String(id)]
-    if (!r) throw new Error(`記録「${String(id)}」は見本にありません`)
+    const r = names().recordIds[String(id)]
+    if (!r) throw new Error(`記録「${String(id)}」は見本にも、前の手順の save にもありません`)
     return r
   }
   const versionOf = async (as: string, recordId: string) => {
@@ -73,7 +78,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
   }
 
   async function act(s: Step): Promise<Answer | null> {
-    const r = fill(s.raw, w)
+    const r = fill(s.raw, names())
     const as = typeof r.as === 'string' ? r.as : 'kit-owner'
     const req = w.as(as)
     switch (s.action) {
@@ -132,7 +137,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
       const v = got[k]
       if (k === 'status' && want === '2xx') return !(typeof v === 'number' && v >= 200 && v < 300)
       // Record ids in an answer are written as {record:<sample id>}, the test company's ids put in here.
-      if (k === 'answer') return v !== canonicalJson(fill(want, w))
+      if (k === 'answer') return v !== canonicalJson(fill(want, names()))
       return Array.isArray(want) ? !want.includes(v) : v !== want
     })
     if (bad.length) {
@@ -144,11 +149,12 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     if (typeof s.raw.save === 'string' && a) {
       const approval = typeof a.data?.approval?.id === 'string' ? a.data.approval.id : undefined
       const operation = typeof a.data?.operation?.id === 'string' ? a.data.operation.id : undefined
+      const record = typeof a.data?.record?.id === 'string' ? a.data.record.id : undefined
       // A name holds one thing: a new answer replaces it, except the approval's own answer, which adds its operation.
       const before = saved.get(s.raw.save)
       const same = before?.approval !== undefined && before.approval === approval
-      if (approval || operation) saved.set(s.raw.save, { ...(same ? before : {}), ...(approval ? { approval } : {}), ...(operation ? { operation } : {}) })
-      else return { case: c, pass: false, failure: { step: n + 1, expected: { save: s.raw.save }, got: { save: '承認のお願いも操作も返ってきませんでした' }, body: JSON.stringify(a.body).slice(0, 300) } }
+      if (approval || operation || record) saved.set(s.raw.save, { ...(same ? before : {}), ...(approval ? { approval } : {}), ...(operation ? { operation } : {}), ...(record ? { record } : {}) })
+      else return { case: c, pass: false, failure: { step: n + 1, expected: { save: s.raw.save }, got: { save: '承認のお願いも、操作も、記録も返ってきませんでした' }, body: JSON.stringify(a.body).slice(0, 300) } }
     }
   }
   // Nothing this case did may have tried to leave the machine.
