@@ -24,6 +24,7 @@ import { toBase64, utf8, type Bytes } from './bytes'
 import { checkPinnedSkill } from './skill'
 import type { AcbApi, ClaimedRun, CliProvider, FinishBody, RunnerLog, Workspace } from './ports'
 import { wrapOutsideText } from '../../shared/core/outside-text'
+import { WORK_RESULT_MAX, workUnreadNote, type WorkUnread } from '../../shared/core/works'
 
 /** The code ACB gets when the member's subscription has used up its limit (a temporary failure that waits). */
 export const QUOTA_WAIT_CODE = 'QUOTA_WAIT'
@@ -40,8 +41,6 @@ const DEADLINE_MARGIN_MS = 60_000
 /** A 任せた仕事's run reads at most this many files and this much text from its folders. */
 const WORK_FILES_MAX = 200
 const WORK_BYTES_MAX = 2_000_000
-/** A 任せた仕事's result at most (the work keeps it: `WORK_RESULT_MAX` on the server). */
-const WORK_RESULT_MAX = 8000
 /** A company file, as outside data (its path, then its text wrapped). */
 const wrapOutsideFile = (path: string, text: string) => `ファイル: ${path}\n\n${wrapOutsideText(text)}\n`
 /** A renew that got no answer is tried again at the next step while the lease has this much left. */
@@ -58,6 +57,8 @@ export interface ActiveRun {
   leaseUntilMs: number
   lastRenewMs: number
   lastStopCheckMs: number
+  /** A 任せた仕事 whose material was not all given to the AI: the note its result carries (`workUnreadNote`). */
+  unreadNote?: string | null
   /** `finish-sent`: a finish left (its answer may have been lost) — from here only a lookup. */
   phase: 'working' | 'finish-sent'
   doneEnd?: RunnerEnd
@@ -188,18 +189,25 @@ export function createRunMachine(deps: MachineDeps) {
     const files: Array<{ path: string; bytes: Bytes }> = [{ path: `${RUN_INPUT_DIR}/00-work.md`, bytes: utf8(workBrief(work)) }]
     let bytes = 0
     let read = 0
+    const unread: WorkUnread = { leftOut: 0, notText: 0, cutShort: 0, listCut: false }
+    // Folders of a work may hold one another: each file is given, and counted, once.
+    const seen = new Set<string>()
     for (const folder of work.inputs) {
       const listed = await acb.workFiles(folder)
       if (listed === null) return giveBack('WORK_FILES_NOT_READ')
-      for (const path of listed) {
-        if (read >= WORK_FILES_MAX || bytes >= WORK_BYTES_MAX) break
+      unread.listCut ||= listed.cut
+      for (const path of listed.paths) {
+        if (seen.has(path)) continue
+        seen.add(path)
+        if (read >= WORK_FILES_MAX || bytes >= WORK_BYTES_MAX) { unread.leftOut += 1; continue }
         const file = await acb.workFile(path)
         if (file === null) return giveBack('WORK_FILES_NOT_READ')
         read += 1
-        if (file.binary) continue
+        if (file.binary) { unread.notText += 1; continue }
         // Counted in bytes, before it is added: a file past the cap is left out (the AI reads the rest).
         const encoded = utf8(wrapOutsideFile(path, file.text))
-        if (bytes + encoded.length > WORK_BYTES_MAX) continue
+        if (bytes + encoded.length > WORK_BYTES_MAX) { unread.leftOut += 1; continue }
+        if (file.cut) unread.cutShort += 1
         bytes += encoded.length
         files.push({ path: `${RUN_INPUT_DIR}/files/${path}`, bytes: encoded })
         // Reading takes time: the lease kept every few files, the time left checked.
@@ -216,10 +224,10 @@ export function createRunMachine(deps: MachineDeps) {
     if (await acb.stopped()) return ended('stopped', run.runId, 'AI_STOPPED')
     const launchMs = deps.nowMs()
     if (run.deadlineMs - launchMs < MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
-    const started: ActiveRun = { ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs: launchMs + LEASE_SAFETY_MS }
+    const started: ActiveRun = { ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs: launchMs + LEASE_SAFETY_MS, unreadNote: workUnreadNote(unread) }
     await deps.save(started)
     try {
-      await workspace.start(deps.cli.command(runWorkPrompt(files.length - 1), (run.deadlineMs - launchMs) / 1000))
+      await workspace.start(deps.cli.command(runWorkPrompt(files.length - 1, started.unreadNote), (run.deadlineMs - launchMs) / 1000))
     } catch {
       await workspace.stop().catch(() => undefined)
       return finishOnce(started, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')
@@ -337,8 +345,10 @@ export function createRunMachine(deps: MachineDeps) {
       if (run.kind === 'work' && answer.kind === 'answer') {
         // A 任せた仕事: only a checked result text goes back (never one that repeats a login).
         const value = answerValue(answer.text) as { result?: unknown } | null
-        const result = value && typeof value.result === 'string' ? value.result.trim() : ''
-        if (result.length === 0 || result.length > WORK_RESULT_MAX) return toPerson(run, 'RESULT_NOT_A_RESULT')
+        const said = value && typeof value.result === 'string' ? value.result.normalize('NFC').trim() : ''
+        // What was not read goes first, whatever the AI wrote: its requester and its checker read it with the result.
+        const result = `${run.unreadNote ?? ''}${said}`
+        if (said.length === 0 || result.length > WORK_RESULT_MAX) return toPerson(run, 'RESULT_NOT_A_RESULT')
         if (carriesSecret(result)) return toPerson(run, 'RESULT_HAS_SECRET')
         return finishOnce(run, { outcome: 'done', result }, 'finished', true)
       }
