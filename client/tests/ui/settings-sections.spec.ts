@@ -24,6 +24,7 @@ const SECTIONS: Array<[string, string]> = [
   ['Slack', 'Slack'],
   ['ブラウザ操作', 'ブラウザ操作'],
   ['Claude・Gemini などの鍵', 'Claude・Gemini などの鍵'],
+  ['クラウドで動かす', 'クラウドで動かす'],
   ['不在と代わりの人', '不在と代わりの人'],
   ['この PC に置くフォルダ', 'この PC に置くフォルダ'],
   ['自動同期', '自動同期'],
@@ -44,6 +45,20 @@ test('every section is reached from the left list; 詳しい設定 is folded unt
     await nav(page).getByRole('button', { name: item, exact: true }).click()
     await expect(settings(page).getByRole('heading', { level: 2, name: heading, exact: true })).toBeVisible()
   }
+  expectNoPageErrors(state)
+})
+
+test('クラウドで動かす: not connected says so and why; ［クラウドに自分の契約をつなぐ］ opens the page in main and the screen then reads connected', async ({ page }) => {
+  const state = await openPreview(page, 'download-folders', { tab: 'cloud' })
+  const section = settings(page)
+  await expect(section.getByText('まだつないでいません。')).toBeVisible()
+  await expect(section.getByText(/ログインはクラウドの画面に入れ、ACB には残りません/)).toBeVisible()
+  await section.getByRole('button', { name: 'クラウドに自分の契約をつなぐ' }).click()
+  await expect(section.getByRole('status')).toContainText('ブラウザでクラウドの画面を開きました')
+  expect(await page.evaluate(() => (window as unknown as { cloudConnectPressed?: number }).cloudConnectPressed)).toBe(1)
+  await page.clock.runFor(3500)
+  await expect(section.getByText('Claude の契約がつながっています。')).toBeVisible()
+  await expect(section.getByRole('button', { name: 'つなぎ直す' })).toBeVisible()
   expectNoPageErrors(state)
 })
 

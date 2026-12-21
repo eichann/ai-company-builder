@@ -96,16 +96,18 @@ export interface CloudRunsDeps {
     cloudMayContinue(companyId: string, workId: string, leaseId: string): boolean
     cloudTurn(companyId: string, workId: string, leaseId: string): CloudWorkTurn | null
     cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown, result?: unknown): boolean
+    /** Who will read what the run makes (its requester first, then its checker if another), or null when the cloud no longer holds it. */
+    cloudReaders(companyId: string, workId: string, leaseId: string): string[] | null
     /** Its delivery may still be claimed now (cloud-dispatch.ts `workClaimable`: the window, the caps, the same day). */
     claimable(delivery: CloudDeliveryRow): boolean
   }
   /**
-   * The company folders a work's runner reads (#1348 the work's inputs), as the member reads them now — the member's own view
-   * of the company files (lib/company-files.ts: what they cannot read is not there, its name included). Absent → none.
+   * The company folders a work's runner reads (#1348 the work's inputs), as every one of `readers` reads them now
+   * (adapters/company-files.ts `runnerCompanyFiles`: what any of them cannot read is not there, its name included). Absent → none.
    */
   companyFiles?: {
-    tree(member: RunSubjectMember, path: string, depth: number): Promise<unknown>
-    content(member: RunSubjectMember, path: string, offset: number): Promise<unknown>
+    tree(readers: readonly RunSubjectMember[], path: string, depth: number): Promise<unknown>
+    content(readers: readonly RunSubjectMember[], path: string, offset: number): Promise<unknown>
   }
   /** One transaction for a work's end and its delivery's (and the member's quota wait). Absent → run as they come. */
   transactions?: Transactions
@@ -443,8 +445,14 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       if (!turn || path.length === 0 || path.length > 500 || path.split('/').some(s => s === '' || s === '.' || s === '..')) return NOT_IN_TURN()
       const key = pathKey(path)
       if (!turn.inputs.some(i => key === pathKey(i) || key.startsWith(`${pathKey(i)}/`))) return NOT_IN_TURN()
+      // Read as everyone who will read what the run makes reads now (the member, and the work's checker if another): a
+      // private folder only the member reads, below the work's folder, never reaches the checker through the result. A
+      // checker who left: nothing is read.
+      const readers = (deps.works.cloudReaders(d.companyId, w.workId, w.leaseId) ?? []).map(u => (u === w.caller.member.userId ? w.caller.member : deps.memberOf(d.companyId, u)))
+      if (readers.length === 0 || readers[0] !== w.caller.member || readers.some(r => r === null)) return refuse('not-found', 'このフォルダやファイルは読めません。', { code: 'FILE_NOT_READABLE' })
+      const who = readers as RunSubjectMember[]
       try {
-        return ok(kind === 'tree' ? await deps.companyFiles.tree(w.caller.member, path, Math.min(Math.max(1, n), 5)) : await deps.companyFiles.content(w.caller.member, path, Math.max(1, n)))
+        return ok(kind === 'tree' ? await deps.companyFiles.tree(who, path, Math.min(Math.max(1, n), 5)) : await deps.companyFiles.content(who, path, Math.max(1, n)))
       } catch {
         return refuse('not-found', 'このフォルダやファイルは読めません。', { code: 'FILE_NOT_READABLE' })
       }

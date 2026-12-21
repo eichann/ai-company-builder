@@ -216,6 +216,49 @@ export const WORK_CLOUD_REASON_WORDS: Record<WorkCloudReason, string> = {
   STOPPED: AI_STOPPED_WORDS,
 }
 
+/**
+ * Why the cloud did not take a work the last time it was offered (the dispatch's or the runner's answer, kept on the work as
+ * one of these stable codes — never the answer itself): what the member reads on the phone and the PC, and what to do.
+ * Only a waiting work carries one; the next hold (the cloud's or the PC's) clears it.
+ */
+export const WORK_CLOUD_WAITS = ['NOT_CONNECTED', 'QUOTA_WAIT', 'OUTSIDE_WINDOW', 'DAY_LIMIT', 'BUSY', 'AI_STOPPED', 'NOT_SET_UP', 'RUNNER_STOPPED', 'NOT_STARTED'] as const
+export type WorkCloudWait = typeof WORK_CLOUD_WAITS[number]
+
+/** The dispatch's and the runner's refusal codes (cloud-dispatch.ts, ports/cloud-runner.ts), grouped by what the member does. */
+const CLOUD_WAIT_OF: Readonly<Record<string, WorkCloudWait>> = {
+  NOT_CONNECTED: 'NOT_CONNECTED', REVOKED: 'RUNNER_STOPPED',
+  QUOTA_WAIT: 'QUOTA_WAIT',
+  OUTSIDE_WINDOW: 'OUTSIDE_WINDOW', NOT_NIGHT: 'OUTSIDE_WINDOW',
+  DAY_LIMIT: 'DAY_LIMIT', NIGHT_LIMIT: 'DAY_LIMIT', DAILY_LIMIT: 'DAY_LIMIT',
+  BUSY: 'BUSY', MEMBER_BUSY: 'BUSY', COMPANY_BUSY: 'BUSY', CAPACITY: 'BUSY', HELD: 'BUSY',
+  AI_STOPPED: 'AI_STOPPED',
+  CLOUD_NOT_SET_UP: 'NOT_SET_UP', RUNNER_NOT_SET_UP: 'NOT_SET_UP',
+}
+
+/** The stable code for a refusal; anything not known (a code added later, no answer at all) is `NOT_STARTED`. */
+export function workCloudWaitOf(code: string): WorkCloudWait {
+  return Object.prototype.hasOwnProperty.call(CLOUD_WAIT_OF, code) ? CLOUD_WAIT_OF[code] : 'NOT_STARTED'
+}
+
+/**
+ * A refusal the member must act on (their own subscription not connected) is asked again only this often: the runner would
+ * refuse every minute until they connect (the server learns of a connection when their settings show it, and asks at once).
+ */
+export const WORK_NOT_CONNECTED_RETRY_MS = 15 * 60_000
+
+/** One line each: what happened and what to do. 「つないでください」 points at the PC app's settings (the phone has none). */
+export const WORK_CLOUD_WAIT_WORDS: Record<WorkCloudWait, string> = {
+  NOT_CONNECTED: 'クラウドに、あなたの AI の契約（Claude など）がまだつながっていません。PCのアプリの「設定」→「クラウドで動かす」でつないでください。',
+  QUOTA_WAIT: 'あなたの AI の契約で使える量を使い切っています。使える量が戻ると、クラウドで始めます。',
+  OUTSIDE_WINDOW: 'この会社では、クラウドで動かせる時間が決まっています。その時間になると、クラウドで始めます。',
+  DAY_LIMIT: 'クラウドで1日に動かせる数を使い切りました。次の日になると、クラウドで始めます。',
+  BUSY: 'クラウドで同時に動かせる数がいっぱいです。空くと、クラウドで始めます。',
+  AI_STOPPED: AI_STOPPED_WORDS,
+  NOT_SET_UP: 'この会社では、まだクラウドで動かせません。管理者に相談してください。',
+  RUNNER_STOPPED: 'あなたのクラウドでの実行は、管理者が止めています。管理者に相談してください。',
+  NOT_STARTED: 'クラウドが応えませんでした。少しあとで、もう一度クラウドで始めます。',
+}
+
 /** How far a running work got (the runner reports it; §3.1 「30社中8社」). */
 export interface WorkProgress {
   done: number
@@ -235,6 +278,8 @@ export interface WorkLineFacts {
   progress: WorkProgress | null
   /** Why the cloud cannot take it (null: it can). */
   cloud: WorkCloudReason | null
+  /** Why the cloud did not take it the last time it was offered (the requester's only; null / absent: nothing to say). */
+  cloudWait?: WorkCloudWait | null
   /** The reader is the checker (and not the requester): told the state only, never where or how far it runs. */
   readerChecks: boolean
 }
@@ -260,6 +305,9 @@ export function workLine(f: WorkLineFacts): string {
     case 'draft':
       return 'まだ任せていません。内容を確かめて［任せる］を押してください。'
     case 'waiting':
+      if (f.cloud === null && f.cloudWait) {
+        return `${saved ? `${saved}は残っています。` : ''}クラウドでまだ始められていません。${WORK_CLOUD_WAIT_WORDS[f.cloudWait]}${f.place === 'auto' ? 'PCでアプリを開いても始められます。' : ''}`
+      }
       if (f.cloud === null) {
         return saved ? `接続が切れました。${saved}を確認し、再開を準備しています。` : '始まるのを待っています。PCを閉じていても、クラウドで始められます。'
       }
