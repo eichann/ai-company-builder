@@ -32,6 +32,8 @@
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f]
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
+ *   acb-kit reference [plugin|type|case|screen|step|sample]
+ *                                                    every key that may be written, read from the checks (src/reference.ts)
  *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
  */
 import { spawnSync } from 'node:child_process'
@@ -45,6 +47,7 @@ import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
 import { PLUGIN_KINDS, createPlugin, syncParts, type PluginKind } from './create'
 import { loadPlugin } from './load'
+import { PARTS, renderReference, type Part } from './reference'
 import { renderPreview } from './preview'
 import { startPreviewServer } from './preview-server'
 import type { AcceptanceCase } from './real/cases'
@@ -387,13 +390,20 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(out, null, 2))
       return 0
     }
+    case 'reference': {
+      const part = pos[0]
+      if (part !== undefined && !Object.prototype.hasOwnProperty.call(PARTS, part)) { console.error(`使い方: acb-kit reference [${Object.keys(PARTS).join('|')}]`); return 2 }
+      const parts = part === undefined ? Object.keys(PARTS) as Part[] : [part as Part]
+      console.log(parts.map(renderReference).join('\n\n\n'))
+      return 0
+    }
     case 'sync-parts': {
       if (!pos[0]) { console.error('使い方: acb-kit sync-parts <版のフォルダ>'); return 2 }
       console.log(syncParts(pos[0]).join('\n'))
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | test | upgrade-test | core-test | cases | test-ui | export-demo | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
