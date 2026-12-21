@@ -26,7 +26,7 @@ import { z, type ZodTypeAny } from 'zod'
 import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import { recordTypeViewOnly, typeRetirementsFrom, type TypeRetirements } from '../../../shared/core/type-retirement'
 import { DEFAULT_FEATURES, featuresFrom, toolAllowed, type CompanyFeatures } from '../../../shared/core/features'
-import { DATE_VALUE_RE, fieldLabel, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
+import { DATE_VALUE_RE, fieldLabel, isSystemOnly, mayLeaveOut, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import { isAiMadeRecordSwitch, isRecordSwitch, RECORD_SWITCH_NAMES } from '../../../shared/core/record-switches'
 import type { PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
@@ -780,6 +780,8 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
           : arg === RECORD_TITLE_ARG && setsRecordTitle(t, a)
             ? z.string().min(1).max(RECORD_TITLE_MAX).describe(`新しい件名（1行・${RECORD_TITLE_MAX}文字まで。改行は入れない） / the new title: one line, up to ${RECORD_TITLE_MAX} characters`)
             : kindSchema(kind, t.fields[arg]?.options)
+        // `optional`: left out, the field stays as it is.
+        if (mayLeaveOut(a, arg)) shape[arg] = shape[arg].optional().describe(`${fieldLabel(t, arg)}：直すときだけ入れる。省くと今のまま / left out = unchanged${shape[arg].description ? `。${shape[arg].description}` : ''}`)
       }
       // Record links the action sets (task: set_bundle → bundle, finish_prep → prepared). Left out = unchanged.
       const links = a.links ?? []

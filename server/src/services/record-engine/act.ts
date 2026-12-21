@@ -1,7 +1,7 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
 import { FULL_ACCESS_ROLES, findPrivateScope } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, normalizeRecordTitle, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { actionWho, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from '../../../shared/core/records'
@@ -464,6 +464,7 @@ export function acting(ctx: EngineContext) {
           args[name] = argDefaultValue(byDefault, current.fields[name], day.now, day.holidays)
           continue
         }
+        if (rawArgs[name] === undefined && mayLeaveOut(action, name)) continue
         if (rawArgs[name] === undefined || rawArgs[name] === null) return bad(`${name} is required`, 'ARG_REQUIRED')
         if (titleArg && name === RECORD_TITLE_ARG) {
           const t = normalizeRecordTitle(rawArgs[name])
@@ -523,6 +524,7 @@ export function acting(ctx: EngineContext) {
         }
       }
       if (action.to === null && Object.keys(action.args).length === 0 && linkChanges.length === 0) return bad('links: the records to link', 'LINKS_REQUIRED')
+      if (givesNothing(action, rawArgs) && linkChanges.length === 0) return bad(NOTHING_GIVEN.error, NOTHING_GIVEN.code)
 
       // Attached files (0.18-1): the versions handed over, checked to exist.
       const attachments: LedgerAttachment[] = []

@@ -70,6 +70,20 @@ hands:
 - `hands.bridge` を書くと、全部をこの宣言に合わせます: 画面から呼ぶ型の操作（`via: [… plugin …]`）や承認をお願いする操作が
   渡していない欄を使うと check で断られます。`linkedTo` / `link` は画面が読める記録から1段だけ。承認のお願いの答えは id だけです。
 
+## 一部の欄だけ直す操作（optional）
+
+型の操作の引数は、書いた物が全部必須です。人数だけ・会場だけのように一部だけ直せる操作は、省いてよい引数を `optional` に書きます。
+
+```yaml
+actions:
+  fix: { label: 直す, from: [open], who: [assignee], args: { headcount: number, venue: text }, optional: [headcount, venue], via: [screen, plugin] }
+```
+
+- 省いた欄は今のままで、履歴にも出ません。画面からは、直す欄だけを `args` に入れます。
+- 1つも入れない呼び出しと、`null` は `ARG_REQUIRED` で断られます（欄を空に戻す書き方ではありません）。
+- `hand_to`・`notify` に使う引数は `optional` に書けません。`optional` に書いていない引数は必須のままです。
+- 橋の版は上げなくてよく、サーバーが新しければ使えます。`optional` を知らない古いサーバーは、その版を受け取りません。
+
 ## 橋の2版（ui.bridge: 2）: 件数・合計・名前・役割・作る
 
 `ui` に `bridge: 2` と書いた画面だけが使えます（古いアプリは画面を出しません。アプリ 0.8.11 から）。bridge: 1 の画面で使うと check が断ります。

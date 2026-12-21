@@ -50,6 +50,7 @@ const ACTIONS = `actions:
   set_next:    { label: 次のアクションを決める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin, run] }
   win:         { label: 受注にする, from: [open], to: won, who: [assignee] }
   pick_stage:  { label: 段階を選ぶ, from: [open], who: [assignee, ai], args: { stage: choice }, via: [plugin] }
+  fix_some:    { label: 一部だけ直す, from: [open], who: [assignee, ai], args: { next_step: text, close_date: date, owner: person }, optional: [next_step, close_date, owner], notify: [assignee], via: [screen, plugin] }
   hold:        { label: 止める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin] }
 ---`
 
@@ -508,5 +509,50 @@ describe('⑤ 相談の AI と口の答えを並べる（同じ人・同じ記�
   it('違う④：無い記録の断りの形が違う。⑤は理由の符号（RECORD_NOT_FOUND）、口は範囲の外と同じ1つの断り', async () => {
     expect((await ai('GET', '/item/deal-0000000000000000')).body.code).toBe('RECORD_NOT_FOUND')
     expect(await bridge(member, 'records.get', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
+  })
+})
+
+describe('an action whose arguments may be left out (`optional`)', () => {
+  const act = (action: string, args: Json, who: Json = member) => bridge(who, 'records.act', { recordId: mine, action, expectedVersion: versionOf(mine), args })
+  const fields = async () => (await bridge(member, 'records.get', { recordId: mine })).value.value.record.fields as Json
+  let mine: string
+  beforeAll(async () => {
+    const made = services.recordEngine.create(member, { kind: 'human' }, {
+      type: 'deal', title: '一部だけ直す案件', fields: { assignee: member.userId, next_step: '電話する', close_date: '2026-12-25', owner: colleague.userId },
+    })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    mine = made.value.record.id
+  })
+
+  it('what is left out keeps its value, and is in neither the ledger nor the notice of the change', async () => {
+    db.prepare('DELETE FROM notifications WHERE company_id = ?').run(CO)
+    // The person told: the assignee, for a change someone else's hand made (the engine acts as the assignee's AI here).
+    const r = await services.recordEngine.act(member, { kind: 'ai', source: 'test', conversationId: 'c-optional' }, mine, 'fix_some', { expectedVersion: versionOf(mine), args: { close_date: '2027-01-15' } })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.entry.changes).toEqual([{ field: 'close_date', before: '2026-12-25', after: '2027-01-15' }])
+    const stored = db.prepare('SELECT changes FROM record_ledger WHERE record_id = ? ORDER BY version DESC LIMIT 1').get(mine) as { changes: string }
+    expect(JSON.parse(stored.changes).map((c: Json) => c.field)).toEqual(['close_date'])
+    expect(await fields()).toMatchObject({ next_step: '電話する', close_date: '2027-01-15', owner: colleague.userId })
+    const told = db.prepare('SELECT * FROM notifications WHERE company_id = ? AND record_id = ?').all(CO, mine) as Json[]
+    console.info('TOLD', JSON.stringify(told))
+    for (const n of told) for (const left of ['電話する', '次のアクション', 'next_step', '責任者']) expect(JSON.stringify(n)).not.toContain(left)
+  })
+
+  it('nothing given at all is refused and nothing is written; `null` is no way to empty a field', async () => {
+    const v = versionOf(mine)
+    for (const args of [{}, undefined]) expect(await act('fix_some', args)).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
+    expect(await act('fix_some', { next_step: null })).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
+    expect(await act('fix_some', { close_date: 'いつか' })).toMatchObject({ ok: false, body: { code: 'BAD_VALUE' } })
+    expect(versionOf(mine)).toBe(v)
+  })
+
+  it('an action that says nothing of it needs every argument, as before', async () => {
+    const v = versionOf(mine)
+    expect(await act('hold', {})).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
+    expect(versionOf(mine)).toBe(v)
+  })
+
+  it('who may do it is the same: another member who reads the record is refused', async () => {
+    expect(await act('fix_some', { next_step: '横から' }, colleague)).toMatchObject({ ok: false, kind: 'forbidden' })
   })
 })

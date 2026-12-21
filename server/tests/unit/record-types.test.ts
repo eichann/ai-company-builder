@@ -655,3 +655,25 @@ describe('the mark 「自動でまとめる」 (auto_match, design 2026-12-13 §
     if (!missing.ok) expect(missing.errors.join()).not.toContain('ではなく')
   })
 })
+
+describe('arguments that may be left out (`optional`)', () => {
+  const parse = (action: string) => parseTypeFile('visit', `---\nlabel: 訪問\nversion: 1\nstorage: server\nimplements: [work]\nfields:\n  assignee: { label: 担当, kind: person, source: server }\n  requested_by: { label: 頼んだ人, kind: person, source: server }\n  next_actor: { label: 次の人, kind: person, source: server }\n  waiting_on: { label: 待ち, kind: text, source: server }\n  due: { label: 期限, kind: date, source: server }\n  place: { label: 会場, kind: text, source: server }\n  heads: { label: 人数, kind: number, source: server }\nstates: [open]\nactions:\n  fix: { label: 直す, who: [assignee], ${action} }\n---\n`)
+  const errors = (action: string) => { const r = parse(action); return r.ok ? [] : r.errors }
+
+  it('names some of the action\'s own arguments; absent from the definition when not written', () => {
+    const some = parse('args: { place: text, heads: number }, optional: [heads]')
+    if (!some.ok) throw new Error(some.errors.join('\n'))
+    expect(some.definition.actions.fix.optional).toEqual(['heads'])
+    const none = parse('args: { place: text, heads: number }')
+    if (!none.ok) throw new Error(none.errors.join('\n'))
+    expect('optional' in none.definition.actions.fix).toBe(false)
+    for (const bad of ['optional: [due]', 'optional: []', 'optional: [1]', 'optional: { heads: true }']) {
+      expect(errors(`args: { place: text, heads: number }, ${bad}`).join()).toContain('optional')
+    }
+  })
+
+  it('never the person the work is handed to or who is told: leaving them out would tell and hand to whoever was there', () => {
+    expect(errors('args: { assignee: person }, hand_to: assignee, optional: [assignee]').join()).toContain('optional に、hand_to・notify')
+    expect(errors('args: { assignee: person }, notify: [assignee], optional: [assignee]').join()).toContain('optional に、hand_to・notify')
+  })
+})

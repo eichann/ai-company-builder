@@ -711,3 +711,15 @@ test('the kinds the member turned off (「使う記録」) are told to the AI; n
   assert.equal(await instructions({ onlyWhenAsked: ['unknown', 3] }), plain)
   assert.match(await instructions({ onlyWhenAsked: ['tasks', 'decisions'] }), /やること・決めたことをオフ.*頼んだときだけ/)
 })
+
+test('an argument a type lets be left out (`optional`) is optional for the AI too, and left out of the request; the others are asked for', () => {
+  const visit = structuredClone(TYPES.find(t => t.name === 'task')!)
+  visit.name = 'visit'
+  const fix = structuredClone(visit.actions.wait)
+  visit.actions = { fix: { ...fix, who: ['ai'], args: { waiting_on: 'text', due: 'date' }, optional: ['due'] } }
+  const spec = actionToolSpecs([visit]).find(s => s.name === 'visit__fix')!
+  const given = { id: 'visit-abcdef12', expectedVersion: 1, waiting_on: '返事' }
+  assert.equal(spec.schema.safeParse(given).success, true)
+  assert.deepEqual((spec.request(given) as { body: { args: unknown } }).body.args, { waiting_on: '返事' })
+  assert.equal(spec.schema.safeParse({ id: 'visit-abcdef12', expectedVersion: 1, due: '2026-12-25' }).success, false)
+})
