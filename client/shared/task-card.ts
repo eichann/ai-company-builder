@@ -61,8 +61,8 @@ export interface TaskCardRun {
   label: string
   /** 「もう一度」 gives it back to the AI (not while an outside result is unknown). */
   canRetry: boolean
-  /** Outside operations whose result is unknown: the member looks in the outside system and says. */
-  unknown: Array<{ key: string; kind: string }>
+  /** Outside operations whose result is unknown: the member looks in the outside system and says (`seen`: which attempt this shows). */
+  unknown: Array<{ key: string; kind: string; seen: string }>
 }
 
 /** Where a task came from (言葉の決まり 7.): the meeting or the 連絡 it was made of. */
@@ -342,7 +342,7 @@ export function taskCardOf(src: TaskCardSources): TaskCardData {
   prepared.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 
   const runs: TaskCardRun[] = src.runs.filter(x => x.recordId === r.id && x.needsPerson).map(x => {
-    const unknown = x.operations.filter(o => o.state === 'unknown').map(o => ({ key: o.key, kind: o.kind }))
+    const unknown = x.operations.filter(o => o.state === 'unknown').map(o => ({ key: o.key, kind: o.kind, seen: o.updatedAt }))
     return { runId: x.id, label: x.label, canRetry: unknown.length === 0, unknown }
   })
 

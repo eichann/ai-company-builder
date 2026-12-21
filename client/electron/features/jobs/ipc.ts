@@ -86,7 +86,7 @@ export function parseMyJobOccurrence(v: unknown): MyJobOccurrence | null {
   for (const u of list(o.unknownOperations)) {
     const x = (typeof u === 'object' && u !== null ? u : {}) as Record<string, unknown>
     if (typeof x.key !== 'string' || !OPERATION_KEY.test(x.key)) continue
-    unknownOperations.push({ key: x.key, kind: typeof x.kind === 'string' && SHORT_KIND.test(x.kind) ? x.kind : 'other' })
+    unknownOperations.push({ key: x.key, kind: typeof x.kind === 'string' && SHORT_KIND.test(x.kind) ? x.kind : 'other', ...(typeof x.updatedAt === 'string' ? { seen: x.updatedAt } : {}) })
   }
   const madeBefore: MyJobOccurrence['madeBefore'] = []
   for (const m of list(o.madeBefore)) {
@@ -301,9 +301,9 @@ export function createJobsApi(deps: JobsDeps) {
       return act('retry occurrence', companyId, jobId, id => `/jobs/${id}/occurrences/${occurrenceId}/retry`)
     },
     /** 「後始末」: whether the run's outside operation was made. Reconciling never starts the occurrence again (the server's rule). */
-    async reconcileOccurrence(companyId: unknown, jobId: unknown, occurrenceId: unknown, key: unknown, done: unknown): Promise<JobActionResult> {
-      if (!isOccurrenceId(occurrenceId) || typeof key !== 'string' || !OPERATION_KEY.test(key) || typeof done !== 'boolean') return BAD_INPUT
-      return act('reconcile occurrence', companyId, jobId, id => `/jobs/${id}/occurrences/${occurrenceId}/operations/${encodeURIComponent(key)}/reconcile`, { done })
+    async reconcileOccurrence(companyId: unknown, jobId: unknown, occurrenceId: unknown, key: unknown, done: unknown, seen?: unknown): Promise<JobActionResult> {
+      if (!isOccurrenceId(occurrenceId) || typeof key !== 'string' || !OPERATION_KEY.test(key) || typeof done !== 'boolean' || (seen !== undefined && typeof seen !== 'string')) return BAD_INPUT
+      return act('reconcile occurrence', companyId, jobId, id => `/jobs/${id}/occurrences/${occurrenceId}/operations/${encodeURIComponent(key)}/reconcile`, { done, ...(seen !== undefined ? { seen } : {}) })
     },
     /** The member's outside works (server outside-works.md): ids, states and the server's words only, at most 100. */
     async outsideWorks(companyId: unknown): Promise<MyOutsideWorksResult> {
@@ -349,5 +349,5 @@ export function registerJobsIpc(ipc: IpcRegistrar, deps: JobsDeps) {
   ipc.handle('jobs:closeOutsideWork', (_event, companyId, workId) => api.closeOutsideWork(companyId, workId))
   ipc.handle('jobs:retryOccurrence', (_event, companyId, jobId, occurrenceId) => api.retryOccurrence(companyId, jobId, occurrenceId))
   ipc.handle('jobs:feedback', (_event, companyId, occurrenceId, kind) => api.feedback(companyId, occurrenceId, kind))
-  ipc.handle('jobs:reconcileOccurrence', (_event, companyId, jobId, occurrenceId, key, done) => api.reconcileOccurrence(companyId, jobId, occurrenceId, key, done))
+  ipc.handle('jobs:reconcileOccurrence', (_event, companyId, jobId, occurrenceId, key, done, seen) => api.reconcileOccurrence(companyId, jobId, occurrenceId, key, done, seen))
 }

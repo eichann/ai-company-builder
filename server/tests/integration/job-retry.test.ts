@@ -536,6 +536,18 @@ describe('結果が分からないうちは再開しない', () => {
     expect(await claim(occ, 'device-alice-2')).toMatchObject({ status: 201, body: { data: { created: true } } })
   })
 
+  it('an answer about an earlier attempt is refused, whatever run it was in: the operation stays unknown', async () => {
+    const job = await approvedJob()
+    const { occ, run } = await unknownResult(job)
+    const shown = (await occurrenceView('jy-owner', job, occ)).unknownOperations[0].updatedAt as string
+    expect(shown).toEqual(expect.any(String))
+    // The same key sent again since (a later attempt, or the run after a 「もう一度」), unknown again.
+    db.prepare("UPDATE ai_run_operations SET updated_at = '2099-01-01T00:00:00.000Z', state = 'in_progress' WHERE company_id = ? AND run_id = ?").run(CO, run.id)
+    expect(await reconcile('jy-owner', job, occ, 'draft-1', { done: false, seen: shown })).toMatchObject({ status: 409, body: { code: 'OPERATION_CHANGED' } })
+    expect(db.prepare('SELECT state FROM ai_run_operations WHERE company_id = ? AND run_id = ?').get(CO, run.id)).toEqual({ state: 'in_progress' })
+    expect(await reconcile('jy-owner', job, occ, 'draft-1', { done: false, seen: '2099-01-01T00:00:00.000Z' })).toMatchObject({ status: 200 })
+  })
+
   it('an operation left marked in flight on an ended run is offered and reconciled as unknown (never stuck)', async () => {
     const job = await approvedJob()
     const { occ, run } = await unknownResult(job)
