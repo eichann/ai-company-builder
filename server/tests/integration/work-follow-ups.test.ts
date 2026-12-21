@@ -71,7 +71,7 @@ const runs = createCloudRuns({
   deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
   memberOf, aiStops: aiStops as never, minutesText: (() => { throw new Error('not a work\'s') }) as never, shelfContent: (() => { throw new Error('not a work\'s') }) as never,
   nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
-  works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d) },
+  works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d), cloudReaders: works.cloudReaders },
   transactions: sqliteTransactions(db), log,
   companyFiles: {
     tree: async (_m, path) => ({ commit: 'c', path, entries: [{ name: 'A社.md', path: `${path}/A社.md`, type: 'file', size: 10 }], truncated: false }),
