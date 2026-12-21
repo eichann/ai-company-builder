@@ -30,6 +30,8 @@ export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../sha
 export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../shared/core/plugin-compute-run'
 export { compareTypeDefinitions } from '../../shared/core/record-types'
 export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
+export { loosenedRules, unmetRules } from '../../shared/core/type-rules'
+export type { BrokenRule, RuleGap, TypeRule } from '../../shared/core/type-rules'
 export { validateTypeDefinition, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfaceNames, interfaceDef } from '../../shared/core/record-types'
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE } from '../../shared/core/records'

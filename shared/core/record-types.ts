@@ -20,6 +20,7 @@
  * (kind, source, target, cardinality, storage), is refused until a migration
  * tool exists (`compareTypeDefinitions`).
  */
+import { parseTypeRules, type TypeRule } from './type-rules'
 import { isYamlMap, parseYamlLite, splitFrontmatter, type YamlValue } from './yaml-lite'
 
 /** Type, field, link, state, action and argument names: English, lower case. */
@@ -369,6 +370,12 @@ export interface TypeDefinition {
    */
   autoMatch?: boolean
   actions: Record<string, ActionDef>
+  /**
+   * YAML `rules`: what must hold of a record's values, whichever way they are written (type-rules.ts). Absent = none
+   * (left out of the definition then, so stored definitions compare equal). Adding, changing or dropping one is not
+   * breaking; the kit's upgrade-test says what it lets through or stops.
+   */
+  rules?: Record<string, TypeRule>
 }
 
 /**
@@ -794,27 +801,33 @@ export const STATE_LABEL_MAX_LENGTH = 40
 /** Names a field may not take: the record's own keys and the index columns. */
 const RESERVED_FIELD_NAMES = new Set(['id', 'type', 'links', 'state', 'version', 'title', 'summary', 'path'])
 
+/**
+ * `rules`: whether the reader knows what to do with a type's `rules`. A reader that does not hold them must not take a
+ * type that has them (its company would believe them held), so without this the key is refused like any unknown one.
+ */
+export interface TypeParseOptions { rules?: boolean }
+
 export type TypeParseResult = { ok: true; definition: TypeDefinition } | { ok: false; errors: string[] }
 
 const isStr = (v: YamlValue | undefined): v is string => typeof v === 'string' && v.trim() !== ''
 const list = (v: YamlValue | undefined): YamlValue[] | null => (v === undefined || v === null ? [] : Array.isArray(v) ? v : typeof v === 'string' ? [v] : null)
 
 /** Parse and validate one definition file. `name` is the file name without `.md`. */
-export function parseTypeFile(name: string, text: string): TypeParseResult {
+export function parseTypeFile(name: string, text: string, opts: TypeParseOptions = {}): TypeParseResult {
   const fm = splitFrontmatter(text)
   if (!fm) return { ok: false, errors: ['先頭に「---」で囲んだ定義がありません'] }
   const yaml = parseYamlLite(fm.yaml, fm.yamlFirstLine)
   if (!yaml.ok) return { ok: false, errors: [`${yaml.line} 行目: ${yaml.error}`] }
-  return validateTypeDefinition(name, yaml.value)
+  return validateTypeDefinition(name, yaml.value, opts)
 }
 
 /** Validate a parsed definition (also used for the core types shipped with the server). */
-export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseResult {
+export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeParseOptions = {}): TypeParseResult {
   const errors: string[] = []
   const err = (m: string) => { if (errors.length < 50) errors.push(m) }
   if (!ONTOLOGY_NAME_RE.test(name)) err(`型の名前「${name}」は英小文字・数字・_ で書いてください`)
   if (!isYamlMap(raw)) return { ok: false, errors: ['定義は「項目名: 値」の形で書いてください'] }
-  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description'])
+  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description', ...(opts.rules ? ['rules'] : [])])
   for (const k of Object.keys(raw)) if (!known.has(k)) err(`知らない項目「${k}」があります`)
 
   if (!isStr(raw.label)) err('label（画面に出す名前）を書いてください')
@@ -1154,6 +1167,8 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
   }
   if (Object.keys(actions).length > 0 && states.length === 0) err('操作があるときは states を書いてください')
 
+  const rules = opts.rules ? parseTypeRules(raw.rules, fields, isDateValue, err) : undefined
+
   if (errors.length > 0) return { ok: false, errors }
   return {
     ok: true,
@@ -1174,6 +1189,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       ...(placeFollows ? { placeFollows } : {}),
       ...(autoMatch !== undefined ? { autoMatch } : {}),
       actions,
+      ...(rules ? { rules } : {}),
     },
   }
 }
