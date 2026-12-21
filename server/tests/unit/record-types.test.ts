@@ -45,7 +45,7 @@ import { parseYamlLite } from '../../../shared/core/yaml-lite'
 import { aiAskedNeedsSetting, asGiven, autoMatchesIdentity, canonicalTypeJson, compareTypeDefinitions, isCorrection, normalizeRecordTitle, normalizeTagsValue, setsRecordTitle, parseTagsValue, parseTypeFile, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type TypeDefinition } from '../../../shared/core/record-types'
 import { newRecordId, parseRecordFile } from '../../../shared/core/records'
 import { companyExtensionConflicts } from '../../../shared/core/plugin-type-upgrade'
-import { CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
+import { checkTypeFile, CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
 
 const TASK = `---
 label: タスク
@@ -704,6 +704,15 @@ describe('a field not given when a record is made (`on_create: refuse`)', () => 
       const r = parse(bad)
       expect(r.ok ? '' : r.errors.join(), bad).toContain('on_create')
     }
+  })
+
+  it('is not for the core\'s own types: their services write past the create that reads it', () => {
+    const task = (CORE_TYPE_FILES as Record<string, string>).task
+    const marked = task.replace(/^( {2}due: *\{[^\n]*?)\s*\}/m, '$1, on_create: refuse }')
+    expect(marked).not.toBe(task)
+    const r = checkTypeFile('task', marked)
+    expect(r.ok ? '' : r.errors.join()).toContain('on_create')
+    expect(checkTypeFile('task', task).ok).toBe(true)
   })
 
   it('may be added by a later version, and never taken away (a company\'s own extension included)', () => {

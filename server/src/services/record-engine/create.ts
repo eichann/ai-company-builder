@@ -82,7 +82,8 @@ export function creating(ctx: EngineContext) {
     const noAssignee = said === undefined || said === null
     const someoneElse = typeof said === 'string' && said !== member.userId
     const personalAllowed = !opened.records.typeVersions().some(t => t.name === def.name && t.source === 'plugin')
-    if (noAssignee) fields.assignee = member.userId
+    // (Never a field the type says is not given at creation: the AI said nothing of it, so nothing is added.)
+    if (noAssignee && !def.fields.assignee.onCreate) fields.assignee = member.userId
     if (rest.personal === true) return { ...rest, fields }
     if (rest.personal === undefined && !placeSaid && !someoneElse && personalAllowed) return { ...rest, personal: true, fields }
     if (placeSaid || forParent) return { ...rest, fields }
@@ -201,7 +202,7 @@ export function creating(ctx: EngineContext) {
     const b = body as Record<string, unknown>
     const opened = open(member)
     const def = opened && typeof b.type === 'string' ? currentTypes(opened.records).get(b.type)?.definition : undefined
-    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date') return body
+    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date' || def.fields.due.onCreate) return body
     if (b.fields !== undefined && (typeof b.fields !== 'object' || b.fields === null || Array.isArray(b.fields))) return body
     const fields = (b.fields ?? {}) as Record<string, unknown>
     if (fields.due !== undefined && fields.due !== null) return body
@@ -560,7 +561,11 @@ export function creating(ctx: EngineContext) {
       const meetingId = def.links.meeting?.target === 'meeting' ? links.find(l => l.name === 'meeting' && l.targetId)?.targetId ?? null : null
       if (itemKey !== null && !meetingId) return bad('key: only for a record linked to its meeting (links.meeting)', 'KEY_NEEDS_MEETING')
       if (quote !== null && !meetingId) return bad('quote: only for a record linked to its meeting (links.meeting)', 'QUOTE_NEEDS_MEETING')
-      if (quote !== null && def.fields[SLOT_FIELDS.basis]?.source === 'server' && fields[SLOT_FIELDS.basis] === undefined) fields[SLOT_FIELDS.basis] = quote
+      const basis = def.fields[SLOT_FIELDS.basis]
+      if (quote !== null && basis?.source === 'server' && fields[SLOT_FIELDS.basis] === undefined) {
+        if (basis.onCreate) { const no = notOnCreate(basis); return bad(no.error, no.code) }
+        fields[SLOT_FIELDS.basis] = quote
+      }
       let similar: { id: string; title: string } | null = null
       let slotNote: string | null = null
       if (meetingId && actor.kind === 'ai' && personalOwner === null) {
