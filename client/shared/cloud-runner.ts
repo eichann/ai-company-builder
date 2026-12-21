@@ -25,7 +25,7 @@ export type CloudRunnerConnectResult =
 export const CLOUD_RUNNER_OFFLINE_TEXT = 'サーバーに接続できませんでした。時間をおいてもう一度お試しください。'
 export const CLOUD_RUNNER_OPENED_TEXT = 'ブラウザでクラウドの画面を開きました。そこで契約をつないだら、この画面に戻ってください。'
 /** The one line of why: the login goes to the cloud's page, never to ACB. */
-export const CLOUD_RUNNER_WHY_TEXT = 'PCを閉じていても、任せた仕事をクラウドで進められるようにします。契約のログインはクラウドの画面に入れ、ACB には残りません。'
+export const CLOUD_RUNNER_WHY_TEXT = 'PCを閉じていても AI がクラウドで仕事を進められるよう、あなたの AI の契約をつなぎます（会社がクラウドで動かすことを許していれば使われます）。契約のログインはクラウドの画面に入れ、ACB には残りません。'
 
 /** The runner's names of a subscription, as the member reads them. */
 const CLI_LABEL: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' }

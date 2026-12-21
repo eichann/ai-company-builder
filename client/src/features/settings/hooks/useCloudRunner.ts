@@ -18,8 +18,12 @@ export function useCloudRunner(companyId: string) {
   /** While waiting for the browser (not connected before): when to give up. */
   const [waiting, setWaiting] = useState<{ until: number } | null>(null)
 
+  // Reads may overlap (the wait's polls, ［読み直す］): only the newest one's answer is shown.
+  const asked = useRef(0)
   const reload = useCallback(async () => {
+    const mine = ++asked.current
     const r = await getCloudRunnerStatus(companyId)
+    if (mine !== asked.current) return { success: false as const, offline: false, error: '' }
     if (r.success) { setData(r.data); setError(null) } else setError(r.error)
     return r
   }, [companyId])

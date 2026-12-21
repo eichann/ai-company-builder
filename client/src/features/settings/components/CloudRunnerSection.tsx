@@ -22,6 +22,7 @@ export function CloudRunnerSection({ companyId }: { companyId: string }) {
         </div>
       ) : (
         <Card className="space-y-3 p-5">
+          {error && <Callout tone="warning" role="alert">{error}</Callout>}
           <p data-cloud-runner-state className="text-body text-text">{view.state}</p>
           {view.details.length > 0 && (
             <ul className="list-disc space-y-0.5 pl-5 text-small text-text-muted">
