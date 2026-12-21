@@ -109,6 +109,7 @@ export function createWorkService(deps: WorkServiceDeps) {
     const own = row.userId === viewer.userId
     const reads = own ? readerOf(viewer) : null
     const inputs = reads ? row.inputs.filter(p => reads.file(p)) : []
+    const resultReader = row.result ? (reads ?? readerOf(viewer)) : null
     const cloud = own ? cloudOf(row) : null
     const progress = !own || row.progressDone === null || row.progressUnit === null ? null
       : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
@@ -125,9 +126,10 @@ export function createWorkService(deps: WorkServiceDeps) {
         drop: own && workMoveAllowed('drop', row.state),
         stop: own && workMoveAllowed('stop', row.state),
       },
-      // What the cloud made: the requester's; the checker's only while they read every folder it was made from now (the
-      // text may carry what those folders hold — Codex on the runner's works).
-      result: row.result && (own || row.inputs.every(p => readerOf(viewer).file(p))) ? row.result : null,
+      // What the cloud made: its requester's and its checker's, each only while they read every folder it was made from now
+      // (the text may carry what those folders hold — Codex on the runner's works). The run read only what both read
+      // (adapters/company-files.ts `runnerCompanyFiles`), so a private folder below those folders never reaches the checker.
+      result: row.result && resultReader && row.inputs.every(p => resultReader.file(p)) ? row.result : null,
       version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt,
     }
   }
@@ -437,8 +439,26 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (member === null) return null
       const seen = view(row, member)
       if (seen.inputsHidden > 0) return null
+      // Its checker (if another) is to read what the run makes: one who left or does not read every folder now would never
+      // see it, and the runner reads only what they read too — no turn either (Codex on this PR).
+      if (row.checkerId !== row.userId) {
+        const checker = deps.memberOf?.(companyId, row.checkerId) ?? null
+        if (checker === null) return null
+        const checkerReads = readerOf(checker)
+        if (!row.inputs.every(p => checkerReads.file(p))) return null
+      }
       const progress = row.progressDone === null ? null : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
       return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress }
+    },
+
+    /**
+     * Who will read what the cloud makes of this work — its requester, then its checker if another — while the cloud holds it
+     * under this hold id (else null). The runner reads only what all of them read now (cloud-runs.ts `workFiles`).
+     */
+    cloudReaders(companyId: string, workId: string, leaseId: string): string[] | null {
+      const row = cloudHeld(companyId, workId, leaseId)
+      if (!row) return null
+      return row.checkerId === row.userId ? [row.userId] : [row.userId, row.checkerId]
     },
 
     /** The cloud finished (the work waits for its checker) or gave it back (it waits again with what is saved). */
