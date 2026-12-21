@@ -592,8 +592,7 @@ describe('外への書き込みが途中で切れた・重なった時も、外�
 
   it('作ったものの取り消しも、それへの届いたか分からない書き込みが残る間は送らない', async () => {
     const deal = '1000000004' // used by no other test: it is archived here
-    const { sqlitePluginRepository } = await import('../../src/adapters/sqlite/plugins')
-    const repo = sqlitePluginRepository(db, CO)
+    const repo = (await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db).forCompany(CO).plugins
     const base = repo.operation(await lostWrite('取り消しの前'))!
     ageOut(base.id)
     const on = { ...base, externalId: deal, recordId: recordOf(deal), createdAt: ts() }
@@ -612,8 +611,7 @@ describe('外への書き込みが途中で切れた・重なった時も、外�
 
   it('終わっていない書き込みは、同じ相手に1つしか控えに入らない（DB の決まり）', async () => {
     const lost = await lostWrite('1つだけ')
-    const { sqlitePluginRepository } = await import('../../src/adapters/sqlite/plugins')
-    const repo = sqlitePluginRepository(db, CO)
+    const repo = (await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db).forCompany(CO).plugins
     const row = { ...repo.operation(lost)!, state: 'pending' as const }
     expect(repo.insertOpenOperation({ ...row, id: 'op-second' })).toBe(false)
     expect(repo.operation('op-second')).toBeNull()

@@ -7,6 +7,7 @@
  * company.
  */
 import type Database from 'better-sqlite3'
+import { UNSETTLED_WRITE_STATES } from '../../../shared/core/send-outcome'
 import type { ExternalLinkRow, PluginPolicyAckRow, PluginHistoryRow, PluginInstallRow, PluginMappingRow, PluginOperationRow, PluginRepository } from '../../ports/plugins'
 
 const OP_COLUMNS = `id, plugin_id, operation, plugin_version, fingerprint, mapping_version, connection_id, account_id, object, external_id, record_id,
@@ -52,7 +53,7 @@ type HistoryRow = { id: string; plugin_id: string; action: string; at: string; b
 const toHistory = (r: HistoryRow): PluginHistoryRow => ({ id: r.id, pluginId: r.plugin_id, action: r.action, at: r.at, by: r.by_user, change: r.change })
 
 /** The states of an update that is not settled yet (it may hold up the next write to its object). */
-const UNSETTLED = "'pending', 'sent-unknown', 'external-ok'"
+const UNSETTLED = UNSETTLED_WRITE_STATES.map(s => `'${s}'`).join(', ')
 
 export function sqlitePluginRepository(conn: Database.Database, companyId: string): PluginRepository {
   const addHistory = (h: PluginHistoryRow) => conn.prepare(

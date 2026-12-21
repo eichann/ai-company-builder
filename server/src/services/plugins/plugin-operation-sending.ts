@@ -8,7 +8,7 @@
  * update is read back (`observed` when the intended values are there), a lost
  * create is looked up by its correlation value, a lost archive by its `get`.
  */
-import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
+import { mayHaveLeft, sendOutcomeOf, unsettledWrite } from '../../../shared/core/send-outcome'
 import { externalToAcb, moneyPropertiesNotWholeYen, type AcbValue, type ExternalProperties, type PluginOperation } from '../../../shared/core/plugins'
 import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { PluginOperationRow } from '../../ports/plugins'
@@ -123,13 +123,14 @@ export function createOperationSending(
   function settleRead(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, outside: { id: string; properties: ExternalProperties }): PluginOperationRow {
     const repo = companyData.forCompany(companyId).plugins
     const copied = importer.applyOne(companyId, plugin, op.accountId, op.object, outside, {}, null) !== null
-    if (op.state !== 'external-ok' && op.state !== 'pending' && op.state !== 'sent-unknown') return op
+    const standing = unsettledWrite(op.state)
+    if (standing === null) return op
     const written = JSON.parse(op.written) as Record<string, string>
     const previous = JSON.parse(op.previous) as Record<string, string>
     const now = rawOf(outside.properties, Object.keys(written))
     const unread = Object.keys(written).some(p => outside.properties[p] === undefined && previous[p] !== '')
     const there = !unread && sameOutside(plugin, op.object, written, now)
-    if (op.state === 'external-ok') {
+    if (standing === 'accepted') {
       if (copied && there) {
         repo.updateOperation(op.id, { state: 'applied' }, clock.now())
         if (op.undoOf) repo.updateOperation(op.undoOf, { undoneBy: op.id }, clock.now())

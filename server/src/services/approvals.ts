@@ -72,6 +72,7 @@ import { createSourceSlots, type SourceSlots } from './source-slots'
 import type { OutsideWords } from './outside-words'
 import { implementsInterface } from '../../shared/core/record-types'
 import type { Role } from '../../shared/core/roles'
+import { storedWriteOutcome } from '../../shared/core/send-outcome'
 
 const TYPE = 'approval'
 export const APPROVAL_NOT_FOUND = { error: '承認のお願いが見つかりません', code: 'APPROVAL_NOT_FOUND' }
@@ -1052,8 +1053,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           return result
         }
         const operation = result.value
-        // `external-ok`: the outside system accepted it; only ACB's copy is behind. The request is approved, not failed.
-        if (operation.state !== 'applied' && operation.state !== 'external-ok') {
+        // Accepted by the outside system, also when only ACB's copy is behind: the request is approved, not failed.
+        if (storedWriteOutcome('plugin-write', operation.state).state !== 'sent') {
           const t = settle('mark_failed', { result_operation_id: operation.id }, reason, false)
           if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
         } else {

@@ -61,6 +61,7 @@
  */
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { acbToExternal, externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import { unsettledWrite } from '../../../shared/core/send-outcome'
 import type { SimilarRecords } from '../../../shared/types/approvals'
 import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
@@ -259,8 +260,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (!op) return opNotFound()
       if (op.actorId !== member.userId && !FULL_ACCESS_ROLES.has(member.role)) return refuse('forbidden', '自分の変更か、管理者だけが確かめられます', { code: 'NOT_ALLOWED' })
       const kind = kindOf(op)
-      // `pending` / `external-ok` left by a server that stopped, or by a record that could not be written: looked at too.
-      const settledAlready = (o: PluginOperationRow) => !(o.state === 'sent-unknown' || (kind !== 'create' && (o.state === 'pending' || o.state === 'external-ok')))
+      // An update left by a server that stopped, or one the record could not be written for: looked at too.
+      const settledAlready = (o: PluginOperationRow) => (kind === 'create' ? o.state !== 'sent-unknown' : unsettledWrite(o.state) === null)
       if (settledAlready(op)) return ok({ operation: view(member.companyId, op) })
       const active = await plugins.active(member.companyId, pluginId, { collectingFacts: true })
       if (!active.ok) return conflict(words(member.companyId, pluginId).cannotRead, 'PLUGIN_NOT_ACTIVE', { problem: active.problem })
