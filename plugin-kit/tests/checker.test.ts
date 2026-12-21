@@ -68,8 +68,8 @@ test('package: a folder name that is not <id>@<version>', () => {
 })
 
 test('dead-end: a state no action leaves', () => {
-  // Without take_back and finish_after_meeting nothing leaves after_meeting.
-  const r = variant({ 'types/deal.md': [[/^ {2}finish_after_meeting:.*\n/m, ''], [/^ {2}take_back:.*\n/m, '']] })
+  // Without take_back and the AI's two actions nothing leaves after_meeting.
+  const r = variant({ 'types/deal.md': [[/^ {2}finish_after_meeting:.*\n/m, ''], [/^ {2}cannot_reflect:.*\n/m, ''], [/^ {2}take_back:.*\n/m, '']] })
   assert.ok(errors(r.findings, 'dead-end').some(f => f.where.includes('after_meeting')))
 })
 
