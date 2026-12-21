@@ -12,6 +12,7 @@ vi.mock('../../src/lib/auth', () => ({
 }))
 import { db, initDatabase } from '../../src/db'
 import { createServices } from '../../src/composition'
+import { sqliteWorks } from '../../src/adapters/sqlite/works'
 import { fakeCloudRunnerStarter } from '../helpers/fake-cloud-runner-starter'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
@@ -101,6 +102,8 @@ describe('確かめが要る任せた仕事（確かめる人が別の人）は�
     db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, id)
     db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(owner.userId, CO, id)
     ok(await recordEngine.act(owner, human(owner.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+    // The checker changing the finished やること (its tags) is no check either.
+    ok(await recordEngine.act(bob, human(bob.userId), id, 'set_tags', { expectedVersion: taskState(id).version, args: { tags: ['あとで'] } }))
     await works.sweep(CO)
     expect(ok(works.get(alice, w.id)).state).toBe('check')
     ok(await recordEngine.act(bob, human(bob.userId), id, 'reopen', { expectedVersion: taskState(id).version }))
@@ -118,6 +121,16 @@ describe('確かめが要る任せた仕事（確かめる人が別の人）は�
     expect(taskState(id).state).toBe('todo')
     await works.sweep(CO)
     expect(taskIdOf(w.id)).toBe(id)
+  })
+
+  it('見回りは1ページぶんで止まらず、後ろの仕事まで見る', async () => {
+    const ids = [await finished(bob.userId), await finished(bob.userId), await finished(bob.userId)].map(w => w.id)
+    const store = sqliteWorks(db)
+    db.prepare('UPDATE ai_works SET check_task_id = NULL WHERE company_id = ? AND id IN (?, ?, ?)').run(CO, ...ids)
+    const seen: string[] = []
+    for (let page = store.checksNotAsked(CO, 1); page.length > 0; page = store.checksNotAsked(CO, 1, page[0])) seen.push(page[0].id)
+    expect(seen).toEqual(expect.arrayContaining(ids))
+    expect(new Set(seen).size).toBe(seen.length)
   })
 
   it('ほかの人に見てもらっている途中のやることも、仕事が止まれば下がる', async () => {

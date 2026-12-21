@@ -34,7 +34,7 @@ import type { CompanyDataSource } from '../../ports/company-data'
 import type { MembershipRepository } from '../../ports/memberships'
 import type { Transactions } from '../../ports/transactions'
 import type { RunSubjects } from '../../ports/run-subjects'
-import type { WorkCheckTaskWriter, WorkCloudHandoff, WorkRepository, WorkRow } from '../../ports/works'
+import type { WorkCheckTaskWriter, WorkCloudHandoff, WorkPageEnd, WorkRepository, WorkRow } from '../../ports/works'
 import { WORK_CHECK_ACTOR } from '../../../shared/core/core-types'
 import { newRecordId } from '../../../shared/core/records'
 import { memberNow, type Member } from '../access'
@@ -74,8 +74,10 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => new Promise((r
  */
 const checkPurpose = (goal: string) =>
   `AI に任せた仕事ができあがりました。スマホのページの「確かめる仕事」でできたものを読み、よければこのやることを完了にしてください。\n\n頼まれた内容：${goal.length <= 300 ? goal : `${goal.slice(0, 300)}…`}`
-/** At most this many works without their やること are looked at by one sweep. */
-const CHECKS_MAX = 1000
+/** Every work of a query read a page at a time (works nothing can be done for never hide the ones behind them). */
+function* everyPage(read: (limit: number, after: WorkPageEnd | null) => WorkRow[]): Generator<WorkRow> {
+  for (let page = read(SWEEP_MAX, null); page.length > 0; page = read(SWEEP_MAX, page[page.length - 1])) yield* page
+}
 
 /** How many works a list answers. */
 export const WORKS_LISTED = 100
@@ -317,7 +319,7 @@ export function createWorkService(deps: WorkServiceDeps) {
    * finished it (their own AI at their request counts as them; someone it was handed to does not: they may not even read it).
    */
   function checked(row: WorkRow): void {
-    const task = row.checkTaskId ? deps.companyData.forCompany(row.companyId).records.ledger(row.checkTaskId).filter(e => e.toState === 'done').at(-1) : undefined
+    const task = row.checkTaskId ? deps.companyData.forCompany(row.companyId).records.ledger(row.checkTaskId).filter(e => e.toState === 'done' && e.fromState !== 'done').at(-1) : undefined
     if (task?.actorId !== row.checkerId) return
     if (works.move(row.companyId, row.id, row.version, ['check'], { state: 'done' }, clock.now())) deps.log.info('works', 'A work was checked', { work: logId(row.id) })
   }
@@ -471,7 +473,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         }
       }
       // A finished work whose checker's やること was not made (its write failed, or their switch was off then): asked now.
-      for (const row of works.checksNotAsked(companyId, CHECKS_MAX)) {
+      for (const row of everyPage((limit, after) => works.checksNotAsked(companyId, limit, after))) {
         const ask = () => {
           const id = askCheck(row)
           if (id !== null && !works.move(companyId, row.id, row.version, ['check'], { checkTaskId: id }, clock.now())) throw new Error('work check: the work moved')
@@ -479,7 +481,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         try { if (deps.transactions) deps.transactions.run(ask); else ask() } catch { /* it moved meanwhile: looked at again */ }
       }
       // A check that ended while the work missed it (the process stopped between the two): the work is done now.
-      for (const row of works.checkedElsewhere(companyId, SWEEP_MAX)) checked(row)
+      for (const row of everyPage((limit, after) => works.checkedElsewhere(companyId, limit, after))) checked(row)
       // A run's lease that ran out: the work waits again (the next claim takes the same run over, its generation raised).
       const nowMs = clock.nowMs()
       for (const row of works.runningWithoutHold(companyId, SWEEP_MAX)) {
@@ -497,14 +499,8 @@ export function createWorkService(deps: WorkServiceDeps) {
       // Every waiting work is looked at, a page at a time (works nothing can run never hide the ones behind them), each once: a
       // refused one goes to the end of the line and is not asked again in this sweep.
       const seen = new Set<string>()
-      let page = works.cloudCandidates(companyId, SWEEP_MAX)
-      for (let i = 0; page.length > 0 && asked < OFFERS_PER_SWEEP; i++) {
-        if (i === page.length) {
-          page = works.cloudCandidates(companyId, SWEEP_MAX, page[page.length - 1])
-          i = -1
-          continue
-        }
-        const listed = page[i]
+      for (const listed of everyPage((limit, after) => works.cloudCandidates(companyId, limit, after))) {
+        if (asked >= OFFERS_PER_SWEEP) break
         if (seen.has(listed.id)) continue
         seen.add(listed.id)
         // Read again now (an earlier offer's await may have let it be stopped or taken meanwhile).

@@ -5,7 +5,7 @@
 import type Database from 'better-sqlite3'
 import { AI_RUN_PERSON_STATES } from '../../../shared/core/ai-runs'
 import { WORK_CLOUD_WAITS, type WorkCloudWait } from '../../../shared/core/works'
-import type { WorkChange, WorkRepository, WorkRow } from '../../ports/works'
+import type { WorkChange, WorkPageEnd, WorkRepository, WorkRow } from '../../ports/works'
 
 const COLUMNS = 'company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner, lease_until, lease_id, progress_done, progress_total, progress_unit, progress_step, result, cloud_wait, check_task_id, version, created_at, updated_at'
 type DbRow = {
@@ -37,6 +37,10 @@ const CHANGE_COLUMNS = {
 
 export function sqliteWorks(conn: Database.Database): WorkRepository {
   const many = (sql: string, ...args: unknown[]) => (conn.prepare(sql).all(...args) as DbRow[]).map(toRow)
+  /** The rest of a query read a page at a time, after `after` (oldest change first). */
+  const page = (after: WorkPageEnd | null | undefined) => ({
+    sql: `${after ? 'AND (updated_at > ? OR (updated_at = ? AND id > ?)) ' : ''}ORDER BY updated_at, id LIMIT ?`, args: after ? [after.updatedAt, after.updatedAt, after.id] : [],
+  })
   return {
     insert(row) {
       conn.prepare(`INSERT INTO ai_works (company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner,
@@ -67,14 +71,13 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'waiting' AND place <> 'pc' AND kind = 'company'
         AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ai_works.company_id AND r.subject_kind = 'work' AND r.record_id = ai_works.id
           AND r.closed_at IS NULL AND r.state IN (${AI_RUN_PERSON_STATES.map(() => '?').join(', ')}))
-        ${after ? 'AND (updated_at > ? OR (updated_at = ? AND id > ?))' : ''}
-        ORDER BY updated_at, id LIMIT ?`, companyId, ...AI_RUN_PERSON_STATES, ...(after ? [after.updatedAt, after.updatedAt, after.id] : []), limit),
+        ${page(after).sql}`, companyId, ...AI_RUN_PERSON_STATES, ...page(after).args, limit),
     byCheckTask: (companyId, taskId) => many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND check_task_id = ? LIMIT 1`, companyId, taskId)[0] ?? null,
-    checksNotAsked: (companyId, limit) =>
-      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'check' AND check_task_id IS NULL AND checker_id <> user_id ORDER BY updated_at, id LIMIT ?`, companyId, limit),
-    checkedElsewhere: (companyId, limit) =>
+    checksNotAsked: (companyId, limit, after) =>
+      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'check' AND check_task_id IS NULL AND checker_id <> user_id ${page(after).sql}`, companyId, ...page(after).args, limit),
+    checkedElsewhere: (companyId, limit, after) =>
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'check' AND check_task_id IN
-        (SELECT record_id FROM record_state WHERE company_id = ? AND state = 'done') ORDER BY updated_at, rowid LIMIT ?`, companyId, companyId, limit),
+        (SELECT record_id FROM record_state WHERE company_id = ? AND state = 'done') ${page(after).sql}`, companyId, companyId, ...page(after).args, limit),
     openCount(companyId, userId) {
       return (conn.prepare("SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND user_id = ? AND state IN ('draft', 'waiting', 'running', 'check')").get(companyId, userId) as { n: number }).n
     },
