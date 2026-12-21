@@ -10,9 +10,9 @@ export function sqliteComputeConfirmations(conn: Database.Database): ComputeConf
   let insert: Database.Statement | null = null
   return {
     keep: r => {
-      insert ??= conn.prepare(`INSERT INTO compute_confirmations (company_id, plugin_id, plugin_version, name, answer, user_id, op, target, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      insert.run(r.companyId, r.pluginId, r.pluginVersion, r.name, r.answer, r.userId, r.op, r.target, r.at)
+      insert ??= conn.prepare(`INSERT INTO compute_confirmations (company_id, plugin_id, plugin_version, name, input, answer, user_id, op, target, target_version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      insert.run(r.companyId, r.pluginId, r.pluginVersion, r.name, r.input, r.answer, r.userId, r.op, r.target, r.targetVersion, r.at)
     },
   }
 }

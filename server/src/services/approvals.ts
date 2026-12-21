@@ -59,7 +59,7 @@ import { logError, logId, logCode } from '../lib/error-log'
 import type { Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
 import { approveShown, approvedText } from './approved-content'
-import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { ok, refuse, type InWrite, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
@@ -598,7 +598,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     },
 
     /** Make (or find the identical pending) approval request for an operation. Body as the operation's, plus `basis?: { meetingId?, quote? }`. */
-    async request(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<ApprovalRequested>> {
+    async request(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, inWrite?: InWrite): Promise<Outcome<ApprovalRequested>> {
       // The AI emergency stop stops requests made by the AI too (people's still work; design §4-5):
       // prepareApproval refuses it (ACB_STOPPED), as the AI's token does as a whole.
       const prepared = await operations.prepareApproval(member, actor, pluginId, recordId, operation, body)
@@ -688,6 +688,9 @@ export function createApprovalService(deps: ApprovalDeps) {
             note: '承認をお願いしました',
           })
           if (!made.ok) { failure = writeFailure(made); throw new Error('not-created') }
+          // What the caller holds in the same write (a confirmed answer): refused → no request is made.
+          const held = inWrite?.(id) ?? null
+          if (held) { failure = held; throw new Error('refused-in-write') }
         })
       } catch (err) {
         if (failure) return failure

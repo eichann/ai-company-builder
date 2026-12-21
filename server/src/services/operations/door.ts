@@ -36,7 +36,7 @@ import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../sh
 import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
 import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
-import { COMPUTE_LIMITS, computeInputOf, computeInputProblem, runTable, type ComputeRows, type PluginCompute } from '../../../shared/core/plugin-compute-declaration'
+import { COMPUTE_LIMITS, computeInputOf, computeInputProblem, runTable, type ComputeInput, type ComputeRows, type PluginCompute } from '../../../shared/core/plugin-compute-declaration'
 import { runCompute } from '../../../shared/core/plugin-compute-run'
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import type { ComputeConfirmation, ComputeConfirmations, ComputeSandbox } from '../../ports/compute'
@@ -44,7 +44,7 @@ import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { WorkSource } from '../../../shared/core/works'
 import type { Member } from '../access'
-import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { ok, refuse, type InWrite, type Outcome } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { ActorInput } from '../record-engine'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
@@ -77,12 +77,13 @@ export interface OperationsDoorDeps {
   /** The core's place check before a create (record-engine/create.ts `checkPlace`: a folder that is there and placeable). */
   checkPlace(member: Member, body: unknown): Promise<Outcome<null>>
   /** The core's create as `member`, with the id chosen here (record-engine/create.ts `create`). */
-  create(member: Member, actor: ActorInput, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }>
+  create(member: Member, actor: ActorInput, body: unknown, chosen: { id: string }, inWrite?: InWrite): Outcome<{ record: RecordSummary }>
   /** The membership now (null = no longer a member): read again after the grant's await (second authorization review #3). */
   memberNow: (companyId: string, userId: string) => Member | null
-  act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
+  /** `inWrite`: held in the action's own transaction, after its write (services/outcome.ts). */
+  act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, inWrite?: InWrite): Promise<Outcome<unknown>>
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
-  requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>>
+  requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, inWrite?: InWrite): Promise<Outcome<unknown>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
   /** Where a 業務の関数's file runs (adapters/compute-sandbox.ts: QuickJS, no host functions, limits). */
@@ -131,7 +132,7 @@ const unreachable = (x: never): never => { throw new Error(`unknown source: ${St
 
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 /** A 業務の関数's answer now; for a function, the rows it ran on (canonical JSON) — null for a table, which reads none. */
-type Computed = { c: PluginCompute; answer: Record<string, unknown>; rows: string | null }
+type Computed = { name: string; c: PluginCompute; input: ComputeInput; answer: Record<string, unknown>; rows: string | null }
 /** Ids asked per query when looking for names (the records query's `in` takes 50). */
 const NAMES_PER_QUERY = 50
 
@@ -332,7 +333,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       const problem = computeInputProblem(c, input)
       if (problem !== null) return refuse('bad-request', problem, { code: 'COMPUTE_INPUT' })
       const values = input as Record<string, unknown> | undefined
-      if (c.rule.kind === 'table') return ok({ c, answer: runTable(c.rule, computeInputOf(c, values)), rows: null })
+      const given = computeInputOf(c, values)
+      if (c.rule.kind === 'table') return ok({ name: name as string, c, input: given, answer: runTable(c.rule, given), rows: null })
       const rows = rowsFor(c)
       if (!rows.ok) return rows
       const ran = await runCompute(c, values, rows.value, own(plugin.functions, c.rule.file) ?? null, deps.compute.run)
@@ -344,7 +346,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       if (!again.ok) return again
       if (canonicalJson(again.value) !== canonicalJson(rows.value)) return refuse('conflict', '計算している間に記録が変わりました。もう一度確かめてください', { code: 'COMPUTE_CHANGED' })
       if (!ran.ok) return refuse('conflict', ran.message, { code: 'COMPUTE_FAILED' })
-      return ok({ c, answer: ran.answer, rows: canonicalJson(rows.value) })
+      return ok({ name: name as string, c, input: given, answer: ran.answer, rows: canonicalJson(rows.value) })
     }
     /**
      * A confirmation (`computed: { name, input?, answer }` on an action, a create or an approval request): the answer
@@ -365,25 +367,28 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       return now
     }
     /**
-     * Right before a write, with no await until it starts: what a confirmed function read is still what the caller
-     * reads (else the answer it confirmed rests on records that changed meanwhile). A table reads nothing.
+     * What a confirmation holds in the write's own transaction (owner decision 12/21, concept audit 2-3): compared again
+     * there, with no await between the comparison and the write — a table answers again from the same values; a
+     * function (pure, run in the sandbox before) is the same answer when the rows it ran on are still what the caller
+     * reads — then the answer kept with what was written. Changed: the write rolls back and nothing is kept. A failure
+     * to keep rolls the write back too, so a record is never changed without its confirmation, nor the other way.
      */
-    const changedSince = (done: Computed | null): Refusal | null => {
-      if (done === null || done.rows === null) return null
-      const member = deps.memberNow(caller.member.companyId, caller.member.userId)
-      const now = member ? rowsFor(done.c, member) : refused()
-      return now.ok && canonicalJson(now.value) === done.rows ? null
-        : refuse('conflict', `「${done.c.label}」が読んだ記録が、確かめた後で変わりました。画面でもう一度確かめてから押してください`, { code: 'COMPUTE_CHANGED' })
-    }
-    /**
-     * Keep a confirmed answer with what it was confirmed for: in the same synchronous stretch as the write's answer,
-     * and only when something was changed, made or asked (an unchanged action or an existing request keeps nothing).
-     */
-    const keep = (done: Computed, op: ComputeConfirmation['op'], target: string, as: Member) => {
-      const name = Object.entries(plugin.manifest.compute ?? {}).find(([, c]) => c === done.c)?.[0] ?? ''
+    const holdIn = (done: Computed | null, op: ComputeConfirmation['op']): InWrite | undefined => done === null ? undefined : target => {
+      const changed = refuse('conflict', `「${done.c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, { code: 'COMPUTE_CHANGED' })
+      const as = deps.memberNow(caller.member.companyId, caller.member.userId)
+      if (!as) return refused()
+      if (done.c.rule.kind === 'table') {
+        if (canonicalJson(runTable(done.c.rule, done.input)) !== canonicalJson(done.answer)) return changed
+      } else {
+        const now = rowsFor(done.c, as)
+        if (!now.ok || canonicalJson(now.value) !== done.rows) return changed
+      }
+      const written = op === 'approval' ? null : deps.records.get(as, target)
       deps.confirmations.keep({
-        companyId: as.companyId, pluginId: plugin.id, pluginVersion: plugin.version, name, answer: canonicalJson(done.answer), userId: as.userId, op, target, at: deps.now(),
+        companyId: as.companyId, pluginId: plugin.id, pluginVersion: plugin.version, name: done.name, input: canonicalJson(done.input),
+        answer: canonicalJson(done.answer), userId: as.userId, op, target, targetVersion: written?.ok ? written.value.record.version : null, at: deps.now(),
       })
+      return null
     }
     // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
     const read: ReadTools = {
@@ -448,11 +453,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         const detail = recordOf(recordId)
         if (!detail) return refused()
         // The action's `via` is the engine's to check (one rule for every caller); its refusal is the one answer here.
-        const stale = changedSince(confirmed?.ok ? confirmed.value : null)
-        if (stale) return stale
-        const r = await deps.act(caller.member, caller.actor, detail.record.id, action, body)
-        // Kept when the change was made: answered, or done although the answer is refused (the engine's `effect`).
-        if (confirmed?.ok && ((r.ok && (r.value as { entry?: unknown }).entry) || (!r.ok && r.effect?.state === 'done'))) keep(confirmed.value, 'act', detail.record.id, caller.member)
+        const r = await deps.act(caller.member, caller.actor, detail.record.id, action, body, holdIn(confirmed?.ok ? confirmed.value : null, 'act'))
         if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
         // Asked again after that await, then once more with no await before the answer is built from it (the links
         // checked below read records as this membership).
@@ -524,10 +525,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         if (!placed.ok) return placed
         const again = recordOf(id, held.member)
         if (again) return ok({ record: handedRecord(again.record, fieldsOf(body.type)), reused: true as const })
-        const stale = changedSince(confirmed?.ok ? confirmed.value : null)
-        if (stale) return stale
-        const made = deps.create(held.member, caller.actor, engineBody, { id })
-        if (confirmed?.ok && made.ok) keep(confirmed.value, 'create', id, held.member)
+        const made = deps.create(held.member, caller.actor, engineBody, { id }, holdIn(confirmed?.ok ? confirmed.value : null, 'create'))
         // Already there but not the screen's to read (or removed): nothing made, nothing told.
         if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
         // Nothing was awaited since the grant and the membership were read again: the record as the person reads it now.
@@ -550,11 +548,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
           target = detail.record.id
         }
         // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
-        const stale = changedSince(confirmed?.ok ? confirmed.value : null)
-        if (stale) return stale
-        const r = await deps.requestApproval(caller.member, caller.actor, plugin.id, target, operation, input)
-        const asked = r.ok ? (r.value as { approval?: { id?: unknown }; existing?: unknown }) : null
-        if (confirmed?.ok && asked && asked.existing !== true && typeof asked.approval?.id === 'string') keep(confirmed.value, 'approval', asked.approval.id, caller.member)
+        const r = await deps.requestApproval(caller.member, caller.actor, plugin.id, target, operation, input, holdIn(confirmed?.ok ? confirmed.value : null, 'approval'))
         if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
         const held = await stillNow(target)
         if (!held) return refused()

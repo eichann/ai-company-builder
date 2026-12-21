@@ -1047,10 +1047,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
       holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
       checkPlace: (m, b) => recordEngine.checkPlace(m, b),
-      create: (m, actor, b, chosen) => recordEngine.create(m, actor, b, chosen),
+      create: (m, actor, b, chosen, inWrite) => recordEngine.create(m, actor, b, chosen, inWrite),
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
-      act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
-      requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
+      act: (m, actor, recordId, action, b, inWrite) => recordEngine.act(m, actor, recordId, action, b, inWrite),
+      requestApproval: (m, actor, pluginId, recordId, operation, b, inWrite) => approvals.request(m, actor, pluginId, recordId, operation, b, inWrite),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
       compute: quickJsSandbox,
