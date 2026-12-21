@@ -42,13 +42,16 @@ function plugin(): { dir: string; data: string } {
 hands:
   bridge:
     job: {}
-    work_entry: { create: { fields: [member, hours, work_date, memo], links: [job], place: company } }
+    work_entry: { create: { fields: [member, hours, work_date, memo, kind_of], links: [job], place: company } }
 
 ui:
 `]])
   edit('types/work_entry.md', [
     ['  work_date: {', '  memo:      { label: メモ, kind: text, source: server }\n  detail:    { label: くわしく, kind: long_text, source: server }\n  checked_by: { label: 確かめた人, kind: person, source: server, on_create: refuse }\n  kind_of:   { label: 種類, kind: choice, options: [making, meeting], source: server }\n  started:   { label: 始めた時刻, kind: datetime, source: server }\n  work_date: {'],
-    ['actions:\n', `actions:
+    ['actions:\n', `rules:
+  meeting_said: { when: { kind_of: meeting }, need: { memo: { filled: true }, started: { filled: true } }, say: 打ち合わせは、メモと始めた時刻を入れてください }
+actions:
+  set_kind:  { label: 種類, from: [recorded], who: [member], args: { kind_of: choice, memo: text }, optional: [memo], via: [screen, plugin] }
   fix_all:   { label: 直す, from: [recorded], who: [member], args: { memo: text, detail: long_text, kind_of: choice, started: datetime, work_date: date }, via: [screen, plugin] }
   fix_some:  { label: 一部だけ直す, from: [recorded], who: [member], args: { memo: text, work_date: date }, optional: [memo, work_date], via: [screen, plugin] }
   hand_over: { label: 渡す, from: [recorded], who: [member], args: { member: person }, via: [screen, plugin] }
@@ -75,7 +78,7 @@ before(async () => {
 }, { timeout: 180_000 })
 after(async () => { await real?.close(); rmSync(home, { recursive: true, force: true }) })
 
-interface Answer { status: number; value: unknown; code: string | null; error: string | null }
+interface Answer { status: number; value: unknown; code: string | null; error: string | null; unmet?: unknown }
 const versionIn = (a: Answer): number => {
   assert.equal(a.status, 200, JSON.stringify(a))
   return (a.value as { record: { version: number } }).record.version
@@ -86,11 +89,11 @@ async function kitCall(as: string, op: PluginBridgeOp, args: Record<string, unkn
   kit.viewAs(as)
   const r = await kit.call(op, args)
   return r.ok ? { status: r.value.status, value: r.value.value, code: null, error: null }
-    : { status: STATUS[r.kind], value: null, code: r.body.code ?? null, error: r.body.error }
+    : { status: STATUS[r.kind], value: null, code: r.body.code ?? null, error: r.body.error, unmet: (r.body as { unmet?: unknown }).unmet }
 }
 async function realCall(as: string, op: PluginBridgeOp, args: Record<string, unknown>): Promise<Answer> {
   const r = await real.as(as)('POST', `/api/companies/${real.companyId}/plugin-bridge`, { pluginId: real.pluginId, version: '0.1.0', op, args: toReal(args) })
-  return r.status < 300 ? { status: r.status, value: fromReal(r.data), code: null, error: null } : { status: r.status, value: null, code: r.body?.code ?? null, error: r.body?.error ?? null }
+  return r.status < 300 ? { status: r.status, value: fromReal(r.data), code: null, error: null } : { status: r.status, value: null, code: r.body?.code ?? null, error: r.body?.error ?? null, unmet: r.body?.unmet }
 }
 
 const swap = (v: unknown, table: Record<string, string>): unknown => typeof v === 'string' ? table[v] ?? v
@@ -162,6 +165,9 @@ test('一覧の読み方：下見と本物で、答えも断りも同じ', async
 
 /** Actions in order (they change the record): who, the call, how many versions past the start the screen saw. */
 const ACTS: Array<[string, Record<string, unknown>, number]> = [
+  // A rule of the type: what is missing is said the same, all at once.
+  ['u-aoyama', act('set_kind', { args: { kind_of: 'meeting' } }), 0],
+  ['u-aoyama', act('set_kind', { args: { kind_of: 'meeting', memo: 'ひとこと' } }), 0],
   ['u-aoyama', act('fix_hours', { args: { hours: 'x' } }), 0],
   ['u-aoyama', act('fix_hours', { args: {} }), 0],
   ['u-aoyama', act('fix_hours', { args: { hours: 5, more: 1 } }), 0],
@@ -190,12 +196,15 @@ const ACTS: Array<[string, Record<string, unknown>, number]> = [
 
 test('記録の操作：下見と本物で、答えも、操作の後の記録も同じ', async () => {
   const differ: string[] = []
+  const refusedByRule: string[] = []
   for (const [as, args, seen] of ACTS) {
     const r = await both(as, 'records.act', args, seen)
+    if (r.real.unmet) refusedByRule.push(...(r.real.unmet as Array<{ missing: Array<{ field: string; here: boolean }> }>).flatMap(u => u.missing.map(m => `${m.field}:${m.here}`)))
     const now = await recordOf(W1)
     try { assert.deepEqual(r.kit, r.real); assert.deepEqual(now.kit, now.real) } catch (e) { differ.push(`${JSON.stringify(args).slice(0, 120)}\n${(e as Error).message.slice(0, 900)}`) }
   }
   assert.equal(differ.length, 0, `${differ.length} differ:\n${differ.join('\n\n')}`)
+  assert.deepEqual(refusedByRule, ['memo:true', 'started:false', 'started:false'])
   // The record just changed comes first in a list asked in no order (this one is third by its id).
   const third = 'work_entry-000003'
   await both('u-kitano', 'records.act', { recordId: third, action: 'fix_hours', args: { hours: 8 } }, 0)
@@ -207,6 +216,7 @@ test('記録の操作：下見と本物で、答えも、操作の後の記録�
 /** Creates in order: `requestId` again is the same record. */
 const entry = (rest: Record<string, unknown> = {}) => ({ type: 'work_entry', title: '打ち合わせ', requestId: 'req-kvr-00001', links: { job: 'job-000001' }, ...rest })
 const CREATES: Array<Record<string, unknown>> = [
+  entry({ fields: { kind_of: 'meeting', memo: 'ひとこと' } }),
   entry({ title: '  ' }), entry({ fields: { hours: '3' } }), entry({ fields: { member: 'u-nobody' } }), entry({ fields: { work_date: '2026-02-31' } }), entry({ fields: { memo: 'x'.repeat(501) } }),
   entry({ fields: { detail: 'x' } }), entry({ fields: { checked_by: 'u-aoyama' } }), entry({ links: { job: 'job-999999' } }), entry({ folder: '営業部' }),
   entry({ fields: { member: 'u-aoyama', hours: 1, memo: null } }), entry({ fields: { member: 'u-aoyama', hours: 2 } }),
@@ -222,6 +232,7 @@ test('記録を作る：下見と本物で、答えも断りも同じ', async ()
   }
   for (const args of CREATES) {
     const r = await both('u-aoyama', 'records.create', args)
+    if (r.real.unmet) assert.deepEqual((r.real.unmet as Array<{ missing: Array<{ field: string; here: boolean }> }>)[0].missing.map(m => [m.field, m.here]), [['started', false]], 'the screen may not give it')
     try { assert.deepEqual({ ...r.kit, value: madeAs(r.kit.value, 'kit') }, { ...r.real, value: madeAs(r.real.value, 'real') }) } catch (e) { differ.push(`${JSON.stringify(args).slice(0, 140)}\n${(e as Error).message.slice(0, 900)}`) }
   }
   assert.equal(differ.length, 0, `${differ.length} differ:\n${differ.join('\n\n')}`)

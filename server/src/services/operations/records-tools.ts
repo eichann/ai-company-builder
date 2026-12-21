@@ -9,6 +9,7 @@ import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../sha
 import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import type { PluginManifest } from '../../../shared/core/plugins'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
+import { offeringOnly } from '../../../shared/core/type-rules'
 import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
@@ -315,7 +316,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       if (again) return ok({ record: handedRecord(again.record, fieldsOf(body.type)), reused: true as const })
       const made = deps.create(held.member, caller.actor, engineBody, { id }, confirmed ? compute.heldFor(confirmed.value, 'create') : undefined)
       // Already there but not the screen's to read (or removed): nothing made, nothing told.
-      if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
+      if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: offeringOnly(made.body, declared.fields) }
       // Nothing was awaited since the grant and the membership were read again: the record as the person reads it now.
       const fresh = recordOf(id, held.member)
       if (!fresh) return refused()

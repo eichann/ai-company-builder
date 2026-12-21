@@ -6,6 +6,8 @@ import { followLinkName, linkedParents, placeWithin } from './bundle-place'
 import { interfaceLinkMisses } from './links'
 import type { RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
+import type { TypeDefinition } from '../../../shared/core/record-types'
+import { rulesRefusal, type RuledWrite } from './type-rules'
 
 /** What a connector plugin brings in or wrote out for one record (P5 / P6). */
 export interface ExternalRecordInput {
@@ -61,7 +63,38 @@ export type ExternalRecordResult =
  * else: it sends nothing outside, computes nothing, writes no file.
  */
 export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'typeRetirement'>) {
+  /** The values of a write the record would keep, and what is said of the others. */
+  function keptValues(companyId: string, def: TypeDefinition, given: Readonly<Record<string, unknown>>): { fields: Record<string, LedgerValue>; problems: string[] } {
+    const problems: string[] = []
+    const fields: Record<string, LedgerValue> = {}
+    for (const [name, value] of Object.entries(given)) {
+      const f = def.fields[name]
+      if (!f || f.source !== 'server') { problems.push(`欄「${name}」は型にありません`); continue }
+      // The outside system's own amount is mirrored as it is (it is the source of truth for money): the whole-yen check
+      // is for what ACB writes and sends (#1268), never a reason to keep a stale amount here.
+      const v = checkValue({ kind: f.kind, options: f.options }, value, id => deps.isMember(companyId, id))
+      if (v !== null && typeof v === 'object') { problems.push(`欄「${name}」: ${v.error}`); continue }
+      fields[name] = v
+    }
+    return { fields, problems }
+  }
+
   return {
+    /**
+     * The refusal of a write this company's own people or AI ask to be sent outside, by its type's rules (type-rules.ts):
+     * asked before it is sent, since `apply` copies what the outside took and never refuses it. Judged on what `apply`
+     * would keep of `fields`: a value it would leave out does not count as given.
+     */
+    unmetRules(companyId: string, w: Omit<RuledWrite, 'before' | 'after'> & { recordId: string | null; fields: Record<string, LedgerValue> }) {
+      const records = deps.companyData.forCompany(companyId).records
+      const def = currentTypes(records).get(w.type)?.definition
+      if (!def?.rules) return null
+      const stored = w.recordId === null ? undefined : records.states([w.recordId])[0]
+      let before: Record<string, LedgerValue> | null = null
+      if (w.recordId !== null) { try { before = stored ? JSON.parse(stored.fields) as Record<string, LedgerValue> : {} } catch { before = {} } }
+      return rulesRefusal(records, { type: w.type, before, after: { ...before, ...keptValues(companyId, def, w.fields).fields }, by: w.by, gives: w.gives })
+    },
+
     apply(companyId: string, input: ExternalRecordInput): ExternalRecordResult {
       const records = deps.companyData.forCompany(companyId).records
       if (!records.settings().enabled) return { ok: false, reason: 'records-off' }
@@ -71,17 +104,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       // done or after a rollback) takes nothing from outside: no new record, no change of an old one. A feature that is
       // off does not stop an import (records.md "Features on and off").
       if (deps.typeRetirement?.(companyId, def.name)) return { ok: false, reason: 'type-retired' }
-      const problems: string[] = []
-      const fields: Record<string, LedgerValue> = {}
-      for (const [name, value] of Object.entries(input.fields)) {
-        const f = def.fields[name]
-        if (!f || f.source !== 'server') { problems.push(`欄「${name}」は型にありません`); continue }
-        // The outside system's own amount is mirrored as it is (it is the source of truth for money): the whole-yen check
-        // is for what ACB writes and sends (#1268), never a reason to keep a stale amount here.
-        const v = checkValue({ kind: f.kind, options: f.options }, value, id => deps.isMember(companyId, id))
-        if (v !== null && typeof v === 'object') { problems.push(`欄「${name}」: ${v.error}`); continue }
-        fields[name] = v
-      }
+      const { fields, problems } = keptValues(companyId, def, input.fields)
       const at = deps.clock.now()
       const actor = input.actor ?? { id: input.source, kind: 'external' as const, source: input.source, conversationId: null }
       const follow = followLinkName(def)

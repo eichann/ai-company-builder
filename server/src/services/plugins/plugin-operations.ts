@@ -60,7 +60,7 @@
  * and this module runs, reads, reconciles and recreates.
  */
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
-import { acbToExternal, externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import { acbToExternal, effectiveFieldPolicy, externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import { unsettledWrite } from '../../../shared/core/send-outcome'
 import type { SimilarRecords } from '../../../shared/types/approvals'
 import type { PluginOperationRow } from '../../ports/plugins'
@@ -75,7 +75,7 @@ import {
 } from './plugin-operation-common'
 import { attachedInput, noteOf, recordInput } from './plugin-operation-inputs'
 import { createOperationRecords, kindOf } from './plugin-operation-records'
-import { createOperationSending } from './plugin-operation-sending'
+import { createOperationSending, refusedByRules } from './plugin-operation-sending'
 import { createOperationUndo } from './plugin-operation-undo'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
@@ -92,7 +92,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
   const { valuesOf, precheckFor, recordChecks, newRecordChecks, opFor, approvalStepRefusal } = checks
   const records = createOperationRecords({ ...deps, valuesOf })
   const { newRow, view, answerFor } = records
-  const sending = createOperationSending({ ...deps, valuesOf, newRow, answerFor })
+  const sending = createOperationSending({ ...deps, valuesOf, unmetRules: checks.unmetRules, newRow, answerFor })
   const { readBeforeWrite, writeUnsettled, sendAndSettle, sendCreate, reconcileUpdate, reconcileCreate, reconcileArchive, sendNewRecord } = sending
   const undoing = createOperationUndo({ ...deps, checks, records, sending, serialised })
   const approvals = createOperationApprovals({ ...deps, checks, records, sending, serialised })
@@ -158,6 +158,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const writeValues = () => ({ asked, current: valuesOf(member.companyId, recordId).fields })
       const policy = notAuto(plugin, operation, names, writeValues())
       if (policy.off.length > 0) return refuse('bad-request', `書き戻さない欄です：${policy.off.join('、')}（何も変えていません）`, { code: 'FIELD_NOT_WRITABLE', fields: policy.off })
+      // Before 「承認が要ります」 too: a request that would be refused in the end is not worth making.
       if (policy.prior.length > 0) return (await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired(policy.prior)
       const pkg = { manifest: plugin.manifest, types: plugin.types }
       const translated = acbToExternal(pkg, plugin.mapping, op.object, asked)
@@ -198,13 +199,18 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         if (same(translated.properties, previous)) {
           return ok({ operation: null, record: { id: recordId, version: valuesOf(member.companyId, recordId).version } })
         }
+        const unmet = () => checks.unmetRules(member.companyId, plugin, {
+          object: op.object, recordId, asked, written: translated.properties, by: actor, gives: f => effectiveFieldPolicy(plugin, plugin.mapping, operation, f) !== 'off',
+        })
+        const refused = unmet()
+        if (refused) return refused
         const row0 = newRow(member, actor, plugin, {
           operation, accountId: link.accountId, object: link.object, externalId: link.externalId, recordId,
           fields: JSON.stringify(asked), written: JSON.stringify(translated.properties), previous: JSON.stringify(previous),
         })
         if (!companyData.forCompany(member.companyId).plugins.insertOpenOperation(row0)) return open()!
-        const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${pluginId}.${operation}`, note, decision: op.decision })
-        return answerFor(member, settled)
+        const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${pluginId}.${operation}`, note, decision: op.decision })
+        return refusedByRules(settled, unmet) ?? answerFor(member, settled)
       }), true)
     },
 

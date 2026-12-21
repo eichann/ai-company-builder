@@ -78,6 +78,7 @@ function parseSide(where: string, side: 'when' | 'need', v: YamlValue | undefine
   for (const [field, written] of Object.entries(v)) {
     const f = own(fields, field)
     if (!f || f.source !== 'server') { err(`${where}の ${side} の「${field}」は、この型の欄（source: server）ではありません`); continue }
+    if (HIDDEN_FROM_SOME.includes(field)) { err(`${where}の ${side} に「${field}」は書けません（元の記録を読める人にだけ見せる欄です）`); continue }
     if (isYamlMap(written) && 'filled' in written) {
       if (side === 'when') err(`${where}の when の「${field}」に filled は書けません（空かどうかで分けるのではなく、値で書いてください）`)
       else if (written.filled !== true || Object.keys(written).length !== 1) err(`${where}の need の「${field}」の filled は { filled: true } とだけ書きます`)
@@ -190,4 +191,46 @@ export function loosenedRules(prev: Pick<RuledType, 'rules'>, next: Pick<RuledTy
       && before.when.every(b => after.when.some(w => w.field === b.field))
     return same ? [] : [{ rule, gone: false }]
   })
+}
+
+/**
+ * Fields shown only to who may read where their value came from (server/src/services/source-fields.ts; a test compares
+ * the two): no rule is about them, since a refusal would tell the others.
+ */
+export const HIDDEN_FROM_SOME: readonly string[] = ['basis', 'similar_to', 'source_key']
+
+export const RULE_NOT_MET = 'RULE_NOT_MET'
+
+/** A refusal passed on by a screen that may give only `fields`: no other is offered to be filled in there. */
+export function offeringOnly<B extends Record<string, unknown>>(body: B, fields: readonly string[]): B {
+  const { unmet } = body
+  if (!Array.isArray(unmet)) return body
+  return { ...body, unmet: (unmet as UnmetRule[]).map(u => ({ ...u, missing: u.missing.map(m => ({ ...m, here: m.here && fields.includes(m.field) })) })) }
+}
+
+/** One thing missing as a refusal says it: a screen can ask for it, and send the same call again with it when `here`. */
+export interface UnmetField extends RuleGap {
+  /** The refused call itself may carry this field. */
+  here: boolean
+  /** The type's actions that set it. */
+  actions: string[]
+}
+export interface UnmetRule extends Omit<BrokenRule, 'missing'> { missing: UnmetField[] }
+export interface RuleRefusal { error: string; code: typeof RULE_NOT_MET; unmet: UnmetRule[] }
+
+/**
+ * What the one refused is told: every rule broken in its own words with the fields missing, as text and by name.
+ * `gives` is what the refused call may carry; to an AI it also says not to make the values up. In the order of the names:
+ * a stored type does not keep the file's order.
+ */
+export function ruleRefusal(type: RuledType & { actions: Record<string, { args: Record<string, unknown> }> }, broken: BrokenRule[], said: { gives: (field: string) => boolean; ai: boolean }): RuleRefusal {
+  const unmet = broken.map(b => ({
+    ...b,
+    missing: b.missing.map(m => ({ ...m, here: said.gives(m.field), actions: Object.entries(type.actions).filter(([, a]) => own(a.args, m.field) !== undefined).map(([n]) => n).sort() })),
+  })).sort((a, b) => (a.rule < b.rule ? -1 : 1))
+  const words = unmet.map(b => `${b.say}（足りない欄: ${b.missing.map(m => m.label).join('・')}）`)
+  return {
+    error: [...words, ...(said.ai ? ['分からない欄は推測で入れず、本人に確かめてください。'] : [])].join('\n'),
+    code: RULE_NOT_MET, unmet,
+  }
 }

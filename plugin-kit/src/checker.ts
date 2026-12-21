@@ -29,7 +29,7 @@
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
- * - `type-rule`         a rule of a type asking for a field no action sets; that no server holds `rules` yet (warnings).
+ * - `type-rule`         a rule of a type asking for a field no action sets (warning).
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
  *                       (warning), anything else to look at (info). Said, too, when that earlier version cannot be read.
@@ -151,7 +151,6 @@ export function ruleFindings(manifest: PluginManifest, types: Record<string, Typ
   return Object.entries(types).filter(([, t]) => t.rules).flatMap(([name, t]): Finding[] => {
     const where = `types/${name}.md: rules`
     return [
-      { rule: 'type-rule', severity: 'warning', where, message: 'いまのサーバーは、決まり（rules）の入った型をまだ受け取りません。下見と確かめだけに使えます' },
       ...unreachableNeeds(manifest, t).map((u): Finding => ({
         rule: 'type-rule', severity: 'warning', where: `${where}.${u.rule}`,
         message: `決まり「${u.rule}」が求める欄 ${u.fields.map(f => `「${t.fields[f].label}」（${f}）`).join('・')} を、後から入れる操作がありません。足りないと断られた人が直せないので、その欄を args に持つ操作を足してください`,
