@@ -36,6 +36,7 @@ import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
 import { notInStep } from './not-in-step'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 import { JOB_CLOUD_STEP, JOB_PC_STEP, isOccurrenceId, parseJobOccurrenceKinds } from '../../shared/core/jobs'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
@@ -89,7 +90,7 @@ export interface KeyedAnswer {
   status: number
   body: unknown
   /** What happened outside when the caller is refused the answer (outcome.ts `Refusal.effect`); kept, never answered. */
-  effect?: { state: 'done' | 'unknown'; ref: { kind: string; id: string } }
+  effect?: WriteEffect
 }
 
 /** Who reaches a run: the member with their session, or their own cloud runner through its route (`ownRun`). */
@@ -140,17 +141,13 @@ function outcomeOf(answer: KeyedAnswer): { state: 'done' | 'unknown' | 'none'; r
   const data = isObj(answer.body) && isObj(answer.body.data) ? answer.body.data : {}
   const idOf = (v: unknown) => (isObj(v) && typeof v.id === 'string' ? v.id : null)
   const op = idOf(data.operation)
-  if (op) {
-    const state = (data.operation as Record<string, unknown>).state
-    // A plugin's outside write: failed = known not applied; sent-unknown = may have been applied.
-    if (state === 'failed') return { state: 'none', ref: null }
-    return { state: state === 'sent-unknown' ? 'unknown' : 'done', ref: { kind: 'plugin-operation', id: op } }
-  }
+  // An outside write (a plugin's, a Google Drive put): its stored word read by the one reading (send-outcome.ts) —
+  // pending / sending is 分からない, never done (concept audit 12-21 §2-2).
   const put = isObj(data.drivePut) ? data.drivePut : null
-  if (put && typeof put.id === 'string') {
-    // A Google Drive put (google-drive.md): unknown = sent, answer lost, not found yet.
-    return { state: put.state === 'unknown' || put.state === 'sending' ? 'unknown' : 'done', ref: { kind: 'drive-put', id: put.id } }
-  }
+  const written = op ? WriteEffect.ofSend(storedWriteOutcome('plugin-operation', (data.operation as Record<string, unknown>).state), { kind: 'plugin-operation', id: op })
+    : put && typeof put.id === 'string' ? WriteEffect.ofSend(storedWriteOutcome('drive-put', put.state), { kind: 'drive-put', id: put.id })
+    : undefined
+  if (written !== undefined) return written ? { state: written.state, ref: written.ref } : { state: 'none', ref: null }
   for (const [field, kind] of [['approval', 'approval'], ['draft', 'outbound'], ['record', 'record']] as const) {
     const id = idOf(data[field])
     if (id) return { state: 'done', ref: { kind, id } }
@@ -818,19 +815,21 @@ export function createAiRunService(deps: AiRunDeps) {
       try {
         answer = await exec()
       } catch (err) {
-        // The effect may have happened before the failure.
-        r.updateOperation(caller.runId, key, ['in_progress'], { state: 'unknown' }, clock.now())
+        // The effect may have happened before the failure (this attempt's key only: a later generation's is not ours).
+        r.updateOperation(caller.runId, key, ['in_progress'], { state: 'unknown' }, clock.now(), caller.generation)
         throw err
       }
       const outcome = outcomeOf(answer)
       const done = clock.now()
-      // A late answer also settles an operation a re-claim marked unknown.
+      // A late answer also settles an operation a re-claim marked unknown — only while it is still this attempt's
+      // (`caller.generation`): once a person said "not done" and a later generation sent the key again, that send's
+      // own answer settles it, not this one (concept audit 12-21 §2-2).
       if (outcome.state === 'none') {
-        if (!r.deleteOperation(caller.runId, key, 'in_progress')) r.updateOperation(caller.runId, key, ['unknown'], { state: 'not_done', status: answer.status }, done)
+        if (!r.deleteOperation(caller.runId, key, 'in_progress', caller.generation)) r.updateOperation(caller.runId, key, ['unknown'], { state: 'not_done', status: answer.status }, done, caller.generation)
       } else {
         r.updateOperation(caller.runId, key, ['in_progress', 'unknown'], {
           state: outcome.state, status: answer.status, refKind: outcome.ref?.kind ?? null, refId: outcome.ref?.id ?? null,
-        }, done)
+        }, done, caller.generation)
       }
       return answer
     },

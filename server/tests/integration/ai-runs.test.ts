@@ -45,6 +45,7 @@ import { recordsRoute } from '../../src/routes/records'
 import { recordsAiRoute } from '../../src/routes/records-ai'
 import { aiRunsRoute } from '../../src/routes/ai-runs'
 import { services } from '../../src/composition'
+import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', recordsRoute)
@@ -436,7 +437,7 @@ describe('a write the caller may no longer see the answer of still holds its key
     // What answerFor gives someone who lost the record while the write went out: the missing-record answer, and the effect apart.
     const exec = async () => {
       sent++
-      return { status: 404, body: { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }, effect: { state: 'done' as const, ref: { kind: 'plugin-operation', id: 'op-sent-1' } } }
+      return { status: 404, body: { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }, effect: WriteEffect.ofSend(storedWriteOutcome('plugin-operation', 'applied'), { kind: 'plugin-operation', id: 'op-sent-1' }) ?? undefined }
     }
     const request = { method: 'POST', path: '/x', body: { a: 1 } }
     expect(await services.aiRuns.keyed(caller, 'write-1', request, 'plugin-operation', exec)).toMatchObject({ status: 404 })

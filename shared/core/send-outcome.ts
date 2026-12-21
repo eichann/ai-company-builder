@@ -81,3 +81,68 @@ export function mayHaveLeft(o: SendOutcome): boolean {
 export function provenNotSent(o: SendOutcome): boolean {
   return o.state === 'not-sent'
 }
+
+/**
+ * A write's stored words, per table that keeps them (the tables stay apart; only the reading is one):
+ * - `plugin-operation` (plugin_operations.state): recorded before it is sent, then pending → sent-unknown | external-ok |
+ *   applied | observed | failed.
+ * - `drive-put` (google_drive_puts.state): sending → done | unknown.
+ */
+export type PluginWriteState = 'pending' | 'sent-unknown' | 'external-ok' | 'applied' | 'observed' | 'failed'
+export type DrivePutWriteState = 'sending' | 'done' | 'unknown'
+
+const UNKNOWN = SendOutcome.fromAnswer({ ok: false, kind: 'unknown' })
+const SENT = SendOutcome.fromAnswer({ ok: true })
+
+/**
+ * The one reading of each stored word. `pending` / `sending` = sent, no answer yet: 分からない — never 送れた, or a
+ * run's key read it as done and showed 「済んだ」 for a write that may never have landed (concept audit 12-21 §2-2).
+ * A `Record` over the whole union: a new stored word does not compile until it is read here.
+ */
+const STORED_WRITE: { 'plugin-operation': Record<PluginWriteState, SendOutcome>; 'drive-put': Record<DrivePutWriteState, SendOutcome> } = {
+  'plugin-operation': {
+    pending: UNKNOWN,
+    'sent-unknown': UNKNOWN,
+    'external-ok': SENT,
+    applied: SENT,
+    observed: SENT,
+    // Stored only when the service refused it or nothing left ACB.
+    failed: SendOutcome.fromAnswer({ ok: false, kind: 'refused' }),
+  },
+  'drive-put': { sending: UNKNOWN, unknown: UNKNOWN, done: SENT },
+}
+
+/** What a stored write says happened. A word the table does not know (or none) is 分からない. */
+export function storedWriteOutcome(table: keyof typeof STORED_WRITE, state: unknown): SendOutcome {
+  const words: Record<string, SendOutcome> = STORED_WRITE[table]
+  return typeof state === 'string' && Object.prototype.hasOwnProperty.call(words, state) ? words[state] : UNKNOWN
+}
+
+/**
+ * What a keyed write is known to have done, kept apart from a refused answer (outcome.ts `Refusal.effect`) and by an
+ * execution run's key (ai_run_operations): `done` or `unknown`, and what it made. A checked type like `SendOutcome`:
+ * only this file makes one, so a reader cannot spell its own 「済んだ」 from a stored word — it hands the word to
+ * `storedWriteOutcome` and the outcome to `ofSend`.
+ */
+export class WriteEffect {
+  /** Never set: its being private is what makes an object literal not a WriteEffect. */
+  private declare readonly checked: true
+  private constructor(readonly state: 'done' | 'unknown', readonly ref: { kind: string; id: string }) {
+    Object.freeze(this)
+  }
+
+  /** Sent → done; 分からない → unknown (a person checks, never sent again: #1279); known not sent → no effect (null). */
+  static ofSend(o: SendOutcome, ref: { kind: string; id: string }): WriteEffect | null {
+    switch (o.state) {
+      case 'sent': return new WriteEffect('done', ref)
+      case 'not-sent': return null
+      case 'unknown': return new WriteEffect('unknown', ref)
+      default: return new WriteEffect('unknown', ref)
+    }
+  }
+
+  /** Something ACB itself made and stored (a record, an approval request): done. */
+  static madeHere(ref: { kind: string; id: string }): WriteEffect {
+    return new WriteEffect('done', ref)
+  }
+}

@@ -64,6 +64,7 @@ import { answer, refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
 import { aiActs, aiReads, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
+import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
 const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames } = services
@@ -181,11 +182,11 @@ function withheld(r: Outcome<unknown>): Refusal {
   const missing: Refusal = { ok: false, kind: 'not-found', body: { error: RECORD_NOT_FOUND.error, code: RECORD_NOT_FOUND.code } }
   if (!r.ok) return r.effect ? { ...missing, effect: r.effect } : missing
   const v = (typeof r.value === 'object' && r.value !== null ? r.value : {}) as { operation?: { id?: unknown; state?: unknown }; approval?: { id?: unknown } }
-  if (v.operation && typeof v.operation.id === 'string' && v.operation.state !== 'failed') {
-    const unknown = v.operation.state === 'sent-unknown' || v.operation.state === 'pending'
-    return { ...missing, effect: { state: unknown ? 'unknown' : 'done', ref: { kind: 'plugin-operation', id: v.operation.id } } }
+  if (v.operation && typeof v.operation.id === 'string') {
+    const effect = WriteEffect.ofSend(storedWriteOutcome('plugin-operation', v.operation.state), { kind: 'plugin-operation', id: v.operation.id })
+    return effect ? { ...missing, effect } : missing
   }
-  if (v.approval && typeof v.approval.id === 'string') return { ...missing, effect: { state: 'done', ref: { kind: 'approval', id: v.approval.id } } }
+  if (v.approval && typeof v.approval.id === 'string') return { ...missing, effect: WriteEffect.madeHere({ kind: 'approval', id: v.approval.id }) }
   return missing
 }
 
