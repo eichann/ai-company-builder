@@ -28,7 +28,7 @@ function sampleIds(loaded: Loaded, v: unknown, unknown: string[]): unknown {
 }
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** `made`: the step names a record its case makes; there is none without a server, so it was not run (neither right nor wrong). */
+/** `made`: the step names what an earlier step of its case saved; there is none without a server, so it was not run (neither right nor wrong). */
 export interface ComputeStepResult { case: string; step: number; pass: boolean; problems: string[]; made?: string[] }
 
 /** Every compute step of `cases`, in order; a step with no `expect` must answer (200). */
@@ -38,7 +38,8 @@ export async function runComputeSteps(loaded: Loaded, cases: readonly Acceptance
   for (const c of cases) {
     for (const [n, s] of c.steps.entries()) {
       if (s.action !== 'compute') continue
-      const saved = new Set(c.steps.slice(0, n).map(x => x.raw.save))
+      // Only what may answer with a record: a name an approval saved is a mistake, told below.
+      const saved = new Set(c.steps.slice(0, n).filter(x => ['screen', 'act', 'operation', 'read'].includes(x.action)).map(x => x.raw.save))
       const made = [...new Set(recordNamesIn(s.raw))].filter(id => saved.has(id))
       if (made.length) { out.push({ case: c.file, step: n + 1, pass: false, problems: [], made }); continue }
       const as = String(s.raw.as)

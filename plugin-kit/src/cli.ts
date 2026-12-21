@@ -254,7 +254,7 @@ async function main(): Promise<number> {
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const { cases, failed } = checkCases(casesDirOf(pos[0], flags.cases), null)
       const results = await runComputeSteps(loadPlugin(pos[0], data), cases)
-      for (const r of results) console.log(`${r.made ? '－' : r.pass ? '○' : '✗'} ${r.case} の ${r.step} 番目${r.made ? `: 動かしていません。ケースの中で作る記録（${r.made.join('、')}）を使うので、acb-kit test で確かめてください` : ''}${r.problems.map(p => `\n    ${p}`).join('')}`)
+      for (const r of results) console.log(`${r.made ? '－' : r.pass ? '○' : '✗'} ${r.case} の ${r.step} 番目${r.made ? `: 動かしていません。前の手順で save した物（${r.made.join('、')}）を使うので、acb-kit test で確かめてください` : ''}${r.problems.map(p => `\n    ${p}`).join('')}`)
       const notRun = results.filter(r => r.made).length
       const bad = results.filter(r => !r.pass && !r.made).length
       console.log(`\n業務の関数の手順 ${results.length}: 合っている ${results.length - bad - notRun} / 違う ${bad}${notRun ? ` / 動かしていない ${notRun}` : ''}`)
