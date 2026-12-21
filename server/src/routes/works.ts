@@ -4,6 +4,7 @@
  * member's press hands it over. Rules: services/works/.
  *
  *   GET  /me/works?view=mine|check
+ *   GET  /me/works/start?kind=&ref=   what may be handed over right now, and the work this card already made
  *   GET  /me/works/:workId
  *   POST /me/works                    { WorkInput, ref?, confirm? } → 201 (the same ref again: the work it made, 201)
  *   POST /me/works/:workId/confirm    { version, place? }
@@ -23,6 +24,8 @@ export const worksRoute = new Hono()
 const { works } = services
 
 worksRoute.get('/me/works', companyMember, (c) => answerNoStore(c, works.list(c.var.member, c.req.query('view'))))
+
+worksRoute.get('/me/works/start', companyMember, async (c) => answerNoStore(c, await works.start(c.var.member, c.req.query('kind'), c.req.query('ref'))))
 
 worksRoute.get('/me/works/:workId', companyMember, (c) => answerNoStore(c, works.get(c.var.member, c.req.param('workId'))))
 

@@ -5,7 +5,7 @@
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
 import {
-  WORK_DONE_WHEN_MAX, WORK_GOAL_MAX, WORK_INPUTS_MAX, WORK_INPUT_MAX, WORK_KINDS, WORK_PLACES, WORK_PLACE_DEFAULT, WORK_TITLE_MAX,
+  WORK_DONE_WHEN_MAX, WORK_GOAL_MAX, WORK_INPUTS_MAX, WORK_INPUT_MAX, WORK_CLOUD_REASON_WORDS, WORK_KINDS, WORK_PLACE_DEFAULT, WORK_TITLE_MAX,
 } from '../../../shared/core/works'
 import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import { recordToolDisplay } from '../../shared/acb-tool-displays'
@@ -26,8 +26,7 @@ const SPEC: RecordToolDescriptor = {
     doneWhen: z.string().min(1).max(WORK_DONE_WHEN_MAX).describe('終わりの条件（何ができたら完了か） / when it is done'),
     due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().describe('期限 YYYY-MM-DD（言われなければ null） / due date or null'),
     checker: z.string().regex(MEMBER_ID_RE).nullable().describe('確かめる人のメンバー id（メンバー自身なら null） / the checker, null = the member'),
-    place: z.enum(WORK_PLACES).describe('動く場所：auto＝自動（このPC、閉じたらクラウド。ふつうはこれ）、pc＝このPCのみ、cloud＝クラウド / where it may run (usually auto)'),
-    kind: z.enum(WORK_KINDS).describe('company＝会社のフォルダや記録だけを使う、this_pc＝このPCにしかないファイルや本人のブラウザが要る / what it needs'),
+    kind: z.enum(WORK_KINDS).describe('company＝会社のフォルダや記録だけを使う、this_pc＝このPCにしかないファイルや本人のブラウザが要る（まだ任せられない。カードは出ない） / what it needs (this_pc cannot be handed over yet)'),
   }).strict(),
   description: '相談が「話」から「やってほしい仕事」（例「30社を調べて比較表にして」）に変わったとき、その仕事を「任せる案」のカードにして画面に出す。' +
     'AI は仕事を作らない：メンバーがカードの［任せる］を押すと、1つの「任せた仕事」になる（目的・読むもの・終わりの条件・期限・確かめる人と、この会話へのリンクを持つ）。' +
@@ -36,7 +35,7 @@ const SPEC: RecordToolDescriptor = {
 }
 
 export const WORK_PROPOSAL_INSTRUCTIONS = '\n相談が「やってほしい仕事」に変わったら（例「30社を調べて比較表に」）、works_propose で「任せる案」のカードを出し、メンバーが［任せる］を押すのを待つ。' +
-  '動く場所はふつう auto（このPC、閉じたらクラウド）。PCにしかないファイルや本人のブラウザが要る仕事は kind を this_pc にする。相談だけのときはカードを出さない。'
+  '任せた仕事はクラウドで動く。PCにしかないファイルや本人のブラウザが要る仕事は、まだ任せられない：カードを出さず、そう伝えて、この相談の中で進める。相談だけのときもカードを出さない。'
 
 export interface WorkProposalContext {
   conversationId: string | null
@@ -48,7 +47,7 @@ export interface WorkProposalContext {
 
 type Input = {
   title: string; goal: string; inputs: string[]; doneWhen: string; due: string | null; checker: string | null
-  place: WorkProposalCardRef['place']; kind: WorkProposalCardRef['kind']
+  kind: WorkProposalCardRef['kind']
 }
 
 export function workProposalProvider(companyId: string, ctx: WorkProposalContext): RecordToolProvider {
@@ -68,10 +67,12 @@ export function workProposalProvider(companyId: string, ctx: WorkProposalContext
         const parsed = SPEC.schema.safeParse(raw ?? {})
         if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。', code: 'BAD_INPUT' })
         const input = parsed.data as Input
+        // Nothing starts such a work yet: no card to press, and the AI goes on with it here (this conversation is on that PC).
+        if (input.kind === 'this_pc') return JSON.stringify({ error: `${WORK_CLOUD_REASON_WORDS.NEEDS_THIS_PC}カードは出していません。メンバーにそう伝えて、この相談の中で進めてください。`, code: 'NEEDS_THIS_PC' })
         const card: WorkProposalCardRef = {
           id: newId(), companyId, conversationId: ctx.conversationId, title: input.title.trim(), goal: input.goal.trim(),
           inputs: [...new Set(input.inputs.map(p => p.trim()).filter(p => p.length > 0))], doneWhen: input.doneWhen.trim(), due: input.due,
-          checker: input.checker, place: input.place ?? WORK_PLACE_DEFAULT, kind: input.kind, at: now().toISOString(),
+          checker: input.checker, place: WORK_PLACE_DEFAULT, kind: input.kind, at: now().toISOString(),
         }
         // Exactly what the press will send must parse (blank words, an impossible date, an empty folder): else no card.
         if (!parseWorkInput(workInputOfCard(card)).ok) return JSON.stringify({ error: '入力が正しくありません。', code: 'BAD_INPUT' })

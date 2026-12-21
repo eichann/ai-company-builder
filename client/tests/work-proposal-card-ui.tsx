@@ -1,0 +1,61 @@
+/* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
+// Preview page for the 「任せる案」 card (client/shared/work-proposals.ts) over a small fake server: works by card id, made by
+// `createWork`. `?case=`: `can` (the cloud starts it), `this-pc` (needs this PC), `kept` (the card already made a work kept for
+// the PC only). Every call is listed, so the spec checks what a press sent. Fictional data only.
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { UIMessage } from 'ai'
+import '../src/i18n'
+import '../src/index.css'
+import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
+import { useAppStore } from '../src/stores/appStore'
+import { WORK_PROPOSAL_PART_TYPE, type WorkBrief, type WorkProposalCardRef } from '../shared/work-proposals'
+import { workLine, workStart, type WorkKind, type WorkRunPlace } from '../../shared/core/works'
+import { installElectronAPI } from './ui/fixtures/electron-api'
+
+useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
+
+const CASE = new URLSearchParams(location.search).get('case') ?? 'can'
+const card: WorkProposalCardRef = {
+  id: 'card-1', companyId: 'co-preview', conversationId: 'conv-preview', title: '競合30社の比較表', goal: '競合30社の料金を調べて比較表にする', inputs: ['営業部'],
+  doneWhen: '30社の比較表がある', due: null, checker: null, place: 'auto', kind: CASE === 'this-pc' ? 'this_pc' : 'company', at: '2026-12-21T01:00:00.000Z',
+}
+const brief = (state: 'waiting' | 'stopped', place: WorkRunPlace, version: number): WorkBrief => {
+  const kept = state === 'waiting' && place === 'pc'
+  return {
+    id: `wk_${'a'.repeat(32)}`, state, version, can: { stop: state === 'waiting', toCloud: kept },
+    line: workLine({ state, place, kind: 'company', runner: null, progress: null, cloud: kept ? 'PC_ONLY' : null, readerChecks: false, toCloud: kept }),
+  }
+}
+let made: WorkBrief | null = CASE === 'kept' ? brief('waiting', 'pc', 1) : null
+
+let report: (line: string) => void = () => {}
+installElectronAPI({
+  getWorkStart: async (_companyId, kind) => ({ success: true, ...workStart({ kind: kind as WorkKind, offered: true, connected: true, stopped: false }), work: made }),
+  createWork: async (_companyId, input) => {
+    report(`任せる ${(input as { place: string }).place}`)
+    made ??= brief('waiting', 'cloud', 1)
+    return { success: true, work: made }
+  },
+  actOnWork: async (_companyId, _workId, act, version) => {
+    report(`${act} ${version}`)
+    made = act === 'stop' ? brief('stopped', 'cloud', version + 1) : brief('waiting', 'cloud', version + 1)
+    return { success: true, work: made }
+  },
+})
+
+const parts = [{ type: 'text', text: '任せる案を出しました。' }, { type: WORK_PROPOSAL_PART_TYPE, id: 'work-proposal-1', data: card }] as UIMessage['parts']
+
+function Preview() {
+  const [acts, setActs] = useState<string[]>([])
+  report = line => setActs(p => [...p, line])
+  return (
+    <main className="min-h-screen bg-bg p-8 text-text">
+      <p className="mb-4 text-caption text-text-muted">表示確認用の人工データ。本番の記録は変えません。</p>
+      <section className="mx-auto max-w-xl"><AssistantMessageParts parts={parts} isStreaming={false} markdown /></section>
+      <ul aria-label="受け取った操作">{acts.map((a, i) => <li key={i}>{a}</li>)}</ul>
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<Preview />)

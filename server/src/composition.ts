@@ -587,6 +587,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // deployed runner is one that runs them (its folders read through the runner route, its result kept on the work).
     handoff: options.cloudRunnerStarter && (givenOptions.cloudRunnerStarter !== undefined || process.env.CLOUD_RUNNER_WORKS === 'on') ? {
       connected: () => true,
+      // Asked of the runner before a hand-over (bound late: built below); not answered or not set up: not known.
+      connectedNow: async (companyId, userId) => {
+        const member = access.memberOf(companyId, userId)
+        const r = member ? await cloudRunnerConnection.status(member) : null
+        return r?.ok && r.value.setUp ? r.value.connected : null
+      },
       offer: offer => cloudDispatch.offerWork(offer),
     } : null,
   })
