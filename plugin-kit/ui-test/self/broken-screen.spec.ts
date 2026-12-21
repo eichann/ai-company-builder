@@ -40,6 +40,8 @@ test('own spec', async ({ kit }) => {
     const smoke = /\n\s+1\) \[smoke\][\s\S]*?(?=\n\s+2\) )/.exec(out)?.[0] ?? ''
     expect(smoke, out).toContain("Identifier 'sameName' has already been declared")
     expect(smoke).not.toContain('画面が橋を一度も呼びませんでした（acb-bridge.js を読み込んでいますか）\n')
+    // Said once: the first-day test of the same screen does not say the same error again.
+    expect(out).not.toContain('記録がまだない会社で、画面でエラーが出ました')
     const own = /\n\s+2\) \[plugin\][\s\S]*/.exec(out)?.[0] ?? ''
     expect(own, out).toMatch(/この画面で出ていたエラー:\s+- error: .*sameName/)
   } finally { rmSync(root, { recursive: true, force: true }) }
