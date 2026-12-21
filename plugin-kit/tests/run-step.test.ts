@@ -96,7 +96,7 @@ test('見本の手順は、材料がない時も「できない時の操作」�
     const id = idIn(job.message)
     const { version } = JSON.parse((await call('records_get', { id })).text).record
     assert.equal((await call('deal__cannot_reflect', { id, expectedVersion: version })).isError, true)
-    const handed = await call('deal__cannot_reflect', { id, expectedVersion: version, note: '議事録が見つからない' })
+    const handed = await call('deal__cannot_reflect', { id, expectedVersion: version, note: '会議の要約が無い' })
     assert.equal(handed.isError, false, handed.text)
   }))
   assert.equal(r.bad, '')

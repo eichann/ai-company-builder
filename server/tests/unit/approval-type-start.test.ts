@@ -8,12 +8,13 @@
  *   the core decides where the approval machine starts;
  * - a definition of `approval` that starts anywhere else, may be created in another state, or adds a move into one
  *   of the machine's states (承認済み among them: only the approval screen moves those) is refused on every way a
- *   definition comes in, with a plain Japanese reason.
+ *   definition comes in, with a plain Japanese reason (which ways there are: plugin-kit/tests/boundary.test.ts, run by CI
+ *   whichever of the trees it walks changed).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
-import { readdirSync, readFileSync, statSync } from 'fs'
-import { join, relative } from 'path'
+import { readdirSync, readFileSync } from 'fs'
+import { join } from 'path'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
@@ -198,35 +199,5 @@ describe('承認のお願いの型は、会社やプラグインが広げても�
     expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.initial).toBe('approved')
     const made = askApproval('a')
     expect(made.ok && source.forCompany('a').records.states([made.record.id])[0]?.state).toBe('pending')
-  })
-
-  it('型の定義が入ってくる道は、ここで確かめた道だけ（新しい道は、この一覧に足して承認の決まりを通す）', () => {
-    // Every place that reads a type file or stores a type version, and what holds the core's machines there.
-    const KNOWN: Record<string, string> = {
-      'shared/core/record-types.ts': 'parseTypeFile / validateTypeDefinition themselves',
-      'shared/core/core-types.ts': 'the core definitions, and checkTypeFile (parse + serviceMachineProblems)',
-      'server/src/services/record-index.ts': 'company type files through checkTypeFile; the core types as shipped',
-      'server/src/services/plugins/plugin-service-common.ts': 'plugin types, only from shelf packages validatePluginPackage accepted (no core type name; acb-kit runs the same check)',
-      'shared/core/plugin-package.ts': 'a plugin package\'s types; a core type\'s name is refused first (plugin-business-declaration.ts)',
-      'server/src/lib/push-check/check.ts': 'compares before / after for breaking changes only; the index decides what is stored',
-      'server/src/adapters/sqlite/records.ts': 'the repository write itself, and the startup move to a core version (the core definition)',
-      'server/src/ports/records.ts': 'the port',
-    }
-    const PATTERN = /\b(parseTypeFile|validateTypeDefinition|insertTypeVersion)\s*\(|INSERT INTO record_types\b/
-    const root = join(__dirname, '../../..')
-    const found = new Set<string>()
-    const walk = (dir: string) => {
-      for (const f of readdirSync(dir)) {
-        if (f === 'node_modules' || f === 'dist' || f === 'tests' || f === '.next') continue
-        const p = join(dir, f)
-        if (statSync(p).isDirectory()) walk(p)
-        else if (/\.(ts|tsx|mjs)$/.test(f) && !/\.test\./.test(f) && PATTERN.test(readFileSync(p, 'utf8'))) found.add(relative(root, p))
-      }
-    }
-    for (const d of ['server/src', 'shared', 'plugin-kit/src', 'admin/src', 'admin/app', 'client/electron', 'client/shared']) {
-      try { statSync(join(root, d)) } catch { continue }
-      walk(join(root, d))
-    }
-    expect([...found].sort()).toEqual(Object.keys(KNOWN).sort())
   })
 })
