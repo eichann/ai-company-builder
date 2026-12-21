@@ -57,7 +57,7 @@ const RUN_GONE = () => refuse('conflict', 'この仕事は、もうこの実行�
 /** A run's finish without what it made: not a finish (the run stays as it was). */
 const NO_RESULT = () => refuse('bad-request', 'できたものの無い「終わった」は受けません。', { code: 'WORK_NO_RESULT' })
 
-/** At most this many works are looked at by one sweep of a company. */
+/** How many works a sweep reads at a time (it reads every page). */
 const SWEEP_MAX = 200
 /** How long a sweep waits for the dispatch's answer to one offer (no answer: not taken, asked again next time). */
 const OFFER_WAIT_MS = 30_000
@@ -74,7 +74,11 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => new Promise((r
  */
 const checkPurpose = (goal: string) =>
   `AI に任せた仕事ができあがりました。スマホのページの「確かめる仕事」でできたものを読み、よければこのやることを完了にしてください。\n\n頼まれた内容：${goal.length <= 300 ? goal : `${goal.slice(0, 300)}…`}`
-/** Every work of a query read a page at a time (works nothing can be done for never hide the ones behind them). */
+
+/**
+ * Every work of a sweep's query, read a page at a time: works nothing can be done for (their people stopped or gone) never hide
+ * the ones behind them (4原則の点検 12-21, finding 3).
+ */
 function* everyPage(read: (limit: number, after: WorkPageEnd | null) => WorkRow[]): Generator<WorkRow> {
   for (let page = read(SWEEP_MAX, null); page.length > 0; page = read(SWEEP_MAX, page[page.length - 1])) yield* page
 }
@@ -484,7 +488,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       for (const row of everyPage((limit, after) => works.checkedElsewhere(companyId, limit, after))) checked(row)
       // A run's lease that ran out: the work waits again (the next claim takes the same run over, its generation raised).
       const nowMs = clock.nowMs()
-      for (const row of works.runningWithoutHold(companyId, SWEEP_MAX)) {
+      for (const row of everyPage((limit, after) => works.runningWithoutHold(companyId, limit, after))) {
         const r = openRunOf(row)
         const live = r !== null && r.state === 'running' && r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > nowMs
         if (live) continue

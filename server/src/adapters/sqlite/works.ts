@@ -65,8 +65,8 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND checker_id = ? AND user_id <> ? AND state NOT IN ('draft', 'dropped') ORDER BY state IN ('done', 'stopped'), created_at DESC, rowid DESC LIMIT ?`, companyId, userId, userId, limit),
     lapsedHolds: (companyId, now, limit) =>
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'running' AND lease_id IS NOT NULL AND lease_until IS NOT NULL AND lease_until <= ? ORDER BY lease_until, rowid LIMIT ?`, companyId, now, limit),
-    runningWithoutHold: (companyId, limit) =>
-      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'running' AND lease_id IS NULL ORDER BY updated_at, rowid LIMIT ?`, companyId, limit),
+    runningWithoutHold: (companyId, limit, after) =>
+      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'running' AND lease_id IS NULL ${page(after).sql}`, companyId, ...page(after).args, limit),
     cloudCandidates: (companyId, limit, after) =>
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'waiting' AND place <> 'pc' AND kind = 'company'
         AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ai_works.company_id AND r.subject_kind = 'work' AND r.record_id = ai_works.id

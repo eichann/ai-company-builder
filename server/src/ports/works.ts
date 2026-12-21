@@ -56,8 +56,8 @@ export interface WorkRepository {
   ofChecker(companyId: string, userId: string, limit: number): WorkRow[]
   /** A company's running works held under an older build's hold (`lease_id`) that lapsed by `now` (the sweep), at most `limit`. */
   lapsedHolds(companyId: string, now: string, limit: number): WorkRow[]
-  /** A company's running works under no older build's hold: a run of the run core holds each (the sweep looks at its lease). */
-  runningWithoutHold(companyId: string, limit: number): WorkRow[]
+  /** A company's running works under no older build's hold: a run of the run core holds each (the sweep looks at its lease). A page at a time. */
+  runningWithoutHold(companyId: string, limit: number, after?: WorkPageEnd | null): WorkRow[]
   /**
    * A company's waiting works whose place and kind may leave the PC, longest waiting first — not those whose run waits for a
    * person (they never move by themselves). A page at a time: `after` is the last one read. The sweep checks the rest.
