@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.1.0 needs base>=1.0 parts.css>=1.0 */
+/* acb-kit part: table 1.2.0 needs base>=1.0 parts.css>=1.0 */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -14,7 +14,7 @@
 //
 // Column: key · label · value(row) · kind 'text' | 'number' | 'money' | 'date' · unit '円' | '万円' (money) · cell(row, shown)
 // your own content in the cell · width: the name of its width in acb-look.css (--acb-col-<name>, default the key) ·
-// sort: false, or row => what to sort by.
+// sort: false, or row => what to sort by · copy: false, or row => what to copy (with the part `copy`).
 // Table: label · columns · empty · pin: how many left columns stay · sort: { key, dir: 'asc' | 'desc' } at first ·
 // foot: rows => [{ key, cells: { <column key>: content } }] · row: r => attributes of its <tr> · wrap: true = long words
 // wrap and every row is drawn (up to about 1,000 rows).
@@ -263,5 +263,7 @@ window.acbUi.table = options => {
     columns(list) { useColumns(list); sortRows(); render() },
     /** The rows in the order shown now. */
     get rows() { return [...shownRows] },
+    /** What a copy is made from. */
+    get shown() { return { columns: [...columns], rows: [...shownRows] } },
   }
 }

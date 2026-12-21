@@ -16,7 +16,7 @@ const js = (file: string) => `<script>${readFileSync(join(PARTS, file), 'utf8')}
 interface Company { records: Record<string, { version: number; amount: number | null; due: string | null }>; fate: Record<string, string>; propose: Record<string, { amount: number | null; due: string | null }> }
 
 /** What the page's own scripts see. */
-interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; ask(options: Record<string, unknown>, ...content: unknown[]): Promise<boolean>; edit: ((o: Record<string, unknown>) => HTMLElement) & { read(kind: string, words: string, o?: Record<string, unknown>): { value?: unknown; error?: string } }; batch(o: Record<string, unknown>): { el: HTMLElement; busy: boolean; set(list: unknown[]): void }; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
+interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; ask(options: Record<string, unknown>, ...content: unknown[]): Promise<boolean>; edit: ((o: Record<string, unknown>) => HTMLElement) & { read(kind: string, words: string, o?: Record<string, unknown>): { value?: unknown; error?: string } }; batch(o: Record<string, unknown>): { el: HTMLElement; busy: boolean; set(list: unknown[]): void }; copy(source: unknown, o?: Record<string, unknown>): HTMLElement; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
 declare global { interface Window { acbUi: Ui; t: ReturnType<Ui['table']>; app: HTMLElement; again: (more?: Record<string, unknown>) => void; pressed: string[]; answer: (next: unknown) => unknown; now: Record<string, unknown>; company: Company; plan: ReturnType<Ui['batch']> } }
 
 const test = base.extend<{ errors: string[]; sheet: Page }>({
@@ -30,7 +30,7 @@ const test = base.extend<{ errors: string[]; sheet: Page }>({
   sheet: async ({ page, errors }, use) => {
     expect(errors).toEqual([])
     await page.setViewportSize({ width: 900, height: 700 })
-    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}${js('acb/ask.js')}${js('acb/edit.js')}${js('acb/batch.js')}</body></html>`)
+    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}${js('acb/ask.js')}${js('acb/edit.js')}${js('acb/batch.js')}${js('acb/copy.js')}</body></html>`)
     await page.evaluate(() => { window.app = document.getElementById('app')!; window.pressed = [] })
     await use(page)
   },
@@ -1182,4 +1182,70 @@ test('まとめて送る：承認に回っただけの物は、済んだとは�
   await agree(sheet)
   expect((await result(sheet)).a).toBe('承認をお願いしました')
   await expect(said(sheet)).toHaveText('済んだ物 2件・承認をお願いした物 1件')
+})
+
+/** A copy button; what it hands over is read from the event, and the machine's own clipboard is left alone. */
+async function copyPage(page: Page, options: { count?: number; works?: boolean } = {}): Promise<void> {
+  await page.evaluate(({ count = 0, works = true }) => {
+    const { draw, table, copy } = window.acbUi
+    // The browser's part: it asks the page what to copy, and says whether it took it.
+    document.execCommand = () => {
+      const data = new DataTransfer()
+      document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }))
+      window.now = { text: data.getData('text/plain'), html: data.getData('text/html') }
+      return works
+    }
+    const rows = [
+      { id: 'a', name: '=1+1', note: '一行目\n"二行目"\tです', amount: 1_234_567, day: '2026-12-22', hours: -1.5 },
+      { id: 'b', name: ' @x', note: '- 電話した', amount: null, day: null, hours: 1200.25 },
+      { id: 'c', name: '０１２ <b>', note: '3-1=2', amount: 0, day: '2026-01-02', hours: 0 },
+      ...Array.from({ length: count }, (_, i) => ({ id: `n${i}`, name: `行 ${i}`, note: '', amount: i, day: null, hours: 9999 })),
+    ]
+    type Row = typeof rows[number]
+    window.t = table({ label: '表', columns: [
+      { key: 'name', label: '案件', value: (r: Row) => r.name }, { key: 'note', label: 'メモ', value: (r: Row) => r.note, cell: () => '…' },
+      { key: 'amount', label: '見込み', kind: 'money', unit: '万円', value: (r: Row) => r.amount }, { key: 'day', label: '日', kind: 'date', value: (r: Row) => r.day },
+      { key: 'hours', label: '時間', kind: 'number', value: (r: Row) => r.hours }, { key: 'go', label: '次', cell: () => 'ボタン' }, { key: 'in', label: '内', value: () => '社内だけ', copy: false },
+    ] })
+    window.t.set(rows)
+    draw(window.app, copy(window.t), window.t.el)
+  }, options)
+}
+const copied = (page: Page) => page.evaluate(() => window.now as { text: string; html: string })
+const press = (page: Page) => page.getByRole('button', { name: '表をコピー' }).click()
+
+test('コピー：見えている並びと絞り込みで、数は計算できる形、式に見える文は文のまま渡す', async ({ sheet }) => {
+  await copyPage(sheet)
+  await press(sheet)
+  expect((await copied(sheet)).text.split('\r\n')).toEqual([
+    '案件\tメモ\t見込み（万円）\t日\t時間',
+    `'=1+1\t"一行目\n""二行目""\tです"\t123.4567\t2026/12/22\t-1.5`,
+    `' @x\t'- 電話した\t\t\t1200.25`,
+    '０１２ <b>\t3-1=2\t0\t2026/01/02\t0',
+  ])
+  await expect(sheet.getByRole('status')).toHaveText("3行をコピーしました（式に見える文 3か所は、頭に ' を付けました）")
+  const cells = await sheet.evaluate(() => [...Array.from(new DOMParser().parseFromString((window.now as { html: string }).html, 'text/html').querySelectorAll('tr'))].map(tr => [...Array.from(tr.cells)].map(c => c.innerHTML.replace(/<br[^>]*>/g, '|') + (c.hasAttribute('style') ? '' : '#'))))
+  expect(cells[1]).toEqual(["'=1+1", '一行目|"二行目"\tです', '123.4567#', '2026/12/22', '-1.5#'])
+  expect(cells[3][0]).toBe('０１２ &lt;b&gt;')
+  // Sorted and filtered: what is seen.
+  await sheet.getByRole('columnheader', { name: '時間' }).getByRole('button').click()
+  await sheet.evaluate(() => { window.t.set(window.t.rows.filter(r => r.id !== 'c')) })
+  await press(sheet)
+  expect((await copied(sheet)).text.split('\r\n').slice(1).map(l => l.split('\t')[0])).toEqual(["'=1+1", "' @x"])
+})
+
+test('コピー：描いていない行も入る。できなかった時は、選べる文を出す', async ({ sheet }) => {
+  await copyPage(sheet, { count: 4000 })
+  await press(sheet)
+  await expect(sheet.getByRole('status')).toContainText('4,003行をコピーしました')
+  expect((await copied(sheet)).text.split('\r\n').at(-1)).toBe('行 3999\t\t0.3999\t\t9999')
+  await copyPage(sheet, { works: false })
+  await press(sheet)
+  await expect(sheet.getByRole('status')).toContainText('コピーできませんでした')
+  await expect(sheet.getByLabel('コピーする中身')).toBeFocused()
+  await expect(sheet.getByLabel('コピーする中身')).toHaveValue(/^案件\tメモ/)
+  await sheet.evaluate(() => { window.t.set([]) })
+  await press(sheet)
+  await expect(sheet.getByRole('status')).toHaveText('コピーする行がありません')
+  await expect(sheet.getByLabel('コピーする中身')).toHaveCount(0)
 })
