@@ -379,16 +379,24 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
       ? (a.from ?? []).map(f => ({ name, from: f, to: a.to as string, pressable: reaches(a, { from: 'core', by: 'person' }) && a.who.some(w => w !== 'ai') }))
       : []))
     const moves = all.filter(m => m.pressable)
-    // The shortest way through the states (breadth first): per state reached, the states passed on the way.
-    const way = new Map<string, string[]>([[from, []]])
-    for (const queue = [from]; queue.length && !way.has(rec.state);) {
-      const at = queue.shift()!
-      for (const m of moves) if (m.from === at && !way.has(m.to)) { way.set(m.to, [...way.get(at)!, m.to]); queue.push(m.to) }
+    /** The shortest way through the states (breadth first), as the states passed; null = none by these moves. */
+    const wayBy = (by: typeof all): string[] | null => {
+      const way = new Map<string, string[]>([[from, []]])
+      for (const queue = [from]; queue.length && !way.has(rec.state);) {
+        const at = queue.shift()!
+        for (const m of by) if (m.from === at && !way.has(m.to)) { way.set(m.to, [...way.get(at)!, m.to]); queue.push(m.to) }
+      }
+      return way.get(rec.state) ?? null
     }
-    const steps = way.get(rec.state)
+    const steps = wayBy(moves)
     if (!steps) {
-      const others = [...new Set(all.filter(m => !m.pressable && m.to === rec.state).map(m => m.name))]
-      return `人が本体の画面から押せる操作では行けません${others.length ? `。AI だけ、またはプラグインの画面だけの操作: ${others.join(', ')}` : ''}`
+      // Where a person is stopped on the way there: the steps only an action they cannot press makes.
+      const states = [from, ...(wayBy(all) ?? [])]
+      const blocked = states.slice(1).flatMap((to, n) => {
+        const there = all.filter(m => m.from === states[n] && m.to === to)
+        return there.some(m => m.pressable) ? [] : there.map(m => m.name)
+      })
+      return `人が本体の画面から押せる操作では行けません${blocked.length ? `。途中にある、AI だけ、またはプラグインの画面だけの操作: ${[...new Set(blocked)].join(', ')}` : '（そこへ行く操作が型にありません）'}`
     }
     const assignee = typeof rec.fields?.assignee === 'string' ? rec.fields.assignee : null
     const people = [...(assignee ? [assignee] : []), ...data.people.map(p => p.id).filter(p => p !== assignee), KIT_OWNER.id]

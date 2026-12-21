@@ -22,16 +22,17 @@ fields:
   body:     { label: 中身, kind: long_text, source: server }
 links:
   deal: { label: 案件, target: deal, cardinality: one, inverse: plans }
-states: [empty, drafted, sent, checked]
-state_labels: { empty: まだ, drafted: 案がある, sent: 送った, checked: AI が見た }
+states: [empty, drafted, sent, checked, filed]
+state_labels: { empty: まだ, drafted: 案がある, sent: 送った, checked: AI が見た, filed: しまった }
 initial: empty
-final: [sent, checked]
+final: [sent, filed]
 place_follows: deal
 actions:
   save_draft:   { label: 案を書く, from: [empty], to: drafted, who: [ai], args: { body: long_text }, via: [run] }
   write_myself: { label: 自分で書く, from: [empty], to: drafted, who: [assignee], via: [screen, plugin] }
   mark_sent:    { label: 送った, from: [drafted], to: sent, who: [assignee], args: { body: long_text }, via: [screen, plugin] }
   ai_check:     { label: AI が確かめる, from: [drafted], to: checked, who: [ai], via: [run] }
+  file_away:    { label: しまう, from: [checked], to: filed, who: [assignee], via: [screen, plugin] }
 ---
 # 次の一手の案
 `
@@ -49,7 +50,7 @@ before(async () => {
   const sample = JSON.parse(readFileSync(SAMPLE_DATA, 'utf8'))
   // One title three times: records made in ACB are not found again by their title.
   const plan = (n: number, state: string) => ({ id: `next_plan-00000${n}`, type: 'next_plan', title: '電話のあとの案', state, fields: { assignee: 'u-tamura' }, links: { deal: 'deal-000001' } })
-  sample.records.unshift(plan(1, 'drafted'), plan(2, 'sent'), plan(3, 'checked'))
+  sample.records.unshift(plan(1, 'drafted'), plan(2, 'sent'), plan(3, 'filed'))
   sample.records.push({ id: 'task-000001', type: 'task', title: '見積もりの数を聞く', state: 'todo', fields: { assignee: 'u-tamura', due: '2027-01-15' } })
   sample.records.find((r: { id: string }) => r.id === 'deal-000001').movedDaysAgo = 30
   writeFileSync(data, JSON.stringify(sample))
@@ -85,8 +86,8 @@ test('見本の状態へは人が押せる操作だけで動かす（同じ行�
 test('見本の状態にできない時は止まらず、見本の id・操作の名前・理由を言う', async () => {
   // An action that needs an argument the kit does not make up: the server's own refusal.
   assert.match(noteOf('next_plan-000002'), /見本の状態 sent にできませんでした: 状態 drafted から sent への操作 mark_sent をだれもできませんでした（mark_sent: .+）/)
-  // Only the AI's action leads there.
-  assert.match(noteOf('next_plan-000003'), /checked にできませんでした: .*AI だけ、またはプラグインの画面だけの操作: ai_check/)
+  // On the way there is a step only the AI makes: that one is named, though a person's action comes last.
+  assert.match(noteOf('next_plan-000003'), /filed にできませんでした: .*AI だけ、またはプラグインの画面だけの操作: ai_check$/)
 })
 
 test('テスト会社では movedDaysAgo が効かないことを、その記録の id で言う', () => {
