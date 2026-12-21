@@ -36,8 +36,18 @@ window.acbUi = (() => {
   const isField = n => /^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName)
   const isEditable = n => n.hasAttribute('contenteditable') && n.getAttribute('contenteditable') !== 'false'
   const ticks = n => n.tagName === 'INPUT' && (n.type === 'checkbox' || n.type === 'radio')
+  /** The options chosen: by value, and by which one of those with the same value. */
+  function choices(select) {
+    const seen = new Map()
+    return [...select.options].map(o => {
+      const nth = (seen.get(o.value) || 0) + 1
+      seen.set(o.value, nth)
+      return { option: o, name: `${nth} ${o.value}` }
+    })
+  }
+  const chosenIn = select => new Set(choices(select).filter(c => c.option.selected).map(c => c.name))
   /** What a field holds, as the browser gives it back (its own line ends, no choice that is not there). */
-  const held = n => (isEditable(n) ? n.innerHTML : ticks(n) ? String(n.checked) : n.multiple && n.tagName === 'SELECT' ? JSON.stringify([...n.selectedOptions].map(o => o.value)) : n.value)
+  const held = n => (isEditable(n) ? n.innerHTML : ticks(n) ? String(n.checked) : n.tagName === 'SELECT' ? JSON.stringify([...chosenIn(n)]) : n.value)
   /** The person changed it and the screen has not taken it yet; a date typed halfway has no value to compare. */
   const changedByPerson = n => made.has(n) && (isField(n) || isEditable(n)) && (held(n) !== made.get(n).given || n.validity?.badInput === true)
 
@@ -95,16 +105,16 @@ window.acbUi = (() => {
     was.on = { ...Object.fromEntries(Object.keys(was.on).map(k => [k, null])), ...now.on }
     was.attrs = now.attrs
     const kept = changedByPerson(o)
-    const chosen = o.tagName === 'SELECT' ? new Set([...o.selectedOptions].map(x => x.value)) : null
-    const given = chosen && new Set([...n.selectedOptions].map(x => x.value))
+    const chosen = o.tagName === 'SELECT' ? chosenIn(o) : null
+    const given = chosen && chosenIn(n)
     if (!(kept && isEditable(o))) patch(o, [...n.childNodes])
     if (isField(o)) {
       // A choice that is sent when it is made shows what is so, not what was pressed: refused, it goes back.
       const sent = now.on.change && (chosen || ticks(o))
       if (chosen) {
         // Its options may be others now: the choice is put back by its value, not by where it stood.
-        const back = kept && !sent && [...o.options].some(x => chosen.has(x.value)) ? chosen : given
-        for (const x of o.options) if (x.selected !== back.has(x.value)) x.selected = back.has(x.value)
+        const back = kept && !sent && choices(o).some(c => chosen.has(c.name)) ? chosen : given
+        for (const { option, name } of choices(o)) if (option.selected !== back.has(name)) option.selected = back.has(name)
         if (back.size === 0) o.selectedIndex = -1
       } else if (ticks(o)) { if (sent || !kept) { if (o.checked !== n.checked) o.checked = n.checked } }
       else if (!kept && now.given !== was.given) o.value = now.given
@@ -114,7 +124,7 @@ window.acbUi = (() => {
       if (was.live[k] !== v) o[k] = typeof v === 'boolean' ? v : String(v)
     }
     was.live = now.live
-    was.given = now.given
+    was.given = isEditable(o) && !kept ? held(o) : now.given
   }
 
   /** Marks inside a new element → the nodes they stand for. */
@@ -124,6 +134,7 @@ window.acbUi = (() => {
     const walk = document.createTreeWalker(node, NodeFilter.SHOW_COMMENT)
     while (walk.nextNode()) if (holds.has(walk.currentNode)) marks.push(walk.currentNode)
     for (const m of marks) m.replaceWith(holds.get(m))
+    if (marks.length) for (const n of [node, ...node.querySelectorAll('[contenteditable]')]) if (made.has(n) && isEditable(n)) made.get(n).given = held(n)
   }
 
   function patch(parent, wanted) {

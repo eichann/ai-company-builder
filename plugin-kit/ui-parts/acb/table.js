@@ -96,7 +96,7 @@ window.acbUi.table = options => {
 
   /** The rows somebody is in or has half-typed words in: drawn wherever the table is scrolled to, and kept when they left the list. */
   function busyRows() {
-    return [...box.querySelectorAll('tr[data-key]:not(.acb-ui-gap)')].filter(tr => tr.contains(document.activeElement) || typing(tr)).map(tr => tr.getAttribute('data-key'))
+    return [...box.querySelectorAll('tbody tr[data-key]:not(.acb-ui-gap)')].filter(tr => tr.contains(document.activeElement) || typing(tr)).map(tr => tr.getAttribute('data-key'))
   }
   /** The rows drawn now: a busy one that left the list is still shown from here. */
   let known = new Map()

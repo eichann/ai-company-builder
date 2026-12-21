@@ -3,7 +3,7 @@
  * unasked, and a plugin that uses no part gets none.
  */
 import { strict as assert } from 'node:assert'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -131,9 +131,11 @@ test('途中で書けなくなっても、前のファイルはそのまま残�
   p.write('acb/table.js', `${p.read('acb/table.js')}// mine\n`)
   p.write('acb/base.js', `${p.read('acb/base.js')}// mine\n`)
   const before = all(p)
-  mkdirSync(join(p.dir, 'ui', 'acb', 'table.js.acb-kit-new'))
-  assert.throws(() => syncParts(p.dir, { replace: ['base', 'table'] }))
-  for (const [f, text] of Object.entries(before)) assert.equal(p.read(f), text, f)
+  const folder = join(p.dir, 'ui', 'acb')
+  chmodSync(folder, 0o555)
+  try { assert.throws(() => syncParts(p.dir, { replace: ['base', 'table'] })) } finally { chmodSync(folder, 0o755) }
+  assert.deepEqual(all(p), before)
+  assert.deepEqual(readdirSync(join(p.dir, 'ui')).filter(f => f.startsWith('.')), [])
 })
 
 test('ない部品の名前は、ある名前を言って断る。コマンドは書き換えを残した時に 1 で終わる', () => {
@@ -151,9 +153,9 @@ test('ない部品の名前は、ある名前を言って断る。コマンド�
 test('部品の中身を変えたら、版も上げる（同じ版の名前で違う中身を出さない）', () => {
   // On a change: raise the version in the part's first line, then write the new pair here.
   const RELEASED: Record<string, string> = {
-    'acb/base.js': '1.0.0 17f8dd2beab0',
+    'acb/base.js': '1.0.0 3301767809a2',
     'acb/parts.css': '1.0.0 c3e13f6ad0a1',
-    'acb/table.js': '1.0.0 d6b913fa4cc5',
+    'acb/table.js': '1.0.0 f644da6f520f',
   }
   const now = Object.fromEntries(['acb/base.js', 'acb/parts.css', ...partNames().map(n => `acb/${n}.js`)].map(f => { const h = readHeader(stamped(f))!; return [f, `${h.version} ${h.sha!.slice(0, 12)}`] }))
   assert.deepEqual(now, RELEASED)

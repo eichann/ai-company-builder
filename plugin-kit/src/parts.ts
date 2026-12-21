@@ -6,7 +6,7 @@
  * (the values the parts take) is the writer's from the start: written once, never again.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -128,14 +128,17 @@ export function syncParts(versionDir: string, ask: SyncAsk = {}): SyncResult {
   const onlyAdding = [...write.keys()].every(f => !existsSync(at(f)))
   if (problems.length || (changed.length && !ask.rest && !onlyAdding)) return { written: [], changed: changed.map(f => `ui/${f}`), problems }
   if (wanted.has('acb/base.js') && !existsSync(at(LOOK))) write.set(LOOK, readFileSync(join(FROM, LOOK), 'utf8'))
-  // Whole files beside the old ones first, so stopping halfway leaves no cut file.
-  const temp = (file: string) => `${at(file)}.acb-kit-new`
+  if (write.size === 0) return { written: [], changed: changed.map(f => `ui/${f}`), problems }
+  // Whole files in a folder of this run's own first, so stopping halfway leaves no cut file and touches no file of the writer's.
+  mkdirSync(ui, { recursive: true })
+  const temp = mkdtempSync(join(ui, '.acb-kit-'))
+  const ready = [...write].map(([file, text], i) => ({ file, text, from: join(temp, String(i)) }))
   try {
-    for (const [file, text] of write) {
-      mkdirSync(dirname(at(file)), { recursive: true })
-      writeFileSync(temp(file), text)
+    for (const r of ready) writeFileSync(r.from, r.text)
+    for (const r of ready) {
+      mkdirSync(dirname(at(r.file)), { recursive: true })
+      renameSync(r.from, at(r.file))
     }
-    for (const file of write.keys()) renameSync(temp(file), at(file))
-  } finally { for (const file of write.keys()) rmSync(temp(file), { force: true }) }
+  } finally { rmSync(temp, { recursive: true, force: true }) }
   return { written: [...write.keys()].sort().map(f => `ui/${f}`), changed: changed.map(f => `ui/${f}`), problems }
 }

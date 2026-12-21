@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.0.0 needs base>=1.0 parts.css>=1.0 sha256:d6b913fa4cc5440a53c881fc9856d9dfef8dbfacbd240549c69cd32dee4b199a */
+/* acb-kit part: table 1.0.0 needs base>=1.0 parts.css>=1.0 sha256:f644da6f520f22322da33b36d84c9f271ed60d2fa44e3869aada29383ccc4481 */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -96,7 +96,7 @@ window.acbUi.table = options => {
 
   /** The rows somebody is in or has half-typed words in: drawn wherever the table is scrolled to, and kept when they left the list. */
   function busyRows() {
-    return [...box.querySelectorAll('tr[data-key]:not(.acb-ui-gap)')].filter(tr => tr.contains(document.activeElement) || typing(tr)).map(tr => tr.getAttribute('data-key'))
+    return [...box.querySelectorAll('tbody tr[data-key]:not(.acb-ui-gap)')].filter(tr => tr.contains(document.activeElement) || typing(tr)).map(tr => tr.getAttribute('data-key'))
   }
   /** The rows drawn now: a busy one that left the list is still shown from here. */
   let known = new Map()

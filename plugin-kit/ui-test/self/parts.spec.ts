@@ -448,3 +448,51 @@ test('押したボタンがなくなっても、矢印はそのます目から�
   await sheet.keyboard.press('ArrowDown')
   await expect(sheet.locator('tr[data-record="b"] button')).toBeFocused()
 })
+
+test('値が同じ選択肢が2つあっても、選ばれている方は変わらない', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw } = window.acbUi
+    const options = () => [['a', '東京'], ['a', '大阪'], ['b', '福岡']].map(([value, name]) => el('option', { value }, name))
+    window.again = () => draw(window.app, el('select', { 'aria-label': '触らない', value: 'a' }, options()), el('select', { 'aria-label': '選ぶ' }, options()), el('select', { 'aria-label': 'いくつも', multiple: true }, options()))
+    window.again()
+  })
+  const at = (name: string) => sheet.getByLabel(name).evaluate((n: HTMLSelectElement) => Array.from(n.selectedOptions).map(o => o.text))
+  await sheet.getByLabel('選ぶ').selectOption({ label: '大阪' })
+  await sheet.getByLabel('いくつも').selectOption([{ label: '大阪' }, { label: '福岡' }])
+  await sheet.evaluate(() => { window.again(); window.again() })
+  expect(await at('触らない')).toEqual(['東京'])
+  expect(await at('選ぶ')).toEqual(['大阪'])
+  expect(await at('いくつも')).toEqual(['大阪', '福岡'])
+})
+
+test('書き込める欄の中に前からの要素を入れても、触るまでは打ちかけにしない', async ({ sheet }) => {
+  const typing = await sheet.evaluate(() => {
+    const ui = window.acbUi as Ui & { typing(root: Element): boolean }
+    const { el, draw } = ui
+    const name = el('b', {}, '佐藤')
+    const said: boolean[] = []
+    draw(window.app, name)
+    for (const word of ['へ', '様へ', '様']) {
+      draw(window.app, el('div', { contenteditable: 'true', class: 'free' }, name, word))
+      said.push(ui.typing(window.app))
+    }
+    return said
+  })
+  expect(typing).toEqual([false, false, false])
+  await expect(sheet.locator('.free')).toHaveText('佐藤様')
+})
+
+test('合計の行の key が記録の id と同じでも、残す行は1つだけ', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw, table } = window.acbUi
+    window.t = table({ label: '表', columns: [{ key: 'memo', label: 'メモ', cell: (r: { id: string }) => el('input', { 'aria-label': r.id }) }], foot: () => [{ key: 'sum', cells: { memo: el('button', {}, '合計を写す') } }] })
+    window.t.set([{ id: 'sum' }, { id: 'a' }])
+    draw(window.app, window.t.el)
+  })
+  await sheet.getByLabel('sum').fill('x')
+  await sheet.getByRole('button', { name: '合計を写す' }).focus()
+  await sheet.evaluate(() => window.t.set([{ id: 'a' }]))
+  await expect(sheet.getByText('いまの一覧にない行')).toHaveCount(1)
+  await expect(sheet.getByRole('grid')).toHaveAttribute('aria-rowcount', '4')
+  await expect(sheet.getByRole('button', { name: '合計を写す' })).toBeFocused()
+})
