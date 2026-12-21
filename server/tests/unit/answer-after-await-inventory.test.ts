@@ -101,6 +101,8 @@ const EFFECTS: Record<string, string> = {
   'services/record-engine/act.ts': 'an action written, then no longer readable by its writer',
   'services/ai-runs.ts': 'keyed: the effect settles the key (done / unknown), never freed',
   'routes/record-ai-auth.ts': 'noteEffect → keyedWrite hands it to keyed',
+  'services/google-drive.ts': 'put: the same file still being put by another request (`sending`) may be in Drive',
+  'routes/google-drive.ts': 'the put route notes its outcome\'s effect',
   'routes/records-ai.ts': 'the plugin operation route notes its outcome\'s effect',
 }
 
