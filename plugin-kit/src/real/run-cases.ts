@@ -28,6 +28,11 @@ export function readCases(dir: string): Array<{ file: string; parsed: ReturnType
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isWrite = (q: { method: string; path: string }) => q.method !== 'GET' && q.method !== 'HEAD' && !q.path.endsWith('/search')
 
+/** Writes the practice outside service received since the company's start (0 in ACB only: there is none). */
+export async function writesOut(w: RealWorld): Promise<number> {
+  return w.hasOutside ? (await w.sink('GET', '/__fake/requests')).body.requests.filter(isWrite).length : 0
+}
+
 /** The values a step's answer is judged on (only those its `expect` names are compared). */
 function observed(a: Answer, writes: number): Record<string, unknown> {
   const d = a.data ?? {}
@@ -54,9 +59,8 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
   }
   const refusedBefore = w.refusedOutside().length
   // ACB only: there is no outside service, so nothing was written out (the outside guard below catches any attempt).
-  const sent = async () => (w.hasOutside ? (await w.sink('GET', '/__fake/requests')).body.requests.filter(isWrite).length : 0)
-  const writesFrom = await sent()
-  const writes = async () => (await sent()) - writesFrom
+  const writesFrom = await writesOut(w)
+  const writes = async () => (await writesOut(w)) - writesFrom
   const rec = (id: unknown) => {
     const r = w.recordIds[String(id)]
     if (!r) throw new Error(`記録「${String(id)}」は見本にありません`)

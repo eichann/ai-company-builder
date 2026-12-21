@@ -35,8 +35,13 @@ export interface Running {
   stop(): Promise<void>
 }
 
+/** The processes running now: killed when this one exits, whatever ended it (a test company never outlives its command). */
+const live = new Set<ChildProcess>()
+process.on('exit', () => { for (const child of live) child.kill('SIGKILL') })
+
 function run(args: string[], env: NodeJS.ProcessEnv, cwd: string): Running {
   const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  live.add(child)
   const log: string[] = []
   // Whole lines only: a chunk may end inside one (a refusal line must never be read in halves).
   const reader = () => {
@@ -55,7 +60,7 @@ function run(args: string[], env: NodeJS.ProcessEnv, cwd: string): Running {
   child.stdout?.on('data', out.take)
   child.stderr?.on('data', err.take)
   // 'close': the process is gone and its output read to the end.
-  const exited = new Promise<void>(r => child.once('close', () => { out.end(); err.end(); r() }))
+  const exited = new Promise<void>(r => child.once('close', () => { live.delete(child); out.end(); err.end(); r() }))
   return {
     child,
     log,
