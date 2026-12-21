@@ -34,3 +34,7 @@ export { BRIDGE_OPS, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../
 export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
+export {
+  RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_OPS, parseRunEvent, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
+} from '../../shared/core/run-events'
+export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'

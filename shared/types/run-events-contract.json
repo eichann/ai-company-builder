@@ -1,0 +1,455 @@
+{
+  "version": 1,
+  "kinds": {
+    "started": {
+      "since": 1,
+      "writer": "server",
+      "toScreen": true,
+      "about": "A run of this record and step began (the screen started it, or the AI turn picked it up).",
+      "fields": {
+        "record": {
+          "type": "object",
+          "required": true,
+          "fields": {
+            "id": {
+              "type": "string",
+              "required": true,
+              "max": 64,
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "title": {
+              "type": "string",
+              "max": 200
+            }
+          }
+        },
+        "step": {
+          "type": "object",
+          "required": true,
+          "fields": {
+            "name": {
+              "type": "string",
+              "required": true,
+              "max": 40,
+              "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            },
+            "label": {
+              "type": "string",
+              "required": true,
+              "max": 60
+            }
+          }
+        }
+      }
+    },
+    "activity": {
+      "since": 1,
+      "writer": "runner",
+      "toScreen": true,
+      "about": "A progress line: what the AI is doing now (searching, reading, writing). What and on what only, never the content it read.",
+      "fields": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "max": 200
+        },
+        "icon": {
+          "type": "string",
+          "max": 20,
+          "pattern": "^[a-z][a-z_]{0,19}$"
+        },
+        "detail": {
+          "type": "string",
+          "max": 300
+        }
+      }
+    },
+    "said_ai": {
+      "since": 1,
+      "writer": "runner",
+      "toScreen": true,
+      "about": "A short thing the AI says to the person (one message).",
+      "fields": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "max": 2000
+        }
+      }
+    },
+    "show": {
+      "since": 1,
+      "writer": "runner",
+      "toScreen": true,
+      "about": "Data the AI hands the screen to draw as it likes (candidate cards, a table). `shape` is the plugin's own name for it; ACB checks size, never looks.",
+      "fields": {
+        "shape": {
+          "type": "string",
+          "required": true,
+          "max": 40,
+          "pattern": "^[a-z][a-z0-9_]{0,39}$"
+        },
+        "title": {
+          "type": "string",
+          "max": 120
+        },
+        "data": {
+          "type": "json",
+          "required": true,
+          "maxChars": 32000
+        }
+      }
+    },
+    "ask": {
+      "since": 1,
+      "writer": "runner",
+      "toScreen": true,
+      "opens": "ask",
+      "about": "The AI asks the person and waits (it is not running). Answered once (`runs.answer`), by a choice or, when `freeText`, in words. Only for what can be undone: sending and approving are `confirm`.",
+      "fields": {
+        "waitId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "question": {
+          "type": "string",
+          "required": true,
+          "max": 300
+        },
+        "choices": {
+          "type": "list",
+          "required": true,
+          "max": 8,
+          "items": {
+            "type": "object",
+            "fields": {
+              "id": {
+                "type": "string",
+                "required": true,
+                "max": 64,
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "label": {
+                "type": "string",
+                "required": true,
+                "max": 60
+              },
+              "hint": {
+                "type": "string",
+                "max": 200
+              }
+            }
+          }
+        },
+        "freeText": {
+          "type": "boolean",
+          "required": true
+        }
+      }
+    },
+    "answered": {
+      "since": 1,
+      "writer": "server",
+      "toScreen": true,
+      "closes": "ask",
+      "about": "The answer the server took for an `ask` (the first one: a second answer gets the first back).",
+      "fields": {
+        "waitId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "choice": {
+          "type": "string",
+          "max": 64
+        },
+        "text": {
+          "type": "string",
+          "max": 2000
+        }
+      }
+    },
+    "deliverable": {
+      "since": 1,
+      "writer": "server",
+      "toScreen": true,
+      "about": "Something the run made (a record, a draft, a document), as the ledger settled it. Never a file's place; a record by id and handed fields only.",
+      "fields": {
+        "id": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "kind": {
+          "type": "string",
+          "required": true,
+          "max": 20,
+          "enum": [
+            "record",
+            "mail_draft",
+            "document",
+            "table"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "required": true,
+          "max": 200
+        },
+        "preview": {
+          "type": "object",
+          "fields": {
+            "lines": {
+              "type": "list",
+              "max": 40,
+              "items": {
+                "type": "string",
+                "max": 300
+              }
+            }
+          }
+        },
+        "recordId": {
+          "type": "string",
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        }
+      }
+    },
+    "confirm": {
+      "since": 1,
+      "writer": "runner",
+      "toScreen": true,
+      "opens": "confirm",
+      "about": "The run waits for the person to send or approve in the core's own sheet (never the screen's). The screen may ask the core to open it (`ui.confirm`); only the service's settled result closes it.",
+      "fields": {
+        "waitId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "max": 10,
+          "enum": [
+            "send",
+            "approve"
+          ]
+        },
+        "ref": {
+          "type": "object",
+          "required": true,
+          "fields": {
+            "kind": {
+              "type": "string",
+              "required": true,
+              "max": 20,
+              "enum": [
+                "mail_draft",
+                "approval"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "required": true,
+              "max": 64,
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            }
+          }
+        },
+        "title": {
+          "type": "string",
+          "required": true,
+          "max": 200
+        }
+      }
+    },
+    "confirmed": {
+      "since": 1,
+      "writer": "server",
+      "toScreen": true,
+      "closes": "confirm",
+      "about": "The send or approval service settled it: sent, or approved and the operation done.",
+      "fields": {
+        "waitId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "outcome": {
+          "type": "string",
+          "required": true,
+          "max": 10,
+          "enum": [
+            "sent",
+            "approved"
+          ]
+        }
+      }
+    },
+    "cancelled": {
+      "since": 1,
+      "writer": "server",
+      "toScreen": true,
+      "closes": "confirm",
+      "about": "The service settled it the other way: the draft was dropped, the approval sent back or withdrawn, or the content went stale.",
+      "fields": {
+        "waitId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "reason": {
+          "type": "string",
+          "required": true,
+          "max": 12,
+          "enum": [
+            "discarded",
+            "declined",
+            "withdrawn",
+            "stale"
+          ]
+        }
+      }
+    },
+    "milestone": {
+      "since": 1,
+      "writer": "runner",
+      "toScreen": true,
+      "about": "A divider in the run (\"候補が出そろいました\").",
+      "fields": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "max": 80
+        }
+      }
+    },
+    "finished": {
+      "since": 1,
+      "writer": "server",
+      "toScreen": true,
+      "ends": true,
+      "about": "The run is done.",
+      "fields": {
+        "text": {
+          "type": "string",
+          "max": 300
+        }
+      }
+    },
+    "failed": {
+      "since": 1,
+      "writer": "server",
+      "toScreen": true,
+      "ends": true,
+      "about": "The run stopped on a failure; `text` says what happened and what the person can do, in plain words.",
+      "fields": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "max": 300
+        }
+      }
+    },
+    "stopped": {
+      "since": 1,
+      "writer": "server",
+      "toScreen": true,
+      "ends": true,
+      "about": "The person stopped the run. What was sent stays sent.",
+      "fields": {
+        "text": {
+          "type": "string",
+          "max": 300
+        }
+      }
+    },
+    "consult_asked": {
+      "since": 1,
+      "writer": "core",
+      "toScreen": false,
+      "sideConsult": true,
+      "about": "The person asked the side consult (the core's chat beside the screen). Not part of a run; the screen is not told.",
+      "fields": {
+        "consultId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "text": {
+          "type": "string",
+          "required": true,
+          "max": 2000
+        }
+      }
+    },
+    "consult_answered": {
+      "since": 1,
+      "writer": "core",
+      "toScreen": false,
+      "sideConsult": true,
+      "about": "The side consult's answer.",
+      "fields": {
+        "consultId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "text": {
+          "type": "string",
+          "required": true,
+          "max": 4000
+        }
+      }
+    }
+  },
+  "ops": {
+    "runs.start": {
+      "args": "{ recordId, step, requestId }",
+      "answer": "{ runId, reused? }",
+      "by": "screen and core",
+      "where": "server"
+    },
+    "runs.list": {
+      "args": "{ recordId }",
+      "answer": "{ runs: [{ runId, step, state: running | waiting | ended }] }",
+      "by": "screen and core",
+      "where": "server"
+    },
+    "runs.events": {
+      "args": "{ runId, after, version }",
+      "answer": "{ events: RunEvent[] }",
+      "by": "screen and core",
+      "where": "server"
+    },
+    "runs.answer": {
+      "args": "{ runId, waitId, choice? , text? }",
+      "answer": "{ accepted: true }",
+      "by": "screen and core",
+      "where": "server"
+    },
+    "runs.stop": {
+      "args": "{ runId }",
+      "answer": "{ stopped: true }",
+      "by": "screen and core",
+      "where": "server"
+    },
+    "ui.confirm": {
+      "args": "{ runId, waitId }",
+      "answer": "{ opened: boolean }",
+      "by": "screen",
+      "where": "core app (never the server)"
+    }
+  }
+}
