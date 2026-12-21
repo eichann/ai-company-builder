@@ -43,3 +43,6 @@
 .acb-ui-edit-said { color: var(--color-danger-text, var(--color-danger)); }
 .acb-ui-edit-note { color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
 .acb-ui-table:not([data-wrap]) .acb-ui-edit-words { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An open field asks for no more room than its words had, so the columns do not jump. */
+.acb-ui-table:not([data-wrap]) .acb-ui-edit > :is(input, select) { width: 0; min-width: 100%; }
+.acb-ui-table[data-wrap] .acb-ui-edit > :is(input, select) { width: auto; min-width: 100%; max-width: 100%; field-sizing: content; }

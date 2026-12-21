@@ -1,4 +1,4 @@
-/* acb-kit part: parts.css 1.2.0 sha256:5128a413d07b89090a20651814f7721fd9d141e7c4c8f08ffdba8232ab5406a0 */
+/* acb-kit part: parts.css 1.2.0 sha256:5ed254cad241c859bb4c280c5686a50934b31f5d12681bef96234004e0eb9a14 */
 /* How the parts in ui/acb/ look. Every size, colour and width comes from a value in acb-look.css (the app's design
    tokens when that file is not loaded), so change them there. */
 .acb-ui-table { overflow: auto; position: relative; max-height: var(--acb-table-height, 70vh); border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); font-size: var(--acb-text, var(--font-size-body)); }
@@ -43,3 +43,6 @@
 .acb-ui-edit-said { color: var(--color-danger-text, var(--color-danger)); }
 .acb-ui-edit-note { color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
 .acb-ui-table:not([data-wrap]) .acb-ui-edit-words { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An open field asks for no more room than its words had, so the columns do not jump. */
+.acb-ui-table:not([data-wrap]) .acb-ui-edit > :is(input, select) { width: 0; min-width: 100%; }
+.acb-ui-table[data-wrap] .acb-ui-edit > :is(input, select) { width: auto; min-width: 100%; max-width: 100%; field-sizing: content; }

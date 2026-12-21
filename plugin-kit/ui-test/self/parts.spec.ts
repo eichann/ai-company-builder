@@ -907,19 +907,62 @@ test('打っている間は、その行を今の場所に置いたままにし�
 
 test('欄を出るために押したボタンは、並べ替えで逃げない', async ({ sheet }) => {
   await editTable(sheet, 20)
+  const next = sheet.locator('tr[data-record="d3"] button', { hasText: '進める' })
+  // Measured again with the field open (another width of the window): the field asks for no room of its own.
+  const wide = (width: number) => sheet.setViewportSize({ width, height: 700 }).then(() => frames(sheet))
+  await wide(860)
+  const closed = (await next.boundingBox())!.x
+  await wide(900)
   await sheet.getByRole('button', { name: /^案件 0の金額/ }).click()
   await sheet.getByLabel('案件 0の金額').fill('99999')
+  await expect.poll(() => sheet.evaluate(() => document.querySelector<HTMLElement>('.acb-ui-table table')!.style.tableLayout)).toBe('')
+  await wide(860)
+  expect(Math.abs((await next.boundingBox())!.x - closed)).toBeLessThan(2)
   // The press that opened the field is let go late (a slow machine): that is not this press.
   await sheet.evaluate(() => { const real = window.setTimeout; window.setTimeout = ((run: () => void, ms = 0) => real(run, ms || 30)) as typeof window.setTimeout })
   await sheet.locator('th', { hasText: '案件 5' }).dispatchEvent('pointerdown', { button: 0 })
   await sheet.locator('th', { hasText: '案件 5' }).dispatchEvent('pointerup')
-  const go = (await sheet.locator('tr[data-record="d3"] button', { hasText: '進める' }).boundingBox())!
+  const go = (await next.boundingBox())!
   await sheet.mouse.move(go.x + 5, go.y + 5)
   await sheet.mouse.down()
   await sheet.waitForTimeout(80)
   await sheet.mouse.up()
   expect(await sheet.evaluate(() => window.pressed)).toEqual(['d3'])
   await expect.poll(async () => (await titles(sheet)).at(-1)).toBe('案件 0')
+})
+
+test('欄を開いても列の幅は変わらず、押している間は、長い値で保存されても列が動かない', async ({ sheet }) => {
+  for (const wrap of [false, true]) {
+    await sheet.evaluate(wrap => {
+      const { el, draw, table, edit } = window.acbUi
+      window.now = { memo: 'あ' }
+      window.pressed = []
+      window.t = table({ label: '表', wrap, columns: [
+        { key: 'memo', label: 'メモ', cell: () => edit({ id: `memo ${wrap}`, label: 'メモ', value: window.now.memo, save: (next: unknown) => { window.now.memo = next; window.t.set([{ id: 'a' }]) } }) },
+        { key: 'go', label: '次', cell: () => el('button', { onclick: () => { window.pressed.push('go') } }, '進める') }, { key: 'rest', label: '残り', value: () => 'い'.repeat(12) },
+      ] })
+      window.t.set([{ id: 'a' }])
+      draw(window.app, window.t.el)
+    }, wrap)
+    const next = sheet.getByRole('button', { name: '進める' })
+    const x = async () => (await next.boundingBox())!.x
+    const closed = await x()
+    await words(sheet).click()
+    // The press is over once the columns are free again.
+    const free = () => expect.poll(() => sheet.evaluate(() => document.querySelector<HTMLElement>('.acb-ui-table table')!.style.tableLayout)).toBe('')
+    await free()
+    expect(Math.abs(await x() - closed)).toBeLessThan(2)
+    await field(sheet).fill('とても長いメモを書いて、列が広がるようにする')
+    const pressedAt = (await next.boundingBox())!
+    await sheet.mouse.move(pressedAt.x + 4, pressedAt.y + 6)
+    await sheet.mouse.down()
+    await sheet.waitForTimeout(60)
+    expect(Math.abs(await x() - pressedAt.x)).toBeLessThan(1)
+    await sheet.mouse.up()
+    expect(await sheet.evaluate(() => window.pressed)).toEqual(['go'])
+    // Let go: the words have the room they need (where long words wrap, the field had it already).
+    if (!wrap) await expect.poll(x).toBeGreaterThan(pressedAt.x + 40)
+  }
 })
 
 test('表の中では行の高さが変わらず、直し方の文は全部見える', async ({ sheet }) => {

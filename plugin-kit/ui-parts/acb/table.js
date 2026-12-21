@@ -38,7 +38,7 @@ window.acbUi.table = options => {
   let order = []
   /** How many rows the arrow keys go through: those, and the totals. */
   let lines = 0
-  /** A button in the table is held down: rows that move now would take it from under the finger. */
+  /** A button in the table is held down: rows or columns that move now would take it from under the finger. */
   let pressing = false
   let releasing = 0
   let drawn = 0
@@ -160,7 +160,7 @@ window.acbUi.table = options => {
     for (let i = 0; i < pin; i++) { box.style.setProperty(`--acb-pin-${i}`, `${left}px`); left += widths[i] || 0 }
     box.style.setProperty('--acb-pinned', `${left}px`)
     box.style.setProperty('--acb-head', `${box.querySelector('thead').getBoundingClientRect().height}px`)
-    if (wrap) return
+    if (wrap || pressing) return
     seen = widths.map((w, i) => Math.max(seen[i] || 0, Math.ceil(w)))
     const one = box.querySelector('tbody tr[data-record]:not([data-gone])')
     const h = one ? one.getBoundingClientRect().height : rowHeight
@@ -234,12 +234,24 @@ window.acbUi.table = options => {
     tabs()
   })
 
+  /** The columns as wide as they are now, whatever their words become (a field that closes, a value that grows). */
+  let letGo = () => {}
+  function hold() {
+    const whole = box.querySelector('table')
+    const cols = [...whole.querySelectorAll('col')]
+    const were = cols.map(c => c.getAttribute('style') || '')
+    const widths = [...whole.querySelectorAll('thead th')].map(h => h.getBoundingClientRect().width)
+    whole.style.cssText = `table-layout:fixed;width:${whole.getBoundingClientRect().width}px`
+    cols.forEach((c, i) => { c.style.width = `${widths[i]}px` })
+    letGo = () => { whole.style.cssText = ''; cols.forEach((c, i) => c.setAttribute('style', were[i])) }
+  }
+
   function later() { if (!waiting) waiting = requestAnimationFrame(render) }
   box.addEventListener('focusout', e => { if (e.target.matches('input, textarea, select, [contenteditable]') || box.querySelector('tr[data-gone]')) later() })
   box.addEventListener('acb-ui-settled', later)
   // A press on the scroll bar is on the box itself, and nobody tells when it ends.
-  box.addEventListener('pointerdown', e => { if (e.target !== box && e.button === 0) { clearTimeout(releasing); pressing = true } })
-  const released = () => { if (pressing) { clearTimeout(releasing); releasing = setTimeout(() => { pressing = false; render() }) } }
+  box.addEventListener('pointerdown', e => { if (e.target !== box && e.button === 0) { clearTimeout(releasing); if (!pressing) hold(); pressing = true } })
+  const released = () => { if (pressing) { clearTimeout(releasing); releasing = setTimeout(() => { pressing = false; letGo(); render() }) } }
   for (const type of ['pointerup', 'pointercancel', 'blur', 'dragend']) window.addEventListener(type, released)
   box.addEventListener('scroll', () => {
     if (wrap) return
