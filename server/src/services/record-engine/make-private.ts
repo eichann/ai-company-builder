@@ -25,7 +25,8 @@ import { followLinkName, placeWithin } from './bundle-place'
 import type { EngineContext } from './context'
 import { bad, conflict, featureOffRefusal, FOLDER_NOT_PLACEABLE } from './refusals'
 import type { ActorInput } from './types'
-import { NOTE_MAX, provenance } from './values'
+import { NOTE_MAX } from '../../../shared/core/record-values'
+import { provenance } from './values'
 import { implementsInterface } from '../../../shared/core/record-types'
 
 /** The ledger action of moving a まとまり (and its やること) into its own private folder. */

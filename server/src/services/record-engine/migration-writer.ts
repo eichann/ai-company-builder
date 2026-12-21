@@ -34,7 +34,7 @@ import { currentTypes } from '../record-index'
 import { followLinkName, placeWithin } from './bundle-place'
 import { MAX_LINK_TARGETS } from './links'
 import type { RecordEngineDeps } from './types'
-import { checkValue } from './values'
+import { checkValue } from '../../../shared/core/record-values'
 
 /** The ledger action of a record made by a move (its first entry). */
 export const MIGRATION_CREATE_ACTION = 'migrate_create'
