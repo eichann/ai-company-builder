@@ -13,11 +13,10 @@
  * - Every page or no answer (a list cut short would call a taken time free). Nothing is stored or logged here; the
  *   one Google client logs the operation's name and status only.
  */
-import { companyTimeMs } from '../../shared/core/calendar'
+import { companyTimeMs, type CalendarTodayReason } from '../../shared/core/calendar'
 import { GOOGLE_SCOPE } from '../../shared/core/google'
 import { isPrivateEventVisibility } from '../../shared/core/minutes'
 import type { OtherCalendarRead, OtherCalendarReader, VisibleCalendarEvent } from '../ports/calendar'
-import { calendarReasonOf } from './google-calendar'
 import type { GoogleRequester } from './google-meetings'
 
 /** Pages read at most (250 events each): more answers `unavailable`, never a list cut short. */
@@ -75,7 +74,8 @@ export function visibleEventOf(raw: unknown, details: boolean, fromMs: number, t
   } as VisibleCalendarEvent
 }
 
-export function createGoogleOtherCalendars(deps: { request: GoogleRequester }): OtherCalendarReader {
+/** `reasonOf`: Google's failure as the own calendar's reason (google-calendar.ts `calendarReasonOf`, which builds this reader). */
+export function createGoogleOtherCalendars(deps: { request: GoogleRequester; reasonOf: (r: Extract<Awaited<ReturnType<GoogleRequester>>, { ok: false }>) => CalendarTodayReason }): OtherCalendarReader {
   return {
     async eventsOf(companyId, userId, calendar, fromMs, toMs, timeZone): Promise<OtherCalendarRead> {
       const events: VisibleCalendarEvent[] = []
@@ -95,7 +95,7 @@ export function createGoogleOtherCalendars(deps: { request: GoogleRequester }): 
         if (!r.ok) {
           // Google's refusal of this calendar is "not shown to this member": nothing of it goes further.
           if (r.kind === 'refused' && (r.status === 403 || r.status === 404 || r.status === 410)) return { ok: false, reason: 'not-visible' }
-          return { ok: false, reason: calendarReasonOf(r) }
+          return { ok: false, reason: deps.reasonOf(r) }
         }
         const body = isObj(r.json) ? r.json : {}
         const role = str(body.accessRole)

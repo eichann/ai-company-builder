@@ -29,14 +29,16 @@
  */
 import { Hono } from 'hono'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
-import { CALENDAR_OTHERS_ROLE } from '../services/calendar-others'
+import { CALENDAR_OTHERS_ROLE } from '../../shared/core/calendar-others'
 import { services } from '../composition'
 import { refusal } from './respond'
 import { aiReads, companyMember, serviceBody, type RecordTokenEnv } from './guards'
 import { connectorRoleRefusal, tokenHeld } from './record-ai-auth'
 
 export const calendarRoute = new Hono()
-const { calendar, calendarOthers, agentStops } = services
+const { calendar, agentStops } = services
+/** Other people's calendars (wired in composition/meetings.ts; never absent there). */
+const calendarOthers = calendar.others!
 
 calendarRoute.get('/me/calendar/today', companyMember, async (c) => {
   const result = await calendar.today(c.var.member)

@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createGoogleOtherCalendars } from '../../src/services/google-calendar-others'
+import { calendarReasonOf } from '../../src/services/google-calendar'
 import type { GoogleRequest, GoogleResult } from '../../src/services/google-client'
 
 const J = (local: string) => `${local}:00+09:00`
@@ -16,6 +17,7 @@ const ev = (id: string, s: string, e: string, extra: Record<string, unknown> = {
 function readerWith(pages: Array<Record<string, unknown> | GoogleResult>) {
   const asked: GoogleRequest[] = []
   const reader = createGoogleOtherCalendars({
+    reasonOf: calendarReasonOf,
     request: async (_c, _u, req) => {
       asked.push(req)
       const p = pages[asked.length - 1] ?? { accessRole: 'reader', items: [] }

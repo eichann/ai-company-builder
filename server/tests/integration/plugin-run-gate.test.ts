@@ -36,7 +36,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { insertRun } from '../helpers/run-move'
-import { CALENDAR_OTHERS_ROLE } from '../../src/services/calendar-others'
+import { CALENDAR_OTHERS_ROLE } from '../../../shared/core/calendar-others'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 

@@ -5,6 +5,12 @@
  * company's own domain; nothing read from a calendar is stored. Provider-neutral: nothing here names a service.
  */
 
+/**
+ * The name the plugin step gate is asked for before the AI reads colleagues' calendars: not a connector role a step
+ * can declare (its bare part is not `calendar`), so a step that may read the member's own calendar does not read others'.
+ */
+export const CALENDAR_OTHERS_ROLE = 'calendar_others'
+
 /** Calendars one member may keep on their list. */
 export const CALENDAR_OTHERS_MAX = 30
 /** The longest span read in one call, in days. */

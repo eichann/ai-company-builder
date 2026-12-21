@@ -52,7 +52,6 @@ import { createConnectorRoles } from '../services/connector-roles'
 import { createRoleProviders } from '../services/connector-role-providers'
 import { createCoreConnectors } from '../services/core-connectors'
 import { createGoogleCalendar, createGoogleCalendarWriter } from '../services/google-calendar'
-import { createGoogleOtherCalendars } from '../services/google-calendar-others'
 import type { GoogleClient } from '../services/google-client'
 import type { GoogleConnector } from '../services/google-connector'
 import { createGoogleMail, googleMailInboxSource } from '../services/google-mail'
@@ -97,10 +96,11 @@ export function wireCoreConnectors(deps: CoreConnectorsWiringDeps) {
   connectorRoles.register({ id: BUILTIN_CONNECTORS.google.id, servings: BUILTIN_CONNECTORS.google.servings, usable: companyId => googleConnector.usable(companyId) })
   const request: GoogleRequester = (companyId, userId, req) => googleClient.request(companyId, userId, req)
   const googleMail = createGoogleMail({ request, companyData })
+  const googleCalendar = createGoogleCalendar({ request, internalDomain: companyId => companyData.forCompany(companyId).connectors.client()?.domain ?? null })
   const roleProviders = createRoleProviders(connectorRoles, {
     google: {
-      calendar: createGoogleCalendar({ request, internalDomain: companyId => companyData.forCompany(companyId).connectors.client()?.domain ?? null }),
-      otherCalendars: createGoogleOtherCalendars({ request }),
+      calendar: googleCalendar,
+      otherCalendars: googleCalendar,
       calendarWriter: createGoogleCalendarWriter({ request }),
       meetings: createGoogleMeetings(request),
       mailReader: googleMail,

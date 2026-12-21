@@ -70,7 +70,7 @@ export const AREAS = {
   meetings: {
     label: '会議と予定',
     files: ['minutes', 'minutes-review', 'meeting-outputs', 'meeting-people', 'google-meetings', 'calendar',
-      'google-calendar'],
+      'google-calendar', 'google-calendar-others'],
   },
   connectors: {
     label: '外のサービスとのつなぎ',
