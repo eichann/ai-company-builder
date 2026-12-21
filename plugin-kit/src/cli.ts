@@ -32,11 +32,13 @@
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
  *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script]
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one
- *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f]
+ *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit reference [plugin|type|case|screen|step|sample]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
- *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
+ *   acb-kit sync-parts <version folder> [part...] [--replace part] [--rest]
+ *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
+ *                                                    a part you changed is never written over unless named (src/parts.ts)
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -47,7 +49,8 @@ import { fileURLToPath } from 'node:url'
 import { checkFolder, type Finding } from './checker'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
-import { PLUGIN_KINDS, createPlugin, syncParts, type PluginKind } from './create'
+import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
+import { partNames, syncParts } from './parts'
 import { loadPlugin } from './load'
 import { PARTS, renderReference, type Part } from './reference'
 import { renderPreview } from './preview'
@@ -78,7 +81,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -266,7 +269,7 @@ async function main(): Promise<number> {
       return bad || failed ? 1 : 0
     }
     case 'export-demo': {
-      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html]'); return 2 }
+      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--no-play]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const script = typeof flags.script === 'string' ? flags.script : demoScriptFor(pos[0], existsSync)
@@ -275,6 +278,12 @@ async function main(): Promise<number> {
       const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
       try {
         const html = await buildDemo({ dir: pos[0], data, script })
+        if (flags['no-play']) console.log('台本は通していません（--no-play）。人に見せる前に、一度開いて［次へ］で最後まで進めてください')
+        else {
+          const problems = await (await import('./demo/play')).playDemo(html)
+          if (problems.length) throw new DemoRefused(problems)
+          console.log('台本を最初から最後まで一度通しました')
+        }
         mkdirSync(dirname(resolve(out)), { recursive: true })
         writeFileSync(out, html)
       } catch (err) {
@@ -405,8 +414,17 @@ async function main(): Promise<number> {
       return 0
     }
     case 'sync-parts': {
-      if (!pos[0]) { console.error('使い方: acb-kit sync-parts <版のフォルダ>'); return 2 }
-      console.log(syncParts(pos[0]).join('\n'))
+      if (!pos[0] || flags.replace === true) { console.error(`使い方: acb-kit sync-parts <版のフォルダ> [足す部品（${partNames().join(' / ')}）] [--replace 部品] [--rest]`); return 2 }
+      const r = syncParts(pos[0], { add: pos.slice(1), replace: typeof flags.replace === 'string' ? flags.replace.split(',') : [], rest: flags.rest === true })
+      for (const p of r.problems) console.error(`✗ ${p}`)
+      for (const f of r.written) console.log(f)
+      if (r.changed.length) console.log(`書き換えてあるので、そのままにしました: ${r.changed.join('、')}`)
+      if (r.problems.length) return 1
+      if (r.changed.length && r.written.length === 0) {
+        console.log('ほかの部品も、一緒に動くかを確かめていないので新しくしていません。\n  書き換えた物を残して、ほかだけ新しくする: --rest（そのあと test-ui で画面を確かめてください）\n  キットの物に戻す（書き換えは消えます）: --replace <部品>')
+        return flags.rest === true ? 0 : 1
+      }
+      if (r.written.length === 0) console.log('もう新しくなっています')
       return 0
     }
     default:

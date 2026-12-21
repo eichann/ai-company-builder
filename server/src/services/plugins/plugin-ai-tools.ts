@@ -1,3 +1,4 @@
+// これを外すと起きる事故：だれも見ていない自動の実行が、手順に書かれていない記録の操作や作成をしてしまう（#1429）
 /**
  * The AI's plugin tools (P7, plugins.md "The app (P7)"): which connector
  * operations of the running business plugins the member's AI may call, with
@@ -7,10 +8,17 @@
 import { effectiveFieldPolicy, effectiveOperationPolicy } from '../../../shared/core/plugins'
 import type { PluginCall, PluginCallRequest, PluginManifest, PluginStep } from '../../../shared/core/plugins'
 import type { PluginAiCall, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
+import { RECORD_ID_RE } from '../../../shared/core/records'
+import { claimedAt } from '../../../shared/core/ai-run-machine'
+import { readableRows } from '../readable-row'
+import { recordReader } from '../record-access'
 import type { Member } from '../access'
-import { ok, type Outcome } from '../outcome'
+import { stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
+import { notInStep } from '../not-in-step'
+import { ok, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
 import { boundStepOf, inRunConversation, parsePluginRunStep, stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation, stepOf, type RunStepOf } from '../plugin-operation-checks'
+import type { Clock } from '../../ports/clock'
 import type { PluginServiceDeps } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 
@@ -25,25 +33,54 @@ import type { PluginShelf } from './plugin-shelf'
  * it through `routes/record-ai-auth.ts` `connectorRoleRefusal` before an AI
  * route uses a role.
  */
-export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf }) {
-  const { companyData, shelf } = deps
+export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf; clock: Clock }) {
+  const { companyData, shelf, clock } = deps
+
+  /** The step an AI's call is bound to, as it may run now: null = not a business plugin's step; false = it may not run (nothing passes). */
+  async function stepNow(member: Member, actor: { runId: string | null; conversationId: string | null }): Promise<PluginStep | null | false> {
+    const handle = companyData.forCompany(member.companyId)
+    const run = boundStepOf(handle, member.userId, actor)
+    if (run === null) return null
+    if (run === 'missing') return false
+    const bound = parsePluginRunStep(run.step)
+    if (!bound) return null
+    const install = handle.plugins.install(bound.pluginId)
+    if (!install?.enabled) return false
+    const manifest = shelf.find(member.companyId, bound.pluginId, install.version)?.pkg.manifest
+    if (!manifest || manifest.role !== 'business' || await shelf.isStopped(bound.pluginId, install.version)) return false
+    const installed = stepOf(manifest, bound.step)
+    if (!installed) return false
+    // The work's pinned version narrows the step (C5); its stop refuses everything.
+    return deps.runStepOf ? (await deps.runStepOf(member.companyId, run)) || false : installed
+  }
+
+  /** The type a record the member reads is stored under (a record from a file need not be named by its type); null = not theirs to know. */
+  function typeOf(member: Member, recordId: string | undefined): string | null {
+    const handle = companyData.forCompany(member.companyId)
+    const rows = recordId && RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId]) : []
+    return readableRows(recordReader(member, handle.scopes.listWithRules()), member, handle.records, rows)[0]?.type ?? null
+  }
+
   return {
     async allowsConnectorRole(member: Member, runId: string | null, role: string, conversationId: string | null = null): Promise<boolean> {
-      const handle = companyData.forCompany(member.companyId)
-      const run = boundStepOf(handle, member.userId, { runId, conversationId })
-      if (run === null) return true
-      if (run === 'missing') return false
-      const bound = parsePluginRunStep(run.step)
-      if (!bound) return true
-      const install = handle.plugins.install(bound.pluginId)
-      if (!install?.enabled) return false
-      const manifest = shelf.find(member.companyId, bound.pluginId, install.version)?.pkg.manifest
-      if (!manifest || manifest.role !== 'business' || await shelf.isStopped(bound.pluginId, install.version)) return false
-      const installed = stepOf(manifest, bound.step)
-      if (!installed) return false
-      // The work's pinned version narrows the step (C5); its stop refuses everything.
-      const step = deps.runStepOf ? await deps.runStepOf(member.companyId, run) : installed
-      return step !== null && step !== false && stepAllowsConnectorRole(step, role)
+      const step = await stepNow(member, { runId, conversationId })
+      return step === null || (step !== false && stepAllowsConnectorRole(step, role))
+    },
+
+    /**
+     * The records half of the gate: a run of a business plugin's step — nobody is there, and text from outside may
+     * steer it — writes only what `stepRunMayWrite` allows. Both are the server's own records, never the caller's
+     * word: the run the token is bound to, or — a token issued without one — the run claimed now in its conversation.
+     * A consultation, also one a person started from a step or goes on with once the run waits for them, has neither
+     * and passes. Asked for every act route (`routes/guards.ts`).
+     */
+    async runWriteRefusal(member: Member, token: { runId: string | null; conversationId: string }, write: StepRunWrite): Promise<Refusal | null> {
+      const runId = token.runId ?? companyData.forCompany(member.companyId).aiRuns.openOf(member.userId)
+        .find(r => r.conversationId === token.conversationId && claimedAt(r, clock.nowMs()))?.id ?? null
+      if (runId === null) return null
+      const step = await stepNow(member, { runId, conversationId: null })
+      if (step === null) return null
+      return step !== false && stepRunMayWrite(step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
     },
   }
 }
