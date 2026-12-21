@@ -111,6 +111,12 @@ export type CloudRunnerStartAnswer =
  */
 export interface CloudRunnerStarter {
   start(request: CloudRunnerStartRequest): Promise<CloudRunnerStartAnswer>
+  /**
+   * Can the member's runner carry on this conversation of a work's (`conversationId`: the id it gave at a finish) if it were
+   * started now? false: dropped, expired, or not with the subscription connected now. null: no answer, or a runner that does
+   * not know the question.
+   */
+  conversationKept?(companyId: string, userId: string, workId: string, conversationId: string): Promise<boolean | null>
 }
 
 /**

@@ -8,9 +8,16 @@ export type FakeStartScript = (request: CloudRunnerStartRequest) => CloudRunnerS
 
 export function fakeCloudRunnerStarter(script: FakeStartScript = r => ({ accepted: true, runnerId: `runner-${r.userId}`, externalStartId: `start-${r.deliveryId}` })) {
   const asked: CloudRunnerStartRequest[] = []
-  const starter: CloudRunnerStarter & { asked: CloudRunnerStartRequest[]; script: FakeStartScript } = {
+  const starter: CloudRunnerStarter & { asked: CloudRunnerStartRequest[]; script: FakeStartScript; kept: boolean | null; keptAsked: string[] } = {
     asked,
     script,
+    /** What the runner answers when asked whether it can carry a conversation on, and the ones it was asked for. */
+    kept: true,
+    keptAsked: [],
+    async conversationKept(_companyId, _userId, _workId, id) {
+      starter.keptAsked.push(id)
+      return starter.kept
+    },
     async start(request) {
       asked.push({ ...request })
       const answer = starter.script(request)

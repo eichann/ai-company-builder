@@ -1475,10 +1475,11 @@
                   "properties": {
                     "confirm": { "type": "boolean" },
                     "drop": { "type": "boolean" },
+                    "followUp": { "type": "boolean" },
                     "stop": { "type": "boolean" },
                     "toCloud": { "type": "boolean" }
                   },
-                  "required": ["confirm", "drop", "stop", "toCloud"]
+                  "required": ["confirm", "drop", "followUp", "stop", "toCloud"]
                 },
                 "checkerId": { "type": "string" },
                 "cloud": {
@@ -1558,10 +1559,33 @@
                 "source": { "type": "string" },
                 "state": { "type": "string" },
                 "title": { "type": "string" },
+                "turn": { "type": "number" },
+                "turns": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "request": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "result": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "turn": { "type": "number" }
+                    },
+                    "required": ["request", "result", "turn"]
+                  }
+                },
                 "updatedAt": { "type": "string" },
                 "version": { "type": "number" }
               },
-              "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
+              "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "turn", "turns", "updatedAt", "version"]
             }
           }
         },
@@ -1625,10 +1649,11 @@
             "properties": {
               "confirm": { "type": "boolean" },
               "drop": { "type": "boolean" },
+              "followUp": { "type": "boolean" },
               "stop": { "type": "boolean" },
               "toCloud": { "type": "boolean" }
             },
-            "required": ["confirm", "drop", "stop", "toCloud"]
+            "required": ["confirm", "drop", "followUp", "stop", "toCloud"]
           },
           "checkerId": { "type": "string" },
           "cloud": {
@@ -1708,10 +1733,33 @@
           "source": { "type": "string" },
           "state": { "type": "string" },
           "title": { "type": "string" },
+          "turn": { "type": "number" },
+          "turns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "result": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "turn": { "type": "number" }
+              },
+              "required": ["request", "result", "turn"]
+            }
+          },
           "updatedAt": { "type": "string" },
           "version": { "type": "number" }
         },
-        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "turn", "turns", "updatedAt", "version"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -1760,10 +1808,11 @@
             "properties": {
               "confirm": { "type": "boolean" },
               "drop": { "type": "boolean" },
+              "followUp": { "type": "boolean" },
               "stop": { "type": "boolean" },
               "toCloud": { "type": "boolean" }
             },
-            "required": ["confirm", "drop", "stop", "toCloud"]
+            "required": ["confirm", "drop", "followUp", "stop", "toCloud"]
           },
           "checkerId": { "type": "string" },
           "cloud": {
@@ -1843,10 +1892,33 @@
           "source": { "type": "string" },
           "state": { "type": "string" },
           "title": { "type": "string" },
+          "turn": { "type": "number" },
+          "turns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "result": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "turn": { "type": "number" }
+              },
+              "required": ["request", "result", "turn"]
+            }
+          },
           "updatedAt": { "type": "string" },
           "version": { "type": "number" }
         },
-        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "turn", "turns", "updatedAt", "version"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -1887,10 +1959,11 @@
             "properties": {
               "confirm": { "type": "boolean" },
               "drop": { "type": "boolean" },
+              "followUp": { "type": "boolean" },
               "stop": { "type": "boolean" },
               "toCloud": { "type": "boolean" }
             },
-            "required": ["confirm", "drop", "stop", "toCloud"]
+            "required": ["confirm", "drop", "followUp", "stop", "toCloud"]
           },
           "checkerId": { "type": "string" },
           "cloud": {
@@ -1970,10 +2043,33 @@
           "source": { "type": "string" },
           "state": { "type": "string" },
           "title": { "type": "string" },
+          "turn": { "type": "number" },
+          "turns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "result": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "turn": { "type": "number" }
+              },
+              "required": ["request", "result", "turn"]
+            }
+          },
           "updatedAt": { "type": "string" },
           "version": { "type": "number" }
         },
-        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "turn", "turns", "updatedAt", "version"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -2009,10 +2105,11 @@
             "properties": {
               "confirm": { "type": "boolean" },
               "drop": { "type": "boolean" },
+              "followUp": { "type": "boolean" },
               "stop": { "type": "boolean" },
               "toCloud": { "type": "boolean" }
             },
-            "required": ["confirm", "drop", "stop", "toCloud"]
+            "required": ["confirm", "drop", "followUp", "stop", "toCloud"]
           },
           "checkerId": { "type": "string" },
           "cloud": {
@@ -2092,10 +2189,189 @@
           "source": { "type": "string" },
           "state": { "type": "string" },
           "title": { "type": "string" },
+          "turn": { "type": "number" },
+          "turns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "result": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "turn": { "type": "number" }
+              },
+              "required": ["request", "result", "turn"]
+            }
+          },
           "updatedAt": { "type": "string" },
           "version": { "type": "number" }
         },
-        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "updatedAt", "version"]
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "turn", "turns", "updatedAt", "version"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "works.continue",
+      "kind": "declared-action",
+      "surfaces": [
+        "phone"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "workId": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": ["workId", "version", "note"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "WorkView"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "can": {
+            "type": "object",
+            "properties": {
+              "confirm": { "type": "boolean" },
+              "drop": { "type": "boolean" },
+              "followUp": { "type": "boolean" },
+              "stop": { "type": "boolean" },
+              "toCloud": { "type": "boolean" }
+            },
+            "required": ["confirm", "drop", "followUp", "stop", "toCloud"]
+          },
+          "checkerId": { "type": "string" },
+          "cloud": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "cloudWait": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "conversationId": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "createdAt": { "type": "string" },
+          "doneWhen": { "type": "string" },
+          "due": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "goal": { "type": "string" },
+          "id": { "type": "string" },
+          "inputs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "inputsHidden": { "type": "number" },
+          "kind": { "type": "string" },
+          "line": { "type": "string" },
+          "place": { "type": "string" },
+          "progress": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "done": { "type": "number" },
+                  "step": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "total": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "number" }
+                    ]
+                  },
+                  "unit": { "type": "string" }
+                },
+                "required": ["done", "step", "total", "unit"]
+              }
+            ]
+          },
+          "requesterId": { "type": "string" },
+          "result": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "runner": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "source": { "type": "string" },
+          "state": { "type": "string" },
+          "title": { "type": "string" },
+          "turn": { "type": "number" },
+          "turns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "result": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "turn": { "type": "number" }
+              },
+              "required": ["request", "result", "turn"]
+            }
+          },
+          "updatedAt": { "type": "string" },
+          "version": { "type": "number" }
+        },
+        "required": ["can", "checkerId", "cloud", "conversationId", "createdAt", "doneWhen", "due", "goal", "id", "inputs", "inputsHidden", "kind", "line", "place", "progress", "requesterId", "result", "runner", "source", "state", "title", "turn", "turns", "updatedAt", "version"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"

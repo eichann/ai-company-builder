@@ -596,6 +596,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       writer: { create: (c, input) => serviceRecords.create(c, input), transition: (c, input) => serviceRecords.transition(c, input) },
       madeFor: (c, u) => recordRuns(c, u, 'tasks'),
     },
+    // ［続けて頼む］ (クラウド実行 付録F) only once the operator turns it on: after the deployed runner is one that carries a
+    // conversation on, and after the app is out whose ［つながりを切る］ says a follow-up is not carried on afterwards.
+    // Once on, never back to a server older than it: that one would do a follow-up's work's first request again.
+    followUps: process.env.CLOUD_RUNNER_FOLLOW_UPS === 'on',
     // A stopped work's run ends with it (the run core, built below).
     endRun: (companyId, workId, code) => aiRuns.endOf(companyId, { kind: 'work', id: workId }, WORK_CLOUD_RUN_STEP, code),
     // Works go to the cloud only when the operator turns them on (`CLOUD_RUNNER_WORKS=on`): a deliberate switch, after the
@@ -608,6 +612,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         const r = member ? await cloudRunnerConnection.status(member) : null
         return r?.ok && r.value.setUp ? r.value.connected : null
       },
+      conversationKept: async (companyId, userId, workId, id) => await options.cloudRunnerStarter?.conversationKept?.(companyId, userId, workId, id) ?? null,
       offer: offer => cloudDispatch.offerWork(offer),
     } : null,
   })
@@ -1087,6 +1092,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         confirm: (m, id, b) => works.confirm(m, id, b),
         drop: (m, id, b) => works.drop(m, id, b),
         stop: (m, id) => works.stop(m, id),
+        followUp: (m, id, b) => works.followUp(m, id, b),
       },
     },
   })
