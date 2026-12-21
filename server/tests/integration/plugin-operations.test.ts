@@ -15,7 +15,7 @@
  * - a lost answer is never re-sent; seeing the intended value makes it
  *   `observed`, never undoable; reading back works while the plugin is off;
  * - one open write per outside object, let go only by a reading (the gate
- *   shared/guardrails/gates/plugin-operation-sending.mjs);
+ *   src/services/plugins/plugin-operation-sending.ts);
  * - every stop acts on the next call; someone who cannot read the record
  *   gets the same 404 as for a missing one; notices carry no content.
  */
