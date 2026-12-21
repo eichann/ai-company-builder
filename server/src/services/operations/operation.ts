@@ -132,4 +132,4 @@ export function operation<S extends OperationSource, K extends KindOf<S>, I exte
 
 /** The door's one refusal: it tells nothing apart (off, stopped, not here, out of scope, unreadable, missing). */
 export const refused = () => refuse('forbidden', PLUGIN_BRIDGE_REFUSED.error, { code: PLUGIN_BRIDGE_REFUSED.code })
-export { ok }
+export { ok, refuse, type Outcome }
