@@ -221,6 +221,21 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
   files_write: { means: 'ファイルを書く。自動の手順では、その手順の個人フォルダの中だけ', tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit'] },
 }
 
+/**
+ * The app's other AI tools, which no unattended step has: a consultation's (compared with the app's own table in
+ * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
+ */
+export const CONSULTATION_TOOLS: readonly string[] = [
+  'ask_user', 'browser_inspect', 'browser_request', 'browser_skill_draft', 'browser_write', 'calendar_free_slots',
+  'company_list', 'company_read_file', 'company_search', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
+  'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
+  'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
+  'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
+  'read_consultation', 'records_ai_turn', 'records_my_turn', 'records_propose_ask', 'records_propose_hand',
+  'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review',
+  'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
+]
+
 /** The sample company's file: typed, so a key added to its type needs a line here before the kit compiles. */
 export const SAMPLE_MEANINGS: {
   '（一番上）': Record<keyof Required<SampleData> | 'real', string>

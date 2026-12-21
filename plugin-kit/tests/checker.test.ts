@@ -196,6 +196,15 @@ test('sample-data: a record section with no record of its type, and roles not wr
   assert.ok(msgs.some(m => m.includes('sales_manager')))
 })
 
+test('procedure-tool and waiting-states: a version folder is checked for them too', () => {
+  const r = variant({
+    'steps/reflect-meeting.md': [[/$/, '\n`mail_draft_create` で下書きする\n']],
+    'types/deal.md': [[/^(  [a-z_]+: \{ label: [^\n]*?), who:/m, '$1, approval: prior, who:']],
+  })
+  assert.equal(errors(r.findings, 'procedure-tool').length, 1, JSON.stringify(r.findings))
+  assert.equal(warnings(r.findings, 'prior-on-action').length, 1, JSON.stringify(r.findings))
+})
+
 test('open-create: a field or a first state only a role may give later, which anyone may give when making the record', () => {
   const role: [string, string] = ['who: [assignee], args: { confidence: choice }', 'who: [role:sales_manager, dept_manager], args: { confidence: choice }']
   const at = (r: { findings: Finding[] }) => warnings(r.findings, 'open-create').map(f => f.where)

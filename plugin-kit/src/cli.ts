@@ -404,7 +404,7 @@ async function main(): Promise<number> {
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
