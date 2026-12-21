@@ -36,7 +36,9 @@
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit reference [plugin|type|case|screen|step|sample]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
- *   acb-kit sync-parts <version folder>                copy the kit's screen parts into ui/ again
+ *   acb-kit sync-parts <version folder> [part...] [--replace part] [--rest]
+ *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
+ *                                                    a part you changed is never written over unless named (src/parts.ts)
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -47,7 +49,8 @@ import { fileURLToPath } from 'node:url'
 import { checkFolder, type Finding } from './checker'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
-import { PLUGIN_KINDS, createPlugin, syncParts, type PluginKind } from './create'
+import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
+import { partNames, syncParts } from './parts'
 import { loadPlugin } from './load'
 import { PARTS, renderReference, type Part } from './reference'
 import { renderPreview } from './preview'
@@ -78,7 +81,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -411,8 +414,17 @@ async function main(): Promise<number> {
       return 0
     }
     case 'sync-parts': {
-      if (!pos[0]) { console.error('使い方: acb-kit sync-parts <版のフォルダ>'); return 2 }
-      console.log(syncParts(pos[0]).join('\n'))
+      if (!pos[0] || flags.replace === true) { console.error(`使い方: acb-kit sync-parts <版のフォルダ> [足す部品（${partNames().join(' / ')}）] [--replace 部品] [--rest]`); return 2 }
+      const r = syncParts(pos[0], { add: pos.slice(1), replace: typeof flags.replace === 'string' ? flags.replace.split(',') : [], rest: flags.rest === true })
+      for (const p of r.problems) console.error(`✗ ${p}`)
+      for (const f of r.written) console.log(f)
+      if (r.changed.length) console.log(`書き換えてあるので、そのままにしました: ${r.changed.join('、')}`)
+      if (r.problems.length) return 1
+      if (r.changed.length && r.written.length === 0) {
+        console.log('ほかの部品も、一緒に動くかを確かめていないので新しくしていません。\n  書き換えた物を残して、ほかだけ新しくする: --rest（そのあと test-ui で画面を確かめてください）\n  キットの物に戻す（書き換えは消えます）: --replace <部品>')
+        return flags.rest === true ? 0 : 1
+      }
+      if (r.written.length === 0) console.log('もう新しくなっています')
       return 0
     }
     default:

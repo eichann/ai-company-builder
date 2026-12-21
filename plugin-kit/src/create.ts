@@ -1,11 +1,11 @@
-/** `acb-kit create` and `acb-kit sync-parts`: a new plugin from one of the kit's samples, and the kit's screen parts copied in. */
+/** `acb-kit create`: a new plugin from one of the kit's samples, with the kit's screen parts (parts.ts). */
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PLUGIN_PACKAGE_DIR_RE } from './contract'
+import { syncParts } from './parts'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const REPO = resolve(KIT, '..')
 export const SAMPLE_DIR = join(KIT, 'sample', 'sample-corporate-sales@0.1.0')
 export const SAMPLE_DATA = join(KIT, 'sample', 'sample-corporate-sales.sample.json')
 /** The ACB-only sample: no connector, no operation on an outside system (`acb-kit create --kind acb-only`). */
@@ -18,25 +18,6 @@ export type PluginKind = (typeof PLUGIN_KINDS)[number]
 const START: Record<PluginKind, { dir: string; data: string }> = {
   'acb-only': { dir: ACB_ONLY_DIR, data: ACB_ONLY_DATA },
   connector: { dir: SAMPLE_DIR, data: SAMPLE_DATA },
-}
-
-/** The kit's parts a screen loads from its own package (the frame reads nothing else). */
-export function partsFiles(): Record<string, string> {
-  const tokens = ['primitives.css', 'theme.css'].map(f => readFileSync(join(REPO, 'shared', 'design-tokens', f), 'utf8')).join('\n')
-  return {
-    'acb-bridge.js': readFileSync(join(KIT, 'ui-parts', 'acb-bridge.js'), 'utf8'),
-    'acb-parts.css': readFileSync(join(KIT, 'ui-parts', 'acb-parts.css'), 'utf8'),
-    'acb-tokens.css': `/* The app's design tokens (copied by acb-kit from shared/design-tokens; do not edit here). */\n${tokens}`,
-  }
-}
-
-export function syncParts(versionDir: string): string[] {
-  const written: string[] = []
-  for (const [name, text] of Object.entries(partsFiles())) {
-    writeFileSync(join(versionDir, 'ui', name), text)
-    written.push(`ui/${name}`)
-  }
-  return written
 }
 
 /**
