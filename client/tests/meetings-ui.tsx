@@ -74,7 +74,8 @@ const FINDING_ROWS = [
 const hiddenBy = new Map<string, string>(FINDINGS === 'hidden' ? [['fnd-2', 'u-suzuki'], ['fnd-3', 'u-suzuki']] : [])
 let findingsAt = 1
 let findingsRead = 0
-const findingsView = (): MeetingFindingsView | null => FINDINGS === null || FINDINGS === 'none' ? null : {
+let findingsGone = false
+const findingsView = (): MeetingFindingsView | null => FINDINGS === null || FINDINGS === 'none' || findingsGone ? null : {
   items: FINDING_ROWS.filter(f => !hiddenBy.has(f.id)).map(f => (FINDINGS === 'later' ? { ...f, saidBy: null } : f)),
   hidden: FINDINGS === 'later' ? null : FINDING_ROWS.filter(f => hiddenBy.has(f.id)).map(f => ({ id: f.id, by: hiddenBy.get(f.id)!, mine: hiddenBy.get(f.id) === ME, text: hiddenBy.get(f.id) === ME ? f.text : null })),
   version: FINDINGS === 'later' ? null : `v${findingsAt}`,
@@ -147,12 +148,13 @@ installElectronAPI({
     return { success: true, version: find(id).version }
   },
   getMeetingFindings: async () => {
-    say('findings')
+    if (FINDINGS !== null) say('findings')
     if (FINDINGS === 'fail' && !findingsRead++) return { success: false, error: '会議で分かったことを読み込めませんでした。' }
     return { success: true, findings: findingsView() }
   },
   pressMeetingFindings: async (_c, _id, press, version, finding) => {
     say(`findings ${press} ${finding}@${version}`)
+    if (findingsGone) return { success: false, error: 'この記録は見られません。' }
     if (version !== `v${findingsAt}`) return { success: false, error: '見ている間に内容が変わりました。', changed: true }
     // As the server does: 'all' puts back only what this member hid.
     for (const f of FINDING_ROWS) if (finding === 'all' || finding === f.id) {
@@ -220,8 +222,9 @@ installElectronAPI({
   // Main's next answers to the card; `reread` says the meetings may have changed (the card reads again).
   cardAnswer: (kind: 'fail' | 'off' | 'throw' | null) => { cardAnswer = kind },
   reread: () => tell(),
-  // Someone else changed what is hidden: the list in hand is an older one.
-  findingsChanged: () => { findingsAt++ },
+  // 鈴木さん hid the first one (nothing tells this PC); the member is no longer one of the meeting's people.
+  otherHides: () => { hiddenBy.set('fnd-1', 'u-suzuki'); findingsAt++ },
+  findingsGone: () => { findingsGone = true },
   // The member chose elsewhere (Settings, another PC): the server now holds it.
   chooseAutoRead: (mode: 'outside' | 'all' | 'off') => { autoRead = { mode, chosen: true } },
 }

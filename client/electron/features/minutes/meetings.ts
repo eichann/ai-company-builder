@@ -59,7 +59,7 @@ function arrivalOf(x: unknown): MeetingArrival | null {
   }
 }
 
-/** The server's findings for this member (`me`), an erased statement left out; null when the answer is not of the shape. */
+/** The server's findings for this member (`me`; the words of what is hidden come only to the one who hid it), an erased statement left out; null when the answer is not of the shape. */
 function findingsOf(data: unknown, me: string | null): MeetingFindingsView | null {
   const d = data as Partial<MeetingFindings> | undefined
   if (!d || !Array.isArray(d.items)) return null
@@ -67,7 +67,7 @@ function findingsOf(data: unknown, me: string | null): MeetingFindingsView | nul
     items: d.items.flatMap(f => (typeof f?.id === 'string' && typeof f.text === 'string'
       ? [{ id: f.id, text: f.text, quote: typeof f.quote === 'string' ? f.quote : null, saidBy: typeof f.saidBy?.name === 'string' ? f.saidBy.name : null }] : [])),
     hidden: Array.isArray(d.hidden)
-      ? d.hidden.flatMap(h => (typeof h?.id === 'string' && typeof h.by === 'string' ? [{ id: h.id, mine: h.by === me, by: h.by, text: typeof h.text === 'string' ? h.text : null }] : []))
+      ? d.hidden.flatMap(h => (typeof h?.id === 'string' && typeof h.by === 'string' ? [{ id: h.id, mine: h.by === me || typeof h.text === 'string', by: h.by, text: typeof h.text === 'string' ? h.text : null }] : []))
       : null,
     version: typeof d.version === 'string' ? d.version : null,
   }
@@ -247,7 +247,7 @@ export function createMeetingsApi(deps: MeetingsDeps) {
       const findings = a.status === 200 ? findingsOf(a.json?.data, mine) : null
       if (findings) return { success: true, findings }
       log.warn('[minutes] findings: answered', { status: a.status })
-      return { success: false, error: memberText(a, `できませんでした（サーバーの応答 ${a.status}）。`), ...(a.json?.code === 'FINDINGS_CHANGED' ? { changed: true as const } : {}) }
+      return { success: false, error: memberText(a, 'できませんでした。少し待ってからもう一度お試しください。'), ...(a.json?.code === 'FINDINGS_CHANGED' ? { changed: true as const } : {}) }
     },
 
     /**

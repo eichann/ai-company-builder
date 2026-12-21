@@ -3,7 +3,9 @@
 // ［元に戻す］; all are hidden only after a confirm and put back in one press; what someone else hid is a count and a name, not
 // put back here; someone added later is shown no speaker, no ［隠す］ and no word that anything is hidden, and a member the
 // server answers nothing (not one of the meeting's people, an admin included; an older server) is shown nothing at all —
-// decided by the answer alone; a list that changed meanwhile is read again; a failed read leaves the summary usable.
+// decided by the answer alone;
+// what someone hid, or the member may no longer see, does not stay on an open card; a press goes at the list it was made on;
+// a failed read leaves the summary usable.
 import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
@@ -53,7 +55,7 @@ test('all are hidden after a confirm, and put back in one press', async ({ page 
   await toggle.click()
   await fold.getByRole('button', { name: '全部隠す' }).click()
   const dialog = page.getByRole('dialog', { name: '全部隠しますか？' })
-  await expect(dialog).toContainText('この会議の人みんなに見えなくなります')
+  await expect(dialog).toContainText('この会議の人みんなに見えなくなります。元に戻せるのは、隠した人（あなた）だけです。')
   await dialog.getByRole('button', { name: 'やめる' }).click()
   await expect(page.locator('#log')).not.toContainText('findings hide')
   await fold.getByRole('button', { name: '全部隠す' }).click()
@@ -95,19 +97,63 @@ test('a member the server answers nothing (not one of the meeting\'s people, an 
   expectNoPageErrors(state)
 })
 
-test('the list changed meanwhile: read again and said so; a failed read is said with ［もう一度］', async ({ page }) => {
+const main = (page: Page, what: 'otherHides' | 'findingsGone') =>
+  page.evaluate(w => (window as unknown as { __acbMeetings: Record<string, () => void> }).__acbMeetings[w](), what)
+
+test('someone else hid one while the card is open: gone when the member comes back to the window', async ({ page }) => {
   const { state, fold, toggle } = await openRead(page, 'attended')
   await toggle.click()
-  await page.evaluate(() => (window as unknown as { __acbMeetings: { findingsChanged(): void } }).__acbMeetings.findingsChanged())
+  await expect(fold).toContainText('読む側が困っている')
+  await main(page, 'otherHides')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(fold.locator('[data-finding]')).toHaveCount(2)
+  await expect(fold).not.toContainText('読む側が困っている')
+  expectNoPageErrors(state)
+})
+
+test('the list changed meanwhile: a press hides nothing, the list is read again and said so', async ({ page }) => {
+  const { state, fold, toggle } = await openRead(page, 'attended')
+  await toggle.click()
+  await expect(page.locator('#log')).toHaveText(/findings\nfindings$/)
+  await main(page, 'otherHides')
   await fold.getByRole('button', { name: /会場はまだ.*を隠す/ }).click()
   await expect(fold.getByRole('status')).toHaveText('内容が変わったので、新しくしました。')
-  await expect(fold.locator('[data-finding]')).toHaveCount(3)
+  await expect(fold.locator('[data-finding]')).toHaveCount(2)
+  await expect(fold).toContainText('勉強会の会場はまだ決まっていない')
   await fold.getByRole('button', { name: /会場はまだ.*を隠す/ }).click()
+  await expect(fold.locator('[data-finding]')).toHaveCount(1)
+  expectNoPageErrors(state)
+})
+
+test('［全部隠す］ hides the list it was asked on, never one that changed behind the question', async ({ page }) => {
+  const { state, fold, toggle } = await openRead(page, 'attended')
+  await toggle.click()
+  await expect(page.locator('#log')).toHaveText(/findings\nfindings$/)
+  await fold.getByRole('button', { name: '全部隠す' }).click()
+  await main(page, 'otherHides')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.locator('[data-finding]')).toHaveCount(2)
+  await page.getByRole('dialog', { name: '全部隠しますか？' }).getByRole('button', { name: '全部隠す' }).click()
+  await expect(page.locator('#log')).toContainText('findings hide all@v1')
+  await expect(fold.getByRole('status')).toHaveText('内容が変わったので、新しくしました。')
   await expect(fold.locator('[data-finding]')).toHaveCount(2)
   expectNoPageErrors(state)
+})
 
-  const failed = await openRead(page, 'fail')
-  await expect(failed.card.getByRole('alert')).toContainText('会議で分かったことを読み込めませんでした')
-  await failed.card.getByRole('button', { name: 'もう一度', exact: true }).click()
-  await expect(failed.toggle).toHaveText(/（3）/)
+test('no longer one of the meeting\'s people: a refused press takes the list off the screen', async ({ page }) => {
+  const { state, card, fold, toggle } = await openRead(page, 'attended')
+  await toggle.click()
+  await expect(fold.locator('[data-finding]')).toHaveCount(3)
+  await main(page, 'findingsGone')
+  await fold.getByRole('button', { name: /会場はまだ.*を隠す/ }).click()
+  await expect(card).not.toContainText(TITLE)
+  expectNoPageErrors(state)
+})
+
+test('a failed read is said with ［もう一度］, the summary still there', async ({ page }) => {
+  const { state, card, toggle } = await openRead(page, 'fail')
+  await expect(card.getByRole('alert')).toContainText('会議で分かったことを読み込めませんでした')
+  await card.getByRole('button', { name: 'もう一度', exact: true }).click()
+  await expect(toggle).toHaveText(/（3）/)
+  expectNoPageErrors(state)
 })
