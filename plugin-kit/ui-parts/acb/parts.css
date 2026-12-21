@@ -56,5 +56,6 @@
 .acb-ui-batch [data-state="refused"], .acb-ui-batch [data-state="unsure"] { color: var(--color-danger-text); }
 .acb-ui-batch [data-state="done"] { color: var(--color-success-text); }
 .acb-ui-batch-list { margin: 0; padding: 0 0 0 var(--space-4); max-height: 45vh; overflow: auto; display: grid; gap: var(--space-1); }
+.acb-ui-batch-aside { justify-self: start; }
 .acb-ui-copy { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .acb-ui-copy textarea { flex: 1 0 100%; box-sizing: border-box; font: inherit; padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: inherit; }

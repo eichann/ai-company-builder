@@ -1205,16 +1205,59 @@ test('まとめて送る：案から外れて戻っても、直した値と外�
   expect(Object.keys(await result(sheet)).sort()).toEqual(['a', 'c'])
 })
 
-test('まとめて送る：必ず要る値が空の案は、窓を開く前に名前を言って止まる', async ({ sheet }) => {
+test('まとめて送る：必ず要る値が空の案は待たせ、残りは決められる。書けば入る', async ({ sheet }) => {
   await sheet.evaluate(() => {
     const { draw, batch } = window.acbUi
-    window.plan = batch({ label: '案', verb: '直す', fields: [{ key: 'amount', label: '見込み', kind: 'money', required: true }], send: () => {}, load: () => {} })
-    window.plan.set([{ id: 'a', version: 1, title: '案件 a', before: { amount: 5 }, after: { amount: null } }])
+    window.pressed = []
+    const waiting = new Set(['a', 'b', 'c'])
+    const load = () => window.plan.set([...waiting].map(id => ({ id, version: 1, title: `案件 ${id}`, before: { kind: id === 'a' ? '前の値' : null }, after: { kind: id === 'a' ? ' 　' : `値 ${id}` } })))
+    window.plan = batch({ label: '案', verb: '直す', fields: [{ key: 'kind', label: '分け方', required: true }], load, send: (p: { id: string }) => { window.pressed.push(p.id); waiting.delete(p.id); return { ok: true, data: {} } } })
+    load()
     draw(window.app, window.plan.el)
   })
+  await expect(go(sheet)).toHaveText('2件を直す（1件はまだ）')
+  await expect(sheet.getByLabel('案件 aを入れる')).toBeDisabled()
+  expect(await result(sheet)).toEqual({ a: '分け方がまだ空です', b: '', c: '' })
+  await agree(sheet)
+  expect(await sheet.evaluate(() => window.pressed)).toEqual(['b', 'c'])
+  await expect(said(sheet)).toHaveText('済んだ物 2件・まだの物 1件')
+  await expect(go(sheet)).toHaveText('0件を直す（1件はまだ）')
+  await expect(go(sheet)).toBeDisabled()
+  await sheet.getByRole('button', { name: /^案件 aの分け方/ }).click()
+  await sheet.keyboard.type('書いた')
+  await sheet.keyboard.press('Enter')
+  await expect(go(sheet)).toHaveText('1件を直す')
+  await agree(sheet)
+  expect(await sheet.evaluate(() => window.pressed)).toEqual(['b', 'c', 'a'])
+})
+
+test('まとめて送る：閉じておく物も一緒に送り、窓には全部出る。断られた物と直した物は出てくる', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { draw, batch } = window.acbUi
+    const left = new Set(['a', 'b', 'c', 'd'])
+    const load = () => window.plan.set([...left].map(id => ({ id, version: 1, title: `案件 ${id}`, before: { n: 1 }, after: { n: 2 }, unclear: id === 'd' })))
+    window.pressed = []
+    window.plan = batch({ label: '案', verb: '直す', fields: [{ key: 'n', label: '数', kind: 'number' }], load, aside: { label: 'はっきりしている物', when: (p: { unclear: boolean }) => !p.unclear },
+      send: (p: { id: string }) => { window.pressed.push(p.id); if (p.id === 'b') return { ok: false, error: { code: 'NOT_ALLOWED', message: 'できません' } }; left.delete(p.id); return { ok: true, data: {} } } })
+    load()
+    draw(window.app, window.plan.el)
+  })
+  await expect(drawnRows(sheet)).toHaveCount(1)
+  await expect(go(sheet)).toHaveText('4件を直す')
+  await sheet.getByRole('button', { name: 'はっきりしている物 3件を見る' }).click()
+  await expect(drawnRows(sheet)).toHaveCount(4)
+  await sheet.getByRole('button', { name: /^案件 cの数/ }).click()
+  await sheet.keyboard.type('7')
+  await sheet.keyboard.press('Enter')
+  await sheet.getByRole('button', { name: 'はっきりしている物 2件を閉じる' }).click()
+  await expect.poll(async () => Object.keys(await result(sheet)).sort()).toEqual(['c', 'd'])
   await go(sheet).click()
-  await expect(sheet.getByRole('alert')).toContainText('案件 aの見込みが空です')
-  await expect(sheet.getByRole('dialog')).toHaveCount(0)
+  await expect(sheet.getByRole('dialog').getByRole('listitem')).toHaveCount(4)
+  await sheet.getByRole('dialog').getByRole('button', { name: /直す$/ }).click()
+  await expect(said(sheet)).toHaveText('済んだ物 3件・断られた物 1件')
+  expect((await sheet.evaluate(() => window.pressed)).sort()).toEqual(['a', 'b', 'c', 'd'])
+  expect((await result(sheet)).b).toBe('できません')
+  await expect(sheet.getByRole('button', { name: 'はっきりしている物 1件を見る' })).toBeVisible()
 })
 
 test('まとめて送る：読み直しが終わらなくても、1分で画面は戻る', async ({ sheet }) => {

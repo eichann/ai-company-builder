@@ -11,12 +11,16 @@
 //
 // A proposal: { id, version, title, before: { amount: … }, after: { amount: … }, why: '理由' }. `id` and `version` are the
 // record's own, one proposal for each record. Only those whose values differ are sent.
-// fields: what may be put right, written as for `edit` (kind · unit · options · required). send(p): one call for one
+// fields: what may be put right, written as for `edit` (kind · unit · options · required). One whose required value is
+// empty waits: the others go without it, and the button says how many are left.
+// send(p): one call for one
 // record; give its answer back as it is. p: { id, version, title, before, after, changed: only the values that differ }.
 // load(): read the records again and `set`; called after every round, because only the records tell what is so.
-// order(p, { state, changes }): a number, smaller is higher: what a person must look at first, such as
+// order(p, { state, changes, lacks }): a number, smaller is higher: what a person must look at first, such as
 // `(p, r) => (r.state === 'refused' ? 0 : p.unclear ? 1 : r.changes ? 2 : 3)`. Without it, what does not change is last.
 // The order is made when proposals first come and when what is done is put away; between, no row moves by itself.
+// aside: { label: 'はっきりしている物', when: p => !p.unclear }: these stay closed under a button that tells how many. They are
+// sent with the rest and all listed in the window; one that is refused, unsure or put right by hand comes out.
 // verb: what the button does · columns: your own columns (as in `table`; a row is a proposal) · empty · wrap: false for
 // more than about 1,000 rows. plan.el · plan.set(proposals) · plan.busy: a round is under way (`set` waits for `load`).
 // One after the other, and no record twice in a round. A refused one does not stop the others; one whose answer never came
@@ -25,7 +29,7 @@
 window.acbUi.batch = (() => {
   const { el, draw, own, typing, table, ask, edit } = window.acbUi
   let made = 0
-  const plain = v => (v == null || v === '' ? null : v)
+  const plain = v => (v == null || (typeof v === 'string' && !v.trim()) ? null : v)
   /** The value as it is compared, shown and sent: a date is its day. */
   const valueOf = (f, v) => (f.kind === 'date' && typeof v === 'string' ? plain(v.slice(0, 10)) : plain(v))
   const same = (a, b) => JSON.stringify(plain(a)) === JSON.stringify(plain(b))
@@ -33,7 +37,7 @@ window.acbUi.batch = (() => {
   const NAMES = [['done', '済んだ物'], ['asked', '承認をお願いした物'], ['refused', '断られた物'], ['unsure', '届いたか分からない物'], ['waiting', 'まだの物']]
 
   return function batch(options) {
-    const { label, verb, fields, send, load, columns = [], empty = '案はありません。', wrap = true, order = (p, r) => (r.changes ? 0 : 1) } = options
+    const { label, verb, fields, send, load, columns = [], empty = '案はありません。', wrap = true, aside = null, order = (p, r) => (r.changes || r.lacks ? 0 : 1) } = options
     if (!label || !verb || !fields?.length || typeof send !== 'function' || typeof load !== 'function') throw new Error('batch: label・verb（ボタンの言葉）・fields・send・load を書いてください')
     const mine = `batch ${++made}`
     const box = own(el('section', { class: 'acb-ui-batch', 'aria-label': label }))
@@ -45,14 +49,20 @@ window.acbUi.batch = (() => {
     let note = ''
     let round = false
     let reading = false
+    let opened = false
 
     const after = r => Object.fromEntries(fields.map(f => [f.key, valueOf(f, f.key in r.edits ? r.edits[f.key] : r.p.after[f.key])]))
     const differing = r => { const to = after(r); return fields.filter(f => !same(r.p.before[f.key], to[f.key])) }
     const open = r => !r.gone && (r.state === 'waiting' || r.state === 'refused')
     const seen = r => !r.hidden && !(r.gone && r.state === 'waiting')
-    const chosen = () => [...rows.values()].filter(r => open(r) && r.on && differing(r).length)
-    const ordered = list => list.map(([id, r]) => ({ id, r, at: order(r.p, { state: r.state, changes: differing(r).length }) })).sort((a, b) => a.at - b.at).map(x => [x.id, x.r])
-    const count = state => [...rows.values()].filter(r => seen(r) && r.state === state && (state !== 'waiting' || differing(r).length)).length
+    /** The first required value that is empty: nobody has decided it yet. */
+    const lacking = r => { const to = after(r); return fields.find(f => f.required && to[f.key] === null) }
+    const ready = r => open(r) && !lacking(r) && differing(r).length > 0
+    const chosen = () => [...rows.values()].filter(r => ready(r) && r.on)
+    const about = r => ({ state: r.state, changes: differing(r).length, lacks: !!lacking(r) })
+    const put = r => !!aside && !Object.keys(r.edits).length && !lacking(r) && !['refused', 'unsure'].includes(r.state) && !r.said && !!aside.when(r.p)
+    const ordered = list => list.map(([id, r]) => ({ id, r, at: order(r.p, about(r)) })).sort((a, b) => a.at - b.at).map(x => [x.id, x.r])
+    const count = state => [...rows.values()].filter(r => seen(r) && r.state === state && (state !== 'waiting' || differing(r).length || lacking(r))).length
 
     /** Nothing more can be done with it here. */
     const over = r => seen(r) && (r.state === 'done' || r.state === 'asked' || r.gone)
@@ -77,25 +87,28 @@ window.acbUi.batch = (() => {
       columns: [
         { key: 'acb-on', label: '入れる', sort: false, cell: p => {
           const r = rows.get(p.id)
-          return el('input', { type: 'checkbox', 'aria-label': `${p.title}を入れる`, checked: open(r) && r.on && differing(r).length > 0, disabled: busy || !open(r) || !differing(r).length, onchange: e => { rows.get(p.id).on = e.target.checked; show() } })
+          return el('input', { type: 'checkbox', 'aria-label': `${p.title}を入れる`, checked: ready(r) && r.on, disabled: busy || !ready(r), onchange: e => { rows.get(p.id).on = e.target.checked; show() } })
         } },
         { key: 'acb-title', label: '名前', value: p => p.title },
         ...fields.map(f => ({ key: f.key, label: f.label, kind: f.kind === 'number' || f.kind === 'money' ? f.kind : null, value: p => after(rows.get(p.id))[f.key], cell: p => cellOf(f, rows.get(p.id)) })),
         { key: 'acb-why', label: '理由', value: p => p.why },
         ...columns,
-        { key: 'acb-state', label: '結果', value: p => { const r = rows.get(p.id); return (r.gone && r.state === 'waiting' && '案から外れました') || r.said || SAID[r.state] || (differing(r).length ? '' : '変わりません') }, cell: (p, words) => el('span', { 'data-state': rows.get(p.id).state }, words) },
+        { key: 'acb-state', label: '結果', value: p => { const r = rows.get(p.id); return (r.gone && r.state === 'waiting' && '案から外れました') || r.said || SAID[r.state] || (lacking(r) ? `${lacking(r).label}がまだ空です` : differing(r).length ? '' : '変わりません') }, cell: (p, words) => el('span', { 'data-state': rows.get(p.id).state }, words) },
       ],
     })
 
     function show() {
-      list.set([...rows.values()].filter(seen).map(r => r.p))
+      const inSight = [...rows.values()].filter(seen)
+      const closed = inSight.filter(put)
+      list.set(inSight.filter(r => opened || !put(r)).map(r => r.p))
       const n = chosen().length
-      const off = [...rows.values()].filter(r => open(r) && !r.on && differing(r).length).length
+      const off = [...rows.values()].filter(r => ready(r) && !r.on).length
+      const left = [...rows.values()].filter(r => open(r) && lacking(r)).length
       const all = on => () => { for (const r of rows.values()) if (open(r)) r.on = on; show() }
       draw(box,
         el('div', { class: 'acb-row' },
           // One button, so the focus stays; a key still held down from the window does not stop the round.
-          el('button', { type: 'button', class: 'acb-button', 'data-primary': !progress, disabled: progress ? stop : busy || !n, onclick: progress ? () => { stop = true; show() } : go, onkeydown: e => { if (e.repeat && e.key === 'Enter') e.preventDefault() } }, progress ? 'ここで止める' : `${n}件を${verb}`),
+          el('button', { type: 'button', class: 'acb-button', 'data-primary': !progress, disabled: progress ? stop : busy || !n, onclick: progress ? () => { stop = true; show() } : go, onkeydown: e => { if (e.repeat && e.key === 'Enter') e.preventDefault() } }, progress ? 'ここで止める' : `${n}件を${verb}${left ? `（${left}件はまだ）` : ''}`),
           busy ? null : [
             el('button', { key: 'on', type: 'button', class: 'acb-button', disabled: !off, onclick: all(true) }, '全部入れる'),
             el('button', { key: 'off', type: 'button', class: 'acb-button', disabled: !n, onclick: all(false) }, '全部外す'),
@@ -105,6 +118,7 @@ window.acbUi.batch = (() => {
           off && !busy ? el('span', { key: 'left', class: 'acb-muted' }, `外している物 ${off}件`) : null),
         el('p', { class: 'acb-ui-batch-said', role: 'status' }, progress || (reading && '読み直しています') || (round ? NAMES.map(([s, name]) => [name, count(s)]).filter(([, k]) => k).map(([name, k]) => `${name} ${k}件`).join('・') : '')),
         el('p', { class: 'acb-error', role: 'alert', hidden: !note }, note),
+        closed.length ? el('button', { key: 'aside', type: 'button', class: 'acb-button acb-ui-batch-aside', 'aria-expanded': String(opened), onclick: () => { opened = !opened; show() } }, `${aside.label} ${closed.length}件を${opened ? '閉じる' : '見る'}`) : null,
         list.el)
     }
 
@@ -114,8 +128,6 @@ window.acbUi.batch = (() => {
       note = ''
       // A field left open holds words that are not in the proposal yet.
       if (typing(list.el)) { note = '打ちかけの所があります。Enter で決めるか、Esc でやめてから押してください。'; show(); return }
-      const lacks = chosen().map(r => [r, fields.find(f => f.required && after(r)[f.key] === null)]).find(([, f]) => f)
-      if (lacks) { note = `${lacks[0].p.title}の${lacks[1].label}が空です。書くか、外してから押してください。`; show(); return }
       // What is agreed to is what is sent, whatever is drawn again meanwhile.
       const agreed = chosen().map(r => {
         const to = after(r)
@@ -134,7 +146,8 @@ window.acbUi.batch = (() => {
       if (!yes) return
       // As it was looked at: results come in where the rows stand, though a heading was sorting by them.
       list.keep()
-      rows = new Map([...list.rows.map(p => [p.id, rows.get(p.id)]), ...[...rows].filter(([, r]) => !seen(r))])
+      const stood = new Set(list.rows.map(p => p.id))
+      rows = new Map([...list.rows.map(p => [p.id, rows.get(p.id)]), ...[...rows].filter(([id]) => !stood.has(id))])
       stop = false
       round = true
       for (const [i, { r, p }] of agreed.entries()) {
