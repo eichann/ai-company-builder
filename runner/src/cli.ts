@@ -199,6 +199,13 @@ export function secretValuesOf(json: string): string[] {
   return out
 }
 
+/**
+ * The CLI said it could not find the conversation it was to carry on (付録F; Claude Code: 「No conversation found with session
+ * ID」, Codex: a session or thread not found). Kept narrow: any other failure is the turn's own.
+ */
+const NO_CONVERSATION_RE = /no conversation found|no (?:saved )?session found|(?:session|thread|conversation|rollout)[^\n]{0,40}not found|could not (?:find|resume|load) (?:the )?(?:session|thread|conversation)/i
+export const couldNotResume = (said: string): boolean => NO_CONVERSATION_RE.test(said)
+
 /** The subscription's limit is used up (both CLIs say so in words; stage 0 has not seen one: kept broad). */
 const QUOTA_RE = /usage limit|rate[ _-]?limit|limit (?:reached|exceeded)|quota|too many requests|\b429\b|try again (?:at|in|later)/i
 

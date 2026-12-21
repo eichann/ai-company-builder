@@ -312,7 +312,8 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       }
       // Keeps the container awake while the member types the code (it sleeps without a call).
       if (this.#c.running) await hostExec(this.#c, ['true']).catch(() => undefined)
-      await this.ctx.storage.setAlarm(nowMs + LOGIN_TICK_MS)
+      // Read again after the await: a login that finished meanwhile (and a run accepted after it) owns the clock now.
+      if (this.#get<CodexLoginPending>('codexLogin')?.idHash === pending.idHash) await this.ctx.storage.setAlarm(nowMs + LOGIN_TICK_MS)
       return
     }
     const run = this.#get<RunRecord>('run')
