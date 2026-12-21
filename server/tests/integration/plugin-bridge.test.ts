@@ -50,7 +50,7 @@ const ACTIONS = `actions:
   set_next:    { label: 次のアクションを決める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin, run] }
   win:         { label: 受注にする, from: [open], to: won, who: [assignee] }
   pick_stage:  { label: 段階を選ぶ, from: [open], who: [assignee, ai], args: { stage: choice }, via: [plugin] }
-  fix_some:    { label: 一部だけ直す, from: [open], who: [assignee, ai], args: { next_step: text, close_date: date, owner: person }, optional: [next_step, close_date, owner], notify: [assignee], via: [screen, plugin] }
+  fix_some:    { label: 一部だけ直す, from: [open], who: [assignee, owner, ai], args: { next_step: text, close_date: date, owner: person }, optional: [next_step, close_date, owner], notify: [assignee], via: [screen, plugin] }
   hold:        { label: 止める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin] }
 ---`
 
@@ -84,6 +84,10 @@ beforeAll(async () => {
   shelfDir = makeTempDir('acb-pb-shelf-')
   putFlow('0.2.0', { ui: true })
   putFlow('0.3.0', { ui: false })
+  // A later version whose 「受注にする」 also takes a stage, which may be left out (「back to the version before」 below).
+  putFlow('0.4.0', { ui: true })
+  const later = join(shelfDir, 'sample-flow@0.4.0', 'types', 'deal.md')
+  writeFileSync(later, readFileSync(later, 'utf8').replace('version: 2', 'version: 3').replace('to: won, who: [assignee] }', 'to: won, who: [assignee], args: { stage: choice }, optional: [stage] }'))
   process.env.PLUGINS_DIR = shelfDir
   vi.spyOn(console, 'log').mockImplementation(() => {})
 
@@ -526,15 +530,15 @@ describe('an action whose arguments may be left out (`optional`)', () => {
 
   it('what is left out keeps its value, and is in neither the ledger nor the notice of the change', async () => {
     db.prepare('DELETE FROM notifications WHERE company_id = ?').run(CO)
-    // The person told: the assignee, for a change someone else's hand made (the engine acts as the assignee's AI here).
-    const r = await services.recordEngine.act(member, { kind: 'ai', source: 'test', conversationId: 'c-optional' }, mine, 'fix_some', { expectedVersion: versionOf(mine), args: { close_date: '2027-01-15' } })
+    // The 責任者 changes it; the assignee is told.
+    const r = await act('fix_some', { close_date: '2027-01-15' }, colleague)
     expect(r.ok, JSON.stringify(r)).toBe(true)
-    expect(r.value.entry.changes).toEqual([{ field: 'close_date', before: '2026-12-25', after: '2027-01-15' }])
+    expect(r.value.value.entry.changes).toEqual([{ field: 'close_date', before: '2026-12-25', after: '2027-01-15' }])
     const stored = db.prepare('SELECT changes FROM record_ledger WHERE record_id = ? ORDER BY version DESC LIMIT 1').get(mine) as { changes: string }
     expect(JSON.parse(stored.changes).map((c: Json) => c.field)).toEqual(['close_date'])
     expect(await fields()).toMatchObject({ next_step: '電話する', close_date: '2027-01-15', owner: colleague.userId })
     const told = db.prepare('SELECT * FROM notifications WHERE company_id = ? AND record_id = ?').all(CO, mine) as Json[]
-    console.info('TOLD', JSON.stringify(told))
+    expect(told.map(n => n.user_id)).toEqual([member.userId])
     for (const n of told) for (const left of ['電話する', '次のアクション', 'next_step', '責任者']) expect(JSON.stringify(n)).not.toContain(left)
   })
 
@@ -553,6 +557,23 @@ describe('an action whose arguments may be left out (`optional`)', () => {
   })
 
   it('who may do it is the same: another member who reads the record is refused', async () => {
-    expect(await act('fix_some', { next_step: '横から' }, colleague)).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(await act('fix_some', { next_step: '横から' }, owner)).toMatchObject({ ok: false, kind: 'forbidden' })
+  })
+
+  it('back to the version before: the type keeps the later definition, and its old way of working still passes', async () => {
+    const at = async (version: string) => {
+      const r = await services.plugins.install(owner, 'sample-flow', { version, keyId: null })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      const on = await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })
+      expect(on.ok, JSON.stringify(on)).toBe(true)
+    }
+    const winArgs = () => (JSON.parse((db.prepare("SELECT definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json).definition)).actions.win.args as Json
+    await at('0.4.0')
+    await at('0.2.0')
+    expect(winArgs()).toEqual({ stage: 'choice' })
+    // As the version before calls it: the record only moves.
+    const r = await services.recordEngine.act(member, { kind: 'human' }, mine, 'win', { expectedVersion: versionOf(mine) })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.entry.changes.map((c: Json) => c.field)).toEqual(['state'])
   })
 })
