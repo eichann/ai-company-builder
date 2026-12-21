@@ -157,6 +157,20 @@ describe('業務の関数（compute.run）：プラグインの画面が、自�
     expect(theirs.value.value.answer.order.map((o: Json) => o.deal)).toEqual([...shown, hidden].sort())
   })
 
+  it('答えを残せない時は記録も作らない（確かめた答えの保存と記録の書き込みは同じひとまとまり）', async () => {
+    const yes = { name: 'discount_approval', input: { discount_rate: 16 }, answer: { needs_approval: true, approver: '部長' } }
+    const count = () => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ?').get(CO) as Json).n
+    const before = count()
+    db.exec(`CREATE TRIGGER oc_no_confirmations BEFORE INSERT ON compute_confirmations BEGIN SELECT RAISE(ABORT, 'no room'); END`)
+    try {
+      const r = await bridge(member, 'records.create', { type: 'deal', title: '残せない案件', requestId: 'req-compute-09', fields: { stage: 'quote' }, computed: yes }).catch((e: Error) => ({ ok: false, thrown: e.message }))
+      expect(r.ok).toBe(false)
+      expect(count()).toBe(before)
+    } finally {
+      db.exec('DROP TRIGGER oc_no_confirmations')
+    }
+  })
+
   it('確定の時はサーバーが計算し直し、下見と同じ答えの時だけ作り、その答えを作った記録と一緒に残す', async () => {
     const yes = { name: 'discount_approval', input: { discount_rate: 16 }, answer: { needs_approval: true, approver: '部長' } }
     const no = { ...yes, answer: { needs_approval: false, approver: '' } }
@@ -170,10 +184,10 @@ describe('業務の関数（compute.run）：プラグインの画面が、自�
     expect(count()).toBe(before)
     const made = await bridge(member, 'records.create', { type: 'deal', title: '値引きの案件', requestId: 'req-compute-01', fields: { stage: 'quote' }, computed: yes })
     expect(made.ok, JSON.stringify(made)).toBe(true)
-    const kept = db.prepare('SELECT plugin_id, plugin_version, name, answer, user_id, op, target FROM compute_confirmations WHERE company_id = ?').all(CO)
+    const kept = db.prepare('SELECT plugin_id, plugin_version, name, input, answer, user_id, op, target, target_version FROM compute_confirmations WHERE company_id = ?').all(CO)
     expect(kept).toEqual([{
-      plugin_id: 'sample-flow', plugin_version: '0.6.0', name: 'discount_approval', answer: '{"approver":"部長","needs_approval":true}',
-      user_id: member.userId, op: 'create', target: made.value.value.record.id,
+      plugin_id: 'sample-flow', plugin_version: '0.6.0', name: 'discount_approval', input: '{"amount":null,"discount_rate":16}',
+      answer: '{"approver":"部長","needs_approval":true}', user_id: member.userId, op: 'create', target: made.value.value.record.id, target_version: 1,
     }])
     // The same request again is a retry: it finds its record, computes nothing and keeps nothing more.
     const again = await bridge(member, 'records.create', { type: 'deal', title: '値引きの案件', requestId: 'req-compute-01', fields: { stage: 'quote' }, computed: no })

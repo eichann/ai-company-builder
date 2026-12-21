@@ -18,12 +18,15 @@ export interface ComputeConfirmation {
   pluginId: string
   pluginVersion: string
   name: string
-  /** The answer as canonical JSON. */
+  /** The values it was computed on, and the answer, as canonical JSON. */
+  input: string
   answer: string
   userId: string
   /** What it was confirmed for — an action on a record, a record made, an approval request — and that record or request. */
   op: 'act' | 'create' | 'approval'
   target: string
+  /** The record's version this write made (null: an approval request). */
+  targetVersion: number | null
   at: string
 }
 export interface ComputeConfirmations {

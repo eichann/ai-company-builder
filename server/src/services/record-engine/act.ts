@@ -9,7 +9,7 @@ import { DRIVE_VERSION_NOT_FIXED, LOCAL_FILE_NOT_SHARED } from '../../../shared/
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
 import type { Member } from '../access'
-import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { InWriteRefused, ok, refuse, type InWrite, type Outcome, type Refusal } from '../outcome'
 import { sourceFieldsView } from '../source-fields'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
@@ -284,16 +284,23 @@ export function acting(ctx: EngineContext) {
     },
 
     /** Run an action of the record's type. */
-    async act(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown): Promise<Outcome<ActAnswer>> {
+    async act(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown, inWrite?: InWrite): Promise<Outcome<ActAnswer>> {
       const prepared = await prepare(member, actor, recordId, actionName, body)
       if (!prepared.ok) return prepared
       const p = prepared.value
+      // Nothing changes: nothing is written, nor held in the write (`inWrite` is never run).
       if (p.unchanged) return ok(p.unchanged)
       let written: boolean | Refusal
       try {
-        written = transactions.run(() => p.write())
+        written = transactions.run(() => {
+          const w = p.write()
+          // What the caller holds in the same write (a confirmed answer): refused → the whole write rolls back.
+          if (w === true && inWrite) { const refused = inWrite(recordId); if (refused) throw new InWriteRefused(refused) }
+          return w
+        })
       } catch (error) {
         if (error instanceof AskedLimitReached) return refuse('conflict', AI_ASKED_REFUSALS.limit.error, { code: AI_ASKED_REFUSALS.limit.code })
+        if (error instanceof InWriteRefused) return error.refusal
         throw error
       }
       if (written !== true && written !== false) return written
