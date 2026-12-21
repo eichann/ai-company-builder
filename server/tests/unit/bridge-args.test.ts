@@ -1,0 +1,92 @@
+/**
+ * What the door tells a plugin screen of its own call (server/src/services/operations/door.ts, one copy of the shapes in
+ * shared/types/plugin-bridge-args.ts): every op × every argument of another shape, missing, unknown or too large is
+ * refused before the company, the member or a record is asked — so nothing is written or requested. An op without its
+ * row here does not compile; an argument without a bad value here fails.
+ */
+import { describe, expect, it } from 'vitest'
+import { createOperationsDoor } from '../../src/services/operations/door'
+import { PLUGIN_BRIDGE_OPS, type PluginBridgeOp } from '../../shared/types/plugin-bridge'
+import { bridgeArgKeys, MAX_BRIDGE_ARGS_CHARS } from '../../shared/types/plugin-bridge-args'
+
+const ID = 'deal-000001'
+const NOT_NAMES = [1, '', 'A', 'x y', '__proto__', null]
+const NOT_IDS = [1, '', 'deal', 'deal-1', '../x']
+const NOT_MAPS = ['x', [], 1]
+const NOT_FILTERS = [...NOT_MAPS, { 'A b': 1 }, null]
+const NOT_COMPUTED = [...NOT_MAPS, null, {}, { name: 'f' }, { name: 'f', answer: {}, by: 'u' }, { name: 'f', answer: {}, input: { a: [1] } }]
+const NOT_VALUES = [...NOT_MAPS, null, { a: [1] }, { a: { b: 1 } }, { 'A b': 1 }]
+const NOT_LINKS = [...NOT_MAPS, null, { task: 'x' }, { task: ['x'] }, { task: 1 }]
+const NOT_STATES = ['open', [1], ['A b'], Array(51).fill('open'), null]
+
+const TABLE: Record<PluginBridgeOp, { required: string[]; good: Record<string, unknown>; bad: Record<string, unknown[]> }> = {
+  'records.query': {
+    required: ['type'], good: { type: 'deal', state: ['open'], fields: { stage: { in: ['a'] } }, linkedTo: { id: ID, hops: 2 }, link: { name: 'task', id: ID }, sort: { field: 'stage', order: 'asc' }, text: 'x', limit: 200, offset: 0, countOnly: true },
+    bad: {
+      type: NOT_NAMES, state: NOT_STATES, fields: NOT_FILTERS, linkedTo: [ID, { id: 'x' }, { id: ID, hops: 3 }, { id: ID, as: 'u' }], link: [ID, { id: ID }, { name: 'task', id: 'x' }, { name: 'task', id: ID, x: 1 }],
+      sort: ['stage', { field: 'A' }, { field: 'stage', order: 'up' }, { field: 'stage', by: 'x' }], text: [1, '', 'x'.repeat(201)], limit: [0, 201, 1.5, '10'], offset: [-1, 10_001, '0'], countOnly: ['yes', 1, null],
+    },
+  },
+  'records.get': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'records.act': {
+    required: ['recordId', 'action', 'expectedVersion'], good: { recordId: ID, action: 'go', expectedVersion: 0, note: 'x', args: { a: 1, b: null }, links: { task: [ID], deal: null }, decision: {}, computed: { name: 'f', answer: {} } },
+    bad: { recordId: [...NOT_IDS, null], action: NOT_NAMES, expectedVersion: [-1, 1.5, '1', null], note: [1, '', 'x'.repeat(2001)], args: NOT_VALUES, links: NOT_LINKS, decision: [...NOT_MAPS, null], computed: NOT_COMPUTED },
+  },
+  'approvals.request': {
+    required: ['recordId', 'operation', 'input'], good: { recordId: null, operation: 'update_deal', input: {}, computed: { name: 'f', input: { a: 1 }, answer: {} } },
+    bad: { recordId: NOT_IDS, operation: NOT_NAMES, input: [...NOT_MAPS, null], computed: NOT_COMPUTED },
+  },
+  'records.count': { required: ['type'], good: { type: 'deal', by: 'stage', state: ['open'], fields: {} }, bad: { type: NOT_NAMES, by: NOT_NAMES, state: NOT_STATES, fields: NOT_FILTERS } },
+  'records.sum': { required: ['type', 'field'], good: { type: 'deal', field: 'amount', by: 'stage', state: [], fields: {} }, bad: { type: NOT_NAMES, field: NOT_NAMES, by: NOT_NAMES, state: NOT_STATES, fields: NOT_FILTERS } },
+  'people.names': { required: ['ids'], good: { ids: ['u-1'] }, bad: { ids: ['u-1', [], [1], ['a b'], Array(201).fill('u'), null] } },
+  'me.roles': { required: [], good: {}, bad: {} },
+  'records.create': {
+    required: ['type', 'title', 'requestId'], good: { type: 'deal', title: 'x', requestId: 'req-00001', fields: { a: 1, tags: ['x'] }, links: {}, folder: '営業部', computed: { name: 'f', answer: {} } },
+    bad: {
+      type: NOT_NAMES, title: [1, '', ' ', 'x'.repeat(201), 'a\nb'], requestId: [1, 'short', 'a b c d e'], fields: [...NOT_MAPS, null, { a: { b: 1 } }, { a: [1] }], links: NOT_LINKS,
+      folder: [1, '', '/x', '../x', 'a//b', 'a\\b'], computed: NOT_COMPUTED,
+    },
+  },
+  'compute.run': { required: ['name'], good: { name: 'f', input: { a: 1 } }, bad: { name: NOT_NAMES, input: NOT_VALUES } },
+}
+
+function untouched() {
+  const touched: string[] = []
+  const deps = new Proxy({}, { get: (_, k) => { touched.push(String(k)); return () => { throw new Error(`asked ${String(k)}`) } } })
+  const door = createOperationsDoor(deps as Parameters<typeof createOperationsDoor>[0])
+  const member = { companyId: 'c', userId: 'u', role: 'owner' } as Parameters<typeof door.bridge>[0]
+  return { touched, call: (op: string, args: unknown) => door.bridge(member, { pluginId: 'p', version: '1.0.0', op, args: args as Record<string, unknown> }) }
+}
+const noGrant = (op: string, args: unknown) => createOperationsDoor({ listed: async () => [] } as unknown as Parameters<typeof createOperationsDoor>[0])
+  .bridge({ companyId: 'c', userId: 'u', role: 'owner' } as never, { pluginId: 'p', version: '1.0.0', op, args })
+const badRequest = (error: string) => ({ ok: false, kind: 'bad-request', body: { error, code: 'BAD_REQUEST' } })
+
+describe('画面の呼び出しの形の違いは、会社も記録も見る前に、引数の名前だけで断る', () => {
+  it.each(PLUGIN_BRIDGE_OPS)('%s', async op => {
+    const { required, good, bad } = TABLE[op]
+    const { keys } = bridgeArgKeys(op)
+    expect(Object.keys(bad).sort(), 'a bad value for every argument').toEqual([...keys].sort())
+    expect(Object.keys(good).sort(), 'a good value for every argument').toEqual([...keys].sort())
+    const { call, touched } = untouched()
+    for (const key of keys) {
+      for (const value of bad[key]) expect(await call(op, { ...good, [key]: value }), `${key}: ${JSON.stringify(value)}`).toEqual(badRequest(key))
+    }
+    for (const key of required) {
+      const rest = Object.fromEntries(Object.entries(good).filter(([k]) => k !== key))
+      expect(await call(op, rest), `without ${key}`).toEqual(badRequest(key))
+    }
+    // What the call gave is never answered back, not even its key.
+    for (const extra of ['actor', 'via', 'secret_name']) expect(await call(op, { ...good, [extra]: 'u' })).toEqual(badRequest('unknown keys'))
+    for (const args of [null, [], 'x']) expect(await call(op, args)).toEqual(badRequest('args must be an object'))
+    expect(await call(op, { ...good, big: 'x'.repeat(MAX_BRIDGE_ARGS_CHARS) })).toEqual({ ...badRequest('args too large'), kind: 'too-large' })
+    expect(touched).toEqual([])
+    // Well formed: the grant decides (here the company lists no plugin), with every argument and with the required ones only.
+    for (const args of [good, Object.fromEntries(required.map(k => [k, good[k]]))]) expect(await noGrant(op, args)).toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
+  })
+
+  it('橋に無い操作は、名前が無いとだけ言う（スマホの操作・アプリの中の操作も同じ）', async () => {
+    const { call, touched } = untouched()
+    for (const op of ['records.delete', 'works.list', 'ui.open', 'toString', '__proto__']) expect(await call(op, {}), op).toEqual({ ok: false, kind: 'bad-request', body: { error: 'unknown op', code: 'UNKNOWN_OP' } })
+    expect(touched).toEqual([])
+  })
+})

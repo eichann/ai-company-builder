@@ -100,6 +100,13 @@ test('ui-op: a screen calling an op the bridge does not have', () => {
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
 })
 
+test('ui-app: a number of the app itself is not written yet (an app in use shows no screen of it)', () => {
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'ui-app'), [])
+  assert.equal(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app').length, 1)
+  // No app has a later number yet.
+  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 2']] }).findings, 'ui-app').length, 1)
+})
+
 /** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */
 const BRIDGE_1: Array<[string | RegExp, string]> = [['bridge: 3', 'bridge: 1'], [/# 業務の関数（表）[\s\S]*?\n(?=steps:)/, '']]
 

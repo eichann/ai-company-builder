@@ -15,7 +15,7 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   COMPUTE_LIMITS, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
@@ -260,7 +260,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   },
 }
 
-const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409 }
+export const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409, 'too-large': 413 }
 const NOT_AVAILABLE_TEXT = 'いまはこの画面から使えません'
 
 /** What the app hands the frame for the server's answer (bridge-ipc.ts). */
@@ -298,6 +298,9 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
 
   /** One server op as the gate answers it (the shape server/src/services/operations/door.ts `bridge` returns). */
   async function call(op: PluginBridgeOp, args: Record<string, unknown>): Promise<Answer> {
+    // What the call alone shows is told first (door.ts).
+    const problem = bridgeArgsProblem(op, args)
+    if (problem) return { ok: false, ...bridgeArgsRefusal(problem) }
     // An op newer than the screen's bridge version is not its to call (door.ts).
     if (!granted || !bridgeSpeaks(bridge, op)) return refused()
     const member = world.memberOf(viewer)

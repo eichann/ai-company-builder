@@ -44,7 +44,7 @@ export const EXAMPLE_PLUGIN: Doc = {
     by_function: { label: '関数', output: { list: { kind: 'list', of: { score: 'number' } } }, reads: ['order'], function: 'functions/list.js' },
   },
   ui: {
-    bridge: 1, tab: { label: '見本', icon: 'ClipboardList', entry: 'ui/index.html' }, peek: { implements: 'work', state_group: 'mine' },
+    bridge: 1, app: 1, tab: { label: '見本', icon: 'ClipboardList', entry: 'ui/index.html' }, peek: { implements: 'work', state_group: 'mine' },
     record_sections: [{ type: 'order', label: '中身', entry: 'ui/order.html' }], file_actions: [{ label: '資料にする', entry: 'ui/file.html', kinds: ['pdf'] }],
   },
   upgrade: { from: '0.1.0', at: [{ type: 'order', state: 'drafting' }] },
