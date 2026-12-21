@@ -19,6 +19,10 @@
  * older app cannot read its declaration and shows no screen, never one whose calls fail). A server answers
  * every version up to this one; an op only to a screen of its version or later. Version 3 adds `compute.run` (a
  * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts).
+ *
+ * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
+ * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
+ * them; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
 export const PLUGIN_BRIDGE_VERSION = 3
 
@@ -74,7 +78,11 @@ export interface PluginBridgeRequest {
    *   `input` (each a declared input of its kind; absent = empty) and, for a function, the records of its `reads` the
    *   person reads now with the handed fields only; answer `{ answer }` (exactly the declared output). Nothing is
    *   written. A value of the wrong kind: 400 `COMPUTE_INPUT`; more records than a function may be given:
-   *   409 `COMPUTE_TOO_MANY`.
+   *   409 `COMPUTE_TOO_MANY`; a function that stops or answers outside its output: 409 `COMPUTE_FAILED`.
+   * - `records.act`, `records.create`, `approvals.request` also take `computed: { name, input?, answer }` (bridge 3):
+   *   the 業務の関数 answer the screen showed and the person acts on. The server computes it again; a different answer
+   *   stops the call (409 `COMPUTE_CHANGED`: the screen asks `compute.run` again to show the answer now) and nothing is
+   *   done, as when what a function read changed since; the same is kept with what was changed, made or asked.
    */
   args: Record<string, unknown>
 }

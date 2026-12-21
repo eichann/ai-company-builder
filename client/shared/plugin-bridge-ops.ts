@@ -87,6 +87,8 @@ const isCompanyPath = (p: unknown): p is string =>
 const fieldValues = (v: unknown): boolean =>
   isObj(v) && Object.keys(v).length <= 100 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) && isFieldValue(x))
 const stateList = (v: unknown): boolean => listOf(v, 50, isName)
+/** A 業務の関数's answer as the screen showed it: its name, the values, the answer (the server checks it against its own run). */
+const isComputed = (v: unknown): boolean => isObj(v) && !extraKeys(v, ['name', 'input', 'answer']) && isName(v.name) && (v.input === undefined || fieldValues(v.input)) && isObj(v.answer)
 // The value shapes of `fields` are the records query's (the server checks them); here only the names.
 const fieldFilter = (v: unknown): boolean => isObj(v) && Object.keys(v).length <= 50 && Object.keys(v).every(k => NAME_RE.test(k))
 const linkValues = (v: unknown): boolean =>
@@ -122,6 +124,8 @@ const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
       links: linkValues,
       // An action marked `decision`: what it rests on (references; the server checks the shape).
       decision: isObj,
+      // Bridge 3: the 業務の関数's answer the screen showed ({ name, input?, answer }); the server computes it again.
+      computed: isComputed,
     },
   },
   'approvals.request': {
@@ -131,6 +135,7 @@ const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
       operation: isName,
       // The operation's own body (`{ expectedVersion, fields, note?, basis? }`, or a create's).
       input: isObj,
+      computed: isComputed,
     },
   },
   // Bridge 2 (shared/types/plugin-bridge.ts `PLUGIN_BRIDGE_V2_OPS`).
@@ -150,6 +155,7 @@ const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
         (isFieldValue(x) || listOf(x, TAGS_MAX_COUNT, t => typeof t === 'string' && t.length >= 1 && t.length <= TAG_MAX_LENGTH))),
       links: linkValues,
       folder: isCompanyPath,
+      computed: isComputed,
     },
   },
   // Bridge 3: a 業務の関数 by name, on plain values (each value's kind is the server's to check against the declaration).

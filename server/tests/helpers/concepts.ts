@@ -222,8 +222,8 @@ export const CONCEPTS: readonly Concept[] = [
     definition: '業務の操作の一覧と、その入口（プラグインの橋・スマホ）。操作の中身は持ち主の区画の道具。',
   },
   {
-    id: 'compute', label: '業務の関数', area: 'operations', ops: ['compute'], tables: [],
-    definition: 'プラグインが宣言した表・関数で、渡した値から答えを出す。記録は変えない（確定の時の計算し直しと保存は #1379）。',
+    id: 'compute', label: '業務の関数', area: 'operations', ops: ['compute'], tables: ['compute_confirmations'],
+    definition: 'プラグインが宣言した表・関数で、渡した値から答えを出す。確定の時は計算し直し、同じ答えを記録の書き込みと同じまとまりで残す。',
     differsFrom: { 'approved-content': '「計算の答えが同じ」ことを守る。承認した中身が変わっていないことは fixed_payloads。' },
   },
   // ── 予定（まだ表も操作もない） ──
@@ -248,6 +248,7 @@ export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records'
  * adapter named after its service (adapters/sqlite/works.ts → services/works/works.ts → works).
  */
 export const WRITER_AREAS: Readonly<Record<string, Area>> = {
+  'adapters/sqlite/compute-confirmations.ts': 'operations',
   'adapters/sqlite/cloud-deliveries.ts': 'jobs',
   'adapters/sqlite/job-run-steps.ts': 'jobs',
   'adapters/sqlite/second-opinion.ts': 'jobs',

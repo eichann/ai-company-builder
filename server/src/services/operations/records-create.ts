@@ -15,6 +15,7 @@ export default operation({
   input: z.object({
     type: z.string(), title: z.string(), requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
     fields: z.record(z.string(), z.unknown()).optional(), links: z.record(z.string(), z.unknown()).optional(), folder: z.string().optional(),
+    computed: z.unknown().optional(),
   }).strict(),
   output: { status: 200, shape: '{ record, reused? }' },
   run: (tools, input) => tools.create(input),
