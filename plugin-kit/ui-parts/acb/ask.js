@@ -26,7 +26,7 @@ window.acbUi.ask = (() => {
     const said = el('p', { class: 'acb-error', role: 'alert' })
     // The second press of a double click, or a key still held down, was meant for the button that opened this.
     const press = run => e => { if (e.detail < 2) run() }
-    const noButton = el('button', { type: 'button', class: 'acb-button', onclick: press(() => leave()) }, no)
+    const noButton = el('button', { type: 'button', class: 'acb-button', onclick: press(() => close(false)) }, no)
     const yesButton = el('button', { type: 'button', class: 'acb-button', 'data-primary': !danger, 'data-danger': danger, onclick: press(() => {
       const wrong = check ? check() : ''
       if (wrong) say(wrong)
@@ -44,11 +44,11 @@ window.acbUi.ask = (() => {
       draw(said, words)
       said.hidden = false
     }
-    /** What was typed is not thrown away by one press. */
-    function leave() {
+    /** Esc is easily pressed by mistake, so what was typed is not thrown away by one; the button is meant. */
+    function escape() {
       if (!warned && typing(inner)) {
         warned = true
-        say(`書いた物があります。もう一度［${no}］を押すと、消して閉じます。`)
+        say(`書いた物があります。もう一度 Esc を押すか［${no}］を押すと、消して閉じます。`)
       } else close(false)
     }
     function close(result) {
@@ -66,7 +66,7 @@ window.acbUi.ask = (() => {
       if (e.key === 'Enter' && e.repeat && e.target.closest('button')) e.preventDefault()
       if (e.key !== 'Escape' || e.isComposing) return
       e.preventDefault()
-      leave()
+      escape()
     })
     inner.addEventListener('input', () => { warned = false; said.hidden = true })
     box.addEventListener('cancel', e => { if (e.target === box) e.preventDefault() })

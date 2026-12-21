@@ -546,7 +546,7 @@ test('開いたボタンの押し過ぎ（二度押し・押しっぱなし）�
   expect(await answers(sheet)).toEqual(['true'])
 })
 
-test('窓に書いた物は、1回の Esc では消えない。変換中の Esc では閉じない。足りない時は文を出して閉じない', async ({ sheet }) => {
+test('窓に書いた物は、うっかりの Esc 1回では消えず、［やめる］なら1回で閉じる。変換中の Esc では閉じない。足りない時は文を出して閉じない', async ({ sheet }) => {
   await askPage(sheet, { title: '戻しますか？', yes: '戻す' }, true)
   const box = sheet.getByRole('dialog')
   await sheet.locator('#app button').click()
@@ -570,7 +570,12 @@ test('窓に書いた物は、1回の Esc では消えない。変換中の Esc 
   await sheet.keyboard.press('Escape')
   await sheet.keyboard.press('Escape')
   await expect(box).toHaveCount(0)
-  expect(await answers(sheet)).toEqual(['true 金額が違う、', 'false x'])
+  // The button is pressed on purpose: once is enough.
+  await sheet.locator('#app button').click()
+  await sheet.getByLabel('理由').fill('y')
+  await box.getByRole('button', { name: 'やめる' }).click()
+  await expect(box).toHaveCount(0)
+  expect(await answers(sheet)).toEqual(['true 金額が違う、', 'false x', 'false y'])
 })
 
 test('窓が開いている間に画面を描き直しても窓は残り、開いたボタンが消えていたら見出しに戻る。2つ目は開かない', async ({ sheet }) => {
