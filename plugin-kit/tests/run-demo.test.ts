@@ -56,6 +56,16 @@ test('送る確かめには本体の窓の中身（sheet）が要り、枝は答
   has(await problems(variant('runs/topic.yaml', t => t.replace('      t3:', '      t9:'))), /then の「t9」はこの問いの選ぶもの/)
 })
 
+test('台本の中身で出来事の種類や待ちの番号は変えられない（種類は行の頭の言葉、番号はデモが付ける）', async () => {
+  const opts = variant('runs/prep.yaml', t => t.replace('  - finished: 準備ができました。④ 台本に進みます', '  - milestone: { text: 区切り, kind: confirmed, waitId: w9, outcome: sent }\n  - finished: 準備ができました。④ 台本に進みます'))
+  const html = await buildDemo(opts)
+  const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1].replace(/\\u003c/g, '<'))
+  const prep = data.runs.find((r: { step: string }) => r.step === 'prep')
+  const kinds = prep.items.filter((i: { event?: unknown }) => i.event).map((i: { event: { kind: string } }) => i.event.kind)
+  assert.ok(kinds.includes('milestone') && !kinds.includes('confirmed'), kinds.join(','))
+  assert.ok(!JSON.stringify(prep).includes('w9'))
+})
+
 test('AI が記録を変える act は、AI ができる宣言した操作だけ', async () => {
   has(await problems(variant('runs/prep.yaml', t => t.replace('action: finish_prep, args: { studio: 第2スタジオ }', 'action: back_to_topic'))), /AI ができる操作ではありません/)
   has(await problems(variant('runs/prep.yaml', t => t.replace('action: finish_prep', 'action: no_such_action'))), /操作「no_such_action」は型にありません/)
@@ -64,11 +74,12 @@ test('AI が記録を変える act は、AI ができる宣言した操作だけ
 test('実行の台本は plugin.yaml の手順にだけ書け、どの答えの道も約束どおりでなければ断る', async () => {
   has(await problems(variant('script.yaml', t => t.replace('  prep: runs/prep.yaml', '  setup: runs/prep.yaml'))), /runs の「setup」は plugin.yaml の steps にありません/)
   // A question nobody can answer (no choices, no words) breaks every way through.
-  has(await problems(variant('runs/prep.yaml', t => t.replace('  - act: { action: finish_prep', '  - ask: 答えようのない問い\n    choices: {}\n  - act: { action: finish_prep'))), /選ぶものも書く欄もない問いです/)
+  // Only on one way through (the third answer's branch): every way is walked, not just the first.
+  has(await problems(variant('runs/topic.yaml', t => t.replace('      t3:\n', '      t3:\n        - ask: 答えようのない問い\n          choices: {}\n'))), /選ぶものも書く欄もない問いです/)
 })
 
 test('送る窓の中身にも、見本にない本物らしい連絡先は入れられない', async () => {
-  has(await problems(variant('runs/script.yaml', t => t.replace('to: ichiro@example.com', 'to: ichiro@mihon-real.co.jp'))), /見本にないメールアドレス「ichiro@mihon-real\.co\.jp」/)
+  has(await problems(variant('runs/expert.yaml', t => t.replace('to: ichiro@example.com', 'to: ichiro@mihon-real.co.jp'))), /見本にないメールアドレス「ichiro@mihon-real\.co\.jp」/)
 })
 
 test('手順の consult は台本の問いのどれか、押す窓は runs がある時だけ', async () => {

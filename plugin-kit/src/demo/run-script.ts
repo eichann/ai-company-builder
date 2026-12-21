@@ -121,8 +121,10 @@ function itemsOf(ctx: Ctx, list: unknown, where: string): ScriptItem[] {
       const action = body.action === 'approve' ? 'approve' : 'send'
       body.ref = { kind: action === 'send' ? 'mail_draft' : 'approval', id: `x${++ctx.drafts}` }
     }
-    if (body.waitId === undefined && (kind === 'ask' || kind === 'confirm')) body.waitId = 'w0'
-    const parsed = parseRunEvent({ kind, seq: 1, at: '2026-01-01T00:00:00Z', runId: 'r', ...body })
+    // The envelope and the wait's id are the player's, never the script's: a body cannot rename its kind or pick its id.
+    for (const k of ['kind', 'seq', 'at', 'runId', 'waitId']) delete body[k]
+    if (kind === 'ask' || kind === 'confirm') body.waitId = 'w0'
+    const parsed = parseRunEvent({ ...body, seq: 1, at: '2026-01-01T00:00:00Z', runId: 'r', kind })
     if (!parsed.ok) { ctx.out.push(`${at}: ${parsed.notYet ? `「${kind}」はまだ無い種類です` : parsed.problem}`); return }
     const { seq: _s, at: _a, runId: _r, waitId: _w, ...event } = parsed.event as RunEvent & { waitId?: string }
     void _s; void _a; void _r; void _w

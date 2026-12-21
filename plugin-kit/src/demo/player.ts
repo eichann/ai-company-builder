@@ -148,7 +148,7 @@ function openSheet(request: SheetRequest) {
   if (sheet && sheet.waitId === request.waitId && sheet.runId === request.runId) return
   sheet = request
   sheetOpenedAt = Date.now()
-  const c = request.sheet
+  const c = request.sheet && fill(request.runId, request.sheet)
   const send = request.action === 'approve' ? '承認する' : '送る'
   $('sheet-title').textContent = request.title
   const rows = $('sheet-rows')
@@ -167,6 +167,16 @@ function openSheet(request: SheetRequest) {
   frame.inert = true
   markSheet()
   $<HTMLButtonElement>('sheet-cancel').focus()
+}
+
+/** The sheet's words with `{{field}}` read from the run's record (the core shows its own draft of that record). */
+function fill(runId: string, content: NonNullable<SheetRequest['sheet']>): NonNullable<SheetRequest['sheet']> {
+  const run = player.all().find(r => r.runId === runId)
+  const member = world.memberOf(bridge.viewer)
+  const got = run && member ? world.get(member, run.recordId) : null
+  const fields: Record<string, unknown> = got && got.ok ? got.value.record.fields : {}
+  const put = (t: string) => t.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (_m, f: string) => (fields[f] == null ? '' : String(fields[f])))
+  return { to: put(content.to), body: put(content.body), ...(content.subject ? { subject: put(content.subject) } : {}), ...(content.attachments ? { attachments: content.attachments.map(put) } : {}) }
 }
 
 function closeSheet() {
@@ -197,10 +207,13 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet) clo
 
 // ---- the side consult (scripted questions and answers only) -------------------------------------------------------
 
-let consulting = false
-async function ask(item: ConsultItem): Promise<void> {
-  if (consulting) return
-  consulting = true
+/** The question being answered now: the next one waits for it (none is dropped). */
+let consulting: Promise<void> = Promise.resolve()
+function ask(item: ConsultItem): Promise<void> {
+  consulting = consulting.then(() => answerConsult(item))
+  return consulting
+}
+async function answerConsult(item: ConsultItem): Promise<void> {
   const log = $('consult-log')
   log.append(el('p', { class: 'consult-q' }, item.q))
   const a = el('p', { class: 'consult-a' })
@@ -210,7 +223,6 @@ async function ask(item: ConsultItem): Promise<void> {
   for (let i = 0; i <= item.a.length; i += 3) { a.textContent = item.a.slice(0, i); log.scrollTop = log.scrollHeight; await new Promise(r => setTimeout(r, 18)) }
   a.textContent = item.a
   a.dataset.done = 'true'
-  consulting = false
 }
 
 function drawConsult() {
@@ -220,7 +232,13 @@ function drawConsult() {
     const b = el('button', { type: 'button', class: 'consult-chip' }, item.q)
     b.addEventListener('click', () => {
       const step = data.steps[index]
-      if (step.consult === item.q && !pressed) { pressed = true; void ask(item).then(() => onPressed?.()); return }
+      if (step.consult === item.q && !pressed) {
+        pressed = true
+        const token = entering
+        // Only the step that asked moves on (not one entered since, after ［最初から］ or ［次へ］).
+        void ask(item).then(() => { if (token === entering) onPressed?.() })
+        return
+      }
       void ask(item)
     })
     return b
@@ -259,7 +277,7 @@ async function applyAi(step: DemoStep): Promise<string | null> {
 }
 
 /** The screen of the step, unless it is already open (runs keep playing on the screen the viewer is on). */
-const sameScreen = (i: number) => i > 0 && data.steps[i - 1].screen.entry === data.steps[i].screen.entry && data.steps[i - 1].as === data.steps[i].as && !data.steps[i].ai
+const sameScreen = (i: number) => i > 0 && data.steps[i - 1].screen.id === data.steps[i].screen.id && data.steps[i - 1].as === data.steps[i].as && !data.steps[i].ai
 
 async function enter(i: number) {
   const reuse = sameScreen(i) && readyFor === entering
@@ -340,14 +358,18 @@ async function next() {
         const item = data.consult.find(c => c.q === step.consult)!
         pressed = true
         await ask(item)
+        if (token !== entering) return
         onPressed?.()
       } else if (press && 'sheet' in press) {
         await until(() => token !== entering || broken || sheet !== null, data.checkWaitMs)
         if (token !== entering || broken) { button.disabled = false; return }
         if (!sheet) { setStatus('ng', '本体の確かめの窓が開きませんでした（台本の runs に confirm がありますか？）'); button.disabled = false; return }
-        await until(() => Date.now() - sheetOpenedAt >= 500)
-        const b = Array.from(document.querySelectorAll<HTMLButtonElement>('#sheet button')).find(x => x.textContent === press.sheet)
-        b?.click()
+        const opened = sheet
+        await until(() => token !== entering || sheet !== opened || Date.now() - sheetOpenedAt >= 500)
+        if (token !== entering) return
+        const b = sheet === opened ? Array.from(document.querySelectorAll<HTMLButtonElement>('#sheet button')).find(x => x.textContent === press.sheet && !x.disabled) : undefined
+        if (!b) { setStatus('ng', `本体の確かめの窓に［${press.sheet}］がありません（承認の窓は［承認する］、送る窓は［送る］です）`); button.disabled = false; return }
+        b.click()
       } else {
         await until(() => token !== entering || broken || readyFor === token)
         if (token !== entering || broken) { button.disabled = false; return }

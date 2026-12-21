@@ -14,7 +14,7 @@ const FACTS = [['topic', 'ネタ'], ['angle', '切り口'], ['guest', '出演'],
 const ICONS = { search: '🔍', read: '📖', check: '✓', write: '✎', calendar: '📅', mail: '✉', think: '…' }
 
 const app = document.getElementById('app')
-const state = { episodes: [], selected: null, record: null, runs: [], events: new Map(), watching: new Map(), busy: false, error: '' }
+const state = { episodes: [], selected: null, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), busy: false, error: '' }
 
 const stageOf = s => STAGES.findIndex(x => x.state === s)
 const stepLabel = step => (STAGES.find(s => s.step === step) || {}).label || ''
@@ -40,7 +40,9 @@ async function loadRuns() {
   try { runs = await acb.runs.list(id) } catch (e) { state.error = e.message; return }
   if (id !== state.selected) return
   state.runs = runs.slice().reverse()
-  for (const run of state.runs) follow(run.runId)
+  // Only a run that is still going ends "live": one that ended before the screen opened is history, and its end
+  // must not start the next step again.
+  for (const run of state.runs) { if (run.state !== 'ended') state.live.add(run.runId); follow(run.runId) }
 }
 
 function follow(runId) {
@@ -48,7 +50,7 @@ function follow(runId) {
   if (!state.events.has(runId)) state.events.set(runId, [])
   const stop = acb.runs.watch(runId, event => {
     state.events.get(runId).push(event)
-    if (event.kind === 'finished') void onFinished()
+    if (event.kind === 'finished' && state.live.delete(runId)) void onFinished()
     draw()
   }, { onState: s => { const run = state.runs.find(r => r.runId === runId); if (run) run.state = s; draw() } })
   state.watching.set(runId, stop)
@@ -56,9 +58,12 @@ function follow(runId) {
 
 /** A run ended: read the record again; when it moved on to a stage with a step, the AI goes on with it (no tap). */
 async function onFinished() {
+  const id = state.selected
   const before = state.record && state.record.state
   await loadRecord()
   await loadEpisodes()
+  // The person may have chosen another 収録 meanwhile: then nothing starts here.
+  if (id !== state.selected) return
   draw()
   const now = state.record && state.record.state
   if (now && now !== before && STAGES[stageOf(now)]) await start()
@@ -70,9 +75,13 @@ async function start() {
   state.busy = true
   draw()
   try {
-    const { runId } = await acb.runs.start(state.record.id, stage.step)
-    if (!state.runs.some(r => r.runId === runId)) state.runs.push({ runId, step: stage.step, state: 'running' })
-    follow(runId)
+    const id = state.record.id
+    const { runId } = await acb.runs.start(id, stage.step)
+    if (id === state.selected) {
+      if (!state.runs.some(r => r.runId === runId)) state.runs.push({ runId, step: stage.step, state: 'running' })
+      state.live.add(runId)
+      follow(runId)
+    }
   } catch (e) { state.error = e.message }
   state.busy = false
   draw()
@@ -85,7 +94,7 @@ async function answer(runId, waitId, a) {
 async function select(id) {
   if (id === state.selected) return
   for (const stop of state.watching.values()) stop()
-  Object.assign(state, { selected: id, record: null, runs: [], events: new Map(), watching: new Map(), error: '' })
+  Object.assign(state, { selected: id, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), error: '' })
   await loadRecord()
   await loadRuns()
   draw()
@@ -227,12 +236,15 @@ function draw() {
   app.removeAttribute('aria-busy')
   const feed = app.querySelector('.show-feed')
   const atBottom = !feed || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80
-  // Keep what the person is typing in a free answer across a redraw.
+  // Keep what the person is typing in a free answer across a redraw (its words, the cursor, the focus).
   const typing = app.querySelector('.show-free')
-  const typed = typing ? typing.value : ''
+  const typed = typing ? { value: typing.value, focused: document.activeElement === typing, from: typing.selectionStart, to: typing.selectionEnd } : null
   app.replaceChildren(sidebar(), main())
   const again = app.querySelector('.show-free')
-  if (again && typed) again.value = typed
+  if (again && typed) {
+    again.value = typed.value
+    if (typed.focused) { again.focus(); again.setSelectionRange(typed.from, typed.to) }
+  }
   const now = app.querySelector('.show-feed')
   if (now && atBottom) now.scrollTop = now.scrollHeight
 }
