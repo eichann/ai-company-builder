@@ -116,6 +116,9 @@ describe('基準を増やすには、承認された行が要る（PR の中で�
   it('読めない行は数えずに知らせ、落ちた時の文は足す行をそのまま示す', () => {
     const parsed = parseAllowances('# note\n\nedge jobs→records +1 理由なし\nentry records a#y  # 理由: x 期限: 2027-01-31 承認: 未\n')
     expect(parsed.bad).toEqual([3])
+    // The concept registry's exceptions share the file (tests/helpers/concepts.ts).
+    expect(parseAllowances('write adapters/sqlite/works.ts ai_runs  # 理由: x 期限: 2027-01-31 承認: オーナー\nop works.list  # 理由: x 期限: 2027-01-31 承認: 未').allowances
+      .map(a => `${a.key} ${a.approved}`)).toEqual(['write adapters/sqlite/works.ts ai_runs true', 'op works.list false'])
     expect(parsed.allowances).toEqual([{ key: 'entry records a#y', by: 1, approved: false, until: '2027-01-31', line: 4 }])
     const message = allowanceMessage([{ key: 'edge jobs→records', by: 2 }, { key: 'entry records a#y', by: 1 }], parsed.allowances)
     expect(message).toContain('edge jobs→records +2  # 理由: ')
