@@ -73,7 +73,7 @@ describe('スマホのページは、本人のセッションだけで開く', (
 describe('スマホの口は、一覧にある操作だけを、本人として動かす（承認や送信の操作は無い）', () => {
   it('スマホに開いている操作は 任せた仕事の「読む」と「決まった動き」だけで、承認する・送る・承認を頼む操作は1つも無い', () => {
     const phone = OPERATIONS.filter(o => (o.surfaces as readonly string[]).includes('phone'))
-    expect(phone.map(o => o.name).sort()).toEqual(['works.confirm', 'works.drop', 'works.list', 'works.request', 'works.stop'])
+    expect(phone.map(o => o.name).sort()).toEqual(['works.confirm', 'works.continue', 'works.drop', 'works.list', 'works.request', 'works.stop'])
     for (const op of phone) {
       expect(['read', 'declared-action'], op.name).toContain(op.kind)
       expect(op.name, op.name).not.toMatch(/approve|send|approval/i)
@@ -222,5 +222,41 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
     expect(PAGE_JS).not.toMatch(/['"]works\.approv|['"]approvals\.approve/)
     expect(PAGE_JS).not.toMatch(/Authorization|acb_rec_|records-ai|Bearer/)
     expect(PAGE_JS).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML|document\.write/)
+  })
+})
+
+describe('［続けて頼む］：スマホでは仕事の下の文の欄とボタンだけ（クラウド実行 付録F）', () => {
+  const WORK = { id: 'wk_' + 'a'.repeat(32), title: '比較表', line: 'できあがりました。確認を待っています。', state: 'check', place: 'cloud', due: null, version: 4, result: '比較表 v1', turn: 1, turns: [], can: { confirm: false, drop: false, stop: true, followUp: true } }
+  const answers = (work: Json) => (path: string): Json => {
+    if (path === '/api/companies') return [{ id: CO, name: 'テスト' }]
+    if (path.endsWith('/phone/ops/works.list')) return { works: [work] }
+    if (path.endsWith('/phone/ops/works.continue')) return { ...work, line: '続けて頼んだ内容で、クラウドが続きを始めるのを待っています。' }
+    if (path.endsWith('/approvals?scope=to-me&state=pending')) return { approvals: [] }
+    return null
+  }
+
+  it('押せる仕事にだけ文の欄が出て、書いた文と見せた版を本人の口の works.continue へ送る', async () => {
+    const { ids, calls } = await runPage(answers(WORK))
+    const card = ids.works.children[0]
+    card.all().find(e => e.tag === 'textarea')!.value = '価格の列も足して'
+    await card.all().find(e => e.tag === 'button' && e.textContent === '続けて頼む')!.click()
+    expect(calls.find(c => c.path.endsWith('/phone/ops/works.continue'))).toMatchObject({ method: 'POST', credentials: 'same-origin', body: { workId: WORK.id, version: 4, note: '価格の列も足して' } })
+    expect(ids.notice.textContent).toBe('続けて頼みました。続けて頼んだ内容で、クラウドが続きを始めるのを待っています。')
+    const closed = await runPage(answers({ ...WORK, can: { ...WORK.can, followUp: false } }))
+    expect(closed.ids.works.children[0].all().some(e => e.tag === 'textarea' || e.textContent === '続けて頼む')).toBe(false)
+  })
+
+  it('続きを待つ間は、頼んだことと「前回のできたもの」を出し、最初から読み直した回にはその一言を出す', async () => {
+    const turns = [{ turn: 1, request: null, result: '比較表 v1', answeredAt: TS, note: null }, { turn: 2, request: '価格の列も足して', result: null, answeredAt: null, note: null }]
+    const waiting = await runPage(answers({ ...WORK, state: 'waiting', result: null, turn: 2, turns, can: { ...WORK.can, followUp: false } }))
+    const text = waiting.ids.works.children[0].text()
+    expect(text).toContain('続けて頼んだこと：価格の列も足して')
+    expect(text).toContain('前回のできたもの：比較表 v1')
+    const fresh = { turn: 2, request: '価格の列も足して', result: '比較表 v2', answeredAt: TS, note: '前の会話の記録が使えなかったので、最初から読み直して答えました。' }
+    const done = await runPage(answers({ ...WORK, result: '比較表 v2', turn: 2, turns: [turns[0], fresh] }))
+    const doneText = done.ids.works.children[0].text()
+    expect(doneText).toContain('できたもの：比較表 v2')
+    expect(doneText).toContain('最初から読み直して答えました')
+    expect(doneText).not.toContain('前回のできたもの')
   })
 })

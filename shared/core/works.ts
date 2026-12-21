@@ -55,6 +55,11 @@ export const WORK_MOVES = {
   drop: { from: ['draft'], to: 'dropped' },
   /** ［止める］: the requester stops it for good, wherever it is. */
   stop: { from: ['waiting', 'running', 'check'], to: 'stopped' },
+  /**
+   * ［続けて頼む］ (クラウド実行 付録F): the requester adds a request to a work waiting for its check; it waits again as its next
+   * turn, and the cloud carries on the same conversation (計算は使い捨て、会話は続く).
+   */
+  followUp: { from: ['check'], to: 'waiting' },
 } as const satisfies Record<string, { from: readonly WorkState[]; to: WorkState }>
 export type WorkMove = keyof typeof WORK_MOVES
 
@@ -144,6 +149,41 @@ export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; conf
     },
   }
 }
+
+/** A follow-up's words (［続けて頼む］), at most this long. */
+export const WORK_FOLLOW_UP_MAX = 1000
+/** A work's turns at most (the first request and its follow-ups): past it, the member asks anew. */
+export const WORK_TURNS_MAX = 10
+
+/** A follow-up's words, checked (null: not one). */
+export function parseWorkFollowUp(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.normalize('NFC').trim()
+  // eslint-disable-next-line no-control-regex
+  return text.length > 0 && text.length <= WORK_FOLLOW_UP_MAX && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text) ? text : null
+}
+
+/**
+ * How a turn's answer was made (the runner says it with its finish, from the second turn on): `memory` — the same
+ * conversation carried on; `fresh` — the conversation's record could not be used (gone, expired, too large, another AI, not
+ * readable: the runner's log says which), so the AI read everything again with every earlier request.
+ */
+export type WorkContinuity = 'memory' | 'fresh'
+const ATTEMPT_RE = /^[A-Za-z0-9_-]{8,64}$/
+/**
+ * A finish's `continuity` (`{ from?, attempt? }`, both optional; absent: nothing said), checked: `attempt` is the runner's own
+ * id for this try (ACB keeps the one it took, and the next turn carries on that try's record only). Null: not one.
+ */
+export function parseWorkContinuity(raw: unknown): { from: WorkContinuity | null; attempt: string | null } | null {
+  if (raw === undefined || raw === null) return { from: null, attempt: null }
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null
+  const { from, attempt } = raw as { from?: unknown; attempt?: unknown }
+  if (from !== undefined && from !== 'memory' && from !== 'fresh') return null
+  if (attempt !== undefined && !(typeof attempt === 'string' && ATTEMPT_RE.test(attempt))) return null
+  return { from: (from as WorkContinuity | undefined) ?? null, attempt: (attempt as string | undefined) ?? null }
+}
+/** The one line a member reads when a turn started over (never why in machine words). */
+export const WORK_FRESH_WORDS = '前の会話の記録が使えなかったので、最初から読み直して答えました。'
 
 /** How long a PC's hold on a running work lasts without a word from it (its report renews it). */
 export const WORK_PC_LEASE_MS = 2 * 60_000
@@ -237,6 +277,8 @@ export interface WorkLineFacts {
   cloud: WorkCloudReason | null
   /** The reader is the checker (and not the requester): told the state only, never where or how far it runs. */
   readerChecks: boolean
+  /** The work is past its first turn (a follow-up was asked): it goes on in the cloud only. */
+  followUp?: boolean
 }
 
 function progressWords(p: WorkProgress | null): string {
@@ -260,6 +302,8 @@ export function workLine(f: WorkLineFacts): string {
     case 'draft':
       return 'まだ任せていません。内容を確かめて［任せる］を押してください。'
     case 'waiting':
+      // A follow-up goes on in the cloud only (the PC does not carry a conversation on yet).
+      if (f.followUp) return f.cloud === null ? '続けて頼んだ内容で、クラウドが続きを始めるのを待っています。PCを閉じていても進みます。' : `続けて頼んだ内容は、クラウドで続けます。今は始められません。${WORK_CLOUD_REASON_WORDS[f.cloud]}`
       if (f.cloud === null) {
         return saved ? `接続が切れました。${saved}を確認し、再開を準備しています。` : '始まるのを待っています。PCを閉じていても、クラウドで始められます。'
       }

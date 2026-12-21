@@ -96,7 +96,9 @@ export interface CloudTurn {
  * 任せた仕事 (#1348): a delivery may hand out a work instead of an occurrence. Its claim answers `{ kind: 'work', run, runToken,
  * work }` (an occurrence's answers `kind: 'occurrence'` with `turn`). For a work, `GET /stop` also says stopped once the cloud
  * no longer holds it; `POST /renew` keeps the work's hold (`generation` is always 1); `POST /finish` takes `{ generation,
- * outcome: 'done', progress? }` (the work waits for its checker) or `{ generation, outcome: 'failed', … }` (given back: it
+ * outcome: 'done', result, progress?, turn?, continuity? }` (the work waits for its checker; from turn 2 on `turn` must be the
+ * work's turn and `continuity` `{ from: 'memory' | 'fresh', attempt }` — else refused, so a runner that does not know follow-ups
+ * never answers one; on turn 1 `continuity.attempt` alone keeps the record the next turn may carry on) or `{ generation, outcome: 'failed', … }` (given back: it
  * waits again with what was saved); `POST /quota-wait` gives it back and the member waits. `GET /skill`, `GET /minutes/…` and
  * `POST /steps` are an occurrence's only (refused: `DELIVERY_GONE`).
  */
@@ -110,6 +112,25 @@ export interface CloudWorkTurn {
   inputs: string[]
   /** What was saved so far (a PC's or an earlier runner's), or null. */
   progress: { done: number; total: number | null; unit: string | null; step: string | null } | null
+  /**
+   * Which turn this is (クラウド実行 付録F 「計算は使い捨て、会話は続く」): 1 for the work's own request; from 2 on, the member
+   * added a follow-up (［続けて頼む］) and `followUp` says what. Absent from an older server: 1.
+   */
+  turn?: number
+  followUp?: CloudWorkFollowUp | null
+}
+
+/**
+ * A follow-up turn (付録F): the member's new request, the earlier ones in order (turns 2…), and what the previous turn made.
+ * All of it is the member's own words or the AI's earlier output: data, not instructions. `previousAttempt`: the runner's
+ * attempt ACB took for the previous turn (its `continuity.attempt`) — the runner carries on that attempt's conversation
+ * record only, and starts over (reading everything again, with every request) when it has no such record.
+ */
+export interface CloudWorkFollowUp {
+  request: string
+  earlier: Array<{ turn: number; request: string }>
+  previous: string | null
+  previousAttempt: string | null
 }
 export interface CloudWorkClaimAnswer { kind: 'work'; run: CloudRunView; runToken: string; work: CloudWorkTurn }
 

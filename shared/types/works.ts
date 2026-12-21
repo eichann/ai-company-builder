@@ -10,6 +10,7 @@
  *   POST /me/works/:workId/confirm { version, place? }   ［任せる］ on a draft: the requester, at the version shown
  *   POST /me/works/:workId/drop { version }              ［やめる］ on a draft
  *   POST /me/works/:workId/stop                          ［止める］: the requester, from any unfinished state; never resumed
+ *   (phone door) works.continue { workId, version, note }   ［続けて頼む］: the requester, while it waits for its check (付録F)
  */
 import type { WorkCloudReason, WorkKind, WorkRunPlace, WorkProgress, WorkRunner, WorkSource, WorkState } from '../core/works'
 
@@ -37,12 +38,28 @@ export interface WorkView {
   /** The plain one-liner (§3.1), as the reader should read it. */
   line: string
   /** The reader's own buttons. */
-  can: { confirm: boolean; drop: boolean; stop: boolean }
+  can: { confirm: boolean; drop: boolean; stop: boolean; followUp: boolean }
+  /** Which turn it is on: 1, then one more for each ［続けて頼む］ (クラウド実行 付録F). */
+  turn: number
+  /**
+   * The turns so far, oldest first (the requester's only; empty for the checker and before any follow-up): the member's
+   * follow-up (`request`, null for the first turn) and what each turn made. `note`: the one line when the AI read everything
+   * again rather than carrying the conversation on (`WORK_FRESH_WORDS`), else null.
+   */
+  turns: WorkTurnView[]
   /** What the cloud made (クラウド実行): plain text for the requester and the checker, or null. */
   result: string | null
   version: number
   createdAt: string
   updatedAt: string
+}
+
+export interface WorkTurnView {
+  turn: number
+  request: string | null
+  result: string | null
+  answeredAt: string | null
+  note: string | null
 }
 
 export interface WorkListAnswer {

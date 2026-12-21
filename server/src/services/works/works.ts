@@ -13,9 +13,11 @@
  */
 import { AI_STOPPED_WORDS, aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import {
-  WORK_CLOUD_LEASE_MS, WORK_MOVES, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workLine, workMoveAllowed,
+  WORK_CLOUD_LEASE_MS, WORK_FRESH_WORDS, WORK_MOVES, WORK_OPEN_PER_MEMBER, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS, WORK_PLACES, WORK_TURNS_MAX, parseWorkContinuity,
+  parseWorkFollowUp, parseWorkProgress, parseWorkResult, isWorkId, newWorkId, parseWorkInput, workCloudReason, workLine, workMoveAllowed,
   type WorkCloudReason, type WorkMove, type WorkRunPlace,
 } from '../../../shared/core/works'
+import type { CloudWorkFollowUp } from '../../../shared/types/cloud-runner'
 import type { WorkView } from '../../../shared/types/works'
 import type { SafeLog } from '../../lib/error-log'
 import { logCode, logId } from '../../lib/error-log'
@@ -34,12 +36,17 @@ const PLACE_REFUSED = () => refuse('conflict', '読めないフォルダが入�
 const CHECKER_REFUSED = () => refuse('conflict', '確かめる人が、この会社のメンバーにいません。', { code: 'WORK_CHECKER' })
 const TOO_MANY = () => refuse('conflict', `まだ終わっていない任せた仕事が${WORK_OPEN_PER_MEMBER}件あります。どれかを終えるか止めてから、もう一度任せてください。`, { code: 'WORK_LIMIT' })
 const CHANGED = () => refuse('conflict', 'この仕事は、表示のあとに変わりました。読み直してから、もう一度押してください。', { code: 'WORK_CHANGED' })
-const NOT_NOW = (move: WorkMove) => refuse('conflict', move === 'stop' ? 'この仕事はもう終わっています。' : 'この仕事は、もう任せたあとです。', { code: 'WORK_STATE' })
+const NOT_NOW = (move: WorkMove) => refuse('conflict', move === 'stop' ? 'この仕事はもう終わっています。'
+  : move === 'followUp' ? '続けて頼めるのは、できあがって確認を待っているときです。' : 'この仕事は、もう任せたあとです。', { code: 'WORK_STATE' })
 const NOT_YOURS = () => refuse('forbidden', 'これは、仕事を任せた本人だけができます。', { code: 'WORK_NOT_REQUESTER' })
 /** The member's unattended AI is stopped: the one sentence of the stop (never who or why). */
 const STOPPED = () => refuse('unavailable', AI_STOPPED_WORDS, { code: 'AI_STOPPED' })
 const NOT_HELD = () => refuse('conflict', 'このPCは、この仕事を受け持っていません（止められたか、ほかで動いています）。', { code: 'WORK_NOT_HELD' })
 const NOT_FOR_PC = () => refuse('conflict', 'この仕事は、PCでは動かさない設定です。', { code: 'WORK_NOT_FOR_PC' })
+/** A follow-up goes on in the cloud only (the PC does not carry a conversation on yet): the code of 「PCでは動かさない」. */
+const FOLLOW_UP_IN_CLOUD = () => refuse('conflict', '続けて頼んだ分は、クラウドで続けます。', { code: 'WORK_NOT_FOR_PC' })
+const FOLLOW_UP_CLOSED = () => refuse('conflict', 'この仕事には、今は続けて頼めません。', { code: 'WORK_FOLLOW_UP' })
+const TOO_MANY_TURNS = () => refuse('conflict', `続けて頼めるのは${WORK_TURNS_MAX - 1}回までです。新しく頼み直してください。`, { code: 'WORK_TURNS' })
 
 /** At most this many works are looked at by one sweep of a company. */
 const SWEEP_MAX = 200
@@ -70,6 +77,11 @@ export interface WorkServiceDeps {
    * work to the cloud (a work then runs on the PC only, and says why).
    */
   handoff?: WorkCloudHandoff | null
+  /**
+   * ［続けて頼む］ is offered (クラウド実行 付録F) only once the deployed runner carries a conversation on
+   * (`CLOUD_RUNNER_FOLLOW_UPS=on`): a runner that does not know follow-ups would do the first request again. Absent: never.
+   */
+  followUps?: boolean
   /** The member as they are in the company now (services/access.ts `memberOf`): whose rights a cloud turn's folders are read with. */
   memberOf?: (companyId: string, userId: string) => Member | null
   log: SafeLog
@@ -106,21 +118,33 @@ export function createWorkService(deps: WorkServiceDeps) {
     const cloud = own ? cloudOf(row) : null
     const progress = !own || row.progressDone === null || row.progressUnit === null ? null
       : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
+    const turn = row.turn ?? 1
+    // The turns (the conversation as ACB keeps it): the requester's only — the checker reads the latest result alone.
+    const turns = own && turn > 1 ? works.turns(row.companyId, row.id).map(t => ({
+      turn: t.turn, request: t.request, result: t.result, answeredAt: t.answeredAt, note: t.turn > 1 && t.continuity === 'fresh' ? WORK_FRESH_WORDS : null,
+    })) : []
     return {
       id: row.id, title: row.title, goal: row.goal, inputs, inputsHidden: own ? row.inputs.length - inputs.length : 0, doneWhen: row.doneWhen, due: row.due,
       requesterId: row.userId, checkerId: row.checkerId, place: row.place, kind: row.kind, source: row.source,
       conversationId: own ? row.conversationId : null, state: row.state, runner: own ? row.runner : null, progress, cloud,
-      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, readerChecks: !own && row.checkerId === viewer.userId }),
+      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, readerChecks: !own && row.checkerId === viewer.userId, followUp: turn > 1 }),
       can: {
         confirm: own && workMoveAllowed('confirm', row.state),
         drop: own && workMoveAllowed('drop', row.state),
         stop: own && workMoveAllowed('stop', row.state),
+        followUp: own && followUpOpen(row),
       },
+      turn, turns,
       // What the cloud made: the requester's; the checker's only while they read every folder it was made from now (the
       // text may carry what those folders hold — Codex on the runner's works).
       result: row.result && (own || row.inputs.every(p => readerOf(viewer).file(p))) ? row.result : null,
       version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt,
     }
+  }
+
+  /** ［続けて頼む］ may be pressed on this work now: offered, waiting for its check, the cloud may take it, turns left. */
+  function followUpOpen(row: WorkRow): boolean {
+    return deps.followUps === true && workMoveAllowed('followUp', row.state) && cloudOf(row) === null && (row.turn ?? 1) < WORK_TURNS_MAX
   }
 
   /** The work if `viewer` may see it: its requester, or its checker once it was handed. Anyone else: null (the one 404). */
@@ -196,6 +220,22 @@ export function createWorkService(deps: WorkServiceDeps) {
   }
   const mayGoToCloud = (row: WorkRow) => cloudOf(row) === null && deps.memberships.roleOf(row.companyId, row.userId) !== null
   const isRefusal = (v: WorkRow | Refusal): v is Refusal => (v as Refusal).ok === false
+  /**
+   * A follow-up turn as the runner reads it (付録F): this turn's request, the earlier follow-ups in order, what the previous turn
+   * made (as its requester reads it on screen now) and the runner's attempt ACB took for it (null: none — a PC's turn).
+   */
+  function followUpOf(row: WorkRow, turn: number): CloudWorkFollowUp | null {
+    const turns = works.turns(row.companyId, row.id)
+    const now = turns.find(t => t.turn === turn)
+    if (!now || now.request === null) return null
+    const previous = turns.find(t => t.turn === turn - 1) ?? null
+    return {
+      request: now.request,
+      earlier: turns.filter(t => t.turn > 1 && t.turn < turn && t.request !== null).map(t => ({ turn: t.turn, request: t.request as string })),
+      previous: previous?.result ?? null,
+      previousAttempt: previous?.attempt ?? null,
+    }
+  }
   const later = (ms: number) => new Date(clock.nowMs() + ms).toISOString()
   /** The member's unattended AI is stopped now (the PC's run and the cloud's hand-over both ask). */
   const stoppedNow = (member: Pick<Member, 'companyId' | 'userId'>) => aiStopCovers(deps.aiStops(member), 'unattended-run')
@@ -276,6 +316,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       if (!row) return NOT_FOUND()
       if (row.userId !== member.userId) return NOT_YOURS()
       if (row.place === 'cloud') return NOT_FOR_PC()
+      if ((row.turn ?? 1) > 1) return FOLLOW_UP_IN_CLOUD()
       if (stoppedNow(member)) return STOPPED()
       if (row.state !== 'waiting') return NOT_HELD()
       const leaseId = newLeaseId()
@@ -346,7 +387,8 @@ export function createWorkService(deps: WorkServiceDeps) {
         const row = works.byId(companyId, listed.id)
         if (!row || row.state !== 'waiting' || !mayGoToCloud(row)) continue
         // 「自動」 waits a while for the member's PC first, unless a PC already held it and let go.
-        if (row.place === 'auto' && row.leaseUntil === null && Date.parse(row.updatedAt) + WORK_PC_GRACE_MS > clock.nowMs()) continue
+        // A follow-up turn (付録F) goes at once: no PC takes it.
+        if (row.place === 'auto' && (row.turn ?? 1) === 1 && row.leaseUntil === null &&Date.parse(row.updatedAt) + WORK_PC_GRACE_MS > clock.nowMs()) continue
         // The hold is the cloud's **before** the offer (a fast runner's first `cloudMayContinue` finds it), under a new hold id
         // that every call back names; it lapses unless the runner asks within `WORK_CLOUD_LEASE_MS`.
         const leaseId = newLeaseId()
@@ -398,7 +440,7 @@ export function createWorkService(deps: WorkServiceDeps) {
      * may read, and what was saved so far — only while the cloud holds it under this hold id (else null). The folders are
      * those the work names; the runner reads them with the member's rights only (nothing more is handed here).
      */
-    cloudTurn(companyId: string, workId: string, leaseId: string): { workId: string; title: string; goal: string; doneWhen: string; due: string | null; inputs: string[]; progress: { done: number; total: number | null; unit: string | null; step: string | null } | null } | null {
+    cloudTurn(companyId: string, workId: string, leaseId: string): { workId: string; title: string; goal: string; doneWhen: string; due: string | null; inputs: string[]; progress: { done: number; total: number | null; unit: string | null; step: string | null } | null; turn: number; followUp: CloudWorkFollowUp | null } | null {
       const row = cloudHeld(companyId, workId, leaseId)
       if (!row || !mayGoToCloud(row)) return null
       // The folders as the requester reads them now (a private folder they lost is never named to the runner): one they no
@@ -408,11 +450,20 @@ export function createWorkService(deps: WorkServiceDeps) {
       const seen = view(row, member)
       if (seen.inputsHidden > 0) return null
       const progress = row.progressDone === null ? null : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
-      return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress }
+      const turn = row.turn ?? 1
+      const followUp = turn > 1 ? followUpOf(row, turn) : null
+      // A follow-up turn whose request is not there cannot be done as asked: no turn.
+      if (turn > 1 && followUp === null) return null
+      return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress, turn, followUp }
     },
 
-    /** The cloud finished (the work waits for its checker) or gave it back (it waits again with what is saved). */
-    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown, result?: unknown): boolean {
+    /**
+     * The cloud finished (the work waits for its checker) or gave it back (it waits again with what is saved). A finish of a
+     * follow-up turn (付録F) must name that turn and how it was answered (`continuity.from`) — a runner that does not know
+     * follow-ups would have answered the first request again — and its result is kept on the turn with the attempt that made
+     * it (the next turn's runner carries on that attempt's record only).
+     */
+    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown, result?: unknown, answer?: { turn?: unknown; continuity?: unknown }): boolean {
       const row = cloudHeld(companyId, workId, leaseId)
       if (!row) return false
       // A result is taken only while the cloud may still hold it (stopped, left, disconnected: no result); giving back always.
@@ -420,14 +471,44 @@ export function createWorkService(deps: WorkServiceDeps) {
       // What the cloud made, kept on the work (never in the repository); a finish without one is not a finish.
       const made = result === undefined ? null : parseWorkResult(result)
       if (outcome === 'finished' && made === null) return false
+      const turn = row.turn ?? 1
+      const continuity = parseWorkContinuity(answer?.continuity)
+      if (outcome === 'finished' && (continuity === null || (turn > 1 && (answer?.turn !== turn || continuity.from === null)))) return false
       const p = progress === undefined ? null : parseWorkProgress(progress)
       const saved = p ? { progressDone: p.done, progressTotal: p.total, progressUnit: p.unit, progressStep: p.step } : {}
       const at = clock.now()
       const moved = works.move(companyId, row.id, row.version, ['running'], outcome === 'finished'
         ? { state: 'check', runner: null, leaseUntil: null, leaseId: null, result: made, ...saved }
         : { state: 'waiting', runner: null, leaseUntil: at, leaseId: null, ...saved }, at)
-      if (moved) deps.log.info('works', 'The cloud returned a work', { work: logId(row.id), outcome: logCode(outcome) })
+      // The turn is answered with the work's move (the runner route's finish runs both in one transaction).
+      if (moved && outcome === 'finished' && made !== null && continuity !== null
+        && !works.answerTurn(companyId, row.id, turn, { result: made, continuity: turn > 1 ? continuity.from : null, attempt: continuity.attempt }, at)) {
+        throw new Error('work finish: the turn was answered already')
+      }
+      if (moved) deps.log.info('works', 'The cloud returned a work', { work: logId(row.id), outcome: logCode(outcome), turn, from: logCode(continuity?.from ?? 'none') })
       return moved
+    },
+
+    /**
+     * ［続けて頼む］ (クラウド実行 付録F): the requester adds a request to a work waiting for its check, at the version shown. It waits
+     * again as its next turn (its result and progress cleared, the turn kept with what it made) and goes on in the cloud only,
+     * where the member's runner carries the same conversation on. Offered only where the runner knows follow-ups.
+     */
+    followUp(member: Member, workId: string, body: unknown): Outcome<WorkView> {
+      const version = versionOf(body)
+      const request = isObject(body) ? parseWorkFollowUp(body.note) : null
+      if (version === null || request === null) return BAD_INPUT([...(version === null ? ['version'] : []), ...(request === null ? ['note'] : [])])
+      const row = visible(member, workId)
+      if (!row) return NOT_FOUND()
+      if (row.userId !== member.userId) return NOT_YOURS()
+      if (version !== row.version) return CHANGED()
+      if (!workMoveAllowed('followUp', row.state)) return NOT_NOW('followUp')
+      if ((row.turn ?? 1) >= WORK_TURNS_MAX) return TOO_MANY_TURNS()
+      if (stoppedNow(member)) return STOPPED()
+      if (!followUpOpen(row)) return FOLLOW_UP_CLOSED()
+      if (!works.followUp(member.companyId, row.id, row.version, request, clock.now())) return CHANGED()
+      deps.log.info('works', 'A follow-up was asked', { work: logId(row.id), turn: (row.turn ?? 1) + 1 })
+      return ok(view(works.byId(member.companyId, row.id)!, member))
     },
 
     /** ［止める］: from any unfinished state, whatever version a runner wrote meanwhile (a stop always wins). */

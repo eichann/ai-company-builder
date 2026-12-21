@@ -3,13 +3,13 @@
  * compare-and-set on the version and the state the caller read.
  */
 import type Database from 'better-sqlite3'
-import type { WorkChange, WorkRepository, WorkRow } from '../../ports/works'
+import type { WorkChange, WorkRepository, WorkRow, WorkTurnRow } from '../../ports/works'
 
-const COLUMNS = 'company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner, lease_until, lease_id, progress_done, progress_total, progress_unit, progress_step, result, version, created_at, updated_at'
+const COLUMNS = 'company_id, id, user_id, title, goal, inputs, done_when, due, checker_id, place, kind, source, conversation_id, ref, state, runner, lease_until, lease_id, progress_done, progress_total, progress_unit, progress_step, result, turn, version, created_at, updated_at'
 type DbRow = {
   company_id: string; id: string; user_id: string; title: string; goal: string; inputs: string; done_when: string; due: string | null; checker_id: string
   place: WorkRow['place']; kind: WorkRow['kind']; source: WorkRow['source']; conversation_id: string | null; ref: string | null; state: WorkRow['state']; runner: WorkRow['runner']
-  lease_until: string | null; lease_id: string | null; progress_done: number | null; progress_total: number | null; progress_unit: string | null; progress_step: string | null; result: string | null
+  lease_until: string | null; lease_id: string | null; progress_done: number | null; progress_total: number | null; progress_unit: string | null; progress_step: string | null; result: string | null; turn: number
   version: number; created_at: string; updated_at: string
 }
 const inputsOf = (json: string): string[] => {
@@ -21,7 +21,7 @@ const inputsOf = (json: string): string[] => {
 const toRow = (r: DbRow): WorkRow => ({
   companyId: r.company_id, id: r.id, userId: r.user_id, title: r.title, goal: r.goal, inputs: inputsOf(r.inputs), doneWhen: r.done_when, due: r.due,
   checkerId: r.checker_id, place: r.place, kind: r.kind, source: r.source, conversationId: r.conversation_id, ref: r.ref, state: r.state, runner: r.runner,
-  leaseUntil: r.lease_until, leaseId: r.lease_id, progressDone: r.progress_done, progressTotal: r.progress_total, progressUnit: r.progress_unit, progressStep: r.progress_step, result: r.result,
+  leaseUntil: r.lease_until, leaseId: r.lease_id, progressDone: r.progress_done, progressTotal: r.progress_total, progressUnit: r.progress_unit, progressStep: r.progress_step, result: r.result, turn: r.turn,
   version: r.version, createdAt: r.created_at, updatedAt: r.updated_at,
 })
 const CHANGE_COLUMNS = {
@@ -67,5 +67,32 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
       return conn.prepare(`UPDATE ai_works SET ${sets.join(', ')} WHERE company_id = ? AND id = ?${byVersion} AND state IN (${from.map(() => '?').join(', ')})`)
         .run(...keys.map(k => change[k]), at, companyId, id, ...(version === null ? [] : [version]), ...from).changes === 1
     },
+    followUp: (companyId, id, version, request, at) => conn.transaction(() => {
+      const was = conn.prepare("SELECT turn, result, created_at, updated_at FROM ai_works WHERE company_id = ? AND id = ? AND version = ? AND state = 'check' AND turn < 10")
+        .get(companyId, id, version) as { turn: number; result: string | null; created_at: string; updated_at: string } | undefined
+      if (!was) return false
+      // The turn it was on is kept with what it made (turn 1's row is made here when the cloud did not answer it: a PC's).
+      if (was.turn === 1) {
+        conn.prepare('INSERT OR IGNORE INTO ai_work_turns (company_id, work_id, turn, request, result, asked_at, answered_at) VALUES (?, ?, 1, NULL, ?, ?, ?)')
+          .run(companyId, id, was.result, was.created_at, was.updated_at)
+      }
+      const moved = conn.prepare(`UPDATE ai_works SET state = 'waiting', turn = turn + 1, result = NULL, runner = NULL, lease_until = NULL, lease_id = NULL,
+        progress_done = NULL, progress_total = NULL, progress_unit = NULL, progress_step = NULL, version = version + 1, updated_at = ?
+        WHERE company_id = ? AND id = ? AND version = ? AND state = 'check'`).run(at, companyId, id, version).changes === 1
+      if (!moved) return false
+      conn.prepare('INSERT INTO ai_work_turns (company_id, work_id, turn, request, asked_at) VALUES (?, ?, ?, ?, ?)').run(companyId, id, was.turn + 1, request, at)
+      return true
+    })(),
+    answerTurn(companyId, id, turn, { result, continuity, attempt }, at) {
+      if (turn === 1) {
+        return conn.prepare('INSERT OR IGNORE INTO ai_work_turns (company_id, work_id, turn, request, result, continuity, attempt, asked_at, answered_at) SELECT company_id, id, 1, NULL, ?, ?, ?, created_at, ? FROM ai_works WHERE company_id = ? AND id = ?')
+          .run(result, continuity, attempt, at, companyId, id).changes === 1
+      }
+      return conn.prepare('UPDATE ai_work_turns SET result = ?, continuity = ?, attempt = ?, answered_at = ? WHERE company_id = ? AND work_id = ? AND turn = ? AND answered_at IS NULL')
+        .run(result, continuity, attempt, at, companyId, id, turn).changes === 1
+    },
+    turns: (companyId, id) => (conn.prepare('SELECT turn, request, result, continuity, attempt, asked_at, answered_at FROM ai_work_turns WHERE company_id = ? AND work_id = ? ORDER BY turn')
+      .all(companyId, id) as Array<{ turn: number; request: string | null; result: string | null; continuity: WorkTurnRow['continuity']; attempt: string | null; asked_at: string; answered_at: string | null }>)
+      .map(r => ({ turn: r.turn, request: r.request, result: r.result, continuity: r.continuity, attempt: r.attempt, askedAt: r.asked_at, answeredAt: r.answered_at })),
   }
 }

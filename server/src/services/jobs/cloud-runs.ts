@@ -95,7 +95,7 @@ export interface CloudRunsDeps {
   works?: {
     cloudMayContinue(companyId: string, workId: string, leaseId: string): boolean
     cloudTurn(companyId: string, workId: string, leaseId: string): CloudWorkTurn | null
-    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown, result?: unknown): boolean
+    cloudReturned(companyId: string, workId: string, leaseId: string, outcome: 'finished' | 'gave_back', progress?: unknown, result?: unknown, answer?: { turn?: unknown; continuity?: unknown }): boolean
     /** Its delivery may still be claimed now (cloud-dispatch.ts `workClaimable`: the window, the caps, the same day). */
     claimable(delivery: CloudDeliveryRow): boolean
   }
@@ -353,7 +353,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       const w = workRunning(c)
       if (w !== null) {
         if (!isWork(w)) return w
-        const b = (typeof body === 'object' && body !== null ? body : {}) as { outcome?: unknown; progress?: unknown; result?: unknown; failure?: { code?: unknown } }
+        const b = (typeof body === 'object' && body !== null ? body : {}) as { outcome?: unknown; progress?: unknown; result?: unknown; turn?: unknown; continuity?: unknown; failure?: { code?: unknown } }
         if (b.outcome !== 'done' && b.outcome !== 'failed') return refuse('bad-request', 'outcome is done or failed', { code: 'BAD_REQUEST' })
         // A failure that says the subscription's quota ran out is the quota wait itself (as an occurrence's: never a plain give-back).
         if (b.outcome === 'failed' && b.failure?.code === CLOUD_QUOTA_WAIT_CODE) {
@@ -362,7 +362,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
         }
         const outcome = b.outcome === 'done' ? 'finished' as const : 'gave_back' as const
         const returned = inOne(() => {
-          if (!deps.works?.cloudReturned(w.caller.delivery.companyId, w.workId, w.leaseId, outcome, b.progress, b.result)) return false
+          if (!deps.works?.cloudReturned(w.caller.delivery.companyId, w.workId, w.leaseId, outcome, b.progress, b.result, { turn: b.turn, continuity: b.continuity })) return false
           if (!ended(w.caller, outcome === 'finished' ? 'FINISHED' : 'FINISHED_FAILED')) throw new Error('work finish: the delivery moved')
           return true
         })

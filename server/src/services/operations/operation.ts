@@ -76,6 +76,8 @@ export interface WorkActionTools {
   confirm(workId: string, body: { version: number; place?: string }): Promise<Outcome<unknown>>
   drop(workId: string, body: { version: number }): Promise<Outcome<unknown>>
   stop(workId: string): Promise<Outcome<unknown>>
+  /** ［続けて頼む］ (クラウド実行 付録F): the requester adds a request to a work waiting for its check, at the version shown. */
+  followUp(workId: string, body: { version: number; note: string }): Promise<Outcome<unknown>>
 }
 
 /**
