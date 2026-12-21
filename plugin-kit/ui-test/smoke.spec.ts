@@ -40,12 +40,15 @@ test('送る途中で変わってしまう値は、下見でもアプリと同�
   await kit.settle()
   const answers = await frame.locator('body').evaluate(async () => {
     const { port } = window as unknown as { port: MessagePort }
-    const ask = (id: string, limit: unknown) => new Promise<unknown>(resolve => {
+    const looped: unknown[] = []
+    looped.push(looped)
+    const send = (id: string, op: string, args: unknown) => new Promise<unknown>(resolve => {
       port.addEventListener('message', e => { if (e.data.id === id) resolve(e.data.error?.message ?? 'ok') })
-      port.postMessage({ id, op: 'records.query', args: { limit } })
+      port.postMessage({ id, op, args })
     })
-    return Promise.all([ask('v1', NaN), ask('v2', undefined), ask('v3', new Date(0)), ask('v4', new Array(2)), ask('v5', 1)])
+    const ask = (id: string, limit: unknown) => send(id, 'records.query', { limit })
+    return Promise.all([ask('v1', NaN), ask('v2', undefined), ask('v3', new Date(0)), ask('v4', new Array(2)), ask('v5', Object.assign([1], { note: 'x' })), ask('v6', looped), ask('v7', 1), send('v8', 'me.roles', undefined)])
   })
-  // The last one is carried as it is, and the server's table answers it (no type was given).
-  expect(answers).toEqual(['args must be JSON', 'args must be JSON', 'args must be JSON', 'args must be JSON', 'type'])
+  // The seventh is carried as it is, and the server's table answers it (no type was given). No arguments at all is a call with none.
+  expect(answers).toEqual([...Array.from({ length: 6 }, () => 'args must be JSON'), 'type', 'ok'])
 })

@@ -65,9 +65,9 @@ const HOST_JS = `(() => {
   const frame = document.getElementById('frame')
   let state = null, current = null, port = null
   // What JSON would change on the way to the kit is marked, so the app's own reading refuses it here too.
-  const carried = v => v === null || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v) || Array.isArray(v) || Object.prototype.toString.call(v) === '[object Object]'
+  const carried = v => v === null || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v) || (Array.isArray(v) && Object.keys(v).length === v.length) || Object.prototype.toString.call(v) === '[object Object]'
   const marked = body => JSON.stringify(body, function (k) { return carried(this[k]) ? this[k] : '${NOT_CARRIED}' })
-  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: marked(body) }).then(r => r.json())
+  const post = async (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: marked(body) }).then(r => r.json())
   async function refreshLog() {
     const log = await fetch('/__kit/log').then(r => r.json())
     const el = document.getElementById('log')
@@ -84,7 +84,15 @@ const HOST_JS = `(() => {
     if (!current || !frame.contentWindow) return
     const ch = new MessageChannel()
     port = ch.port1
-    port.onmessage = async e => { const reply = await post('/__kit/bridge', { data: e.data }); if (reply) port.postMessage(reply); refreshLog() }
+    port.onmessage = async e => {
+      const data = e.data
+      // No arguments, written out: the app reads it as none.
+      if (data && typeof data === 'object' && data.args === undefined) delete data.args
+      // A value with a loop, or too much: answered as the app answers, never left waiting.
+      const reply = await post('/__kit/bridge', { data }).catch(() => ({ id: data?.id, ok: false, error: { code: 'BAD_REQUEST', message: 'args must be JSON' } }))
+      if (reply) ch.port1.postMessage(reply)
+      refreshLog()
+    }
     frame.contentWindow.postMessage(current.hello, '*', [ch.port2])
   })
   fetch('/__kit/state').then(r => r.json()).then(s => {
