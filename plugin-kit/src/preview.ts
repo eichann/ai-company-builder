@@ -5,6 +5,7 @@
  * what the FDE wrote, not what a company will choose; the lines that depend on the core's later work say so.
  */
 import { aiTurnStates, isMoneyField, type TypeDefinition } from './contract'
+import { unmetLines } from './type-rules'
 import { holdersOf, nameOf, type World } from './world'
 
 const stateWord = (t: TypeDefinition, s: string) => (t.stateLabels?.[s] ? `${t.stateLabels[s]}（${s}）` : s)
@@ -28,6 +29,8 @@ export function renderPreview(world: World): string {
     lines.push('', '設定（会社の値。いまの本体はまだ読みません — 宣言どおりに効くのは本体の対応後です）:')
     for (const [name, s] of Object.entries(manifest.settings)) lines.push(`- ${s.label}: ${JSON.stringify(world.setting(name))}`)
   }
+  const unmet = unmetLines(Object.fromEntries([...world.types].filter(([n]) => manifest.types.includes(n))), data)
+  if (unmet) lines.push('', ...unmet)
   for (const rec of data.records) {
     const t = world.types.get(rec.type)
     if (!t || !manifest.types.includes(rec.type)) continue

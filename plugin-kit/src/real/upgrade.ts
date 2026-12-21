@@ -3,6 +3,7 @@
  * and back, on the core's real server, and what its people had must still be there.
  *
  * 1. The packages alone (upgrade-compare.ts): something removed, or a required argument added, stops here and names it.
+ *    How many of the sample's records do not meet the new version's `rules` today is said here too (never a stop).
  * 2. The cases that pass on the old version are the old ways of working; each must pass after the change, and again
  *    after going back. (One that does not pass on the old version is the new version's own: said.)
  * 3. With requests waiting for approval — the ones the cases make — the records (state, fields, links, version), who
@@ -15,6 +16,8 @@
  */
 import { resolve } from 'node:path'
 import { checkFolder, type CheckResult } from '../checker'
+import { loadSampleData } from '../sample-data'
+import { unmetLines } from '../type-rules'
 import { compareVersions } from '../upgrade-compare'
 import type { AcceptanceCase } from './cases'
 import { approve, ask, askAll, changes, factsOf, failureOf, goneOf, holding, lostWays, nameOf, otherApprovers, reporter, type Say } from './company-use'
@@ -53,6 +56,8 @@ export async function upgradeTest(o: UpgradeOptions): Promise<boolean> {
   const compared = compareVersions(before, after)
   check('前からの操作・引数・欄・状態が、新しい版にもそのままある', compared.breaking)
   for (const n of compared.notes) say('note', `わざとか確かめる: ${n}`)
+  const unmet = unmetLines(after.types, loadSampleData(o.fixturePath))
+  if (unmet) say('note', unmet.join('\n    '))
   // The server would refuse the change, or people would be refused after it: nothing more to learn from a company.
   if (!good()) return false
 

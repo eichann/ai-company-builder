@@ -44,6 +44,7 @@
  * The one copy of these rules, for the server's door, the kit's checker, fake bridge and demo alike.
  */
 import { isCalendarDate } from './business-days'
+import { COMPARISON_OPS, IN_LIST_MAX, holds, isScalar, parseComparisons, type Comparison, type ComparisonOp, type Scalar } from './comparisons'
 import { isStr, unknownKeys } from './plugin-declaration-rules'
 import { ONTOLOGY_NAME_RE } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
@@ -55,17 +56,17 @@ export type ComputeValueKind = typeof COMPUTE_VALUE_KINDS[number]
 export const COMPUTE_ITEM_KINDS = [...COMPUTE_VALUE_KINDS, 'record'] as const
 export type ComputeItemKind = typeof COMPUTE_ITEM_KINDS[number]
 /** How a table compares an input with the value written. */
-export const COMPUTE_COMPARISONS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in'] as const
-export type ComputeComparison = typeof COMPUTE_COMPARISONS[number]
+export const COMPUTE_COMPARISONS = COMPARISON_OPS
+export type ComputeComparison = ComparisonOp
 
-export type ComputeScalar = number | string | boolean | null
+export type ComputeScalar = Scalar
 export type ComputeInput = Record<string, ComputeScalar>
 export interface ComputeRow { id: string; title: string; state: string | null; fields: Record<string, unknown> }
 export type ComputeRows = Record<string, ComputeRow[]>
 
 export interface ComputeInputSpec { kind: ComputeValueKind; label: string | null }
 export type ComputeOutputSpec = { kind: ComputeValueKind } | { kind: 'list'; of: Record<string, ComputeItemKind> }
-export interface ComputeCondition { input: string; op: ComputeComparison; value: ComputeScalar | ComputeScalar[] }
+export interface ComputeCondition extends Comparison { input: string }
 export interface ComputeTableRow { when: ComputeCondition[]; then: Record<string, ComputeScalar> }
 export type ComputeRule =
   | { kind: 'table'; rows: ComputeTableRow[]; otherwise: Record<string, ComputeScalar> }
@@ -85,7 +86,7 @@ export const COMPUTE_LIMITS = {
   inputs: 30,
   outputs: 30,
   tableRows: 200,
-  inList: 100,
+  inList: IN_LIST_MAX,
   reads: 3,
   /** A function file's size (UTF-8 bytes). */
   functionBytes: 64 * 1024,
@@ -105,7 +106,6 @@ export const COMPUTE_LIMITS = {
 export const FUNCTION_FILE_RE = /^functions\/[a-z0-9][a-z0-9_-]{0,63}\.js$/
 
 const own = <T>(o: Readonly<Record<string, T>>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
-const isScalar = (v: unknown): v is ComputeScalar => v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
 
 /** Whether `v` is a value of `kind` (null: empty, any kind). */
 export function isComputeValue(kind: ComputeValueKind, v: unknown): boolean {
@@ -170,29 +170,8 @@ function parseOutputs(where: string, v: YamlValue | undefined, err: (m: string) 
   return out
 }
 
-function parseCondition(where: string, input: string, v: YamlValue, err: (m: string) => void): ComputeCondition[] {
-  if (!isYamlMap(v)) {
-    if (isScalar(v)) return [{ input, op: 'eq', value: v }]
-    err(`${where}の「${input}」は値か { gt: 15 } のような比べ方で書いてください`)
-    return []
-  }
-  const ops = Object.keys(v)
-  // Several comparisons of one input all hold (a range: { gt: 10, lte: 15 }).
-  if (ops.length === 0 || !ops.every(o => (COMPUTE_COMPARISONS as readonly string[]).includes(o))) {
-    err(`${where}の「${input}」の比べ方は ${COMPUTE_COMPARISONS.join(' / ')} です（範囲なら { gt: 10, lte: 15 } のように並べます）`)
-    return []
-  }
-  const out: ComputeCondition[] = []
-  for (const op of ops as ComputeComparison[]) {
-    const value = v[op]
-    if (op === 'in') {
-      if (!Array.isArray(value) || value.length === 0 || value.length > COMPUTE_LIMITS.inList || !value.every(isScalar)) err(`${where}の「${input}」の in は値の並び（1〜${COMPUTE_LIMITS.inList} 個）です`)
-      else out.push({ input, op, value: value as ComputeScalar[] })
-    } else if (!isScalar(value)) err(`${where}の「${input}」の ${op} は1つの値です`)
-    else out.push({ input, op, value })
-  }
-  return out
-}
+const parseCondition = (where: string, input: string, v: YamlValue, err: (m: string) => void): ComputeCondition[] =>
+  parseComparisons(where, input, v, err).map(c => ({ input, ...c }))
 
 function parseThen(where: string, v: YamlValue | undefined, err: (m: string) => void): Record<string, ComputeScalar> | null {
   if (!isYamlMap(v)) { err(`${where}は「答えの名前: 値」の形で書いてください`); return null }
@@ -391,24 +370,7 @@ export function computeInputOf(c: Pick<PluginCompute, 'input'>, input: Record<st
   }))
 }
 
-function holds(cond: ComputeCondition, v: ComputeScalar): boolean {
-  // An empty input matches no comparison (not even `ne`): a row for 「空なら」 is the table's otherwise.
-  if (v === null) return false
-  const w = cond.value
-  switch (cond.op) {
-    case 'eq': return v === w
-    case 'ne': return v !== w
-    case 'in': return Array.isArray(w) && w.includes(v)
-    default: {
-      if (Array.isArray(w) || w === null || typeof w !== typeof v || typeof v === 'boolean') return false
-      const a = v as number | string
-      const b = w as number | string
-      return cond.op === 'gt' ? a > b : cond.op === 'gte' ? a >= b : cond.op === 'lt' ? a < b : a <= b
-    }
-  }
-}
-
-/** A table's answer: the first row whose every condition holds, else `otherwise` (a copy: the caller may keep it). */
+/** A table's answer: the first row whose every condition holds (an empty input holds none), else `otherwise` (a copy: the caller may keep it). */
 export function runTable(rule: Extract<ComputeRule, { kind: 'table' }>, input: ComputeInput): Record<string, ComputeScalar> {
   const row = rule.rows.find(r => r.when.every(cond => holds(cond, own(input, cond.input) ?? null)))
   return { ...(row ? row.then : rule.otherwise) }

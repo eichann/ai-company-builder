@@ -10,9 +10,10 @@
  *
  * Narrowed `who` / `from` / `via`, or another `to`, may be meant: said (`notes`), never a stop. So is a state that
  * becomes the AI's turn (one action only the AI may do, starting there, is enough): the records the company already has
- * in it are the AI's at the change, and those of a request type (`work`) leave the 「あなたの番」 they were on.
+ * in it are the AI's at the change, and those of a request type (`work`) leave the 「あなたの番」 they were on. So is a
+ * rule of a type (`rules`) that is gone or asks for less.
  */
-import { aiTurnStates, compareTypeDefinitions, givesNothing, implementsInterface, mayLeaveOut, viaOf, type ActionDef, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
+import { aiTurnStates, compareTypeDefinitions, givesNothing, implementsInterface, loosenedRules, mayLeaveOut, viaOf, type ActionDef, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
 
 export interface VersionPackage { manifest: PluginManifest; types: Record<string, TypeDefinition> }
 export interface VersionComparison {
@@ -83,6 +84,9 @@ export function compareVersions(before: VersionPackage, after: VersionPackage): 
     out.breaking.push(...change.breaking.map(b => `型「${name}」: ${b}`))
     if (change.versionProblem) out.breaking.push(`型「${name}」: ${change.versionProblem}`)
     out.notes.push(...newAiTurns(name, type, next))
+    for (const l of loosenedRules(type, next)) {
+      out.notes.push(`型「${name}」の決まり「${l.rule}」${l.gone ? 'がなくなり、守りが弱くなります' : 'が変わり、守りが弱くなることがあります'}（前は断られた物が通ります）`)
+    }
     for (const [action, def] of Object.entries(type.actions)) {
       const same = next.actions[action]
       if (same) add(compareAction(`型「${name}」の操作「${action}」`, def, same))
