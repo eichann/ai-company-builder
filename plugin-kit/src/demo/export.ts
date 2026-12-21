@@ -62,7 +62,7 @@ function packagePath(from: string, ref: string): string | null {
  */
 const FRAME_HELPER = `(() => {
   const CARD = 'li, tr, article, section, [data-record], .acb-card'
-  let target = null, pressed = false, lastFound = -1
+  let target = null, pressed = false, lastFound = -1, observing = false
   const say = m => parent.postMessage(Object.assign({ type: 'acb-demo-frame' }, m), '*')
   const norm = s => (s || '').replace(/\\s+/g, ' ').trim()
   const textOf = el => { let t = el.innerText || ''; for (const f of el.querySelectorAll('input, textarea, select')) if (f.type !== 'hidden' && f.getClientRects().length > 0) t += '\\n' + (f.value || ''); return norm(t) }
@@ -84,7 +84,7 @@ const FRAME_HELPER = `(() => {
   window.addEventListener('message', e => {
     const m = e.data
     if (e.source !== parent || !m || m.type !== 'acb-demo') return
-    if (m.kind === 'target') { target = m.press; mark(); new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true, characterData: true }) }
+    if (m.kind === 'target') { target = m.press; pressed = false; lastFound = -1; mark(); if (!observing) { observing = true; new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true, characterData: true }) } }
     if (m.kind === 'press') {
       const start = Date.now()
       const tryPress = () => { const b = target && buttons(target); if (b && b.length === 1) { b[0].setAttribute('data-acb-demo-target', ''); b[0].click() } else if (Date.now() - start < 5000) setTimeout(tryPress, 100); else say({ kind: 'press-failed' }) }
@@ -94,7 +94,7 @@ const FRAME_HELPER = `(() => {
       const start = Date.now()
       const tick = () => {
         const missing = m.checks.filter(c => !seen(c))
-        if (missing.length === 0 || Date.now() - start > 5000) say({ kind: 'checked', id: m.id, missing: missing.map(c => c.in ? '「' + c.in + '」の「' + c.text + '」' : '「' + c.text + '」') })
+        if (missing.length === 0 || Date.now() - start > (m.wait || 5000)) say({ kind: 'checked', id: m.id, missing: missing.map(c => c.in ? '「' + c.in + '」の「' + c.text + '」' : '「' + c.text + '」') })
         else setTimeout(tick, 100)
       }
       tick()
@@ -184,6 +184,33 @@ textarea{width:100%;min-height:72px;font:inherit;padding:6px;border-radius:6px;b
 #note-list{padding-left:18px;margin:6px 0;font-size:13px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 @media (max-width:760px){.layout{grid-template-columns:1fr}.frame-wrap,iframe{min-height:70vh}}
+.layout.with-consult{grid-template-columns:minmax(260px,300px) 1fr minmax(260px,320px)}
+@media (max-width:1100px){.layout.with-consult{grid-template-columns:minmax(260px,320px) 1fr}#consult{grid-column:1 / -1;max-height:none}}
+@media (max-width:760px){.layout.with-consult{grid-template-columns:1fr}}
+.layout.runs .frame-wrap,.layout.runs iframe{min-height:calc(100vh - 82px)}
+#consult{display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 82px)}
+#consult h2{display:flex;align-items:center;gap:8px}
+#consult h2::before{content:'';width:9px;height:9px;border-radius:50%;background:#6b46c1}
+#consult-log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;min-height:120px}
+.consult-q{align-self:flex-end;max-width:90%;margin:0;padding:6px 10px;border-radius:12px 12px 4px 12px;background:#1f2328;color:#fff;font-size:14px}
+.consult-a{align-self:flex-start;max-width:95%;margin:0;padding:8px 10px;border-radius:4px 12px 12px 12px;background:#f7f3ff;border:1px solid #c9b6f2;font-size:14px;white-space:pre-wrap}
+#consult-asks{display:flex;flex-direction:column;gap:6px}
+.consult-chip{text-align:left;font-size:13px;border-radius:99px;padding:6px 12px}
+[data-acb-demo-target]{outline:3px solid #f5a524;outline-offset:3px;animation:acb-demo-glow 1.4s ease-in-out infinite}
+@keyframes acb-demo-glow{50%{outline-color:#fde2b0}}
+header{position:relative;z-index:11}
+#sheet-wrap{position:fixed;inset:0;background:rgba(20,22,26,.55);display:grid;place-items:center;z-index:10;padding:16px}
+#sheet-wrap[hidden]{display:none}
+#sheet{background:#fff;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.35);width:min(560px,100%);max-height:90vh;overflow:auto;padding:18px 20px;display:grid;gap:10px}
+#sheet .core-mark{display:flex;align-items:center;gap:8px;font-size:12px;color:#5b636b}
+#sheet .core-mark b{background:#1f2328;color:#fff;border-radius:6px;padding:1px 8px;font-weight:600}
+#sheet h2{margin:0;font-size:18px}
+#sheet dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:14px}
+#sheet dt{color:#5b636b}#sheet dd{margin:0;font-weight:600}
+#sheet-body{white-space:pre-wrap;background:#f6f6f4;border:1px solid #e3e3df;border-radius:8px;padding:10px;font-size:14px;margin:0}
+#sheet .row{justify-content:flex-end}
+#sheet .link{border:0;background:none;color:#9b1c1c;text-decoration:underline;padding:4px;margin-right:auto;font-size:13px}
+#sheet-go:disabled{opacity:.6}
 `
 
 /** Build the demo. Throws DemoRefused with every problem (sentences for the FDE) when it may not be written. */
@@ -221,6 +248,9 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     title: script.title,
     plugin: { id: manifest.id, version: manifest.version, label: manifest.label },
     manifest, types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps,
+    runs: script.runs, consult: script.consult,
+    // AI runs play between a press and what it shows (a few seconds each): the checks wait for them.
+    checkWaitMs: script.runs.length > 0 ? 30_000 : 5000,
   }
   const json = JSON.stringify(data).replace(/</g, '\\u003c')
   const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -234,7 +264,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
 </head><body>
 <header><h1>${esc(script.title)}</h1><span class="muted">見本のデータで動くデモです（どこにもつながりません）</span>
 <span class="row"><span id="step-count" class="muted"></span><button id="restart" type="button">最初から</button><button id="next" type="button" class="primary">次へ</button></span></header>
-<div class="layout">
+<div class="layout${data.runs.length ? ' runs' : ''}${data.consult.length ? ' with-consult' : ''}">
 <div class="panel">
 <section class="card" aria-live="polite"><h2 id="step-title"></h2><p id="step-say"></p><p id="step-as" class="muted"></p><p id="check" data-state="wait"></p></section>
 <section class="card" id="ai" hidden></section>
@@ -245,7 +275,15 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
 <ol id="note-list"></ol></section>
 </div>
 <div class="frame-wrap"><iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="プラグインの画面"></iframe></div>
+${data.consult.length ? `<aside class="card" id="consult" aria-label="横の相談"><h2>AI に相談</h2>
+<p class="muted">この画面のことを知っている AI に、横から聞けます。デモなので、用意した問いにだけ答えます。</p>
+<div id="consult-log" aria-live="polite"></div><div id="consult-asks"></div></aside>` : ''}
 </div>
+<div id="sheet-wrap" hidden><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+<p class="core-mark"><b>ACB</b>本体の確かめの窓（デモ: 何も送りません）</p>
+<h2 id="sheet-title"></h2><dl id="sheet-rows"></dl><p id="sheet-body"></p>
+<div class="row"><button type="button" class="link" id="sheet-discard">この下書きを捨てる</button><button type="button" id="sheet-cancel">やめる</button><button type="button" class="primary" id="sheet-go">送る</button></div>
+</div></div>
 <script type="application/json" id="acb-demo-data">${json}</script>
 <script>${player}</script>
 </body></html>

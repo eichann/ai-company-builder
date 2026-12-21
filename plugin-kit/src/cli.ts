@@ -31,6 +31,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkFolder, type Finding } from './checker'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
+import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, syncParts, type PluginKind } from './create'
 import { loadPlugin } from './load'
 import { renderPreview } from './preview'
@@ -199,7 +200,7 @@ async function main(): Promise<number> {
       const loaded = loadPlugin(pos[0], data)
       console.log(renderPreview(loaded.world))
       if (!flags.serve) return 0
-      const s = await startPreviewServer(loaded, { port: typeof flags.port === 'string' ? Number(flags.port) : 4590 })
+      const s = await startPreviewServer(loaded, { port: typeof flags.port === 'string' ? Number(flags.port) : 4590, runs: demoRunsFor(pos[0], loaded) })
       console.log(`\n画面の下見: ${s.url}/  （止めるときは Ctrl+C）`)
       await new Promise<void>(resolve => process.once('SIGINT', () => resolve()))
       await s.close()
