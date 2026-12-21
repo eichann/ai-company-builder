@@ -57,13 +57,13 @@ export interface ReadTools {
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
-  act(recordId: string, action: string, body: Record<string, unknown>): Promise<Outcome<{ record: HandedRecord; entry: LedgerEntry | null }>>
+  act(recordId: string, action: string, body: Record<string, unknown> & { computed?: unknown }): Promise<Outcome<{ record: HandedRecord; entry: LedgerEntry | null }>>
   /** Make a record the way the plugin declares a create of its type (`hands.bridge.<type>.create`), once per request id. */
-  create(body: { type: string; title: string; requestId: string; fields?: Record<string, unknown>; links?: Record<string, unknown>; folder?: string }): Promise<Outcome<{ record: HandedRecord; reused?: true }>>
+  create(body: { type: string; title: string; requestId: string; fields?: Record<string, unknown>; links?: Record<string, unknown>; folder?: string; computed?: unknown }): Promise<Outcome<{ record: HandedRecord; reused?: true }>>
 }
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */
-  request(recordId: string | null, operation: string, input: Record<string, unknown>): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
+  request(recordId: string | null, operation: string, input: Record<string, unknown>, computed?: unknown): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
 }
 
 export interface ComputeTools {
@@ -138,4 +138,4 @@ export function operation<S extends OperationSource, K extends KindOf<S>, I exte
 
 /** The door's one refusal: it tells nothing apart (off, stopped, not here, out of scope, unreadable, missing). */
 export const refused = () => refuse('forbidden', PLUGIN_BRIDGE_REFUSED.error, { code: PLUGIN_BRIDGE_REFUSED.code })
-export { ok }
+export { ok, refuse, type Outcome }

@@ -14,9 +14,16 @@ import { test } from 'node:test'
 import { createOperationsDoor } from '../../server/src/services/operations'
 import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createFakeBridge } from '../src/fake-bridge'
+import { packageFunctions, quickJsEngine } from '../src/compute-engine'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { PLUGIN_BRIDGE_V2_OPS, type PluginBridgeOp, type PluginCompute, type PluginHands } from '../src/contract'
+
+/** The function files of the compute declared below (the sample has none of its own). */
+const FUNCTIONS: Record<string, string> = {
+  'functions/ranking.js': 'function compute(input, rows) {\n  return { order: rows.deal.map(r => ({ deal: r.id })).sort((a, b) => (a.deal < b.deal ? 1 : -1)) }\n}\n',
+  'functions/broken.js': 'function compute() { return { order: [{ deal: "deal-999999" }] } }\n',
+}
 
 function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string, PluginCompute>) {
   const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
@@ -28,7 +35,7 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
   const gate = createOperationsDoor({
     listed: async () => [{ id: m.id, version: m.version, fingerprint, use: 'current' }],
     listedNow: () => true,
-    shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types } } : null) } as never,
+    shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types, functions: FUNCTIONS } } : null) } as never,
     records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), typeOf: (mem, t) => world.typeOf(mem, t) },
     names: (mem, ids) => world.names(mem, ids),
     holdsRole: (companyId, pluginId, role, userId) => world.holdsRole(companyId, pluginId, role, userId),
@@ -38,6 +45,9 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
     act: (mem, actor, id, action, body) => world.act(mem, actor as never, id, action, body),
     requestApproval: (mem, actor, pluginId, id, op, body) => world.requestApproval(mem, actor as never, pluginId, id, op, body),
     approvalCard: (mem, id) => world.approvalCard(mem, id),
+    compute: { run: quickJsEngine },
+    confirmations: { keep: () => {} },
+    now: () => '2026-12-21T00:00:00.000Z',
   })
   const asked = world.memberOf(world.data.viewer)!
   return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.bridge(asked as never, { pluginId: m.id, version: m.version, op, args })
@@ -48,7 +58,7 @@ function kitGate(hands?: PluginHands, bridgeVersion?: number, compute?: Record<s
   if (hands) world.manifest.hands = hands
   if (compute) world.manifest.compute = compute
   if (bridgeVersion !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridgeVersion
-  const bridge = createFakeBridge(world)
+  const bridge = createFakeBridge(world, { runFunction: packageFunctions(FUNCTIONS) })
   return (op: PluginBridgeOp, args: Record<string, unknown>) => bridge.call(op, args)
 }
 
@@ -207,6 +217,8 @@ const COMPUTE: Record<string, PluginCompute> = {
     },
   },
   ranking: { label: '順番', reads: ['deal'], input: {}, output: { order: { kind: 'list', of: { deal: 'record' } } }, rule: { kind: 'function', file: 'functions/ranking.js' } },
+  broken: { label: '壊れた順番', reads: ['deal'], input: {}, output: { order: { kind: 'list', of: { deal: 'record' } } }, rule: { kind: 'function', file: 'functions/broken.js' } },
+  customers: { label: '顧客', reads: ['customer'], input: {}, output: { order: { kind: 'list', of: { deal: 'record' } } }, rule: { kind: 'function', file: 'functions/ranking.js' } },
 }
 const COMPUTE_CALLS: Array<Record<string, unknown>> = [
   { name: 'discount_approval', input: { discount_rate: 16 } },
@@ -220,7 +232,30 @@ const COMPUTE_CALLS: Array<Record<string, unknown>> = [
   { name: 'nothing_here' },
   { name: 'hasOwnProperty' },
   { name: 'ranking' },
+  { name: 'broken' },
 ]
+
+test('bridge 3: an answer confirmed on an action, a create or a request is computed again; a different one stops it', async () => {
+  const hands: PluginHands = { bridge: { deal: { fields: null, create: { fields: ['next_step'], links: [], state: null, place: 'company' } } } }
+  const real = realGate(hands, 3, COMPUTE)
+  const kit = kitGate(hands, 3, COMPUTE)
+  const yes = { name: 'discount_approval', input: { discount_rate: 16 }, answer: { needs_approval: true, approver: '部長' } }
+  const no = { ...yes, answer: { needs_approval: false, approver: '' } }
+  const calls: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 0, args: { next_step: 'x' }, computed: no }],
+    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 0, args: { next_step: '値引きを相談する' }, computed: yes }],
+    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: 'y' }, computed: { ...yes, extra: 1 } }],
+    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: 'y' }, computed: { name: 'ranking', answer: { order: [] } } }],
+    ['records.create', { type: 'deal', title: '確かめて作る', requestId: 'req-compute-1', fields: { next_step: 'z' }, computed: no }],
+    ['records.create', { type: 'deal', title: '確かめて作る', requestId: 'req-compute-1', fields: { next_step: 'z' }, computed: yes }],
+    ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 1 } }, computed: no }],
+    ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 1 } }, computed: yes }],
+  ]
+  const strip = (x: unknown) => JSON.parse(JSON.stringify(x).replace(/"deal-[0-9a-z]{6,32}"/g, (m: string) => (/deal-00000\d/.test(m) ? m : '"deal-made"')))
+  for (const [op, args] of calls) assert.deepEqual(strip(shape(await kit(op, args))), strip(shape(await real(op, args))), `${op} ${JSON.stringify(args)}`)
+  const stopped = await real('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: 'w' }, computed: no })
+  assert.equal(stopped.ok ? null : stopped.body.code, 'COMPUTE_CHANGED')
+})
 
 test('bridge 3: a 業務の関数 answers as the server gate does, and not to a screen of bridge 2', async () => {
   const real = realGate(undefined, 3, COMPUTE)

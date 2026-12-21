@@ -261,6 +261,8 @@ export interface GoogleDriveRepository {
   /** Writes a new put in `sending` (the AI's copies its consultation's Skills, answered as `skills`; `row.skills` is ignored); when the member already has one with this request key, returns it instead. */
   claimPut(row: DrivePutRow): { claimed: true; skills: SkillUse[] | null } | { claimed: false; existing: DrivePutRow }
   put(userId: string, id: string): DrivePutRow | null
+  /** The member's own put of this request key (one per key), or null. */
+  putOfRequest(userId: string, requestKey: string): DrivePutRow | null
   /** The member's own put that made this Drive file (state done), or null. */
   putOfFile(userId: string, fileId: string): DrivePutRow | null
   /**

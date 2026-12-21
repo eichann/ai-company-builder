@@ -293,7 +293,8 @@
           "note": {},
           "args": {},
           "links": {},
-          "decision": {}
+          "decision": {},
+          "computed": {}
         },
         "required": ["recordId", "action"],
         "additionalProperties": false
@@ -731,7 +732,8 @@
             "type": "object",
             "propertyNames": { "type": "string" },
             "additionalProperties": {}
-          }
+          },
+          "computed": {}
         },
         "required": ["operation"],
         "additionalProperties": false
@@ -1313,7 +1315,8 @@
             "propertyNames": { "type": "string" },
             "additionalProperties": {}
           },
-          "folder": { "type": "string" }
+          "folder": { "type": "string" },
+          "computed": {}
         },
         "required": ["type", "title", "requestId"],
         "additionalProperties": false

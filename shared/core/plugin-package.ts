@@ -92,7 +92,7 @@ export function validatePluginPackage(input: {
     errors.push(...computeProblems(manifest.compute, manifest.ui?.bridge ?? null, manifest.types, bridgeTypes, input.functions ?? {}))
     if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
   }
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned } }
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned, ...(Object.keys(input.functions ?? {}).length > 0 ? { functions: { ...input.functions } } : {}) } }
 }
 
 /**

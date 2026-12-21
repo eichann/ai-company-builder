@@ -128,7 +128,8 @@ export interface MyJobOccurrence {
   outcomeCode: string | null
   /** `why`: a `JobRetryBlock`, or `UNKNOWN` for a reason this app does not know (`jobRetryBlockText` says it in generic words). */
   retry: { allowed: true } | { allowed: false; why: JobRetryBlock | 'UNKNOWN' } | null
-  unknownOperations: Array<{ key: string; kind: string }>
+  /** `seen`: which attempt this shows, sent back with the press (absent from an older server). */
+  unknownOperations: Array<{ key: string; kind: string; seen?: string }>
   madeBefore: Array<{ kind: string; count: number }>
   /**
    * A set watch's judgement (4b-4 PR3's `report`), on the member's own view only while the occurrence is theirs to see: the

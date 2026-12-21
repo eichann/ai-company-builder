@@ -655,9 +655,9 @@ export function createTasksApi(deps: TasksDeps) {
       return a?.status === 200 ? { success: true, recordId: '' } : failure('retry run', a)
     },
 
-    async reconcile(companyId: string, runId: string, key: string, done: boolean): Promise<TaskWriteResult> {
-      if (!COMPANY.test(companyId) || typeof runId !== 'string' || !RUN_ID.test(runId) || !opKey(key) || typeof done !== 'boolean') return BAD_INPUT
-      const a = await call(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/operations/${encodeURIComponent(key)}/reconcile`, { done })
+    async reconcile(companyId: string, runId: string, key: string, done: boolean, seen?: string): Promise<TaskWriteResult> {
+      if (!COMPANY.test(companyId) || typeof runId !== 'string' || !RUN_ID.test(runId) || !opKey(key) || typeof done !== 'boolean' || (seen !== undefined && typeof seen !== 'string')) return BAD_INPUT
+      const a = await call(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/operations/${encodeURIComponent(key)}/reconcile`, { done, ...(seen !== undefined ? { seen } : {}) })
       return a?.status === 200 ? { success: true, recordId: '' } : failure('reconcile', a)
     },
 
@@ -892,5 +892,5 @@ export function registerTasksIpc(ipc: IpcRegistrar, deps: TasksDeps): void {
   ipc.handle('tasks:unlinkRecord', (_event, companyId, recordId, input) => api.linkRecord(typeof companyId === 'string' ? companyId : '', recordId, input, true))
   ipc.handle('tasks:dropLink', (_event, companyId, targetId, dropped, link) => api.dropLink(typeof companyId === 'string' ? companyId : '', targetId, dropped, link))
   ipc.handle('tasks:undo', (_event, companyId, recordId, version, expectedVersion) => api.undo(typeof companyId === 'string' ? companyId : '', recordId, version, expectedVersion))
-  ipc.handle('tasks:reconcile', (_event, companyId, runId, key, done) => api.reconcile(typeof companyId === 'string' ? companyId : '', runId, key, done))
+  ipc.handle('tasks:reconcile', (_event, companyId, runId, key, done, seen) => api.reconcile(typeof companyId === 'string' ? companyId : '', runId, key, done, seen))
 }
