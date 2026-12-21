@@ -247,7 +247,9 @@ export const SAMPLE_MEANINGS: {
   real: Record<keyof Required<RealSection>, string>
 } = {
   '（一番上）': {
-    viewer: '下見の画面を、だれとして見るか（人の id）', people: '会社の人', roles: '役割: [人の id]。使う役割は全部、だれかが持つ',
+    viewer: '下見の画面を、だれとして見るか（人の id）',
+    today: '見本の会社の「きょう」。例: 2026-12-10。下見・画面のテスト・デモで、画面の今日と記録の日時がこの日になる。書かなければ開いた日。テスト会社では使えない',
+    people: '会社の人', roles: '役割: [人の id]。使う役割は全部、だれかが持つ',
     settings: '設定の値', records: '記録。1つの型に1件以上', real: 'テスト会社（test・preview --real）だけが読む欄',
   },
   'people[]': { id: '人の id。例: u-aoki', name: '名前（架空）', role: 'owner / admin / member', deptManager: '部署の管理役なら true' },
