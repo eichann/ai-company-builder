@@ -6,6 +6,7 @@
  *
  * - Nothing of the host: a fresh WebAssembly instance per run with no host function added — no require, no file, no
  *   network, no timer, no module loader; the instance's memory is its own, not the server's heap.
+ * - Nor in the thread around it: the worker starts with an empty environment, so the server's keys are not there either.
  * - Off the request thread: each run is in a worker thread of its own (a run computes synchronously for up to its
  *   time limit; on the server's thread that would stop every company's requests — tests/security/no-exec-sync.test.ts
  *   is the same rule). At most `MAX_RUNNING` at once; more wait their turn.
@@ -88,7 +89,7 @@ function runInWorker(script: string, limits: ComputeEngineLimits): Promise<Compu
     let settled = false
     let worker: Worker
     try {
-      worker = new Worker(WORKER, { eval: true, workerData: { modules: MODULES, script, limits }, resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 } })
+      worker = new Worker(WORKER, { eval: true, env: {}, workerData: { modules: MODULES, script, limits }, resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 } })
     } catch (e) {
       done({ ok: false, reason: 'error', message: e instanceof Error ? e.message : String(e) })
       return
