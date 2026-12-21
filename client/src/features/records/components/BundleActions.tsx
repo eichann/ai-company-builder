@@ -38,7 +38,7 @@ export function BundleActions({ actions, busy, onAct, extra = [] }: Props) {
   return <>
     {main && <button type="button" disabled={busy} onClick={() => void press(main)} className={MAIN_BUTTON}>{main.ends && <CheckCircle size={13} weight="fill" />}{main.title}</button>}
     <MoreMenu compact items={[...more.map(a => ({ label: a.title, ...(a.cannotAsk ? { hint: bundleCannotAskHint(a.cannotAsk), disabled: true } : a.ends ? { hint: BUNDLE_ENDS_HINT } : {}), onClick: () => { void press(a) } })), ...extra]} />
-    {error && <p role="alert" className="basis-full text-small text-red-600 dark:text-red-400">{error}</p>}
+    {error && <p role="alert" className="basis-full text-small text-danger-text">{error}</p>}
     {open && <Suspense fallback={null}><BundleActionDialog action={open} people={actions.people} busy={busy} onClose={() => setOpen(null)} onAct={onAct} /></Suspense>}
   </>
 }
