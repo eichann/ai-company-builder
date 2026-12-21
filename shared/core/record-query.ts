@@ -9,7 +9,7 @@ import { fileLinkPath, RECORD_ID_RE } from './records'
 type Scalar = string | number | boolean | null
 const isScalar = (v: unknown): v is Scalar => v === null || ['string', 'number', 'boolean'].includes(typeof v)
 
-export interface RecordQuery {
+export interface ParsedRecordQuery {
   type?: string
   implements?: string
   state?: string[]
@@ -39,12 +39,12 @@ export interface RecordQuery {
 }
 
 /** The query as read, or what is wrong with it. */
-export function parseRecordQuery(body: unknown): RecordQuery | string {
+export function parseRecordQuery(body: unknown): ParsedRecordQuery | string {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'The query must be an object'
   const b = body as Record<string, unknown>
   const known = ['type', 'implements', 'state', 'fields', 'linkedTo', 'actor', 'linkedToFile', 'link', 'ids', 'sort', 'finishedSince', 'text', 'limit', 'offset', 'countOnly', 'includeOldConnection']
   for (const k of Object.keys(b)) if (!known.includes(k)) return `Unknown query key: ${k}`
-  const q: RecordQuery = { fields: [], contains: [], ranges: [], limit: 50, offset: 0, countOnly: b.countOnly === true, includeOldConnection: false }
+  const q: ParsedRecordQuery = { fields: [], contains: [], ranges: [], limit: 50, offset: 0, countOnly: b.countOnly === true, includeOldConnection: false }
   if (b.type !== undefined) {
     if (typeof b.type !== 'string' || !ONTOLOGY_NAME_RE.test(b.type)) return 'type must be a type name'
     q.type = b.type
@@ -154,7 +154,7 @@ const ORDERED_KINDS: readonly FieldKind[] = ['date', 'datetime', 'number']
 export const isOrderedField = (def: TypeDefinition, name: string): boolean => def.fields[name]?.source === 'server' && ORDERED_KINDS.includes(def.fields[name].kind)
 
 /** What of the query the asked type does not have, or cannot be asked that way; null: nothing. */
-export function queryProblem(q: RecordQuery, def: TypeDefinition): string | null {
+export function queryProblem(q: ParsedRecordQuery, def: TypeDefinition): string | null {
   for (const f of q.fields) {
     if (def.fields[f.name]?.source !== 'server') return `Field ${f.name} is not a server field of ${q.type}`
     if (def.fields[f.name].kind === 'tags') return `Field ${f.name} holds tags: use { contains: tag }`
