@@ -6,7 +6,7 @@
 //
 //   theme   light (default) | dark
 //   role    manager (default: manager of 人事部) | member | admin
-//   state   normal (default) | offline | taken (the name is unavailable) | outdated
+//   state   normal (default) | offline | taken (the name is unavailable)
 //   select  a company-relative path to select (e.g. 人事部/評価/面談メモ.md)
 //   manual  1 = the user manual's company (client/tests/manual/scenes.ts, chapters 39–40): 検証A社, 山田 太郎 in
 //           営業部 with the private folder 営業部/提案前メモ (3 people), 見積_下書き.md in 下書き and 研修の説明動画.mp4,
@@ -139,10 +139,9 @@ Object.assign(window, {
         },
       }
     },
-    createPrivateFolder: async (_company: string, input: { parentPath: string; name: string; force?: boolean }) => {
+    createPrivateFolder: async (_company: string, input: { parentPath: string; name: string }) => {
       await sleep(500)
       if (state === 'taken') return { success: false, offline: false, status: 409, code: 'FOLDER_NAME_UNAVAILABLE', error: `『${input.parentPath}/${input.name}』というフォルダ名は使えません。別の名前にしてください。` }
-      if (state === 'outdated' && !input.force) return { success: false, offline: false, status: 409, code: 'OUTDATED_CLIENTS', error: 'outdated', outdatedMembers: ['伊藤 翔'], canForce: role === 'admin' }
       return { success: true, scopeId: 's_new', path: `${input.parentPath}/${input.name}`, viewerCount: 4 }
     },
   },

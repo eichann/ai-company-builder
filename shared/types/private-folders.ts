@@ -164,8 +164,6 @@ export interface CreatePrivateFolderInput {
   viewers?: string[]
   /** Subset of viewers who may also edit. Omitted = every viewer. */
   editors?: string[]
-  /** Owner/admin only: create although some member's app is not ready (409 OUTDATED_CLIENTS). */
-  force?: boolean
 }
 
 /** PUT /private-folders/:scopeId/members */
@@ -222,9 +220,6 @@ export interface DeletePrivateFolderResult {
   archived: true
 }
 
-/** 409 PRIVATE_FOLDERS_UNAVAILABLE: no released app syncs private folders yet (force does not help). */
-export const PRIVATE_FOLDERS_UNAVAILABLE_MESSAGE = '非公開フォルダは、全員のアプリが対応版になってから作成できます'
-
 /** Error codes of these endpoints (body: { error, code, ... }). */
 export type PrivateFolderErrorCode =
   /** 409: the path is taken (a folder/file in the company repository or a private folder). `error` is reservedPathMessage(path). */
@@ -233,14 +228,8 @@ export type PrivateFolderErrorCode =
   | 'PARENT_NOT_FOUND'
   /** 400: parentPath is inside a private folder the caller can read — folders there are private already. */
   | 'ALREADY_PRIVATE'
-  /** 409: some member's app cannot handle private folders yet (first private folder only); body.members, body.canForce. */
-  | 'OUTDATED_CLIENTS'
-  /** 403: force sent by a manager. */
-  | 'FORCE_NOT_ALLOWED'
   /** 400: an editor who is not a viewer, a non-member, … */
   | 'INVALID_MEMBERS'
-  /** 409: creation is closed until a released app syncs private folders (PRIVATE_FOLDERS_UNAVAILABLE_MESSAGE). */
-  | 'PRIVATE_FOLDERS_UNAVAILABLE'
   /** 400 (DELETE): `confirm` is not the folder's name. */
   | 'CONFIRMATION_REQUIRED'
   /** 503: a push to the folder is still running. */

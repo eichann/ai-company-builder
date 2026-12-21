@@ -1,7 +1,7 @@
 // One primary colour (design-system.md "Primary actions (P2a, done)"): the shared Button's primary
 // variant, a confirm's main action, the task card's main action and the mail card's buttons paint
 // with the `primary` token set in light and dark — the old accent blue, indigo, blue-600 and black
-// are gone. The two "proceed anyway" buttons that turned red in P1a are not danger-coloured.
+// are gone. The "proceed anyway" button that turned red in P1a is not danger-coloured.
 // Computed colours compared with the token's own value on <html>, not class names.
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
@@ -71,22 +71,6 @@ for (const theme of ['light', 'dark'] as const) {
       const proceed = page.getByRole('alertdialog').getByRole('button', { name: 'バックアップに保存して進める' })
       await expectPrimary(page, proceed)
       expect(await background(proceed)).not.toBe(await token(page, 'danger'))
-    })
-
-    test('「それでも作成する」 is an ordinary button beside the dialog\'s primary 「作成」, not a danger', async ({ page }) => {
-      await open(page, 'private-folders', theme, { state: 'outdated', role: 'admin' })
-      await page.getByRole('button', { name: '新しいフォルダ…' }).click()
-      const dialog = page.getByRole('dialog', { name: '新しいフォルダ' })
-      await dialog.getByRole('textbox', { name: '名前' }).fill('面談')
-      await dialog.getByRole('radio', { name: '非公開' }).click()
-      await dialog.getByRole('button', { name: '非公開フォルダを作成' }).click()
-      const anyway = dialog.getByRole('button', { name: 'それでも作成する' })
-      await expect(anyway).toBeVisible()
-      const fill = await background(anyway)
-      expect(fill).not.toBe(await token(page, 'danger'))
-      expect(fill).not.toBe(await token(page, 'primary'))
-      // The dialog keeps exactly one primary: 「非公開フォルダを作成」.
-      expect(await background(dialog.getByRole('button', { name: '非公開フォルダを作成' }))).toBe(await token(page, 'primary'))
     })
   })
 }

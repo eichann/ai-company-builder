@@ -12,7 +12,7 @@
 //   jobs:feedback             a correction of a set watch's judgement (［まだ早かった］ / ［作ってもらう］, 4b-4 PR6)
 
 import {
-  APP_JOB_SCHEMAS, JOBS_OFFLINE_TEXT, JOBS_SERVER_TOO_OLD_TEXT, appReadsJobDefinition,
+  APP_JOB_SCHEMAS, JOBS_OFFLINE_TEXT, appReadsJobDefinition,
   type JobActionResult, type JobFeedbackResult, type JobsFailure, type MyJob, type MyJobOccurrence, type MyJobOccurrencesResult, type MyJobsResult, type MyOutsideWork, type MyOutsideWorksResult, type WatchChoicesResult,
 } from '../../../shared/jobs'
 import {
@@ -208,10 +208,6 @@ export function createJobsApi(deps: JobsDeps) {
       const list = await call(`${company(companyId)}/jobs`, 'GET')
       if (!ok(list)) return failure('list', list)
       const views = (list.json!.data as { jobs?: unknown }).jobs
-      // A server before PR 4 answers no `you`: saying 「ありません」 would be a guess, so say what is missing.
-      if (Array.isArray(views) && views.some(j => j && typeof j === 'object' && !('you' in j))) {
-        return { success: false, offline: false, code: 'SERVER_TOO_OLD', error: JOBS_SERVER_TOO_OLD_TEXT }
-      }
       // The member's own first (an owner / admin's list holds every job), then details only for what waits for them.
       const out = (Array.isArray(views) ? views as JobView[] : [])
         .filter(j => isJobId(j?.id) && j.state !== 'retired')

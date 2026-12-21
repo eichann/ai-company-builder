@@ -74,7 +74,6 @@ function NewFolderForm({ companyId, meId, parentRel, placeLabel, insidePrivate, 
   const [busy, setBusy] = useState(false)
   const [nameError, setNameError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [outdated, setOutdated] = useState<{ members: string[]; canForce: boolean } | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
 
 
@@ -117,8 +116,8 @@ function NewFolderForm({ companyId, meId, parentRel, placeLabel, insidePrivate, 
   const invalid = isPrivate && trimmed !== '' && !isValidFolderName(trimmed)
   const canSubmit = trimmed !== '' && !invalid && !busy
 
-  const submit = async (force = false) => {
-    if (!canSubmit && !force) return
+  const submit = async () => {
+    if (!canSubmit) return
     setError(null)
     setNameError(null)
     if (!isPrivate) {
@@ -138,12 +137,10 @@ function NewFolderForm({ companyId, meId, parentRel, placeLabel, insidePrivate, 
         name: trimmed,
         viewers: viewerIds,
         ...(editorsMode === 'specific' ? { editors: editors.filter(id => viewerIds.includes(id)) } : {}),
-        ...(force ? { force: true } : {}),
       })
       if (res.success) { onCreatedPrivate(res, trimmed); return }
       if (res.offline) setError(OFFLINE_REASON)
       else if (res.code === 'FOLDER_NAME_UNAVAILABLE') setNameError(res.error)
-      else if (res.code === 'OUTDATED_CLIENTS') setOutdated({ members: res.outdatedMembers ?? [], canForce: !!res.canForce })
       else setError(describeCreateError(res))
     } finally {
       setBusy(false)
@@ -288,16 +285,6 @@ function NewFolderForm({ companyId, meId, parentRel, placeLabel, insidePrivate, 
             </>
           )}
 
-          {outdated && (
-            <Callout
-              tone="warning"
-              title="アプリの更新が必要なメンバーがいます"
-              action={outdated.canForce ? <Button size="sm" onClick={() => { setOutdated(null); void submit(true) }} disabled={busy}>それでも作成する</Button> : undefined}
-            >
-              次のメンバーは古いアプリを使っているため、非公開フォルダを扱えません：{outdated.members.join('、') || '不明'}。
-              {outdated.canForce ? '' : '先にアプリを更新してもらうか、管理者に作成を依頼してください。'}
-            </Callout>
-          )}
           {error && <Callout tone={error === OFFLINE_REASON ? 'offline' : 'danger'}>{error}</Callout>}
         </div>
 
@@ -320,7 +307,6 @@ function describeCreateError(res: Extract<CreatePrivateFolderResult, { success: 
     case 'PARENT_NOT_FOUND': return 'この場所はまだサーバーにありません。先に同期してから作成してください。'
     case 'ALREADY_PRIVATE': return '非公開フォルダの中に作るフォルダは、自動的に非公開になります。'
     case 'INVALID_MEMBERS': return '見られる人の選び方に問題があります。画面を開き直してから選び直してください。'
-    case 'FORCE_NOT_ALLOWED': return '古いアプリのメンバーがいるときに作成できるのは、オーナーと管理者だけです。'
   }
   if (res.status === 403) return NOT_ALLOWED_REASON
   if (res.status === 400 && /invalid folder name/i.test(res.error)) return 'フォルダ名に使えない文字が含まれています。日本語・英数字・「.」「_」「-」が使えます。'

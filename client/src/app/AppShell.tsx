@@ -207,10 +207,10 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     const left = departments.filter(d => d.folder && !isDownloaded(d.folder)).map(d => d.folder)
     return left.length > 0 ? new Set(left) : undefined
   }, [departments, isDownloaded])
-  // An older server without `/me/affiliation` only: the home department's kind from the task list's kinds.
+  // 所属 not readable: the company's own 案件・プロジェクト kind from the task list's kinds.
   const bundleKinds = taskList.data?.bundleKinds
-  const olderBundleKind = useCallback((folder: string | null) => departmentBundleKind(bundleKinds, folder), [bundleKinds])
-  const workPlaces = useAffiliationPlaces(currentCompany?.id, departments, departmentsLoading ? 'loading' : departmentsError ? 'failed' : 'ready', isDownloaded, olderBundleKind)
+  const unreadBundleKind = useCallback(() => departmentBundleKind(bundleKinds, null), [bundleKinds])
+  const workPlaces = useAffiliationPlaces(currentCompany?.id, departments, departmentsLoading ? 'loading' : departmentsError ? 'failed' : 'ready', isDownloaded, unreadBundleKind)
   const { mine: myDepartments, homeFolder, bundleKind: deptBundleKind } = workPlaces
   // The Skill tab's list and the dialogs' choices, from one answer (design §3-4, Codex review).
   const skillPlaces = useMemo(() => skillPlacesOf(workPlaces.onThisPc), [workPlaces.onThisPc])
