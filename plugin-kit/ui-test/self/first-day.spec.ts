@@ -25,7 +25,7 @@ function withEmptyList(code: string): { status: number | null; said: string } {
 
 for (const [what, code, says] of [
   ['真っ白な画面', "app.setAttribute('aria-busy', 'false'); app.replaceChildren()", '画面が真っ白です'],
-  ['読み込み中のまま終わらない画面', '', '「読み込み中」（aria-busy）のまま終わりません'],
+  ['読み込み中のまま終わらない画面', "document.body.setAttribute('aria-busy', 'true'); app.setAttribute('aria-busy', 'false')", '「読み込み中」（aria-busy）のまま終わりません'],
   ['記録がある前提で落ちる画面', "app.setAttribute('aria-busy', 'false'); answer.data.records[0].title", '画面でエラーが出ました'],
 ] as const) {
   test(`記録がまだない会社での${what}は、記録のある見本では通っても落ちる`, () => {
@@ -46,4 +46,14 @@ test('見出しとボタンだけの画面は「確かめてください」と�
   expect(r.said).not.toContain('[demo]')
   // Nor the specs of the run it was started from (this file among them): it would run itself without end.
   expect(r.said).not.toContain('[plugin]')
+})
+
+test('読み込み中を1秒見せてから出す画面は、待って通す。印のない「読み込んで…」のままなら「確かめてください」と出す', () => {
+  test.setTimeout(90_000)
+  const slow = withEmptyList("setTimeout(() => { app.setAttribute('aria-busy', 'false'); app.replaceChildren('案件はまだありません') }, 1500)")
+  expect(slow.status, slow.said).toBe(0)
+  expect(slow.said).not.toContain('確かめてください')
+  const left = withEmptyList("app.setAttribute('aria-busy', 'false')")
+  expect(left.status, left.said).toBe(0)
+  expect(left.said).toContain('のままです。読み込みが終わっているか')
 })

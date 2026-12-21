@@ -37,9 +37,7 @@ for (const slot of slotsOf(onTheFirstDay(loadPlugin(dir, data)))) {
       const kit = await watch(page, server)
       const body = (await kit.open(slot.id)).locator('body')
       await kit.settle()
-      expect(kit.problems(), '記録がまだない会社で、画面でエラーが出ました').toEqual([])
-      expect(strayEmptyValues(await body.innerText())).toEqual([])
-      const shown = await body.evaluate(b => {
+      const look = () => body.evaluate(b => {
         const seen = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
         // What is left without the headings and the things to press: does the screen say anything to who opens it?
         const words = document.createTreeWalker(b, NodeFilter.SHOW_TEXT)
@@ -50,13 +48,19 @@ for (const slot of slotsOf(onTheFirstDay(loadPlugin(dir, data)))) {
         }
         return {
           blank: (b as HTMLElement).innerText.trim() === '' && !Array.from(b.querySelectorAll('input, textarea, img, svg, canvas')).some(seen),
-          loading: Array.from(b.querySelectorAll('[aria-busy=true]')).some(seen),
-          said: said !== '',
+          loading: [b, ...Array.from(b.querySelectorAll('[aria-busy=true]'))].some(e => e.getAttribute('aria-busy') === 'true' && seen(e)),
+          said,
         }
       })
+      // The last answer is in, but the screen may still be drawing it.
+      let shown = await look()
+      for (const until = Date.now() + 10_000; (shown.blank || shown.loading) && Date.now() < until; shown = await look()) await page.waitForTimeout(200)
+      expect(kit.problems(), '記録がまだない会社で、画面でエラーが出ました').toEqual([])
+      expect(strayEmptyValues(await body.innerText())).toEqual([])
       expect(shown.blank, '記録がまだない会社では、画面が真っ白です。まだ何もないことと、最初に何をすればよいかを出してください').toBe(false)
       expect(shown.loading, '記録がまだない会社では、画面が「読み込み中」（aria-busy）のまま終わりません').toBe(false)
-      if (!shown.said) console.log(`確かめてください: 記録がまだない会社の ${slot.label} には、見出しとボタンのほかに文がありません。最初に何をすればよいかが分かるか、見てください`)
+      if (/^(?:読み込|よみこ|loading)/i.test(shown.said)) console.log(`確かめてください: 記録がまだない会社の ${slot.label} は「${shown.said.slice(0, 30)}」のままです。読み込みが終わっているか、見てください`)
+      if (shown.said === '') console.log(`確かめてください: 記録がまだない会社の ${slot.label} には、見出しとボタンのほかに文がありません。最初に何をすればよいかが分かるか、見てください`)
     } finally { await server.close() }
   })
 }
