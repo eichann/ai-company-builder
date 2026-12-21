@@ -45,7 +45,7 @@ hands:
 ui:
 `]])
   edit('types/work_entry.md', [
-    ['  work_date: {', '  memo:      { label: メモ, kind: text, source: server }\n  detail:    { label: くわしく, kind: long_text, source: server }\n  kind_of:   { label: 種類, kind: choice, options: [making, meeting], source: server }\n  started:   { label: 始めた時刻, kind: datetime, source: server }\n  work_date: {'],
+    ['  work_date: {', '  memo:      { label: メモ, kind: text, source: server }\n  detail:    { label: くわしく, kind: long_text, source: server }\n  checked_by: { label: 確かめた人, kind: person, source: server, on_create: refuse }\n  kind_of:   { label: 種類, kind: choice, options: [making, meeting], source: server }\n  started:   { label: 始めた時刻, kind: datetime, source: server }\n  work_date: {'],
     ['actions:\n', `actions:
   fix_all:   { label: 直す, from: [recorded], who: [member], args: { memo: text, detail: long_text, kind_of: choice, started: datetime, work_date: date }, via: [screen, plugin] }
   fix_some:  { label: 一部だけ直す, from: [recorded], who: [member], args: { memo: text, work_date: date }, optional: [memo, work_date], via: [screen, plugin] }

@@ -586,3 +586,57 @@ describe('an action whose arguments may be left out (`optional`)', () => {
     expect(r.value.entry.changes.map((c: Json) => c.field)).toEqual(['state'])
   })
 })
+
+/** The type in force from here on: `field` marked `on_create: refuse`, as a later version of the plugin's type says it. */
+async function markNotOnCreate(company: string, field: string): Promise<void> {
+  const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+  const { canonicalTypeJson } = await import('../../../shared/core/record-types')
+  const records = sqliteCompanyData(db).forCompany(company).records
+  const def = services.records.typeOf({ companyId: company, userId: member.userId, role: 'member' }, 'deal')
+  const next = { ...def, version: def.version + 1, fields: { ...def.fields, [field]: { ...def.fields[field], onCreate: 'refuse' } } }
+  records.insertTypeVersion({ name: 'deal', version: next.version, definition: canonicalTypeJson(next), source: 'plugin', commitSha: null, createdAt: ts() })
+}
+
+describe('作る時に入れられない欄（on_create: refuse）は、どの入口から作っても断る', () => {
+  const deals = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n as number
+  const body = (fields: Json) => ({ type: 'deal', title: '作る時の欄', folder: '企画部', fields: { assignee: member.userId, ...fields } })
+  const NO = { code: 'FIELD_NOT_ON_CREATE', error: expect.stringContaining('段階') }
+  let token: string
+  const ways: Record<string, (fields: Json) => Promise<{ status: number; body: Json }>> = {
+    '本体の画面': fields => call(member.userId, `/api/companies/${CO}/records/item`, body(fields)),
+    '相談の AI': async fields => {
+      currentUser.id = null
+      const res: Response = await app.request('/api/records-ai/item', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body(fields)) })
+      return { status: res.status, body: await res.json() as Json }
+    },
+    '直接の呼び出し（owner でも）': async fields => { const r = services.recordEngine.create(owner, { kind: 'human' }, body(fields)); return { status: r.ok ? 201 : 400, body: r.ok ? {} : r.body } },
+  }
+  beforeAll(async () => {
+    db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('pb-d-plan', CO, '企画部', '企画部', ts(), ts())
+    const issued = await call(member.userId, `/api/companies/${CO}/me/record-tokens`, { conversationId: 'conv-on-create', agent: 'claude-code', scope: 'act', memberTurn: true })
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201)
+    token = issued.body.data.token
+  })
+
+  it('印の前は入れられる（今ある型は変わらない）。印の後は、値でも空でも作成ごと断り、入れなければ作れる', async () => {
+    for (const [way, make] of Object.entries(ways)) { const r = await make({ stage: 'proposal' }); expect(r.status, `${way} ${JSON.stringify(r.body)}`).toBe(201) }
+    await markNotOnCreate(CO, 'stage')
+    const before = deals()
+    for (const [way, make] of Object.entries(ways)) {
+      for (const stage of ['proposal', null]) {
+        const r = await make({ stage })
+        expect(r.status, way).toBe(400)
+        expect(r.body, way).toMatchObject(NO)
+      }
+    }
+    expect(deals()).toBe(before)
+    for (const [way, make] of Object.entries(ways)) expect((await make({ next_step: '電話' })).status, way).toBe(201)
+  })
+
+  it('作った後は、型の操作で入れられる', async () => {
+    const made = services.recordEngine.create(member, { kind: 'human' }, body({}))
+    const r = await bridge(member, 'records.act', { recordId: made.value.record.id, action: 'pick_stage', expectedVersion: 1, args: { stage: 'quote' } })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.value.record.fields.stage).toBe('quote')
+  })
+})

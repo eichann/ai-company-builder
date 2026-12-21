@@ -692,3 +692,24 @@ describe('arguments that may be left out (`optional`)', () => {
     expect(errors('args: { assignee: person }, notify: [assignee], optional: [assignee]').join()).toContain('optional に、hand_to・notify')
   })
 })
+
+describe('a field not given when a record is made (`on_create: refuse`)', () => {
+  const parse = (field: string, version = 1) => parseTypeFile('visit', `---\nlabel: 訪問\nversion: ${version}\nstorage: server\nfields:\n  title: { label: 件名, kind: text, source: file }\n  level: { label: 段階, ${field} }\nstates: [open]\n---\n`)
+  const def = (field: string, version = 1) => { const r = parse(field, version); if (!r.ok) throw new Error(r.errors.join('\n')); return r.definition }
+
+  it('is one word on a server field; absent from the definition when not written', () => {
+    expect(def('kind: text, source: server, on_create: refuse').fields.level.onCreate).toBe('refuse')
+    expect('onCreate' in def('kind: text, source: server').fields.level).toBe(false)
+    for (const bad of ['kind: text, source: server, on_create: allow', 'kind: text, source: server, on_create: true', 'kind: text, source: file, on_create: refuse']) {
+      const r = parse(bad)
+      expect(r.ok ? '' : r.errors.join(), bad).toContain('on_create')
+    }
+  })
+
+  it('may be added by a later version, and never taken away (a company\'s own extension included)', () => {
+    const open = def('kind: text, source: server'), closed = def('kind: text, source: server, on_create: refuse', 2)
+    expect(compareTypeDefinitions(open, closed)).toMatchObject({ changed: true, breaking: [], versionProblem: null })
+    expect(compareTypeDefinitions(closed, { ...open, version: 3 }).breaking.join()).toContain('on_create')
+    expect(companyExtensionConflicts({ ...open, version: 9 }, closed).join()).toContain('on_create')
+  })
+})
