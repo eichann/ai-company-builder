@@ -16,9 +16,9 @@ const BASE = '/__plugin/slots-sample/0.1.0/ui/'
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css' }
 const SHOTS = process.env.PLUGIN_SLOTS_SHOTS
 
-async function servePackage(page: Page) {
+async function servePackage(page: Page, manifest = (text: string) => text) {
   const network: string[] = []
-  await page.route('**/__fixture/slots-sample/plugin.yaml', route => route.fulfill({ status: 200, contentType: 'text/plain', body: fs.readFileSync(path.join(FIXTURE, 'plugin.yaml'), 'utf8') }))
+  await page.route('**/__fixture/slots-sample/plugin.yaml', route => route.fulfill({ status: 200, contentType: 'text/plain', body: manifest(fs.readFileSync(path.join(FIXTURE, 'plugin.yaml'), 'utf8')) }))
   await page.route('**/__plugin/**', async route => {
     const url = new URL(route.request().url())
     const name = url.pathname.startsWith(BASE) ? url.pathname.slice(BASE.length) : ''
@@ -95,5 +95,20 @@ test('the four slots show the plugin\'s screens where it declared them, and none
   await expect(page.getByText('企画の資料にする')).toHaveCount(0)
 
   expect(network).toEqual([])
+  expectNoPageErrors(state)
+})
+
+test('a plugin that needs a later app keeps its places, each saying that the app needs an update; no frame runs', async ({ page }) => {
+  await servePackage(page, text => text.replace('bridge: 1', 'bridge: 1\n  app: 2'))
+  const state = await openPreview(page, 'plugin-slots')
+  const says = 'この画面を使うには、ACB アプリの更新が要ります。'
+  await expect(page.getByRole('region', { name: '構成' })).toContainText(says)
+  await page.getByRole('button', { name: /番組/ }).click()
+  await expect(page.getByText(says)).toHaveCount(2)
+  await page.getByRole('button', { name: 'ファイル' }).click()
+  await page.getByRole('button', { name: '台本.pdf' }).click({ button: 'right' })
+  await page.getByText('企画の資料にする').click()
+  await expect(page.getByRole('dialog', { name: '企画の資料にする' })).toContainText(says)
+  await expect(page.locator('iframe')).toHaveCount(0)
   expectNoPageErrors(state)
 })

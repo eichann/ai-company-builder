@@ -15,6 +15,7 @@ let report: (line: string) => void = () => {}
 installElectronAPI({
   callPluginBridge: async (companyId, plugin, op, args) => {
     report(`main ${companyId} ${plugin.id}@${plugin.version} ${op} ${JSON.stringify(args)}`)
+    if (op === 'approvals.approve') return { ok: false, error: { code: 'UNKNOWN_OP', message: 'unknown op' } }
     return { ok: true, data: { total: 0, records: [] } }
   },
 })

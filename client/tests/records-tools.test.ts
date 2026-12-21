@@ -37,14 +37,14 @@ const TASK = TYPES.find(t => t.name === 'task')!
 
 interface Seen { url: string; method: string; headers: Record<string, string>; body?: string }
 
-function fakeServer(scope: 'read' | 'act') {
+function fakeServer(scope: 'read' | 'act', types = TYPES) {
   const seen: Seen[] = []
   const fetch = (async (url: string, init: RequestInit) => {
     seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string>, body: init.body as string | undefined })
     const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
     if (url.endsWith('/me/record-tokens')) return json(201, { token: 'acb_rec_co.' + 'a'.repeat(64), tokenId: 'tok-1', scope, expiresAt: 'x' })
     if (url.includes('/me/record-tokens/')) return json(200, { revoked: true })
-    if (url.endsWith('/api/records-ai/types')) return json(200, { types: TYPES.map(definition => ({ definition, source: 'core', versions: [1] })) })
+    if (url.endsWith('/api/records-ai/types')) return json(200, { types: types.map(definition => ({ definition, source: 'core', versions: [1] })) })
     return json(200, { ok: true })
   }) as unknown as typeof globalThis.fetch
   const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['better-auth.session_token=SECRET.sig'], fetch })
@@ -104,6 +104,16 @@ test('service-owned types: records_create never offers them, approvals / message
   assert.deepEqual(decision.request({ folder: '営業部', title: 't', why: 'w', source: 's' }), { method: 'POST', path: '/decisions', body: { folder: '営業部', title: 't', why: 'w', source: 's' } })
   const read = await createRecordTools((await fakeServer('read').api.openTurn('co', { conversationId: 'c', agent: 'codex', scope: 'read' }))!)
   assert.ok(!read!.specs.some(s => s.name === 'decisions_record'))
+})
+
+test('records_create tells the AI which fields a type sets only later (`on_create: refuse`), and says nothing when there is none', async () => {
+  const words = async (types: typeof TYPES) => {
+    const access = await fakeServer('act', types).api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' })
+    return (await createRecordTools(access!))!.specs.find(s => s.name === 'records_create')!.description
+  }
+  const later = TYPES.map(t => (t.name === 'task' ? { ...t, fields: { ...t.fields, checked_by: { label: '確かめた人', kind: 'text', source: 'server', onCreate: 'refuse' } } as typeof t.fields } : t))
+  assert.match(await words(later), /作る時に入れられない欄.*task\.checked_by。/)
+  assert.doesNotMatch(await words(TYPES), /作る時に入れられない欄|Never give these fields/)
 })
 
 test('decisions_record: a decision of a meeting for its attendees goes without a folder (the server refuses one there)', async () => {

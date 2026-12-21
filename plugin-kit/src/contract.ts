@@ -41,7 +41,7 @@ export { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, PLUGIN
 export type { PluginBridgeOp } from '../../shared/types/plugin-bridge'
 export type { RecordSummary, RecordDetail, RecordLinkView, RecordQueryResult } from '../../shared/types/records'
 export { bridgeArgKeys, bridgeArgsProblem, bridgeArgsRefusal } from '../../shared/types/plugin-bridge-args'
-export { BRIDGE_OPS, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
+export { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
 export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
@@ -52,3 +52,8 @@ export { isSystemOnly } from '../../shared/core/record-types'
 export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../shared/core/core-types'
 export { featuresFrom, toolAllowed } from '../../shared/core/features'
 export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'
+
+import { BRIDGE_LOCAL_OPS as LOCAL } from '../../client/shared/plugin-bridge-ops'
+import { PLUGIN_BRIDGE_OPS as SERVER } from '../../shared/types/plugin-bridge'
+/** Every op a screen may call: the server's, and the app's own. */
+export const BRIDGE_OPS: readonly string[] = [...SERVER, ...LOCAL]

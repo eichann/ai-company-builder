@@ -136,8 +136,8 @@ export type BridgeReply = { id: BridgeCallId } & PluginBridgeAnswer
 
 /**
  * Read one message from the frame: `{ id, op, args }` and nothing else, the
- * op one of bridge 1's, the arguments exactly its shape
- * (`parseBridgeCall`, `plugin-bridge-ops.ts`).
+ * arguments what JSON carries unchanged (`parseBridgeCall`, `plugin-bridge-ops.ts`);
+ * the op and its arguments are the server's to judge.
  */
 export function parseBridgeMessage(data: unknown): BridgeEnvelope {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, id: null, code: BRIDGE_ERROR.badRequest, message: 'message must be { id, op, args }' }

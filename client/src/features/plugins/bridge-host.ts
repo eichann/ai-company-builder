@@ -9,19 +9,23 @@
  * - Only messages on that port are read; the window's own `message` events
  *   are never listened to, so `parent.postMessage` from the frame reaches
  *   nothing.
- * - Each message is read with `parseBridgeMessage` (bridge 1's ops, exactly
- *   their keys); refused ones are answered with the reason and go nowhere.
- *   `ui.open` is the core screen's (`open`); every other op goes to main
+ * - Each message is read with `parseBridgeMessage` (its shape, not the
+ *   server's ops); refused ones are answered with the reason and go nowhere.
+ *   `ui.*` ops are the core screen's (`open`); every other op goes to main
  *   (`call`), which adds the session — the frame never sees it.
+ * - An op the app or the server does not have is told to the screen's place
+ *   (`onMissing`), so the person reads that an update is needed.
  * - At most `maxInFlight` calls at once (`BUSY` beyond).
  */
-import { BRIDGE_ERROR, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, isAppOp, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 
 /** What the host needs of the frame's window: only `postMessage`. */
 export interface FrameTarget {
   postMessage(message: unknown, targetOrigin: string, transfer: Transferable[]): void
 }
+
+export type MissingOp = 'app' | 'server'
 
 export interface BridgeHostDeps {
   /** A server operation, sent through main (`plugins:bridge`). */
@@ -30,6 +34,8 @@ export interface BridgeHostDeps {
   open: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
   /** Where the frame is shown, handed once in the hello (A6). */
   context?: BridgeFrameContext
+  /** The screen called an op this app (a `ui.*` one) or the server does not have. */
+  onMissing?: (where: MissingOp) => void
   maxInFlight?: number
 }
 
@@ -49,6 +55,7 @@ export function createBridgeHost(deps: BridgeHostDeps) {
   async function onMessage(data: unknown): Promise<void> {
     const envelope = parseBridgeMessage(data)
     if (!envelope.ok) {
+      if (envelope.code === BRIDGE_ERROR.unknownOp && isAppOp((data as { op?: unknown }).op)) deps.onMissing?.('app')
       if (envelope.id !== null) reply(envelope.id, { ok: false, error: { code: envelope.code, message: envelope.message } })
       return
     }
@@ -59,7 +66,8 @@ export function createBridgeHost(deps: BridgeHostDeps) {
     inFlight++
     try {
       const { call } = envelope
-      const answer = call.op === 'ui.open' ? await deps.open(call.args) : await deps.call(call.op, call.args)
+      const answer = call.to === 'app' ? await deps.open(call.args) : await deps.call(call.op, call.args)
+      if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
       reply(envelope.id, answer)
     } catch {
       reply(envelope.id, { ok: false, error: { code: BRIDGE_ERROR.failed, message: 'the call failed' } })
