@@ -127,7 +127,7 @@ export async function upgradeTest(o: UpgradeOptions): Promise<boolean> {
       check(`${c.file} を ${v2} で行ったあとの記録が、戻しても変わらない`, failure ? [`${v2} でも通らないケースです: ${failure}`] : await goBack())
     }
     check(`前からのやり方（ケース ${old.length} 件）が、戻したあとの ${v1} でも通る`, await lostWays(w, old, v1, async () => { await change(v2); await change(v1) }))
-    say('note', '戻しても型の定義は新しい版のままです（本体の決まり）。だから、前からの操作に引数を足すと、戻しても直りません')
+    say('note', '戻しても型の定義は新しい版のままです（本体の決まり）。だから、前からの操作に必須の引数を足すと、戻しても直りません')
   } finally { await w.close() }
   const outside = w.refusedOutside()
   check('この PC の外へつなごうとしていない', outside)

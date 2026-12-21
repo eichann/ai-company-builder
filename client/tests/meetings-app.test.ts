@@ -13,6 +13,8 @@
  *   value it does not know), and a series shows three choices only when the server keeps three;
  * - 「社外の人がいる会議だけ」 is suggested only to a member who never chose and starts at 自動では読まない
  *   (D1-1), and picking 「全部」 says once per PC that past per-series 読まない are gone (D1-4);
+ * - 「会議で分かったこと」 is what the server shows this member: nothing, quietly, where it answers 403 / 404 (not one of
+ *   the meeting's people, an admin included, or an older server); a press goes at the list shown;
  * - the members-only meeting's 見られる人 is 「参加者のうち ACB の人 N人・招待した人 N人」, and linking a
  *   meeting to a 案件 says who will then see part of it.
  */
@@ -220,4 +222,39 @@ test('picking 「全部」 says once on this PC that past per-series 読まな�
   assert.equal(showsAutoReadAllHint('outside', 'all', false), true)
   assert.equal(showsAutoReadAllHint('off', 'all', true), false)
   assert.equal(showsAutoReadAllHint('off', 'outside', false), false)
+})
+
+test('「会議で分かったこと」: only what the server answers this member; not shown them, or an older server, is nothing and no error', async () => {
+  const seen: Array<{ url: string; method: string; body?: string }> = []
+  let answer: { status: number; body: unknown } = { status: 200, body: {} }
+  const fetch = (async (url: string, init: RequestInit) => {
+    if (url.endsWith('/api/me')) return new Response(JSON.stringify({ data: { id: 'u-me' } }), { status: 200 })
+    seen.push({ url, method: init.method ?? 'GET', body: init.body as string | undefined })
+    return new Response(JSON.stringify(answer.body), { status: answer.status })
+  }) as unknown as typeof globalThis.fetch
+  const api = createMeetingsApi({ baseUrl: () => 'https://acb.example', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
+  const item = (id: string, text: string | null, name: string | null) => ({ id, text, quote: '言葉', saidBy: name ? { name, readBy: 'ai', checked: false } : null })
+
+  answer = { status: 200, body: { data: {
+    recordId: ID, speakersShown: true, version: 'v1', items: [item('f1', '分かったこと', '田村'), item('f2', null, null)],
+    hidden: [{ id: 'f3', by: 'u-me', at: 't', text: '私が隠した' }, { id: 'f4', by: 'u-other', at: 't', text: null }],
+  } } }
+  const mine = await api.findings('co', ID)
+  assert.deepEqual(mine, { success: true, findings: {
+    items: [{ id: 'f1', text: '分かったこと', quote: '言葉', saidBy: '田村' }], version: 'v1',
+    hidden: [{ id: 'f3', mine: true, by: 'u-me', text: '私が隠した' }, { id: 'f4', mine: false, by: 'u-other', text: null }],
+  } })
+  assert.deepEqual(await api.pressFindings('co', ID, 'hide', 'v1', 'f1'), mine)
+  assert.deepEqual(seen.at(-1), { url: `https://acb.example/api/companies/co/me/minutes/item/${ID}/findings/hide`, method: 'POST', body: JSON.stringify({ version: 'v1', finding: 'f1' }) })
+
+  answer = { status: 200, body: { data: { recordId: ID, speakersShown: false, version: null, hidden: null, items: [item('f1', '分かったこと', null)] } } }
+  assert.deepEqual(await api.findings('co', ID), { success: true, findings: { items: [{ id: 'f1', text: '分かったこと', quote: '言葉', saidBy: null }], hidden: null, version: null } })
+  for (const status of [403, 404]) {
+    answer = { status, body: { error: 'x' } }
+    assert.deepEqual(await api.findings('co', ID), { success: true, findings: null })
+  }
+  answer = { status: 500, body: null }
+  assert.equal((await api.findings('co', ID)).success, false)
+  answer = { status: 409, body: { error: '見ている間に内容が変わりました。', code: 'FINDINGS_CHANGED' } }
+  assert.deepEqual(await api.pressFindings('co', ID, 'put-back', 'v1', 'all'), { success: false, error: '見ている間に内容が変わりました。', changed: true })
 })

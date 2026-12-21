@@ -721,7 +721,7 @@ test('金額と数：読み方', async ({ sheet }) => {
   expect(await read('number', '１，２００．５')).toEqual({ value: 1200.5 })
   expect((await read('number', '3万円')).error).toBeTruthy()
   // Never another number than the one written.
-  for (const [kind, text] of [['number', '９００７１９９２５４７４０９９３'], ['number', '9'.repeat(400)], ['number', '1.2345678901234567'], ['money', '9'.repeat(310)], ['money', '0.00001円'], ['money', '1.00005万円']] as const) expect((await read(kind, text)).error, text).toBeTruthy()
+  for (const [kind, text] of [['number', '９００７１９９２５４７４０９９３'], ['number', '9'.repeat(400)], ['number', '1.2345678901234567'], ['money', '9'.repeat(310)], ['money', '0.00001円'], ['money', '1.00005万円'], ['money', '999999999999999万円'], ['number', `0.${'0'.repeat(400)}1`]] as const) expect((await read(kind, text)).error, text).toBeTruthy()
   expect(await read('money', '1.2300円', { unit: '万円' })).toHaveProperty('error')
   expect(await read('money', '0.29万円')).toEqual({ value: 2900 })
   expect(await read('number', '.05')).toEqual({ value: 0.05 })
@@ -783,6 +783,12 @@ test('選ぶ欄：選んだら保存する。もう選べない値も、開い�
   await field(sheet).selectOption('u2')
   await expect(words(sheet)).toHaveText('担当 二')
   expect(await sent(sheet)).toEqual(['v1 "u2"'])
+  // Two that read the same but are not.
+  await editPage(sheet, { id: 'z', kind: 'choice', value: 1, options: [{ value: 1, label: '旧' }, { value: '1', label: '新' }] })
+  await words(sheet).click()
+  await field(sheet).selectOption({ label: '新' })
+  expect(await sent(sheet)).toEqual(['v1 "u2"', 'v1 "1"'])
+  await sheet.evaluate(() => { window.pressed.pop() })
   // What must be there cannot be emptied, and one that is still empty can be opened and left.
   await editPage(sheet, { id: 'r', kind: 'choice', required: true, value: null, options: ['a'] })
   await words(sheet).click()
@@ -904,16 +910,62 @@ test('打っている間は、その行を今の場所に置いたままにし�
 
 test('欄を出るために押したボタンは、並べ替えで逃げない', async ({ sheet }) => {
   await editTable(sheet, 20)
+  const next = sheet.locator('tr[data-record="d3"] button', { hasText: '進める' })
+  // Measured again with the field open (another width of the window): the field asks for no room of its own.
+  const wide = (width: number) => sheet.setViewportSize({ width, height: 700 }).then(() => frames(sheet))
+  await wide(860)
+  const closed = (await next.boundingBox())!.x
+  await wide(900)
   await sheet.getByRole('button', { name: /^案件 0の金額/ }).click()
   await sheet.getByLabel('案件 0の金額').fill('99999')
-  const go = (await sheet.locator('tr[data-record="d3"] button', { hasText: '進める' }).boundingBox())!
+  await expect.poll(() => sheet.evaluate(() => document.querySelector<HTMLElement>('.acb-ui-table table')!.style.tableLayout)).toBe('')
+  await wide(860)
+  expect(Math.abs((await next.boundingBox())!.x - closed)).toBeLessThan(2)
+  // The press that opened the field is let go late (a slow machine): that is not this press.
+  await sheet.evaluate(() => { const real = window.setTimeout; window.setTimeout = ((run: () => void, ms = 0) => real(run, ms || 30)) as typeof window.setTimeout })
+  await sheet.locator('th', { hasText: '案件 5' }).dispatchEvent('pointerdown', { button: 0 })
+  await sheet.locator('th', { hasText: '案件 5' }).dispatchEvent('pointerup')
+  const go = (await next.boundingBox())!
   await sheet.mouse.move(go.x + 5, go.y + 5)
   await sheet.mouse.down()
-  await frames(sheet)
+  await sheet.waitForTimeout(80)
   await sheet.mouse.up()
   expect(await sheet.evaluate(() => window.pressed)).toEqual(['d3'])
-  await frames(sheet)
-  expect((await titles(sheet)).at(-1)).toBe('案件 0')
+  await expect.poll(async () => (await titles(sheet)).at(-1)).toBe('案件 0')
+})
+
+test('欄を開いても列の幅は変わらず、押している間は、長い値で保存されても列が動かない', async ({ sheet }) => {
+  for (const wrap of [false, true]) {
+    await sheet.evaluate(wrap => {
+      const { el, draw, table, edit } = window.acbUi
+      window.now = { memo: 'あ' }
+      window.pressed = []
+      window.t = table({ label: '表', wrap, columns: [
+        { key: 'memo', label: 'メモ', cell: () => edit({ id: `memo ${wrap}`, label: 'メモ', value: window.now.memo, save: (next: unknown) => { window.now.memo = next; window.t.set([{ id: 'a' }]) } }) },
+        { key: 'go', label: '次', cell: () => el('button', { onclick: () => { window.pressed.push('go') } }, '進める') }, { key: 'rest', label: '残り', value: () => 'い'.repeat(12) },
+      ] })
+      window.t.set([{ id: 'a' }])
+      draw(window.app, window.t.el)
+    }, wrap)
+    const next = sheet.getByRole('button', { name: '進める' })
+    const x = async () => (await next.boundingBox())!.x
+    const closed = await x()
+    await words(sheet).click()
+    // The press is over once the columns are free again.
+    const free = () => expect.poll(() => sheet.evaluate(() => document.querySelector<HTMLElement>('.acb-ui-table table')!.style.tableLayout)).toBe('')
+    await free()
+    expect(Math.abs(await x() - closed)).toBeLessThan(2)
+    await field(sheet).fill('とても長いメモを書いて、列が広がるようにする')
+    const pressedAt = (await next.boundingBox())!
+    await sheet.mouse.move(pressedAt.x + 4, pressedAt.y + 6)
+    await sheet.mouse.down()
+    await sheet.waitForTimeout(60)
+    expect(Math.abs(await x() - pressedAt.x)).toBeLessThan(1)
+    await sheet.mouse.up()
+    expect(await sheet.evaluate(() => window.pressed)).toEqual(['go'])
+    // Let go: the words have the room they need (where long words wrap, the field had it already).
+    if (!wrap) await expect.poll(x).toBeGreaterThan(pressedAt.x + 40)
+  }
 })
 
 test('表の中では行の高さが変わらず、直し方の文は全部見える', async ({ sheet }) => {
