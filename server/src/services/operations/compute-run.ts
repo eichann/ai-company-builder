@@ -8,7 +8,7 @@ import { operation } from './operation'
 
 export default operation({
   name: 'compute.run',
-  source: 'records',
+  source: 'compute',
   kind: 'compute',
   surfaces: ['bridge'],
   input: z.object({ name: z.string(), input: z.record(z.string(), z.unknown()).optional() }).strict(),
