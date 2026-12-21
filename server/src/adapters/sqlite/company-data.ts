@@ -24,6 +24,7 @@ import { sqliteRecordMigrationRepository } from './record-migrations'
 import { sqliteScopeRepository } from './scopes'
 import { sqliteSecondOpinionSettingRepository } from './second-opinion'
 import { sqliteMeetingFindingsRepository } from './meeting-findings'
+import { insertOwnContent } from './record-contents'
 import { sqliteMailVisibilityRepository } from './mail-visibility'
 import { sqliteSecurityAlertRepository } from './security-alerts'
 import { sqliteSkillUseRepository } from './skill-uses'
@@ -93,7 +94,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         holdingItems: sqliteHoldingItemRepository(conn, companyId),
         orphanedScopes: gitOrphanedScopeReader(conn, companyId),
         records: sqliteRecordRepository(conn, companyId),
-        meetingFindings: sqliteMeetingFindingsRepository(conn, companyId),
+        meetingFindings: sqliteMeetingFindingsRepository(conn, companyId, c => insertOwnContent(conn, companyId, c)),
         recordMigrations: sqliteRecordMigrationRepository(conn, companyId),
         plugins: sqlitePluginRepository(conn, companyId),
         connectors: sqliteConnectorRepository(conn, companyId),

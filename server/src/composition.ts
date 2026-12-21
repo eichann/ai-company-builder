@@ -891,7 +891,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const coreConnectors = wireCoreConnectors({ ...shared, googleClient, googleConnector })
 
   // Meetings (composition/meetings.ts): the minutes intake (minutes.md), 「同じ…です」's meeting link, 「今日の予定」 (calendar.md).
-  const { minutes, meetingFindings, calendar } = wireMeetings({
+  const { minutes, calendar } = wireMeetings({
     shared, memberships: repos.memberships, serviceRecords, approvals, act: recordEngine.act,
     roleProviders: coreConnectors.roleProviders,
     meetingsOn: featureOn('meetings'),
@@ -1225,7 +1225,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     googleRelay,
     memberOAuth,
     minutes,
-    meetingFindings,
     calendar,
     pluginShelf,
     plugins,

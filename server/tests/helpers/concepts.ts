@@ -143,8 +143,8 @@ export const CONCEPTS: readonly Concept[] = [
   },
   // ── 会議と予定 ──
   {
-    id: 'meetings', label: '会議', area: 'meetings', definition: '会議の出来事と、自動で読む会議の設定。',
-    tables: ['meeting_events', 'meeting_auto_read', 'meeting_auto_series', 'meeting_series_off'],
+    id: 'meetings', label: '会議', area: 'meetings', definition: '会議の出来事と、読んで分かったこと、自動で読む会議の設定。',
+    tables: ['meeting_events', 'meeting_findings', 'meeting_auto_read', 'meeting_auto_series', 'meeting_series_off'],
   },
   // ── 外のサービスとのつなぎ ──
   {
@@ -248,6 +248,7 @@ export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records'
  * adapter named after its service (adapters/sqlite/works.ts → services/works/works.ts → works).
  */
 export const WRITER_AREAS: Readonly<Record<string, Area>> = {
+  'adapters/sqlite/meeting-findings.ts': 'meetings',
   'adapters/sqlite/compute-confirmations.ts': 'operations',
   'adapters/sqlite/cloud-deliveries.ts': 'jobs',
   'adapters/sqlite/member-runners.ts': 'jobs',

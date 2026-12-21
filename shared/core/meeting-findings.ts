@@ -35,24 +35,46 @@ export interface MinutesDocument { kind: 'notes' | 'transcript'; text: string }
 
 const inside = (n: number, min: number, max: number) => n >= min && n <= max
 
-/**
- * The documents' own words, comparable, and the names a transcript's lines start with (「佐藤 健: …」). A line of its own in
- * 【】 is ACB's (a tab's name, 「長いため…省きました」): never the minutes' words, nor is what lies on both sides of it one.
- */
-function wordsOf(documents: readonly MinutesDocument[]): { pieces: string[]; length: number; speakers: string[] } {
-  const parts = documents.flatMap(d => d.text.split(/^【.*】\s*$/m))
-  const names = documents.filter(d => d.kind === 'transcript')
-    .flatMap(d => [...d.text.matchAll(/^([^:：\n]{1,60})[:：]/gm)].map(m => comparableQuote(m[1])))
-    // Times and numbers are not names.
-    .filter(n => n !== '' && !/^[\d\s.\-/]+$/.test(n))
-  return { pieces: parts.map(comparableQuote), length: parts.reduce((n, t) => n + t.length, 0), speakers: [...new Set(names)] }
+/** A line ACB puts into a document it cut: never the minutes' words, nor is what lies on both sides of it one sentence. */
+const CUT_MARK_RE = /^(?:【長いため、ここから先は省きました】|（……ここで .*は、長いため省きました……）)\s*$/m
+
+/** A document's words, comparable; `labels`: where a transcript's 「佐藤 健: 」 are in them. */
+interface Piece { words: string; labels: Array<{ from: number; to: number }> }
+
+function piecesOf(documents: readonly MinutesDocument[]): Piece[] {
+  return documents.flatMap(d => d.text.split(CUT_MARK_RE).map((part): Piece => {
+    const labels: Piece['labels'] = []
+    let words = ''
+    for (const raw of part.split('\n')) {
+      const line = comparableQuote(raw)
+      if (line === '') continue
+      if (words !== '') words += ' '
+      const label = d.kind === 'transcript' ? /^([^:：]{1,60})[:：] ?/.exec(line) : null
+      // Times and numbers are not names.
+      if (label && !/^[\d\s.\-/]+$/.test(label[1])) labels.push({ from: words.length, to: words.length + label[0].length })
+      words += line
+    }
+    return { words, labels }
+  }))
 }
 
-/** The quote without the transcript's 「名前:」 it begins with, whole or cut (「健: …」): the words themselves are what is kept. */
-function withoutSpeaker(quote: string, speakers: readonly string[]): string {
-  const m = /^([^:：]{1,60})[:：]\s*/.exec(quote)
-  const head = m ? comparableQuote(m[1]) : ''
-  return m && head !== '' && speakers.some(s => s.endsWith(head)) ? quote.slice(m[0].length) : quote
+/**
+ * Where the quote is in the minutes, and what of it is kept: itself where it runs over no speaker's name; without the name
+ * it begins in (the words themselves are what is kept); 'speaker' when it runs from one speaker into the next everywhere it
+ * is; null when it is nowhere.
+ */
+function wordsKept(quote: string, pieces: readonly Piece[]): string | 'speaker' | null {
+  const q = comparableQuote(quote)
+  let found: string | 'speaker' | null = null
+  for (const { words, labels } of pieces) {
+    for (let at = words.indexOf(q); at >= 0; at = words.indexOf(q, at + 1)) {
+      const over = labels.filter(l => l.from < at + q.length && l.to > at)
+      if (over.length === 0) return quote
+      if (over.length === 1 && over[0].from <= at && over[0].to < at + q.length) found = quote.slice(over[0].to - at)
+      else found ??= 'speaker'
+    }
+  }
+  return found
 }
 
 function isQuoteAgain(text: string, quote: string): boolean {
@@ -70,26 +92,28 @@ function isQuoteAgain(text: string, quote: string): boolean {
 export function checkFindings(
   items: readonly MeetingFindingInput[], documents: readonly MinutesDocument[], earlier: { count: number; quoteLength: number } = { count: 0, quoteLength: 0 },
 ): { keep: MeetingFindingInput[]; problems: Array<{ index: number; problem: FindingProblem }> } {
-  const { pieces, length, speakers } = wordsOf(documents)
-  const room = Math.min(FINDING_QUOTES_TOTAL_MAX, Math.floor(length * FINDING_QUOTES_SHARE_MAX))
+  const pieces = piecesOf(documents)
+  const room = Math.min(FINDING_QUOTES_TOTAL_MAX, Math.floor(pieces.reduce((n, p) => n + p.words.length, 0) * FINDING_QUOTES_SHARE_MAX))
   let used = earlier.quoteLength
   const keep: MeetingFindingInput[] = []
   const problems: Array<{ index: number; problem: FindingProblem }> = []
   items.forEach((item, index) => {
-    const kept = { ...item, quote: withoutSpeaker(item.quote, speakers) }
-    const quote = comparableQuote(kept.quote)
+    const sized = inside(comparableQuote(item.quote).length, MINUTES_QUOTE_MIN, MINUTES_QUOTE_MAX)
+    const words = sized ? wordsKept(item.quote, pieces) : null
+    const quote = comparableQuote(words ?? '')
     const problem: FindingProblem | null =
       !inside(item.text.length, 1, FINDING_TEXT_MAX) ? 'text-length'
-      : !inside(quote.length, MINUTES_QUOTE_MIN, MINUTES_QUOTE_MAX) ? 'quote-length'
+      : !sized ? 'quote-length'
       : item.saidBy !== null && !inside(item.saidBy.length, 1, FINDING_SPEAKER_MAX) ? 'speaker-length'
-      : !pieces.some(p => p.includes(quote)) ? 'quote-not-found'
+      : words === null ? 'quote-not-found'
+      : words === 'speaker' ? 'speaker-in-quote'
+      : quote.length < MINUTES_QUOTE_MIN ? 'quote-length'
       : isQuoteAgain(comparableQuote(item.text), quote) ? 'quote-in-text'
-      : speakers.some(s => [`${s}:`, `${s}：`, `${s} :`, `${s} ：`].some(label => quote.includes(label))) ? 'speaker-in-quote'
       : earlier.count + keep.length >= FINDINGS_MAX || used + quote.length > room ? 'over-limit'
       : null
     if (problem) { problems.push({ index, problem }); return }
     used += quote.length
-    keep.push(kept)
+    keep.push({ ...item, quote: words as string })
   })
   return { keep, problems }
 }

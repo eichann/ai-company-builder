@@ -624,20 +624,32 @@ describe('the approver loses the record while it is sent (authorization review f
     }
   })
 
-  it('the content erased by an operator: not sent while it was being approved, and the same request asked again is a new one', async () => {
+  it('its content erased by an operator while it is being approved: not sent, in nobody\'s queue, and asked again it is a new request', async () => {
     const { approval } = await aiAsksAmount('1000000001', 1750000)
+    const { createRecordContentErasure } = await import('../../src/services/record-contents')
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteRecordContentEraser } = await import('../../src/adapters/sqlite/record-contents')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const base = { companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: { now: ts, nowMs: () => Date.now() } }
+    const erasure = createRecordContentErasure({
+      ...base, eraser: sqliteRecordContentEraser(db), companyIds: () => [CO],
+      writer: createServiceRecordWriter({ ...base, ids: { newId: () => 'x', newToken: () => 'x' }, isMember: () => true, roleOf: () => 'member', notify: () => {} }),
+    })
     const writes = () => fake.requests.filter(r => r.method === 'PATCH').length
     const n = writes()
     arrival.on = (method, path) => {
       if (method !== 'GET' || !path.endsWith('/deals/1000000001')) return
       arrival.on = null
-      db.prepare("UPDATE fixed_payloads SET canonical = NULL, body_deleted_at = ? WHERE company_id = ? AND owner_kind = 'approval' AND owner_id = ?").run(ts(), CO, approval.id)
+      expect(erasure.eraseApproval(CO, approval.id)).toBe(1)
     }
     try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { arrival.on = null }
     expect(writes()).toBe(n)
+    expect(stateOf(approval.id).state).toBe('stale')
+    const turn = services.records.myTurn({ companyId: CO, userId: 'ap-boss', role: 'member' })
+    expect(turn.value.records.map((r: Json) => r.id)).not.toContain(approval.id)
     const again = await aiAsksAmount('1000000001', 1750000)
-    expect(again.existing).toBe(false)
-    expect(again.approval.id).not.toBe(approval.id)
+    expect([again.existing, again.approval.id === approval.id]).toEqual([false, false])
   })
 
   it('the approver removed right before the write leaves: nothing sent, the request stays pending (Codex follow-up round 3)', async () => {

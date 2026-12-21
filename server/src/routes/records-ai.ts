@@ -17,7 +17,7 @@
  *   GET  /minutes/:recordId/text[?paged=1] the minutes as outside text (tool minutes_read; G7, minutes.md):
  *                                         the assignee or an attendee, read now from Google with
  *                                         the member's own permission; never stored or logged
- *   POST /minutes/:recordId/finish        (act) 「議事録を読み終える」 with what the reading found (services/meeting-findings.ts)
+ *   POST /minutes/:recordId/finish        (act) 「議事録を読み終える」 with what the reading found (services/minutes.ts `createMeetingFindings`)
  *   POST /minutes/:recordId/bundle        (act) refused for every token: 403 AI_LINKS_BY_CARD (kept for released apps; minutes.md)
  *
  *   GET  /plugins                         the running plugins' operations this AI may call (tools, P7)
@@ -68,7 +68,7 @@ import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/appro
 import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
-const { records, recordEngine, pluginOperations, decisions, approvals, minutes, meetingFindings, outboundMail, peopleNames } = services
+const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames } = services
 
 /** A look-up's answer with `people` (id → name) for the company members it names (services/people-names.ts). */
 function named<T>(c: Context, member: Member, result: Outcome<T>) {
@@ -115,7 +115,7 @@ recordsAiRoute.post('/minutes/:recordId/finish', aiActs, serviceBody, async (c) 
   const h = c.var.holder
   c.header('Cache-Control', 'no-store')
   // The token read again after Google answered, and inside the write: revoked, fenced or stopped → nothing is kept.
-  return answer(c, await meetingFindings.finish(h.member, aiActor(c, h), c.req.param('recordId'), c.var.body, () => {
+  return answer(c, await minutes.finishReading(h.member, aiActor(c, h), c.req.param('recordId'), c.var.body, () => {
     const now = holderAgain(c, h)
     return now instanceof Response ? null : now.member
   }))

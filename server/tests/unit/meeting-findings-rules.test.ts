@@ -1,5 +1,6 @@
 /** What may be kept of a meeting's minutes (shared/core/meeting-findings.ts), against documents as the provider gives them. */
 import { describe, expect, it } from 'vitest'
+import { keepHeadAndTail } from '../../../shared/core/minutes'
 import { FINDING_QUOTES_TOTAL_MAX, checkFindings, type MeetingFindingInput, type MinutesDocument } from '../../../shared/core/meeting-findings'
 
 const NOTES = `${'前置きの話をした。'.repeat(200)}\n対象を営業部全体に広げ、見積は150万円に改める。\n`
@@ -37,11 +38,17 @@ describe('what a finding must be to be kept', () => {
   })
 
   it('who said it does not travel in the quote: the 「名前:」 it begins with, whole or cut, is left off; a quote over two speakers is refused', () => {
-    for (const quote of ['佐藤 健: その場合、お見積は150万円になります。', '健：その場合、お見積は150万円になります。']) {
+    for (const quote of ['佐藤 健: その場合、お見積は150万円になります。', '健: その場合、お見積は150万円になります。']) {
       expect(checkFindings([f({ quote })], DOCS).keep.map(k => k.quote), quote).toEqual(['その場合、お見積は150万円になります。'])
     }
     expect(problem({ quote: 'お見積は150万円になります。 鈴木 一郎: はい、10:00から' })).toBe('speaker-in-quote')
     expect(problem({ quote: 'はい、10:00から始めて' })).toBeNull()
+    // Only where a name stands in the transcript: a time after a line that ends in one, and notes writing 「名前：」, are words.
+    const docs: MinutesDocument[] = [
+      { kind: 'transcript', text: `研修のご相談 - 2026/11/05 14:00 JST - 文字起こし\n鈴木: 14:00から打ち合わせです。\n15:30に終わる予定です。\n${'鈴木: そうですね。\n'.repeat(60)}` },
+      { kind: 'notes', text: '前半の担当は鈴木：資料の用意。' },
+    ]
+    for (const quote of ['14:00から打ち合わせです。', '15:30に終わる予定です。', '前半の担当は鈴木：資料の用意。']) expect(checkFindings([f({ quote })], docs).keep.map(k => k.quote)).toEqual([quote])
   })
 
   it('a statement may name people, the one who said it too: a fact about someone is what later work needs', () => {
@@ -63,9 +70,10 @@ describe('what a finding must be to be kept', () => {
     expect(problems([f(), f()], DOCS, { count: 19, quoteLength: 0 })).toEqual([{ index: 1, problem: 'over-limit' }])
   })
 
-  it('ACB\'s own lines in a document (a tab\'s name, 「省きました」) are not the minutes\' words', () => {
-    const tabs: MinutesDocument[] = [{ kind: 'notes', text: `【メモ】\n金額：見積は150万円に改める\n【文字起こし】\n${'余白の文。'.repeat(100)}\n【長いため、ここから先は省きました】` }]
-    expect(problem({ quote: '金額：見積は150万円に改める' }, tabs)).toBeNull()
-    for (const quote of ['長いため、ここから先は省きました', '150万円に改める 〔文字起こし〕']) expect(problem({ quote }, tabs), quote).toBe('quote-not-found')
+  it('ACB\'s own 「省きました」 lines are not the minutes\' words; a line members wrote in 【】 is', () => {
+    const cut = keepHeadAndTail(`${'余白の文。\n'.repeat(200)}`, 900).text
+    const docs: MinutesDocument[] = [{ kind: 'notes', text: `【研修は来月から開始】\n${cut}\n【長いため、ここから先は省きました】` }]
+    expect(problem({ quote: '研修は来月から開始' }, docs)).toBeNull()
+    for (const quote of ['長いため、ここから先は省きました', 'は、長いため省きました']) expect(problem({ quote }, docs), quote).toBe('quote-not-found')
   })
 })

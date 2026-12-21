@@ -1,9 +1,9 @@
 /**
- * What `finish` (services/meeting-findings.ts) holds inside the write that ends a reading: the engine awaits before it
+ * What `finish` (services/minutes.ts `createMeetingFindings`) holds inside the write that ends a reading: the engine awaits before it
  * writes, so what was true when Google answered is asked once more there. The engine here only calls what it is handed.
  */
 import { describe, expect, it } from 'vitest'
-import { createMeetingFindings, type MeetingFindingsDeps } from '../../src/services/meeting-findings'
+import { createMeetingFindings, type MeetingFindingsDeps } from '../../src/services/minutes'
 import { ok, refuse } from '../../src/services/outcome'
 
 const MEMBER = { companyId: 'a', userId: 'u-reader', role: 'member' as const }

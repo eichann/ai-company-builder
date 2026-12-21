@@ -33,7 +33,7 @@ import { answerNoStore } from './respond'
 import { companyMember, serviceBody, sessionMemberNow } from './guards'
 
 export const minutesRoute = new Hono()
-const { minutes, meetingFindings } = services
+const { minutes } = services
 
 minutesRoute.get('/google/minutes-folder', companyMember, async (c) => {
   const member = c.var.member
@@ -88,7 +88,7 @@ minutesRoute.get('/me/minutes/item/:recordId/text', companyMember, async (c) => 
 
 minutesRoute.get('/me/minutes/item/:recordId/findings', companyMember, async (c) => {
   const member = c.var.member
-  return answerNoStore(c, meetingFindings.view(member, c.req.param('recordId')))
+  return answerNoStore(c, minutes.findings(member, c.req.param('recordId')))
 })
 
 minutesRoute.post('/me/minutes/item/:recordId/bundle', companyMember, serviceBody, async (c) => {

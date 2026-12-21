@@ -245,7 +245,7 @@ describe('keeping what a reading found', () => {
   })
 
   it('an event made private since — in the reader\'s calendar, or noticed by anyone\'s — keeps nothing', async () => {
-    google.changeEvent(GOOGLE_SEED.salesEvent, { visibility: 'private' })
+    google.changeEvent(GOOGLE_SEED.salesEvent, { visibility: 'private', withoutMeet: true })
     try {
       expect((await finish(token, [FINDING])).body.data.findings).toMatchObject({ kept: 0, notKept: 'private-event' })
       expect(findingRows()).toBe(0)
@@ -298,6 +298,9 @@ describe('keeping what a reading found', () => {
     expect(again.status, again.text).toBe(200)
     expect((await see('mf-sato')).body.data.items.map((i: Json) => i.text)).toEqual([FINDING2.text])
     expect(findingRows()).toBe(2)
+    // Taken back again by its old number while newer findings stand: the meeting is not read now, so none is shown.
+    db.prepare("UPDATE record_state SET state = 'reading' WHERE company_id = ? AND record_id = ?").run(CO, meetingId)
+    expect((await see('mf-sato')).body.data.items).toEqual([])
   })
 
   it('a document changed while it was read, or arguments the server does not know: refused without the words, nothing written', async () => {
@@ -308,6 +311,15 @@ describe('keeping what a reading found', () => {
     expect([odd.status, odd.body.code]).toEqual([400, 'BAD_REQUEST'])
     expect(r.text + odd.text).not.toContain(QUOTE)
     expect([stateNow().state, findingRows()]).toEqual(['reading', 0])
+  })
+
+  it('a quote from the end of a very long document is found: the AI is shown that end too', async () => {
+    const doc = google.doc(GOOGLE_SEED.salesNotesDoc)!.text
+    google.changeDoc(GOOGLE_SEED.salesNotesDoc, `${'前置きの話をした。\n'.repeat(110_000)}最後に、来月から始めることで合意した。`)
+    try {
+      const r = await finish(token, [{ text: '来月に始まる', quote: '最後に、来月から始めることで合意した。' }])
+      expect([r.status, r.body.data?.findings.kept], r.text.slice(0, 300)).toEqual([200, 1])
+    } finally { google.changeDoc(GOOGLE_SEED.salesNotesDoc, doc) }
   })
 
   it('only the member whose AI is reading it finishes it, and once', async () => {
@@ -335,7 +347,7 @@ describe('keeping what a reading found', () => {
     const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
     const erasure = createRecordContentErasure({
       eraser: sqliteRecordContentEraser(db), companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db),
-      clock: { now: ts, nowMs: () => Date.now() }, companyIds: () => [CO],
+      clock: { now: ts, nowMs: () => Date.now() }, companyIds: () => [CO], writer: { transition: () => { throw new Error('no approval here') } },
     })
     const [first] = erasure.findings(CO, meetingId)
     erasure.eraseFinding(CO, first.id, 'request')

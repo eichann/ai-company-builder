@@ -97,7 +97,7 @@ beforeEach(() => {
   const writer = createServiceRecordWriter(base)
   decisions = createDecisionService({ companyData: source, writer, ids, tokenDigest: { digest: (t: string) => createHash('sha256').update(t).digest('hex') } })
   erasure = createRecordContentErasure({
-    eraser: sqliteRecordContentEraser(conn), companyData: source, transactions: sqliteTransactions(conn), clock, companyIds: () => ['a', 'b'],
+    eraser: sqliteRecordContentEraser(conn), companyData: source, transactions: sqliteTransactions(conn), clock, companyIds: () => ['a', 'b'], writer,
   })
   company('a')
   company('b')
@@ -301,12 +301,12 @@ describe('a meeting\'s findings in the content store (「会議で分かった�
     approval('approval-particle', MEETING, 'の')
     approval('approval-no-meeting', null, QUOTE)
     const one = erasure.eraseFinding('a', 'fnd-1', 'request')
-    expect([one?.approvalsCleared.sort(), one?.toCheck]).toEqual([['approval-cut', 'approval-same'], ['approval-no-meeting']])
+    expect([one?.approvalsCleared.sort(), one?.toCheck.sort()]).toEqual([['approval-cut', 'approval-same'], ['approval-no-meeting', 'approval-other-words', 'approval-particle']])
     expect(['approval-particle', 'approval-no-meeting'].map(holds)).toEqual([true, true])
     expect(['approval-same', 'approval-cut', 'approval-other-words', 'approval-other-meeting'].map(holds)).toEqual([false, false, true, true])
     expect(erasure.eraseRecord('a', MEETING, 'request').toCheck).toEqual(['approval-no-meeting'])
     expect(['approval-other-words', 'approval-other-meeting'].map(holds)).toEqual([false, true])
-    for (const id of ['approval-other-meeting', 'approval-no-meeting']) erasure.eraseRecord('a', id, 'request')
+    for (const id of ['approval-other-meeting', 'approval-no-meeting']) expect(erasure.eraseApproval('a', id)).toBe(1)
     for (const words of [QUOTE, '鈴木 一郎', '予算は二百万円まで', '来期に始めたい']) expect(dump()).not.toContain(words)
   })
 

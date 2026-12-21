@@ -8,6 +8,7 @@
  *   node --import tsx src/cli/erase-content.ts content <companyId> <reason> <contentId>...
  *   node --import tsx src/cli/erase-content.ts findings <companyId> <meetingId>            (「会議で分かったこと」 of a meeting: numbers only)
  *   node --import tsx src/cli/erase-content.ts finding <companyId> <findingId> <reason>   (one of them, and the approvals holding its words)
+ *   node --import tsx src/cli/erase-content.ts approval <companyId> <approvalId>           (what it asked approval for; its record stays)
  *   node --import tsx src/cli/erase-content.ts expired
  *   node --import tsx src/cli/erase-content.ts holding <companyId> <itemId> <reason>   (a held item: contents and names)
  *
@@ -17,9 +18,9 @@
  * `erased <companyId> <contentId>`: keep these lines in that log, because a
  * restore from a backup brings the text back and the same ids must be erased
  * again (`content <companyId> restore-reapply <ids…>`). Lines `cleared approval …`
- * are kept there too: after a restore, erase each again as its own record (`record
- * <companyId> <approvalId> restore-reapply`). `check approval …` names one that may hold
- * the words and was left alone: look at it, and erase it the same way if it does.
+ * are kept there too: after a restore run `approval <companyId> <approvalId>` for
+ * each. `check approval …` names one that may hold the words and was left alone: look at
+ * it, and clear it the same way if it does.
  * Nothing here prints a text.
  */
 async function main(argv: string[]): Promise<number> {
@@ -30,11 +31,20 @@ async function main(argv: string[]): Promise<number> {
   const { sqliteCompanyRepository } = await import('../adapters/sqlite/companies')
   const { sqliteRecordContentEraser } = await import('../adapters/sqlite/record-contents')
   const { sqliteTransactions } = await import('../adapters/sqlite/transactions')
+  const { sqliteMembershipRepository } = await import('../adapters/sqlite/memberships')
+  const { createServiceRecordWriter } = await import('../services/record-engine')
+  const { randomIds: ids } = await import('../adapters/system')
   const { systemClock } = await import('../adapters/system')
   const { createRecordContentErasure } = await import('../services/record-contents')
   const companies = sqliteCompanyRepository(db)
+  const memberships = sqliteMembershipRepository(db)
+  const shared = { companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock }
   const erasure = createRecordContentErasure({
-    eraser: sqliteRecordContentEraser(db), companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock,
+    ...shared, eraser: sqliteRecordContentEraser(db),
+    // Only to close a request whose content is cleared: nobody is notified from here.
+    writer: createServiceRecordWriter({
+      ...shared, ids, isMember: (c, u) => memberships.roleOf(c, u) !== null, roleOf: (c, u) => memberships.roleOf(c, u), notify: () => {},
+    }),
     companyIds: () => companies.allIds(),
   })
   const known = (companyId: string) => companies.allIds().includes(companyId)
@@ -77,6 +87,12 @@ async function main(argv: string[]): Promise<number> {
     console.log(`Erased ${r.erased.length} content(s) of finding ${args[1]}; cleared ${r.approvalsCleared.length} approval(s) holding its words. Tasks and decisions citing the same words are erased by their own record.`)
     return 0
   }
+  if (command === 'approval' && args.length === 2 && known(args[0])) {
+    const n = erasure.eraseApproval(args[0], args[1])
+    if (n > 0) console.log(`cleared approval ${args[0]} ${args[1]}`)
+    console.log(`Cleared ${n} fixed content version(s) (0: already cleared, or no such approval).`)
+    return 0
+  }
   if (command === 'expired' && args.length === 0) {
     const r = erasure.eraseExpired()
     for (const e of r.erased) console.log(`erased ${e.companyId} ${e.id}`)
@@ -116,6 +132,7 @@ async function main(argv: string[]): Promise<number> {
     '  erase-content.ts content <companyId> <reason> <contentId>...',
     '  erase-content.ts findings <companyId> <meetingId>',
     '  erase-content.ts finding <companyId> <findingId> <reason>',
+    '  erase-content.ts approval <companyId> <approvalId>',
     '  erase-content.ts expired',
     '(an unknown company id is refused with this text)',
   ].join('\n'))

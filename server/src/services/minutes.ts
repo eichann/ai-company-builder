@@ -15,7 +15,7 @@
  *   each attendee is told once. Stored: the meeting's title, time, attending
  *   member ids, the count of outside attendees, opaque Google ids and the
  *   minutes documents' versions. **The minutes' text is never stored whole and never logged**: what stays is
- *   only the short quotes the server found in them (「会議で分かったこと」, services/meeting-findings.ts), in
+ *   only the short quotes the server found in them (「会議で分かったこと」, `createMeetingFindings` below), in
  *   the content store, where they can be erased.
  * - **Reading** starts from an attendee: their ［AI に読ませる］ (`requestReading`)
  *   makes it the AI's turn on their PC with their own Google permission (they become
@@ -53,21 +53,21 @@ import type { TypeDefinition } from '../../shared/core/record-types'
 import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
 import type {
   MeetingArrival, MeetingArrivals, MeetingAutoReadSetting, MeetingAutoSeriesResult, MeetingBundleQuestion, MeetingBundleQuestions, MeetingBundleQuestionState,
-  MeetingReadRequestResult, MeetingSkipResult, MinutesBundleSummary, MinutesCheckResult, MinutesFolderSetting,
+  MeetingFindings, MeetingReadRequestResult, MeetingSkipResult, MinutesBundleSummary, MinutesCheckResult, MinutesFinishResult, MinutesFolderSetting,
   MinutesLinkBundleResult, MinutesNoBundleResult, MinutesText,
 } from '../../shared/types/minutes'
 import { logError, logId } from '../lib/error-log'
-import type { Clock } from '../ports/clock'
+import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { TokenDigest } from '../ports/key-broker'
 import { MeetingReadFailed as GoogleReadFailed, type MeetEvent, type MeetingAttendee, type MeetingRecordsReader } from '../ports/meeting-records'
 import type { RecordRow } from '../ports/records'
-import type { MinutesDocument } from '../../shared/core/meeting-findings'
+import { checkFindings, FINDINGS_MAX, type FindingProblem, type MeetingFindingInput, type MinutesDocument } from '../../shared/core/meeting-findings'
 import type { Member } from './access'
 import { isMeetingPerson, meetingAttendeeIds } from './meeting-people'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { onList, recordReader, type RecordReader } from './record-access'
-import type { ServiceActor, ServiceRecordWriter } from './record-engine'
+import type { ActorInput, RecordEngine, ServiceActor, ServiceRecordWriter } from './record-engine'
 import type { AfterActionListener } from './record-engine/types'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
@@ -134,7 +134,10 @@ export interface MinutesServiceDeps {
   /** The company's members with their ACB email and display name (compared only; never logged). */
   members: (companyId: string) => MinutesMember[]
   clock: Clock
+  ids: IdGenerator
   tokenDigest: TokenDigest
+  /** The engine's own action (records.md): a reading ends in one write with what it found. */
+  act: RecordEngine['act']
   /**
    * 名寄せ (identity.md, B1): the 相手 records of an address's company (by its domain, never free
    * mail), readable by that member. Used when no まとまり was linked at intake: the outside
@@ -1046,7 +1049,60 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     return !!row && isAttendee(row, fieldsOf(handle.records, row.id).fields, userId)
   }
 
+  /**
+   * The meeting for one of its people, as it is now (the same check as its text). `attended`: the calendar put them on
+   * it. Someone an attendee added later is on its list, and may even have had their AI read it, without having been
+   * there. `isPrivate`: someone's calendar has marked the event private since.
+   */
+  function meetingFor(member: Member, recordId: string): Outcome<{ id: string; state: string | null; version: number; assignee: string | null; sourceRef: string | null; attended: boolean; isPrivate: boolean }> {
+    const access = textAccess(member, recordId)
+    if (!access.ok) return access
+    const { records, row, now } = access.value
+    const text = (v: LedgerValue | undefined) => (typeof v === 'string' ? v : null)
+    const ref = parseRef(now.fields.source_ref)
+    return ok({
+      id: row.id, state: now.state, version: now.version, assignee: text(now.fields.assignee), sourceRef: text(now.fields.source_ref),
+      attended: records.listedBy(row.id, member.userId, GOOGLE_ACTOR.id) || meetingAttendeeIds(now.fields.attendees).includes(member.userId),
+      isPrivate: ref !== null && (records.meetingEvent(eventKey(ref.event))?.private ?? false),
+    })
+  }
+
+  /**
+   * The minutes' whole documents with the member's own Google permission, to look quotes up in: handed to a service,
+   * never to an answer. `isPrivate`: their own calendar says the event is private now. The caller asks `meetingFor`
+   * again after it: Google was awaited.
+   */
+  async function documentsFor(member: Member, recordId: string): Promise<Outcome<{ documents: MinutesDocument[]; docVersion: string; isPrivate: boolean }>> {
+    const access = textAccess(member, recordId)
+    if (!access.ok) return access
+    const ref = parseRef(access.value.now.fields.source_ref)
+    if (!ref || ref.docs.length === 0) return refuse('conflict', 'この議事録の元の文書が分かりません。', { code: 'MINUTES_SOURCE_UNKNOWN' })
+    const read = await readDocuments(member.companyId, member.userId, ref, FINDINGS_TEXT_MAX, true)
+    if (!read.ok) return read
+    try {
+      // The version is asked before each text: asked again after, it is the version of the words that came.
+      const versions: string[] = []
+      for (const d of ref.docs) versions.push(`${d.kind}:${await meetings.docVersion(member.companyId, member.userId, d.id)}`)
+      if (versions.join(',') !== read.value.versions.join(',')) return refuse('conflict', MEETING_CHANGED.error, { code: MEETING_CHANGED.code })
+      const isPrivate = await meetings.eventIsPrivate(member.companyId, member.userId, ref.event)
+      return ok({
+        documents: read.value.documents, isPrivate,
+        // Words from the meeting service's own record have no document version of theirs: said so.
+        docVersion: [...versions, ...(read.value.fromMeetingRecord ? ['meeting-record'] : [])].join(','),
+      })
+    } catch (err) {
+      if (err instanceof GoogleReadFailed) return googleRefusal(err)
+      throw err
+    }
+  }
+
+  const findings = createMeetingFindings({ companyData, clock: deps.clock, ids: deps.ids, act: deps.act, minutes: { meetingFor, documentsFor } })
+
   return {
+    /** Finish a reading with what it found, and what was found, for the meeting's people (`createMeetingFindings`). */
+    finishReading: findings.finish,
+    findings: findings.view,
+
     /**
      * The meetings the member attended that ACB recorded in [since, until) — a PC job's `new_meetings` check
      * (jobs.md, B PR 5a-2). A meeting is recorded once its minutes exist (discovery), so the window is when
@@ -1073,53 +1129,6 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         out.push({ id: row.id, title: row.title, at, arrivedAt: row.createdAt })
       }
       return out.sort((a, b) => Date.parse(a.arrivedAt) - Date.parse(b.arrivedAt) || (a.id < b.id ? -1 : 1)).slice(0, limit)
-    },
-
-    /**
-     * The meeting for one of its people, as it is now (the same check as its text). `attended`: the calendar put them on
-     * it. Someone an attendee added later is on its list, and may even have had their AI read it, without having been
-     * there. `isPrivate`: someone's calendar has marked the event private since.
-     */
-    meetingFor(member: Member, recordId: string): Outcome<{ id: string; state: string | null; version: number; assignee: string | null; sourceRef: string | null; attended: boolean; isPrivate: boolean }> {
-      const access = textAccess(member, recordId)
-      if (!access.ok) return access
-      const { records, row, now } = access.value
-      const text = (v: LedgerValue | undefined) => (typeof v === 'string' ? v : null)
-      const ref = parseRef(now.fields.source_ref)
-      return ok({
-        id: row.id, state: now.state, version: now.version, assignee: text(now.fields.assignee), sourceRef: text(now.fields.source_ref),
-        attended: records.listedBy(row.id, member.userId, GOOGLE_ACTOR.id) || meetingAttendeeIds(now.fields.attendees).includes(member.userId),
-        isPrivate: ref !== null && (records.meetingEvent(eventKey(ref.event))?.private ?? false),
-      })
-    },
-
-    /**
-     * The minutes' whole documents with the member's own Google permission, to look quotes up in: handed to a service,
-     * never to an answer. `isPrivate`: their own calendar says the event is private now. The caller asks `meetingFor`
-     * again after it: Google was awaited.
-     */
-    async documentsFor(member: Member, recordId: string): Promise<Outcome<{ documents: MinutesDocument[]; docVersion: string; isPrivate: boolean }>> {
-      const access = textAccess(member, recordId)
-      if (!access.ok) return access
-      const ref = parseRef(access.value.now.fields.source_ref)
-      if (!ref || ref.docs.length === 0) return refuse('conflict', 'この議事録の元の文書が分かりません。', { code: 'MINUTES_SOURCE_UNKNOWN' })
-      const read = await readDocuments(member.companyId, member.userId, ref, FINDINGS_TEXT_MAX)
-      if (!read.ok) return read
-      try {
-        // The version is asked before each text: asked again after, it is the version of the words that came.
-        const versions: string[] = []
-        for (const d of ref.docs) versions.push(`${d.kind}:${await meetings.docVersion(member.companyId, member.userId, d.id)}`)
-        if (versions.join(',') !== read.value.versions.join(',')) return refuse('conflict', MEETING_CHANGED.error, { code: MEETING_CHANGED.code })
-        const event = await meetings.event(member.companyId, member.userId, ref.event)
-        return ok({
-          documents: read.value.documents, isPrivate: event?.private ?? false,
-          // Words from the meeting service's own record have no document version of theirs: said so.
-          docVersion: [...versions, ...(read.value.fromMeetingRecord ? ['meeting-record'] : [])].join(','),
-        })
-      } catch (err) {
-        if (err instanceof GoogleReadFailed) return googleRefusal(err)
-        throw err
-      }
     },
 
     /**
@@ -1684,6 +1693,185 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const domain = handle.connectors.client()?.domain
       if (!domain) return refuse('forbidden', 'この会社では、いま Google につなげません（止められているか、まだ設定されていません）。', { code: 'GOOGLE_STOPPED' })
       return ok(event.attendees.map(a => ({ ...a, external: isExternalAddress(a.email, [domain]) })))
+    },
+  }
+}
+
+/** What the findings ask of the minutes: the meeting as it is now for one of its people, and its documents. */
+interface MeetingForFindings {
+  meetingFor(member: Member, recordId: string): Outcome<{ id: string; state: string | null; version: number; assignee: string | null; sourceRef: string | null; attended: boolean; isPrivate: boolean }>
+  documentsFor(member: Member, recordId: string): Promise<Outcome<{ documents: MinutesDocument[]; docVersion: string; isPrivate: boolean }>>
+}
+
+/**
+ * 「会議で分かったこと」 (shared/core/meeting-findings.ts): kept when a meeting's reading finishes, shown to the meeting's
+ * people.
+ *
+ * - **Kept**: the server opens the minutes again with the reader's own Google permission and keeps a finding only when its
+ *   quote is there word for word. The findings and the end of the reading are one write: never one without the other.
+ * - When Google does not open them, or the event is private now, the reading still finishes and nothing is kept — and the
+ *   answer says so, for the AI tells the member what it was told.
+ * - **Shown**: those who attended see the statement, the quote and the speaker; someone added to the meeting later sees no
+ *   speaker. Everyone else gets what the meeting itself answers them.
+ * - No statement, quote or name is logged or put in a refusal.
+ */
+export interface MeetingFindingsDeps {
+  companyData: CompanyDataSource
+  clock: Clock
+  ids: IdGenerator
+  minutes: MeetingForFindings
+  act: MinutesServiceDeps['act']
+}
+
+const FINISH_ACTION = 'finish_reading'
+const READING = 'reading'
+const READ = 'read'
+type NotKept = NonNullable<MinutesFinishResult['findings']['notKept']>
+
+const NOT_KEPT_WHY: Readonly<Record<NotKept, string>> = {
+  'none-given': '分かったことは渡されていないので、1件も残していません。',
+  'all-had-problems': '分かったことは、どれも残せる形ではなかったため、1件も残していません。',
+  'google-not-opened': 'Google で議事録を開けず、引用を確かめられなかったため、分かったことは1件も残していません。',
+  'private-event': 'この予定は非公開になっているため、分かったことは1件も残していません。',
+}
+const notKeptNotice = (why: NotKept) => `議事録は読み終えました。${NOT_KEPT_WHY[why]}メンバーには、分かったことを残したと伝えないでください。`
+
+/** One line, spaces aside: a quote is compared the same way. */
+const oneLine = (s: string) => s.normalize('NFC').replace(/[\s\u3000]+/g, ' ').trim()
+
+/** The findings as sent, or null when they are not of the shape (a length is a finding's own problem, told by its place). */
+function findingsOf(raw: unknown): MeetingFindingInput[] | null {
+  if (!Array.isArray(raw) || raw.length > FINDINGS_MAX) return null
+  const out: MeetingFindingInput[] = []
+  for (const item of raw as unknown[]) {
+    if (typeof item !== 'object' || item === null) return null
+    const { text, quote, saidBy } = item as Record<string, unknown>
+    if (typeof text !== 'string' || typeof quote !== 'string' || (saidBy !== undefined && saidBy !== null && typeof saidBy !== 'string')) return null
+    out.push({ text: oneLine(text), quote: oneLine(quote), saidBy: typeof saidBy === 'string' ? oneLine(saidBy) || null : null })
+  }
+  return out
+}
+
+export function createMeetingFindings(deps: MeetingFindingsDeps) {
+  const { minutes } = deps
+  const notFound = () => refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+  const notReading = () => refuse('conflict', 'この会議は、いまあなたの AI が読んでいるところではありません。', { code: 'MEETING_NOT_READING' })
+
+  const changed = () => refuse('conflict', MEETING_CHANGED.error, { code: MEETING_CHANGED.code })
+
+  /** The findings of the reading the meeting stands on now: one taken back (「元に戻す」), or read again since, shows no more. */
+  function standing(companyId: string, recordId: string) {
+    const handle = deps.companyData.forCompany(companyId)
+    if (handle.records.states([recordId])[0]?.state !== READ) return []
+    const finished = handle.records.ledger(recordId).filter(e => e.toState === READ && e.fromState !== READ).reduce((v, e) => Math.max(v, e.version), 0)
+    return handle.meetingFindings.list(recordId).filter(f => f.readVersion === finished)
+  }
+
+  /** The meeting this member's AI is reading now. */
+  function reading(member: Member, recordId: string) {
+    const meeting = minutes.meetingFor(member, recordId)
+    if (!meeting.ok) return meeting
+    return meeting.value.state === READING && meeting.value.assignee === member.userId ? meeting : notReading()
+  }
+
+  return {
+    /**
+     * POST /records-ai/minutes/:recordId/finish. `now` reads the caller's credential again (null = gone), without
+     * awaiting: it is asked after Google answered and once more inside the write.
+     */
+    async finish(member: Member, actor: ActorInput, recordId: string, body: unknown, now: () => Member | null): Promise<Outcome<MinutesFinishResult>> {
+      const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+      const items = findingsOf(b.findings)
+      // Checked here, not left to the engine: its refusal names what it did not know, which may be the minutes' words.
+      const args = b.args as Record<string, unknown> | null | undefined
+      if (typeof args !== 'object' || args === null || typeof args.summary_text !== 'string' || Object.keys(args).length !== 1 || !Number.isInteger(b.expectedVersion)) {
+        return refuse('bad-request', 'expectedVersion: the meeting\'s version; args: { summary_text } and nothing else', { code: 'BAD_REQUEST' })
+      }
+      if (!items || (b.leaveOutProblems !== undefined && typeof b.leaveOutProblems !== 'boolean')) {
+        return refuse('bad-request', `findings: a list of at most ${FINDINGS_MAX} { text, quote, saidBy? }; leaveOutProblems: true or false`, { code: 'BAD_REQUEST' })
+      }
+      const before = reading(member, recordId)
+      if (!before.ok) return before
+
+      let keep: MeetingFindingInput[] = []
+      let docVersion = ''
+      let leftOut: Array<{ index: number; problem: FindingProblem }> = []
+      let notKept: NotKept | null = null
+      let current = member
+      if (items.length === 0) notKept = 'none-given'
+      else {
+        const opened = before.value.isPrivate ? null : await minutes.documentsFor(member, recordId)
+        // Everything asked before Google answered is asked again, as it is now.
+        const again = now()
+        if (!again || again.companyId !== member.companyId || again.userId !== member.userId) return notFound()
+        current = again
+        const after = reading(current, recordId)
+        if (!after.ok) return after
+        if (opened === null || after.value.isPrivate || (opened.ok && opened.value.isPrivate)) notKept = 'private-event'
+        else if (!opened.ok && opened.body.code === MEETING_CHANGED.code) return changed()
+        else if (!opened.ok) notKept = 'google-not-opened'
+        else {
+          const earlier = deps.companyData.forCompany(member.companyId).meetingFindings.list(recordId)
+          const checked = checkFindings(items, opened.value.documents, { count: earlier.length, quoteLength: earlier.reduce((n, f) => n + (f.quote?.length ?? 0), 0) })
+          leftOut = checked.problems
+          if (leftOut.length > 0 && b.leaveOutProblems !== true) {
+            return refuse('bad-request', '残せない「分かったこと」があります。まだ何も書いていません。引用は議事録の言葉をそのまま写して、もう一度送ってください。直せないものは leaveOutProblems: true で外せます。', { code: 'FINDINGS_PROBLEMS', problems: leftOut })
+          }
+          keep = checked.keep
+          docVersion = opened.value.docVersion
+          if (keep.length === 0) notKept = 'all-had-problems'
+        }
+      }
+
+      const sourceRef = before.value.sourceRef
+      const held = {
+        check(): Refusal | null {
+          const caller = now()
+          if (!caller) return notFound()
+          const meeting = reading(caller, recordId)
+          if (!meeting.ok) return meeting
+          // The documents looked in are still this meeting's, and nobody made the event private meanwhile.
+          if (keep.length > 0 && (meeting.value.sourceRef !== sourceRef || meeting.value.isPrivate)) {
+            return changed()
+          }
+          return null
+        },
+        keep(id: string): void {
+          if (keep.length === 0) return
+          const handle = deps.companyData.forCompany(member.companyId)
+          handle.meetingFindings.add(
+            id,
+            { version: handle.records.states([id])[0].version, docVersion, readBy: member.userId, at: deps.clock.now() },
+            keep.map(f => ({ id: `fnd-${deps.ids.newId()}`, text: f.text, quote: f.quote, speaker: f.saidBy })),
+          )
+        },
+      }
+      const done = await deps.act(current, actor, recordId, FINISH_ACTION, { expectedVersion: b.expectedVersion, args: { summary_text: args.summary_text } }, held)
+      if (!done.ok) return done
+      const { record } = done.value
+      return ok({
+        recordId: record.id, version: record.version, state: record.state,
+        findings: {
+          kept: keep.length, notKept, leftOut,
+          notice: notKept ? notKeptNotice(notKept) : `分かったことを ${keep.length} 件残しました。${leftOut.length > 0 ? `${leftOut.length} 件は残していません。` : ''}だれが言ったかは AI の読み取りで、確かめたものではありません。`,
+        },
+      })
+    },
+
+    /** GET /me/minutes/item/:recordId/findings — one of the meeting's people. */
+    view(member: Member, recordId: string): Outcome<MeetingFindings> {
+      const meeting = minutes.meetingFor(member, recordId)
+      if (!meeting.ok) return meeting
+      const { id, attended } = meeting.value
+      const items = standing(member.companyId, id).filter(f => f.hiddenAt === null)
+      return ok({
+        recordId: id,
+        speakersShown: attended,
+        items: items.map(f => ({
+          id: f.id, text: f.text, quote: f.quote,
+          saidBy: attended && f.speaker !== null ? { name: f.speaker, readBy: 'ai' as const, checked: false as const } : null,
+        })),
+      })
     },
   }
 }

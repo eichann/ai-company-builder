@@ -114,6 +114,18 @@ export function createGoogleMeetings(request: GoogleRequester): MeetingRecordsRe
     return r
   }
 
+  /** One event of the member's calendar as it came; null when it is not there any more. */
+  async function calendarEvent(companyId: string, userId: string, eventId: string): Promise<unknown> {
+    if (!ID_RE.test(eventId)) return null
+    const r = await request(companyId, userId, {
+      api: 'calendar', method: 'GET', path: `/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+      scope: GOOGLE_SCOPE.calendarEventsReadonly, operation: 'calendar.events.get',
+    })
+    if (!r.ok && r.kind === 'refused' && (r.status === 404 || r.status === 410)) return null
+    if (!r.ok) throw new GoogleReadFailed(r)
+    return r.json
+  }
+
   return {
     /** The member's events with a Meet conference in [from, to] (single events, by start time). */
     async meetEvents(companyId: string, userId: string, from: Date, to: Date): Promise<MeetEvent[]> {
@@ -141,14 +153,12 @@ export function createGoogleMeetings(request: GoogleRequester): MeetingRecordsRe
 
     /** One event of the member's calendar (null when it is not there any more). */
     async event(companyId: string, userId: string, eventId: string): Promise<MeetEvent | null> {
-      if (!ID_RE.test(eventId)) return null
-      const r = await request(companyId, userId, {
-        api: 'calendar', method: 'GET', path: `/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
-        scope: GOOGLE_SCOPE.calendarEventsReadonly, operation: 'calendar.events.get',
-      })
-      if (!r.ok && r.kind === 'refused' && (r.status === 404 || r.status === 410)) return null
-      if (!r.ok) throw new GoogleReadFailed(r)
-      return eventOf(r.json)
+      return eventOf(await calendarEvent(companyId, userId, eventId))
+    },
+
+    async eventIsPrivate(companyId: string, userId: string, eventId: string): Promise<boolean> {
+      const raw = await calendarEvent(companyId, userId, eventId)
+      return isObj(raw) && isPrivateEventVisibility(raw.visibility)
     },
 
     /** The conference record of a Meet code that started near the event (null when none yet). */

@@ -1,14 +1,10 @@
 /**
  * SQLite storage of 「会議で分かったこと」 (ports/meeting-findings.ts, db/schema/meetings.ts), limited to one company.
  *
- * Its texts are rows of the content store with their own numbers. A record's other texts are one row per distinct text
- * (./record-contents.ts), which would tie a finding to whatever says the same words: erasing or expiring one would erase
- * the other, and a quote could land on a row kept for good. So both the row's id and its hash are taken over the finding
- * and the part (the finding's number is random): another text with the same words never has them, and never inherits a quote's expiry.
+ * Its texts are rows of the content store with their own numbers (`insertOwnContent`), the finding's number being random.
  */
 import type Database from 'better-sqlite3'
-import { contentExpiry, type RetentionClass } from '../../../shared/core/record-contents'
-import { hashCanonical } from '../../lib/content-hash'
+import type { RetentionClass } from '../../../shared/core/record-contents'
 import type { MeetingFindingRow, MeetingFindingsRepository } from '../../ports/meeting-findings'
 
 type Part = 'text' | 'quote' | 'speaker'
@@ -34,15 +30,12 @@ const rowOf = (r: DbRow): MeetingFindingRow => ({
   contentIds: [r.text_content, r.quote_content, r.speaker_content].filter((x): x is string => x !== null),
 })
 
-export function sqliteMeetingFindingsRepository(conn: Database.Database, companyId: string): MeetingFindingsRepository {
-  function putContent(recordId: string, findingId: string, part: Part, text: string, at: string): string {
-    const id = hashCanonical(`meeting-finding\u0000${recordId}\u0000${findingId}\u0000${part}`).slice('sha256:'.length, 'sha256:'.length + 32)
-    const hash = hashCanonical(`meeting-finding\u0000${findingId}\u0000${part}\u0000${text}`)
-    const retention = RETENTION[part]
-    conn.prepare(`INSERT INTO record_contents (company_id, id, record_id, hash, text, retention_class, created_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(companyId, id, recordId, hash, text, retention, at, contentExpiry(retention, at))
-    return id
-  }
+/** Puts a text into the content store with a row of its own; the row's id (./record-contents.ts `insertOwnContent`, handed in). */
+type PutOwnContent = (c: { recordId: string; owner: string; part: string; text: string; retention: RetentionClass; at: string }) => string
+
+export function sqliteMeetingFindingsRepository(conn: Database.Database, companyId: string, putOwn: PutOwnContent): MeetingFindingsRepository {
+  const putContent = (recordId: string, findingId: string, part: Part, text: string, at: string): string =>
+    putOwn({ recordId, owner: `meeting-finding\u0000${findingId}`, part, text, retention: RETENTION[part], at })
   return {
     add(recordId, reading, findings) {
       const insert = conn.prepare(`INSERT INTO meeting_findings
