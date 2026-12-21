@@ -223,6 +223,16 @@ describe('任せた仕事は、本人の押した版でだけ動き、止めた�
     expect(code(await works.confirm(alice, d.id, { version: d.version + 1 }))).toBe('WORK_STATE')
   })
 
+  it('答えが届かなかった［任せる］のあとの［やめる］：できていればその仕事が返り、無ければ、遅れて届いた［任せる］も仕事にならない', async () => {
+    // What the app sends for it: the same press id as a draft, then its drop (client/electron/features/works/ipc.ts `withdraw`).
+    const made = ok(await works.create(alice, input({ ref: 'card-lost' })))
+    expect(ok(await works.create(alice, input({ ref: 'card-lost', confirm: false })))).toMatchObject({ id: made.id, state: 'waiting' })
+    const none = ok(await works.create(alice, input({ ref: 'card-late', confirm: false })))
+    ok(works.drop(alice, none.id, { version: none.version }))
+    expect(ok(await works.create(alice, input({ ref: 'card-late' })))).toMatchObject({ id: none.id, state: 'dropped' })
+    expect(works.runMayStart(CO, none.id)).toBe(false)
+  })
+
   it('［止める］はどの途中からでも効き、止めた仕事はデータベースでも二度と変わらない', async () => {
     const w = ok(await works.create(alice, input()))
     // A runner moved it meanwhile: the stop still wins (it stops at the version read now).

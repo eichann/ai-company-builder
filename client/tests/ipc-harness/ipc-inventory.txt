@@ -409,6 +409,7 @@ contract.invoke workSwitches:set
 contract.invoke works:act
 contract.invoke works:create
 contract.invoke works:start
+contract.invoke works:withdraw
 contract.invoke writeAccess:get
 contract.invoke writingStyle:rebuild
 contract.invoke writingStyle:remove
@@ -927,6 +928,7 @@ contract.type ElectronAPI.withdrawApproval = withdrawApproval: Invoke<'approvals
 contract.type ElectronAPI.withdrawBrowserPc = withdrawBrowserPc: Invoke<'browserDevice:withdraw'>
 contract.type ElectronAPI.withdrawJobProposal = withdrawJobProposal: Invoke<'jobProposals:withdraw'>
 contract.type ElectronAPI.withdrawRelayCard = withdrawRelayCard: Invoke<'relay:withdraw'>
+contract.type ElectronAPI.withdrawWork = withdrawWork: Invoke<'works:withdraw'>
 contract.type ElectronAPI.writeFile = writeFile: Invoke<'fs:writeFile'>
 contract.type EnvStatusResult = export interface EnvStatusResult { }
 contract.type EnvStatusResult.error = error?: string
@@ -1442,6 +1444,7 @@ contract.type IpcInvokeChannels.'workSwitches:set' = 'workSwitches:set': { args:
 contract.type IpcInvokeChannels.'works:act' = 'works:act': { args: [companyId: string, workId: string, act: WorkAct, version: number]; result: WorkCreateResult }
 contract.type IpcInvokeChannels.'works:create' = 'works:create': { args: [companyId: string, input: unknown]; result: WorkCreateResult }
 contract.type IpcInvokeChannels.'works:start' = 'works:start': { args: [companyId: string, kind: string, ref: string]; result: WorkStartResult }
+contract.type IpcInvokeChannels.'works:withdraw' = 'works:withdraw': { args: [companyId: string, input: unknown]; result: WorkWithdrawResult }
 contract.type IpcInvokeChannels.'writeAccess:get' = 'writeAccess:get': { args: [companyId: string, refresh?: boolean]; result: WriteAccess | null }
 contract.type IpcInvokeChannels.'writingStyle:rebuild' = 'writingStyle:rebuild': { args: [companyId: string]; result: WritingStyleResult }
 contract.type IpcInvokeChannels.'writingStyle:remove' = 'writingStyle:remove': { args: [companyId: string, connectorId?: string | null, audience?: WritingAudience | null]; result: WritingStyleResult }
@@ -1897,6 +1900,7 @@ main.handle workSwitches:set @ features/work-switches/ipc.ts (companyId, which, 
 main.handle works:act @ features/works/ipc.ts (companyId, workId, act, version)
 main.handle works:create @ features/works/ipc.ts (companyId, input)
 main.handle works:start @ features/works/ipc.ts (companyId, kind, ref)
+main.handle works:withdraw @ features/works/ipc.ts (companyId, input)
 main.handle writeAccess:get @ features/sync/ipc.ts (companyId: string, refresh?: boolean)
 main.handle writingStyle:rebuild @ features/writing-style/ipc.ts (companyId)
 main.handle writingStyle:remove @ features/writing-style/ipc.ts (companyId, connectorId, audience)
@@ -2780,5 +2784,7 @@ preload withdrawJobProposal -> invoke jobProposals:withdraw($0, $1)
 preload withdrawJobProposal : (companyId: string, proposalId: string) => Promise<JobProposalResult>
 preload withdrawRelayCard -> invoke relay:withdraw($0, $1, $2)
 preload withdrawRelayCard : (relayId: string, companyId: string, sourceSessionId: string) => Promise<RelayCardAnswer>
+preload withdrawWork -> invoke works:withdraw($0, $1)
+preload withdrawWork : (companyId: string, input: unknown) => Promise<WorkWithdrawResult>
 preload writeFile -> invoke fs:writeFile($0, $1)
 preload writeFile : (path: string, content: string) => Promise<boolean>

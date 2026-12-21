@@ -9,7 +9,7 @@ import { companyDayText, parseCompanyDay } from '../../../../../shared/core/comp
 import type { WorkAct, WorkBrief, WorkProposalCardRef, WorkStartResult } from '../../../../shared/work-proposals'
 import { WORK_PROPOSAL_WORDS as W } from '../../../../shared/work-proposal-words'
 import { readMemberName, type MemberNamePort } from '../api'
-import { actOnWork, pressWorkProposal, readWorkStart, type WorkProposalPort } from '../api/workProposal'
+import { actOnWork, pressWorkProposal, readWorkStart, withdrawWorkProposal, type WorkProposalPort } from '../api/workProposal'
 import { CardAnsweredContext } from '../cardAnswered'
 
 type Person = { kind: 'self' } | { kind: 'reading' } | { kind: 'name'; name: string } | { kind: 'gone' } | { kind: 'unknown' }
@@ -29,6 +29,8 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   const [person, setPerson] = useState<Person>(card.checker === null ? { kind: 'self' } : { kind: 'reading' })
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<{ tone: StateBoxTone; text: string; final: boolean } | null>(null)
+  // A press was sent and its answer is not known: only the server can say whether there is a work.
+  const [unsure, setUnsure] = useState(false)
   const asked = useRef(false)
   const answered = useContext(CardAnsweredContext)
 
@@ -37,11 +39,18 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
     setPerson({ kind: 'reading' })
     void (port ? readMemberName(card.companyId, card.checker, port) : readMemberName(card.companyId, card.checker)).then(setPerson, () => setPerson({ kind: 'unknown' }))
   }
+  const askStart = () => (port ? readWorkStart(card, port) : readWorkStart(card))
+  const take = (r: WorkStartResult) => {
+    if (!r.success || !r.work) return
+    // A draft: a ［やめる］ that stopped half way. The card is still to be answered, by the server.
+    if (r.work.state === 'draft') setUnsure(true)
+    else setWork(r.work)
+  }
   const readStart = () => {
     setStart(null)
-    void (port ? readWorkStart(card, port) : readWorkStart(card)).then(r => {
+    void askStart().then(r => {
       setStart(r)
-      if (r.success && r.work) setWork(r.work)
+      take(r)
     })
   }
   const visibleRef = useWhenVisible<HTMLDivElement>(() => {
@@ -54,6 +63,13 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   const checkerKnown = person.kind === 'self' || person.kind === 'name'
   const place = start?.success ? start.places[0] : undefined
 
+  const handedOver = (made: WorkBrief) => {
+    setUnsure(false)
+    setWork(made)
+    // The same card pressed before: its work may be over already (said as it is, never 「任せました」).
+    setOutcome((WORK_OPEN_STATES as readonly string[]).includes(made.state) ? { tone: 'ok', text: W.done(made.line), final: true } : null)
+    answered?.(card.id)
+  }
   const press = async () => {
     if (busy || !checkerKnown || !place) return
     setBusy(true)
@@ -61,11 +77,41 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
     try {
       const r = await (port ? pressWorkProposal(card, place, port) : pressWorkProposal(card, place))
       if (r.success) {
-        setWork(r.work)
-        // The same card pressed before: its work may be over already (said as it is, never 「任せました」).
-        if ((WORK_OPEN_STATES as readonly string[]).includes(r.work.state)) setOutcome({ tone: 'ok', text: W.done(r.work.line), final: true })
-        answered?.(card.id)
-      } else setOutcome({ tone: r.offline ? 'error' : 'warn', text: r.error, final: false })
+        handedOver(r.work)
+      } else {
+        setOutcome({ tone: r.offline ? 'error' : 'warn', text: r.error, final: false })
+        if (!r.offline) return
+        // The answer was lost: the server is asked by the same press id, and a work it made is shown.
+        setUnsure(true)
+        const now = await askStart()
+        if (now.success && now.work && now.work.state !== 'draft') handedOver(now.work)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** ［やめる］: 「何も作っていません」 only when the server says so — at once for a card it already said made nothing. */
+  const decline = async () => {
+    if (busy) return
+    setBusy(true)
+    setOutcome(null)
+    try {
+      let made: WorkBrief | null = null
+      if (unsure || !start?.success) {
+        const settled = await (port ? withdrawWorkProposal(card, port) : withdrawWorkProposal(card))
+        if (!settled.success) {
+          setOutcome({ tone: 'error', text: W.declineUnknown, final: false })
+          return
+        }
+        made = settled.work
+      }
+      setUnsure(false)
+      if (made) {
+        setWork(made)
+        setOutcome({ tone: 'warn', text: W.declinedLate(made.can.stop), final: false })
+      } else setOutcome({ tone: 'plain', text: W.declined, final: true })
+      answered?.(card.id)
     } finally {
       setBusy(false)
     }
@@ -124,7 +170,7 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
       {!finished && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="primary" disabled={busy || !checkerKnown || !place} onClick={() => void press()}>{busy ? W.pressing : W.press}</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setOutcome({ tone: 'plain', text: W.declined, final: true }); answered?.(card.id) }}>{W.decline}</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void decline()}>{W.decline}</Button>
         </div>
       )}
       {work && (work.can.toCloud || work.can.stop) && (
