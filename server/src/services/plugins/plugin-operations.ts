@@ -62,6 +62,7 @@
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { acbToExternal, externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import type { SimilarRecords } from '../../../shared/types/approvals'
+import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { createOperationApprovals } from './plugin-operation-approvals'
@@ -91,7 +92,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
   const records = createOperationRecords({ ...deps, valuesOf })
   const { newRow, view, answerFor } = records
   const sending = createOperationSending({ ...deps, valuesOf, newRow, answerFor })
-  const { readOutside, sendAndSettle, sendCreate, reconcileUpdate, reconcileCreate, reconcileArchive, sendNewRecord } = sending
+  const { readBeforeWrite, writeUnsettled, sendAndSettle, sendCreate, reconcileUpdate, reconcileCreate, reconcileArchive, sendNewRecord } = sending
   const undoing = createOperationUndo({ ...deps, checks, records, sending, serialised })
   const approvals = createOperationApprovals({ ...deps, checks, records, sending, serialised })
   const similar = createOperationSimilar({ ...deps, checks })
@@ -167,17 +168,21 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
 
       // What is answered after the outside system was read is for whoever reads the record now (refusalNow).
       return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
+        const open = () => writeUnsettled(member.companyId, plugin, link.object, link.externalId)
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
+        if (!account.ok) { const held = open(); if (held) return held }
         if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
         const properties = Object.keys(translated.properties)
-        const outside = await readOutside(member.companyId, plugin, link.object, link.externalId, properties, precheck)
+        const outside = await readBeforeWrite(member.companyId, plugin, link.accountId, link.object, link.externalId, properties, precheck)
         // The outside read was awaited: its answer is written locally only while the precheck still holds (as an approval's).
-        if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+        if (!outside) return open() ?? refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         // Refused, not unreachable (a 4xx: nothing was sent, so a run never waits on it as an unknown outcome).
         const stop = precheck.now?.()
         if (stop) return conflict(words(member.companyId, pluginId).currentUnreadableNothingChanged, 'OUTSIDE_UNAVAILABLE', { reason: stop })
         // Someone changed it in the outside system: bring that in first, and refuse the stale request.
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
+        const held = outside.settle()
+        if (held) return held
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values
           return conflict(words(member.companyId, pluginId).changedFirst, 'VERSION_CONFLICT', {
@@ -196,7 +201,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
           operation, accountId: link.accountId, object: link.object, externalId: link.externalId, recordId,
           fields: JSON.stringify(asked), written: JSON.stringify(translated.properties), previous: JSON.stringify(previous),
         })
-        companyData.forCompany(member.companyId).plugins.insertOperation(row0)
+        if (!companyData.forCompany(member.companyId).plugins.insertOpenOperation(row0)) return open()!
         const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${pluginId}.${operation}`, note, decision: op.decision })
         return answerFor(member, settled)
       }), true)
@@ -253,16 +258,22 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const op = await opFor(member, pluginId, operationId)
       if (!op) return opNotFound()
       if (op.actorId !== member.userId && !FULL_ACCESS_ROLES.has(member.role)) return refuse('forbidden', '自分の変更か、管理者だけが確かめられます', { code: 'NOT_ALLOWED' })
-      if (op.state !== 'sent-unknown') return ok({ operation: view(member.companyId, op) })
+      const kind = kindOf(op)
+      // `pending` / `external-ok` left by a server that stopped, or by a record that could not be written: looked at too.
+      const settledAlready = (o: PluginOperationRow) => !(o.state === 'sent-unknown' || (kind !== 'create' && (o.state === 'pending' || o.state === 'external-ok')))
+      if (settledAlready(op)) return ok({ operation: view(member.companyId, op) })
       const active = await plugins.active(member.companyId, pluginId, { collectingFacts: true })
       if (!active.ok) return conflict(words(member.companyId, pluginId).cannotRead, 'PLUGIN_NOT_ACTIVE', { problem: active.problem })
       if (active.plugin.connectionId !== op.connectionId) return conflict('この変更は別の接続でしたものです', 'ACCOUNT_CHANGED')
       const account = await importer.verifyAccount(member.companyId, active.plugin, async () => null)
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccount, 'ACCOUNT_CHANGED')
-      const kind = kindOf(op)
       const settled = kind === 'create' ? await reconcileCreate(member.companyId, active.plugin, op)
         : kind === 'undo' && op.previous === '{}' ? await reconcileArchive(member.companyId, active.plugin, op)
-          : await reconcileUpdate(member.companyId, active.plugin, op)
+          // After any write on its way to the same object (the serialiser): the row is then as that write left it.
+          : await serialised(`${member.companyId}|${op.connectionId}|${op.object}|${op.externalId}`, async () => {
+            const now = companyData.forCompany(member.companyId).plugins.operation(op.id) ?? op
+            return settledAlready(now) ? now : reconcileUpdate(member.companyId, active.plugin, now)
+          })
       // Answered after the outside system: the operation's record is read as it is now (the facts are kept either way);
       // one on no record, by the same rule as before the awaits with the role now — its actor, or an owner / admin.
       if (settled.recordId === null) {

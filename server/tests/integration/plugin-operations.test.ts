@@ -14,6 +14,8 @@
  *   changed mapping), and only while HubSpot still holds what ACB wrote;
  * - a lost answer is never re-sent; seeing the intended value makes it
  *   `observed`, never undoable; reading back works while the plugin is off;
+ * - one open write per outside object, let go only by a reading (the gate
+ *   shared/guardrails/gates/plugin-operation-sending.mjs);
  * - every stop acts on the next call; someone who cannot read the record
  *   gets the same 404 as for a missing one; notices carry no content.
  */
@@ -67,7 +69,7 @@ let app: any, services: any, db: any
 let fake: FakeHubSpot
 let server: ServerType
 let kekDir: string, shelfDir: string
-const arrival: { on: ((method: string, path: string) => void) | null } = { on: null }
+const arrival: { on: ((method: string, path: string) => void | Promise<unknown>) | null; answered: ((method: string, path: string, answer: Response) => void | Promise<unknown>) | null } = { on: null, answered: null }
 const owner = { companyId: CO, userId: 'op-owner', role: 'owner' }
 
 async function call(opts: { user?: string; token?: string; method: string; path: string; body?: unknown }) {
@@ -95,8 +97,13 @@ const update = (recordId: string, fields: Record<string, unknown>, note = '商�
 beforeAll(async () => {
   fake = createFakeHubSpot()
   fake.addKey(KEY)
-  // Each request as it arrives, before the fake answers it (a race test acts there: arrival.on).
-  server = serve({ fetch: (req: Request, ...rest: unknown[]) => { arrival.on?.(req.method, new URL(req.url).pathname); return (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest) }, port: 0, hostname: '127.0.0.1' })
+  // Each request as it arrives, before the fake answers it (a race test acts there: arrival.on), and once it is made but not yet back (arrival.answered).
+  server = serve({ fetch: async (req: Request, ...rest: unknown[]) => { const at = [req.method, new URL(req.url).pathname] as const
+    await arrival.on?.(...at)
+    const answer = await (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest)
+    const other = await arrival.answered?.(...at, answer)
+    return other instanceof Response ? other : answer
+  }, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
   const port = (server.address() as AddressInfo).port
   kekDir = makeTempDir('acb-op-kek-')
@@ -401,6 +408,245 @@ describe('one write per outside object at a time', () => {
   })
 })
 
+describe('外への書き込みが途中で切れた・重なった時も、外と ACB がずれたままにならない', () => {
+  const EXT = '1000000002'
+  const stateOf = (opId: string) => db.prepare('SELECT state, reason FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json
+  const acbNext = () => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordOf(EXT)) as Json).fields).next_step
+  const outsideNext = () => fake.deal(EXT)!.properties.hs_next_step
+  const write = (next_step: string) => person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/update_deal`, update(recordOf(EXT), { next_step }))
+  const refresh = () => person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/refresh_deal`, {})
+  const records = (enabled: 0 | 1) => db.prepare('UPDATE record_settings SET enabled = ? WHERE company_id = ?').run(enabled, CO)
+  /** A write the outside system took while ACB could not write its record. */
+  const writtenOutsideOnly = async (value: string) => {
+    await refresh()
+    const before = (db.prepare('SELECT COUNT(*) AS n FROM plugin_operations WHERE company_id = ?').get(CO) as Json).n
+    arrival.on = method => { if (method === 'PATCH') { arrival.on = null; records(0) } }
+    await write(value).catch(() => null)
+    arrival.on = null
+    records(1)
+    const op = db.prepare('SELECT id FROM plugin_operations WHERE company_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(CO) as Json
+    expect((db.prepare('SELECT COUNT(*) AS n FROM plugin_operations WHERE company_id = ?').get(CO) as Json).n).toBe(before + 1)
+    expect([acbNext() === value, outsideNext()]).toEqual([false, value])
+    return op.id as string
+  }
+
+  it('外には書けて ACB に写せなかった書き込みは「済み」にせず、確かめると外へ送り直さずに写る', async () => {
+    const op = await writtenOutsideOnly('外だけ済み')
+    expect(stateOf(op)).toMatchObject({ state: 'external-ok' })
+    const n = patches()
+    expect((await person('op-member', 'POST', `/operations/${op}/reconcile`)).body.data.operation).toMatchObject({ state: 'applied' })
+    expect([acbNext(), outsideNext(), patches()]).toEqual(['外だけ済み', '外だけ済み', n])
+  })
+
+  it('送っている途中でサーバーが落ちた書き込み（控えは「送る前」のまま）も、確かめると写る', async () => {
+    const op = await writtenOutsideOnly('途中で落ちた')
+    db.prepare("UPDATE plugin_operations SET state = 'pending', reason = NULL WHERE company_id = ? AND id = ?").run(CO, op)
+    const n = patches()
+    expect((await person('op-member', 'POST', `/operations/${op}/reconcile`)).body.data.operation).toMatchObject({ state: 'observed' })
+    expect([acbNext(), outsideNext(), patches()]).toEqual(['途中で落ちた', '途中で落ちた', n])
+  })
+
+  it('取り込みの途中で書いた値を、その前に読んだ古い値で戻さない', async () => {
+    await refresh()
+    arrival.answered = (method, path) => {
+      if (method !== 'POST' || !path.endsWith('/deals/search')) return
+      arrival.answered = null
+      return write('取り込み中に書いた')
+    }
+    expect((await services.pluginImport.run(owner, 'sample-sales')).ok).toBe(true)
+    expect(arrival.answered, 'the write ran during the import').toBeNull()
+    expect([acbNext(), outsideNext()]).toEqual(['取り込み中に書いた', '取り込み中に書いた'])
+  })
+
+  const ageOut = (opId: string) => db.prepare('UPDATE plugin_operations SET created_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 12 * 60_000).toISOString(), CO, opId)
+  const holds = (opId: string) => (db.prepare('SELECT open_on FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json).open_on !== null
+  /** A write whose answer said nothing: unknown, the outside unchanged. */
+  const lostWrite = async (value: string) => {
+    await refresh()
+    fake.faults.failNextWrite(1)
+    const op = (await write(value)).body.data.operation
+    expect([op.state, holds(op.id)]).toEqual(['sent-unknown', true])
+    return op.id as string
+  }
+
+  it('届いたか分からない書き込みが残る間は、同じ相手に次を送らない（別の欄でも）。確かめている途中だと、いつまで待つかを伝える', async () => {
+    const lost = await lostWrite('届いたか分からない')
+    const n = patches()
+    const again = await write('次の書き込み')
+    expect(again).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect(again.body.error).toMatch(/^前の変更が HubSpot に届いたかを確かめています（今回の変更は送っていません）。あと(10|11)分ほどたってから、もう一度お試しください$/)
+    const id = recordOf(EXT)
+    expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'c' }))).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect([patches(), stateOf(lost).state, holds(lost)]).toEqual([n, 'sent-unknown', true])
+  })
+
+  it('10分たっても、外を読めなければ外さない。読めて前の値のままなら次が進む。時間・確かめる・取り込みでは送り直さない', async () => {
+    const lost = (db.prepare('SELECT id FROM plugin_operations WHERE company_id = ? AND open_on IS NOT NULL').get(CO) as Json).id
+    const start = outsideNext()
+    ageOut(lost)
+    const n = patches()
+    try {
+      // The account cannot be asked for; then only the deal cannot be read (a read is tried again: every try fails).
+      fake.faults.failNext(20)
+      const account = await write('読めない間の書き込み')
+      fake.faults.reset()
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith(`/deals/${EXT}`)) { arrival.on = null; fake.faults.failNext(20) } }
+      const deal = await write('読めない間の書き込み')
+      for (const r of [account, deal]) {
+        expect(r).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED', error: expect.stringContaining('少したってから、もう一度お試しください') } })
+      }
+    } finally {
+      arrival.on = null
+      fake.faults.reset()
+    }
+    expect([holds(lost), stateOf(lost).state]).toEqual([true, 'sent-unknown'])
+    expect((await services.pluginImport.run(owner, 'sample-sales')).ok).toBe(true)
+    expect((await person('op-member', 'POST', `/operations/${lost}/reconcile`)).body.data.operation).toMatchObject({ state: 'sent-unknown' })
+    expect([holds(lost), patches(), outsideNext()]).toEqual([false, n, start])
+    expect((await write('次の書き込み')).body.data.operation).toMatchObject({ state: 'applied' })
+    expect([acbNext(), outsideNext(), patches()]).toEqual(['次の書き込み', '次の書き込み', n + 1])
+    expect(stateOf(lost)).toEqual({ state: 'sent-unknown', reason: 'not-observed' })
+  })
+
+  it('書き戻しも、届いたか分からない書き込みが同じ相手に残る間は送らない', async () => {
+    await refresh()
+    const id = recordOf(EXT)
+    const confidence = (value: string) => person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: value }))
+    const now = JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields).confidence
+    const done = (await confidence(now === 'b' ? 'c' : 'b')).body.data.operation
+    const lost = await lostWrite('書き戻しの前')
+    const n = patches()
+    expect(await person('op-member', 'POST', `/operations/${done.id}/undo`)).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect([patches(), holds(lost)]).toEqual([n, true])
+    ageOut(lost)
+    expect((await person('op-member', 'POST', `/operations/${done.id}/undo`)).body.data.operation).toMatchObject({ kind: 'undo', state: 'applied' })
+  })
+
+  it('外は受け付けたが写せず、その後に外が別の値になった書き込みは「済み」にしない。次の書き込みも止めない', async () => {
+    const op = await writtenOutsideOnly('受け付けた値')
+    fake.changeDealOutside(EXT, { hs_next_step: 'その後の値' })
+    expect((await person('op-member', 'POST', `/operations/${op}/reconcile`)).body.data.operation).toMatchObject({ state: 'external-ok' })
+    expect([acbNext(), holds(op)]).toEqual(['その後の値', false])
+  })
+
+  it('待っている間に別の欄が外で変わっていても、確かめている途中だと伝える', async () => {
+    const lost = await lostWrite('まだ分からない')
+    fake.changeDealOutside(EXT, { juchu_kakudo: fake.deal(EXT)!.properties.juchu_kakudo === 'high' ? 'low' : 'high' })
+    expect(await write('次')).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    ageOut(lost)
+    // An answer without the value says nothing of the write: not let go, not closed.
+    const id = recordOf(EXT)
+    arrival.answered = async (method, path, answer) => {
+      if (method !== 'GET' || !path.endsWith(`/deals/${EXT}`)) return undefined
+      const body = await answer.json() as Json
+      delete body.properties.hs_next_step
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    try {
+      expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'b' }))).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    } finally { arrival.answered = null }
+    expect([stateOf(lost).state, holds(lost)]).toEqual(['sent-unknown', true])
+  })
+
+  it('すぐ読んだら別の値だった時は、ほかの変更が先だったと伝え、AI の回の鍵では「分からない」のまま（送り直させない）', async () => {
+    const lost = (db.prepare('SELECT id FROM plugin_operations WHERE company_id = ? AND open_on IS NOT NULL').get(CO) as Json).id
+    ageOut(lost)
+    await refresh()
+    const id = recordOf(EXT)
+    fake.faults.failNextWrite(1)
+    let patched = false
+    arrival.on = (method, path) => {
+      if (method === 'PATCH') patched = true
+      else if (patched && method === 'GET' && path.endsWith(`/deals/${EXT}`)) { arrival.on = null; fake.changeDealOutside(EXT, { hs_next_step: '割り込んだ値' }) }
+    }
+    const r = await services.pluginOperations.run({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', id, 'update_deal', update(id, { next_step: '割り込まれた' }))
+    arrival.on = null
+    expect(r).toMatchObject({ ok: false, body: { reason: 'other-value-observed', error: 'HubSpot 側で先に変わっていました。最新の値を見てからもう一度お試しください' }, effect: { state: 'unknown', ref: { kind: 'plugin-operation' } } })
+  })
+
+  it('ACB が持つ内容より古い読み取りでは、書かない・片づけない', async () => {
+    await refresh()
+    const link = db.prepare("SELECT external_updated_at AS at FROM plugin_external_links WHERE company_id = ? AND external_id = ?").get(CO, EXT) as Json
+    const newer = (at: string) => db.prepare('UPDATE plugin_external_links SET external_updated_at = ? WHERE company_id = ? AND external_id = ?').run(at, CO, EXT)
+    const n = patches()
+    try {
+      newer(new Date(Date.parse(link.at) + 60_000).toISOString())
+      expect(await write('古い読み取りから')).toMatchObject({ status: 503, body: { code: 'OUTSIDE_UNAVAILABLE' } })
+    } finally { newer(link.at) }
+    expect(patches()).toBe(n)
+  })
+
+  it('書いた後の読み直しに失敗しても、それより前に読んだ取り込みで戻らない', async () => {
+    await refresh()
+    arrival.answered = (method, path) => {
+      if (method !== 'POST' || !path.endsWith('/deals/search')) return
+      arrival.answered = null
+      arrival.on = m => { if (m === 'PATCH') arrival.on = (m2, p2) => { if (m2 === 'GET' && p2.endsWith(`/deals/${EXT}`)) { arrival.on = null; fake.faults.failNext(4) } } }
+      return write('読み直せなかった')
+    }
+    await services.pluginImport.run(owner, 'sample-sales')
+    fake.faults.reset()
+    expect([arrival.answered, arrival.on]).toEqual([null, null])
+    expect([acbNext(), outsideNext()]).toEqual(['読み直せなかった', '読み直せなかった'])
+  })
+
+  it('作ったものの取り消しも、それへの届いたか分からない書き込みが残る間は送らない', async () => {
+    const deal = '1000000004' // used by no other test: it is archived here
+    const { sqlitePluginRepository } = await import('../../src/adapters/sqlite/plugins')
+    const repo = sqlitePluginRepository(db, CO)
+    const base = repo.operation(await lostWrite('取り消しの前'))!
+    ageOut(base.id)
+    const on = { ...base, externalId: deal, recordId: recordOf(deal), createdAt: ts() }
+    repo.insertOperation({ ...on, id: 'op-made', operation: 'create_deal', state: 'applied', written: '{}', previous: '{}', reason: null })
+    const outsideNow = fake.deal(deal)!.properties.hs_next_step ?? ''
+    expect(repo.insertOpenOperation({ ...on, id: 'op-on-made', previous: JSON.stringify({ hs_next_step: outsideNow }) })).toBe(true)
+    const archives = () => fake.requests.filter(q => q.method === 'DELETE').length
+    const n = archives()
+    const undo = () => call({ user: 'op-owner', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/operations/op-made/undo` })
+    expect(await undo()).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect(archives()).toBe(n)
+    ageOut('op-on-made')
+    expect((await undo()).body.data.operation).toMatchObject({ kind: 'undo', state: 'applied' })
+    expect(archives()).toBe(n + 1)
+  })
+
+  it('終わっていない書き込みは、同じ相手に1つしか控えに入らない（DB の決まり）', async () => {
+    const lost = await lostWrite('1つだけ')
+    const { sqlitePluginRepository } = await import('../../src/adapters/sqlite/plugins')
+    const repo = sqlitePluginRepository(db, CO)
+    const row = { ...repo.operation(lost)!, state: 'pending' as const }
+    expect(repo.insertOpenOperation({ ...row, id: 'op-second' })).toBe(false)
+    expect(repo.operation('op-second')).toBeNull()
+    expect(repo.insertOpenOperation({ ...row, id: 'op-elsewhere', externalId: '1000000099' })).toBe(true)
+    // Settled by an older server, which leaves the column as it is: no longer in the way.
+    db.prepare("UPDATE plugin_operations SET state = 'observed' WHERE company_id = ? AND id = 'op-elsewhere'").run(CO)
+    expect(repo.openOperation(row.connectionId, row.object, '1000000099')).toBeNull()
+    expect(repo.insertOpenOperation({ ...row, id: 'op-after', externalId: '1000000099' })).toBe(true)
+    ageOut(lost)
+  })
+
+  it('外が頼んだ値でも前の値でもなければ「届いていない」と閉じ、次の書き込みはその値から始まる', async () => {
+    const lost = await lostWrite('届かなかった')
+    fake.changeDealOutside(EXT, { hs_next_step: 'ほかの人が外で書いた' })
+    const n = patches()
+    expect(await write('その値から')).toMatchObject({ status: 409, body: { code: 'VERSION_CONFLICT' } })
+    expect([stateOf(lost), acbNext(), patches()]).toEqual([{ state: 'failed', reason: 'other-value-observed' }, 'ほかの人が外で書いた', n])
+    const next = (await write('その値から')).body.data.operation
+    expect(next).toMatchObject({ state: 'applied', changes: [{ field: 'next_step', before: 'ほかの人が外で書いた', after: 'その値から' }] })
+  })
+
+  it('届いたか分からない書き込みが後から届いていたら、次の書き込みの前に読んで写す', async () => {
+    const lost = await lostWrite('遅れて届く')
+    fake.changeDealOutside(EXT, { hs_next_step: '遅れて届く' })
+    const n = patches()
+    expect(await write('その次')).toMatchObject({ status: 409, body: { code: 'VERSION_CONFLICT' } })
+    expect([acbNext(), patches(), stateOf(lost).state]).toEqual(['遅れて届く', n, 'observed'])
+    // Who changed it stays unknown: an outside change, not the member's.
+    expect(services.recordEngine.history(owner, recordOf(EXT)).value.entries.at(-1)).toMatchObject({ actorKind: 'external' })
+    expect((await write('その次')).body.data.operation).toMatchObject({ state: 'applied' })
+  })
+})
+
 describe('a lost answer', () => {
   it('is never re-sent; seeing the intended value makes it observed — not ACB\'s confirmed success, not undoable', async () => {
     const id = recordOf('1000000002') // assignee op-member
@@ -428,6 +674,9 @@ describe('a lost answer', () => {
     expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '電話' })))
       .toMatchObject({ status: 409, body: { code: 'PLUGIN_NOT_ACTIVE', problem: 'connector-stopped' } })
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
+    // It arrives after all, and looking again settles it (an unsettled write would hold up the next tests' writes).
+    fake.changeDealOutside('1000000002', { hs_next_step: '電話' })
+    expect((await person('op-member', 'POST', `/operations/${r.body.data.operation.id}/reconcile`)).body.data.operation).toMatchObject({ state: 'observed' })
   })
 })
 

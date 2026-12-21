@@ -27,7 +27,7 @@ export function createOperationApprovals(
   deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStops'> & {
     checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
-    sending: Pick<OperationSending, 'readOutside' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
+    sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
     serialised: Serialised
   },
 ) {
@@ -127,7 +127,7 @@ export function createOperationApprovals(
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED')
         const properties = Object.keys(translated.properties)
-        const outside = await sending.readOutside(member.companyId, plugin, link.object, link.externalId, properties, precheck)
+        const outside = await sending.readBeforeWrite(member.companyId, plugin, link.accountId, link.object, link.externalId, properties, precheck)
         if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
         // The precheck again before the answer is written into the record (Codex follow-up round 3).
         if (precheck.now?.()) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
@@ -279,17 +279,20 @@ export function createOperationApprovals(
       const precheck = asApproved(precheckFor(member, actor, plugin, op.who, recordId, place, stillWritable))
       const externalId = link.externalId
       return serialised(`${companyId}|${plugin.connectionId}|${link.object}|${externalId}`, async () => {
+        const open = () => sending.writeUnsettled(companyId, plugin, link.object, externalId)
         const account = await importer.verifyAccount(companyId, plugin, precheck)
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
+        if (!account.ok) { const held = open(); if (held) return held } // The request stays pending.
         if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         const props = payload.changes.map(c => c.property)
-        const outside = await sending.readOutside(companyId, plugin, link.object, externalId, props, precheck)
+        const outside = await sending.readBeforeWrite(companyId, plugin, link.accountId, link.object, externalId, props, precheck)
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
         // The whole precheck again before the answer is written into the record (the plugin off, a renewed connection).
         if (outside && precheck.now?.()) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
-        if (!outside) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+        if (!outside) return open() ?? refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+        outside.settle()
         importer.applyOne(companyId, plugin, link.accountId, link.object, outside, {}, null)
         const now = rawOf(outside.properties, props)
         if (payload.changes.some(c => (c.rawBefore ?? '') !== now[c.property])) {
@@ -303,7 +306,8 @@ export function createOperationApprovals(
           operation, accountId: payload.accountId, object: link.object, externalId, recordId,
           fields: JSON.stringify(asked), written: JSON.stringify(written), previous: JSON.stringify(Object.fromEntries(props.map(p => [p, now[p]]))), approvedBy: approver.userId,
         })
-        repo.insertOperation(row0)
+        // An earlier write may still arrive: nothing sent, the request stays pending.
+        if (!repo.insertOpenOperation(row0)) return open()!
         const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true })
         // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).
         if (stoppedForApprover(settled)) return approverGone()

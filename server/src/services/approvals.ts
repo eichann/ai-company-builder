@@ -1052,7 +1052,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           return result
         }
         const operation = result.value
-        if (operation.state !== 'applied') {
+        // `external-ok`: the outside system accepted it; only ACB's copy is behind. The request is approved, not failed.
+        if (operation.state !== 'applied' && operation.state !== 'external-ok') {
           const t = settle('mark_failed', { result_operation_id: operation.id }, reason, false)
           if (!t.ok) logError('approvals', 'Marking an approval failed failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
         } else {

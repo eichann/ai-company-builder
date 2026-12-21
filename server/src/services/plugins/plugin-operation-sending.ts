@@ -8,7 +8,7 @@
  * create is looked up by its correlation value, a lost archive by its `get`.
  */
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
-import { externalToAcb, moneyPropertiesNotWholeYen, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import { externalToAcb, moneyPropertiesNotWholeYen, type AcbValue, type ExternalProperties, type PluginOperation } from '../../../shared/core/plugins'
 import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
@@ -16,7 +16,7 @@ import type { Outcome } from '../outcome'
 import { EXTERNAL_ID_RE } from './plugin-connector'
 import type { OperationChecks } from '../plugin-operation-checks'
 import {
-  CREATE_SEARCH_DELAY_MS, conflict, rawOf, same, stripTitle,
+  CREATE_SEARCH_DELAY_MS, LATE_ARRIVAL_MS, conflict, rawOf, same, stripTitle,
   type OperationActor, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import { actorOf, receiptFor, type OperationRecords } from './plugin-operation-records'
@@ -30,12 +30,12 @@ export function createOperationSending(
 ) {
   const { companyData, transactions, clock, plugins, connector, writer, importer, wire } = deps
 
-  /** GET the outside object's properties the mapping reads (and those written). */
-  async function readOutside(companyId: string, plugin: ActivePlugin, object: string, externalId: string, extra: string[], precheck: () => Promise<string | null>) {
+  /** GET the outside object's properties the mapping reads (and those written). An older reading than ACB's is none. */
+  async function readOutside(companyId: string, plugin: ActivePlugin, accountId: string, object: string, externalId: string, extra: string[], precheck: () => Promise<string | null>) {
     const properties = [...new Set([...importer.propertiesOf(plugin, object), ...extra])]
     const r = await connector.call(companyId, plugin, { endpoint: 'get', object, id: externalId, query: wire.getQuery({ properties }) }, precheck)
     const item = r.ok ? wire.objectOf(r.body) : null
-    if (!item || item.id !== externalId) return null
+    if (!item || item.id !== externalId || importer.isOlder(companyId, plugin, accountId, object, item)) return null
     return { id: externalId, properties: item.properties }
   }
 
@@ -87,32 +87,102 @@ export function createOperationSending(
       actor: { ...actorOf(op, actor.kind === 'human' ? actor.proposedBy ?? null : null), source: actor.kind === 'ai' ? actor.source ?? null : null },
       receipt: receiptFor(plugin, op, externalId, wire.updatedAtOf(r.body)),
     })
-    repo.updateOperation(op.id, { state: 'applied', recordVersion: applied.ok ? applied.version : null, reason: applied.ok ? null : 'ledger-not-written' }, at())
+    // Not copied into ACB's record (the records turned off, the record gone meanwhile): said as it is, never as done.
+    repo.updateOperation(op.id, applied.ok ? { state: 'applied', recordVersion: applied.version, reason: null } : { state: 'external-ok', reason: 'ledger-not-written' }, at())
+    // The record holds what the outside has since this write: an import that read it before is older (`isOlder`).
+    const link = applied.ok ? repo.link(op.connectionId, op.accountId, op.object, externalId) : null
+    const writtenAt = wire.updatedAtOf(r.body)
+    if (link && writtenAt && !(Date.parse(writtenAt) <= Date.parse(link.externalUpdatedAt ?? ''))) repo.saveLink({ ...link, externalUpdatedAt: writtenAt, seenAt: at() })
     // Read back after writing: anything else changed meanwhile arrives as an observed change.
-    const back = await readOutside(member.companyId, plugin, op.object, externalId, Object.keys(written), async () => null)
-    if (back) importer.applyOne(member.companyId, plugin, op.accountId, op.object, back, {}, null)
+    const back = await readOutside(member.companyId, plugin, op.accountId, op.object, externalId, Object.keys(written), async () => null)
+    return back ? settleRead(member.companyId, plugin, repo.operation(op.id)!, back) : repo.operation(op.id)!
+  }
+
+  /** The same values outside: as written there, or as ACB reads them (a date sent as a day comes back with a time). */
+  function sameOutside(plugin: ActivePlugin, object: string, a: Record<string, string>, b: Record<string, string>): boolean {
+    if (same(a, b)) return true
+    const read = (props: Record<string, string>) => externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, object, props)
+    return Object.keys(a).every(p => {
+      if (a[p] === b[p]) return true
+      const [x, y] = [read({ [p]: a[p] }), read({ [p]: b[p] })]
+      return Object.keys(x.values).length > 0 && x.problems.length + y.problems.length === 0 && JSON.stringify(x.values) === JSON.stringify(y.values)
+    })
+  }
+
+  /**
+   * What was just read of the outside object, brought into ACB's record, and what it says of an update not settled yet
+   * (review §5.6). Accepted by the outside system but not copied (`external-ok`) → `applied` once the record holds it;
+   * changed outside again since, it stays as it is (never said to be in ACB). It did arrive: it holds nothing up.
+   * Unknown, or never answered because the server stopped (`pending`), by what the outside holds now:
+   * - the values asked for → `observed` (not ACB's confirmed success: someone else may have written them; not undoable);
+   * - the values of before → still unknown; `LATE_ARRIVAL_MS` after it was sent it no longer holds up the next write;
+   * - others → `failed`: what was asked for is not there, and the next write starts from what is.
+   * A value the answer did not hold says nothing of the write. Never re-sends. Nothing in between awaits.
+   */
+  function settleRead(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, outside: { id: string; properties: ExternalProperties }): PluginOperationRow {
+    const repo = companyData.forCompany(companyId).plugins
+    const copied = importer.applyOne(companyId, plugin, op.accountId, op.object, outside, {}, null) !== null
+    if (op.state !== 'external-ok' && op.state !== 'pending' && op.state !== 'sent-unknown') return op
+    const written = JSON.parse(op.written) as Record<string, string>
+    const previous = JSON.parse(op.previous) as Record<string, string>
+    const now = rawOf(outside.properties, Object.keys(written))
+    const unread = Object.keys(written).some(p => outside.properties[p] === undefined && previous[p] !== '')
+    const there = !unread && sameOutside(plugin, op.object, written, now)
+    if (op.state === 'external-ok') {
+      if (copied && there) {
+        repo.updateOperation(op.id, { state: 'applied' }, clock.now())
+        if (op.undoOf) repo.updateOperation(op.undoOf, { undoneBy: op.id }, clock.now())
+      } else repo.releaseOperation(op.id)
+    } else if (!unread) {
+      if (there) {
+        repo.updateOperation(op.id, copied ? { state: 'observed', reason: 'observed-actor-unknown' } : { state: 'sent-unknown', reason: 'ledger-not-written' }, clock.now())
+      } else if (sameOutside(plugin, op.object, previous, now)) {
+        repo.updateOperation(op.id, { state: 'sent-unknown', reason: 'not-observed' }, clock.now())
+        if (clock.nowMs() - Date.parse(op.createdAt) >= LATE_ARRIVAL_MS) repo.releaseOperation(op.id)
+      } else {
+        repo.updateOperation(op.id, { state: 'failed', reason: 'other-value-observed' }, clock.now())
+      }
+    }
     return repo.operation(op.id)!
   }
 
   /**
-   * Compare the outside state with an update's evidence (review §5.6): the
-   * intended values are there → `observed` (not ACB's confirmed success:
-   * someone else may have written the same; not undoable), recorded as an
-   * observed change; otherwise it stays `sent-unknown`. Never re-sends.
+   * The outside object read right before a write, with an update still open on it settled by what was read
+   * (`settleRead`). `settle` answers the refusal
+   * when that update may still arrive (the write must not be sent), else null. Null for the whole: could not be read.
+   * Called inside the object's serialiser: a row still `pending` here is not on its way, its server stopped.
    */
-  async function reconcileUpdate(companyId: string, plugin: ActivePlugin, op: PluginOperationRow): Promise<PluginOperationRow> {
+  async function readBeforeWrite(companyId: string, plugin: ActivePlugin, accountId: string, object: string, externalId: string, extra: string[], precheck: () => Promise<string | null>) {
     const repo = companyData.forCompany(companyId).plugins
+    const open = repo.openOperation(plugin.connectionId, object, externalId)
+    const outside = await readOutside(companyId, plugin, accountId, object, externalId, [...extra, ...(open ? Object.keys(JSON.parse(open.written) as object) : [])], precheck)
+    if (!outside) return null
+    const settle = () => {
+      if (open) settleRead(companyId, plugin, open, outside)
+      return writeUnsettled(companyId, plugin, object, externalId)
+    }
+    return { ...outside, settle }
+  }
+
+  /**
+   * The refusal while an earlier write to the same object is still open (null: none is), saying when to try again:
+   * nothing was sent. Also when the outside could not be read meanwhile — a failed reading settles nothing.
+   */
+  function writeUnsettled(companyId: string, plugin: ActivePlugin, object: string, externalId: string) {
+    const open = companyData.forCompany(companyId).plugins.openOperation(plugin.connectionId, object, externalId)
+    if (!open) return null
+    const left = Math.ceil((Date.parse(open.createdAt) + LATE_ARRIVAL_MS - clock.nowMs()) / 60_000)
+    const when = left > 0 ? `あと${left}分ほどたってから、もう一度お試しください` : '少したってから、もう一度お試しください'
+    return conflict(`${plugins.outsideWordsFor(companyId, plugin.pluginId).writeUnsettled}。${when}`, 'WRITE_UNSETTLED')
+  }
+
+  /** Compare the outside state with an update's evidence now (`settleRead`). Never re-sends. */
+  async function reconcileUpdate(companyId: string, plugin: ActivePlugin, op: PluginOperationRow): Promise<PluginOperationRow> {
     const written = JSON.parse(op.written) as Record<string, string>
     // Only a read, to collect facts: the stops are for new writes, not for this (review §6.5).
-    const back = await readOutside(companyId, plugin, op.object, op.externalId as string, Object.keys(written), async () => null)
+    const back = await readOutside(companyId, plugin, op.accountId, op.object, op.externalId as string, Object.keys(written), async () => null)
     if (!back) return op
-    importer.applyOne(companyId, plugin, op.accountId, op.object, back, {}, null)
-    if (same(written, rawOf(back.properties, Object.keys(written)))) {
-      repo.updateOperation(op.id, { state: 'observed', reason: 'observed-actor-unknown' }, clock.now())
-    } else {
-      repo.updateOperation(op.id, { state: 'sent-unknown', reason: 'not-observed' }, clock.now())
-    }
-    return repo.operation(op.id)!
+    return settleRead(companyId, plugin, op, back)
   }
 
   // ── creates ──
@@ -282,7 +352,7 @@ export function createOperationSending(
     return repo.operation(op.id)!
   }
 
-  return { readOutside, sendAndSettle, reconcileUpdate, sendCreate, reconcileCreate, sendNewRecord, reconcileArchive }
+  return { readBeforeWrite, writeUnsettled, sendAndSettle, reconcileUpdate, sendCreate, reconcileCreate, sendNewRecord, reconcileArchive }
 }
 
 export type OperationSending = ReturnType<typeof createOperationSending>
