@@ -18,7 +18,7 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { createExternalRecordWriter, createRecordEngine, type ExternalRecordWriter, type RecordEngine } from '../../src/services/record-engine'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import type { Member } from '../../src/services/access'
-import { checkValue } from '../../src/services/record-engine/values'
+import { checkValue } from '../../shared/core/record-values'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const owner: Member = { companyId: 'a', userId: 'u-owner', role: 'owner' }

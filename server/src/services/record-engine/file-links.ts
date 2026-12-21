@@ -18,7 +18,8 @@ import { linkLedgerValue, MAX_LINK_TARGETS } from './links'
 import { bad, conflict, FILE_NOT_LINKABLE, fileLinksUnavailable, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { linksShown, scrubLedger } from './personal-links'
 import type { ActorInput, VerifiedDriveFile } from './types'
-import { NOTE_MAX, provenance } from './values'
+import { NOTE_MAX } from '../../../shared/core/record-values'
+import { provenance } from './values'
 
 /** A Drive link needs the connector's check of the linker's own pick (the route's, never a body). */
 const DRIVE_NOT_CHECKED = {
