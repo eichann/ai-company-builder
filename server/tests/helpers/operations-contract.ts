@@ -37,7 +37,7 @@ export function contractNow() {
 
 /** One line per value kind and per list of names, so a field added or gone reads as one line of the diff. */
 export const contractText = () => JSON.stringify(contractNow(), null, 2)
-  .replace(/\{\s+"type": "(\w+)"\s+\}/g, '{ "type": "$1" }')
+  .replace(/\{\s+"type": "(\w+)"(?:,\s+("only": \w+))?\s+\}/g, (_, type: string, only?: string) => `{ "type": "${type}"${only ? `, ${only}` : ''} }`)
   .replace(/"required": \[([^\]]*)\]/g, (_, names: string) => `"required": [${names.trim().replace(/\s+/g, ' ')}]`) + '\n'
 export const committedText = () => readFileSync(CONTRACT_FILE, 'utf8')
 

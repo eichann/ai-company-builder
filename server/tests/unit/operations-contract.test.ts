@@ -52,6 +52,8 @@ describe('出したアプリが読む操作の契約は、操作の一覧と同�
     expect(breaksOf(c => { answer(c, 'works.stop').required = answer(c, 'works.stop').required.filter((k: string) => k !== 'title') })).toEqual(['works.stop: answer title may now be absent'])
     expect(breaksOf(c => { answer(c, 'works.stop').properties.title = { anyOf: [{ type: 'null' }, { type: 'string' }] } })).toEqual(['works.stop: answer title may now be null'])
     expect(breaksOf(c => { answer(c, 'works.stop').properties.version = {} })).toEqual(['works.stop: answer version may now be anything'])
+    // The mark that tells the two forms of a count apart.
+    expect(breaksOf(c => { for (const f of answer(c, 'records.count').anyOf) if (f.properties.tooMany) f.properties.tooMany.only = false })).toContain('records.count: answer tooMany may now be false')
     // One of two forms of an answer: a field gone from either, or a form gone.
     expect(breaksOf(c => { for (const f of answer(c, 'records.count').anyOf) delete f.properties.total })).toEqual(['records.count: answer total removed'])
     expect(breaksOf(c => { answer(c, 'records.count').anyOf = answer(c, 'records.count').anyOf.filter((f: { properties: object }) => 'total' in f.properties) })).not.toEqual([])

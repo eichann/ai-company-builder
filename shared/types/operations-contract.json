@@ -31,7 +31,7 @@
       "answer": {
         "type": "object",
         "properties": {
-          "more": { "type": "boolean" },
+          "more": { "type": "boolean", "only": true },
           "records": {
             "type": "array",
             "items": {
@@ -50,9 +50,9 @@
                     ]
                   }
                 },
-                "fromOldConnection": { "type": "boolean" },
+                "fromOldConnection": { "type": "boolean", "only": true },
                 "id": { "type": "string" },
-                "membersOnly": { "type": "boolean" },
+                "membersOnly": { "type": "boolean", "only": true },
                 "notice": { "type": "string" },
                 "path": {
                   "anyOf": [
@@ -60,9 +60,9 @@
                     { "type": "string" }
                   ]
                 },
-                "personal": { "type": "boolean" },
+                "personal": { "type": "boolean", "only": true },
                 "proposalNotice": { "type": "string" },
-                "reduced": { "type": "boolean" },
+                "reduced": { "type": "boolean", "only": true },
                 "reducedNotice": { "type": "string" },
                 "state": {
                   "anyOf": [
@@ -94,7 +94,7 @@
                   },
                   "required": ["overAt", "waitedSince"]
                 },
-                "waitOver": { "type": "boolean" }
+                "waitOver": { "type": "boolean", "only": true }
               },
               "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
             }
@@ -135,9 +135,9 @@
               "type": "object",
               "properties": {
                 "direction": { "type": "string" },
-                "fixed": { "type": "boolean" },
+                "fixed": { "type": "boolean", "only": true },
                 "name": { "type": "string" },
-                "origin": { "type": "boolean" },
+                "origin": { "type": "boolean", "only": true },
                 "record": {
                   "type": "object",
                   "properties": {
@@ -154,9 +154,9 @@
                         ]
                       }
                     },
-                    "fromOldConnection": { "type": "boolean" },
+                    "fromOldConnection": { "type": "boolean", "only": true },
                     "id": { "type": "string" },
-                    "membersOnly": { "type": "boolean" },
+                    "membersOnly": { "type": "boolean", "only": true },
                     "notice": { "type": "string" },
                     "path": {
                       "anyOf": [
@@ -164,9 +164,9 @@
                         { "type": "string" }
                       ]
                     },
-                    "personal": { "type": "boolean" },
+                    "personal": { "type": "boolean", "only": true },
                     "proposalNotice": { "type": "string" },
-                    "reduced": { "type": "boolean" },
+                    "reduced": { "type": "boolean", "only": true },
                     "reducedNotice": { "type": "string" },
                     "state": {
                       "anyOf": [
@@ -198,7 +198,7 @@
                       },
                       "required": ["overAt", "waitedSince"]
                     },
-                    "waitOver": { "type": "boolean" }
+                    "waitOver": { "type": "boolean", "only": true }
                   },
                   "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
                 }
@@ -222,9 +222,9 @@
                   ]
                 }
               },
-              "fromOldConnection": { "type": "boolean" },
+              "fromOldConnection": { "type": "boolean", "only": true },
               "id": { "type": "string" },
-              "membersOnly": { "type": "boolean" },
+              "membersOnly": { "type": "boolean", "only": true },
               "notice": { "type": "string" },
               "path": {
                 "anyOf": [
@@ -232,9 +232,9 @@
                   { "type": "string" }
                 ]
               },
-              "personal": { "type": "boolean" },
+              "personal": { "type": "boolean", "only": true },
               "proposalNotice": { "type": "string" },
-              "reduced": { "type": "boolean" },
+              "reduced": { "type": "boolean", "only": true },
               "reducedNotice": { "type": "string" },
               "state": {
                 "anyOf": [
@@ -266,7 +266,7 @@
                 },
                 "required": ["overAt", "waitedSince"]
               },
-              "waitOver": { "type": "boolean" }
+              "waitOver": { "type": "boolean", "only": true }
             },
             "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
           }
@@ -655,9 +655,9 @@
                   ]
                 }
               },
-              "fromOldConnection": { "type": "boolean" },
+              "fromOldConnection": { "type": "boolean", "only": true },
               "id": { "type": "string" },
-              "membersOnly": { "type": "boolean" },
+              "membersOnly": { "type": "boolean", "only": true },
               "notice": { "type": "string" },
               "path": {
                 "anyOf": [
@@ -665,9 +665,9 @@
                   { "type": "string" }
                 ]
               },
-              "personal": { "type": "boolean" },
+              "personal": { "type": "boolean", "only": true },
               "proposalNotice": { "type": "string" },
-              "reduced": { "type": "boolean" },
+              "reduced": { "type": "boolean", "only": true },
               "reducedNotice": { "type": "string" },
               "state": {
                 "anyOf": [
@@ -699,7 +699,7 @@
                 },
                 "required": ["overAt", "waitedSince"]
               },
-              "waitOver": { "type": "boolean" }
+              "waitOver": { "type": "boolean", "only": true }
             },
             "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
           }
@@ -1144,7 +1144,7 @@
           {
             "type": "object",
             "properties": {
-              "tooMany": { "type": "boolean" }
+              "tooMany": { "type": "boolean", "only": true }
             },
             "required": ["tooMany"]
           }
@@ -1209,7 +1209,7 @@
           {
             "type": "object",
             "properties": {
-              "tooMany": { "type": "boolean" }
+              "tooMany": { "type": "boolean", "only": true }
             },
             "required": ["tooMany"]
           }
@@ -1341,9 +1341,9 @@
                   ]
                 }
               },
-              "fromOldConnection": { "type": "boolean" },
+              "fromOldConnection": { "type": "boolean", "only": true },
               "id": { "type": "string" },
-              "membersOnly": { "type": "boolean" },
+              "membersOnly": { "type": "boolean", "only": true },
               "notice": { "type": "string" },
               "path": {
                 "anyOf": [
@@ -1351,9 +1351,9 @@
                   { "type": "string" }
                 ]
               },
-              "personal": { "type": "boolean" },
+              "personal": { "type": "boolean", "only": true },
               "proposalNotice": { "type": "string" },
-              "reduced": { "type": "boolean" },
+              "reduced": { "type": "boolean", "only": true },
               "reducedNotice": { "type": "string" },
               "state": {
                 "anyOf": [
@@ -1385,11 +1385,11 @@
                 },
                 "required": ["overAt", "waitedSince"]
               },
-              "waitOver": { "type": "boolean" }
+              "waitOver": { "type": "boolean", "only": true }
             },
             "required": ["fields", "id", "path", "state", "summary", "title", "type", "typeVersion", "updatedAt", "version"]
           },
-          "reused": { "type": "boolean" }
+          "reused": { "type": "boolean", "only": true }
         },
         "required": ["record"]
       },

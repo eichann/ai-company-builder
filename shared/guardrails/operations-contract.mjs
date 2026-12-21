@@ -45,6 +45,7 @@ function answerBreaks(was, is, at) {
 }
 
 function kindBreaks(was, is, at) {
+  if (was.only !== undefined && is.only !== was.only) return [`${at} may now be ${!was.only}`]
   if (was.type === 'array') return answerBreaks(was.items, is.items, `${at}[]`)
   if (was.type !== 'object') return []
   const breaks = []
