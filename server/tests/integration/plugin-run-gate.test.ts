@@ -557,6 +557,13 @@ describe("a step's run with nobody there writes only the records its step may", 
     // The same answer for a record that is not there: it tells nothing.
     expect(await send(runOf('sample-sales__plain'), 'POST', '/item/task-000000000000/actions/set_due', { expectedVersion: 1, args: {} })).toEqual(refused)
     expect((await make(runOf('sample-sales__plain'))).status).toBe(201)
+    expect((await send(runOf('sample-sales__plain'), 'POST', '/decisions', { title: '価格を決めた', why: '会議で決めた', source: '11月の会議', folder: '営業部' })).status).toBe(201)
+  })
+
+  it('a connector\'s create is still decided by its own gate: an approval request with the step\'s approvals', async () => {
+    const body = { title: '新しい案件（株式会社ドア）', fields: { next_step: '初回の打合せ' } }
+    expect((await send(runOf('sample-sales__ask'), 'POST', '/plugins/sample-sales/create/create_deal', body)).status).toBe(202)
+    expect(await send(runOf('sample-sales__work'), 'POST', '/plugins/sample-sales/create/create_deal', body)).toMatchObject(REFUSED)
   })
 
   it('says what: those actions and types only, another type\'s included; nothing of its own type left out', async () => {
