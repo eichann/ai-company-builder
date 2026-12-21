@@ -25,6 +25,7 @@
 import { z, type ZodTypeAny } from 'zod'
 import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import { recordTypeViewOnly, typeRetirementsFrom, type TypeRetirements } from '../../../shared/core/type-retirement'
+import { FINDINGS_MAX, FINDING_QUOTES_SHARE_MAX, FINDING_QUOTES_TOTAL_MAX, FINDING_TEXT_MAX } from '../../../shared/core/meeting-findings'
 import { DEFAULT_FEATURES, featuresFrom, toolAllowed, type CompanyFeatures } from '../../../shared/core/features'
 import { DATE_VALUE_RE, fieldLabel, isSystemOnly, mayLeaveOut, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
@@ -381,6 +382,34 @@ function minutesReadTool(features: CompanyFeatures): RecordToolSpec {
 }
 const MINUTES_READ_NAME = MINUTES_READ_TOOL_ALL_ON.name
 
+const FINISH_READING_NAME = 'meeting__finish_reading'
+
+/**
+ * 「議事録を読み終える」 where the server keeps what the reading found (`meetingFindings` of the types' answer): the same tool,
+ * with the findings asked for in its input. They are required, an empty list included: a reading that found nothing says so.
+ * The server alone checks them against the minutes and says which cannot be kept (`FINDINGS_PROBLEMS`).
+ */
+function finishReadingWithFindings(plain: RecordToolSpec): RecordToolSpec {
+  return {
+    ...plain,
+    schema: z.object({
+      id, expectedVersion: z.number().int().min(0).describe('minutes_read の答えの version / the version minutes_read answered'),
+      summary_text: z.string().min(1).describe(`会議の要約（${MINUTES_SUMMARY_MAX}字以内）。このあとの仕事はこの要約だけを読む：findings に入れた話も、約束・日にち・金額・答えていない質問・決める人は要約からも省かない。${MINUTES_SUMMARY_MAX}字を使ってよい / the summary, up to ${MINUTES_SUMMARY_MAX} characters. Later work reads only this: what is in the findings is not left out here`),
+      findings: z.array(z.object({
+        text: z.string().min(1).describe(`分かったこと1つを1文で（${FINDING_TEXT_MAX}字まで）。引用の写しではなく自分の言葉で。まだ決まっていない話は、そう分かるように書く / one finding in one sentence of your own; say so when it is not settled`),
+        quote: z.string().min(1).describe(`根拠になった議事録の言葉を、一字も変えずに写す（${MINUTES_QUOTE_MIN}〜${MINUTES_QUOTE_MAX}字）。文字起こしの話し手の名前は入れず、1人の話の中から取る / the minutes' exact words, from one speaker, without the speaker's name`),
+        saidBy: z.string().nullable().optional().describe('だれが言ったか。議事録から分かるときだけ / who said it, only when the minutes say'),
+      }).strict()).max(FINDINGS_MAX).describe(`会議で分かったこと（${FINDINGS_MAX}件まで）。要約に入りきらない小さな話も落とさない：相手の希望・心配・条件・日にちや数・まだ決まっていないこと・答えていない質問など。議事録にないことは書かない。引用は全部合わせて議事録の文字数の${FINDING_QUOTES_SHARE_MAX * 100}%・${FINDING_QUOTES_TOTAL_MAX}字まで（超えた分は残せない）なので、1つ15〜40字ほどに絞る。1つもなければ空の並び / what the meeting told, small things the summary has no room for included; all quotes together at most ${FINDING_QUOTES_SHARE_MAX * 100}% of the minutes, so keep each short; an empty list when there is nothing`),
+      leaveOutProblems: z.boolean().optional().describe('直せない分かったことを外して読み終えるときだけ true。まず引用を写し直して送る / true only to finish without the findings you cannot correct'),
+    }).strict(),
+    description: `${plain.description}\n分かったこと（findings）も一緒に渡す。会議の人だけが見られる。FINDINGS_PROBLEMS と断られたら、まだ何も書かれていない：problems の index（0 から数えた場所）の引用を直して、全部をもう一度送る。残したかどうかは答えの notice のとおりに伝える。 / Give the findings too (only the meeting's people see them). On FINDINGS_PROBLEMS nothing was written: correct those (index from 0) and send all of them again.`,
+    request: ({ id: recordId, expectedVersion, summary_text, findings, leaveOutProblems }) => ({
+      method: 'POST', path: `/minutes/${enc(String(recordId))}/finish`,
+      body: { expectedVersion, args: { summary_text }, findings, ...(leaveOutProblems !== undefined ? { leaveOutProblems } : {}) },
+    }),
+  }
+}
+
 /** 「決めたこと」 as a server record (services/decisions.ts; no file). */
 const DECISION_TOOL: RecordToolSpec = {
   name: 'decisions_record', readOnly: false,
@@ -701,7 +730,7 @@ const argKey = (arg: string): string => (ACTION_TOOL_KEYS.has(arg) ? `${arg}_val
  * (the server refuses them anyway) — and a feature's own tools (decisions_record,
  * minutes_propose_bundle) are offered only while it is on, whatever types exist.
  */
-export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
+export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools; meetingFindings?: boolean } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
   const specs: RecordToolSpec[] = []
   const othersInRecords = place.tools?.othersInRecords !== false
   const actionsAtRequest = place.tools?.actionsAtRequest !== false
@@ -846,6 +875,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
   if (linkable.length > 0) specs.push(...fileLinkTools(linkable.map(t => t.name)))
   if (types.some(t => t.name === 'decision')) specs.push(DECISION_TOOL)
   return specs.filter(spec => toolAllowed(spec.name, features))
+    .map(spec => (place.meetingFindings && spec.name === FINISH_READING_NAME ? finishReadingWithFindings(spec) : spec))
 }
 
 /** Tool names are `<plugin>__<operation>`; the plugin id is the declaration's (`^[a-z][a-z0-9_-]*`). */
@@ -1217,15 +1247,18 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // 「使う機能」 rides on the types' answer; an older server sends none = everything on.
   let features: CompanyFeatures
   let onlyWhenAsked: unknown
+  // Whether it takes what a meeting's reading found; an older server sends none: the reading ends as before.
+  let meetingFindings: boolean
   // The types a migration keeps 「見るだけ」 ride on it too; an older server sends none.
   let retired: TypeRetirements
   try {
     const answer = await onceMore(() => access.call('GET', '/types', undefined, signal),
       outcome => outcome instanceof RecordsApiError && (outcome.code === 'OFFLINE' || outcome.code === 'SERVER_ERROR') && !signal?.aborted,
-      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown; retiredTypes?: unknown }
+      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown; retiredTypes?: unknown; meetingFindings?: unknown }
     types = (answer.types ?? []).map(t => t.definition)
     features = featuresFrom(answer.features)
     onlyWhenAsked = answer.onlyWhenAsked
+    meetingFindings = answer.meetingFindings === true
     retired = typeRetirementsFrom(answer.retiredTypes)
   } catch (error) {
     await access.close()
@@ -1251,7 +1284,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
   const specs: RecordToolSpec[] = [
     ...LOOKUPS, ...(types.some(t => t.name === 'meeting') ? [minutesReadTool(features)] : []), ...(types.some(t => t.name === 'approval') ? APPROVAL_LOOKUPS : []),
-    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
+    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools, meetingFindings }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onAppCard && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
@@ -1644,9 +1677,11 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
  * A refusal as the AI sees it. A version conflict carries the record's version now, so a turn
  * without records_get (an unattended run) can look again and retry instead of guessing.
  */
-function refusalForAi(error: RecordsApiError): { error: string; code: string; version?: number } {
+function refusalForAi(error: RecordsApiError): { error: string; code: string; version?: number; problems?: unknown } {
   const version = error.details.version
-  return { error: error.message, code: error.code, ...(error.code === 'VERSION_CONFLICT' && typeof version === 'number' ? { version } : {}) }
+  return { error: error.message, code: error.code, ...(error.code === 'VERSION_CONFLICT' && typeof version === 'number' ? { version } : {}),
+    // Which findings, by place, and why: no words of the minutes are in it.
+    ...(error.code === 'FINDINGS_PROBLEMS' ? { problems: error.details.problems } : {}) }
 }
 
 /** Codex: the same tools behind a request-scoped loopback MCP endpoint. */
