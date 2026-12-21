@@ -28,7 +28,7 @@
  *   acb-kit real reset [--home d]                      back to the test company's start (a few seconds)
  *   acb-kit real call <person> <METHOD> <path> [json] [--home d]   a request as that person ({company}, {record:<id>} …)
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
- *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script]
+ *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script] [--shots dir]
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
@@ -75,7 +75,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'shots', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -232,7 +232,8 @@ async function main(): Promise<number> {
       return 0
     }
     case 'test-ui': {
-      if (!pos[0]) { console.error('使い方: acb-kit test-ui <版のフォルダ> [--data 見本.json] [--specs フォルダ]'); return 2 }
+      if (!pos[0]) { console.error('使い方: acb-kit test-ui <版のフォルダ> [--data 見本.json] [--specs フォルダ] [--shots 写真を残すフォルダ]'); return 2 }
+      if ('shots' in flags && typeof flags.shots !== 'string') { console.error('--shots のあとに、写真を残すフォルダを書いてください'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const demo = typeof flags.demo === 'string' ? flags.demo : demoScriptFor(pos[0], existsSync)
@@ -243,6 +244,7 @@ async function main(): Promise<number> {
         env: {
           ...process.env, ACB_KIT_PLUGIN: resolve(pos[0]), ACB_KIT_DATA: resolve(data),
           ...(typeof flags.specs === 'string' ? { ACB_KIT_SPECS: resolve(flags.specs) } : {}),
+          ...(typeof flags.shots === 'string' ? { ACB_KIT_SHOTS: resolve(flags.shots) } : {}),
           ...(demo ? { ACB_KIT_DEMO: resolve(demo) } : {}),
         },
       })
