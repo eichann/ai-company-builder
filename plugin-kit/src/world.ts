@@ -12,7 +12,7 @@
  * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
  */
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, setsRecordTitle,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, setsRecordTitle,
   type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, type SampleRecord } from './sample-data'
@@ -192,6 +192,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const args: Record<string, string | number | boolean | null> = {}
     let title = row.rec.title
     for (const [name, kind] of Object.entries(action.args)) {
+      if (rawArgs[name] === undefined && mayLeaveOut(action, name)) continue
       if (rawArgs[name] === undefined || rawArgs[name] === null) return bad(`${name} is required`, 'ARG_REQUIRED')
       if (name === RECORD_TITLE_ARG && setsRecordTitle(def, action)) {
         const t = normalizeRecordTitle(rawArgs[name])
@@ -208,6 +209,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     for (const name of Object.keys(links)) if (!(action.links ?? []).includes(name)) return bad(`This action does not set the link ${name}`, 'BAD_LINK')
     if (Object.keys(links).length > 0) return notReproduced('つながりを変える操作')
     if (action.to === null && Object.keys(action.args).length === 0) return bad('links: the records to link', 'LINKS_REQUIRED')
+    if (givesNothing(action, rawArgs)) return bad(NOTHING_GIVEN.error, NOTHING_GIVEN.code)
     if (b.decision !== undefined) return notReproduced('判断の根拠をつけた操作')
     if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
     const fromState = row.rec.state
@@ -223,7 +225,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       fields[name] = v
     }
     // A correction that changes nothing: no entry, no new version (act.ts).
-    if (isCorrection(action) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
+    if (isCorrection(asGiven(action, rawArgs)) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
     row.rec = { ...row.rec, title, state: toState, fields }
     row.version++
     row.updatedAt = now()
@@ -272,6 +274,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       const f = own(def.fields, name)
       if (!f || f.source !== 'server') return bad(`${name} is not a server field of ${def.name}`)
       if (f.money) return bad(`「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
+      if (f.onCreate) { const no = notOnCreate(f); return bad(no.error, no.code) }
       const v = checkValue(f, value, isMember)
       if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
       fields[name] = v

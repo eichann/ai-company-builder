@@ -45,9 +45,10 @@ hands:
 ui:
 `]])
   edit('types/work_entry.md', [
-    ['  work_date: {', '  memo:      { label: メモ, kind: text, source: server }\n  detail:    { label: くわしく, kind: long_text, source: server }\n  kind_of:   { label: 種類, kind: choice, options: [making, meeting], source: server }\n  started:   { label: 始めた時刻, kind: datetime, source: server }\n  work_date: {'],
+    ['  work_date: {', '  memo:      { label: メモ, kind: text, source: server }\n  detail:    { label: くわしく, kind: long_text, source: server }\n  checked_by: { label: 確かめた人, kind: person, source: server, on_create: refuse }\n  kind_of:   { label: 種類, kind: choice, options: [making, meeting], source: server }\n  started:   { label: 始めた時刻, kind: datetime, source: server }\n  work_date: {'],
     ['actions:\n', `actions:
   fix_all:   { label: 直す, from: [recorded], who: [member], args: { memo: text, detail: long_text, kind_of: choice, started: datetime, work_date: date }, via: [screen, plugin] }
+  fix_some:  { label: 一部だけ直す, from: [recorded], who: [member], args: { memo: text, work_date: date }, optional: [memo, work_date], via: [screen, plugin] }
   hand_over: { label: 渡す, from: [recorded], who: [member], args: { member: person }, via: [screen, plugin] }
   rename:    { label: 件名を直す, from: [recorded], who: [member], args: { title: text }, via: [screen, plugin] }
   move_job:  { label: 案件を移す, from: [recorded], who: [member], links: [job], via: [screen, plugin] }
@@ -178,6 +179,11 @@ const ACTS: Array<[string, Record<string, unknown>, number]> = [
   ['u-aoyama', act('rename', { args: { title: ' ' } }), 2],
   ['u-aoyama', act('rename', { args: { title: '配車係への聞き直し' } }), 2],
   ['u-aoyama', act('fix_hours', { args: { hours: 7 }, links: { job: 'job-000002' } }), 3],
+  // Arguments that may be left out: what is not given stays; none at all, or `null`, is refused.
+  ['u-aoyama', act('fix_some', { args: {} }), 3],
+  ['u-aoyama', act('fix_some', { args: { memo: null } }), 3],
+  ['u-aoyama', act('fix_some', { args: { memo: '一部だけ' } }), 3],
+  ['u-aoyama', act('fix_some', { args: { memo: '一部だけ' } }), 4],
 ]
 
 test('記録の操作：下見と本物で、答えも、操作の後の記録も同じ', async () => {
@@ -200,7 +206,7 @@ test('記録の操作：下見と本物で、答えも、操作の後の記録�
 const entry = (rest: Record<string, unknown> = {}) => ({ type: 'work_entry', title: '打ち合わせ', requestId: 'req-kvr-00001', links: { job: 'job-000001' }, ...rest })
 const CREATES: Array<Record<string, unknown>> = [
   entry({ title: '  ' }), entry({ fields: { hours: '3' } }), entry({ fields: { member: 'u-nobody' } }), entry({ fields: { work_date: '2026-02-31' } }), entry({ fields: { memo: 'x'.repeat(501) } }),
-  entry({ fields: { detail: 'x' } }), entry({ links: { job: 'job-999999' } }), entry({ folder: '営業部' }),
+  entry({ fields: { detail: 'x' } }), entry({ fields: { checked_by: 'u-aoyama' } }), entry({ links: { job: 'job-999999' } }), entry({ folder: '営業部' }),
   entry({ fields: { member: 'u-aoyama', hours: 1, memo: null } }), entry({ fields: { member: 'u-aoyama', hours: 2 } }),
 ]
 

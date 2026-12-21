@@ -64,6 +64,21 @@ const ownerParam = params.get('owner')
 // `&purpose=url`: なんのため is one long URL (FB #36: it ran into 進み具合).
 const LONG_URL = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefghijklmnopqrstuvwxyz/edit?tab=t.0#heading=h.abcdefghijkl'
 const OWN = params.get('own') === '1'
+// `&asks=1`: a type whose actions ask for a choice and a number (either may be left out), and for tags (no input here).
+const coreProject = defs.get('project')!
+const projectDef: typeof coreProject = params.get('asks') !== '1' ? coreProject : {
+  ...coreProject,
+  fields: {
+    ...coreProject.fields,
+    phase: { ...coreProject.fields.purpose, label: '段階', kind: 'choice', options: ['a', 'b'], optionLabels: { a: 'はじめ', b: 'おわり' } },
+    heads: { ...coreProject.fields.purpose, label: '人数', kind: 'number' }, marks: { ...coreProject.fields.purpose, label: '印', kind: 'tags' },
+  },
+  actions: {
+    ...coreProject.actions,
+    fix_some: { ...coreProject.actions.set_purpose, label: 'まとめて直す', args: { phase: 'choice', heads: 'number' }, optional: ['phase', 'heads'] },
+    mark: { ...coreProject.actions.set_purpose, label: '印をつける', args: { marks: 'tags' } },
+  },
+}
 let project = rec('project-0000p1', 'project', MANUAL ? 'A社 研修導入' : '新人研修の見直し', 'active', {
   ...(ownerParam === 'none' ? {} : { owner: ownerParam === 'other' ? 'u-abe' : ME }),
   purpose: params.get('purpose') === 'url' ? `資料：${LONG_URL}` : MANUAL ? 'A社の新人研修を4月から始められるようにする' : '研修を3日に縮める', due: MANUAL ? '2026-12-18' : '2026-12-01',
@@ -83,7 +98,7 @@ const ownDecisions = OWN ? [
 const projectBefore: RecordSummary[] = []
 const driveMode = params.get('drive') !== null
 const projectCard = () => {
-  const actions = bundleActionsOf(defs.get('project'), project.state, project.fields, ME, people)
+  const actions = bundleActionsOf(projectDef, project.state, project.fields, ME, people)
   return { record: view(project), version: project.version, detail: { ...bundleDetailOf(project, projectTasks, ME, people), ...(actions ? { actions } : {}) }, fields: [], history: [], links: [...projectTasks, ...ownDecisions].map(t => ({ label: 'プロジェクト', record: view(t), recordVersion: t.version })),
     ...(project.personal ? {} : { viewers: { kind: 'department' as const, text: '営業部のみんな', count: 4 } }),
     ...(driveMode ? { driveLink: true as const, driveFiles: [{ fileId: '1ProjDocMine0001', mine: true, name: '研修の進め方（作業中）' }, { fileId: '1ProjDocOther001', mine: false, name: null }] } : {}) }
@@ -154,7 +169,7 @@ installElectronAPI({
     say(`act ${recordId} ${input.action}@${input.expectedVersion}${input.args ? ` ${JSON.stringify(input.args)}` : ''}${input.note ? ` note=${input.note}` : ''}`)
     if (recordId === project.id) {
       projectBefore.push(project)
-      const to = defs.get('project')!.actions[input.action].to
+      const to = projectDef.actions[input.action].to
       project = { ...project, state: to ?? project.state, version: project.version + 1, fields: { ...project.fields, ...(input.args as Record<string, string> | undefined) } }
       return { success: true, recordId }
     }

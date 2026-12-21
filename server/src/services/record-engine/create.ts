@@ -1,3 +1,4 @@
+// これを外すと起きる事故：後から決まった人だけが入れるはずの欄（決めた人・承認した日など）に、記録を作る人が最初から値を入れてしまい、決まりを通っていない記録が残る（#1417）
 /** Creating a record that lives on the server (records.md "The state engine"). */
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
@@ -20,7 +21,7 @@ import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
 import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import { placeFromMessageForAi, writtenPlaceOf, type AiPlacementFromMessage } from './ai-placement'
 import type { ActorInput } from './types'
-import { checkValue } from '../../../shared/core/record-values'
+import { checkValue, notOnCreate } from '../../../shared/core/record-values'
 import { provenance } from './values'
 import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
 import { slotQuote } from '../../../shared/core/source-slot-candidates'
@@ -82,7 +83,8 @@ export function creating(ctx: EngineContext) {
     const noAssignee = said === undefined || said === null
     const someoneElse = typeof said === 'string' && said !== member.userId
     const personalAllowed = !opened.records.typeVersions().some(t => t.name === def.name && t.source === 'plugin')
-    if (noAssignee) fields.assignee = member.userId
+    // (Never a field the type says is not given at creation: the AI said nothing of it, so nothing is added.)
+    if (noAssignee && !def.fields.assignee.onCreate) fields.assignee = member.userId
     if (rest.personal === true) return { ...rest, fields }
     if (rest.personal === undefined && !placeSaid && !someoneElse && personalAllowed) return { ...rest, personal: true, fields }
     if (placeSaid || forParent) return { ...rest, fields }
@@ -201,7 +203,7 @@ export function creating(ctx: EngineContext) {
     const b = body as Record<string, unknown>
     const opened = open(member)
     const def = opened && typeof b.type === 'string' ? currentTypes(opened.records).get(b.type)?.definition : undefined
-    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date') return body
+    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date' || def.fields.due.onCreate) return body
     if (b.fields !== undefined && (typeof b.fields !== 'object' || b.fields === null || Array.isArray(b.fields))) return body
     const fields = (b.fields ?? {}) as Record<string, unknown>
     if (fields.due !== undefined && fields.due !== null) return body
@@ -369,6 +371,8 @@ export function creating(ctx: EngineContext) {
         if (def.name === 'task' && name === TASK_KIND_FIELD) return bad(`${name} is set by the server`, 'BAD_VALUE')
         // Money (`money: true`) is written only through an approval request (plugins.md "Money"), never by a create.
         if (f.money) return bad(`「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
+        // Decided later only, by what the type lets set it (`on_create: refuse`): given in any way, nothing is made.
+        if (f.onCreate) { const no = notOnCreate(f); return bad(no.error, no.code) }
         const v = checkValue(f, value, isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
         fields[name] = v
@@ -558,7 +562,11 @@ export function creating(ctx: EngineContext) {
       const meetingId = def.links.meeting?.target === 'meeting' ? links.find(l => l.name === 'meeting' && l.targetId)?.targetId ?? null : null
       if (itemKey !== null && !meetingId) return bad('key: only for a record linked to its meeting (links.meeting)', 'KEY_NEEDS_MEETING')
       if (quote !== null && !meetingId) return bad('quote: only for a record linked to its meeting (links.meeting)', 'QUOTE_NEEDS_MEETING')
-      if (quote !== null && def.fields[SLOT_FIELDS.basis]?.source === 'server' && fields[SLOT_FIELDS.basis] === undefined) fields[SLOT_FIELDS.basis] = quote
+      const basis = def.fields[SLOT_FIELDS.basis]
+      if (quote !== null && basis?.source === 'server' && fields[SLOT_FIELDS.basis] === undefined) {
+        if (basis.onCreate) { const no = notOnCreate(basis); return bad(no.error, no.code) }
+        fields[SLOT_FIELDS.basis] = quote
+      }
       let similar: { id: string; title: string } | null = null
       let slotNote: string | null = null
       if (meetingId && actor.kind === 'ai' && personalOwner === null) {

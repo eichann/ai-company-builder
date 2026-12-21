@@ -41,7 +41,11 @@ test('no core package imports the kit', () => {
 })
 
 const ALLOWED = [/^\.\.?\//, /^node:/, /^@playwright\/test$/, /^tsx\/esm\/api$/, /^esbuild$/, /^quickjs-emscripten-core$/, /^@jitl\/quickjs-wasmfile-release-sync$/]
-const CORE_ALLOWED = ['shared/core/', 'shared/types/', 'client/shared/plugin-bridge.ts', 'client/shared/plugin-bridge-ops.ts']
+const CORE_ALLOWED = [
+  'shared/core/', 'shared/types/', 'client/shared/plugin-bridge.ts', 'client/shared/plugin-bridge-ops.ts',
+  // run-step gives the AI the app's own first message and tool ceiling, so neither is written twice. This one file only.
+  'client/shared/ai-turn-steps/plugin.ts',
+]
 
 test('the kit imports only the core\'s public contracts', () => {
   const bad: string[] = []

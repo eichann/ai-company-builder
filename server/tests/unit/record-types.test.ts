@@ -42,10 +42,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import { parseYamlLite } from '../../../shared/core/yaml-lite'
-import { aiAskedNeedsSetting, autoMatchesIdentity, canonicalTypeJson, compareTypeDefinitions, normalizeRecordTitle, normalizeTagsValue, setsRecordTitle, parseTagsValue, parseTypeFile, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type TypeDefinition } from '../../../shared/core/record-types'
+import { aiAskedNeedsSetting, asGiven, autoMatchesIdentity, canonicalTypeJson, compareTypeDefinitions, isCorrection, normalizeRecordTitle, normalizeTagsValue, setsRecordTitle, parseTagsValue, parseTypeFile, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type TypeDefinition } from '../../../shared/core/record-types'
 import { newRecordId, parseRecordFile } from '../../../shared/core/records'
 import { companyExtensionConflicts } from '../../../shared/core/plugin-type-upgrade'
-import { CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
+import { checkTypeFile, CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
 
 const TASK = `---
 label: タスク
@@ -653,5 +653,72 @@ describe('the mark 「自動でまとめる」 (auto_match, design 2026-12-13 §
     // Simply missing: no such hint.
     const missing = actor('implements: [actor]', keys.split('\n').slice(1).join('\n'))
     if (!missing.ok) expect(missing.errors.join()).not.toContain('ではなく')
+  })
+})
+
+describe('arguments that may be left out (`optional`)', () => {
+  const parse = (action: string) => parseTypeFile('visit', `---\nlabel: 訪問\nversion: 1\nstorage: server\nimplements: [work]\nfields:\n  assignee: { label: 担当, kind: person, source: server }\n  requested_by: { label: 頼んだ人, kind: person, source: server }\n  next_actor: { label: 次の人, kind: person, source: server }\n  waiting_on: { label: 待ち, kind: text, source: server }\n  due: { label: 期限, kind: date, source: server }\n  place: { label: 会場, kind: text, source: server }\n  heads: { label: 人数, kind: number, source: server }\nstates: [open]\nactions:\n  fix: { label: 直す, who: [assignee], ${action} }\n---\n`)
+  const errors = (action: string) => { const r = parse(action); return r.ok ? [] : r.errors }
+
+  it('names some of the action\'s own arguments; absent from the definition when not written', () => {
+    const some = parse('args: { place: text, heads: number }, optional: [heads]')
+    if (!some.ok) throw new Error(some.errors.join('\n'))
+    expect(some.definition.actions.fix.optional).toEqual(['heads'])
+    const none = parse('args: { place: text, heads: number }')
+    if (!none.ok) throw new Error(none.errors.join('\n'))
+    expect('optional' in none.definition.actions.fix).toBe(false)
+    for (const bad of ['optional: [due]', 'optional: []', 'optional: [1]', 'optional: { heads: true }']) {
+      expect(errors(`args: { place: text, heads: number }, ${bad}`).join()).toContain('optional')
+    }
+  })
+
+  it('a later version may not make one required again: the version before, gone back to, still leaves it out', () => {
+    const def = (version: number, action: string) => { const r = parse(action); if (!r.ok) throw new Error(r.errors.join()); return { ...r.definition, version } }
+    const loose = def(1, 'args: { place: text, heads: number }, optional: [heads]')
+    expect(compareTypeDefinitions(loose, def(2, 'args: { place: text, heads: number }')).breaking.join()).toContain('heads')
+    expect(compareTypeDefinitions(def(1, 'args: { place: text }'), { ...loose, version: 2 }).breaking).toEqual([])
+  })
+
+  it('a call is a correction of words by what it gives, not by what it could have given', () => {
+    const r = parse('args: { place: text, due: date }, optional: [place, due]')
+    if (!r.ok) throw new Error(r.errors.join())
+    expect(isCorrection(asGiven(r.definition.actions.fix, { place: 'B1' }))).toBe(true)
+    expect(isCorrection(asGiven(r.definition.actions.fix, { place: 'B1', due: '2026-12-25' }))).toBe(false)
+  })
+
+  it('never the person the work is handed to or who is told: leaving them out would tell and hand to whoever was there', () => {
+    expect(errors('args: { assignee: person }, hand_to: assignee, optional: [assignee]').join()).toContain('optional に、hand_to・notify')
+    expect(errors('args: { next_actor: person }, hand_to: assignee, optional: [next_actor]').join()).toContain('next_actor')
+    expect(errors('args: { assignee: person }, notify: [assignee], optional: [assignee]').join()).toContain('optional に、hand_to・notify')
+  })
+})
+
+describe('a field not given when a record is made (`on_create: refuse`)', () => {
+  const parse = (field: string, version = 1) => parseTypeFile('visit', `---\nlabel: 訪問\nversion: ${version}\nstorage: server\nfields:\n  title: { label: 件名, kind: text, source: file }\n  level: { label: 段階, ${field} }\nstates: [open]\n---\n`)
+  const def = (field: string, version = 1) => { const r = parse(field, version); if (!r.ok) throw new Error(r.errors.join('\n')); return r.definition }
+
+  it('is one word on a server field; absent from the definition when not written', () => {
+    expect(def('kind: text, source: server, on_create: refuse').fields.level.onCreate).toBe('refuse')
+    expect('onCreate' in def('kind: text, source: server').fields.level).toBe(false)
+    for (const bad of ['kind: text, source: server, on_create: allow', 'kind: text, source: server, on_create: true', 'kind: text, source: file, on_create: refuse']) {
+      const r = parse(bad)
+      expect(r.ok ? '' : r.errors.join(), bad).toContain('on_create')
+    }
+  })
+
+  it('is not for the core\'s own types: their services write past the create that reads it', () => {
+    const task = (CORE_TYPE_FILES as Record<string, string>).task
+    const marked = task.replace(/^( {2}due: *\{[^\n]*?)\s*\}/m, '$1, on_create: refuse }')
+    expect(marked).not.toBe(task)
+    const r = checkTypeFile('task', marked)
+    expect(r.ok ? '' : r.errors.join()).toContain('on_create')
+    expect(checkTypeFile('task', task).ok).toBe(true)
+  })
+
+  it('may be added by a later version, and never taken away (a company\'s own extension included)', () => {
+    const open = def('kind: text, source: server'), closed = def('kind: text, source: server, on_create: refuse', 2)
+    expect(compareTypeDefinitions(open, closed)).toMatchObject({ changed: true, breaking: [], versionProblem: null })
+    expect(compareTypeDefinitions(closed, { ...open, version: 3 }).breaking.join()).toContain('on_create')
+    expect(companyExtensionConflicts({ ...open, version: 9 }, closed).join()).toContain('on_create')
   })
 })

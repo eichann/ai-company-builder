@@ -1,7 +1,7 @@
 // The 案件・プロジェクト field at the head of a record (新しい画面のデモ J): linked → ［変える］［外す］,
 // not linked → ［〇〇につなぐ］ (choose an unfinished one the member reads). 〇〇 is the kind's own
 // name; the general word never shows.
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
 import type { RecordViewSummary } from '../../../../shared/record-views'
 import type { BundleChoice } from '../../../../shared/tasks'
@@ -10,10 +10,13 @@ import { SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
 import { foundByNameHint, shownBundles } from '../bundleChoices'
 import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
-import { NewBundleDialog, type NewBundlePlaces, type NewBundleSource } from './NewBundleDialog'
+import type { NewBundlePlaces, NewBundleSource } from './NewBundleDialog'
 import { privateBundleRights } from '../api'
 import type { BundlePlace } from '../model'
 import { Dialog } from '../../../shared/ui/Dialog'
+
+// Read when ［新しい〇〇にする］ is pressed.
+const NewBundleDialog = lazy(() => import('./NewBundleDialog').then(m => ({ default: m.NewBundleDialog })))
 
 /** A meeting's 「どの〇〇の会議ですか？」, asked in the field while none is linked. */
 export interface BundleQuestion {
@@ -86,7 +89,7 @@ export function BundleField({ companyId, bundle, word, canSet, canRemove = true,
         )}
       </div>
       {error && <p role="alert" className="mt-1 text-small text-red-600 dark:text-red-400">{error}</p>}
-      {making && newFrom && onCreate && <NewBundleDialog companyId={companyId} word={name} source={newFrom} {...(places ? { places, privateRights: rights } : {})} onCreate={onCreate} onPick={onSet} onClose={() => setMaking(false)} />}
+      {making && newFrom && onCreate && <Suspense fallback={null}><NewBundleDialog companyId={companyId} word={name} source={newFrom} {...(places ? { places, privateRights: rights } : {})} onCreate={onCreate} onPick={onSet} onClose={() => setMaking(false)} /></Suspense>}
       {picking && <BundlePicker companyId={companyId} word={name} current={bundle?.id ?? null} onClose={() => setPicking(false)} onChoose={onSet} />}
     </div>
   )
