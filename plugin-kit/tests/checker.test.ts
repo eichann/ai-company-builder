@@ -69,7 +69,7 @@ test('package: a folder name that is not <id>@<version>', () => {
 
 test('dead-end: a state no action leaves', () => {
   // Without take_back and finish_after_meeting nothing leaves after_meeting.
-  const r = variant({ 'types/deal.md': [[/^ {2}finish_after_meeting:.*\n/m, ''], [/^ {2}take_back:.*\n/m, '']] })
+  const r = variant({ 'types/deal.md': [[/^ {2}finish_after_meeting:.*\n/m, ''], [/^ {2}take_back:.*\n/m, '']], 'plugin.yaml': [['actions: [deal.finish_after_meeting]', 'actions: []']] })
   assert.ok(errors(r.findings, 'dead-end').some(f => f.where.includes('after_meeting')))
 })
 
@@ -81,6 +81,17 @@ test('ai-turn-no-human: an AI turn nobody can take back', () => {
 test('ai-turn-no-human: an ai_turn step on a type with no assignee or next actor', () => {
   const r = variant({ 'plugin.yaml': [['for: { type: deal, state: after_meeting }', 'for: { type: customer, state: active }']] })
   assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('reflect_meeting')))
+})
+
+test('step-records: a step that uses records says what it may do when it runs by itself', () => {
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'step-records'), [])
+  const unsaid = variant({ 'plugin.yaml': [['    creates: []\n', '']] })
+  assert.deepEqual(unsaid.findings.filter(f => f.rule === 'step-records').map(f => [f.severity, f.where]), [['warning', 'plugin.yaml: steps.reflect_meeting']])
+  // A person's action (`who`), and one the AI may take but not in a run (`via`).
+  const person = variant({ 'plugin.yaml': [['actions: [deal.finish_after_meeting]', 'actions: [deal.take_back]']] })
+  assert.ok(errors(person.findings, 'step-records').some(f => f.message.includes('deal.take_back')))
+  const noRun = variant({ 'types/deal.md': [['args: { next_step: text }, via: [screen, plugin, run] }', 'args: { next_step: text }, via: [screen, plugin] }']] })
+  assert.ok(errors(noRun.findings, 'step-records').some(f => f.message.includes('deal.set_next')))
 })
 
 test('role-unassigned: a role the flow uses that nobody in the sample holds', () => {
