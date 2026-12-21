@@ -116,10 +116,10 @@ export function stepTools(typesAnswer: { types: Array<{ definition: TypeDefiniti
   const creatable = live.filter(t => t.storage !== 'file' && !SERVICE_OWNED_TYPES.includes(t.name))
   return [
     ...lookups(),
-    tool('records_create', `サーバーだけに置く記録を作る。型ごとのつながり: ${creatable.map(t => `${t.name}: ${Object.keys(t.links).join(', ') || 'なし'}`).join(' / ')}`, {
+    ...(creatable.length ? [tool('records_create', `サーバーだけに置く記録を作る。型ごとのつながり: ${creatable.map(t => `${t.name}: ${Object.keys(t.links).join(', ') || 'なし'}`).join(' / ')}`, {
       type: { type: 'string', enum: creatable.map(t => t.name) }, title: text, summary: text, fields: { type: 'object' }, links: { type: 'object' },
       personal: { type: 'boolean', description: 'true = 本人だけが見る' }, folder: { type: 'string', description: '置く部署のフォルダ' }, state: { type: 'string', description: '始める状態。ふつうは省く' },
-    }, ['type', 'title'], i => ({ method: 'POST', path: '/item', body: i })),
+    }, ['type', 'title'], i => ({ method: 'POST', path: '/item', body: i }))] : []),
     ...live.filter(t => !SERVICE_STATE_TYPES.includes(t.name)).flatMap(actionTools),
     ...plugins.plugins.flatMap(p => p.operations.map(op => operationTool(p.id, p.label, op))),
   ].filter(t => access.allowsRecordTool(t.name) && toolAllowed(t.name, features))

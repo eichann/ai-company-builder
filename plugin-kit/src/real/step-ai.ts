@@ -84,8 +84,13 @@ export function readClaude(lines: string[]): StepAnswer {
   return out
 }
 
+/** Stopped by a signal, the AI and its folder go with this process. */
 const running = new Set<ChildProcess>()
-process.on('exit', () => { for (const c of running) c.kill('SIGKILL') })
+const folders = new Set<string>()
+process.on('exit', () => {
+  for (const c of running) c.kill('SIGKILL')
+  for (const d of folders) rmSync(d, { recursive: true, force: true })
+})
 
 /**
  * The member's own Claude Code, once: no built-in tool, none of their settings, connectors or project files (as the app
@@ -93,6 +98,7 @@ process.on('exit', () => { for (const c of running) c.kill('SIGKILL') })
  */
 export const claudeCode: StepAi = async job => {
   const dir = mkdtempSync(join(tmpdir(), 'acb-kit-step-'))
+  folders.add(dir)
   try {
     const cwd = join(dir, 'empty')
     const config = join(dir, 'mcp.json')
@@ -125,7 +131,7 @@ export const claudeCode: StepAi = async job => {
     if (late) return { ...answer, stopped: `AI が ${Math.round(job.timeoutMs / 60_000)} 分で終わらないので止めました` }
     // Its own words on why it stopped come first; without any (it never started), how the process ended.
     return failed && (!answer.stopped || answer.had === null) ? { ...answer, stopped: failed } : answer
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+  } finally { rmSync(dir, { recursive: true, force: true }); folders.delete(dir) }
 }
 
 /** Tools the AI had beyond the step's (none, when it was started as asked). */

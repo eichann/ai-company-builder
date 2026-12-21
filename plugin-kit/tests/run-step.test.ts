@@ -72,6 +72,8 @@ test('手順の道具のほかは断られ、記録が動かなければ「済�
   const r = await run(SAMPLE_DIR, acting(async (call, job) => {
     const names = (await rpc(job, 'tools/list')).tools.map((t: { name: string }) => t.name) as string[]
     assert.ok(names.includes('deal__finish_after_meeting') && !names.some(n => n.startsWith('sample-corporate-sales__')), names.join())
+    // Another type's actions and the approvals are not this step's (`tools: [records]` on a deal).
+    assert.deepEqual(names.filter(n => !n.startsWith('records_') && !n.startsWith('deal__')), ['decisions_record'])
     assert.deepEqual([...names].sort(), [...job.tools].sort())
     const id = idIn(job.message)
     assert.equal((await call('sample-corporate-sales__update_deal', { id, expectedVersion: 1, fields: { next_step: 'x' } })).isError, true)
