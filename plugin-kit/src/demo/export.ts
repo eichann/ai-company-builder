@@ -80,7 +80,8 @@ const FRAME_HELPER = `(() => {
   const fields = t => Object.keys(t.fill || {}).map(field)
   // What the press is on now: its button (or, when it only types, its fields); before those are there, the first button.
   const buttons = t => {
-    const last = t.button ? shown().filter(b => named(b, t.button) && (!t.in || textOf(cardOf(b)).includes(t.in))) : fields(t).filter(Boolean)
+    // Another field's editor may be open, with the same button: until the press's own fields are there, it is the first.
+    const last = t.first && !fields(t).every(Boolean) ? [] : t.button ? shown().filter(b => named(b, t.button) && (!t.in || textOf(cardOf(b)).includes(t.in))) : fields(t).filter(Boolean)
     return last.length || !t.first ? last : shown().filter(b => named(b, t.first) && (!t.in || textOf(cardOf(b)).includes(t.in)))
   }
   const final = t => (t.button ? shown().some(b => named(b, t.button)) : true) && fields(t).every(Boolean)

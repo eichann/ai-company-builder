@@ -604,7 +604,10 @@ let approvalStep: string | null = null
 /** The approval on the phone: the oldest that waits. */
 const askedFirst = () => assumed?.approvals().filter(a => a.state === 'pending').pop()
 function decideApproval(id: string, label: string) {
-  if (assumed?.decide(id, label === '承認する' ? 'approved' : 'sent_back', label === '承認する' ? undefined : '割引の理由をひとこと添えてください')) { if (approvalStep) onPressed?.() }
+  if (assumed?.decide(id, label === '承認する' ? 'approved' : 'sent_back', label === '承認する' ? undefined : '割引の理由をひとこと添えてください')) {
+    // Done once nothing waits: a request of the viewer's own is answered on the phone too.
+    if (approvalStep && !askedFirst()) onPressed?.()
+  }
 }
 /** Ask the consult a scripted question in the real chat (typed into its input and sent, as a member would). */
 async function askInChat(q: string) {
@@ -749,10 +752,10 @@ function Guide() {
           await until(() => pressedRef(), 8000)
           if (!pressedRef()) { setState({ tone: strayed ? 'ok' : 'ng', text: strayed ? GO_ON : `台本の［${press.app}］が画面にありません` }); if (strayed) setPressed(true); return }
         } else if (press && 'approval' in press) {
-          const waiting = askedFirst()
+          let waiting = askedFirst()
           if (!waiting && strayed) { setPressed(true); setState({ tone: 'ok', text: GO_ON }); return }
           if (!waiting) { setState({ tone: 'ng', text: '承認を待っているお願いがありません' }); return }
-          decideApproval(waiting.id, press.approval)
+          for (; waiting; waiting = askedFirst()) decideApproval(waiting.id, press.approval)
           await until(() => pressedRef(), 3000)
         } else if (press && !('sheet' in press)) {
           await goTo(step)
@@ -767,6 +770,7 @@ function Guide() {
           if (!pressedRef() && !sheets.current && strayed) { setPressed(true); setState({ tone: 'ok', text: GO_ON }); return }
           if (!pressedRef() && !(await pressSheet(press.sheet))) { setState({ tone: 'ng', text: `本体の送る前の確かめに［${press.sheet}］がありません` }); return }
         } else if (step.consult) {
+          await goTo(step)
           await askScripted(step.consult)
         }
       }

@@ -125,6 +125,7 @@ function showList() {
   for (const stop of watching.values()) stop()
   watching.clear()
   Object.assign(state, { open: null, deal: null, error: '' })
+  ui('', 'list').stage = null
   scrollTo = 0
   draw(true)
   void refresh([])

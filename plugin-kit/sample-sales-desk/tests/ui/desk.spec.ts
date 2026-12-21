@@ -31,6 +31,9 @@ async function open(page: Page): Promise<string[]> {
   await page.goto(pathToFileURL(out).href)
   await page.locator('[data-destination^="plugin:"]').click(WAIT)
   await sees(page, '段階ごとの見込み')
+  // A press in the first instants of a frame's life never reaches it (the browser does not route the pointer there yet).
+  const body = frame(page).locator('body')
+  await expect(async () => { await page.mouse.move(5, 300); await body.hover(); expect(await body.evaluate(b => b.matches(':hover'))).toBe(true) }).toPass(WAIT)
   return errors
 }
 
@@ -123,5 +126,33 @@ test('ほかの案件・ほかの答え・差し戻しでも、行き止まり�
   await sheet.getByRole('button', { name: '確かめて送る' }).click()
   await sheet.getByRole('button', { name: 'この内容で送る' }).click()
   await expect(frame(page).locator('.send-box')).toContainText('見積の返事を待つ（1/16 まで）', WAIT)
+  expect(errors).toEqual([])
+})
+
+test('［次へ］は、見る人が残したもの（ほかの案件のお願い・開いた欄・絞り込み・一覧）があっても、台本のとおりに進む', async ({ page }) => {
+  const errors = await open(page)
+  const step = (n: number) => expect(page.locator('#step-count')).toContainText(`${n} /`, WAIT)
+  const next = async (to: number) => { await expect(page.locator('#check')).toHaveAttribute('data-state', 'ok', WAIT); await page.locator('#next').click(); await step(to) }
+  // A request of another deal, left waiting.
+  await press(page, 'しおかぜ倉庫 在庫の連携')
+  await press(page, '見積')
+  await frame(page).getByLabel('割引（%）', { exact: true }).fill('20')
+  await press(page, '承認をお願いする')
+  for (let n = 2; n <= 4; n++) await next(n)
+  // Another field's editor is open when ［次へ］ corrects the amount.
+  await expect(page.locator('#check')).toHaveAttribute('data-state', 'ok', WAIT)
+  await frame(page).locator('[data-field=next_step] button').first().click()
+  for (let n = 5; n <= 6; n++) await next(n)
+  await expect(frame(page).locator('[data-field=amount]')).toContainText('150万円', WAIT)
+  // The list, narrowed to a stage the deal is not in.
+  await press(page, '案件の一覧')
+  await press(page, '初回の商談の案件だけを見る')
+  for (let n = 7; n <= 10; n++) await next(n)
+  // The list again when ［次へ］ asks about a passage.
+  await press(page, '案件の一覧')
+  await next(11)
+  await press(page, '提案書')
+  await expect(frame(page).locator('[data-block][data-changed]').first()).toBeVisible(WAIT)
+  for (let n = 12; n <= 17; n++) await next(n)
   expect(errors).toEqual([])
 })
