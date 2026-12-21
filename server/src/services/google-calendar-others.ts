@@ -1,4 +1,4 @@
-// これを外すと起きる事故：Google が本人に見せていない他人の予定（件名・非公開の予定の中身・説明・参加者）を、ACB が本人の名前で AI や画面に渡してしまう（2026-12-21 依頼「メンターの稼働を予定から集める」）
+// これを外すと起きる事故：Google が本人に見せていない他人の予定（件名・非公開の予定・説明・参加者）を、ACB が本人の名前で AI や画面に渡してしまう（#1377）
 /**
  * Google's side of reading another person's calendar (shared/core/calendar-others.ts): with the member's own
  * permission (`calendar.events.readonly`, the 予定と議事録を読む grant — no other scope), so Google decides on every
