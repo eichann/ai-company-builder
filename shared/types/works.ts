@@ -8,6 +8,8 @@
  *   GET  /me/work-start?kind=&ref=         what may be handed over right now (`WorkStartAnswer`): the only places a screen offers
  *   POST /me/works { WorkInput, confirm? }  → 201 WorkView. `confirm: true` hands it over at once (the chat card's
  *                                           ［任せる］); else a draft for the member to confirm (a phone request)
+ *   POST /me/work-withdraw { WorkInput with its ref }    ［やめる］ after a lost answer → the work that press made, or a dropped one
+ *                                           in its place (the press, arriving late, makes nothing)
  *   POST /me/works/:workId/confirm { version, place? }   ［任せる］ on a draft: the requester, at the version shown;
  *                                           with `place: 'cloud'` also ［クラウドで始める］ on a waiting work kept for the PC only
  *   POST /me/works/:workId/drop { version }              ［やめる］ on a draft

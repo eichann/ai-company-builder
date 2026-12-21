@@ -28,5 +28,8 @@ export const WORK_PROPOSAL_WORDS = {
   pressing: '任せています…',
   decline: 'やめる',
   declined: '任せないことにしました（何も作っていません）。',
+  /** Pressed before with no answer, and the work is there. */
+  declinedLate: (canStop: boolean) => `任せる方が届いていて、仕事ができていました。${canStop ? 'やめるなら［止める］を押してください。' : ''}`,
+  declineUnknown: '仕事ができたか、まだ確かめられません。少し待ってから、もう一度［やめる］を押してください。',
   done: (line: string) => `任せました。${line}`,
 } as const

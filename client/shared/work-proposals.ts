@@ -83,6 +83,12 @@ export type WorkStartResult =
   | { success: true; places: WorkRunPlace[]; text: string; work: WorkBrief | null }
   | { success: false; error: string }
 
+/**
+ * ［やめる］ after a press whose answer never came (`works:withdraw`): the work that press made, as it is now, or null — the
+ * server says there is none, and none will come of that press any more. `success: false`: still not known.
+ */
+export type WorkWithdrawResult = { success: true; work: WorkBrief | null } | { success: false }
+
 /** The member's own presses on the work the card made (`works:act`). */
 export const WORK_ACTS = ['stop', 'toCloud'] as const
 export type WorkAct = typeof WORK_ACTS[number]

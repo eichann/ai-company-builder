@@ -7,6 +7,7 @@
  *   GET  /me/work-start?kind=&ref=   what may be handed over right now, and the work this card already made
  *   GET  /me/works/:workId
  *   POST /me/works                    { WorkInput, ref?, confirm? } → 201 (the same ref again: the work it made, 201)
+ *   POST /me/work-withdraw            { WorkInput with its ref } → the work that press made, or it is kept as dropped
  *   POST /me/works/:workId/confirm    { version, place? }
  *   POST /me/works/:workId/drop       { version }
  *   POST /me/works/:workId/stop
@@ -32,6 +33,8 @@ worksRoute.get('/me/work-start', companyMember, async (c) => answerNoStore(c, aw
 worksRoute.get('/me/works/:workId', companyMember, (c) => answerNoStore(c, works.get(c.var.member, c.req.param('workId'))))
 
 worksRoute.post('/me/works', companyMember, serviceBody, async (c) => answer(c, await works.create(c.var.member, c.var.body), 201))
+
+worksRoute.post('/me/work-withdraw', companyMember, serviceBody, (c) => answerNoStore(c, works.withdraw(c.var.member, c.var.body)))
 
 worksRoute.post('/me/works/:workId/confirm', companyMember, serviceBody, async (c) => answerNoStore(c, await works.confirm(c.var.member, c.req.param('workId'), c.var.body)))
 

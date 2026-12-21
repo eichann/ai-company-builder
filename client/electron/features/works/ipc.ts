@@ -2,9 +2,10 @@
 // and no chat-server route or AI tool reaches this handler: the work is made by the member's own press, as an approval is.
 //   works:start    what the card may offer now, and the work it already made → `GET /me/work-start`
 //   works:create   the card as shown and the place it said → `POST /me/works` with `confirm: true` (handed over at once)
+//   works:withdraw ［やめる］ after a lost answer: → `POST /me/work-withdraw`: the work that press made, or none for good
 //   works:act      ［止める］ / ［クラウドで始める］ on that work → `POST /me/works/:id/stop` | `/confirm`
 import { WORK_KINDS, WORK_PLACES, isWorkId, parseWorkInput } from '../../../../shared/core/works'
-import { WORKS_NOT_READ_TEXT, WORKS_OFFLINE_TEXT, WORK_ACTS, type WorkBrief, type WorkCreateResult, type WorkStartResult } from '../../../shared/work-proposals'
+import { WORKS_NOT_READ_TEXT, WORKS_OFFLINE_TEXT, WORK_ACTS, type WorkBrief, type WorkCreateResult, type WorkStartResult, type WorkWithdrawResult } from '../../../shared/work-proposals'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { safeLog, logAnswerCode, type SafeLog } from '../../app-log'
 
@@ -56,12 +57,17 @@ export function createWorksApi(deps: WorksDeps) {
       return null
     }
   }
+  /** The card's press as sent from here, checked for shape (null: not one). */
+  const pressOf = (companyId: unknown, input: unknown) => {
+    const parsed = parseWorkInput(input)
+    return typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || !parsed.ok || parsed.input.source !== 'chat' || !parsed.confirm || parsed.input.ref === null ? null : { companyId, input: parsed.input }
+  }
   return {
     /** The card's ［任せる］: checked here for shape first (nothing else is sent); the server decides the rest. */
     async create(companyId: unknown, input: unknown): Promise<WorkCreateResult> {
-      const parsed = parseWorkInput(input)
-      if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || !parsed.ok || parsed.input.source !== 'chat' || !parsed.confirm || parsed.input.ref === null) return BAD_INPUT
-      const r = await call(companyId, 'POST', 'works', { ...parsed.input, confirm: true })
+      const press = pressOf(companyId, input)
+      if (!press) return BAD_INPUT
+      const r = await call(press.companyId, 'POST', 'works', { ...press.input, confirm: true })
       if (r === null) return OFFLINE
       const work = r.status === 201 ? workOf(r.data) : null
       if (work) return { success: true, work }
@@ -70,6 +76,17 @@ export function createWorksApi(deps: WorksDeps) {
       // An answer that does not say (a failure, a success that cannot be read): whether it was handed is not known.
       if (r.status >= 500 || r.status < 300) return { success: false, offline: true, code: r.code, error: WORKS_OFFLINE_TEXT }
       return { success: false, offline: false, code: r.code, error: r.error ?? '任せられませんでした。' }
+    },
+
+    /**
+     * ［やめる］ when it is not known whether the press arrived: the server answers the work that press made, or keeps the press as
+     * dropped, so it makes nothing when it arrives late. Any other answer (a server without this one too): still not known.
+     */
+    async withdraw(companyId: unknown, input: unknown): Promise<WorkWithdrawResult> {
+      const press = pressOf(companyId, input)
+      const r = press && await call(press.companyId, 'POST', 'work-withdraw', press.input)
+      const work = r?.status === 200 ? workOf(r.data) : null
+      return work ? { success: true, work: work.state === 'dropped' ? null : work } : { success: false }
     },
 
     /** What the card may offer now, and the work it already made (nothing is made or changed). */
@@ -100,5 +117,6 @@ export function registerWorksIpc(ipc: IpcRegistrar, deps: WorksDeps) {
   const api = createWorksApi(deps)
   ipc.handle('works:create', (_event, companyId, input) => api.create(companyId, input))
   ipc.handle('works:start', (_event, companyId, kind, ref) => api.start(companyId, kind, ref))
+  ipc.handle('works:withdraw', (_event, companyId, input) => api.withdraw(companyId, input))
   ipc.handle('works:act', (_event, companyId, workId, act, version) => api.act(companyId, workId, act, version))
 }

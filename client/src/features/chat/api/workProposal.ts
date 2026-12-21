@@ -1,10 +1,10 @@
 // 「任せる案」's press (client/shared/work-proposals.ts), apart from api.ts so it loads only with the card (the card is lazy:
 // scripts/check-bundle-size.mjs). The work is made with the member's own session in main (`works:create`).
 import type { ElectronPort } from '../../../shared/ipc/electron-api'
-import { workInputOfCard, WORKS_NOT_READ_TEXT, WORKS_OFFLINE_TEXT, type WorkAct, type WorkBrief, type WorkCreateResult, type WorkProposalCardRef, type WorkStartResult } from '../../../../shared/work-proposals'
+import { workInputOfCard, WORKS_NOT_READ_TEXT, WORKS_OFFLINE_TEXT, type WorkAct, type WorkBrief, type WorkCreateResult, type WorkProposalCardRef, type WorkStartResult, type WorkWithdrawResult } from '../../../../shared/work-proposals'
 import type { WorkRunPlace } from '../../../../../shared/core/works'
 
-export type WorkProposalPort = ElectronPort<'createWork' | 'getWorkStart' | 'actOnWork'>
+export type WorkProposalPort = ElectronPort<'createWork' | 'getWorkStart' | 'actOnWork' | 'withdrawWork'>
 
 /** ［任せる］: the card as shown with the place it said; never thrown (an unreachable main is said as offline). */
 export async function pressWorkProposal(card: WorkProposalCardRef, place: WorkRunPlace, port: WorkProposalPort = window.electronAPI): Promise<WorkCreateResult> {
@@ -30,5 +30,14 @@ export async function actOnWork(card: WorkProposalCardRef, work: WorkBrief, act:
     return await port.actOnWork(card.companyId, work.id, act, work.version)
   } catch {
     return { success: false, offline: true, code: null, error: WORKS_NOT_READ_TEXT }
+  }
+}
+
+/** ［やめる］ after a press whose answer never came; never thrown. */
+export async function withdrawWorkProposal(card: WorkProposalCardRef, port: WorkProposalPort = window.electronAPI): Promise<WorkWithdrawResult> {
+  try {
+    return await port.withdrawWork(card.companyId, workInputOfCard(card))
+  } catch {
+    return { success: false }
   }
 }

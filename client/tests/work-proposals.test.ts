@@ -148,3 +148,18 @@ test('［止める］と［クラウドで始める］は、その仕事と見�
   for (const bad of [['../x', 'stop', 1], [WORK.id, 'approve', 1], [WORK.id, 'stop', '1']]) assert.equal((await api.act('co', ...bad as [unknown, unknown, unknown])).success, false)
   assert.equal(sent.length, 2)
 })
+
+test('［やめる］：答えが届かなかった押しと同じ番号でサーバーに聞き、できていた仕事か「無い」だけを返す。答えが無ければ「分からない」', async () => {
+  const press = workInputOfCard(readWorkProposalCard(CARD)!)
+  const answers = (status: number, body: unknown) => apiOver(() => new Response(JSON.stringify(body), { status }))
+  const made = answers(200, { success: true, data: WORK })
+  assert.deepEqual(await made.api.withdraw('co', press), { success: true, work: WORK })
+  assert.equal(made.sent.length, 1)
+  assert.equal(made.sent[0].url, 'work-withdraw')
+  assert.equal((made.sent[0].body as { ref: string }).ref, 'card-1')
+  assert.deepEqual(await answers(200, { success: true, data: { ...WORK, state: 'dropped' } }).api.withdraw('co', press), { success: true, work: null })
+  // Never 「無い」 from anything else: signed out, a server before it, a failure, an unreadable answer, no answer.
+  for (const [status, body] of [[401, {}], [404, {}], [409, { code: 'WORK_CANNOT_START' }], [500, {}], [200, {}]] as const) assert.deepEqual(await answers(status, body).api.withdraw('co', press), { success: false }, String(status))
+  assert.deepEqual(await apiOver(() => { throw new Error('down') }).api.withdraw('co', press), { success: false })
+  assert.deepEqual(await made.api.withdraw('co', { ...press, ref: null }), { success: false })
+})
