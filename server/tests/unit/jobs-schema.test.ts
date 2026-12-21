@@ -113,6 +113,8 @@ const LATER_TABLES = [
   // minutes.md 「届いた議事録を AI が自動で読む」: a series' 読まない, and each member's setting.
   'meeting_series_off',
   'meeting_auto_read',
+  // 「会議で分かったこと」 (services/minutes.ts `createMeetingFindings`).
+  'meeting_findings',
   // notifications.md "気づき": each member's marks on insights, and their reviews.
   'insight_marks',
   'insight_surfaces',
