@@ -1,8 +1,9 @@
 /**
- * Integration Test: 任せた仕事's hand-over (services/works/works.ts claim / report / finish / release / sweep, ports/works.ts
- * `WorkCloudHandoff`). The member's PC takes a work and holds it while it reports; when the PC stops answering or lets go,
- * the work waits again with what is saved; a work the cloud may take — the member allowed it, connected, its kind may leave
- * the PC, nobody stopped it — is offered to the dispatch, never run on the server. A stopped work is never resumed.
+ * Integration Test: 任せた仕事's hand-over to the cloud (services/works/works.ts sweep, ports/works.ts `WorkCloudHandoff`). A
+ * waiting work the cloud may take — the member allowed it, connected, its kind may leave the PC, nobody stopped it, its run free
+ * to take — is offered to the dispatch, never run on the server; the offer makes no hold (概念の棚卸し 12-21 2-1: the runner's
+ * claim takes it through the run core, tested end to end in cloud-works.test.ts). A work still held under an older build's hold
+ * finishes on that hold's road and is never offered meanwhile. A stopped work is never resumed.
  */
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import { db, initDatabase } from '../../src/db'
@@ -11,9 +12,8 @@ import { sqliteWorks } from '../../src/adapters/sqlite/works'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { randomIds } from '../../src/adapters/system'
-import type { WorkCloudOffer } from '../../src/ports/works'
-import { AI_STOPPED_WORDS } from '../../../shared/core/agent-stop'
-import { WORK_CLOUD_LEASE_MS, WORK_CLOUD_WAIT_WORDS, WORK_NOT_CONNECTED_RETRY_MS, WORK_PC_GRACE_MS, WORK_PC_LEASE_MS } from '../../../shared/core/works'
+import type { WorkCloudAnswer, WorkCloudOffer } from '../../src/ports/works'
+import { WORK_CLOUD_LEASE_MS, WORK_CLOUD_WAIT_WORDS, WORK_NOT_CONNECTED_RETRY_MS } from '../../../shared/core/works'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -27,12 +27,15 @@ const clock = { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }
 let stops: Record<string, { all: boolean; tools: string[] }> = {}
 let connected = new Set<string>(['u-alice'])
 const offers: WorkCloudOffer[] = []
-let answer: (o: WorkCloudOffer) => Promise<{ taken: true } | { taken: false; code: string }> = async () => ({ taken: true })
+/** Members who left the company. */
+const gone = new Set<string>()
+let answer: (o: WorkCloudOffer) => Promise<WorkCloudAnswer> = async () => ({ taken: true })
 const log = { info: () => {}, warn: () => {} }
 const handoff = { connected: (_c: string, u: string) => connected.has(u), offer: (o: WorkCloudOffer) => { offers.push(o); return answer(o) } }
 const make = (withHandoff = true) => createWorkService({
   works: sqliteWorks(db), memberships: sqliteMembershipRepository(db), companyData: sqliteCompanyData(db), clock, ids: randomIds,
   aiStops: who => stops[who.userId] ?? { all: false, tools: [] }, placeExists: async () => true, handoff: withHandoff ? handoff : null, log: log as never,
+  memberOf: (companyId, userId) => (gone.has(userId) ? null : { companyId, userId, role: 'member' as const }),
 })
 const works = make()
 
@@ -40,11 +43,14 @@ const ok = <T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T => {
   if (!r.ok) throw new Error(JSON.stringify(r.body))
   return r.value
 }
-const code = (r: { ok: boolean; body?: { code?: unknown } }) => (r.ok ? 'ok' : r.body?.code)
 const work = async (o: Record<string, unknown> = {}): Promise<Json> => ok(await works.create(alice, {
   title: '競合30社の比較表', goal: '競合30社を調べて比較表にする', inputs: [], doneWhen: '30社の比較表がある', place: 'auto', kind: 'company', source: 'chat', confirm: true, ...o,
 }))
 const PROGRESS = { done: 8, total: 30, unit: '社', step: '調査' }
+const OLD_LEASE = 'old0lease0of0an0older0build0000'
+/** A work held under an older build's hold (what the builds before this one made when they offered it). */
+const heldTheOldWay = (id: string, untilMs = nowMs + WORK_CLOUD_LEASE_MS) =>
+  db.prepare("UPDATE ai_works SET state = 'running', runner = 'cloud', lease_id = ?, lease_until = ?, version = version + 1 WHERE company_id = ? AND id = ?").run(OLD_LEASE, new Date(untilMs).toISOString(), CO, id)
 
 beforeAll(() => {
   initDatabase()
@@ -61,122 +67,56 @@ beforeEach(() => {
   stops = {}
   connected = new Set(['u-alice'])
   offers.length = 0
+  gone.clear()
   answer = async () => ({ taken: true })
 })
 
-describe('PCが受け持つ：本人のPCだけが、止められていない時に受け持ち、知らせで受け持ちを延ばす', () => {
-  it('PCが受け持つと「30社中8社の調査が完了しました。PCを閉じても続けられます。」と出る', async () => {
-    const w = await work()
-    const held = ok(works.claim(alice, w.id))
-    expect(held).toMatchObject({ state: 'running', runner: 'pc' })
-    const r = ok(works.report(alice, w.id, { leaseId: held.leaseId, progress: PROGRESS }))
-    expect(r.line).toBe('30社中8社の調査が完了しました。PCを閉じても続けられます。')
-  })
-
-  it('ほかの人のPC・「クラウド」の仕事・止められている時は、受け持てない', async () => {
-    const w = await work()
-    expect(code(works.claim(bob, w.id))).toBe('WORK_NOT_FOUND')
-    expect(code(works.claim(alice, (await work({ place: 'cloud' })).id))).toBe('WORK_NOT_FOR_PC')
-    stops = { 'u-alice': { all: true, tools: [] } }
-    const r = works.claim(alice, w.id)
-    expect(code(r)).toBe('AI_STOPPED')
-    expect((r as Json).body.error).toBe(AI_STOPPED_WORDS)
-  })
-
-  it('動いている途中で止められたら、PCの知らせは断られ、［止める］の後はもう受け持てない', async () => {
-    const w = await work()
-    const { leaseId } = ok(works.claim(alice, w.id))
-    stops = { 'u-alice': { all: false, tools: ['write'] } }
-    expect(code(works.report(alice, w.id, { leaseId, progress: PROGRESS }))).toBe('AI_STOPPED')
-    stops = {}
-    ok(works.stop(alice, w.id))
-    expect(code(works.claim(alice, w.id))).toBe('WORK_NOT_HELD')
-    expect(code(works.report(alice, w.id, { leaseId }))).toBe('WORK_NOT_HELD')
-  })
-
-  it('PCが知らせている間（受け持ちが切れていない間）は、見回りでも取り上げない', async () => {
-    const w = await work({ place: 'auto' })
-    ok(works.claim(alice, w.id))
-    nowMs += WORK_PC_LEASE_MS - 1000
+describe('クラウドへ渡すのは、許された待ちの仕事だけ（渡しは受け持ちを作らない：引き受けは実行の仕組みが取る）', () => {
+  it('渡しても仕事は待ちのまま・受け持ちの番号を作らない（実行係の引き受けで動き出す）', async () => {
+    const w = await work({ place: 'cloud' })
     await works.sweep(CO)
-    expect(offers).toEqual([])
-    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'pc' })
+    expect(offers).toEqual([{ companyId: CO, userId: 'u-alice', workId: w.id }])
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', runner: null })
+    const raw = db.prepare('SELECT lease_id, lease_until FROM ai_works WHERE company_id = ? AND id = ?').get(CO, w.id)
+    expect(raw).toEqual({ lease_id: null, lease_until: null })
+    expect(works.runMayStart(CO, w.id)).toBe(true)
   })
 
-  it('PCが終えると、確かめる人の確認を待つ', async () => {
-    const w = await work()
-    const { leaseId } = ok(works.claim(alice, w.id))
-    expect(ok(works.finish(alice, w.id, { leaseId }))).toMatchObject({ state: 'check', runner: null })
-  })
-})
-
-describe('PCが答えなくなった・手放した仕事は、保存した分を持って待ち、許されていればクラウドへ渡す（サーバーでは動かさない）', () => {
-  it('受け持ちが切れると「接続が切れました。保存済みの8社分を確認し、再開を準備しています。」になり、次の見回りでクラウドへ渡す', async () => {
-    const w = await work()
-    const { leaseId } = ok(works.claim(alice, w.id))
-    ok(works.report(alice, w.id, { leaseId, progress: PROGRESS }))
-    nowMs += WORK_PC_LEASE_MS + 1
-    await works.sweep(CO)
-    // The lapse and the offer happen in one sweep; the offer names the version it saw.
-    expect(offers.map(o => o.workId)).toEqual([w.id])
-    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
-    expect(ok(works.get(alice, w.id)).line).toBe('30社中8社の調査が完了しました。クラウドで続けています。PCを閉じていても進みます。')
-  })
-
-  it('クラウドが受けなければ、待ったまま「再開を準備しています」と言う', async () => {
-    const w = await work()
-    const { leaseId } = ok(works.claim(alice, w.id))
-    ok(works.report(alice, w.id, { leaseId, progress: PROGRESS }))
-    nowMs += WORK_PC_LEASE_MS + 1
+  it('クラウドが受けなければ、待ったまま理由を言う。答えが無い時も待ったまま、次の見回りでもう一度聞く', async () => {
+    const w = await work({ place: 'cloud' })
     answer = async () => ({ taken: false, code: 'QUOTA_WAIT' })
     await works.sweep(CO)
-    const now = ok(works.get(alice, w.id))
-    expect(now).toMatchObject({ state: 'waiting', runner: null, cloudWait: 'QUOTA_WAIT' })
-    expect(now.line).toBe(`保存済みの8社分は残っています。クラウドでまだ始められていません。${WORK_CLOUD_WAIT_WORDS.QUOTA_WAIT}PCでアプリを開いても始められます。`)
-    // No answer at all (the call threw): still waiting, asked again at the next sweep.
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', runner: null, cloudWait: 'QUOTA_WAIT' })
     answer = async () => { throw new Error('down') }
     await works.sweep(CO)
     expect(ok(works.get(alice, w.id)).state).toBe('waiting')
     expect(offers).toHaveLength(2)
   })
 
-  it('PCが手放した（［クラウドで続行］）仕事は、待たずに次の見回りでクラウドへ渡す', async () => {
-    const w = await work()
-    const { leaseId } = ok(works.claim(alice, w.id))
-    expect(ok(works.release(alice, w.id, { leaseId })).state).toBe('waiting')
-    await works.sweep(CO)
-    expect(offers.map(o => o.workId)).toEqual([w.id])
-  })
-
-  it('「自動」でまだどのPCも受け持っていない仕事は、しばらくPCを待ってからクラウドへ。「クラウド」はすぐ', async () => {
+  it('「自動」の仕事も、来ないPCを待たずに、「クラウド」と同じくすぐ渡す', async () => {
     const auto = await work()
     const cloud = await work({ place: 'cloud' })
     await works.sweep(CO)
-    expect(offers.map(o => o.workId)).toEqual([cloud.id])
-    nowMs += WORK_PC_GRACE_MS + 1
-    await works.sweep(CO)
-    expect(offers.map(o => o.workId)).toEqual([cloud.id, auto.id])
+    expect(offers.map(o => o.workId).sort()).toEqual([cloud.id, auto.id].sort())
   })
 
-  it('「このPCのみ」・PCにあるものを使う仕事・契約をつないでいない人・止められた人の仕事は、クラウドに渡さない', async () => {
-    const pcOnly = await work({ place: 'pc' })
-    const thisPc = await work({ kind: 'this_pc' })
-    nowMs += WORK_PC_GRACE_MS + 1
+  it('前から「このPCのみ」で待つ仕事・契約をつないでいない人・止められた人の仕事は、クラウドに渡さない', async () => {
+    // As the builds before kept them (now refused before they are made).
+    const kept = await work()
+    db.prepare("UPDATE ai_works SET place = 'pc' WHERE company_id = ? AND id = ?").run(CO, kept.id)
     await works.sweep(CO)
     expect(offers).toEqual([])
-    connected = new Set()
     await work({ place: 'cloud' })
+    connected = new Set()
     await works.sweep(CO)
     expect(offers).toEqual([])
     connected = new Set(['u-alice'])
     stops = { 'u-alice': { all: false, tools: ['web'] } }
     await works.sweep(CO)
     expect(offers).toEqual([])
-    void pcOnly
-    void thisPc
   })
 
-  it('このサーバーにクラウドへの渡し口がなければ、何も渡さない（受け持ちが切れた仕事は待つだけ）', async () => {
+  it('このサーバーにクラウドへの渡し口がなければ、何も渡さない', async () => {
     const plain = make(false)
     const w = await work({ place: 'cloud' })
     await plain.sweep(CO)
@@ -184,34 +124,12 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
     expect(ok(plain.get(alice, w.id)).cloud).toBe('NOT_OFFERED')
   })
 
-  it('［止める］を押した仕事は、切断と同じには扱わず、二度とクラウドにもPCにも渡さない', async () => {
-    const w = await work()
-    ok(works.claim(alice, w.id))
+  it('［止める］を押した仕事は、二度とクラウドに渡さず、実行も取らない', async () => {
+    const w = await work({ place: 'cloud' })
     ok(works.stop(alice, w.id))
-    nowMs += WORK_PC_GRACE_MS + WORK_PC_LEASE_MS
     await works.sweep(CO)
     expect(offers).toEqual([])
-    expect(code(works.claim(alice, w.id))).toBe('WORK_NOT_HELD')
-  })
-
-  it('渡している途中で止められた仕事は、クラウドが受けても動かしたことにしない', async () => {
-    const w = await work({ place: 'cloud' })
-    answer = async () => {
-      ok(works.stop(alice, w.id))
-      return { taken: true }
-    }
-    await works.sweep(CO)
-    expect(ok(works.get(alice, w.id)).state).toBe('stopped')
-    expect(works.cloudMayContinue(CO, w.id, offers[0].leaseId)).toBe(false)
-  })
-
-  it('クラウドの実行係が、渡しの答えより先に聞いてきても、続けてよいと答える（受け持ちは渡す前にクラウドのもの）', async () => {
-    const w = await work({ place: 'cloud' })
-    let early: boolean | null = null
-    answer = async o => { early = works.cloudMayContinue(CO, o.workId, o.leaseId); return { taken: true } }
-    await works.sweep(CO)
-    expect(early).toBe(true)
-    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud' })
+    expect(works.runMayStart(CO, w.id)).toBe(false)
   })
 
   it('クラウドが受けなかった仕事は、待つ列の後ろへ戻る（同じ仕事ばかり聞かない）', async () => {
@@ -223,84 +141,47 @@ describe('PCが答えなくなった・手放した仕事は、保存した分�
     expect(offers.map(o => o.workId)).toEqual([a.id, b.id])
     expect(ok(works.get(alice, a.id)).state).toBe('waiting')
   })
+})
 
-  it('止められた後のPCの「終わった」は受け取らない。遅れて届いた古い進み具合は数を戻さない', async () => {
-    const w = await work()
-    const { leaseId } = ok(works.claim(alice, w.id))
-    ok(works.report(alice, w.id, { leaseId, progress: PROGRESS }))
-    ok(works.report(alice, w.id, { leaseId, progress: { ...PROGRESS, done: 5 } }))
-    expect(ok(works.get(alice, w.id)).progress).toMatchObject({ done: 8 })
-    stops = { 'u-alice': { all: true, tools: [] } }
-    expect(code(works.finish(alice, w.id, { leaseId }))).toBe('AI_STOPPED')
-    stops = {}
-  })
-
-  it('クラウドは各段で続けてよいかを聞き、止められたら続けない。終えたら確認を待つ', async () => {
+describe('前の版の受け持ちで動いている仕事は、その受け持ちの道で終わる（動かす道はいつも1つ）', () => {
+  it('前の版の受け持ちの仕事は、その番号で続けて終えられ、その間は渡されず、実行も取れない', async () => {
     const w = await work({ place: 'cloud' })
+    heldTheOldWay(w.id)
     await works.sweep(CO)
-    const lease = offers[0].leaseId
-    expect(works.cloudMayContinue(CO, w.id, lease)).toBe(true)
-    stops = { 'u-alice': { all: true, tools: [] } }
-    expect(works.cloudMayContinue(CO, w.id, lease)).toBe(false)
-    stops = {}
-    connected = new Set()
-    expect(works.cloudMayContinue(CO, w.id, lease)).toBe(false)
-    connected = new Set(['u-alice'])
-    expect(works.cloudReturned(CO, w.id, lease, 'finished', PROGRESS, '30社の比較表')).toBe(true)
-    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', runner: null, progress: { done: 8, total: 30 } })
-    expect(works.cloudReturned(CO, w.id, lease, 'finished', undefined, '結果')).toBe(false)
+    expect(offers).toEqual([])
+    expect(works.runMayStart(CO, w.id)).toBe(false)
+    expect(works.cloudMayContinue(CO, w.id, OLD_LEASE)).toBe(true)
+    expect(works.cloudTurn(CO, w.id, OLD_LEASE)).toMatchObject({ workId: w.id })
+    expect(works.cloudReturned(CO, w.id, OLD_LEASE, 'finished', PROGRESS, '30社の比較表')).toBe(true)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'check', result: '30社の比較表' })
   })
 
-  it('クラウドが手放した仕事は、保存した分を持って待ち、前の実行係（古い受け持ちの番号）は続けられない', async () => {
+  it('前の版の受け持ちの仕事も、確かめる人が会社を離れたら続けられず、できたものも受けない', async () => {
+    const w = await work({ place: 'cloud', checker: 'u-bob' })
+    heldTheOldWay(w.id)
+    gone.add('u-bob')
+    expect(works.cloudMayContinue(CO, w.id, OLD_LEASE)).toBe(false)
+    expect(works.cloudHolds(CO, w.id, OLD_LEASE)).toBe(false)
+    expect(works.cloudReturned(CO, w.id, OLD_LEASE, 'finished', undefined, '結果')).toBe(false)
+    expect(works.cloudReturned(CO, w.id, OLD_LEASE, 'gave_back')).toBe(true)
+  })
+
+  it('前の版の受け持ちが切れたら、仕事は待ちに戻り、次からは実行の仕組みで渡る（古い番号ではもう続けられない）', async () => {
     const w = await work({ place: 'cloud' })
+    heldTheOldWay(w.id, nowMs + 60_000)
+    nowMs += 2 * 60_000
     await works.sweep(CO)
-    const first = offers[0].leaseId
-    expect(works.cloudReturned(CO, w.id, first, 'gave_back', PROGRESS)).toBe(true)
-    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', progress: { done: 8 } })
-    await works.sweep(CO)
-    const second = offers[1].leaseId
-    expect(second).not.toBe(first)
-    expect(works.cloudMayContinue(CO, w.id, first)).toBe(false)
-    expect(works.cloudReturned(CO, w.id, first, 'finished', undefined, '結果')).toBe(false)
-    expect(works.cloudMayContinue(CO, w.id, second)).toBe(true)
+    expect(works.cloudMayContinue(CO, w.id, OLD_LEASE)).toBe(false)
+    expect(offers.map(o => o.workId)).toEqual([w.id])
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting' })
+    expect(works.runMayStart(CO, w.id)).toBe(true)
   })
 
-  it('クラウドが受けた後でも、その間に契約を外した人の仕事は動かしたことにしない', async () => {
+  it('受け持ちの番号を持たずに動いている仕事（実行の仕組みのもの）は、古い道では続けられず、見回りの切れた受け持ちにも数えない', async () => {
     const w = await work({ place: 'cloud' })
-    answer = async () => { connected = new Set(); return { taken: true } }
-    await works.sweep(CO)
-    // The runner's first question is answered no, and no result is taken; the hold lapses and the work waits again.
-    expect(works.cloudMayContinue(CO, w.id, offers[0].leaseId)).toBe(false)
-    expect(works.cloudReturned(CO, w.id, offers[0].leaseId, 'finished', undefined, '結果')).toBe(false)
-    nowMs += WORK_CLOUD_LEASE_MS + 1
-    await works.sweep(CO)
-    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', runner: null })
-  })
-
-  it('2つのPCが同じ仕事を取り合っても、受け持つのは1つ。もう一方は知らせも終わりも手放しもできない', async () => {
-    const w = await work()
-    const a = ok(works.claim(alice, w.id))
-    expect(code(works.claim(alice, w.id))).toBe('WORK_NOT_HELD')
-    for (const other of [{ leaseId: 'other-pc' }, {}]) {
-      expect(code(works.report(alice, w.id, other))).toBe('WORK_NOT_HELD')
-      expect(code(works.finish(alice, w.id, other))).toBe('WORK_NOT_HELD')
-      expect(code(works.release(alice, w.id, other))).toBe('WORK_NOT_HELD')
-    }
-    expect(ok(works.report(alice, w.id, { leaseId: a.leaseId })).state).toBe('running')
-  })
-
-  it('知らせると受け持ちが延び、延びた期限を過ぎて初めて切れる。切れた受け持ちは知らせでは戻らない', async () => {
-    const w = await work()
-    const { leaseId } = ok(works.claim(alice, w.id))
-    nowMs += WORK_PC_LEASE_MS - 1000
-    ok(works.report(alice, w.id, { leaseId }))
-    nowMs += 2000
-    await works.sweep(CO)
-    expect(ok(works.get(alice, w.id)).state).toBe('running')
-    nowMs += WORK_PC_LEASE_MS
-    expect(code(works.report(alice, w.id, { leaseId }))).toBe('WORK_NOT_HELD')
-    await works.sweep(CO)
-    expect(ok(works.get(alice, w.id)).runner).not.toBe('pc')
+    db.prepare("UPDATE ai_works SET state = 'running', runner = 'cloud', lease_until = ? WHERE company_id = ? AND id = ?").run(new Date(nowMs - 1).toISOString(), CO, w.id)
+    expect(works.cloudMayContinue(CO, w.id, OLD_LEASE)).toBe(false)
+    expect(sqliteWorks(db).lapsedHolds(CO, new Date(nowMs).toISOString(), 10).map(r => r.id)).not.toContain(w.id)
   })
 })
 
@@ -340,8 +221,8 @@ describe('クラウドが受けなかった仕事は、なぜ待つかを本人�
     answer = async () => ({ taken: true })
     await works.sweep(CO)
     expect(offers.map(o => o.workId)).toEqual([w.id, w.id])
-    // Taken: the reason is gone with the wait.
-    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'running', runner: 'cloud', cloudWait: null })
+    // Taken: the reason is gone (the work waits for its runner's claim).
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', cloudWait: null })
   })
 
   it('混み合っているなど、ほかの理由で断られた仕事は、次の見回りでもう一度聞く', async () => {
@@ -367,7 +248,7 @@ describe('クラウドが受けなかった仕事は、なぜ待つかを本人�
     const after = ok(works.get(alice, w.id))
     expect(after.cloudWait).toBeNull()
     expect(after.line).not.toContain('つながっていません')
-    // Nothing moved (an 「自動」 work's wait for the PC is not started again).
+    // Nothing moved.
     expect(after.version).toBe(before.version)
     answer = async () => ({ taken: true })
     await works.sweep(CO)
@@ -397,13 +278,62 @@ describe('クラウドが受けなかった仕事は、なぜ待つかを本人�
     expect(offers).toHaveLength(1)
   })
 
-  it('PCが受け持つと、前の理由は消える', async () => {
-    const w = await work()
-    nowMs += WORK_PC_GRACE_MS + 1
-    answer = async () => ({ taken: false, code: 'QUOTA_WAIT' })
+  it('渡せたら、前の理由は消える', async () => {
+    const w = await work({ place: 'cloud' })
+    answer = async () => ({ taken: false, code: 'BUSY' })
     await works.sweep(CO)
-    expect(ok(works.get(alice, w.id)).cloudWait).toBe('QUOTA_WAIT')
-    const { leaseId } = ok(works.claim(alice, w.id))
-    expect(ok(works.release(alice, w.id, { leaseId }))).toMatchObject({ state: 'waiting', cloudWait: null })
+    expect(ok(works.get(alice, w.id)).cloudWait).toBe('BUSY')
+    answer = async () => ({ taken: true })
+    nowMs += 60_000
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id))).toMatchObject({ state: 'waiting', cloudWait: null })
+  })
+})
+
+describe('再現（4原則の点検 指摘3）：先に並んだ200件が動かせなくても、201件目の仕事は待たされない', () => {
+  /** `n` works of a member, older than any made after them, written as they are stored. */
+  const older = (n: number, userId: string, state: 'waiting' | 'running') => {
+    const insert = db.prepare(`INSERT INTO ai_works (company_id, id, user_id, title, goal, done_when, checker_id, place, kind, source, state, runner, version, created_at, updated_at)
+      VALUES (?, ?, ?, '仕事', '目的', '終わりの条件', ?, 'cloud', 'company', 'phone', ?, ?, 1, ?, ?)`)
+    const at = new Date(nowMs - 60 * 60_000).toISOString()
+    const ids = Array.from({ length: n }, (_, i) => `wk_${userId === 'u-bob' ? 'b' : 'c'}${i.toString(16).padStart(31, '0')}`)
+    db.prepare(`DELETE FROM ai_works WHERE company_id = ? AND user_id = ? AND id LIKE 'wk_b000%'`).run(CO, userId)
+    db.transaction(() => { for (const id of ids) insert.run(CO, id, userId, userId, state, state === 'running' ? 'cloud' : null, at, at) })()
+    return ids
+  }
+
+  it.each([
+    ['AI を止められた人', () => { stops = { 'u-bob': { all: true, tools: [] } } }],
+    ['会社を離れた人', () => { gone.add('u-bob') }],
+    ['契約をつないでいない人', () => { connected = new Set(['u-alice']) }],
+  ])('%s の仕事が200件並んでいても、別の人の201件目が同じ見回りで渡る', async (_who, unrunnable) => {
+    connected = new Set(['u-alice', 'u-bob'])
+    older(200, 'u-bob', 'waiting')
+    unrunnable()
+    const mine = await work({ place: 'cloud' })
+    await works.sweep(CO)
+    expect(offers.map(o => o.workId)).toEqual([mine.id])
+  })
+
+  it('渡したがまだ始まっていない仕事が10件あっても、11件目は同じ見回りで渡る（渡し済みは枠に数えない）', async () => {
+    connected = new Set(['u-alice', 'u-bob'])
+    const onTheirWay = new Set(older(10, 'u-bob', 'waiting'))
+    answer = async o => (onTheirWay.has(o.workId) ? { taken: true, already: true } : { taken: true })
+    const mine = await work({ place: 'cloud' })
+    await works.sweep(CO)
+    expect(offers.map(o => o.workId)).toContain(mine.id)
+  })
+
+  it('動いている仕事が200件並んでいても、実行の切れた201件目が待ちに戻る', async () => {
+    const ids = older(201, 'u-bob', 'running')
+    gone.add('u-bob')
+    // The first 200 are held by live runs; the last one's lease ran out (its runner went silent).
+    const run = db.prepare(`INSERT INTO ai_runs (id, company_id, subject_kind, record_id, step, user_id, state, generation, attempts, device_id, conversation_id, claim_expires_at, created_at, updated_at)
+      VALUES (?, ?, 'work', ?, 'work-cloud', 'u-bob', 'running', 1, 0, 'cloud-runner-bob', 'c', ?, ?, ?)`)
+    const at = new Date(nowMs).toISOString()
+    db.transaction(() => { ids.forEach((id, i) => run.run(`run-${id}`, CO, id, new Date(nowMs + (i < 200 ? 60_000 : -60_000)).toISOString(), at, at)) })()
+    await works.sweep(CO)
+    const states = (db.prepare('SELECT id, state FROM ai_works WHERE company_id = ? AND user_id = ?').all(CO, 'u-bob') as Json[]).filter(r => ids.includes(r.id))
+    expect(states.filter(r => r.state === 'waiting').map(r => r.id)).toEqual([ids[200]])
   })
 })

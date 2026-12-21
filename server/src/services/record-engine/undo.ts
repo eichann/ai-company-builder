@@ -21,7 +21,8 @@ import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } 
 import { linksShown, movesHiddenTarget, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
-import { NOTE_MAX, provenance } from './values'
+import { NOTE_MAX } from '../../../shared/core/record-values'
+import { provenance } from './values'
 
 /** What an undo answers: the record as it is now and the new entry (scrubbed for the caller). */
 export type UndoAnswer = { record: RecordSummary; entry: LedgerEntry }

@@ -38,7 +38,10 @@ import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hand
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
+import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { WorkSource } from '../../../shared/core/works'
+import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
+import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 import type { Member } from '../access'
 import type { HeldInWrite } from '../../ports/transactions'
 import { ok, type Outcome, type Refusal } from '../outcome'
@@ -79,18 +82,18 @@ export interface OperationsDoorDeps extends ComputeDeps {
   /** The membership now (null = no longer a member): read again after the grant's await (second authorization review #3). */
   memberNow: (companyId: string, userId: string) => Member | null
   /** `held`: checked right before the action's write and kept right after it, in its own transaction (ports/transactions.ts). */
-  act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<unknown>>
+  act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<{ record: RecordSummary; entry: LedgerEntry | null }>>
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
-  requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<unknown>>
+  requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
-  approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
+  approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: ApprovalView }>>
   /** 任せた仕事 (services/works): the member's own, through its own rules (who sees what, the moves at the version shown). */
   works: {
-    list(member: Member, view: 'mine' | 'check'): Outcome<unknown>
-    create(member: Member, body: unknown): Promise<Outcome<unknown>>
-    confirm(member: Member, workId: string, body: unknown): Promise<Outcome<unknown>>
-    drop(member: Member, workId: string, body: unknown): Outcome<unknown>
-    stop(member: Member, workId: string): Outcome<unknown>
+    list(member: Member, view: 'mine' | 'check'): Outcome<WorkListAnswer>
+    create(member: Member, body: unknown): Promise<Outcome<WorkView>>
+    confirm(member: Member, workId: string, body: unknown): Promise<Outcome<WorkView>>
+    drop(member: Member, workId: string, body: unknown): Outcome<WorkView>
+    stop(member: Member, workId: string): Outcome<WorkView>
   }
 }
 
@@ -383,8 +386,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         // a field the fresh record no longer shows (a source value whose source was taken away) is left out — and a
         // line of record links naming a record the person no longer reads (or one outside the screen's types, or a
         // file link: the bridge opens no files) likewise (authorization review follow-up round 3).
-        const v = r.value as { record?: { fields?: Record<string, unknown> }; entry?: { changes?: Array<{ field: string; before?: unknown; after?: unknown }> } }
-        const before = Object.keys(v.record?.fields ?? {})
+        const v = r.value
+        const before = Object.keys(v.record.fields)
         const hidden = new Set(before.filter(k => !(k in (freshRecord.fields ?? {}))))
         // A field the plugin does not hand to the screen is left out of the answer too, before and after alike.
         const fields = fieldsOf(freshRecord.type)
@@ -473,8 +476,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         if (!r.ok) return r
         // The card in the answer was built before that await: built again for the person as they are now, then the
         // grant, the membership (same role) and the record asked once more with no await (`holdsNow`).
-        const made = r.value as { approval?: { id?: unknown } }
-        if (!made.approval || typeof made.approval.id !== 'string') return refused()
+        const made = r.value
         const card = await deps.approvalCard(held.member, made.approval.id)
         if (!card.ok || !holdsNow(target, held.member.role)) return refused()
         // With `hands.bridge` written, the card (the values before and after, precedents, similar records) is the core's

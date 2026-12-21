@@ -24,13 +24,8 @@
       <input id="done-when" maxlength="1000" required placeholder="例：30社の比較表ができている">
       <label for="due">期限（なくてもかまいません）</label>
       <input id="due" type="date">
-      <fieldset>
-        <legend>動く場所</legend>
-        <label class="choice"><input type="radio" name="place" value="auto" checked> 自動（このPC、閉じたらクラウド）</label>
-        <label class="choice"><input type="radio" name="place" value="pc"> このPCのみ</label>
-        <label class="choice"><input type="radio" name="place" value="cloud"> クラウド</label>
-      </fieldset>
-      <button type="submit" class="primary">下書きにする</button>
+      <p id="ask-start" class="hint" role="status">いま任せられるか確かめています…</p>
+      <button type="submit" id="ask-submit" class="primary" disabled>下書きにする</button>
       <p class="hint">下書きにしただけでは始まりません。内容を確かめて［任せる］を押すと始まります。</p>
     </form>
   </section>

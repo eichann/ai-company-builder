@@ -59,10 +59,9 @@ export function createInboxService(deps: InboxDeps) {
   const { handleOf, settingsOf } = ctx
   const tidy = createInboxThreadTidy(ctx)
   const { discardDrafts, restoreDrafts } = tidy
-  // A reply ACB sent for her is received as any message of hers (`receiveOwnReply`): through the intake made just below.
-  const ownReply = createInboxOwnReply(ctx, (companyId, reporterId, raw) => intake.receive(companyId, reporterId, raw))
-  const intake = createInboxIntake(ctx, { afterOwnReply: ownReply.afterOwnReply, tidyDrafts: tidy.tidyDrafts, foldInto: tidy.foldInto })
-  const { receive, awaitOwnMessage } = intake
+  const ownReply = createInboxOwnReply(ctx)
+  const intake = createInboxIntake(ctx, { afterOwnReply: ownReply.afterOwnReply, afterSeenFirst: ownReply.afterSeenFirst, tidyDrafts: tidy.tidyDrafts, foldInto: tidy.foldInto })
+  const { receive, receiveOwnReply, awaitOwnMessage } = intake
   const mailbox = createInboxMailbox(ctx)
   const { mailboxFollowUp } = mailbox
   const polling = createInboxPolling(ctx, intake, mailbox)
@@ -76,7 +75,7 @@ export function createInboxService(deps: InboxDeps) {
     insideAddress: settings.insideAddress,
     registerSource: polling.registerSource,
     receive,
-    receiveOwnReply: ownReply.receiveOwnReply,
+    receiveOwnReply,
     awaitOwnMessage,
     replyTimeWouldBePut: ownReply.replyTimeWouldBePut,
 

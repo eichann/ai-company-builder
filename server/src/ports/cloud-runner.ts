@@ -29,6 +29,8 @@ export interface CloudDeliveryRow {
   /** sha256 (hex) of the run's own pass, handed at the claim (PR 3). */
   runTokenHash: string | null
   runId: string | null
+  /** The run's generation this delivery's claim made (a work's): what its runner looks up after the run went on. */
+  runGeneration?: number | null
   outcomeCode: string | null
   quotaUntil: string | null
   /** Why it was made: a scheduled cloud job's occurrence, or a continuation of an `auto` job's run (Level 2–3). */
@@ -44,7 +46,7 @@ export interface CloudDeliveryRow {
 }
 
 export type CloudDeliveryChange = Partial<Pick<CloudDeliveryRow,
-  'state' | 'deadlineAt' | 'runnerId' | 'externalStartId' | 'passHash' | 'runTokenHash' | 'runId' | 'outcomeCode' | 'quotaUntil'>>
+  'state' | 'deadlineAt' | 'runnerId' | 'externalStartId' | 'passHash' | 'runTokenHash' | 'runId' | 'runGeneration' | 'outcomeCode' | 'quotaUntil'>>
 
 /** The deliveries of every company (the runner's route finds one by its pass alone). */
 export interface CloudDeliveryRepository {

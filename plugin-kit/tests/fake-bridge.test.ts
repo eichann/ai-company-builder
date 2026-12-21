@@ -38,7 +38,7 @@ test('a read reaches the frame as { ok, data } with the caller id', async () => 
 test('a business refusal keeps the engine code (not a contract error)', async () => {
   const b = fresh()
   b.viewAs('u-mori') // not the assignee, not a sales manager
-  const r = await b.onFrameMessage({ id: 4, op: 'records.act', args: { recordId: 'deal-000001', action: 'win', expectedVersion: 0 } })
+  const r = await b.onFrameMessage({ id: 4, op: 'records.act', args: { recordId: 'deal-000001', action: 'win', expectedVersion: 1 } })
   assert.equal(r && !r.ok && r.error.code, 'NOT_ALLOWED')
 })
 

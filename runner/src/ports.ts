@@ -66,10 +66,13 @@ export interface AcbApi {
   skillFiles(procedure: JobProcedure): Promise<SkillFile[] | null>
   /** One meeting's minutes the turn named, read now (null: not read). Absent: the inputs carry their text already. */
   minutes?(meetingId: string): Promise<string | null>
-  /** A 任せた仕事's folder: the files under it as its member reads them now (company paths), or null when not read. */
-  workFiles?(path: string): Promise<string[] | null>
-  /** One file's text (null: not read; `binary`: not text). */
-  workFile?(path: string): Promise<{ text: string; binary: boolean } | null>
+  /**
+   * A 任せた仕事's folder: the files under it as its member reads them now (company paths), or null when not read. `cut`: more
+   * exist than are listed.
+   */
+  workFiles?(path: string): Promise<{ paths: string[]; cut: boolean } | null>
+  /** One file's text (null: not read; `binary`: not text; `cut`: only its start). */
+  workFile?(path: string): Promise<{ text: string; binary: boolean; cut: boolean } | null>
 }
 
 /** A command the workspace runs in the background, under a hard time limit. */

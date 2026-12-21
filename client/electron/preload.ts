@@ -23,6 +23,7 @@ import type { GoogleFeature, GoogleRelayService } from '../shared/google'
 import type { MailAwaitReply, MailDraftEdit, MailReplyInput } from '../shared/outbound-mail'
 import type { AbsenceAddInput } from '../shared/absences'
 import type { SetWatchChoice } from '../shared/job-proposals'
+import type { WorkAct } from '../shared/work-proposals'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { RecordsTableQuery } from '../shared/records-table'
 import type { AfterMeetingChange } from '../shared/after-meeting'
@@ -248,7 +249,7 @@ const api: ElectronAPI = {
   getMyOutsideWorks: (companyId: string) => invoke('jobs:outsideWorks', companyId),
   closeOutsideWork: (companyId: string, workId: string) => invoke('jobs:closeOutsideWork', companyId, workId),
   retryJobOccurrence: (companyId: string, jobId: string, occurrenceId: string) => invoke('jobs:retryOccurrence', companyId, jobId, occurrenceId),
-  reconcileJobOccurrence: (companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean) => invoke('jobs:reconcileOccurrence', companyId, jobId, occurrenceId, key, done),
+  reconcileJobOccurrence: (companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string) => invoke('jobs:reconcileOccurrence', companyId, jobId, occurrenceId, key, done, seen),
   sendJobFeedback: (companyId: string, occurrenceId: string, kind: string) => invoke('jobs:feedback', companyId, occurrenceId, kind),
   getJobCandidate: (companyId: string, candidateId: string) => invoke('jobProposals:candidate', companyId, candidateId),
   submitJobProposal: (companyId: string, candidateId: string, fingerprint: string) => invoke('jobProposals:submit', companyId, candidateId, fingerprint),
@@ -256,6 +257,9 @@ const api: ElectronAPI = {
   withdrawJobProposal: (companyId: string, proposalId: string) => invoke('jobProposals:withdraw', companyId, proposalId),
   discardJobCandidate: (companyId: string, candidateId: string) => invoke('jobProposals:discard', companyId, candidateId),
   createWork: (companyId: string, input: unknown) => invoke('works:create', companyId, input),
+  getWorkStart: (companyId: string, kind: string, ref: string) => invoke('works:start', companyId, kind, ref),
+  withdrawWork: (companyId: string, input: unknown) => invoke('works:withdraw', companyId, input),
+  actOnWork: (companyId: string, workId: string, act: WorkAct, version: number) => invoke('works:act', companyId, workId, act, version),
   reviseJobCandidate: (companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput) => invoke('jobProposals:revise', companyId, candidateId, fingerprint, input),
   getSetWatchSkills: (companyId: string) => invoke('jobProposals:setWatchSkills', companyId),
   createSetWatchCandidate: (companyId: string, choice: SetWatchChoice) => invoke('jobProposals:createSetWatch', companyId, choice),
@@ -290,7 +294,7 @@ const api: ElectronAPI = {
   makeBundlePrivatePlan: (companyId: string, recordId: string) => invoke('tasks:makeBundlePrivatePlan', companyId, recordId),
   suggestTaskTags: (companyId: string, title: string, tagsInUse: string[]) => invoke('tasks:suggestTags', companyId, title, tagsInUse),
   retryTaskRun: (companyId: string, runId: string) => invoke('tasks:retryRun', companyId, runId),
-  reconcileTaskRun: (companyId: string, runId: string, key: string, done: boolean) => invoke('tasks:reconcile', companyId, runId, key, done),
+  reconcileTaskRun: (companyId: string, runId: string, key: string, done: boolean, seen?: string) => invoke('tasks:reconcile', companyId, runId, key, done, seen),
   createBundle: (companyId: string, input: BundleCreateInput) => invoke('tasks:createBundle', companyId, input),
   linkRecordToRecord: (companyId: string, recordId: string, input: RecordLinkInput) => invoke('tasks:linkRecord', companyId, recordId, input),
   unlinkRecordFromRecord: (companyId: string, recordId: string, input: RecordLinkInput) => invoke('tasks:unlinkRecord', companyId, recordId, input),

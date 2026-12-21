@@ -101,6 +101,8 @@ const EFFECTS: Record<string, string> = {
   'services/record-engine/act.ts': 'an action written, then no longer readable by its writer',
   'services/ai-runs.ts': 'keyed: the effect settles the key (done / unknown), never freed',
   'routes/record-ai-auth.ts': 'noteEffect → keyedWrite hands it to keyed',
+  'services/google-drive.ts': 'put: the same file still being put by another request (`sending`) may be in Drive',
+  'routes/google-drive.ts': 'the put route notes its outcome\'s effect',
   'routes/records-ai.ts': 'the plugin operation route notes its outcome\'s effect',
 }
 
@@ -135,7 +137,7 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
   })
 
   it('every place that keeps a done write apart from a refused answer is listed', () => {
-    const USES = /effect: \{ state|outcome\.effect|answer\.effect|noteEffect/
+    const USES = /WriteEffect\.|outcome\.effect|answer\.effect|noteEffect/
     const using = files().filter(f => USES.test(text(f)))
     expect(using.filter(f => !(f in EFFECTS)), 'a write answered as missing must keep its key: list it with how').toEqual([])
     expect(Object.keys(EFFECTS).filter(f => !using.includes(f))).toEqual([])
@@ -319,7 +321,7 @@ describe('a check made before an await is asked again after it (authorization re
     // An approval request: the requester asked in the creating transaction — the token, the operation's own precheck
     const approvals = text('services/approvals.ts')
     // (the operation's own precheck: role, `who`, record), and the approver chosen again for the people as they are now.
-    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,120}if \(still\(\)\)[\s\S]{0,200}resolveApprover\(member, rule, place, [^\n]*\) !== approver[\s\S]{0,1600}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
+    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,120}if \(still\(\)\)[\s\S]{0,200}resolveApprover\(member, rule, place, [^\n]*\) !== approver[\s\S]{0,1800}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
     expect(text('services/plugins/plugin-operation-approvals.ts').match(/folder: place, still: \(\) => precheck\.now\?\.\(\) \?\? null/g)).toHaveLength(3)
     // 「同じ」: the person's standing asked again after the plugin's await, the record read and the meeting linked as they are now.
     expect(approvals).toMatch(/async sameAs\([\s\S]{0,3000}await deps\.plugin\([\s\S]{0,900}standing\(now, again\)[\s\S]{0,600}recordReader\(now,/)

@@ -199,7 +199,7 @@ function occurrencesApi(answer: { status: number; data?: unknown }) {
 const occurrence = (over: Record<string, unknown> = {}) => ({
   id: O1, jobId: J1, name: '面談の報告', jobVersion: 1, dueSlot: '2026-11-22T10:00', timeZone: 'Asia/Tokyo', dueAt: 'x', expiresAt: 'x',
   state: 'needs_person', outcomeCode: 'RESULT_UNKNOWN', ran: false, updatedAt: 'x', kind: 'event',
-  retry: { allowed: false, why: 'JOB_RESULT_UNKNOWN' }, unknownOperations: [{ key: 'acb-0123', kind: 'drive-put' }], madeBefore: [], ...over,
+  retry: { allowed: false, why: 'JOB_RESULT_UNKNOWN' }, unknownOperations: [{ key: 'acb-0123', kind: 'drive-put', updatedAt: '2026-12-21T01:00:00.000Z' }], madeBefore: [], ...over,
 })
 
 test('「AI が動いた回」: the server\'s list as answered; only what reaches a path is strict — a later server\'s words never hide 「後始末」', async () => {
@@ -213,7 +213,7 @@ test('「AI が動いた回」: the server\'s list as answered; only what reache
   const r = await jobs.occurrences('c1')
   assert.ok(r.success && r.supported)
   assert.deepEqual(r.occurrences.map(o => o.id), [O1, 'occ.' + 'b'.repeat(32), 'occ.' + 'c'.repeat(32)])
-  assert.deepEqual([r.occurrences[0].retry, r.occurrences[0].unknownOperations], [{ allowed: false, why: 'JOB_RESULT_UNKNOWN' }, [{ key: 'acb-0123', kind: 'drive-put' }]])
+  assert.deepEqual([r.occurrences[0].retry, r.occurrences[0].unknownOperations], [{ allowed: false, why: 'JOB_RESULT_UNKNOWN' }, [{ key: 'acb-0123', kind: 'drive-put', seen: '2026-12-21T01:00:00.000Z' }]])
   // Unknown state, code and reason: kept, shown as not readable / blocked; the bad key alone left out, the good one kept.
   assert.deepEqual([r.occurrences[1].state, r.occurrences[1].outcomeCode, r.occurrences[1].retry, r.occurrences[1].unknownOperations],
     [null, null, { allowed: false, why: 'UNKNOWN' }, [{ key: 'acb-9', kind: 'other' }]])
@@ -231,13 +231,16 @@ test('「もう一度」 and 「後始末」 go to the occurrence\'s own route; 
   const { calls, jobs } = occurrencesApi({ status: 200, data: { occurrences: [] } })
   assert.ok((await jobs.retryOccurrence('c1', J1, O1)).success)
   assert.ok((await jobs.reconcileOccurrence('c1', J1, O1, 'acb-0123', false)).success)
+  // Which attempt the row showed goes with it (an older server names none).
+  assert.ok((await jobs.reconcileOccurrence('c1', J1, O1, 'acb-0123', false, '2026-12-21T01:00:00.000Z')).success)
   assert.deepEqual(calls.map(c => [c.method, c.url, c.body]), [
     ['POST', `/jobs/${J1}/occurrences/${O1}/retry`, undefined],
     ['POST', `/jobs/${J1}/occurrences/${O1}/operations/acb-0123/reconcile`, JSON.stringify({ done: false })],
+    ['POST', `/jobs/${J1}/occurrences/${O1}/operations/acb-0123/reconcile`, JSON.stringify({ done: false, seen: '2026-12-21T01:00:00.000Z' })],
   ])
   for (const [jobId, occ, key, done] of [[J1, '../x', 'acb-1', true], [J1, O1, '../x', true], [J1, O1, 'acb-1', 'yes'], ['job/../x', O1, 'acb-1', true]] as const) {
     assert.equal((await jobs.reconcileOccurrence('c1', jobId, occ, key, done)).success, false)
   }
   assert.equal((await jobs.retryOccurrence('c1', J1, 'occ.../x')).success, false)
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3)
 })

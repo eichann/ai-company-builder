@@ -40,6 +40,9 @@ export interface WorkRow {
 
 export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result' | 'cloudWait'>>
 
+/** The last work of a page read (the next page begins after it). */
+export type WorkPageEnd = Pick<WorkRow, 'updatedAt' | 'id'>
+
 export interface WorkRepository {
   insert(row: WorkRow): void
   byId(companyId: string, id: string): WorkRow | null
@@ -49,10 +52,15 @@ export interface WorkRepository {
   ofUser(companyId: string, userId: string, limit: number): WorkRow[]
   /** The works a member checks that are not theirs, newest first (at most `limit`). */
   ofChecker(companyId: string, userId: string, limit: number): WorkRow[]
-  /** A company's running works whose hold (a PC's or the cloud's) lapsed by `now` (the hand-over's sweep), at most `limit`. */
+  /** A company's running works held under an older build's hold (`lease_id`) that lapsed by `now` (the sweep), at most `limit`. */
   lapsedHolds(companyId: string, now: string, limit: number): WorkRow[]
-  /** A company's waiting works whose place and kind may leave the PC (the sweep checks the rest), longest waiting first. */
-  cloudCandidates(companyId: string, limit: number): WorkRow[]
+  /** A company's running works under no older build's hold: a run of the run core holds each (the sweep looks at its lease). A page at a time. */
+  runningWithoutHold(companyId: string, limit: number, after?: WorkPageEnd | null): WorkRow[]
+  /**
+   * A company's waiting works whose place and kind may leave the PC, longest waiting first — not those whose run waits for a
+   * person (they never move by themselves). A page at a time: `after` is the last one read. The sweep checks the rest.
+   */
+  cloudCandidates(companyId: string, limit: number, after?: WorkPageEnd | null): WorkRow[]
   /** How many of a member's works are not finished. */
   openCount(companyId: string, userId: string): number
   /**
@@ -65,28 +73,28 @@ export interface WorkRepository {
 /**
  * The hand-over to the cloud (the contract the dispatch implements; クラウド実行). ACB hands a 任せた仕事 to the member's own
  * cloud runner **through the dispatch** — the server itself never runs it. Asked only for a work the member allowed in the
- * cloud, connected for, whose kind may leave the PC, when no PC holds it, and while their unattended AI is not stopped.
+ * cloud, connected for, whose kind may leave the PC, whose run is free to take, and while their unattended AI is not stopped.
  *
- * `offer` must be idempotent per `leaseId` (a lost answer asked again: the same answer); a refusal is asked again at a later
- * sweep with a new `leaseId`. There is no time window here: if the dispatch keeps one, it is its company setting. A throw
- * counts as not taken (the next sweep asks again). `taken: false` carries a short code (`BUSY`, `QUOTA_WAIT`,
- * `NOT_CONNECTED`, `OUTSIDE_WINDOW`, …) — never words, never the work's text.
+ * The offer makes no hold (概念の棚卸し 12-21 2-1): the runner's claim takes the work through the run core (subject `work`).
+ * `offer` is idempotent per work while a delivery of it is open (a lost answer asked again: that delivery's answer). There is
+ * no time window here: if the dispatch keeps one, it is its company setting. A throw counts as not taken (the next sweep asks
+ * again). `taken: false` carries a short code (`BUSY`, `QUOTA_WAIT`, `NOT_CONNECTED`, `OUTSIDE_WINDOW`, …) — never words,
+ * never the work's text.
  */
 export interface WorkCloudOffer {
   companyId: string
   userId: string
   workId: string
-  /** The work's version as held for this offer (already the cloud's): a work moved since is not run. */
-  version: number
-  /** The hold's own id for this offer: the dispatch's runner names it on every call back; a stale runner is refused. */
-  leaseId: string
 }
-export type WorkCloudAnswer = { taken: true } | { taken: false; code: string }
-// The way back (the dispatch's runner route calls the works service, never this port): `cloudMayContinue(companyId, workId, leaseId)`
-// before each step and before the result — false once stopped, the member's AI stopped, or the work moved — and
-// `cloudReturned(companyId, workId, leaseId, 'finished' | 'gave_back', progress?)` at the end.
+/** `already`: an earlier offer of it is on its way (nothing was started now, so it does not count among a sweep's offers). */
+export type WorkCloudAnswer = { taken: true; already?: true } | { taken: false; code: string }
 export interface WorkCloudHandoff {
   /** Does the member have their own subscription connected to their runner? (ACB knows only that, never the login.) */
   connected(companyId: string, userId: string): boolean
+  /**
+   * The same, asked of the runner itself: null when it did not answer (or is not known). Asked before a work is handed over, so
+   * a member not connected is told then rather than after.
+   */
+  connectedNow?(companyId: string, userId: string): Promise<boolean | null>
   offer(offer: WorkCloudOffer): Promise<WorkCloudAnswer>
 }
