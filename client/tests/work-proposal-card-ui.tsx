@@ -2,7 +2,8 @@
 // Preview page for the 「任せる案」 card (client/shared/work-proposals.ts) over a small fake server: works by card id, made by
 // `createWork`. `?case=`: `can` (the cloud starts it), `this-pc` (needs this PC), `kept` (the card already made a work kept for
 // the PC only), `lost-*` (the press's answer never comes: `lost-made` the server made the work, `lost-seen` the same and it answers
-// again at once, `lost-late` the press is still on its way: a lookup finds none yet, `lost-none` the press never reached it, `lost-dead` it never answers again). Every call is listed, so the spec checks what a press sent. Fictional data only.
+// again at once, `lost-late` the press is still on its way: a lookup finds none yet, `slow` the first lookup's answer comes only by the button,
+// after the member stopped the work, `lost-none` the press never reached it, `lost-dead` it never answers again). Every call is listed, so the spec checks what a press sent. Fictional data only.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { UIMessage } from 'ai'
@@ -10,7 +11,7 @@ import '../src/i18n'
 import '../src/index.css'
 import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
 import { useAppStore } from '../src/stores/appStore'
-import { WORK_PROPOSAL_PART_TYPE, WORKS_NOT_READ_TEXT, WORKS_OFFLINE_TEXT, type WorkBrief, type WorkProposalCardRef } from '../shared/work-proposals'
+import { WORK_PROPOSAL_PART_TYPE, WORKS_NOT_READ_TEXT, WORKS_OFFLINE_TEXT, type WorkBrief, type WorkProposalCardRef, type WorkStartResult } from '../shared/work-proposals'
 import { workLine, workStart, type WorkKind, type WorkRunPlace } from '../../shared/core/works'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 
@@ -35,8 +36,17 @@ const LOST = { success: false as const, offline: true, code: null, error: WORKS_
 let down = false
 
 let report: (line: string) => void = () => {}
+const lookup = (kind: string, ref: string): WorkStartResult => down || ref !== card.id ? { success: false, error: WORKS_NOT_READ_TEXT } : ({ success: true, ...workStart({ kind: kind as WorkKind, offered: true, connected: true, stopped: false }), work: CASE === 'lost-late' ? null : made })
+let answerFirst: () => void = () => {}
+let first = CASE === 'slow' ? new Promise<void>(r => { answerFirst = r }) : null
+if (CASE === 'slow') made = brief('waiting', 'cloud', 1)
 installElectronAPI({
-  getWorkStart: async (_companyId, kind, ref) => down || ref !== card.id ? { success: false, error: WORKS_NOT_READ_TEXT } : ({ success: true, ...workStart({ kind: kind as WorkKind, offered: true, connected: true, stopped: false }), work: CASE === 'lost-late' ? null : made }),
+  getWorkStart: async (_companyId, kind, ref) => {
+    const then = made
+    await first
+    first = null
+    return CASE === 'slow' ? { success: true, places: ['cloud'], text: '', work: then } : lookup(kind, ref)
+  },
   createWork: async (_companyId, input) => {
     report(`任せる ${(input as { place: string }).place}`)
     if (CASE !== 'lost-none') made ??= brief('waiting', 'cloud', 1)
@@ -68,6 +78,7 @@ function Preview() {
     <main className="min-h-screen bg-bg p-8 text-text">
       <p className="mb-4 text-caption text-text-muted">表示確認用の人工データ。本番の記録は変えません。</p>
       <button type="button" onClick={() => setOpened(n => n + 1)}>開き直す</button>
+      <button type="button" onClick={() => answerFirst()}>遅い答えを届ける</button>
       <section key={opened} className="mx-auto max-w-xl"><AssistantMessageParts parts={parts} isStreaming={false} markdown /></section>
       <ul aria-label="受け取った操作">{acts.map((a, i) => <li key={i}>{a}</li>)}</ul>
     </main>

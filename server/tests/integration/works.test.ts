@@ -233,6 +233,10 @@ describe('任せた仕事は、本人の押した版でだけ動き、止めた�
     // Another member's same ref is not touched; without a ref there is nothing to withdraw.
     expect(ok(works.withdraw(bob, input({ ref: 'card-lost' }))).id).not.toBe(made.id)
     expect(code(works.withdraw(alice, input({ ref: null })))).toBe('BAD_WORK')
+    // A private folder and a missing one answer the same (never which it is).
+    for (const [ref, folder] of [['card-priv', '経理部'], ['card-none', 'ない部']]) {
+      expect(ok(works.withdraw(bob, input({ ref, inputs: [folder] })))).toMatchObject({ inputs: [], inputsHidden: 0 })
+    }
   })
 
   it('［任せる］を確かめている途中に［やめる］が決まったら、その［任せる］は仕事を作らない（断られる条件でも同じ）', async () => {

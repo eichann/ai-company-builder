@@ -16,10 +16,10 @@ type Person = { kind: 'self' } | { kind: 'reading' } | { kind: 'name'; name: str
 type WorkPort = WorkProposalPort & MemberNamePort
 
 /**
- * The cards pressed whose answer is not known: only the server can say whether there is a work. Kept past the card's own life (the
- * conversation scrolled or opened again while the press is still on its way).
+ * The cards whose press was sent: from then on only the server can say there is no work (an answer may be lost, late, or another
+ * press's). Kept past the card's own life (the conversation opened again while a press is on its way); gone once withdrawn.
  */
-const UNSURE = new Set<string>()
+const SENT = new Set<string>()
 
 /**
  * 「任せる案」 (client/shared/work-proposals.ts), drawn by the app from the AI's cut-out of the conversation. Nothing exists until the
@@ -35,11 +35,11 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   const [person, setPerson] = useState<Person>(card.checker === null ? { kind: 'self' } : { kind: 'reading' })
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<{ tone: StateBoxTone; text: string; final: boolean } | null>(null)
-  const [unsure, setUnsureShown] = useState(() => UNSURE.has(card.id))
-  const setUnsure = (on: boolean) => {
-    if (on) UNSURE.add(card.id)
-    else UNSURE.delete(card.id)
-    setUnsureShown(on)
+  const [sent, setSentShown] = useState(() => SENT.has(card.id))
+  const setSent = (on: boolean) => {
+    if (on) SENT.add(card.id)
+    else SENT.delete(card.id)
+    setSentShown(on)
   }
   const asked = useRef(false)
   const answered = useContext(CardAnsweredContext)
@@ -52,8 +52,10 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   const askStart = () => (port ? readWorkStart(card, port) : readWorkStart(card))
   const take = (r: WorkStartResult) => {
     if (!r.success || !r.work) return
-    setUnsure(false)
-    setWork(r.work)
+    const read = r.work
+    // A read that comes late never undoes what a press showed meanwhile (the version only grows).
+    setWork(now => (now && now.version >= read.version ? now : read))
+    setOutcome(o => (o?.text === W.declineUnknown ? null : o))
     // Its press arrived (the answer was lost, or the card was drawn again): answered.
     answered?.(card.id)
   }
@@ -75,7 +77,6 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   const place = start?.success ? start.places[0] : undefined
 
   const handedOver = (made: WorkBrief) => {
-    setUnsure(false)
     setWork(made)
     // The same card pressed before: its work may be over already (said as it is, never 「任せました」).
     setOutcome((WORK_OPEN_STATES as readonly string[]).includes(made.state) ? { tone: 'ok', text: W.done(made.line), final: true } : null)
@@ -83,18 +84,16 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
   }
   const press = async () => {
     if (busy || !checkerKnown || !place) return
-    const before = unsure
     setBusy(true)
     setOutcome(null)
-    setUnsure(true)
+    setSent(true)
     try {
       const r = await (port ? pressWorkProposal(card, place, port) : pressWorkProposal(card, place))
       if (r.success) {
         handedOver(r.work)
       } else {
         setOutcome({ tone: r.offline ? 'error' : 'warn', text: r.error, final: false })
-        // Refused: none was made by it. (A press before it whose answer was lost: still the server's to say.)
-        if (!r.offline) return setUnsure(before)
+        if (!r.offline) return
         // The answer was lost: the server is asked by the same press id, and a work it made is shown.
         const now = await askStart()
         if (now.success && now.work) handedOver(now.work)
@@ -111,9 +110,9 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
     setOutcome(null)
     try {
       let made: WorkBrief | null = null
-      if (unsure || !start?.success) {
-        // Its answer may be lost too: from here on only the server can say.
-        setUnsure(true)
+      if (sent || !start?.success) {
+        // Its answer may be lost too.
+        setSent(true)
         const settled = await (port ? withdrawWorkProposal(card, port) : withdrawWorkProposal(card))
         if (!settled.success) {
           setOutcome({ tone: 'error', text: W.declineUnknown, final: false })
@@ -121,7 +120,7 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
         }
         made = settled.work
       }
-      setUnsure(false)
+      setSent(false)
       if (made) {
         setWork(made)
         setOutcome({ tone: 'warn', text: W.declinedLate(made.can.stop), final: false })
@@ -164,7 +163,7 @@ export const WorkProposalCard = memo(function WorkProposalCard({ card, port }: {
         <Briefcase size={15} weight="bold" aria-hidden className="text-text-muted" />
         {W.heading}
       </div>
-      {!finished && !unsure && <p className="mt-1 text-small text-text-muted">{W.lead}</p>}
+      {!finished && !sent && <p className="mt-1 text-small text-text-muted">{W.lead}</p>}
       <div className="mt-2 space-y-1 text-small">
         {row(W.title, card.title, 'data-work-title')}
         {row(W.goal, card.goal)}

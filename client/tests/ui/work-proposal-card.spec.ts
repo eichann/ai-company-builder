@@ -111,3 +111,16 @@ test('the press still on its way and the card drawn again: it remembers it was p
   await expect(card).not.toContainText(NOTHING_MADE)
   expectNoPageErrors(state)
 })
+
+test('a lookup answered late never undoes a stop on the card', async ({ page }) => {
+  const state = await openPreview(page, 'work-proposal-card', { case: 'slow' })
+  const card = cardOf(page)
+  await card.getByRole('button', { name: 'やめる' }).click()
+  await card.getByRole('button', { name: '止める' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '止める' }).click()
+  await expect(card.getByRole('status')).toHaveText('止めました。この仕事は、もう動きません。')
+  await page.getByRole('button', { name: '遅い答えを届ける' }).click()
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+  await expect(card.getByRole('status')).toHaveText('止めました。この仕事は、もう動きません。')
+  expectNoPageErrors(state)
+})

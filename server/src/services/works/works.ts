@@ -422,14 +422,15 @@ export function createWorkService(deps: WorkServiceDeps) {
     /**
      * ［やめる］ on a card whose press may or may not have arrived (its answer was lost): the work that press (`ref`) made, as it is
      * now; or, none made, the press is kept as dropped — so it makes nothing when it arrives late (`create` answers a ref's work
-     * first). No await: either this or the press comes first. Nothing is checked, as nothing is handed over.
+     * first). No await: either this or the press comes first. Nothing is handed over, so nothing is checked — and the folders are not
+     * kept: how many of them the member reads would tell a private folder from a missing one.
      */
     withdraw(member: Member, raw: unknown): Outcome<WorkView> {
       const parsed = parseWorkInput(raw)
       if (!parsed.ok || parsed.input.ref === null) return BAD_INPUT(parsed.ok ? ['ref'] : parsed.problems)
       const made = works.byRef(member.companyId, member.userId, parsed.input.ref)
       if (made) return ok(view(made, member))
-      const row = rowOf(member, parsed.input, 'dropped')
+      const row = rowOf(member, { ...parsed.input, inputs: [] }, 'dropped')
       works.insert(row)
       deps.log.info('works', 'A press was withdrawn', { work: logId(row.id) })
       return ok(view(row, member))
