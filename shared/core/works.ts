@@ -168,6 +168,37 @@ export function parseWorkResult(raw: unknown): string | null {
   return text.length > 0 && text.length <= WORK_RESULT_MAX && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text) ? text : null
 }
 
+/**
+ * What a run was not given of the material it was asked to read (クラウド実行): counted by the runner while it copies the
+ * files, never by the AI. Counts only, no names.
+ */
+export interface WorkUnread {
+  /** Files past the runner's ceilings (how many, how much text). */
+  leftOut: number
+  /** Files that are not text (PDF, images…). */
+  notText: number
+  /** Long files given only from their start. */
+  cutShort: number
+  /** A folder's list came back incomplete: more files exist, how many nobody knows. */
+  listCut: boolean
+}
+
+/** Room kept for the note in a result, so an answer of the length the AI is told still fits with the longest note. */
+const WORK_UNREAD_NOTE_MAX = 300
+/** The AI's own answer at most (its instruction says this number). */
+export const WORK_ANSWER_MAX = WORK_RESULT_MAX - WORK_UNREAD_NOTE_MAX
+
+/** The note put before a result made without all of its material, for whoever reads or checks it; null when all was read. */
+export function workUnreadNote(u: WorkUnread): string | null {
+  const parts = [
+    ...(u.leftOut > 0 ? [`多すぎて渡せなかったファイル ${u.leftOut}件`] : []),
+    ...(u.notText > 0 ? [`文字として読めないファイル（PDF・画像など） ${u.notText}件`] : []),
+    ...(u.cutShort > 0 ? [`長くて途中までしか読めなかったファイル ${u.cutShort}件`] : []),
+    ...(u.listCut ? ['一覧に出しきれなかったファイル（数は分かりません）'] : []),
+  ]
+  return parts.length === 0 ? null : `【資料を全部は読めていません】\n${parts.map(p => `・${p}`).join('\n')}\n\n`
+}
+
 export function parseWorkProgress(raw: unknown): WorkProgress | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const p = raw as Record<string, unknown>
