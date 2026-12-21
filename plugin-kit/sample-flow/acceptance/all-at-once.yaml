@@ -1,0 +1,6 @@
+name: 案のまま、まとめて決められる
+kind: example
+why: 人が1件ずつ打たなくても、OK が1回で済むこと
+steps:
+  - { as: u-mizuno, act: decide, record: voice-000004, args: { category: trouble, section: facility, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 200, state: handling } }
+  - { as: u-mizuno, act: decide, record: voice-000005, args: { category: question, section: welfare, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 200, state: handling } }
