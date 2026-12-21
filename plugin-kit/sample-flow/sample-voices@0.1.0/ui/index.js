@@ -69,18 +69,19 @@ let organizer = false
 let problem = ''
 
 async function load() {
-  const [arrived, checking, done] = await Promise.all([
+  const [arrived, checking, done, month] = await Promise.all([
     call('records.query', { type: 'voice', state: ['arrived'], countOnly: true }),
     readAll({ state: ['checking'] }),
     readAll({ state: Object.keys(STATES), sort: { field: 'decided_on', order: 'desc' } }, MOST),
+    readAll({ state: Object.keys(STATES), fields: { decided_on: { gte: monthAgo() } } }),
   ])
   const proposals = checking.records.map(proposalOf)
   plan.set(proposals)
   decided.set(done.records)
   const look = proposals.filter(p => p.look.length).length
   // AI の案があった物だけ（自分で分けた声は数えない）。
-  const month = done.records.filter(v => v.fields.ai_reason && v.fields.decided_on >= monthAgo())
-  const right = month.filter(v => putRight(v).length).length
+  const proposed = month.records.filter(v => v.fields.ai_reason)
+  const right = proposed.filter(v => putRight(v).length).length
   draw(document.getElementById('app'),
     el('h1', { class: 'acb-title' }, '社内の声'),
     el('p', {}, proposals.length
@@ -92,7 +93,7 @@ async function load() {
     el('h2', { class: 'acb-title' }, '決まった声'),
     done.total > done.records.length ? el('p', { class: 'acb-muted' }, `${done.total}件のうち、新しく決めた ${done.records.length}件を出しています。`) : null,
     copyDecided, decided.el,
-    el('p', { class: 'acb-muted' }, `この1か月、AI の案のまま決まった物 ${month.length - right}件・直した物 ${right}件`))
+    el('p', { class: 'acb-muted' }, `この1か月、AI の案のまま決まった物 ${proposed.length - right}件・直した物 ${right}件`))
 }
 
 async function replied(voice) {

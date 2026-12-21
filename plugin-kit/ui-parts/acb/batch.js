@@ -17,7 +17,7 @@
 // record; give its answer back as it is. p: { id, version, title, before, after, changed: only the values that differ }.
 // load(): read the records again and `set`; called after every round, because only the records tell what is so.
 // hold: p => p.unclear: these start unticked and wait too, until the person puts them right or ticks them. 「全部入れる」 leaves
-// them as they are, none of them stays closed, and one whose proposal changes later waits again.
+// them as they are, none of them stays closed, and one whose proposal (its reason and the rest too) changes later waits again.
 // order(p, { state, changes, lacks, held }): a number, smaller is higher: what a person must look at first, such as
 // `(p, r) => (r.state === 'refused' ? 0 : p.unclear ? 1 : r.changes ? 2 : 3)`. Without it, what does not change is last.
 // The order is made when proposals first come and when what is done is put away; between, no row moves by itself.
@@ -187,7 +187,7 @@ window.acbUi.batch = (() => {
 
     /** What the records say now, onto what is known of the round and what the person put right. */
     function take(r, p) {
-      const next = { ...r, p, gone: false, hidden: false, seen: r.seen && fields.every(f => same(p.after[f.key], r.p.after[f.key])) }
+      const next = { ...r, p, gone: false, hidden: false, seen: r.seen && same({ ...p, version: 0 }, { ...r.p, version: 0 }) }
       // The same proposal as before the round, or nothing more to do.
       const old = fields.every(f => same(p.after[f.key], r.p.after[f.key]) || same(p.after[f.key], p.before[f.key]))
       const landed = r.sent && fields.every(f => same(p.before[f.key], r.sent.after[f.key]))
