@@ -63,17 +63,12 @@ steps:
     start: ai_turn
     procedure: { default: steps/reflect-meeting.md, overridable: false }
     tools: [records]
-    # 自動で進む時に、AI が使える操作と、作ってよい型。
-    actions: [deal.finish_after_meeting]
-    creates: []
   prepare_proposal:
     label: 提案書を用意する
     for: { type: deal, state: open }
     start: person
     procedure: { default: steps/prepare-proposal.md, overridable: true }
     tools: [records, plugin_operations, files_read, files_write]
-    actions: [deal.set_next]
-    creates: [task]
 
 ui:
   bridge: 3

@@ -53,7 +53,8 @@ export function automaticStepCeiling<S extends { tools: readonly string[]; conne
 
 /** What a run of a step asks to write (`pluginStepWrite` in ai-turn-routes.ts reads it off the route). */
 export type StepRunWrite =
-  | { kind: 'action'; type: string | null; action: string }
+  /** `type`: the record's — read off its id until the server has looked at the record (`recordId`). */
+  | { kind: 'action'; type: string | null; action: string; recordId?: string }
   | { kind: 'create'; type: string }
   /** A file linked to a record, or taken off. */
   | { kind: 'files' }

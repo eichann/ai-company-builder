@@ -182,6 +182,6 @@ export function pluginStepWrite(route: string, params: Readonly<Record<string, s
   if (route === 'POST /item') return null
   if (route === 'POST /decisions') return { kind: 'create', type: 'decision' }
   const kind = Object.prototype.hasOwnProperty.call(PLUGIN_STEP_WRITES, route) ? PLUGIN_STEP_WRITES[route as AiRouteId] : undefined
-  if (kind === 'action') return { kind, type: actionTypeOf(params.recordId), action: params.action ?? '' }
+  if (kind === 'action') return { kind, type: actionTypeOf(params.recordId), action: params.action ?? '', recordId: params.recordId ?? '' }
   return kind === 'files' || kind === 'mail-draft' || kind === 'own-gate' ? { kind } : { kind: 'other' }
 }

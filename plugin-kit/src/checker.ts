@@ -11,7 +11,7 @@
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
  *                       is never the AI's turn (it would never start).
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
- *                       (warning); an action it says that the AI of such a run cannot take.
+ *                       (a notice only); an action it says that the AI of such a run cannot take.
  * - `role-unassigned`   a role the flow uses that nobody in the sample company holds (approvals and turns
  *                       would wait for nobody); a declared role nothing uses (warning).
  * - `setting-unread`    a declared setting: the core does not apply settings yet (a core gap), and one that
@@ -155,7 +155,7 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
     const where = `plugin.yaml: steps.${sname}`
     const unsaid = step.tools.includes('records') ? (['actions', 'creates'] as const).filter(k => step[k] === undefined) : []
     if (unsaid.length > 0) {
-      out.push({ rule: 'step-records', severity: 'warning', where, message: `手順「${step.label}」が自動で進む時に、AI が使える操作（actions）と作ってよい型（creates）のうち、${unsaid.join(' と ')} が書かれていません。書くと、AI はその分だけに限られます（使わないなら [] と書きます）` })
+      out.push({ rule: 'step-records', severity: 'info', where, message: `手順「${step.label}」が自動で進む時に、AI が使える操作（actions）と作ってよい型（creates）のうち、${unsaid.join(' と ')} が書かれていません。書くと、AI はその分だけに限られます（画面 ui のあるプラグインは、README の注意を見てください）` })
     }
     for (const name of step.actions ?? []) {
       const [type, action] = name.split('.')

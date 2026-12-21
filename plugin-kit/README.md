@@ -137,23 +137,26 @@ actions:
 
 ## 自動で進む手順の AI が、記録にできること（actions・creates）
 
-`actions` は、手順が自動で進む時に AI が使える操作、`creates` は、その時に作ってよい型です。書くと、サーバーがその分だけを通します。
+`actions` は、手順が自動で進む時に AI が使える操作、`creates` は、その時に作ってよい型です。書くと、操作と作成は、サーバーがその分だけを通します（記録にファイルをつなぐ・外すことは、`tools` に `records` があればできます）。
 
 ```yaml
 steps:
   reflect_meeting:
+    label: 打ち合わせの中身を案件に反映する
     for: { type: deal, state: after_meeting }
     start: ai_turn
+    procedure: { default: steps/reflect-meeting.md }
     tools: [records]
     actions: [deal.finish_after_meeting]   # 型.操作
     creates: [task]
 ```
 
 - 効くのは、人がいない自動の実行だけです（`start: ai_turn` の手順と、会社が「自動で始める」にした `start: person` の手順）。人が手順から始めた相談では絞られません。
-- 書かない時は、操作は手順の型（`for.type`）の物だけ、作るのはどの型でもです。何もさせないなら `[]` と書きます。check は、書いていない手順を `step-records` で知らせます。
+- 書かない時は、操作は手順の型（`for.type`）の物だけ、作るのはどの型でもです。何もさせないなら `[]` と書きます。check は、書いていない手順を `step-records` で案内します（止めません）。
+- **画面（`ui`）のあるプラグインには、まだ書かないでください**。今のアプリは、知らない項目のある版の画面を出しません。画面の無いプラグインでは使えます。
 - `actions` に書いても、型の `who` に `ai` が無い操作は動きません（check が落とします）。決めたことを残すなら、`creates` に `decision` を書きます。
-- `start: person` の手順で `creates` を書く時は、`task` も要ります（自動で進んだ時、用意した物を「やること」にまとめて渡すため）。
-- 断られた AI は、担当の人へのお願いとして、したかったことを書いて残します。
+- `start: person` で `records` を使う手順に `creates` を書く時は、`task` も要ります（自動で進んだ時、用意した物を「やること」にまとめて渡すため）。
+- 断る時の答えで、AI に「もう一度は試さず、担当の人へのお願いとして相談の最後に書く」ように伝えます。
 - ほかの型の操作を書いた手順は、新しいアプリでだけ、その道具が AI に見えます。`actions`・`creates` を知らない古いサーバーは、その版を受け取りません。
 
 ## 橋の2版（ui.bridge: 2）: 件数・合計・名前・役割・作る

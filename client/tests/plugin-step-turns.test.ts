@@ -15,7 +15,7 @@ import { createRunRegistry } from '../electron/records/runs'
 import { createPersonStepBinder, registerPluginStepsIpc } from '../electron/features/plugin-steps/ipc'
 import { buildChatRequestBody, type ChatRequestSources } from '../src/features/chat/chatRequestBody'
 import type { IpcRegistrar } from '../electron/ipc/registrar'
-import { parsePluginStepTurns, pluginStepToolAccess, type PluginStepProcedurePin } from '../shared/ai-turn-steps/plugin'
+import { parsePluginStepsOn, parsePluginStepTurns, pluginStepToolAccess, type PluginStepProcedurePin } from '../shared/ai-turn-steps/plugin'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const COMPANY = 'acme'
@@ -115,6 +115,13 @@ test('a step that says what it may do offers exactly that; a step that says noth
   const said = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'], actions: ['meeting.close', 'deal.note'], creates: ['task'] }, 'deal')
   assert.deepEqual(['deal__note', 'meeting__close', 'deal__win', 'records_create', 'decisions_record', 'records_get'].map(n => said.allowsRecordTool(n)), [true, true, false, true, false, true])
   assert.deepEqual(said.createTypes, ['task'])
+  // A name may hold `__` itself; a decision has its own tool.
+  assert.equal(pluginStepToolAccess({ pluginId: 'p', tools: ['records'] }, 'deal').allowsRecordTool('deal__set__next'), true)
+  const decides = pluginStepToolAccess({ pluginId: 'p', tools: ['records'], creates: ['decision'] }, 'deal')
+  assert.deepEqual(['records_create', 'decisions_record'].map(n => decides.allowsRecordTool(n)), [false, true])
+  const long = `${'t'.repeat(40)}.${'a'.repeat(40)}`
+  const read = { pluginId: 'p', step: 's', label: 'x', start: 'person', procedure: 'steps/s.md', tools: ['records'], connectorRoles: [], actions: [long], creates: [] }
+  assert.deepEqual(parsePluginStepsOn({ steps: [read] })?.map(s => s.actions), [[long]])
   const none = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'], actions: [], creates: [] }, 'deal')
   assert.deepEqual(['deal__note', 'records_create', 'decisions_record'].map(n => none.allowsRecordTool(n)), [false, false, false])
   const silent = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'] }, 'deal')

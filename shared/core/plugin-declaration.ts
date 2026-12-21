@@ -592,7 +592,7 @@ export interface PluginStep {
   connectorRoles: string[]
   /**
    * What a run of the step with no person there may do to records: these actions (`<type>.<action>`) and creates of
-   * these types, nothing else. Absent = the step's own type's actions, and creates of any type (what the app offered
+   * these types, nothing else (a file's link to a record stays with the `records` tool). Absent = the step's own type's actions, and creates of any type (what the app offered
    * before a step could say). A consultation a person starts from the step is not narrowed by them.
    */
   actions?: string[]

@@ -97,6 +97,13 @@ steps:
     start: ai_turn
     procedure: { default: steps/tidy.md }
     tools: [records]
+  tags:
+    label: 印だけ付ける
+    for: { type: task, state: todo }
+    start: ai_turn
+    procedure: { default: steps/tags.md }
+    tools: [records]
+    actions: [task.set_tags]
   said:
     label: 書いた物だけ
     for: { type: deal, state: open }
@@ -169,7 +176,7 @@ beforeAll(async () => {
   expect(manifest).toContain('who: [role:deal_reviewer]\n    via: [screen]')
   writeFileSync(join(pkg, 'plugin.yaml'), manifest + ROLES + STEPS)
   mkdirSync(join(pkg, 'steps'))
-  for (const s of ['work', 'ask', 'plain', 'tidy', 'said']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
+  for (const s of ['work', 'ask', 'plain', 'tidy', 'tags', 'said']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
   Object.assign(process.env, {
     BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${port}`,
   })
@@ -569,7 +576,9 @@ describe("a step's run with nobody there writes only the records its step may", 
   it('says what: those actions and types only, another type\'s included; nothing of its own type left out', async () => {
     const said = runOf('sample-sales__said')
     expect((await due(said, await task())).status).toBe(200)
-    expect(await send(said, 'POST', `/item/${await task()}/actions/set_tags`, { expectedVersion: 1, args: { tags: 'x' } })).toMatchObject(REFUSED)
+    // Its own type is not enough once it says.
+    expect(await due(runOf('sample-sales__tags'), await task())).toMatchObject(REFUSED)
+    expect((await send(runOf('sample-sales__tags'), 'POST', `/item/${await task()}/actions/set_tags`, { expectedVersion: 1, args: { tags: ['至急でない'] } })).status).toBe(200)
     expect((await make(said)).status).toBe(201)
     const before = count()
     expect(await make(said, 'project')).toMatchObject(REFUSED)
@@ -595,15 +604,28 @@ describe("a step's run with nobody there writes only the records its step may", 
     try {
       expect(companyData.forCompany(CO).pluginSteps.consultationStep(member.userId, conv)).toMatchObject({ step: 'said' })
       const id = await task()
-      expect((await send(null, 'POST', `/item/${id}/actions/set_tags`, { expectedVersion: 1, args: { tags: 'x' } })).body?.code).not.toBe('NOT_IN_STEP')
-      expect((await make(null, 'project')).body?.code).not.toBe('NOT_IN_STEP')
+      const r = await send(null, 'POST', `/item/${id}/actions/set_tags`, { expectedVersion: 1, args: { tags: ['確かめる'] } })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect((await send(null, 'POST', '/item', { type: 'project', title: '新しい企画', folder: '営業部' })).status).toBe(201)
     } finally { db.prepare('DELETE FROM plugin_step_consultations WHERE conversation_id = ?').run(conv) }
+  })
+
+  it('a token issued without its run is still held to the run claimed now in its conversation, until the run waits for a person', async () => {
+    const runId = runOf('sample-sales__said')
+    // The conversation `send(null)` uses.
+    db.prepare("UPDATE ai_runs SET conversation_id = 'conv-rg-consult' WHERE id = ?").run(runId)
+    try {
+      expect(await make(null, 'project')).toMatchObject(REFUSED)
+      expect((await make(null)).status).toBe(201)
+      db.prepare("UPDATE ai_runs SET state = 'waiting_person', device_id = NULL, claim_expires_at = NULL, failure_class = 'bad-input', failure_code = 'UNFINISHED' WHERE id = ?").run(runId)
+      expect((await send(null, 'POST', '/item', { type: 'project', title: '続きの企画', folder: '営業部' })).status).toBe(201)
+    } finally { db.prepare("UPDATE ai_runs SET conversation_id = 'conv-done' WHERE id = ?").run(runId) }
   })
 
   it('a stopped or switched-off plugin\'s run writes nothing; a core step\'s run is not its business', async () => {
     const said = runOf('sample-sales__said')
     expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: false })).ok).toBe(true)
     try { expect(await make(said)).toMatchObject(REFUSED) } finally { expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: true })).ok).toBe(true) }
-    expect(await services.pluginRunGate.runWriteRefusal(member, runOf('minutes-reading'), { kind: 'create', type: 'task' })).toBeNull()
+    expect(await services.pluginRunGate.runWriteRefusal(member, { runId: runOf('minutes-reading'), conversationId: 'conv-core' }, { kind: 'create', type: 'task' })).toBeNull()
   })
 })

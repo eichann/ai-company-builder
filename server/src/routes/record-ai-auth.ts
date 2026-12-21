@@ -49,13 +49,13 @@ const aiRouteOf = (c: Context) => `${c.req.method} ${c.req.routePath.replace(/^\
  */
 export async function stepRunRefusal(c: Context, h: RecordTokenHolder): Promise<Response | null> {
   const write = pluginStepWrite(aiRouteOf(c), c.req.param())
-  const refused = write && await pluginRunGate.runWriteRefusal(h.member, h.run?.id ?? null, write)
+  const refused = write && await pluginRunGate.runWriteRefusal(h.member, { runId: h.run?.id ?? null, conversationId: h.conversationId }, write)
   return refused ? refusal(c, refused) : null
 }
 
 /** The same for a create, whose type is in the body (`POST /item`). A body with no type is left to the create's own answer. */
 export async function stepRunCreateRefusal(c: Context, h: RecordTokenHolder, type: unknown): Promise<Response | null> {
-  const refused = typeof type === 'string' ? await pluginRunGate.runWriteRefusal(h.member, h.run?.id ?? null, { kind: 'create', type }) : null
+  const refused = typeof type === 'string' ? await pluginRunGate.runWriteRefusal(h.member, { runId: h.run?.id ?? null, conversationId: h.conversationId }, { kind: 'create', type }) : null
   return refused ? refusal(c, refused) : null
 }
 

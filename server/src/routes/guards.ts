@@ -254,6 +254,9 @@ function recordToken(needs: 'read' | 'act') {
     // After the body read: `c.var.holder` replaced by the token as it is now (authorization review follow-up round 3:
     // /query, /actions, /undo, /file-links used the holder the guard read before the body).
     afterAwait.set(c, async () => {
+      // The plugin may have been stopped, or its step narrowed, while the body came in.
+      const out = needs === 'act' ? await stepRunRefusal(c, holder) : null
+      if (out) return out
       const now = tokenNow()
       if (now instanceof Response) return now
       c.set('holder', now)

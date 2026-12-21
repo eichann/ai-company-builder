@@ -116,10 +116,10 @@ interface InstalledStep {
 /** The step's ceiling: the installed declaration, narrowed by the pinned one (never widened). */
 function narrowed(installed: PluginStep, pinned: PluginStep | null): PluginStep {
   if (!pinned) return installed
-  // Both say → what both say; one says → that one (a version that says nothing narrows nothing).
-  const both = (a: string[] | undefined, b: string[] | undefined) => (a && b ? a.filter(n => b.includes(n)) : a ?? b)
-  const actions = both(installed.actions, pinned.actions)
-  const creates = both(installed.creates, pinned.creates)
+  // What both allow; a version that does not say allows its own type's actions and any create (`stepRunMayWrite`).
+  const both = (a: string[], b: PluginStep) => a.filter(n => (b.actions ? b.actions.includes(n) : n.startsWith(`${b.for.type}.`)))
+  const actions = installed.actions ? both(installed.actions, pinned) : pinned.actions ? both(pinned.actions, installed) : undefined
+  const creates = installed.creates && pinned.creates ? installed.creates.filter(t => pinned.creates?.includes(t)) : installed.creates ?? pinned.creates
   return {
     ...pinned,
     tools: installed.tools.filter(t => pinned.tools.includes(t)),
