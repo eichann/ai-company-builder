@@ -202,9 +202,11 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     ...[...files].filter(([p]) => /\.(?:html|js|mjs|css|json|svg)$/.test(p)).map(([p, b]) => ({ where: p, text: Buffer.from(b).toString('utf8') })),
     ...Object.entries(loaded.check.pkg.functions).map(([where, text]) => ({ where, text })),
   ])
-  // The 業務の関数's files: pure, so the page runs them itself (player.ts `pageFunctions`), each a script allowed by its hash.
+  // The 業務の関数's files: pure, so the page runs them itself (player.ts `pageFunctions`), each a script allowed by its
+  // hash. Each is put in as a maker, so every run starts from the file afresh (as in the engine); line ends as the
+  // browser reads them (an HTML page has no CR), so the hash is of what runs.
   const functionScripts = Object.entries(loaded.check.pkg.functions)
-    .map(([file, source]) => inlineSafe(`(globalThis.__acbFunctions ||= {})[${JSON.stringify(file)}] = ${functionExpression(source)};`, 'script'))
+    .map(([file, source]) => inlineSafe(`(globalThis.__acbFunctions ||= {})[${JSON.stringify(file)}] = () => ${functionExpression(source)};`.replace(/\r\n?/g, '\n'), 'script'))
   const frames: Record<string, string> = {}
   const scripts: string[] = []
   for (const entry of new Set(script.steps.map(s => s.screen.entry))) {

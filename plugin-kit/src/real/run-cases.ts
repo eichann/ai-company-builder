@@ -125,7 +125,8 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     const bad = Object.entries(expected).filter(([k, want]) => {
       const v = got[k]
       if (k === 'status' && want === '2xx') return !(typeof v === 'number' && v >= 200 && v < 300)
-      if (k === 'answer') return v !== canonicalJson(want)
+      // Record ids in an answer are written as {record:<sample id>}, the test company's ids put in here.
+      if (k === 'answer') return v !== canonicalJson(fill(want, w))
       return Array.isArray(want) ? !want.includes(v) : v !== want
     })
     if (bad.length) {

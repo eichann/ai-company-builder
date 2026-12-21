@@ -106,6 +106,9 @@ export function parseCase(file: string, text: string): { ok: true; value: Accept
     }
     if (action === 'compute' && typeof raw.compute !== 'string') problems.push(`${at}: compute には業務の関数の名前を書きます`)
     if (action === 'compute' && 'input' in raw && !isMap(raw.input)) problems.push(`${at}: input は { 名前: 値 } です`)
+    if (action === 'compute' && isMap(raw.expect)) {
+      for (const k of Object.keys(raw.expect)) if (!['status', 'code', 'answer'].includes(k)) problems.push(`${at}: compute の expect に書けるのは status・code・answer です（「${k}」は書けません）`)
+    }
     if ('save' in raw && action === 'compute') problems.push(`${at}: compute の答えは save できません（expect の answer で確かめます）`)
     if (action === 'sink' && raw.sink !== 'writes') problems.push(`${at}: sink: writes と書きます（届いた書き込みを数える）`)
     if ('expect' in raw) {

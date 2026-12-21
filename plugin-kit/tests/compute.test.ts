@@ -12,7 +12,7 @@ import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { parseCase } from '../src/real/cases'
-import { runCompute, type PluginCompute } from '../src/contract'
+import { runCompute, type ComputeEngine, type PluginCompute } from '../src/contract'
 
 const LIST: PluginCompute = {
   label: '順番', reads: ['deal'], input: { skill: { kind: 'text', label: null } },
@@ -49,7 +49,11 @@ test('終わらない関数・大きすぎる関数は止まり、何が起き�
   assert.deepEqual(await run('function compute() { for (;;) {} }'), { ok: false, message: '関数が 1000 ミリ秒で終わりませんでした（繰り返しが終わらないか、計算が多すぎます）' })
   assert.ok(Date.now() - started < 15_000)
   assert.deepEqual(await run('function compute() { const f = n => f(n + 1) + 1; return f(0) }'), { ok: false, message: '関数の中でエラーになりました: Maximum call stack size exceeded' })
-  assert.deepEqual(await run('function compute() { const a = []; for (;;) a.push(new Array(1e6).fill(1)) }'), { ok: false, message: '関数が使える大きさを超えました（並びや文字を作りすぎています）' })
+  // Memory on its own (a small limit, a long time): what the engine says, and how a run says it.
+  assert.deepEqual(await quickJsEngine('const a = []; for (;;) a.push(new Array(1e5).fill(1))', { ms: 60_000, memoryBytes: 2 * 1024 * 1024, stackBytes: 256 * 1024 }),
+    { ok: false, reason: 'memory', message: 'out of memory' })
+  const full: ComputeEngine = async () => ({ ok: false, reason: 'memory', message: 'out of memory' })
+  assert.deepEqual(await runCompute(LIST, {}, { deal: [] }, 'function compute() {}', full), { ok: false, message: '関数が使える大きさを超えました（並びや文字を作りすぎています）' })
 })
 
 test('答えは宣言した形だけ：渡していない記録の id・多い答え・形の違いは答えにならない', async () => {

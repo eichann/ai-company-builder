@@ -42,10 +42,12 @@ let world = newWorld()
  * pure, so the page runs it itself and the answer is held to the declared output as the kit and the server hold it.
  */
 const pageFunctions: RunFunction = async (c, input, rows) => {
-  const f = c.rule.kind === 'function' ? (globalThis as { __acbFunctions?: Record<string, unknown> }).__acbFunctions?.[c.rule.file] : undefined
-  if (typeof f !== 'function') return { ok: false, message: '関数のファイルを動かせません' }
+  const make = c.rule.kind === 'function' ? (globalThis as { __acbFunctions?: Record<string, unknown> }).__acbFunctions?.[c.rule.file] : undefined
+  if (typeof make !== 'function') return { ok: false, message: '関数のファイルを動かせません' }
   let answer: unknown
   try {
+    const f = make()
+    if (typeof f !== 'function') return { ok: false, message: '関数の中でエラーになりました: function compute がありません' }
     answer = JSON.parse(JSON.stringify(f(JSON.parse(JSON.stringify(computeInputOf(c, input))), JSON.parse(JSON.stringify(rows)))))
   } catch (e) { return { ok: false, message: `関数の中でエラーになりました: ${(e as Error).message}` } }
   const problem = computeAnswerProblem(c, answer, new Set(Object.values(rows).flatMap(l => l.map(x => x.id))))

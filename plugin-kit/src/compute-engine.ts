@@ -5,39 +5,42 @@
  * engine that aborts takes only its own run with it), no host function given, the run stopped at its time, memory and
  * stack limits.
  */
-import { newQuickJSWASMModuleFromVariant, shouldInterruptAfterDeadline } from 'quickjs-emscripten-core'
+import { newQuickJSWASMModuleFromVariant, shouldInterruptAfterDeadline, type QuickJSContext, type QuickJSRuntime } from 'quickjs-emscripten-core'
 import releaseSync from '@jitl/quickjs-wasmfile-release-sync'
 import { runCompute, type ComputeEngine, type ComputeEngineResult } from './contract'
 import type { RunFunction } from './fake-bridge'
 
+/** Free what a run made, each on its own (after some failures — a stack overflow — freeing aborts the instance: it is dropped). */
+function free(...things: Array<{ dispose(): void } | null>): void {
+  for (const t of things) { try { t?.dispose() } catch { /* this run's instance only */ } }
+}
+
 export const quickJsEngine: ComputeEngine = async (script, limits) => {
-  const module = await newQuickJSWASMModuleFromVariant(releaseSync)
-  let result: ComputeEngineResult = { ok: false, reason: 'error', message: '関数を動かせませんでした' }
+  let rt: QuickJSRuntime | null = null
+  let vm: QuickJSContext | null = null
   try {
-    const rt = module.newRuntime()
+    rt = (await newQuickJSWASMModuleFromVariant(releaseSync)).newRuntime()
     rt.setMemoryLimit(limits.memoryBytes)
     rt.setMaxStackSize(limits.stackBytes)
     let timedOut = false
     const interrupt = shouldInterruptAfterDeadline(Date.now() + limits.ms)
     rt.setInterruptHandler(r => (interrupt(r) ? (timedOut = true) : false))
-    const vm = rt.newContext()
+    vm = rt.newContext()
     const r = vm.evalCode(script, 'compute.js')
     if (r.error) {
-      const e = vm.dump(r.error) as unknown
-      r.error.dispose()
+      let e: unknown
+      try { e = vm.dump(r.error) } finally { free(r.error) }
       const message = e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e)
-      result = timedOut ? { ok: false, reason: 'timeout', message: '' } : { ok: false, reason: /out of memory/i.test(message) ? 'memory' : 'error', message }
-    } else {
-      const v = vm.dump(r.value) as unknown
-      r.value.dispose()
-      result = { ok: true, text: typeof v === 'string' ? v : String(v) }
+      return timedOut ? { ok: false, reason: 'timeout', message: '' } : { ok: false, reason: /out of memory/i.test(message) ? 'memory' : 'error', message }
     }
-    // After some failures (a stack overflow) the engine aborts while freeing: the answer is kept, the instance dropped.
-    try { vm.dispose(); rt.dispose() } catch { /* this run's instance only */ }
+    let v: unknown
+    try { v = vm.dump(r.value) } finally { free(r.value) }
+    return { ok: true, text: typeof v === 'string' ? v : String(v) } satisfies ComputeEngineResult
   } catch (e) {
-    result = { ok: false, reason: 'error', message: e instanceof Error ? e.message : String(e) }
+    return { ok: false, reason: 'error', message: e instanceof Error ? e.message : String(e) }
+  } finally {
+    free(vm, rt)
   }
-  return result
 }
 
 /** The fake bridge's way to run a package's function files (`functions/<name>.js` → text) in the kit. */

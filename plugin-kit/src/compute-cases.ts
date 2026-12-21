@@ -11,6 +11,9 @@ import type { Loaded } from './load'
 import type { AcceptanceCase } from './real/cases'
 
 const STATUS: Record<string, number> = { forbidden: 403, 'bad-request': 400, conflict: 409, 'not-found': 404, unavailable: 503 }
+/** {record:<id>} / {user:<id>} in a case, read against the sample itself (the ids are the sample's). */
+const sampleIds = (v: unknown): unknown => typeof v === 'string' ? v.replace(/\{(?:record|user):([^}]+)\}/g, '$1')
+  : Array.isArray(v) ? v.map(sampleIds) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sampleIds(x)])) : v
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 export interface ComputeStepResult { case: string; step: number; pass: boolean; problems: string[] }
@@ -27,16 +30,18 @@ export async function runComputeSteps(loaded: Loaded, cases: readonly Acceptance
       if (loaded.world.memberOf(as) === null) problems.push(`「${as}」は見本の人にいません`)
       else {
         bridge.viewAs(as)
-        const args = { name: s.raw.compute, ...(s.raw.input !== undefined ? { input: s.raw.input } : {}) }
+        const args = { name: s.raw.compute, ...(s.raw.input !== undefined ? { input: sampleIds(s.raw.input) } : {}) }
         const r = await bridge.call('compute.run', args as Record<string, unknown>)
         const got = r.ok
           ? { status: r.value.status, code: null, answer: canonicalJson((r.value.value as { answer: unknown }).answer) }
           : { status: STATUS[r.kind] ?? 500, code: (r.body.code as string | undefined) ?? null, answer: null, error: r.body.error }
         const expect = isObj(s.raw.expect) ? s.raw.expect : {}
-        if (!('status' in expect) && !('code' in expect) && got.status !== 200) problems.push(`答えられませんでした（${got.code ?? got.status}）: ${'error' in got ? got.error : ''}`)
-        if ('status' in expect && expect.status !== got.status) problems.push(`status: ${String(expect.status)} のはずが ${got.status}`)
+        // As the test company's runner reads it (run-cases.ts): no status named = it must answer; '2xx' or a list of statuses.
+        const wantStatus = 'status' in expect ? expect.status : '2xx'
+        const statusOk = wantStatus === '2xx' ? got.status >= 200 && got.status < 300 : Array.isArray(wantStatus) ? wantStatus.includes(got.status) : wantStatus === got.status
+        if (!statusOk) problems.push(`status: ${JSON.stringify(wantStatus)} のはずが ${got.status}${'error' in got ? `（${got.error}）` : ''}`)
         if ('code' in expect && expect.code !== got.code) problems.push(`code: ${String(expect.code)} のはずが ${String(got.code)}`)
-        if ('answer' in expect && canonicalJson(expect.answer) !== got.answer) problems.push(`answer: ${canonicalJson(expect.answer)} のはずが ${String(got.answer)}`)
+        if ('answer' in expect && canonicalJson(sampleIds(expect.answer)) !== got.answer) problems.push(`answer: ${canonicalJson(expect.answer)} のはずが ${String(got.answer)}`)
       }
       out.push({ case: c.file, step: n + 1, pass: problems.length === 0, problems })
     }
