@@ -80,7 +80,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
       case 'operation': {
         const id = rec(s.raw.record)
         return req('POST', `${api}/plugins/${w.pluginId}/records/${id}/operations/${String(r.operation)}`, {
-          expectedVersion: await versionOf(as, id), fields: r.fields ?? {}, ...(r.note !== undefined ? { note: r.note } : {}),
+          expectedVersion: await versionOf(as, id), fields: r.fields ?? {}, ...(isObj(r.input) ? r.input : {}), ...(r.note !== undefined ? { note: r.note } : {}),
         })
       }
       case 'act': {

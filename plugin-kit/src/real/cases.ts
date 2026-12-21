@@ -12,6 +12,8 @@
  *   - { outside: { record: deal-000001, set: { amount: "1300000" } } }
  *   - { as: u-ogawa, approve: お願い, expect: { status: 409, code: CHANGED_OUTSIDE } }
  *   - { sink: writes, expect: { writes: 0 } }
+ *   # What an operation takes beside a record's fields (商談の記録: its title and time) goes in `input`:
+ *   - { as: u-tamura, operation: log_meeting, record: deal-000001, input: { title: 初回, at: "2026-12-01T10:00:00+09:00" } }
  *   # A plugin in ACB only (no connector) moves its records by its types' actions, as a person does on the app:
  *   - { as: u-aoki, act: fix_hours, record: work_log-000001, args: { hours: 4 }, expect: { status: 200 } }
  *   # A 業務の関数 (compute in plugin.yaml) as that person's screen asks it — the same step is a function test
@@ -36,7 +38,7 @@ export type StepAction = (typeof STEP_ACTIONS)[number]
 
 /** Other keys each action takes (besides `expect`, `save`). `as` is required where listed first. */
 const STEP_KEYS: Record<StepAction, { as: boolean; keys: string[] }> = {
-  operation: { as: true, keys: ['record', 'fields', 'note'] },
+  operation: { as: true, keys: ['record', 'fields', 'input', 'note'] },
   act: { as: true, keys: ['record', 'args', 'note'] },
   approve: { as: true, keys: ['reason'] },
   approval: { as: true, keys: [] },
@@ -105,7 +107,7 @@ export function parseCase(file: string, text: string): { ok: true; value: Accept
       problems.push(`${at}: 「${String(raw[action])}」は前の手順の save にありません`)
     }
     if (action === 'compute' && typeof raw.compute !== 'string') problems.push(`${at}: compute には業務の関数の名前を書きます`)
-    if (action === 'compute' && 'input' in raw && !isMap(raw.input)) problems.push(`${at}: input は { 名前: 値 } です`)
+    if ('input' in raw && !isMap(raw.input)) problems.push(`${at}: input は { 名前: 値 } です`)
     if (action === 'compute' && isMap(raw.expect)) {
       for (const k of Object.keys(raw.expect)) if (!['status', 'code', 'answer'].includes(k)) problems.push(`${at}: compute の expect に書けるのは status・code・answer です（「${k}」は書けません）`)
     }

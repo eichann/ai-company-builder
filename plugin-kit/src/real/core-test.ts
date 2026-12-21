@@ -77,7 +77,7 @@ async function goOn(w: RealWorld, b: Begun, types: Record<string, TypeDefinition
       refusals.push(`${person} の ${action}: HTTP ${r.status} ${r.body?.code ?? ''}`)
     }
   }
-  return [...problems, `${b.type} の「${b.state}」を、人が引き取れません${refusals.length ? `（${refusals.join(' / ')}）` : '（そのための人の操作が型にありません）'}`]
+  return [...problems, `${b.type} の「${b.state}」を、人が引き取れません（${refusals.join(' / ') || 'そのための人の操作が型にありません'}）`]
 }
 
 /** The kit as it was when an app was released: its cases' runner sends the calls of that time. */
@@ -85,8 +85,10 @@ async function runnerAt(commit: string, dir: string): Promise<{ run: typeof impo
   const tar = execFileSync('git', ['archive', '--format=tar', commit, 'plugin-kit/package.json', 'plugin-kit/src', 'shared/package.json', 'shared/core', 'shared/types', 'client/package.json', 'client/shared'], { cwd: CORE, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] })
   execFileSync('tar', ['-xf', '-', '-C', dir], { input: tar })
   const at = (file: string) => import(pathToFileURL(join(dir, 'plugin-kit', 'src', 'real', file)).href)
-  const actions: readonly string[] = (await at('cases.ts')).STEP_ACTIONS
-  return { run: (await at('run-cases.ts')).runCase, knows: c => c.steps.every(s => actions.includes(s.action)) }
+  // Read again by that kit's own reader: a step or a key it does not know would be left out of the call, not refused.
+  const { parseCase } = await at('cases.ts') as typeof import('./cases')
+  const textOf = (c: AcceptanceCase) => `name: ${JSON.stringify(c.name)}\nkind: ${c.kind}\nsteps:\n${c.steps.map(s => `  - ${JSON.stringify(s.raw)}\n`).join('')}`
+  return { run: (await at('run-cases.ts')).runCase, knows: c => parseCase(c.file, textOf(c)).ok }
 }
 
 async function releasedApps(w: RealWorld, o: CoreTestOptions, afterCore: string, cases: AcceptanceCase[], version: string, check: (name: string, problems: string[]) => void): Promise<void> {
@@ -95,7 +97,7 @@ async function releasedApps(w: RealWorld, o: CoreTestOptions, afterCore: string,
     // The core's own comparison of the released contract (a base without one says so).
     let said = ''
     let broken: string[] = []
-    try { said = execFileSync(process.execPath, [join(CORE, 'shared', 'guardrails', 'operations-contract.mjs'), '--base', commit], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) } catch (err) {
+    try { said = execFileSync(process.execPath, [join(afterCore, 'shared', 'guardrails', 'operations-contract.mjs'), '--base', commit], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) } catch (err) {
       broken = String((err as { stderr?: string }).stderr ?? err).trim().split('\n').map(l => l.replace(/^::error[^:]*::/, ''))
     }
     if (/has none yet/.test(said)) o.say('note', `アプリ ${short}: その時の本体には画面の操作の約束の表がないので、表では比べていません`)
@@ -112,7 +114,7 @@ async function releasedApps(w: RealWorld, o: CoreTestOptions, afterCore: string,
         const r = await old.run(w, c, version)
         if (r.failure) lost.push(`${c.file} 手順 ${r.failure.step}: 期待 ${JSON.stringify(r.failure.expected)} / 実際 ${JSON.stringify(r.failure.got)} ${r.failure.body}`)
       }
-      if (known.length) check(`アプリ ${short} の時のキットの送り方で、ケース ${known.length} 件が通る`, lost)
+      check(`アプリ ${short} の時のキットの送り方で、ケース ${known.length} 件が通る`, known.length ? lost : ['その時の送り方で動かせるケースが1件もありません（確かめられていません）'])
       if (known.length < cases.length) o.say('note', `アプリ ${short} の時のキットが知らない手順があるので、その送り方で確かめていないケース: ${cases.filter(c => !old.knows(c)).map(c => c.file).join('、')}`)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }
@@ -137,10 +139,19 @@ export async function coreTest(o: CoreTestOptions): Promise<boolean> {
     say('head', '今の本体で使う')
     const { old } = await holding(w, o.cases, manifest.version, '今の本体で通らないケース（比べられません）', say)
     check(`今の本体で通るケース ${old.length} 件`, old.length ? [] : ['1件もありません。いまの使い方を acceptance に書いてください'])
+    // What this core already refuses is no loss of the candidate's: each step is taken over here first, then put back.
+    const cannot = new Set<string>()
+    for (const b of await beginSteps(w)) {
+      const problems = await goOn(w, b, pkg.types)
+      if (problems.length) { cannot.add(b.recordId); say('note', `今の本体でも続けられないので比べない AI の手順: ${problems.join('、')}`) }
+    }
+    await w.reset()
     const requests = await askAll(w, old, manifest.version, say)
-    const begun = await beginSteps(w)
+    const begun = (await beginSteps(w)).filter(b => !cannot.has(b.recordId))
     say('note', `途中の仕事: 承認待ち ${requests.length} 件、始めた AI の手順 ${begun.length} 件${requests.length && begun.length ? '' : '（0件のものは確かめていません）'}`)
     const start = await factsOf(w, types, roles)
+
+    const writes = await writesOut(w)
 
     say('head', '同じデータのまま、候補の本体にする')
     try { await w.moveCore(afterCore) } catch (err) {
@@ -149,9 +160,9 @@ export async function coreTest(o: CoreTestOptions): Promise<boolean> {
     }
     check('候補の本体が起動し、プラグインの版を棚から受け取る', [])
     check('記録の状態・欄・つながり、見られる人、役割、会社の設定が変わらない', changes(start, await factsOf(w, types, roles)))
+    check('入れ替えただけでは、外に何も書かない', await writesOut(w) === writes ? [] : ['承認していないのに、外への書き込みが出ました'])
     if (requests.length) {
       const stuck = [...await goneOf(w, requests), ...await otherApprovers(w, requests)]
-      const writes = await writesOut(w)
       for (const { step, id, may } of stuck.length ? [] : requests) {
         const r = may[0] ? await approve(w, id, may[0]) : { status: 0, code: '承認できる人がいません' }
         if (r.status !== 200) stuck.push(`${nameOf(step)}: 承認できません（HTTP ${r.status} ${r.code ?? ''}）`)

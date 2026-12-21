@@ -6,7 +6,8 @@
  * "real": {
  *   "connector": "connectors/sample-hub@0.1.0",            // the connector's package folder, from the fixture's folder
  *   "audience": ["u-tamura", "u-ogawa"],                    // 「見られる人」: who sees the plugin's records (absent: everyone)
- *   "outsidePeople": { "owners": { "75123001": "u-tamura" } } // the mapping's people tables: outside id → person
+ *   "outsidePeople": { "owners": { "75123001": "u-tamura" } }, // the mapping's people tables: outside id → person
+ *   "mapping": "company-mapping.yaml"                       // the company's own 読み替え表, from the fixture's folder (absent: the plugin's recommended one)
  * }
  * ```
  *
@@ -26,6 +27,8 @@ export interface RealSection {
   /** Absent for a plugin whose records live in ACB only. */
   connector?: string
   audience?: string[]
+  /** The company's own mapping, a file beside the fixture. */
+  mapping?: string
   outsidePeople?: Record<string, Record<string, string>>
 }
 
@@ -33,6 +36,8 @@ export interface Fixture {
   data: SampleData & { real: RealSection }
   /** The connector's package folder (absolute); null when the fixture names none (a plugin in ACB only). */
   connectorDir: string | null
+  /** The company's own mapping (`real.mapping`); null: it uses the plugin's recommended one. */
+  mappingText: string | null
 }
 
 export function loadFixture(path: string): Fixture {
@@ -62,8 +67,13 @@ export function loadFixture(path: string): Fixture {
   }
   const connectorDir = typeof real.connector === 'string' ? resolve(dirname(path), real.connector) : null
   if (connectorDir && !existsSync(join(connectorDir, 'plugin.yaml'))) problems.push(`つなぎ先の包み ${real.connector} がありません`)
+  let mappingText: string | null = null
+  if (real.mapping !== undefined) {
+    if (typeof real.mapping !== 'string' || !/^[A-Za-z0-9_.-]+\.yaml$/.test(real.mapping) || !existsSync(join(dirname(path), real.mapping))) problems.push('real.mapping は、見本データの隣に置いた読み替え表のファイル名（例: company-mapping.yaml）です')
+    else mappingText = readFileSync(join(dirname(path), real.mapping), 'utf8')
+  }
   if (problems.length) throw new Error([`${path}:`, ...problems.map(p => `- ${p}`)].join('\n'))
-  return { data: { ...data, real } as Fixture['data'], connectorDir }
+  return { data: { ...data, real } as Fixture['data'], connectorDir, mappingText }
 }
 
 type Map = Record<string, unknown>

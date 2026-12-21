@@ -88,7 +88,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const errors = check.findings.filter(f => f.severity === 'error')
   if (!check.manifest || errors.length) throw new Error(['包みに直すところがあります（acb-kit check）:', ...errors.map(f => `- ${f.where}: ${f.message}`)].join('\n'))
   const manifest = check.manifest
-  const mappingText = mappingOf(opts.pluginDir)
+  const mappingText = fixture.mappingText ?? mappingOf(opts.pluginDir)
   if (manifest.uses && !mappingText) throw new Error('つなぎ先を使うプラグインには mapping.yaml（勧める読み替え表）が要ります')
   // Two forms: with a connector (its practice copy, the records by the import) or ACB only (no outside service at all).
   if (manifest.uses && !fixture.connectorDir) throw new Error('つなぎ先を使うプラグインです: 見本データの real.connector に練習用のつなぎ先の版のフォルダを書いてください')
@@ -330,7 +330,7 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
 
   if (i.mappingText !== null) {
     const detail = must(await owner('GET', `${api}/plugins/${manifest.id}`), 'プラグインの中身')
-    const text = mappingWithPeople(detail.mapping?.text ?? i.mappingText, data.real.outsidePeople ?? {}, p => userIds[p])
+    const text = mappingWithPeople(fixture.mappingText ?? detail.mapping?.text ?? i.mappingText, data.real.outsidePeople ?? {}, p => userIds[p])
     // Automatic fields need the admin's acknowledgement; in this made-up company the kit gives it (no workflow exists).
     let saved = await owner('PUT', `${api}/plugins/${manifest.id}/mapping`, { text, acknowledgeAuto: [] })
     if (saved.status === 400 && saved.body?.code === 'AUTO_NEEDS_ACKNOWLEDGEMENT') {

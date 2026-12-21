@@ -50,6 +50,8 @@ const CASES: AcceptanceCase[] = ([
   ['screen.yaml', '- { as: u-tamura, screen: { op: records.query, args: { type: deal } }, expect: { status: 200, total: 3 } }'],
   ['next.yaml', '- { as: u-tamura, act: set_next, record: deal-000001, args: { next_step: 電話する }, expect: { status: 200 } }'],
   ['amount.yaml', '- { as: u-tamura, operation: update_deal, record: deal-000001, fields: { amount: 1500000 }, expect: { status: 202 } }'],
+  // Its `input` is newer than app 0.8.10: not run (nor failed) the way it was sent then.
+  ['input.yaml', '- { as: u-tamura, operation: update_deal, record: deal-000001, fields: { next_step: 電話する }, input: {}, expect: { status: 200 } }'],
 ] as const).map(([file, step]) => {
   const c = parseCase(file, `name: ${file}\nkind: example\nsteps:\n  ${step}\n`)
   if (!c.ok) throw new Error(c.problems.join(' / '))
@@ -77,7 +79,7 @@ test('画面の操作を1つ消した本体は、その操作を使うケース�
   const bad = await run(brokenCore('services/operations/registry.ts', '= [recordsQuery, ', '= ['), [APP_0_8_10])
   assert.match(bad, /前からのやり方.*\n.*screen\.yaml 手順 1/)
   assert.match(bad, /アプリ 96546264c の時のキットの送り方で.*\n.*screen\.yaml 手順 1/)
-  assert.doesNotMatch(bad, /next\.yaml/)
+  assert.doesNotMatch(bad, /input\.yaml|next\.yaml/)
 })
 
 test('記録の操作に必須の引数を足した本体は、前からの操作と、AI からの引き取りで落ちる', { skip: heavy, timeout: 300_000 }, async () => {
