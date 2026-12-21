@@ -16,11 +16,13 @@ export const SHELF_LIMITS = {
   uiBytes: 10 * 1024 * 1024,
   types: 50,
   steps: 100,
+  functions: 30,
   uiFiles: 200,
   uiDepth: 3,
 } as const
 const TYPE_FILE_RE = /^([a-z][a-z0-9_]{0,39})\.md$/
 const STEP_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.md$/
+const FUNCTION_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.js$/
 const UI_DIR_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const UI_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(?:html|js|mjs|css|json|svg|png|jpg|jpeg|gif|webp|woff|woff2)$/
 
@@ -31,6 +33,8 @@ export interface PackageFiles {
   mapping: string | null
   types: Record<string, string>
   steps: Record<string, string>
+  /** `functions/<file>.js` → its text (the 業務の関数). */
+  functions: Record<string, string>
   /** Paths under `ui/` (`ui/index.html`…). */
   ui: string[]
   /** Every file with its bytes (fingerprint v2, the screens' server). */
@@ -43,7 +47,7 @@ const sha256Hex = (data: Uint8Array | string): string => createHash('sha256').up
 
 export function readPackageFolder(dir: string): PackageFiles {
   const out: PackageFiles = {
-    dir, folderName: basename(dir.replace(/\/+$/, '')), manifest: null, mapping: null, types: {}, steps: {}, ui: [], files: [], layoutProblems: [],
+    dir, folderName: basename(dir.replace(/\/+$/, '')), manifest: null, mapping: null, types: {}, steps: {}, functions: {}, ui: [], files: [], layoutProblems: [],
   }
   const problem = (m: string) => out.layoutProblems.push(m)
   if (!PLUGIN_PACKAGE_DIR_RE.test(out.folderName)) problem(`フォルダ名「${out.folderName}」は <id>@<版>（例: sample-sales@0.1.0）にしてください`)
@@ -107,9 +111,19 @@ export function readPackageFolder(dir: string): PackageFiles {
       }
       continue
     }
+    if (name === 'functions') {
+      const entries = folder(name)
+      if (entries.length > SHELF_LIMITS.functions) problem(`functions/ のファイルが ${SHELF_LIMITS.functions} を超えています`)
+      for (const f of entries) {
+        if (!FUNCTION_FILE_RE.test(f)) { problem(`functions/${f}: functions/ に置けるのは <名前>.js だけです`); continue }
+        const v = text(`functions/${f}`)
+        if (v !== null) out.functions[`functions/${f}`] = v
+      }
+      continue
+    }
     if (name === 'ui') { walkUi('ui', 0); continue }
     if (name === 'scripts') { problem('scripts/ は置けません（包みはプログラムを持ちません）'); continue }
-    problem(`${name}: 包みに置けるのは plugin.yaml・mapping.yaml・types/・steps/・ui/・signature.yaml だけです`)
+    problem(`${name}: 包みに置けるのは plugin.yaml・mapping.yaml・types/・steps/・functions/・ui/・signature.yaml だけです`)
   }
   if (uiBytes > SHELF_LIMITS.uiBytes) problem('ui/ が合わせて 10 MB を超えています')
   if (out.manifest === null) problem('plugin.yaml がありません')

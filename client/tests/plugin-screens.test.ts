@@ -58,7 +58,8 @@ test('a package\'s declaration gives the four slots; anything this app cannot sh
   assert.match(handing, /hands:/)
   assert.notEqual(screensOfPackage(REF, handing, ALL_FILES), null)
   // A bridge version this app does not speak, a declaration that does not parse, contract 1.
-  assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 3'), ALL_FILES), null)
+  assert.notEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 3'), ALL_FILES), null)
+  assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 4'), ALL_FILES), null)
   assert.equal(screensOfPackage(REF, MANIFEST.replace('kinds: [pdf, markdown]', 'kinds: [exe]'), ALL_FILES), null)
   assert.equal(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, '\n'), ALL_FILES), null)
 })

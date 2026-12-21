@@ -6,7 +6,9 @@
  * - `read`: reads in the call's scope; no write;
  * - `declared-action`: runs one action its record type declares (`via`); no field written directly;
  * - `approval-request`: makes an approval request, never runs the operation (approving and sending are the core's
- *   cards, on the person's own screen).
+ *   cards, on the person's own screen);
+ * - `compute`: runs one of the plugin's 業務の関数 (shared/core/plugin-compute-declaration.ts) on the caller's values
+ *   and the records it may read now; writes nothing, calls no other operation.
  * Who calls, through which entrance, in which scope, and whether that still holds is the door's (door.ts): an
  * operation file never sees the member, the plugin or the services — it imports only this file, zod and shared/
  * (tests/unit/door-paths.test.ts).
@@ -29,7 +31,7 @@ export type Surface = typeof SURFACES[number]
  * for the screen, a pure computation, an outside search) is one more name here and its tools in `ToolsOf` — no
  * existing operation or entrance is rewritten, and the door's tool builders fail to compile until they hand it.
  */
-export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request'] as const
+export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute'] as const
 export type OperationKind = typeof OPERATION_KINDS[number]
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
@@ -61,6 +63,14 @@ export interface ApprovalRequestTools {
   request(recordId: string | null, operation: string, input: Record<string, unknown>): Promise<Outcome<unknown>>
 }
 
+export interface ComputeTools {
+  /**
+   * The answer of the plugin's 業務の関数 `name` on `input` (the caller's values, each of its declared kind) and, for a
+   * function, the records of its `reads` the caller reads now as handed to this entrance — nothing else goes in.
+   */
+  run(body: { name: string; input?: Record<string, unknown> }): Promise<Outcome<{ answer: Record<string, unknown> }>>
+}
+
 // 任せた仕事 (services/works, through its own rules: who sees what, the moves at the version shown): the caller's own
 // and those they check. Never a run, an approval or a send.
 export interface WorkReadTools {
@@ -84,7 +94,7 @@ export interface WorkActionTools {
  * service) is one more key here and one tool builder in the door.
  */
 export interface ToolsOf {
-  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
+  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools; compute: ComputeTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
 }
 export type OperationSource = keyof ToolsOf

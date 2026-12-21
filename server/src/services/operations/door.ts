@@ -36,16 +36,17 @@ import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../sh
 import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
 import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
+import { computeInputOf, computeInputProblem, runTable } from '../../../shared/core/plugin-compute-declaration'
 import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { WorkSource } from '../../../shared/core/works'
 import type { Member } from '../access'
-import { ok, type Outcome } from '../outcome'
+import { ok, refuse, type Outcome } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { ActorInput } from '../record-engine'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
 import type { ZodType } from 'zod'
-import { refused, type AnyOperation, type ApprovalRequestTools, type DeclaredActionTools, type KindOf, type Operation, type OperationSource, type ReadTools, type Surface, type ToolsOf } from './operation'
+import { refused, type AnyOperation, type ApprovalRequestTools, type ComputeTools, type DeclaredActionTools, type KindOf, type Operation, type OperationSource, type ReadTools, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
 export interface OperationsDoorDeps {
@@ -458,7 +459,19 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         return ok({ ...made, approval: card.value.approval })
       },
     }
-    return { read, 'declared-action': act, 'approval-request': ask }
+    // A 業務の関数 of the plugin the frame runs, on the caller's values only: nothing is read or written.
+    const compute: ComputeTools = {
+      async run({ name, input }) {
+        const c = plugin.manifest.compute ? own(plugin.manifest.compute, name) : undefined
+        if (!c) return refused()
+        const problem = computeInputProblem(c, input)
+        if (problem !== null) return refuse('bad-request', problem, { code: 'COMPUTE_INPUT' })
+        // A function runs only in the compute sandbox, which this server does not have yet: not this entrance's to run.
+        if (c.rule.kind !== 'table') return refused()
+        return ok({ answer: runTable(c.rule, computeInputOf(c, input)) })
+      },
+    }
+    return { read, 'declared-action': act, 'approval-request': ask, compute }
   }
 
   /**

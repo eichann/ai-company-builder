@@ -152,6 +152,8 @@ const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
       folder: isCompanyPath,
     },
   },
+  // Bridge 3: a 業務の関数 by name, on plain values (each value's kind is the server's to check against the declaration).
+  'compute.run': { required: ['name'], checks: { name: isName, input: fieldValues } },
 }
 
 /** A server op's argument keys and which are required, as this app checks them (compared with the server's contract in tests). */

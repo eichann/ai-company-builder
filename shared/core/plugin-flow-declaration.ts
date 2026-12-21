@@ -46,13 +46,14 @@ import {
 } from './plugin-declaration'
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { PLUGIN_FILE_KINDS } from './plugin-file-kinds'
+import { parseCompute } from './plugin-compute-declaration'
 import { parseHands } from './plugin-hands-declaration'
 import { parseSettings } from './plugin-settings'
 import { interfaceNameProblem, isInterfaceName, ONTOLOGY_NAME_RE } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** Top-level keys only a contract-2 business plugin may write. */
-export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands']
+export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute']
 
 /**
  * What a step may be given (design 節目5 §4-2, 統合版 §5-4: the step's ACB
@@ -69,8 +70,8 @@ export const PLUGIN_STEP_TOOLS: readonly string[] = [
   'records', 'plugin_operations', 'approvals', 'outbound_draft', 'web_research', 'files_read', 'files_write',
 ]
 
-/** Bridge versions this build knows (design 節目5 §2-4; 2: shared/types/plugin-bridge.ts `PLUGIN_BRIDGE_V2_OPS`). */
-export const PLUGIN_BRIDGE_VERSIONS: readonly number[] = [1, 2]
+/** Bridge versions this build knows (design 節目5 §2-4; 2 and 3: shared/types/plugin-bridge.ts `PLUGIN_BRIDGE_V2_OPS` / `_V3_OPS`). */
+export const PLUGIN_BRIDGE_VERSIONS: readonly number[] = [1, 2, 3]
 
 /** What the core's peek can list (design 節目5 §2-1 ②): the member's turn, what they wait on, the AI's turn. */
 export const PLUGIN_PEEK_STATE_GROUPS: readonly string[] = ['mine', 'waiting', 'ai_turn']
@@ -262,9 +263,11 @@ export function parseFlow(raw: { [k: string]: YamlValue }, err: (m: string) => v
     }
   }
   const hands = parseHands(raw.hands, strList(raw.types) ?? [], err)
+  const compute = parseCompute(raw.compute, err)
   return {
     roles, settings: parseSettings(raw.settings, roles, err), steps: parseSteps(raw.steps, err), ui: parseUi(raw.ui, err), upgrade: parseUpgrade(raw.upgrade, raw.version, err),
     ...(hands !== undefined ? { hands } : {}),
+    ...(compute !== undefined ? { compute } : {}),
   }
 }
 
