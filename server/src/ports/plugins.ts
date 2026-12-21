@@ -24,6 +24,8 @@ export interface PluginPackageFiles {
   steps: Record<string, string>
   /** Contract 2: the paths of the files under `ui/` (their bytes count in `fingerprintV2`). */
   ui: string[]
+  /** Contract 2: `functions/<file>.js` → its text, the 業務の関数 (absent or empty: none). */
+  functions?: Record<string, string>
   /** The signature slot (`signature.yaml`) as written, or null. Not verified. */
   signature: string | null
   /** v1: sha256 over every file of the package (names and contents), hex — the fingerprint of a contract-1 package. */

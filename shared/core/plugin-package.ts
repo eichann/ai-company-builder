@@ -9,7 +9,8 @@ import {
   type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
   type SimilarRule,
 } from './plugin-declaration'
-import { handsProblems } from './plugin-hands-declaration'
+import { computeProblems } from './plugin-compute-declaration'
+import { handedTypes, handsProblems } from './plugin-hands-declaration'
 import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
@@ -31,6 +32,8 @@ export function validatePluginPackage(input: {
   steps?: Record<string, string>
   /** Contract 2: the paths of the files under `ui/` (`ui/index.html`, `ui/app.js`…). */
   ui?: readonly string[]
+  /** Contract 2: `functions/<file>.js` → its text (the 業務の関数 `compute` names). */
+  functions?: Record<string, string>
 }): PluginParsed<PluginPackage> {
   const m = parsePluginManifest(input.manifest)
   if (!m.ok) return m
@@ -42,6 +45,7 @@ export function validatePluginPackage(input: {
     const why = manifest.role === 'connector' ? 'つなぎ先のプラグインには' : `contract: ${manifest.contract} の包みには`
     if (stepFiles.length > 0) errors.push(`${why}手順書（steps/）は置けません`)
     if (uiFiles.length > 0) errors.push(`${why}画面（ui/）は置けません`)
+    if (Object.keys(input.functions ?? {}).length > 0) errors.push(`${why}業務の関数（functions/）は置けません`)
   }
   if (manifest.role === 'connector') {
     if (Object.keys(input.types).length > 0) errors.push('つなぎ先のプラグインは型（types/）を持ちません。型は業務のプラグインが持ちます')
@@ -83,6 +87,9 @@ export function validatePluginPackage(input: {
       }
     }
     errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned), ...handsProblems(manifest.hands, owned, manifest.uses))
+    // The types a 業務の関数 reads are those handed to the screens (every type of the plugin when `hands.bridge` is not written).
+    const bridgeTypes = manifest.hands?.bridge !== undefined ? new Set(handedTypes(manifest, 'bridge').keys()) : null
+    errors.push(...computeProblems(manifest.compute, manifest.types, bridgeTypes, input.functions ?? {}))
     if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned } }

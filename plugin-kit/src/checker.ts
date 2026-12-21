@@ -69,7 +69,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   const add = (rule: RuleId, severity: Severity, where: string, message: string) => findings.push({ rule, severity, where, message })
   for (const p of pkg.layoutProblems) add('package', 'error', pkg.folderName, p)
   if (pkg.manifest === null) return { findings, manifest: null, types: {}, fingerprint: null, pkg }
-  const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui })
+  const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions })
   if (!parsed.ok) {
     for (const e of parsed.errors) add('package', 'error', 'plugin.yaml', e + typeNameMatch(e, pkg.manifest))
     return { findings, manifest: null, types: {}, fingerprint: fingerprintOf(pkg), pkg }

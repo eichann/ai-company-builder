@@ -17,18 +17,22 @@
  * The newest bridge version (`ui.bridge` in the declaration). Version 2 (design 「業務の操作の口をひとつに」 PR ③/④)
  * adds the ops of `PLUGIN_BRIDGE_V2_OPS`; a screen declaring `bridge: 2` is shown only by apps that speak it (an
  * older app cannot read its declaration and shows no screen, never one whose calls fail). A server answers
- * every version up to this one; an op only to a screen of its version or later.
+ * every version up to this one; an op only to a screen of its version or later. Version 3 adds `compute.run` (a
+ * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts).
  */
-export const PLUGIN_BRIDGE_VERSION = 2
+export const PLUGIN_BRIDGE_VERSION = 3
 
 /** Bridge 1's ops. */
 export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.act', 'approvals.request'] as const
 /** Bridge 2's new ops: counts and sums, the names of people in what the screen reads, my roles, a declared create. */
 export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.names', 'me.roles', 'records.create'] as const
-export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS] as const
+/** Bridge 3's new op: run one of the plugin's 業務の関数. */
+export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
+export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 /** The first bridge version that has the op. */
-export const bridgeVersionOf = (op: PluginBridgeOp): 1 | 2 => ((PLUGIN_BRIDGE_V1_OPS as readonly string[]).includes(op) ? 1 : 2)
+export const bridgeVersionOf = (op: PluginBridgeOp): 1 | 2 | 3 =>
+  (PLUGIN_BRIDGE_V1_OPS as readonly string[]).includes(op) ? 1 : (PLUGIN_BRIDGE_V2_OPS as readonly string[]).includes(op) ? 2 : 3
 
 export interface PluginBridgeRequest {
   pluginId: string
@@ -64,6 +68,13 @@ export interface PluginBridgeRequest {
    *   `hands.bridge.<type>.create` declares (its fields, links, place and first state only), as the person;
    *   `requestId` (8–64 of A–Z a–z 0–9 _ -) makes a second call with the same id answer the first record
    *   (`reused: true`) instead of making another; answer `{ record, reused? }`
+   *
+   * Bridge 3 (a screen declaring `ui.bridge: 3`):
+   * - `compute.run`: `{ name, input? }` — run the plugin's 業務の関数 `name` (`compute` in plugin.yaml) on the values
+   *   `input` (each a declared input of its kind; absent = empty) and, for a function, the records of its `reads` the
+   *   person reads now with the handed fields only; answer `{ answer }` (exactly the declared output). Nothing is
+   *   written. A value of the wrong kind: 400 `COMPUTE_INPUT`; more records than a function may be given:
+   *   409 `COMPUTE_TOO_MANY`.
    */
   args: Record<string, unknown>
 }

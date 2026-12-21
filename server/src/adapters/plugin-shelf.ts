@@ -4,10 +4,12 @@
  * `mapping.yaml` and `types/<name>.md` and, from contract 2 on (whether the
  * declaration allows them is `validatePluginPackage`'s rule), `steps/<name>.md`,
  * `ui/…` (a frame's files: html, js, css, json, images, fonts) and
- * `signature.yaml`. `scripts/` is refused by name (no scripts in stage 4a).
+ * `signature.yaml`, and `functions/<name>.js` (a 業務の関数: a pure function
+ * that only ever runs in the compute sandbox, never as the server's own code —
+ * shared/core/plugin-compute-declaration.ts). `scripts/` is refused by name.
  * Anything else in a package folder — another file, a sub-folder, a symbolic
- * link, a file over its size — makes the folder unusable (nothing in a package
- * runs on the server). The shelf is read only; nothing here writes.
+ * link, a file over its size — makes the folder unusable. The shelf is read
+ * only; nothing here writes.
  *
  * Fingerprints: v1 is the sha256 over the relative path and text of
  * `plugin.yaml`, `mapping.yaml` and `types/` (sorted) — unchanged, so a
@@ -35,6 +37,8 @@ const MAX_UI_DEPTH = 3
 const MAX_PACKAGES = 500
 const TYPE_FILE_RE = /^([a-z][a-z0-9_]{0,39})\.md$/
 const STEP_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.md$/
+const FUNCTION_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.js$/
+const MAX_FUNCTIONS = 30
 const UI_DIR_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const UI_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(?:html|js|mjs|css|json|svg|png|jpg|jpeg|gif|webp|woff|woff2)$/
 /** A shelf folder's name: `<id>@<version>` (also what collect-plugins writes). */
@@ -73,6 +77,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
   let signature: string | null = null
   const types: Record<string, string> = {}
   const steps: Record<string, string> = {}
+  const functions: Record<string, string> = {}
   const ui: string[] = []
   let uiBytes = 0
   const text = async (rel: string, inV1: boolean): Promise<string> => {
@@ -123,16 +128,25 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
       }
       continue
     }
+    if (name === 'functions') {
+      const entries = await folder(join(base, name), 'functions')
+      if (entries.length > MAX_FUNCTIONS) throw new ShelfProblem('too many function files')
+      for (const f of entries) {
+        if (!FUNCTION_FILE_RE.test(f)) throw new ShelfProblem('functions/ holds only <name>.js files')
+        functions[`functions/${f}`] = await text(`functions/${f}`, false)
+      }
+      continue
+    }
     if (name === 'ui') { await walkUi('ui', 0); continue }
     if (name === 'scripts') throw new ShelfProblem('scripts/ is not allowed: a package holds no scripts yet (stage 4a)')
-    throw new ShelfProblem('unexpected file in the package (only plugin.yaml, mapping.yaml, types/, steps/, ui/ and signature.yaml)')
+    throw new ShelfProblem('unexpected file in the package (only plugin.yaml, mapping.yaml, types/, steps/, functions/, ui/ and signature.yaml)')
   }
   if (manifest === null) throw new ShelfProblem('plugin.yaml is missing')
   const hash = createHash('sha256')
   for (const [path, t] of v1) hash.update(path).update('\0').update(t).update('\0')
   return {
     package: {
-      dir, manifest, types, mapping, steps, ui, signature,
+      dir, manifest, types, mapping, steps, functions, ui, signature,
       fingerprint: hash.digest('hex'), fingerprintV2: pluginFingerprintV2(all, sha256Hex),
     },
     bytes: all,
