@@ -21,7 +21,7 @@ import { secretIn } from '../../shared/core/secret-patterns'
 import type { RunnerCli, RunnerEnd } from '../../shared/types/cloud-runs'
 import {
   answerValue, continuationInputs, earlierBrief, followUpBrief, inputFiles, isSessionId, readCliAnswer, runFollowUpFreshPrompt, runFollowUpPrompt, runPrompt,
-  runWorkPrompt, workBrief, RUN_INPUT_DIR, RUN_SKILL_DIR, WORK_EARLIER_FILE, WORK_FOLLOW_UP_FILE,
+  runWorkPrompt, workBrief, changedBrief, RUN_INPUT_DIR, RUN_SKILL_DIR, WORK_CHANGED_FILE, WORK_EARLIER_FILE, WORK_FOLLOW_UP_FILE,
 } from './cli'
 import { sha256Hex, toBase64, utf8, type Bytes } from './bytes'
 import { checkPinnedSkill } from './skill'
@@ -52,6 +52,10 @@ const wrapOutsideFile = (path: string, text: string) => `ファイル: ${path}\n
 const LEASE_SAFETY_MS = 90_000
 /** The AI is not started with less time than this left. */
 const MIN_WORK_MS = 60_000
+/** 付録F: a conversation record is kept only with this much time left (reading it out may take a while; the finish comes first). */
+const KEEP_RESERVE_MS = 3 * 60_000
+/** 付録F: a carried-on conversation the CLI fails on within this long is one it could not carry on (started over once). */
+const RESUME_FAILS_WITHIN_MS = 2 * 60_000
 
 export interface ActiveRun {
   occurrenceId: string
@@ -77,6 +81,8 @@ export interface ActiveRun {
   work?: {
     workId: string; turn: number; attempt: string; from: 'memory' | 'fresh'; session: string | null
     read: Record<string, string>; freshPrompt: string; retried: boolean; kept: boolean
+    /** When the CLI started (a carried-on conversation that fails at once is one the CLI could not carry on). */
+    startedMs?: number
   }
 }
 
@@ -271,6 +277,7 @@ export function createRunMachine(deps: MachineDeps) {
       // A first turn: no earlier try of it was taken (else the work would not run again).
       await memory.forgetOthers(work.workId, null)
     } else if (followUp) freshCode = 'MEMORY_NOT_KEPT_HERE'
+    if (from === 'memory' && changed.length > 0) files.push({ path: WORK_CHANGED_FILE, bytes: utf8(changedBrief(changed)) })
     try {
       await workspace.prepare(files)
     } catch {
@@ -295,7 +302,7 @@ export function createRunMachine(deps: MachineDeps) {
     if (run.deadlineMs - launchMs < MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
     const started: ActiveRun = {
       ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs: launchMs + LEASE_SAFETY_MS,
-      work: { workId: work.workId, turn, attempt, from, session, read, freshPrompt, retried: false, kept: false },
+      work: { workId: work.workId, turn, attempt, from, session, read, freshPrompt, retried: false, kept: false, startedMs: launchMs },
     }
     await deps.save(started)
     try {
@@ -313,12 +320,15 @@ export function createRunMachine(deps: MachineDeps) {
    * A carried-on conversation the CLI could not carry on (付録F): once, while time is left, the same turn starts over in the
    * same sandbox (a new session, every request and the previous result read again). Null: not tried.
    */
-  async function startOver(run: ActiveRun): Promise<Step | null> {
+  async function startOver(run: ActiveRun, code: string): Promise<Step | null> {
     const w = run.work
     if (!w || w.from !== 'memory' || w.retried) return null
     const nowMs = deps.nowMs()
+    // Only a plain failure soon after the start (a conversation that could not be carried on fails at once): never a timeout,
+    // an answer that is missing, or the subscription's limit.
+    if (code !== 'CLI_FAILED' || w.startedMs === undefined || nowMs - w.startedMs > RESUME_FAILS_WITHIN_MS) return null
     if (run.deadlineMs - nowMs < MIN_WORK_MS) return null
-    const again: ActiveRun = { ...run, work: { ...w, from: 'fresh', retried: true, session: deps.cli.conversation?.newId() ?? null } }
+    const again: ActiveRun = { ...run, work: { ...w, from: 'fresh', retried: true, session: deps.cli.conversation?.newId() ?? null, startedMs: nowMs } }
     await deps.save(again)
     try {
       await workspace.start(deps.cli.command(w.freshPrompt, (run.deadlineMs - nowMs) / 1000, { id: again.work!.session, resume: false }))
@@ -464,7 +474,7 @@ export function createRunMachine(deps: MachineDeps) {
       const answer = readCliAnswer(run.cli, work)
       // A carried-on conversation the CLI failed on (not its subscription's limit): the turn starts over once.
       if (run.kind === 'work' && answer.kind === 'failed') {
-        const over = await startOver(run)
+        const over = await startOver(run, answer.code)
         if (over) return over
       }
       if (run.kind === 'work' && answer.kind === 'answer') {
@@ -475,7 +485,11 @@ export function createRunMachine(deps: MachineDeps) {
         if (carriesSecret(result)) return toPerson(run, 'RESULT_HAS_SECRET')
         const w = run.work
         // The record first (it is gone with the sandbox), once; then the finish, naming the turn and this try.
-        if (w && !w.kept) await keepConversation(run, work.stdout)
+        // Never at the cost of the answer: with little time left the record is not kept (the next turn starts over).
+        if (w && !w.kept) {
+          if (run.deadlineMs - deps.nowMs() >= KEEP_RESERVE_MS) await keepConversation(run, work.stdout)
+          else log.line('runner.memory-not-kept', { run: run.runId, turn: w.turn, code: 'MEMORY_NO_TIME' })
+        }
         const done: ActiveRun = w ? { ...run, work: { ...w, kept: true } } : run
         // A run saved by a runner before follow-ups (no `work`): its turn 1, as that runner would have sent it.
         const body: FinishBody = w

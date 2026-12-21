@@ -5,7 +5,7 @@
  * - **Sealed**: AES-256-GCM with a key derived per runner (HKDF, its own purpose) from the root that seals the logins — ACB
  *   never holds it, and another member's runner has another key. Each 1 MB piece is sealed alone, its additional data naming
  *   the work, the try and the piece's place (`i/n`): a piece moved to another work, try or place does not open.
- * - **Bounded**: at most `rawBytes` of the CLI's files (before packing), `packedBytes` packed, two tries per work (the one ACB
+ * - **Bounded**: at most `rawBytes` of the CLI's files (before packing; a Worker's memory is the bound), `packedBytes` packed, two tries per work (the one ACB
  *   took and the newest), `totalBytes` for the member (the least recently used go first), and `keepMs` since last used.
  * - **Never logged**: the caller logs codes and sizes rounded to 100 KB, never a file, a path or a session id.
  *
@@ -16,8 +16,9 @@ import { fromBase64, fromUtf8, utf8, type Bytes } from './bytes'
 import type { WorkMemory, WorkMemoryStore } from './ports'
 
 export const MEMORY_LIMITS = {
-  rawBytes: 24 * 1024 * 1024,
-  packedBytes: 8 * 1024 * 1024,
+  // A Worker has 128 MB: the record is held a few times over while it is packed (Codex measured ~6.5x), so 8 MB raw.
+  rawBytes: 8 * 1024 * 1024,
+  packedBytes: 4 * 1024 * 1024,
   totalBytes: 64 * 1024 * 1024,
   keepMs: 7 * 24 * 60 * 60_000,
   pieceBytes: 1024 * 1024,
@@ -97,7 +98,11 @@ const aad = (work: string, attempt: string, i: number, n: number) => utf8(`work-
  * The member's records in their runner's storage. `nowMs` is read at each call. Codes (for the log only):
  * `MEMORY_MISSING`, `MEMORY_EXPIRED`, `MEMORY_UNREADABLE`, `MEMORY_TOO_LARGE`, `MEMORY_NOT_KEPT`.
  */
-export function createMemoryStore(opts: { kv: MemoryKv; root: string; runner: string; nowMs(): number; limits?: MemoryLimits }): WorkMemoryStore & {
+/**
+ * `alive()`: asked right before anything is written, after the last await — false (the runner was revoked meanwhile) and
+ * nothing is kept, so a revoke's forgetting is never undone by a keep that was sealing at the time.
+ */
+export function createMemoryStore(opts: { kv: MemoryKv; root: string; runner: string; nowMs(): number; limits?: MemoryLimits; alive?: () => boolean }): WorkMemoryStore & {
   /** Drops what expired; answers when the next record expires (null: none kept). */
   sweep(): number | null
   /** Every record of the member (the runner revoked). */
@@ -162,6 +167,7 @@ export function createMemoryStore(opts: { kv: MemoryKv; root: string; runner: st
         const part = packed.slice(i * limits.pieceBytes, (i + 1) * limits.pieceBytes)
         pieces.push({ iv, data: new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad(work, memory.attempt, i, n) }, key, part)) })
       }
+      if (opts.alive && !opts.alive()) return 'MEMORY_NOT_KEPT'
       const nowMs = opts.nowMs()
       // The same try again replaces itself; then the work's oldest tries beyond the limit, then the member's least used.
       let entries = drop(index(), e => (e.work === work && e.attempt === memory.attempt) || expired(e, nowMs))

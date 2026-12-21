@@ -117,6 +117,16 @@ describe('記録は狭い上限と期限で消える', () => {
     expect(await store.load(WORK, 'try-3aaaaaa')).toMatchObject({ ok: true })
   })
 
+  it('実行係を止めた後は、封をしている途中だった記録も残さない', async () => {
+    let alive = true
+    const store = createMemoryStore({ kv: kvOf(), root: ROOT, runner: 'runner-alice', nowMs: () => T0, alive: () => alive })
+    const keeping = store.keep(WORK, record())
+    alive = false
+    store.forgetAll()
+    expect(await keeping).toBe('MEMORY_NOT_KEPT')
+    expect(store.sweep()).toBeNull()
+  })
+
   it('ほかの試みの記録を捨てる・全部忘れる（実行係を止めた時）', async () => {
     const store = createMemoryStore({ kv: kvOf(), root: ROOT, runner: 'runner-alice', nowMs: () => T0 })
     await store.keep(WORK, record({ attempt: 'try-keep00' }))
@@ -175,7 +185,7 @@ function workOf(o: Partial<NonNullable<ClaimedRun['work']>> = {}): NonNullable<C
   return { workId: WORK, title: '比較表', goal: '競合を比べる', doneWhen: '表がある', inputs: ['営業部'], progress: null, turn: 1, followUp: null, ...o }
 }
 
-async function runTurn(opts: { work: NonNullable<ClaimedRun['work']>; store: ReturnType<typeof createMemoryStore>; answers: Parameters<typeof fakeSandbox>[0]; attempt: string; files?: Record<string, string>; codex?: boolean; home?: Map<string, string> }) {
+async function runTurn(opts: { work: NonNullable<ClaimedRun['work']>; store: ReturnType<typeof createMemoryStore>; answers: Parameters<typeof fakeSandbox>[0]; attempt: string; files?: Record<string, string>; codex?: boolean; laterMs?: number }) {
   const { s, acb } = fakeAcb(opts.work, opts.files)
   const { w, workspace } = fakeSandbox(opts.answers)
   const lines: string[] = []
@@ -186,6 +196,8 @@ async function runTurn(opts: { work: NonNullable<ClaimedRun['work']>; store: Ret
     memory: opts.store, newAttempt: () => opts.attempt,
   })
   let step: Step = await machine.begin(WORK)
+  // The CLI answers this much later (the clock moves on while it works).
+  s.now += opts.laterMs ?? 0
   for (let i = 0; i < 5 && step.kind === 'working'; i++) step = await machine.tick(step.run)
   return { step, s, w, lines }
 }
@@ -216,8 +228,10 @@ describe('1回目の答えの前に会話の記録を残し、2回目はその�
     expect(argv.slice(argv.indexOf('--resume'), argv.indexOf('--resume') + 2)).toEqual(['--resume', id])
     expect(second.w.home.get(`.claude/projects/-workspace-run/${id}.jsonl`)).toBe('1回目の会話\n2回目の会話')
     const prompt = argv[argv.indexOf('-p') + 1]
-    expect(prompt).toContain('inputs/files/営業部/A社.md')
-    expect(prompt).not.toContain('B社.md')
+    // Every changed file is named, in a file of its own (never cut short in the prompt).
+    expect(prompt).toContain('inputs/03-changed.md')
+    expect(second.w.files.get('inputs/03-changed.md')).toContain('inputs/files/営業部/A社.md')
+    expect(second.w.files.get('inputs/03-changed.md')).not.toContain('B社.md')
     // The member's words reach the AI as a file of outside data, never as the prompt itself.
     expect(prompt).not.toContain('価格の列を足して')
     expect(second.w.files.get('inputs/02-follow-up.md')).toContain('価格の列を足して')
@@ -272,6 +286,33 @@ describe('1回目の答えの前に会話の記録を残し、2回目はその�
     expect(r.w.started[0].argv).toContain('--resume')
     expect(r.w.started[1].argv).toContain('--session-id')
     expect(r.s.finishes).toEqual([{ outcome: 'done', result: '比較表 v2（最初から）', turn: 2, continuity: { from: 'fresh', attempt: 'try-turn-2' } }])
+  })
+
+  it('続きの CLI が時間切れ・答え無し・使える量の上限で終わったら、最初からやり直さない', async () => {
+    const id = `${SESSION.slice(0, -1)}0`
+    for (const failed of [{ exitCode: 124, stdout: '' }, { exitCode: 0, stdout: JSON.stringify({ type: 'result', is_error: false }) }, { exitCode: 1, stdout: JSON.stringify({ is_error: true, result: 'usage limit reached' }) }]) {
+      const store = createMemoryStore({ kv: kvOf(), root: ROOT, runner: 'runner-alice', nowMs: () => T0 })
+      await runTurn({ work: workOf(), store, attempt: 'try-turn-1', answers: [claudeAnswer('比較表 v1', claudeRecord(id, '1回目の会話'))] })
+      const r = await runTurn({ work: workOf({ turn: 2, followUp: followUp() }), store, attempt: 'try-turn-2', answers: [failed, claudeAnswer('やり直しの答え')] })
+      expect(r.w.started, String(failed.exitCode)).toHaveLength(1)
+      expect(r.s.finishes[0]).toMatchObject({ outcome: 'failed' })
+    }
+  })
+
+  it('続きの CLI がしばらく動いてから失敗したら、最初からやり直さない（会話を続けられなかったのではない）', async () => {
+    const id = `${SESSION.slice(0, -1)}0`
+    const store = createMemoryStore({ kv: kvOf(), root: ROOT, runner: 'runner-alice', nowMs: () => T0 })
+    await runTurn({ work: workOf(), store, attempt: 'try-turn-1', answers: [claudeAnswer('比較表 v1', claudeRecord(id, '1回目の会話'))] })
+    const r = await runTurn({ work: workOf({ turn: 2, followUp: followUp() }), store, attempt: 'try-turn-2', laterMs: 10 * 60_000, answers: [{ exitCode: 1, stdout: JSON.stringify({ is_error: true, result: 'error' }) }, claudeAnswer('やり直しの答え')] })
+    expect(r.w.started).toHaveLength(1)
+  })
+
+  it('残り時間が少ないときは、会話の記録を残さずにできたものを先に返す', async () => {
+    const store = createMemoryStore({ kv: kvOf(), root: ROOT, runner: 'runner-alice', nowMs: () => T0 })
+    const r = await runTurn({ work: workOf(), store, attempt: 'try-turn-1', laterMs: 57 * 60_000, answers: [claudeAnswer('比較表 v1', claudeRecord(`${SESSION.slice(0, -1)}0`, '1回目の会話'))] })
+    expect(r.s.finishes).toEqual([{ outcome: 'done', result: '比較表 v1', turn: 1, continuity: { attempt: 'try-turn-1' } }])
+    expect(await store.load(WORK, 'try-turn-1')).toMatchObject({ ok: false, code: 'MEMORY_MISSING' })
+    expect(r.lines.some(l => l.includes('MEMORY_NO_TIME'))).toBe(true)
   })
 
   it('ログインを含む会話の記録は残さない（できたものは返す）', async () => {

@@ -91,11 +91,14 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     const root = this.env.RUNNER_CREDENTIAL_ROOT
     if (!root) return null
     const kv = { get: (k: string) => this.ctx.storage.kv.get(k), put: (k: string, v: unknown) => this.ctx.storage.kv.put(k, v), delete: (k: string) => { this.ctx.storage.kv.delete(k) } }
-    return createMemoryStore({ kv, root, runner, nowMs: () => Date.now() })
+    // Nothing is kept once the runner was revoked (its records were forgotten with the logins).
+    return createMemoryStore({ kv, root, runner, nowMs: () => Date.now(), alive: () => !this.#get<boolean>('revoked') })
   }
 
   /** Nothing runs: the records that expired go, and the alarm waits for the next one to expire (none: no alarm). */
   async #idleAlarm(runner: string | undefined): Promise<void> {
+    // Read now (after the caller's awaits): a run or a login accepted meanwhile owns the one alarm.
+    if (this.#get<RunRecord>('run') || this.#get<CodexLoginPending>('codexLogin')) return
     const next = runner ? this.#memory(runner)?.sweep() ?? null : null
     if (next === null) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000))
