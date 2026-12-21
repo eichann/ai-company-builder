@@ -172,8 +172,7 @@ window.acbUi.table = options => {
     const row = Math.max(-1, Math.min(lines - 1, i))
     const col = Math.max(0, Math.min(columns.length - 1, c))
     const key = columns[col].key
-    const listed = row >= 0 && row < goneCount + shownRows.length
-    if (listed && !wrap) {
+    if (row >= 0 && row < goneCount + shownRows.length && !wrap) {
       const head = box.querySelector('thead').offsetHeight
       const foot = box.querySelector('tfoot')?.offsetHeight || 0
       const top = row * rowHeight
@@ -183,13 +182,6 @@ window.acbUi.table = options => {
     }
     const cell = cellAt(row, key)
     if (!cell) return
-    if (listed && !wrap) {
-      // Kept rows and rounding: where it really stands.
-      const [c, b] = [cell.getBoundingClientRect(), box.getBoundingClientRect()]
-      const [top, bottom] = [b.top + box.querySelector('thead').offsetHeight, b.top + box.clientHeight - (box.querySelector('tfoot')?.offsetHeight || 0)]
-      if (c.top < top) box.scrollTop -= top - c.top
-      else if (c.bottom > bottom) box.scrollTop += c.bottom - bottom
-    }
     at = placeOf(cell)
     standOn(cell).focus({ preventScroll: true })
     if (wrap) cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })

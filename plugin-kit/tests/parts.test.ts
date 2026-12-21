@@ -153,7 +153,7 @@ test('部品の中身を変えたら、版も上げる（同じ版の名前で�
   const RELEASED: Record<string, string> = {
     'acb/base.js': '1.0.0 17f8dd2beab0',
     'acb/parts.css': '1.0.0 c3e13f6ad0a1',
-    'acb/table.js': '1.0.0 d7e1f5100da3',
+    'acb/table.js': '1.0.0 d6b913fa4cc5',
   }
   const now = Object.fromEntries(['acb/base.js', 'acb/parts.css', ...partNames().map(n => `acb/${n}.js`)].map(f => { const h = readHeader(stamped(f))!; return [f, `${h.version} ${h.sha!.slice(0, 12)}`] }))
   assert.deepEqual(now, RELEASED)

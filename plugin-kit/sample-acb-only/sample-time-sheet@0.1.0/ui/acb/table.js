@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.0.0 needs base>=1.0 parts.css>=1.0 sha256:d7e1f5100da3c5980ad5538c687910dd0c4568a025ca4e034875e294ca3e1dcd */
+/* acb-kit part: table 1.0.0 needs base>=1.0 parts.css>=1.0 sha256:d6b913fa4cc5440a53c881fc9856d9dfef8dbfacbd240549c69cd32dee4b199a */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -172,8 +172,7 @@ window.acbUi.table = options => {
     const row = Math.max(-1, Math.min(lines - 1, i))
     const col = Math.max(0, Math.min(columns.length - 1, c))
     const key = columns[col].key
-    const listed = row >= 0 && row < goneCount + shownRows.length
-    if (listed && !wrap) {
+    if (row >= 0 && row < goneCount + shownRows.length && !wrap) {
       const head = box.querySelector('thead').offsetHeight
       const foot = box.querySelector('tfoot')?.offsetHeight || 0
       const top = row * rowHeight
@@ -183,13 +182,6 @@ window.acbUi.table = options => {
     }
     const cell = cellAt(row, key)
     if (!cell) return
-    if (listed && !wrap) {
-      // Kept rows and rounding: where it really stands.
-      const [c, b] = [cell.getBoundingClientRect(), box.getBoundingClientRect()]
-      const [top, bottom] = [b.top + box.querySelector('thead').offsetHeight, b.top + box.clientHeight - (box.querySelector('tfoot')?.offsetHeight || 0)]
-      if (c.top < top) box.scrollTop -= top - c.top
-      else if (c.bottom > bottom) box.scrollTop += c.bottom - bottom
-    }
     at = placeOf(cell)
     standOn(cell).focus({ preventScroll: true })
     if (wrap) cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
