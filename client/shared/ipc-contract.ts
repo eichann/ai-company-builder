@@ -55,7 +55,7 @@ import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
 import type { RecordSwitch, RecordSwitchesResult, RecordSwitchValue } from './record-switches'
 import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
-import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
+import type { InviteSet, MeetingFindingsPressKind, MeetingFindingsResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { WorkAct, WorkCreateResult, WorkStartResult, WorkWithdrawResult } from './work-proposals'
@@ -810,6 +810,10 @@ export interface IpcInvokeChannels {
   'minutes:invite': { args: [companyId: string, recordId: string, memberIds: string[], expectedVersion: number, sets?: InviteSet[]]; result: MeetingInviteResult }
   /** What ［招待する］ may offer besides people, and the groups / departments on the list now. */
   'minutes:inviteChoices': { args: [companyId: string, recordId: string]; result: MeetingInviteChoicesResult }
+  /** 「会議で分かったこと」 of a read meeting: what this member is shown (null: nothing). */
+  'minutes:findings': { args: [companyId: string, meetingId: string]; result: MeetingFindingsResult }
+  /** Hiding one or all (`finding`: an id or 'all') from the meeting's people, and putting back what the member hid; answers the list after. */
+  'minutes:pressFindings': { args: [companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string]; result: MeetingFindingsResult }
   // 「AI の番」 run automatically in the main window (ai-turns.md): main claims and settles, never runs the AI.
   'aiTurns:settings': { args: [companyId: string]; result: AutoTurnSettings }
   /** The company's stop policy is confirmed by the server recently: without it no AI turn starts by itself (agent-stop.md). */
@@ -1552,6 +1556,8 @@ export interface ElectronAPI {
   getMeetingCardState: Invoke<'minutes:meeting'>
   requestMeetingReading: Invoke<'minutes:requestReading'>
   skipMeetingReading: Invoke<'minutes:skipReading'>
+  getMeetingFindings: Invoke<'minutes:findings'>
+  pressMeetingFindings: Invoke<'minutes:pressFindings'>
   setMeetingAutoSeries: Invoke<'minutes:autoSeries'>
   getMeetingAutoRead: Invoke<'minutes:autoRead'>
   setMeetingAutoRead: Invoke<'minutes:setAutoRead'>
