@@ -86,7 +86,22 @@ fixtures が ES module なので、これがないと tests/ui を読めませ�
 { "<id>@<version>": [ { "rule": "setting-unread", "where": "plugin.yaml: settings.region", "reason": "次の版で画面に出す" } ] }
 ```
 
+- 手順書に `` ` ` `` で囲んで書いた名前が、その手順の AI の持たない道具・業務の関数・画面の操作なら断ります。囲まない言葉、
+  欄・状態・選べる値と同じ名前、文例（コードの枠）の中は見ません。人が始める手順では、ふだんの相談の道具は断りません。
+- 別の役割の人だけが進められる状態へ、`hand_to` なしで進む操作と、型の操作の `approval: prior` は「確かめる」で案内します。
 - `settings`（会社ごとの設定）は宣言できますが、いまの本体は値を読みません。会社ごとに変わる数字は、記録（型）に置きます。
+
+## 書ける項目の一覧（reference）
+
+`plugin.yaml`・型・受け入れのケース・見本の会社に書ける項目と意味、手順の AI の道具は、コマンドが出します。
+
+```bash
+node ../core/plugin-kit/bin/acb-kit.mjs reference          # 全部
+node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / case / screen / step / sample のどれか
+```
+
+一覧は、check が実際に許す項目から作ります（手で書き写していません）。「書き方」は、間違えたときに check が言う言葉です。
+`contract: 3` の項目・つなぎ先の宣言・デモの台本は入っていません。
 
 ## 画面から呼べる操作（橋）
 

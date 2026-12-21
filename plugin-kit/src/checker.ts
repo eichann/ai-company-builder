@@ -19,6 +19,9 @@
  *                       (every such call is refused by the server's gate).
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
+ * - `procedure-tool`    a step's procedure naming a tool, action or function its AI does not have (procedure-tools.ts).
+ * - `waits-unannounced` an action into a state another role must move on, handing the turn to nobody (warning);
+ * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
@@ -29,10 +32,13 @@ import {
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
+import { procedureFindings } from './procedure-tools'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
+import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'sample-data' | 'open-create'
+  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -83,6 +89,8 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   if (manifest.contract < 2) add('package', 'warning', 'plugin.yaml', 'contract: 2 にすると手順・役割・画面が書けます')
 
   findings.push(...flowFindings(manifest, types))
+  findings.push(...waitingFindings(manifest, types))
+  findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...createFindings(types))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
