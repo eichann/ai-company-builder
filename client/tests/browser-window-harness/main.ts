@@ -1180,8 +1180,9 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
       },
       // A scene may hold the window in ai mode until what it watches has happened.
       async leaveAi() {
-        if (beforeLeave) { const act = beforeLeave; beforeLeave = null; await act() }
-        return win.run.leaveAi()
+        const act = beforeLeave
+        beforeLeave = null
+        try { await act?.() } finally { await win.run.leaveAi() }
       },
     } satisfies BrowserRunSurface,
     preview: win.preview,
@@ -1271,9 +1272,8 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   // allowed, so a frame that loaded only after the run would reach the site and say nothing about the ai-mode rule.
   const makeFrame = async (name: string) => {
     beforeLeave = async () => { out[name] = await Promise.race([js('window.__frameRequests'), wait(30_000).then(() => 'the frame never asked')]) }
+    // The run goes on at once: the frame counts from the moment it is made, loaded or not.
     await js(SANDBOXED_FRAME)
-    // Under the permit's 5 s: the frame is in the page's tree, its script may still be to come.
-    for (let i = 0; i < 80 && !frameFacts().frames.some(f => f.origin === 'null'); i++) await wait(50)
   }
   await page.loadURL('https://op.test/line/episode/show/101').catch(() => {})
   await wait(300)
