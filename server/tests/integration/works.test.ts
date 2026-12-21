@@ -44,6 +44,7 @@ let connected = new Set<string>()
 // The company's folders now (経理部: a private folder only alice reads).
 const EXISTS = new Set(['営業部', '経理部'])
 const deps = {
+  memberOf: (companyId: string, userId: string) => { const role = sqliteMembershipRepository(db).roleOf(companyId, userId); return role === null ? null : { companyId, userId, role } },
   works: sqliteWorks(db), memberships: sqliteMembershipRepository(db), companyData: sqliteCompanyData(db),
   clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, ids: randomIds,
   handoff: { connected: (_c: string, u: string) => connected.has(u), offer: async () => ({ taken: false as const, code: 'NOT_IN_THIS_TEST' }) },

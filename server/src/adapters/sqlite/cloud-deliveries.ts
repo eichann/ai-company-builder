@@ -9,20 +9,20 @@ import type { CloudDeliveryReason } from '../../../shared/core/cloud-continue'
 import type { CloudDeliveryRepository, CloudDeliveryRow, CloudDeliveryState } from '../../ports/cloud-runner'
 
 const INSERTED = 'id, occurrence_id, attempt, user_id, state, deadline_at, night, minutes, runner_id, external_start_id, pass_hash, run_token_hash, run_id, outcome_code, quota_until, reason, subject_kind, lease_id, created_at, updated_at'
-const COLUMNS = `company_id, ${INSERTED}`
+const COLUMNS = `company_id, ${INSERTED}, run_generation`
 type DbRow = {
   company_id: string; id: string; occurrence_id: string; attempt: number; user_id: string; state: CloudDeliveryState; deadline_at: string; night: string; minutes: number
-  runner_id: string | null; external_start_id: string | null; pass_hash: string | null; run_token_hash: string | null; run_id: string | null
+  runner_id: string | null; external_start_id: string | null; pass_hash: string | null; run_token_hash: string | null; run_id: string | null; run_generation: number | null
   outcome_code: string | null; quota_until: string | null; reason: CloudDeliveryReason; subject_kind: 'occurrence' | 'work'; lease_id: string | null; created_at: string; updated_at: string
 }
 const toRow = (r: DbRow): CloudDeliveryRow => ({
   companyId: r.company_id, id: r.id, occurrenceId: r.occurrence_id, attempt: r.attempt, userId: r.user_id, state: r.state, deadlineAt: r.deadline_at,
   night: r.night, minutes: r.minutes, runnerId: r.runner_id, externalStartId: r.external_start_id, passHash: r.pass_hash, runTokenHash: r.run_token_hash,
-  runId: r.run_id, outcomeCode: r.outcome_code, quotaUntil: r.quota_until, reason: r.reason, kind: r.subject_kind, leaseId: r.lease_id, createdAt: r.created_at, updatedAt: r.updated_at,
+  runId: r.run_id, runGeneration: r.run_generation, outcomeCode: r.outcome_code, quotaUntil: r.quota_until, reason: r.reason, kind: r.subject_kind, leaseId: r.lease_id, createdAt: r.created_at, updatedAt: r.updated_at,
 })
 const CHANGE_COLUMNS = {
   state: 'state', deadlineAt: 'deadline_at', runnerId: 'runner_id', externalStartId: 'external_start_id', passHash: 'pass_hash',
-  runTokenHash: 'run_token_hash', runId: 'run_id', outcomeCode: 'outcome_code', quotaUntil: 'quota_until',
+  runTokenHash: 'run_token_hash', runId: 'run_id', runGeneration: 'run_generation', outcomeCode: 'outcome_code', quotaUntil: 'quota_until',
 } as const
 
 export function sqliteCloudDeliveries(conn: Database.Database): CloudDeliveryRepository {

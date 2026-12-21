@@ -143,6 +143,7 @@ import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
 import { logError, logId, logWarn, safeLog } from './lib/error-log'
 import { sqliteWorks } from './adapters/sqlite/works'
+import { WORK_CLOUD_RUN_STEP } from '../shared/core/ai-runs'
 import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginMoneyBatches } from './services/plugins'
@@ -582,6 +583,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // only where cloud runs are set up. The member's own connection is the runner's to know (its start answers
     // `NOT_CONNECTED`); ACB keeps no mark of it, so here it is the deployment's. Bound late: the dispatch is built below.
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    // A stopped work's run ends with it (the run core, built below).
+    endRun: (companyId, workId, code) => aiRuns.endOf(companyId, { kind: 'work', id: workId }, WORK_CLOUD_RUN_STEP, code),
     // Works go to the cloud only when the operator turns them on (`CLOUD_RUNNER_WORKS=on`): a deliberate switch, after the
     // deployed runner is one that runs them (its folders read through the runner route, its result kept on the work).
     handoff: options.cloudRunnerStarter && (givenOptions.cloudRunnerStarter !== undefined || process.env.CLOUD_RUNNER_WORKS === 'on') ? {
@@ -955,7 +958,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
   })
   const aiRuns = createAiRunService({
-    ...shared, concerned, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects }),
+    ...shared, concerned, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects, work: works.runSubjects }),
     // The emergency stop: no run with nobody present starts while stopped; a renew is not refused (agent-stop.md).
     aiStops: member => agentStops.policyFor(member),
   })
@@ -1107,13 +1110,17 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStops: member => agentStops.policyFor(member),
     // The company's own limits (one settings place, owner decision 12/20; today's values by default).
     limitsOf: companyId => companyCloudLimits(cloudDeliveries, companyId),
-    // 任せた仕事 (#1348): whether the cloud still holds a work under an offer's hold id (read only).
+    // 任せた仕事 held under an older build's hold (#1348): whether the cloud still holds it under that hold id (read only).
     workHeld: (companyId, workId, leaseId) => works.cloudHolds(companyId, workId, leaseId),
+    // 任せた仕事 (概念の棚卸し 12-21 2-1): whether a run of the run core may take the work now.
+    workMayStart: (companyId, workId) => works.runMayStart(companyId, workId),
+    workRunHolds: (companyId, workId, runId) => works.runHolds(companyId, workId, runId),
     log: safeLog,
   })
   // クラウド実行 Level 2: the PC's ［クラウドで続ける］, and the company's cloud limits (services/jobs/cloud-handover.ts).
   const cloudHandover = createCloudHandover({
     ...shared, runs: aiRuns, dispatch: cloudDispatch, deliveries: cloudDeliveries, jobRuns,
+    works: { runGaveBack: (companyId, workId) => works.runGaveBack(companyId, workId) },
     aiStops: member => agentStops.policyFor(member),
     log: safeLog,
   })
@@ -1138,6 +1145,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       cloudReturned: (companyId, workId, leaseId, outcome, progress, result) => works.cloudReturned(companyId, workId, leaseId, outcome, progress, result),
       cloudReaders: (companyId, workId, leaseId) => works.cloudReaders(companyId, workId, leaseId),
       claimable: delivery => cloudDispatch.workClaimable(delivery),
+      // A work its run holds (概念の棚卸し 12-21 2-1): the run core holds it; the work answers what it is and who reads what it makes.
+      runTurn: (companyId, workId, runId) => works.runTurn(companyId, workId, runId),
+      runReaders: (companyId, workId, runId) => works.runReaders(companyId, workId, runId),
+      runHolds: (companyId, workId, runId) => works.runHolds(companyId, workId, runId),
+      runGaveBack: (companyId, workId) => works.runGaveBack(companyId, workId),
     },
     // A work's runner reads the company folders as its member reads them now (adapters/company-files.ts).
     companyFiles: runnerCompanyFiles(shared.companyData, companyFolders.has),
