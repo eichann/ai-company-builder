@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Page } from '@playwright/test'
 import { buildDemo } from '../src/demo/export'
+import { loadPlugin } from '../src/load'
 import { expect, pluginUnderTest, test } from './fixtures'
 
 const WIDTHS = [1280, 390]
@@ -28,17 +29,18 @@ ${rows.map(r => `<section><h2>${esc(r.title)}</h2><p>${esc(r.note)}</p><div clas
 </body></html>
 `
 
-/** The screen's frame alone, this wide and as tall as what it shows. */
+/** The screen's frame alone on the page, this size. */
+async function fit(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height })
+  await page.locator('#frame').evaluate((e, [w, h]) => Object.assign(e.style, { position: 'fixed', left: '0', top: '0', zIndex: '9', border: '0', width: `${w}px`, height: `${h}px` }), [width, height])
+}
+
+/** As tall as what the screen shows. */
 async function shoot(page: Page, width: number, path: string): Promise<boolean> {
-  const frame = page.locator('#frame')
-  const fit = async (height: number) => {
-    await page.setViewportSize({ width, height })
-    await frame.evaluate((e, [w, h]) => Object.assign(e.style, { position: 'fixed', left: '0', top: '0', zIndex: '9', border: '0', width: `${w}px`, height: `${h}px` }), [width, height])
-  }
-  await fit(800)
+  await fit(page, width, 800)
   const tall = await page.frameLocator('#frame').locator('html').evaluate(e => Math.max(e.scrollHeight, document.body.scrollHeight))
-  await fit(Math.min(TALLEST, Math.max(800, tall)))
-  await frame.screenshot({ path, animations: 'disabled' })
+  await fit(page, width, Math.min(TALLEST, Math.max(800, tall)))
+  await page.locator('#frame').screenshot({ path, animations: 'disabled' })
   return tall > TALLEST
 }
 
@@ -54,9 +56,12 @@ test('画面の写真を残す', async ({ kit, page }) => {
   const home = mkdtempSync(join(tmpdir(), 'acb-kit-shots-'))
   try {
     // One record is enough of a record section: the others are the same page with other values.
+    const { dir, data } = pluginUnderTest()
+    const typeOf = new Map(loadPlugin(dir, data).data.records.map(r => [r.id, r.type]))
     const seen = new Set<string>()
     for (const slot of kit.slots) {
-      const place = slot.hello.context?.slot === 'record_section' ? `${slot.entry} ${slot.label.split('—')[0]}` : slot.id
+      const { context } = slot.hello
+      const place = context?.slot === 'record_section' ? `${slot.entry} ${slot.label.split('—')[0]} ${typeOf.get(context.recordId ?? '')}` : slot.id
       if (seen.has(place)) continue
       seen.add(place)
       const row: Row = { title: slot.label, note: '開いたところ', shots: [] }
@@ -64,17 +69,23 @@ test('画面の写真を残す', async ({ kit, page }) => {
       for (const width of WIDTHS) {
         await kit.open(slot.id)
         await kit.settle()
+        // Opened again at this width: a screen may lay itself out by the width it starts with.
+        await fit(page, width, 800)
+        kit.server.bridge.log.length = 0
+        await page.locator('button.slot[aria-current=true]').evaluate(b => (b as HTMLButtonElement).click())
+        await kit.settle()
         await add(row, width, `screen-${seen.size}-${width}`, `幅 ${width}`)
       }
     }
     const script = process.env.ACB_KIT_DEMO
     if (script) {
-      const { dir, data } = pluginUnderTest()
       const file = join(home, 'demo.html')
       writeFileSync(file, await buildDemo({ dir, data, script }))
       // The demo's file is opened from this machine; the test of the screens lets out only the preview's address.
       await page.unroute('**/*')
       await page.goto(pathToFileURL(file).href)
+      await fit(page, WIDTHS[0], 800)
+      await page.locator('#restart').evaluate(b => (b as HTMLButtonElement).click())
       const check = page.locator('#check')
       const said = async (words: RegExp) => {
         await expect(page.locator('#check[data-state=ok], #check[data-state=ng]').filter({ hasText: words })).toBeAttached({ timeout: 30_000 })
