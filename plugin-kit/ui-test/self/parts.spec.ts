@@ -592,6 +592,33 @@ test('窓が開いている間に画面を描き直しても窓は残り、開�
   await expect(sheet.getByRole('heading', { name: '描き直した画面' })).toBeFocused()
 })
 
+test('Esc の押しっぱなしでも、el で作っていない欄でも、書いた物は1回では消えない', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const field = document.createElement('textarea')
+    field.setAttribute('aria-label', '理由')
+    void window.acbUi.ask({ title: '戻しますか？', yes: '戻す' }, field).then(yes => { window.pressed.push(String(yes)) })
+  })
+  await sheet.getByLabel('理由').pressSequentially('金額')
+  await sheet.keyboard.down('Escape')
+  await sheet.keyboard.down('Escape')
+  await sheet.keyboard.down('Escape')
+  await sheet.keyboard.up('Escape')
+  await expect(sheet.getByLabel('理由')).toHaveValue('金額')
+  await sheet.keyboard.press('Escape')
+  expect(await answers(sheet)).toEqual(['false'])
+})
+
+test('窓ごと取り除かれたら「いいえ」とし、次の窓は開ける', async ({ sheet }) => {
+  const first = await sheet.evaluate(async () => {
+    const answer = window.acbUi.ask({ title: '消しますか？', yes: '消す' })
+    document.querySelector('dialog')!.remove()
+    return Promise.race([answer, new Promise(r => { setTimeout(r, 500, 'まだ') })])
+  })
+  expect(first).toBe(false)
+  await sheet.evaluate(() => { void window.acbUi.ask({ title: '次', yes: 'する' }) })
+  await expect(sheet.getByRole('dialog', { name: '次' })).toBeVisible()
+})
+
 test('窓は、プラグインの画面と同じ枠（allow-scripts だけ）の中で開く', async ({ page }) => {
   await page.setContent('<iframe sandbox="allow-scripts" style="width:600px;height:400px"></iframe>')
   const html = `${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'))}<main></main>${js('acb/base.js')}${js('acb/ask.js')}<script>acbUi.ask({ title: '消しますか？', yes: '消す' }).then(yes => { document.querySelector('main').textContent = String(yes) })</script>`

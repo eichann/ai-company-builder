@@ -39,6 +39,8 @@ window.acbUi.ask = (() => {
 
     let done
     let warned = false
+    let typed = false
+    let settled = false
     const answer = new Promise(resolve => { done = resolve })
     function say(words) {
       draw(said, words)
@@ -46,13 +48,15 @@ window.acbUi.ask = (() => {
     }
     /** Esc is easily pressed by mistake, so what was typed is not thrown away by one; the button is meant. */
     function escape() {
-      if (!warned && typing(inner)) {
+      if (!warned && (typed || typing(inner))) {
         warned = true
         say(`書いた物があります。もう一度 Esc を押すか［${no}］を押すと、消して閉じます。`)
       } else close(false)
     }
     function close(result) {
-      if (!open || !box.isConnected) return
+      if (settled) return
+      settled = true
+      gone.disconnect()
       box.close()
       box.remove()
       open = false
@@ -66,12 +70,15 @@ window.acbUi.ask = (() => {
       if (e.key === 'Enter' && e.repeat && e.target.closest('button')) e.preventDefault()
       if (e.key !== 'Escape' || e.isComposing) return
       e.preventDefault()
-      escape()
+      if (!e.repeat) escape()
     })
-    inner.addEventListener('input', () => { warned = false; said.hidden = true })
+    inner.addEventListener('input', () => { typed = true; warned = false; said.hidden = true })
     box.addEventListener('cancel', e => { if (e.target === box) e.preventDefault() })
     // Closed another way by the browser: that is a no.
     box.addEventListener('close', () => close(false))
+    // Taken away with the whole page: that is a no too, and the next one can open.
+    const gone = new MutationObserver(() => { if (!box.isConnected) close(false) })
+    gone.observe(document.documentElement, { childList: true })
     // Outside <body>, so a screen that draws the whole page does not take it away.
     document.documentElement.append(box)
     box.showModal()
