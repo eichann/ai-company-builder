@@ -10,6 +10,8 @@
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
  *                       is never the AI's turn (it would never start).
+ * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
+ *                       (a notice only); an action it says that the AI of such a run cannot take.
  * - `role-unassigned`   a role the flow uses that nobody in the sample company holds (approvals and turns
  *                       would wait for nobody); a declared role nothing uses (warning).
  * - `setting-unread`    a declared setting: the core does not apply settings yet (a core gap), and one that
@@ -37,7 +39,7 @@ import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } fr
 import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'sample-data' | 'open-create'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'sample-data' | 'open-create'
   | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -160,7 +162,20 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
       }
     }
   }
+  const all = typesWithCore(types)
   for (const [sname, step] of Object.entries(manifest.steps)) {
+    const where = `plugin.yaml: steps.${sname}`
+    const unsaid = step.tools.includes('records') ? (['actions', 'creates'] as const).filter(k => step[k] === undefined) : []
+    if (unsaid.length > 0) {
+      out.push({ rule: 'step-records', severity: 'info', where, message: `手順「${step.label}」が自動で進む時に、AI が使える操作（actions）と作ってよい型（creates）のうち、${unsaid.join(' と ')} が書かれていません。書くと、AI はその分だけに限られます（画面 ui のあるプラグインは、README の注意を見てください）` })
+    }
+    for (const name of step.actions ?? []) {
+      const [type, action] = name.split('.')
+      const a = all.get(type)?.actions[action]
+      if (a && (!a.who.includes('ai') || !reaches(a, { from: 'run', by: 'ai' }))) {
+        out.push({ rule: 'step-records', severity: 'error', where, message: `手順「${step.label}」の actions「${name}」は、自動で進む AI には動かせません（型の who に ai、via があれば run を足すか、actions から外してください）` })
+      }
+    }
     if (step.start !== 'ai_turn') continue
     const t = Object.prototype.hasOwnProperty.call(types, step.for.type) ? types[step.for.type] : null
     if (t && !TURN_FIELDS.some(f => t.fields[f]?.kind === 'person')) {

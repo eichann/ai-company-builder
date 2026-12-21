@@ -83,6 +83,17 @@ test('ai-turn-no-human: an ai_turn step on a type with no assignee or next actor
   assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('reflect_meeting')))
 })
 
+test('step-records: a step that uses records says what it may do when it runs by itself', () => {
+  const say = (step: string) => variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: [records]\n    ${step}\n`]] }).findings.filter(f => f.rule === 'step-records' && f.where.endsWith('reflect_meeting'))
+  // Not said: told, never stopped (a plugin in use says nothing).
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'step-records').map(f => f.severity), ['info', 'info'])
+  assert.deepEqual(say('actions: [deal.finish_after_meeting]\n    creates: []'), [])
+  // A person's action (`who`), and one the AI may take but not in a run (`via`).
+  assert.deepEqual(say('actions: [deal.reopen]\n    creates: []').map(f => f.severity), ['error'])
+  const noRun = variant({ 'plugin.yaml': [['    tools: [records]\n', '    tools: [records]\n    actions: [deal.set_next]\n']], 'types/deal.md': [['args: { next_step: text }, via: [screen, plugin, run] }', 'args: { next_step: text }, via: [screen, plugin] }']] })
+  assert.ok(errors(noRun.findings, 'step-records').some(f => f.message.includes('deal.set_next')))
+})
+
 test('role-unassigned: a role the flow uses that nobody in the sample holds', () => {
   const r = variant({}, d => { d.roles = { sales_manager: [] } })
   assert.ok(errors(r.findings, 'role-unassigned').some(f => f.message.includes('sales_manager')))

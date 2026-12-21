@@ -61,6 +61,8 @@ export const REFERENCE_MEANINGS = {
     procedure: 'AI が読む手順書',
     tools: 'AI に渡す道具。書いていない道具は使えない（一覧は下の「手順の道具」）',
     connector_roles: '使うつなぎ先の役目',
+    actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、まだ書かない（今のアプリが画面を出さない）',
+    creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。画面（ui）のある版には、まだ書かない',
   },
   step_procedure: { default: '手順書のファイル', overridable: 'true なら、会社が自分の Skill に置き換えられる' },
   state_point: { type: '型の名前', state: 'その型の状態' },
@@ -211,7 +213,7 @@ export const VIA_MEANINGS: Record<ActionVia, string> = {
 /** A step's tools: what the step's AI really gets for each name (compared with the app in tests/reference.test.ts). */
 export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly string[] }> = {
   records: {
-    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作と業務の関数は呼べない',
+    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作は、自動で進む時だけ actions に書いた物を押せる。業務の関数は呼べない',
     tools: ['records_get', 'records_query', 'records_history', 'records_types', 'records_create', 'records_link_file', 'records_unlink_file', 'decisions_record'],
   },
   plugin_operations: { means: 'plugin.yaml の operations を <プラグインの id>__<操作> で頼む。承認が要る物はお願いまで', tools: [] },
