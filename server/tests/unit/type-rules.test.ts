@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { compareTypeDefinitions, parseTypeFile, storedTypeDefinition, type TypeDefinition } from '../../shared/core/record-types'
-import { loosenedRules, rulesBrokenBy, unmetRules } from '../../shared/core/type-rules'
+import { SOURCE_FIELD_NAMES } from '../../src/services/source-fields'
+import { HIDDEN_FROM_SOME, loosenedRules, rulesBrokenBy, unmetRules } from '../../shared/core/type-rules'
 
 const RULES = `rules:
   checked_first:
@@ -45,6 +46,12 @@ const MET = { probability: 'p70', budget_known: true, next_step: '見積もり',
 const brief = (l: ReturnType<typeof unmetRules>) => l.map(b => [b.rule, ...b.missing.map(m => `${m.field}:${m.why}`)])
 
 describe('how rules are written', () => {
+  it('is not about a field only some of the record\'s readers are shown', () => {
+    expect([...HIDDEN_FROM_SOME].sort()).toEqual([...SOURCE_FIELD_NAMES].sort())
+    const r = parseTypeFile('deal', file('rules:\n  r: { when: { probability: p70 }, need: { basis: { filled: true } }, say: 見本 }').replace('  memo: ', '  basis:         { label: 引用, kind: text, source: server }\n  memo: '), { rules: true })
+    expect(r.ok ? [] : r.errors).toEqual([expect.stringContaining('「basis」は書けません')])
+  })
+
   it('is refused, like any unknown key, by a reader that does not say it holds rules', () => {
     const r = parseTypeFile('deal', file(RULES))
     expect(r.ok ? [] : r.errors).toEqual(['知らない項目「rules」があります'])

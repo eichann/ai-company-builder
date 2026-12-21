@@ -28,6 +28,8 @@ before(async () => {
   // One action more, which the sample does not want: `approval: prior` on a type's own action.
   const type = join(work, 'sample-buying@0.1.0', 'types', 'purchase.md')
   writeFileSync(type, readFileSync(type, 'utf8').replace('  mark_ordered:', '  prior_order: { label: 承認つきで注文する, from: [ready], to: ordered, who: [assignee], approval: prior }\n  mark_ordered:'))
+  // And a rule, which the sample does not need.
+  writeFileSync(type, readFileSync(type, 'utf8').replace('actions:\n', 'rules:\n  big_needs_due: { when: { amount: { gte: 1000000 } }, need: { due: { filled: true } }, say: 100万円からは、いつまでにを入れてください }\nactions:\n'))
   w = await startRealWorld({ pluginDir: join(work, 'sample-buying@0.1.0'), fixturePath: join(work, 'sample-buying.sample.json') })
 }, { timeout: 180_000 })
 after(async () => { await w?.close(); if (work) rmSync(work, { recursive: true, force: true }) })
@@ -106,6 +108,15 @@ const ATTEMPTS: Record<string, () => Promise<'守る' | '守らない'>> = {
     assert.equal(problems('fields', field.replace('x_shelf', 'shelf')), 1)
     assert.equal(problems('fields', field, 'x_hold, '), 1)
     assert.equal(problems('actions', '  x_take: { label: 取る, who: [anyone], args: { assignee: person } }'), 1)
+    return '守る'
+  },
+  'type-rules': async () => {
+    assert.equal(code(await act('u-sakai', 'purchase-000002', 'set_amount', { amount: 1000000, level: 'over' })), '409 RULE_NOT_MET')
+    const make = (due: object) => w.as('u-sakai')('POST', `${api()}/records/item`, { type: 'purchase', title: '机', fields: { assignee: w.userIds['u-sakai'], amount: 1000000, level: 'over', ...due } })
+    const r = await make({})
+    assert.equal(code(r), '409 RULE_NOT_MET')
+    assert.deepEqual(r.body.unmet[0].missing.map((m: { field: string; here: boolean }) => [m.field, m.here]), [['due', true]])
+    done(await make({ due: '2026-12-25' }))
     return '守る'
   },
   'create-any-field': async () => {
