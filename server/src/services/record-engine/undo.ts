@@ -1,3 +1,4 @@
+// これを外すと起きる事故：外のサービスに書いた変更を、ACB の値だけ元に戻してしまい、画面と外の値が食い違ったままになる（#1401）
 /** Reversing an earlier ledger entry with a new one (records.md "The state engine"). */
 import { undoableByAssignee, undoOnlyByAssignee } from '../../../shared/core/core-types'
 import { AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_UNDO_WINDOW_MS, aiAskedNeedsSetting, aiOnRequestField, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
@@ -19,7 +20,7 @@ import { linksNeedAudience } from './audience'
 import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
 import { linksShown, movesHiddenTarget, scrubLedger } from './personal-links'
-import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
+import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, OUTSIDE_CHANGE_NOT_UNDOABLE, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
 import { NOTE_MAX } from '../../../shared/core/record-values'
 import { provenance } from './values'
@@ -127,6 +128,9 @@ export function undoing(ctx: EngineContext) {
       if (target.action === 'create' || target.action === 'undo' || target.changes.some(c => c.field.startsWith('place.'))) {
         return bad('This change cannot be undone', 'NOT_UNDOABLE')
       }
+      // A change written to, or read from, an outside system: undone here, only ACB's side would go back and the two would
+      // disagree. The way back is the operation's own (plugins/plugin-operation-undo.ts: outside first, then the ledger).
+      if (target.receipt) return conflict(OUTSIDE_CHANGE_NOT_UNDOABLE, 'NOT_UNDOABLE')
       const latest = ledger.length > 0 ? ledger[ledger.length - 1].version : 0
       const now = replayRecordState(ledger, latest)
       // The system's own entries its assignee may take back (UNDO_BY_ASSIGNEE: the inbox closing a mail
