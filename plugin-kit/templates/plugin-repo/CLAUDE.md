@@ -12,7 +12,8 @@ The core app is not changed here. The kit (`plugin-kit/` of the public core, ver
   types/<name>.md          a record type: fields, links, states, actions (who, via, note, args)
   steps/<name>.md          a step's procedure (what the AI does in that state)
   functions/<name>.js      a 業務の関数 a table cannot express
-  ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit
+  ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit; ui/acb/ = its optional parts
+                           (a table…, yours to change), ui/acb-look.css = their sizes and colours (kit README 画面の部品)
 <id>.sample.json           the sample company: people, roles, settings, records (fictional names only);
                            its "real" section says who is in the audience and, with a connector, which one
 connectors/<id>@<version>/ with a connector only: its package the test company installs (a copy; never released from here)

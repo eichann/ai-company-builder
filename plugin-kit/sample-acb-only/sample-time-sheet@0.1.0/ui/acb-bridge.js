@@ -1,3 +1,4 @@
+/* acb-kit part: acb-bridge.js sha256:f51aae0f9d5dbfecc8bc9a4984cf85a5a4245ad2ffef5314c95f9babd881e6d4 */
 // The screen's end of the bridge (copied into a plugin's ui/ by `acb-kit create`; do not edit there).
 // The core app hands the frame one MessagePort with a hello ({ type: 'acb-bridge', bridge: 1, context }).
 // `acb.call(op, args)` → Promise<{ ok: true, data } | { ok: false, error: { code, message } }>.
