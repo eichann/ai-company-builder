@@ -497,6 +497,72 @@ describe('「結果が分からない」 blocks resuming until reconciled', () =
   })
 })
 
+describe('a write sent with no answer yet is 分からない, never done (concept audit 12-21 §2-2)', () => {
+  const opRow = (runId: string, key: string) => db.prepare('SELECT state, generation, ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ?').get(CO, runId, key) as Json
+
+  it('a plugin write answered while still `pending` holds the key for a person: never replayed as done, never sent again', async () => {
+    const id = await preparingTask('送ったが返事がまだ')
+    const run = (await claim('u-bob', id, 'device-pend')).body.data.run
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: run.generation }
+    const request = { method: 'POST', path: '/x', body: { deal: 1 } }
+    let sends = 0
+    const exec = async () => { sends++; return { status: 200, body: { data: { operation: { id: 'op-pending-1', state: 'pending' } } } } }
+    await services.aiRuns.keyed(caller, 'write-pending', request, 'plugin-operation', exec)
+    expect(opRow(run.id, 'write-pending')).toMatchObject({ state: 'unknown' })
+    expect(await services.aiRuns.keyed(caller, 'write-pending', request, 'plugin-operation', exec)).toMatchObject({ status: 409, body: { code: 'OPERATION_RESULT_UNKNOWN' } })
+    expect(sends).toBe(1)
+  })
+
+  /** gen 1's call left in flight, the run taken over, a person said "not done", gen 2 sends the same key again (in flight). */
+  async function secondAttemptInFlight(title: string) {
+    const id = await preparingTask(title)
+    const a = (await claim('u-bob', id, 'device-gen1')).body.data.run
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: a.id, generation: 1 }
+    const request = { method: 'POST', path: '/x', body: { meeting: 2 } }
+    let answerFirst!: (v: { status: number; body: unknown }) => void
+    let failFirst!: (e: Error) => void
+    const first = services.aiRuns.keyed(caller, 'log-2', request, 'plugin-operation', () => new Promise((resolve, reject) => { answerFirst = resolve; failFirst = reject }))
+    later(6 * MINUTE)
+    expect(await claim('u-bob', id, 'device-gen2')).toMatchObject({ status: 409, body: { code: 'RUN_NEEDS_RECONCILE' } })
+    expect((await session('u-bob', 'POST', `/ai-runs/${a.id}/operations/log-2/reconcile`, { done: false })).body.data.run.state).toBe('open')
+    expect(await claim('u-bob', id, 'device-gen2')).toMatchObject({ status: 200, body: { data: { run: { generation: 2 } } } })
+    let answerSecond!: (v: { status: number; body: unknown }) => void
+    const second = services.aiRuns.keyed({ ...caller, generation: 2 }, 'log-2', request, 'plugin-operation', () => new Promise(resolve => { answerSecond = resolve }))
+    expect(opRow(a.id, 'log-2')).toMatchObject({ state: 'in_progress', generation: 2 })
+    return { runId: a.id, first, second, answerFirst, failFirst, answerSecond }
+  }
+
+  it('the first attempt’s late answer does not settle the second attempt’s key (a late "done" stays gen 1’s)', async () => {
+    const t = await secondAttemptInFlight('遅れた返事は前の試み')
+    t.answerFirst({ status: 201, body: { data: { record: { id: 'rec-from-gen-1' } } } })
+    await t.first
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'in_progress', generation: 2, ref_id: null })
+    t.answerSecond({ status: 201, body: { data: { record: { id: 'rec-from-gen-2' } } } })
+    await t.second
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'done', generation: 2, ref_id: 'rec-from-gen-2' })
+  })
+
+  it('the first attempt’s late refusal or failure does not free or mark the second attempt’s key', async () => {
+    const t = await secondAttemptInFlight('遅れた失敗は前の試み')
+    t.answerFirst({ status: 400, body: { error: 'x' } })
+    await t.first
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'in_progress', generation: 2 })
+    t.answerSecond({ status: 502, body: null })
+    await t.second
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'unknown', generation: 2 })
+  })
+
+  it('the first attempt’s late error does not mark the second attempt’s key unknown', async () => {
+    const t = await secondAttemptInFlight('遅れた例外は前の試み')
+    t.failFirst(new Error('connection reset'))
+    await expect(t.first).rejects.toThrow('connection reset')
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'in_progress', generation: 2 })
+    t.answerSecond({ status: 201, body: { data: { record: { id: 'rec-gen-2' } } } })
+    await t.second
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'done', generation: 2 })
+  })
+})
+
 describe('the fence again at the write (records.md "Execution runs": "Fenced at the write")', () => {
   const bob = { companyId: CO, userId: 'u-bob', role: 'member' as const }
   const owner = { companyId: CO, userId: 'u-owner', role: 'owner' as const }
