@@ -19,7 +19,6 @@ import { AutoSyncSettings } from './AutoSyncSettings'
 import { OwnKeysSection } from './OwnKeysSection'
 import { GoogleSection } from './GoogleSection'
 import { SlackSection } from './SlackSection'
-import { CloudRunnerSection } from './CloudRunnerSection'
 import { ConnectToolsScreen } from './ConnectToolsScreen'
 import { MySwitchesSection } from './MySwitchesSection'
 import { RecordSwitchesSection } from './RecordSwitchesSection'
@@ -31,6 +30,8 @@ import { GitignoreSection } from './GitignoreSection'
 
 // Loaded when its section is opened (the startup bundle).
 const DownloadFoldersSection = lazy(() => import('./DownloadFoldersSection').then(m => ({ default: m.DownloadFoldersSection })))
+// 「クラウドで動かす」: opened rarely, loaded when opened (the start-up bundle's budget).
+const CloudRunnerSection = lazy(() => import('./CloudRunnerSection').then(m => ({ default: m.CloudRunnerSection })))
 
 export interface SettingsSectionProps {
   id: SettingsSectionId
@@ -86,7 +87,7 @@ export function SettingsSection(props: SettingsSectionProps) {
     case 'slack':
       return <SlackSection key={company.id} companyId={company.id} />
     case 'cloud':
-      return <CloudRunnerSection key={company.id} companyId={company.id} />
+      return <Suspense fallback={null}><CloudRunnerSection key={company.id} companyId={company.id} /></Suspense>
     case 'browser':
       return <BrowserSection key={company.id} companyId={company.id} sites={props.browserSites} />
     case 'ownkeys':
