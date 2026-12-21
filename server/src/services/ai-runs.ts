@@ -142,7 +142,7 @@ const RUN_WRITE_LEAVES = {
   'plugin-operation': true, 'drive-put': true,
   decision: false, 'record-create': false, 'plugin-create': false, 'mail-draft': false, 'mail-draft-version': false, 'inbox-judgement': false, 'inbox-reply-check': false,
 } as const satisfies Record<string, boolean>
-export type RunWriteKind = keyof typeof RUN_WRITE_LEAVES
+type RunWriteKind = keyof typeof RUN_WRITE_LEAVES
 
 /** What an answer made (`ref`) and whether it is known to have had an effect. */
 function outcomeOf(answer: KeyedAnswer): { state: 'done' | 'unknown' | 'none'; ref: { kind: string; id: string } | null } {
@@ -848,14 +848,17 @@ export function createAiRunService(deps: AiRunDeps) {
       // (`caller.generation`): once a person said "not done" and a later generation sent the key again, that send's
       // own answer settles it, not this one (concept audit 12-21 §2-2).
       transactions.run(() => {
+        let settled: boolean
         if (outcome.state === 'none') {
-          if (!r.deleteOperation(caller.runId, key, 'in_progress', caller.generation)) r.updateOperation(caller.runId, key, ['unknown'], { state: 'not_done', status: answer.status }, done, caller.generation)
+          settled = r.deleteOperation(caller.runId, key, 'in_progress', caller.generation) || r.updateOperation(caller.runId, key, ['unknown'], { state: 'not_done', status: answer.status }, done, caller.generation)
         } else {
-          r.updateOperation(caller.runId, key, ['in_progress', 'unknown'], {
+          settled = r.updateOperation(caller.runId, key, ['in_progress', 'unknown'], {
             state: outcome.state, status: answer.status, refKind: outcome.ref?.kind ?? null, refId: outcome.ref?.id ?? null,
           }, done, caller.generation)
         }
         // The run may have stopped for this very answer: with nothing left for a person to look at, it goes on.
+        // An answer that settled nothing (an earlier attempt's) never moves a later generation's run.
+        if (!settled) return
         const run = r.byId(caller.runId)
         const after = run ? goOn(caller.companyId, r, run, done) : null
         if (after && after !== run) event(r, after, { event: 'reconciled', code: 'LATE_ANSWER' }, done)

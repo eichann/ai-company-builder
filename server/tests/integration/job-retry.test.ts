@@ -536,7 +536,7 @@ describe('結果が分からないうちは再開しない', () => {
     expect(await claim(occ, 'device-alice-2')).toMatchObject({ status: 201, body: { data: { created: true } } })
   })
 
-  it('an answer about an earlier attempt is refused, whatever run it was in: the operation stays unknown', async () => {
+  it('an answer about an earlier attempt is refused: the operation stays as it was', async () => {
     const job = await approvedJob()
     const { occ, run } = await unknownResult(job)
     const shown = (await occurrenceView('jy-owner', job, occ)).unknownOperations[0].updatedAt as string
