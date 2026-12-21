@@ -3,7 +3,7 @@
  * compare-and-set on the state and the version the caller read (`changes === 1`); the database's own triggers refuse a
  * finished work changing again.
  */
-import type { WorkKind, WorkRunPlace, WorkRunner, WorkSource, WorkState } from '../../shared/core/works'
+import type { WorkContinuity, WorkKind, WorkRunPlace, WorkRunner, WorkSource, WorkState } from '../../shared/core/works'
 
 export interface WorkRow {
   companyId: string
@@ -31,12 +31,27 @@ export interface WorkRow {
   progressStep: string | null
   /** What the cloud made (クラウド実行; `WORK_RESULT_MAX`), or null. Kept on the work: the server never writes the repository. */
   result?: string | null
+  /** Which turn it is on (クラウド実行 付録F): 1, then one more for each ［続けて頼む］. Absent in an older row: 1. */
+  turn?: number
   version: number
   createdAt: string
   updatedAt: string
 }
 
 export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result'>>
+
+/** One turn of a work (db/schema/works.ts `ai_work_turns`): the member's follow-up and what the turn made. */
+export interface WorkTurnRow {
+  turn: number
+  /** The follow-up's words (null for turn 1: the work's own goal). */
+  request: string | null
+  result: string | null
+  continuity: WorkContinuity | null
+  /** The runner's attempt ACB took for this turn (its record is the one the next turn carries on), or null. */
+  attempt: string | null
+  askedAt: string
+  answeredAt: string | null
+}
 
 export interface WorkRepository {
   insert(row: WorkRow): void
@@ -58,6 +73,16 @@ export interface WorkRepository {
    * someone moved it first.
    */
   move(companyId: string, id: string, version: number | null, from: readonly WorkState[], change: WorkChange, at: string): boolean
+  /**
+   * ［続けて頼む］ in one transaction: the work, still waiting for its check at `version` and below the last turn, waits again as
+   * its next turn with its result and progress cleared — the turn it was on kept (with that result) and the new one asked
+   * with `request`. False: someone moved it first.
+   */
+  followUp(companyId: string, id: string, version: number, request: string, at: string): boolean
+  /** A turn answered (the cloud's result): turn 1's row is made now, a later one (asked already) is filled once. */
+  answerTurn(companyId: string, id: string, turn: number, answer: { result: string; continuity: WorkContinuity | null; attempt: string | null }, at: string): boolean
+  /** A work's turns, oldest first. */
+  turns(companyId: string, id: string): WorkTurnRow[]
 }
 
 /**

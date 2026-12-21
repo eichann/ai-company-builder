@@ -497,6 +497,46 @@
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
+    },
+    {
+      "name": "works.continue",
+      "kind": "declared-action",
+      "surfaces": [
+        "phone"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "workId": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "workId",
+          "version",
+          "note"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "WorkView"
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   ]
 }

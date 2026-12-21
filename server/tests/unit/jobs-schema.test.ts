@@ -149,6 +149,8 @@ const LATER_TABLES = [
   'inbox_schedules',
   // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in.
   'ai_works',
+  // クラウド実行 付録F: a 任せた仕事's turns (［続けて頼む］).
+  'ai_work_turns',
   // 「見込みの金額はまとめて承認」: a company's threshold and window per money field (services/plugins/plugin-money-batches.ts).
   'plugin_money_batches',
 ]

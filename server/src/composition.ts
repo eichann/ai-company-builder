@@ -586,6 +586,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       connected: () => true,
       offer: offer => cloudDispatch.offerWork(offer),
     } : null,
+    // ［続けて頼む］ (クラウド実行 付録F) only once the operator turns it on (`CLOUD_RUNNER_FOLLOW_UPS=on`), after the deployed runner is
+    // one that carries a conversation on (an older one would answer the first request again; its finish is refused anyway).
+    followUps: process.env.CLOUD_RUNNER_FOLLOW_UPS === 'on',
   })
   const notifications = createNotificationService({
     ...shared,
@@ -1057,6 +1060,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         confirm: (m, id, b) => works.confirm(m, id, b),
         drop: (m, id, b) => works.drop(m, id, b),
         stop: (m, id) => works.stop(m, id),
+        followUp: (m, id, b) => works.followUp(m, id, b),
       },
     },
   })
@@ -1125,7 +1129,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     works: {
       cloudMayContinue: (companyId, workId, leaseId) => works.cloudMayContinue(companyId, workId, leaseId),
       cloudTurn: (companyId, workId, leaseId) => works.cloudTurn(companyId, workId, leaseId),
-      cloudReturned: (companyId, workId, leaseId, outcome, progress, result) => works.cloudReturned(companyId, workId, leaseId, outcome, progress, result),
+      cloudReturned: (companyId, workId, leaseId, outcome, progress, result, answer) => works.cloudReturned(companyId, workId, leaseId, outcome, progress, result, answer),
       cloudReaders: (companyId, workId, leaseId) => works.cloudReaders(companyId, workId, leaseId),
       claimable: delivery => cloudDispatch.workClaimable(delivery),
     },

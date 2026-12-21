@@ -14,7 +14,7 @@
  * and a pass: the delivery's one-time pass for the claim, then the run's own pass the claim answered. Bodies are never
  * logged; the caller sees statuses and codes.
  */
-import { CLOUD_RUNNER_BASE, CLOUD_RUNNER_HEADERS } from '../../shared/types/cloud-runner'
+import { CLOUD_RUNNER_BASE, CLOUD_RUNNER_HEADERS, type CloudWorkFollowUp } from '../../shared/types/cloud-runner'
 import type { JobProcedure } from '../../shared/core/jobs'
 import { fromBase64 } from './bytes'
 import type { AcbAnswer, AcbApi, ClaimedRun, FinishBody, SkillFile } from './ports'
@@ -67,6 +67,19 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { pass(): string; 
   const codeOf = (j: Record<string, unknown>): string | null => (typeof j.code === 'string' ? j.code : null)
   const answer = <T>(a: { status: number; json: Record<string, unknown> }, data: T | null): AcbAnswer<T> => ({ status: a.status, code: codeOf(a.json), data })
 
+  /** A follow-up turn as the claim answered it (付録F), or null when it is not one (the shape checked, the texts kept as data). */
+  function followUpOf(raw: unknown): CloudWorkFollowUp | null {
+    if (!isObj(raw) || typeof raw.request !== 'string' || raw.request.length === 0) return null
+    const earlier = Array.isArray(raw.earlier)
+      ? raw.earlier.filter(isObj).filter(e => Number.isInteger(e.turn) && typeof e.request === 'string').map(e => ({ turn: e.turn as number, request: e.request as string })).slice(0, 10)
+      : []
+    return {
+      request: raw.request, earlier,
+      previous: typeof raw.previous === 'string' ? raw.previous : null,
+      previousAttempt: typeof raw.previousAttempt === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(raw.previousAttempt) ? raw.previousAttempt : null,
+    }
+  }
+
   function runOf(d: Record<string, unknown>): { generation: number; claimExpiresAt: string | null; state: string } | null {
     const r = d.run
     if (!isObj(r) || !Number.isInteger(r.generation)) return null
@@ -101,6 +114,9 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { pass(): string; 
           work: {
             workId: String(w.workId ?? ''), title: String(w.title ?? ''), goal: String(w.goal ?? ''), doneWhen: String(w.doneWhen ?? ''),
             inputs: Array.isArray(w.inputs) ? w.inputs.filter((p): p is string => typeof p === 'string').slice(0, 20) : [], progress: w.progress ?? null,
+            // 付録F: which turn, and a follow-up's request, the earlier ones, the previous result and the try ACB took for it.
+            turn: Number.isInteger(w.turn) && (w.turn as number) >= 1 ? w.turn as number : 1,
+            followUp: followUpOf(w.followUp),
           },
         }
         return answer(a, work)

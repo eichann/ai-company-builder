@@ -28,7 +28,7 @@ import { tomariSchema } from './schema/tomari'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
 import { recordMigrationSchema } from './schema/record-migrations'
-import { migrateWorkResult, workSchema } from './schema/works'
+import { migrateWorkResult, migrateWorkTurn, workSchema } from './schema/works'
 import { holdingSchema, migrateHoldingErased } from './schema/holding'
 
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
@@ -236,6 +236,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateCloudDeliveryReason(conn)
   // クラウド実行: what the cloud made for a 任せた仕事, kept on the work.
   migrateWorkResult(conn)
+  // クラウド実行 付録F: which turn a 任せた仕事 is on (［続けて頼む］).
+  migrateWorkTurn(conn)
   // Scheduled jobs: the deliverable place the responsible person chose when accepting (jobs.md).
   migrateJobAcceptedPlace(conn)
   // Event-triggered jobs (stage 4a, jobs.md "Event-triggered jobs"): the event on an occurrence, the cursors, the gaps.

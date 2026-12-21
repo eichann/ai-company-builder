@@ -88,6 +88,7 @@ export interface OperationsDoorDeps {
     confirm(member: Member, workId: string, body: unknown): Promise<Outcome<unknown>>
     drop(member: Member, workId: string, body: unknown): Outcome<unknown>
     stop(member: Member, workId: string): Outcome<unknown>
+    followUp(member: Member, workId: string, body: unknown): Outcome<unknown>
   }
 }
 
@@ -192,6 +193,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         confirm: (workId, body) => deps.works.confirm(member, workId, body),
         drop: async (workId, body) => deps.works.drop(member, workId, body),
         stop: async workId => deps.works.stop(member, workId),
+        followUp: async (workId, body) => deps.works.followUp(member, workId, body),
       },
     }
   }
