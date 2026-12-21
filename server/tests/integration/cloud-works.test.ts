@@ -161,7 +161,7 @@ describe('任せた仕事は、クラウドへ配る仕組みに乗って本人�
   it('同じ仕事のお願いを2回されても（答えが消えた・次の見回り）、開いている配る予約は1つ', async () => {
     const w = await work()
     await works.sweep(CO)
-    expect(await dispatch.offerWork({ companyId: CO, userId: alice.userId, workId: w.id })).toEqual({ taken: true })
+    expect(await dispatch.offerWork({ companyId: CO, userId: alice.userId, workId: w.id })).toEqual({ taken: true, already: true })
     await works.sweep(CO)
     expect(workDeliveries()).toHaveLength(1)
   })

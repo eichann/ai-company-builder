@@ -525,6 +525,8 @@ export function createWorkService(deps: WorkServiceDeps) {
         } catch { answer = { taken: false as const, code: 'NO_ANSWER' } }
         if (answer.taken) {
           taken += 1
+          // On its way since an earlier sweep: it takes no place among this one's offers (ten of them would hide the rest).
+          if (answer.already) asked -= 1
           // Why it waited before is no longer true (only at the version offered: a claim meanwhile moved it on).
           if (row.cloudWait) works.move(companyId, row.id, row.version, ['waiting'], { cloudWait: null }, clock.now())
           deps.log.info('works', 'A work went to the cloud', { work: logId(row.id) })
