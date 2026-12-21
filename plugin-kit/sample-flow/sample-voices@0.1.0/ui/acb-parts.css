@@ -1,0 +1,17 @@
+/* acb-kit part: acb-parts.css sha256:4acc1fb49dacaf1add90ab22efcaf0b3fa2c7c9905015037ea64b3c278d82e38 */
+/* The kit's screen parts (copied into a plugin's ui/ by `acb-kit create`), on the app's design tokens
+   (acb-tokens.css, copied beside it). Use the semantic names only, like the core's screens do. */
+body { margin: 0; font-family: var(--font-family-body); font-size: var(--font-size-body); color: var(--color-text); background: var(--color-bg); }
+.acb-page { padding: var(--space-4); display: grid; gap: var(--space-3); }
+.acb-title { font-size: var(--font-size-title); margin: 0; }
+.acb-muted { color: var(--color-text-muted); font-size: var(--font-size-small); }
+.acb-card { background: var(--color-surface-raised); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-card); padding: var(--space-3); display: grid; gap: var(--space-1); }
+.acb-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.acb-chip { display: inline-block; padding: 0 var(--space-2); border-radius: var(--radius-pill); background: var(--color-info-bg); color: var(--color-info-text); font-size: var(--font-size-small); }
+.acb-chip[data-tone="ai"] { background: var(--color-ai-bg); color: var(--color-ai-text); }
+.acb-chip[data-tone="done"] { background: var(--color-success-bg); color: var(--color-success-text); }
+.acb-button { font: inherit; padding: var(--space-1) var(--space-3); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-border-control); background: var(--color-surface); color: var(--color-text); cursor: pointer; }
+.acb-button[data-primary] { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+.acb-button:disabled { background: var(--color-disabled-bg); color: var(--color-disabled-text); cursor: default; }
+.acb-error { background: var(--color-danger-bg); color: var(--color-danger-text); border-radius: var(--radius-control); padding: var(--space-2); }
+.acb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }

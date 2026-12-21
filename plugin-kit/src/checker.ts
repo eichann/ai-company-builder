@@ -29,20 +29,27 @@
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
+ * - `type-rule`         a rule of a type asking for a field no action sets (warning).
+ * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
+ *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
+ *                       (warning), anything else to look at (info). Said, too, when that earlier version cannot be read.
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
   BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
+import { basename } from 'node:path'
+import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
+import { unreachableNeeds } from './type-rules'
 import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action'
+  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -74,7 +81,24 @@ export function checkFolder(dir: string, samplePath?: string | null): CheckResul
     }
   }
   const result = checkPackage(pkg, data)
-  return { ...result, findings: [...findings, ...result.findings] }
+  return { ...result, findings: [...findings, ...result.findings, ...leftOutFindings(dir, result)] }
+}
+
+/** Against the version just before this one in the same repository (none: a first version, nothing to say). */
+function leftOutFindings(dir: string, now: CheckResult): Finding[] {
+  if (!now.manifest || !now.manifest.compute) return []
+  const earlierDir = versionBefore(dir)
+  if (!earlierDir) return []
+  const name = basename(earlierDir)
+  let earlier: PackageFiles | null = null
+  try { earlier = readPackageFolder(earlierDir) } catch { /* said below, like a package that does not parse */ }
+  const parsed = !earlier || earlier.manifest === null ? null
+    : validatePluginPackage({ manifest: earlier.manifest, types: earlier.types, mapping: earlier.mapping, steps: earlier.steps, ui: earlier.ui, functions: earlier.functions, typeRules: true })
+  if (!parsed?.ok) {
+    return [{ rule: 'left-out-choice', severity: 'info', where: name, message: '前の版を読めないので、新しく足した選択肢や状態が計算から抜けていないかは確かめていません' }]
+  }
+  return leftOutChoices(parsed.value, { manifest: now.manifest, types: now.types, functions: now.pkg.functions })
+    .map((l): Finding => ({ rule: 'left-out-choice', severity: l.certain ? 'warning' : 'info', where: l.where, message: `${name} から: ${l.message}` }))
 }
 
 export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckResult {
@@ -82,7 +106,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   const add = (rule: RuleId, severity: Severity, where: string, message: string) => findings.push({ rule, severity, where, message })
   for (const p of pkg.layoutProblems) add('package', 'error', pkg.folderName, p)
   if (pkg.manifest === null) return { findings, manifest: null, types: {}, fingerprint: null, pkg }
-  const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions })
+  const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions, typeRules: true })
   if (!parsed.ok) {
     for (const e of parsed.errors) add('package', 'error', 'plugin.yaml', e + typeNameMatch(e, pkg.manifest))
     return { findings, manifest: null, types: {}, fingerprint: fingerprintOf(pkg), pkg }
@@ -96,6 +120,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...waitingFindings(manifest, types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...createFindings(types))
+  findings.push(...ruleFindings(manifest, types))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
   findings.push(...uiFindings(manifest, types, pkg))
@@ -120,6 +145,18 @@ export function typeNameMatch(message: string, manifestText: string): string {
   }
   const hit = words.filter(w => TYPE_LAYER_WORDS.includes(w))
   return hit.length ? `（当たったところ: 「${hit.join('」「')}」は置き場所を表す言葉です。この言葉を外してください）` : ''
+}
+
+export function ruleFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
+  return Object.entries(types).filter(([, t]) => t.rules).flatMap(([name, t]): Finding[] => {
+    const where = `types/${name}.md: rules`
+    return [
+      ...unreachableNeeds(manifest, t).map((u): Finding => ({
+        rule: 'type-rule', severity: 'warning', where: `${where}.${u.rule}`,
+        message: `決まり「${u.rule}」が求める欄 ${u.fields.map(f => `「${t.fields[f].label}」（${f}）`).join('・')} を、後から入れる操作がありません。足りないと断られた人が直せないので、その欄を args に持つ操作を足してください`,
+      })),
+    ]
+  })
 }
 
 /** A person on a plugin's screen: the call its bridge makes. */

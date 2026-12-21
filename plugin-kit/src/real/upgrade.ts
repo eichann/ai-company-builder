@@ -3,6 +3,8 @@
  * and back, on the core's real server, and what its people had must still be there.
  *
  * 1. The packages alone (upgrade-compare.ts): something removed, or a required argument added, stops here and names it.
+ *    How many of the sample's records do not meet the new version's `rules` today is said here too (never a stop),
+ *    and an option or state added that a table or a 業務の関数 leaves out (left-out-choices.ts; never a stop either).
  * 2. The cases that pass on the old version are the old ways of working; each must pass after the change, and again
  *    after going back. (One that does not pass on the old version is the new version's own: said.)
  * 3. With requests waiting for approval — the ones the cases make — the records (state, fields, links, version), who
@@ -15,6 +17,9 @@
  */
 import { resolve } from 'node:path'
 import { checkFolder, type CheckResult } from '../checker'
+import { leftOutChoices } from '../left-out-choices'
+import { loadSampleData } from '../sample-data'
+import { unmetLines } from '../type-rules'
 import { compareVersions } from '../upgrade-compare'
 import type { AcceptanceCase } from './cases'
 import { approve, ask, askAll, changes, factsOf, failureOf, goneOf, holding, lostWays, nameOf, otherApprovers, reporter, type Say } from './company-use'
@@ -34,7 +39,7 @@ function packageOf(dir: string) {
   const c: CheckResult = checkFolder(dir)
   const errors = c.findings.filter(f => f.severity === 'error')
   if (!c.manifest || errors.length) throw new Error([`${dir}: 包みに直すところがあります（acb-kit check）:`, ...errors.map(f => `- ${f.where}: ${f.message}`)].join('\n'))
-  return { manifest: c.manifest, types: c.types }
+  return { manifest: c.manifest, types: c.types, functions: c.pkg.functions }
 }
 
 /** Runs the whole check; true when nothing of the old version's use was lost. */
@@ -53,6 +58,10 @@ export async function upgradeTest(o: UpgradeOptions): Promise<boolean> {
   const compared = compareVersions(before, after)
   check('前からの操作・引数・欄・状態が、新しい版にもそのままある', compared.breaking)
   for (const n of compared.notes) say('note', `わざとか確かめる: ${n}`)
+  // The two versions given, which need not be side by side (check compares with the one beside it).
+  for (const l of leftOutChoices(before, after)) say('note', `${l.where}: ${l.message}`)
+  const unmet = Object.values(after.types).some(t => t.rules) ? unmetLines(after.types, loadSampleData(o.fixturePath)) : null
+  if (unmet) say('note', unmet.join('\n    '))
   // The server would refuse the change, or people would be refused after it: nothing more to learn from a company.
   if (!good()) return false
 

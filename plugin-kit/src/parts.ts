@@ -100,6 +100,8 @@ export function syncParts(versionDir: string, ask: SyncAsk = {}): SyncResult {
     if (kitHas.has(file)) wanted.add(file)
     else problems.push(`「${name}」という部品はありません（${partNames().join(' / ')}）`)
   }
+  // A Set goes on to what is added while it is read, so what a needed one needs comes too.
+  for (const f of wanted) if (f.startsWith('acb/')) for (const n of readHeader(kitText(f))?.needs ?? []) wanted.add(fileOf(n.name))
   if ([...wanted].some(f => f.startsWith('acb/'))) { wanted.add('acb/base.js'); wanted.add('acb/parts.css') }
 
   for (const f of [...wanted, LOOK]) for (const path of new Set([ui, dirname(at(f)), at(f)])) {

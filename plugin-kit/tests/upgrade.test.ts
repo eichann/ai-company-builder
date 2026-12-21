@@ -98,6 +98,22 @@ test('できる人・始められる状態がせまくなる変更は、落と�
 const AI_DRAFT = (from: string) => `  draft_plan: { label: 次の一手の案を出す, ${from}who: [ai], args: { next_step: text }, via: [run] }\n`
 const aiTurnNotes = (notes: string[]) => notes.filter(n => n.includes('AI の番'))
 
+test('新しい版で消えた・ゆるんだ決まりは「守りが弱くなる」と言い、足す決まりは「合っていない今の記録」を先に数える', async () => {
+  const rule = (need: string): [string, string] => ['actions:\n', `rules:\n  high_first: { when: { confidence: b }, need: ${need}, say: 見本 }\nactions:\n`]
+  const at = (...edits: Array<[string, string]>) => packageOf(nextVersion(SAMPLE_DIR, { 'types/deal.md': edits }))
+  const both = '{ next_step: { filled: true }, close_date: { filled: true } }'
+  const notes = (a: ReturnType<typeof packageOf>, b: ReturnType<typeof packageOf>) => compareVersions(a, b).notes.filter(n => n.includes('決まり')).join('\n')
+  assert.match(notes(at(rule(both)), at(V2)), /型「deal」の決まり「high_first」がなくなり、守りが弱くなります/)
+  assert.match(notes(at(rule(both)), at(V2, rule('{ next_step: { filled: true } }'))), /「high_first」が変わり、守りが弱くなることがあります/)
+  assert.equal(notes(at(rule('{ next_step: { filled: true } }')), at(V2, rule(both))), '')
+
+  // The count is said from the packages alone, before any server starts: an upgrade that stops there still says it.
+  const said: string[] = []
+  const afterDir = nextVersion(SAMPLE_DIR, { 'types/deal.md': [V2, rule(both), ['  ' + LOSE + '\n', '']] })
+  assert.equal(await upgradeTest({ beforeDir: SAMPLE_DIR, afterDir, fixturePath: SAMPLE_DATA, cases: [], say: (_m, t) => said.push(t) }), false)
+  assert.match(said.join('\n'), /合っていない今の記録 1件（見本の会社で）[\s\S]*deal-000001[\s\S]*受注予定日/)
+})
+
 test('人の番だった状態が新しい版で「AI の番」になる時は、型・状態・その操作の名前を言う（落とさない）', () => {
   const c = compareDeal([SET_CONFIDENCE, SET_CONFIDENCE + AI_DRAFT('from: [open], ')])
   assert.deepEqual(c.breaking, [])

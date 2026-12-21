@@ -13,7 +13,7 @@
  */
 import { sampleNow } from './sample-clock'
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, setsRecordTitle,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, rulesBrokenBy, setsRecordTitle,
   type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
@@ -164,6 +164,14 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return { ok: true, value: { record: summary(row), links } }
   }
 
+  /** A type's `rules`, as the engine refuses a write that breaks one (server/src/services/record-engine/type-rules.ts). */
+  function brokenRules(def: TypeDefinition, before: Record<string, unknown> | null, after: Record<string, unknown>, gives: (field: string) => boolean, actor: Actor) {
+    const broken = rulesBrokenBy(def, before, after)
+    if (broken.length === 0) return null
+    const { error, code, unmet } = ruleRefusal(def, broken, { gives, ai: actor.kind === 'ai' })
+    return refuse('conflict', error, code, { unmet })
+  }
+
   /** The engine's order of checks for an action (server/src/services/record-engine/act.ts `prepare`), on the sample. */
   async function act(member: Member, actor: Actor, recordId: string, actionName: string, body: unknown): Promise<Outcome<unknown>> {
     const row = rows.get(recordId)
@@ -230,6 +238,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     }
     // A correction that changes nothing: no entry, no new version (act.ts).
     if (isCorrection(asGiven(action, rawArgs)) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
+    const unmet = brokenRules(def, row.rec.fields ?? {}, fields, f => own(action.args, f) !== undefined, actor)
+    if (unmet) return unmet
     row.rec = { ...row.rec, title, state: toState, fields }
     row.version++
     row.updatedAt = now()
@@ -251,6 +261,12 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const row = recordId ? rows.get(recordId) : undefined
     if (row && input.expectedVersion !== undefined && input.expectedVersion !== row.version) {
       return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
+    }
+    const declared = own(manifest.operations, operation)
+    const recordType = types.get(row?.rec.type ?? own(manifest.objects, declared?.object ?? '')?.recordType ?? '')
+    if (recordType && typeof input.fields === 'object' && input.fields !== null) {
+      const unmet = brokenRules(recordType, row ? row.rec.fields ?? {} : null, { ...row?.rec.fields, ...input.fields as Record<string, unknown> }, f => own(recordType.fields, f) !== undefined, _actor)
+      if (unmet) return unmet
     }
     // One pending request per operation, record and input: asking again answers the first (approvals.ts).
     const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
@@ -298,6 +314,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       if (!ids.every(id => rows.has(id))) return bad('つなぐ先の記録が見つかりません', 'LINK_TARGET_NOT_FOUND')
       links[name] = Array.isArray(v) ? ids : ids[0]
     }
+    const unmet = brokenRules(def, null, fields, f => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy, _actor)
+    if (unmet) return unmet
     const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now(), touched: ++touches }
     rows.set(chosen.id, row)
     return { ok: true, value: { record: summary(row) } }
