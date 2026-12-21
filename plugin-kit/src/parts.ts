@@ -1,0 +1,119 @@
+/**
+ * The kit's screen parts, copied into a plugin's `ui/` (the frame reads nothing outside its own package).
+ *
+ * A copy belongs to the plugin: its writer may change it, and the kit never writes over a changed one unasked. A copy's
+ * first line carries the sha256 of the rest, so whether it was changed is read from the file itself. `ui/acb-look.css`
+ * (the values the parts take) is the writer's from the start: written once, never again.
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const REPO = resolve(KIT, '..')
+const FROM = join(KIT, 'ui-parts')
+
+/** Every screen's three files; `create` copies them and `sync-parts` renews them. */
+const BASIC = ['acb-bridge.js', 'acb-parts.css', 'acb-tokens.css']
+const LOOK = 'acb-look.css'
+const optional = () => readdirSync(join(FROM, 'acb')).filter(f => f.endsWith('.js')).sort()
+/** The parts a screen may ask for by name (`sync-parts <version> table`). */
+export const partNames = (): string[] => optional().map(f => f.replace(/\.js$/, '')).filter(n => n !== 'base')
+
+const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+const HEADER_RE = /^\/\* acb-kit part: (\S+)(?: (\d+\.\d+\.\d+))?((?: needs)?(?: [a-z.-]+>=\d+\.\d+)*)(?: sha256:([0-9a-f]{64}))? \*\/\n/
+
+export interface PartHeader { name: string; version: string | null; needs: { name: string; atLeast: string }[]; sha: string | null; body: string }
+export function readHeader(text: string): PartHeader | null {
+  const m = HEADER_RE.exec(text)
+  if (!m) return null
+  const needs = [...m[3].matchAll(/([a-z.-]+)>=(\d+\.\d+)/g)].map(n => ({ name: n[1], atLeast: n[2] }))
+  return { name: m[1], version: m[2] ?? null, needs, sha: m[4] ?? null, body: text.slice(m[0].length) }
+}
+
+function kitText(file: string): string {
+  if (file !== 'acb-tokens.css') return readFileSync(join(FROM, file), 'utf8')
+  const tokens = ['primitives.css', 'theme.css'].map(f => readFileSync(join(REPO, 'shared', 'design-tokens', f), 'utf8')).join('\n')
+  return `/* The app's design tokens (copied by acb-kit from shared/design-tokens; do not edit here). */\n${tokens}`
+}
+
+/** The kit's file as it is written into a plugin: its first line holds the sha256 of the rest. */
+export function stamped(file: string): string {
+  const text = kitText(file)
+  const h = readHeader(text)
+  const needs = h && h.needs.length ? ` needs ${h.needs.map(n => `${n.name}>=${n.atLeast}`).join(' ')}` : ''
+  const body = h ? h.body : text
+  return `/* acb-kit part: ${h?.name ?? file}${h?.version ? ` ${h.version}` : ''}${needs} sha256:${sha(body)} */\n${body}`
+}
+
+/** What the kit wrote before copies had their first line (2026-12-17 to -22). */
+const BEFORE = (): Record<string, string[]> => JSON.parse(readFileSync(join(FROM, 'before-headers.json'), 'utf8'))
+
+/** Whether the plugin's writer changed the copy (a file the kit never wrote counts as changed). */
+export function isChanged(file: string, text: string): boolean {
+  const h = readHeader(text)
+  return h && h.sha ? h.sha !== sha(h.body) : !(BEFORE()[file] ?? []).includes(sha(text))
+}
+
+export interface SyncAsk {
+  /** Parts to add (`table`); what they need comes with them. */
+  add?: string[]
+  /** Changed copies to write over, by name. */
+  replace?: string[]
+  /** Renew the unchanged ones though others are changed. */
+  rest?: boolean
+}
+export interface SyncResult { written: string[]; changed: string[]; problems: string[] }
+
+const least = (version: string | null, atLeast: string) => {
+  const [a, b] = (version ?? '0.0').split('.').map(Number)
+  const [x, y] = atLeast.split('.').map(Number)
+  return a === x && b >= y
+}
+const fileOf = (name: string) => (BASIC.includes(name) ? name : name === 'parts.css' ? 'acb/parts.css' : `acb/${name.replace(/^acb\//, '').replace(/\.js$/, '')}.js`)
+
+/**
+ * Renew the copies a plugin has and add the ones asked for. All or nothing: with a changed copy not named in `replace`,
+ * nothing is written unless `rest` says to go on around it (the parts work together, and a changed one was never tried
+ * beside the new ones).
+ */
+export function syncParts(versionDir: string, ask: SyncAsk = {}): SyncResult {
+  const ui = join(versionDir, 'ui')
+  const at = (file: string) => join(ui, ...file.split('/'))
+  const problems: string[] = []
+  const kitHas = new Set([...BASIC, 'acb/parts.css', ...optional().map(f => `acb/${f}`)])
+  const wanted = new Set([...BASIC, ...[...kitHas].filter(f => existsSync(at(f)))])
+  for (const name of [...(ask.add ?? []), ...(ask.replace ?? [])]) {
+    const file = fileOf(name)
+    if (kitHas.has(file)) wanted.add(file)
+    else problems.push(`「${name}」という部品はありません（${partNames().join(' / ')}）`)
+  }
+  if ([...wanted].some(f => f.startsWith('acb/'))) { wanted.add('acb/base.js'); wanted.add('acb/parts.css') }
+
+  const replace = new Set((ask.replace ?? []).map(fileOf))
+  const changed: string[] = []
+  const write = new Map<string, string>()
+  const versions = new Map<string, PartHeader>()
+  for (const file of wanted) {
+    const now = existsSync(at(file)) ? readFileSync(at(file), 'utf8') : null
+    const kept = now !== null && isChanged(file, now) && !replace.has(file)
+    const text = kept ? now : stamped(file)
+    if (kept) changed.push(file)
+    else if (now !== text) write.set(file, text)
+    const h = readHeader(text)
+    if (h) versions.set(h.name, h)
+  }
+  for (const h of versions.values()) for (const n of h.needs) {
+    const has = versions.get(n.name)
+    if (!least(has?.version ?? null, n.atLeast)) problems.push(`${h.name} には ${n.name} ${n.atLeast} 以上が要りますが、${has?.version ? `${has.version} です` : 'ありません'}`)
+  }
+  const onlyAdding = [...write.keys()].every(f => !existsSync(at(f)))
+  if (problems.length || (changed.length && !ask.rest && !onlyAdding)) return { written: [], changed: changed.map(f => `ui/${f}`), problems }
+  if (wanted.has('acb/base.js') && !existsSync(at(LOOK))) write.set(LOOK, readFileSync(join(FROM, LOOK), 'utf8'))
+  for (const [file, text] of write) {
+    mkdirSync(dirname(at(file)), { recursive: true })
+    writeFileSync(at(file), text)
+  }
+  return { written: [...write.keys()].sort().map(f => `ui/${f}`), changed: changed.map(f => `ui/${f}`), problems }
+}

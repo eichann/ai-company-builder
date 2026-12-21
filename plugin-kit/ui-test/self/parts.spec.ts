@@ -1,0 +1,292 @@
+/**
+ * The kit's screen parts (ui-parts/acb/) in Chromium, alone on a page: what a person is in the middle of stays when a
+ * screen is drawn again, and the table with thousands of rows. Run by the kit's `test:ui`.
+ */
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, test as base, type Page } from '@playwright/test'
+
+const PARTS = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'ui-parts')
+const TOKENS = resolve(PARTS, '..', '..', 'shared', 'design-tokens')
+const css = (...files: string[]) => files.map(f => `<style>${readFileSync(f, 'utf8')}</style>`).join('')
+const js = (file: string) => `<script>${readFileSync(join(PARTS, file), 'utf8')}</script>`
+
+/** What the page's own scripts see. */
+interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
+declare global { interface Window { acbUi: Ui; t: ReturnType<Ui['table']>; app: HTMLElement; again: (more?: Record<string, unknown>) => void; pressed: string[] } }
+
+const test = base.extend<{ errors: string[]; sheet: Page }>({
+  errors: async ({ page }, use) => {
+    const errors: string[] = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+    await use(errors)
+    expect(errors).toEqual([])
+  },
+  sheet: async ({ page, errors }, use) => {
+    expect(errors).toEqual([])
+    await page.setViewportSize({ width: 900, height: 700 })
+    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}</body></html>`)
+    await page.evaluate(() => { window.app = document.getElementById('app')!; window.pressed = [] })
+    await use(page)
+  },
+})
+
+/** A table of `count` 案件 with twelve months, an input in one column, and the screen drawn from nothing each time. */
+async function bigTable(page: Page, count: number, more: Record<string, unknown> = {}): Promise<void> {
+  await page.evaluate(({ count, more }) => {
+    const { el, draw, table } = window.acbUi
+    const months = Array.from({ length: 12 }, (_, i) => i)
+    const rows = Array.from({ length: count }, (_, i) => ({ id: `d${i}`, title: `案件 ${i}`, memo: '', amount: i % 7 === 0 ? null : (i * 7919) % 9973, version: 1 }))
+    window.t = table({
+      label: '案件と月の表', pin: 1,
+      columns: [
+        { key: 'title', label: '案件', value: (r: { title: string }) => r.title },
+        { key: 'memo', label: 'メモ', cell: (r: { memo: string; title: string }) => el('input', { 'aria-label': `${r.title}のメモ`, value: r.memo }) },
+        { key: 'amount', label: '金額', kind: 'number', value: (r: { amount: number | null }) => r.amount },
+        { key: 'go', label: '次', cell: (r: { id: string; version: number }) => el('button', { onclick: () => { window.pressed.push(`${r.id} v${r.version}`) } }, '進める') },
+        ...months.map(m => ({ key: `m${m}`, label: `${m + 1}月`, kind: 'number', width: 'month', value: () => m * 100 })),
+      ],
+      ...more,
+    })
+    window.again = () => draw(window.app, el('h1', {}, '見込み'), el('section', {}, el('p', {}, `いま ${window.t.rows.length} 件`), window.t.el))
+    window.t.set(rows)
+    window.again()
+  }, { count, more })
+}
+const box = (page: Page) => page.locator('.acb-ui-table')
+const drawnRows = (page: Page) => page.locator('.acb-ui-table tbody tr[data-record]')
+const frames = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+
+test('描き直しても、開いた所・打ちかけの文字・焦点・巻いた位置はそのまま。押すと新しい記録で動く', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw } = window.acbUi
+    let version = 0
+    window.again = () => {
+      version++
+      const now = version
+      draw(window.app, version > 1 ? el('p', {}, '知らせ') : null,
+        el('details', {}, el('summary', {}, 'くわしく'), '中身'),
+        el('input', { 'aria-label': '理由', value: '' }),
+        el('div', { class: 'long', style: 'height:80px;overflow:auto' }, Array.from({ length: 40 }, (_, i) => el('p', { key: i }, `行 ${i}`))),
+        el('button', { onclick: () => { window.pressed.push(`v${now}`) } }, '決める'))
+    }
+    window.again()
+  })
+  await sheet.getByText('くわしく').click()
+  await sheet.getByLabel('理由').pressSequentially('値引きの相談')
+  await sheet.getByLabel('理由').evaluate((n: HTMLInputElement) => n.setSelectionRange(2, 3))
+  await sheet.locator('.long').evaluate(n => { n.scrollTop = 300 })
+  await sheet.evaluate(() => { window.again(); window.again() })
+  await expect(sheet.locator('details')).toHaveAttribute('open')
+  await expect(sheet.getByLabel('理由')).toBeFocused()
+  await expect(sheet.getByLabel('理由')).toHaveValue('値引きの相談')
+  expect(await sheet.getByLabel('理由').evaluate((n: HTMLInputElement) => [n.selectionStart, n.selectionEnd])).toEqual([2, 3])
+  expect(await sheet.locator('.long').evaluate(n => n.scrollTop)).toBe(300)
+  await expect(sheet.getByText('知らせ')).toBeVisible()
+  await sheet.getByRole('button', { name: '決める' }).click()
+  expect(await sheet.evaluate(() => window.pressed)).toEqual(['v3'])
+})
+
+test('渡した値が変われば出し直し、打ちかけは残す。選んだらすぐ送る欄は、断られたら元の値に戻る', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw } = window.acbUi
+    window.again = more => draw(window.app,
+      el('input', { 'aria-label': '件名', value: more?.title }), el('input', { 'aria-label': '次', value: more?.next }),
+      el('select', { 'aria-label': '確度', onchange: () => window.again(more) }, ['30%', '50%'].map(v => el('option', { value: v, selected: v === '30%' }, v))),
+      el('input', { type: 'checkbox', 'aria-label': '下書き', checked: false }))
+    window.again({ title: 'A', next: '電話' })
+  })
+  await sheet.getByLabel('次').fill('見積もり')
+  await sheet.getByLabel('下書き').check()
+  await sheet.evaluate(() => window.again({ title: 'B', next: '訪問' }))
+  await expect(sheet.getByLabel('件名')).toHaveValue('B')
+  await expect(sheet.getByLabel('次')).toHaveValue('見積もり')
+  await expect(sheet.getByLabel('下書き')).toBeChecked()
+  await sheet.getByLabel('確度').selectOption('50%')
+  await expect(sheet.getByLabel('確度')).toHaveValue('30%')
+})
+
+test('消えた物は消え、null は出ず、記録の文字は HTML にならない', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw } = window.acbUi
+    draw(window.app, el('ul', {}, ['a', 'b', 'c'].map(k => el('li', { key: k }, k))))
+    draw(window.app, null, false, '', el('ul', {}, ['c', 'a'].map(k => el('li', { key: k }, k)), el('li', {}, '<b>太字</b>', null)))
+  })
+  await expect(sheet.locator('#app')).toHaveText('ca<b>太字</b>')
+  await expect(sheet.locator('b')).toHaveCount(0)
+})
+
+test('4000行でも見える所だけを描き、画面を作り直しても表の位置・焦点・並びはそのまま', async ({ sheet }) => {
+  await bigTable(sheet, 4000)
+  await frames(sheet)
+  expect(await drawnRows(sheet).count()).toBeLessThan(60)
+  await expect(sheet.getByRole('grid')).toHaveAttribute('aria-rowcount', '4001')
+  await box(sheet).evaluate(n => { n.scrollTop = 60_000; n.scrollLeft = 200 })
+  await frames(sheet)
+  const before = await box(sheet).evaluate(n => [n.scrollTop, n.scrollLeft])
+  expect(before[0]).toBeGreaterThan(50_000)
+  await expect.poll(() => drawnRows(sheet).count()).toBeGreaterThan(10)
+  const seen = await drawnRows(sheet).nth(12).getAttribute('data-record')
+  await drawnRows(sheet).nth(12).getByRole('button').focus()
+  await sheet.evaluate(() => { window.again(); window.t.set(window.t.rows); window.again() })
+  await frames(sheet)
+  expect(await box(sheet).evaluate(n => [n.scrollTop, n.scrollLeft])).toEqual(before)
+  await expect(sheet.locator(`tr[data-record="${seen}"] button`)).toBeFocused()
+  await box(sheet).evaluate(n => { n.scrollTop = n.scrollHeight })
+  await expect(sheet.getByRole('rowheader', { name: '案件 3999', exact: true })).toBeInViewport()
+})
+
+test('打ちかけの行は、見えない所へ巻いても、並べ替えても、一覧から外れても消えない', async ({ sheet }) => {
+  await bigTable(sheet, 4000)
+  const memo = sheet.getByLabel('案件 3のメモ')
+  await memo.click()
+  await memo.pressSequentially('あとで')
+  await box(sheet).evaluate(n => { n.scrollTop = 90_000 })
+  await frames(sheet)
+  await expect(memo).toBeFocused()
+  await expect(memo).toHaveValue('あとで')
+  await sheet.evaluate(() => window.t.set(window.t.rows.filter(r => r.id !== 'd3')))
+  await expect(memo).toHaveValue('あとで')
+  await expect(sheet.getByText('いまの一覧にない行')).toHaveCount(1)
+  // Emptied again and left: nothing is half-typed, so the row goes.
+  await memo.fill('')
+  await frames(sheet)
+  await expect(memo).toHaveCount(1)
+  await memo.blur()
+  await expect(memo).toHaveCount(0)
+  await expect(sheet.getByText('いまの一覧にない行')).toHaveCount(0)
+})
+
+test('打ちかけのまま離れた行も、巻いて戻るとそのまま', async ({ sheet }) => {
+  await bigTable(sheet, 4000)
+  const memo = sheet.getByLabel('案件 3のメモ')
+  await memo.fill('あとで')
+  await memo.blur()
+  await box(sheet).evaluate(n => { n.scrollTop = 90_000 })
+  await frames(sheet)
+  await box(sheet).evaluate(n => { n.scrollTop = 0 })
+  await frames(sheet)
+  await expect(memo).toHaveValue('あとで')
+})
+
+test('並びが変わっても焦点は同じ物に残り、部品や手元の要素は、隣の物と取り違えられない', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { el, draw, table } = window.acbUi
+    const inputs = (keys: string[]) => keys.map(k => el('input', { key: k, 'aria-label': k, value: '' }))
+    draw(window.app, inputs(['a', 'b', 'c']))
+    document.querySelector<HTMLElement>('[aria-label="c"]')!.focus()
+    draw(window.app, inputs(['c', 'a', 'b']))
+    window.pressed.push(document.activeElement!.getAttribute('aria-label')!)
+    // The screen's own element among its like, and a table put away for other words and shown again.
+    const [one, two] = [el('div', {}, '一'), el('div', {}, '二')]
+    draw(window.app, one, two)
+    draw(window.app, two)
+    window.pressed.push(`${two.isConnected} ${two.textContent}`)
+    window.t = table({ label: '表', columns: [{ key: 'a', label: 'A', value: (x: { id: string }) => x.id }] })
+    window.t.set([{ id: 'x1' }])
+    draw(window.app, window.t.el)
+    draw(window.app, el('div', {}, '表のかわり'))
+    draw(window.app, window.t.el)
+  })
+  expect(await sheet.evaluate(() => window.pressed)).toEqual(['c', 'true 二'])
+  await expect(sheet.getByRole('rowheader', { name: 'x1' })).toBeVisible()
+})
+
+test('見出しと左の列は、縦にも横にも巻いても見えたまま。合計の行は下に残る', async ({ sheet }) => {
+  await bigTable(sheet, 500)
+  await sheet.evaluate(() => {
+    const { table, draw } = window.acbUi
+    const rows = window.t.rows
+    window.t = table({ label: '合計つき', pin: 2, columns: [{ key: 'title', label: '案件', value: (r: { title: string }) => r.title }, { key: 'id', label: '番号', value: (r: { id: string }) => r.id }, ...Array.from({ length: 14 }, (_, m) => ({ key: `m${m}`, label: `${m + 1}番目の月`, kind: 'number', value: () => m }))], foot: (all: unknown[]) => [{ key: 'sum', cells: { title: '合計', m0: `${all.length}件` } }] })
+    window.t.set(rows)
+    draw(window.app, window.t.el)
+  })
+  await box(sheet).evaluate(n => { n.scrollTop = 4_000; n.scrollLeft = 500 })
+  await frames(sheet)
+  const [area, head, left, second, sum] = await Promise.all([box(sheet), sheet.locator('thead th').nth(8), drawnRows(sheet).nth(14).locator('th'), drawnRows(sheet).nth(14).locator('td').first(), sheet.locator('tfoot th')].map(l => l.boundingBox()))
+  expect(Math.abs(head!.y - area!.y)).toBeLessThan(3)
+  expect(Math.abs(left!.x - area!.x)).toBeLessThan(3)
+  expect(Math.abs(second!.x - (left!.x + left!.width))).toBeLessThan(2)
+  expect(sum!.y + sum!.height).toBeLessThanOrEqual(area!.y + area!.height + 1)
+  await expect(sheet.locator('tfoot')).toContainText('500件')
+})
+
+test('見出しを押すと並べ替え、空はいつも最後、3回目で渡した順に戻る', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { table, draw } = window.acbUi
+    window.t = table({ label: '表', columns: [{ key: 'name', label: '名前', value: (r: { name: string }) => r.name }, { key: 'yen', label: '金額', kind: 'money', unit: '万円', value: (r: { yen: number | null }) => r.yen }] })
+    window.t.set([{ id: 1, name: '案件 10', yen: null }, { id: 2, name: '案件 9', yen: 12_345_678 }, { id: 3, name: '案件 100', yen: 900_000 }])
+    draw(window.app, window.t.el)
+  })
+  const order = () => sheet.evaluate(() => window.t.rows.map(r => r.id))
+  const head = (name: string) => sheet.getByRole('columnheader', { name })
+  await expect(sheet.getByRole('gridcell', { name: '1,234.6' })).toBeVisible()
+  await head('金額').getByRole('button').click()
+  expect(await order()).toEqual([3, 2, 1])
+  await expect(head('金額')).toHaveAttribute('aria-sort', 'ascending')
+  await head('金額').getByRole('button').click()
+  expect(await order()).toEqual([2, 3, 1])
+  await head('金額').getByRole('button').click()
+  expect(await order()).toEqual([1, 2, 3])
+  await head('名前').getByRole('button').click()
+  expect(await order()).toEqual([2, 1, 3])
+})
+
+test('Tab で入るのは1か所。矢印で動き、Enter で中に入り、Esc で戻る', async ({ sheet }) => {
+  await bigTable(sheet, 4000)
+  await sheet.keyboard.press('Tab')
+  await expect(sheet.getByRole('columnheader', { name: '案件' }).getByRole('button')).toBeFocused()
+  await sheet.keyboard.press('ArrowDown')
+  await expect(sheet.getByRole('rowheader', { name: '案件 0', exact: true })).toBeFocused()
+  await sheet.keyboard.press('Control+End')
+  await expect(sheet.locator('tr[data-record="d3999"] [data-cell="m11"]')).toBeFocused()
+  await expect(sheet.locator('tr[data-record="d3999"] [data-cell="m11"]')).toBeInViewport({ ratio: 0.9 })
+  await sheet.keyboard.press('Home')
+  await sheet.keyboard.press('ArrowRight')
+  await sheet.keyboard.press('Enter')
+  await expect(sheet.getByLabel('案件 3999のメモ')).toBeFocused()
+  await sheet.keyboard.type('x')
+  await sheet.keyboard.press('ArrowLeft')
+  await expect(sheet.getByLabel('案件 3999のメモ')).toBeFocused()
+  await sheet.keyboard.press('Escape')
+  await expect(sheet.locator('tr[data-record="d3999"] [data-cell="memo"]')).toBeFocused()
+  await sheet.keyboard.press('ArrowRight')
+  await sheet.keyboard.press('ArrowRight')
+  await sheet.keyboard.press('Enter')
+  expect(await sheet.evaluate(() => window.pressed)).toEqual(['d3999 v1'])
+  expect(await sheet.locator('.acb-ui-table [tabindex="0"]').count()).toBe(1)
+})
+
+test('文字の大きさ・行の高さ・列の幅は、囲みの値だけで変わり、下の端まで見られる', async ({ sheet }) => {
+  await bigTable(sheet, 1000)
+  await sheet.addStyleTag({ content: '#app { --acb-text: 22px; --acb-row: 60px; --acb-col-month: 150px; }' })
+  await sheet.evaluate(() => window.t.set(window.t.rows))
+  await frames(sheet)
+  const cell = drawnRows(sheet).nth(2).locator('[data-cell="m3"]')
+  expect(await cell.evaluate(n => getComputedStyle(n).fontSize)).toBe('22px')
+  const size = await cell.boundingBox()
+  expect(Math.round(size!.height)).toBe(60)
+  expect(Math.round(size!.width)).toBeGreaterThanOrEqual(150)
+  await box(sheet).evaluate(n => { n.scrollTop = n.scrollHeight })
+  await expect(sheet.getByRole('rowheader', { name: '案件 999', exact: true })).toBeInViewport()
+  expect(await box(sheet).evaluate(n => Math.abs(n.scrollHeight - 60 * 1000))).toBeLessThan(200)
+})
+
+test('長い文を折り返す表（wrap）は全部の行を描き、空の表は文を出す', async ({ sheet }) => {
+  await bigTable(sheet, 300, { wrap: true, empty: '案件がまだありません。' })
+  await expect(drawnRows(sheet)).toHaveCount(300)
+  await sheet.evaluate(() => window.t.set([]))
+  await expect(sheet.getByText('案件がまだありません。')).toBeVisible()
+})
+
+test('id のない行・同じ id・同じ列の名前は、何を直すかを言って止まる', async ({ sheet }) => {
+  const said = await sheet.evaluate(() => {
+    const t = window.acbUi.table({ label: '表', columns: [{ key: 'a', label: 'A' }] })
+    return [() => t.set([{}]), () => t.set([{ id: 1 }, { id: 1 }]), () => window.acbUi.table({ label: '表', columns: [{ key: 'a' }, { key: 'a' }] })].map(run => { try { run(); return '' } catch (e) { return (e as Error).message } })
+  })
+  expect(said[0]).toContain('id')
+  expect(said[1]).toContain('id')
+  expect(said[2]).toContain('key')
+})
