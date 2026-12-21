@@ -151,6 +151,7 @@ export function handsProblems(hands: PluginHands | undefined, owned: Readonly<Re
       for (const f of c.fields) {
         if (!Object.prototype.hasOwnProperty.call(def.fields, f) || def.fields[f].source !== 'server') errors.push(`${where}の create の fields: 「${f}」は型のサーバーの欄ではありません`)
         else if (isMoneyField(def, f)) errors.push(`${where}の create の fields: 「${f}」はお金の欄です。承認のお願いを通してだけ書けます`)
+        else if (def.fields[f].onCreate) errors.push(`${where}の create の fields: 「${f}」は作る時に入れられない欄です（型の on_create: refuse）`)
         else if (h.fields !== null && !h.fields.includes(f)) errors.push(`${where}の create の fields: 「${f}」は渡す欄（fields）にありません`)
       }
       for (const l of c.links) {

@@ -4,9 +4,9 @@ version: 1
 storage: server
 fields:
   title:       { label: 名前, kind: text, source: file }
-  limit:       { label: OK なしで買える金額, kind: number, source: server }
-  approver:    { label: OK を出す人, kind: person, source: server }
-  coordinator: { label: 担当, kind: person, source: server }
+  limit:       { label: OK なしで買える金額, kind: number, source: server, on_create: refuse }
+  approver:    { label: OK を出す人, kind: person, source: server, on_create: refuse }
+  coordinator: { label: 担当, kind: person, source: server, on_create: refuse }
 states: [draft, active, retired]
 state_labels: { draft: 準備中, active: 使っている, retired: 使うのをやめた }
 initial: draft
@@ -20,3 +20,4 @@ actions:
 # 購入の決まり
 
 会社ごとの数字と人をここに1件だけ持つ。使われるのは、承認者が「この決まりを使う」を押した1件だけ。
+金額と人は、作る時には入れられず、承認者が操作で入れる。

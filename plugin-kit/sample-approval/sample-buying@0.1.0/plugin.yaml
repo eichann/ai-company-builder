@@ -15,7 +15,7 @@ roles:
 hands:
   bridge:
     purchase:
-      # approved_amount is not in `create`: the evidence of the OK is written by `approve` only.
+      # approved_amount cannot be in `create` (`on_create: refuse`): only `approve` writes it.
       create: { fields: [assignee, requested_by, approver, amount, level], place: company }
     order_rule: {}
 

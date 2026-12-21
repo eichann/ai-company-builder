@@ -12,11 +12,11 @@ type Part = 'text' | 'quote' | 'speaker'
 const RETENTION: Readonly<Record<Part, RetentionClass>> = { text: 'standard', quote: 'incoming_3y', speaker: 'incoming_3y' }
 
 interface DbRow {
-  id: string; record_id: string; read_version: number; doc_version: string; read_by: string; created_at: string; hidden_at: string | null
+  id: string; record_id: string; read_version: number; doc_version: string; read_by: string; created_at: string; hidden_at: string | null; hidden_by: string | null
   text_content: string; quote_content: string; speaker_content: string | null
   text: string | null; quote: string | null; speaker: string | null
 }
-const SELECT = `SELECT f.id, f.record_id, f.read_version, f.doc_version, f.read_by, f.created_at, f.hidden_at, f.text_content, f.quote_content, f.speaker_content,
+const SELECT = `SELECT f.id, f.record_id, f.read_version, f.doc_version, f.read_by, f.created_at, f.hidden_at, f.hidden_by, f.text_content, f.quote_content, f.speaker_content,
     t.text AS text, q.text AS quote, s.text AS speaker
   FROM meeting_findings f
   LEFT JOIN record_contents t ON t.company_id = f.company_id AND t.id = f.text_content AND t.record_id = f.record_id
@@ -26,7 +26,7 @@ const SELECT = `SELECT f.id, f.record_id, f.read_version, f.doc_version, f.read_
 
 const rowOf = (r: DbRow): MeetingFindingRow => ({
   id: r.id, recordId: r.record_id, readVersion: r.read_version, docVersion: r.doc_version, readBy: r.read_by, createdAt: r.created_at,
-  text: r.text, quote: r.quote, speaker: r.speaker, hiddenAt: r.hidden_at,
+  text: r.text, quote: r.quote, speaker: r.speaker, hiddenAt: r.hidden_at, hiddenBy: r.hidden_by,
   contentIds: [r.text_content, r.quote_content, r.speaker_content].filter((x): x is string => x !== null),
 })
 
@@ -56,6 +56,14 @@ export function sqliteMeetingFindingsRepository(conn: Database.Database, company
     find(id) {
       const r = conn.prepare(`${SELECT} AND f.id = ?`).get(companyId, id) as DbRow | undefined
       return r ? rowOf(r) : null
+    },
+    hide(ids, by, at) {
+      conn.prepare('UPDATE meeting_findings SET hidden_at = ?, hidden_by = ? WHERE company_id = ? AND hidden_at IS NULL AND id IN (SELECT value FROM json_each(?))')
+        .run(at, by, companyId, JSON.stringify(ids))
+    },
+    putBack(ids, by) {
+      conn.prepare('UPDATE meeting_findings SET hidden_at = NULL, hidden_by = NULL WHERE company_id = ? AND hidden_by = ? AND id IN (SELECT value FROM json_each(?))')
+        .run(companyId, by, JSON.stringify(ids))
     },
   }
 }

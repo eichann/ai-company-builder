@@ -1,7 +1,7 @@
 // Over ~300 lines on purpose: the card's presses and a 案件's やること shown beside it share the card's read and reload.
 import { FEATURE_OFF_DETAIL, FEATURE_OFF_NOTE } from '../../../../../shared/core/features'
 import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../../../../shared/core/type-retirement'
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
 import type { MakePrivateOffer, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
 import { CALM, ONLY_YOU, SET_ASIDE_WORDS } from '../../../../shared/thing-words'
@@ -13,7 +13,6 @@ import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { SeenBy } from '../../../shared/ui/ThingIcon'
 import { Chip, FieldsFold, HistoryFold, RecordPage } from '../../../shared/ui/RecordPage'
 import { ProjectParticipants } from './ProjectParticipants'
-import { MakePrivateDialog } from './MakePrivateDialog'
 import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
 import { ShareWider } from '../../../shared/ui/ShareWider'
 import { ownOnlyLinked, shareWithLinked, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
@@ -34,6 +33,9 @@ import { unlinkTypedFile } from '../../../shared/ipc/drive-links'
 import { droppedText, driveFilesNote, mayCarryLink } from '../../../../shared/drive-links'
 import type { TaskDriveLinkOptions } from '../../../../shared/tasks'
 import type { LinkedGroupExtra, LinkedRow } from '../../../shared/ui/LinkedColumn'
+
+// Read when 「非公開にする」 is pressed.
+const MakePrivateDialog = lazy(() => import('./MakePrivateDialog').then(m => ({ default: m.MakePrivateDialog })))
 
 interface Props {
   companyId: string
@@ -273,13 +275,13 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     : null
   const word = card.record.typeLabel || 'プロジェクト'
   const makePrivateDialog = privateOffer && makingPrivate && onMakePrivate && card.version !== undefined
-    ? <MakePrivateDialog title={card.record.title} word={word} offer={privateOffer} onClose={() => setMakingPrivate(false)}
+    ? <Suspense fallback={null}><MakePrivateDialog title={card.record.title} word={word} offer={privateOffer} onClose={() => setMakingPrivate(false)}
       onConfirm={async () => {
         const failure = await onMakePrivate({ id: card.record.id, title: card.record.title, version: card.version!, word }, privateOffer)
         if (!failure) changed('参加者だけが見られるようにしました', null)
         else reload()
         return failure
-      }} />
+      }} /></Suspense>
     : null
   // 「部署・全社に出す」 from the 「あなただけ」 badge (records.md "Owner-only records"): a まとまり or a 決めたこと the AI made for
   // the member alone. Its linked records of the member's alone follow only when chosen (off at first); each is its own share.

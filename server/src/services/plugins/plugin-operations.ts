@@ -221,7 +221,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const b = isObj(body) ? body : null
       if (!b) return refuse('bad-request', 'The body must be an object')
       const input = recordInput(plugin, op, b)
-      if (!input.ok) return refuse('bad-request', input.error, { code: 'BAD_VALUE', ...(input.errors ? { errors: input.errors } : {}) })
+      if (!input.ok) return refuse('bad-request', input.error, { code: input.code ?? 'BAD_VALUE', ...(input.errors ? { errors: input.errors } : {}) })
       const noted = noteOf(b, op, actor)
       if (!noted.ok) return noted.refusal
       const policy = createPolicy(plugin, operation, op)

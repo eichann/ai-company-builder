@@ -3,7 +3,7 @@
 // message body. Links out go to Google / Slack, where the member's own permission decides. Pure.
 import type { RecordSummary } from '../../shared/types/records'
 import type { AiRunView } from '../../shared/types/ai-runs'
-import { actionWho, type TypeDefinition } from '../../shared/core/record-types'
+import { actionWho, mayLeaveOut, reaches, type FieldKind, type TypeDefinition } from '../../shared/core/record-types'
 import { connectorAppLinkFor } from '../../shared/core/builtin-connectors'
 import type { ViewersLabel } from '../../shared/types/viewers'
 import { personInWhoOrFallback, recordActionChoices } from './record-actions'
@@ -91,8 +91,13 @@ export interface BundleDetailView {
 export interface BundleActionArg {
   name: string
   label: string
-  kind: 'person' | 'date' | 'text'
+  kind: 'person' | 'date' | 'datetime' | 'text' | 'number' | 'choice' | 'boolean'
+  /** The record's value now, as its stored text (a number or yes / no too). */
   value: string | null
+  /** A choice's options, by the type's own labels. */
+  options?: Array<{ value: string; label: string }>
+  /** The type lets it be left out: empty or as it was, it is not sent and the field stays. */
+  optional?: true
 }
 
 /** One action of a 案件・プロジェクト's type the member may run from its state now. */
@@ -106,7 +111,45 @@ export interface BundleAction {
   /** `note: optional` on an action that ends it: a reason may be given (「やめる理由（なくてもかまいません）」). */
   noteOffered: boolean
   args: BundleActionArg[]
+  /** It only sets fields (no state change): with every argument left out there is nothing to press for. */
+  onlySets: boolean
+  /** What it asks for that this card has no input for (by label): shown, not pressable, with the reason — never dropped silently. */
+  cannotAsk?: string[]
 }
+
+/** An argument's value now as its input shows it: a day, a local time, else the text. */
+export function bundleArgShown(arg: BundleActionArg): string {
+  const v = arg.value ?? ''
+  if (arg.kind === 'date') return v.slice(0, 10)
+  if (arg.kind !== 'datetime' || Number.isNaN(Date.parse(v))) return v
+  const at = new Date(v)
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
+/**
+ * What a press sends from the inputs: every required argument, and of the ones that may be left out only those filled
+ * with something else than what they hold now. Null: not to be pressed yet (a required one is empty, or nothing would change).
+ */
+export function bundleArgsToSend(action: Pick<BundleAction, 'args' | 'onlySets'>, values: Readonly<Record<string, string>>): Record<string, string | number | boolean> | null {
+  const args: Record<string, string | number | boolean> = {}
+  for (const x of action.args) {
+    const v = (values[x.name] ?? '').trim()
+    if (v === '') {
+      if (!x.optional) return null
+      continue
+    }
+    if (x.kind === 'number' && !Number.isFinite(Number(v))) return null
+    // Untouched: what is stored goes, not the shorter form the input shows (a time's seconds, a day's time).
+    const untouched = x.value !== null && (v === bundleArgShown(x).trim() || (x.kind === 'number' && Number(v) === Number(x.value)))
+    if (untouched && x.optional) continue
+    if (untouched && (x.kind === 'date' || x.kind === 'datetime')) { args[x.name] = x.value as string; continue }
+    args[x.name] = x.kind === 'number' ? Number(v) : x.kind === 'boolean' ? v === 'true' : x.kind === 'datetime' ? new Date(v).toISOString() : v
+  }
+  return action.onlySets && action.args.length > 0 && Object.keys(args).length === 0 ? null : args
+}
+
+/** Why an action of the card is shown but not pressable (`cannotAsk`). */
+export const bundleCannotAskHint = (labels: readonly string[]): string => `「${labels.join('」「')}」は、この画面では入れられません`
 
 export interface BundleActions {
   main: BundleAction | null
@@ -133,7 +176,7 @@ const TILE_KIND: Record<BundleTileField, BundleActionArg['kind']> = { purpose: '
  * required, ends nothing): pressed, the tile turns into its editor in place. Anything else stays in 「…」.
  */
 export function bundleTileAction(actions: BundleActions | undefined, field: BundleTileField): BundleAction | null {
-  return actions?.more.find(a => !a.ends && !a.noteRequired && a.args.length === 1 && a.args[0].name === field && a.args[0].kind === TILE_KIND[field]) ?? null
+  return actions?.more.find(a => !a.ends && !a.noteRequired && !a.cannotAsk && a.args.length === 1 && a.args[0].name === field && a.args[0].kind === TILE_KIND[field]) ?? null
 }
 
 /** 「…」's actions: those not corrected in a tile. */
@@ -147,7 +190,10 @@ export function bundleDoneWords(a: Pick<BundleAction, 'action' | 'title'>, type:
   return (type === 'project' ? BUNDLE_DONE[a.action] : undefined) ?? `「${a.title}」にしました`
 }
 
-const BUNDLE_ARG_KINDS: Record<string, BundleActionArg['kind']> = { person: 'person', date: 'date', text: 'text', long_text: 'text' }
+/** The kinds the card has an input for; an argument of another one (a record, tags) is said, not hidden (`cannotAsk`). */
+const BUNDLE_ARG_KINDS: Partial<Record<FieldKind, BundleActionArg['kind']>> = {
+  person: 'person', date: 'date', datetime: 'datetime', text: 'text', long_text: 'text', number: 'number', choice: 'choice', boolean: 'boolean',
+}
 
 /**
  * The actions of a 案件・プロジェクト the member may press (owner FB #30): any type implementing
@@ -165,21 +211,36 @@ export function bundleActionsOf(def: Pick<TypeDefinition, 'actions' | 'fields' |
   const offered: BundleAction[] = recordActionChoices(def as TypeDefinition, state).flatMap(c => {
     const a = def.actions[c.action]
     if (c.links.length > 0 || (a.who.length === 1 && a.who[0] === 'ai')) return []
+    // Only from the plugin's own screen (`via` without `screen`): the server refuses it here.
+    if (!reaches(a, { from: 'core', by: 'person' })) return []
     // The type's `who_fallback` too (project v2: 責任者を替える on one without a 責任者, owner FB #34).
     if (!personInWhoOrFallback(a, actionWho(a, fields), def, fields, me)) return []
     const args: BundleActionArg[] = []
+    const cannotAsk: string[] = []
+    const leftOut: string[] = []
     for (const [name, kind] of Object.entries(a.args)) {
       const shown = BUNDLE_ARG_KINDS[kind]
-      if (!shown) return []
+      const label = def.fields[name]?.label ?? name
+      const optional = mayLeaveOut(a, name)
+      // One that may be left out simply is; the rest of the action still works.
+      if (!shown) { (optional ? leftOut : cannotAsk).push(label); continue }
       const now = fields[name]
-      args.push({ name, label: def.fields[name]?.label ?? name, kind: shown, value: typeof now === 'string' && now ? now : null })
+      const value = typeof now === 'string' && now ? now : typeof now === 'number' || typeof now === 'boolean' ? String(now) : null
+      const f = def.fields[name]
+      args.push({
+        name, label, kind: shown, value,
+        ...(shown === 'choice' ? { options: (f?.options ?? []).map(o => ({ value: o, label: f?.optionLabels?.[o] ?? o })) } : {}),
+        ...(optional ? { optional: true as const } : {}),
+      })
     }
+    // Nothing left to fill in, and it does nothing else.
+    if (args.length === 0 && a.to === null) cannotAsk.push(...leftOut)
     const ends = !finished && a.to !== null && def.final.includes(a.to)
-    return [{ action: c.action, title: c.title, ends, noteRequired: c.noteRequired, noteOffered: ends && a.note === 'optional', args }]
+    return [{ action: c.action, title: c.title, ends, noteRequired: c.noteRequired, noteOffered: ends && a.note === 'optional', args, onlySets: a.to === null, ...(cannotAsk.length > 0 ? { cannotAsk } : {}) }]
   })
   if (offered.length === 0) return null
   // One press, no window: an action with nothing to fill in.
-  const plain = (a: BundleAction) => a.args.length === 0 && !a.noteRequired
+  const plain = (a: BundleAction) => a.args.length === 0 && !a.noteRequired && !a.cannotAsk
   const bringsBack = (a: BundleAction) => { const to = def.actions[a.action].to; return to !== null && !def.final.includes(to) }
   const main = offered.find(a => plain(a) && (finished ? bringsBack(a) : a.ends)) ?? null
   const needsPeople = offered.some(a => a.args.some(x => x.kind === 'person'))

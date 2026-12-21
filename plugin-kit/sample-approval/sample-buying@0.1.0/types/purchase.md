@@ -13,7 +13,7 @@ fields:
   approver:        { label: OK を出す人, kind: person, source: server }
   amount:          { label: 金額, kind: number, source: server }
   level:           { label: OK の要否, kind: choice, source: server, options: [standard, over], option_labels: { standard: 要らない, over: 要る } }
-  approved_amount: { label: OK が出た金額, kind: number, source: server }
+  approved_amount: { label: OK が出た金額, kind: number, source: server, on_create: refuse }
   order_text:      { label: 注文の文, kind: long_text, source: server }
 states: [checking, waiting_ok, writing, ready, ordered, stopped]
 state_labels: { checking: 金額を確かめる, waiting_ok: OK を待つ, writing: 注文の文を用意する, ready: 確かめて注文する, ordered: 注文した, stopped: やめた }
@@ -28,10 +28,13 @@ actions:
   # A person's action above the AI's: the sample company reaches 「ready」 by the first one that leads there.
   write_myself: { label: 自分で書く, from: [writing], to: ready, who: [assignee], hand_to: assignee, via: [screen, plugin] }
   save_text: { label: 下書きを残す, from: [writing], to: ready, who: [ai], args: { order_text: long_text }, hand_to: assignee, via: [screen, run] }
+  # The AI's way out: with none, the record stays 「writing」 and the app does the step again later.
+  cannot_write: { label: 書けずに担当へ戻す, from: [writing], to: checking, who: [ai], note: required, hand_to: assignee, via: [screen, run] }
   mark_ordered: { label: 注文した, from: [ready], to: ordered, who: [assignee], via: [screen, plugin] }
   stop: { label: やめる, from: [checking, waiting_ok, writing, ready], to: stopped, who: [assignee], note: optional, via: [screen, plugin] }
 ---
 # 備品の購入
 
 買いたい物1件。高いもの（OK の要否が「要る」）は、購入の承認者が OK を出すまで先へ進めない。
-OK の証拠は欄の値ではなく「承認者だけの操作で状態が進んだこと」で、履歴に人と日時が残る。
+OK の証拠は「承認者だけの操作で状態が進んだこと」で、履歴に人と日時が残る。OK が出た金額は、作る時には入れられない。
+AI が書けないときは、理由を書いて「金額を確かめる」に戻す。

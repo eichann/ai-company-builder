@@ -1111,6 +1111,9 @@ export function checkTypeFile(name: string, text: string): TypeParseResult {
   const r = parseTypeFile(name, text)
   if (!r.ok) return r
   const problems = serviceMachineProblems(r.definition)
+  // The core's own services make the core's records with values a person or an AI gave them, past the create that reads the mark.
+  const marked = Object.prototype.hasOwnProperty.call(CORE_TYPE_FILES, name) ? Object.entries(r.definition.fields).filter(([, f]) => f.onCreate).map(([n]) => n) : []
+  if (marked.length > 0) problems.push(`欄「${marked.join('」「')}」: ACB の標準の型の欄には on_create を書けません（会社で足した型と、プラグインの型の欄に書けます）`)
   return problems.length > 0 ? { ok: false, errors: problems } : r
 }
 

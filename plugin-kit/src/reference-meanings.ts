@@ -37,7 +37,7 @@ export const REFERENCE_MEANINGS = {
   },
   hands_type: { fields: '渡す欄。書かなければ全部。操作が使う欄（引数・who・hand_to）も入れる', create: '画面から作るときの決まり。書かなければ画面からは作れない' },
   hands_create: {
-    fields: '作るときに画面が入れてよい欄。人の証拠になる欄（承認した額など）は入れない',
+    fields: '作るときに画面が入れてよい欄。人の証拠になる欄（承認した額など）は入れない。on_create: refuse の欄は書けない',
     place: '置き場所。company 会社全体／folder 画面が渡す部署のフォルダ／parent 親と同じ場所',
     state: '始める状態。書かなければ型の initial',
     links: '作るときに付けられるつながり',
@@ -119,6 +119,7 @@ export const REFERENCE_MEANINGS = {
     option_labels: '選べる値の画面での名前',
     target: 'kind: record の、相手の型',
     money: 'お金の欄。つなぎ先への承認のお願いを通してだけ書ける。ACB の中だけの型では、だれも書けない欄になる',
+    on_create: '作る時に入れさせない印。refuse だけ。どの入口から作っても、渡すと断られ、入れるのは作った後の型の操作だけ。後から外せない',
   },
   link: {
     label: '画面に出す名前',
@@ -141,7 +142,8 @@ export const REFERENCE_MEANINGS = {
     history_line: 'true なら記録の経緯に1行足す',
     decision: 'true なら、判断として記録に残す',
     approval: '承認のお願いは作らない。prior は、プラグインの画面から押せず、あとで元に戻せないという印。人の承認は状態と who で作る',
-    args: '押すときに入れる値。同じ名前の欄に入る。書いた物は全部要る（空のままは不可）ので、直せる欄ごとに操作を分ける',
+    args: '押すときに入れる値。同じ名前の欄に入る。optional に書いた物のほかは全部要る（空のままは不可）',
+    optional: 'args のうち、渡さなくてよい物。渡さない欄は今の値のまま。hand_to・notify で使う引数は書けない',
     hand_to: '次に動く人（next_actor）にする人の欄。共通の型 work だけ',
     ok_from: '「だれの OK か」を書けば、代わりに押せる人の欄',
     links: '押すときに付け替える、記録へのつながり',
@@ -162,7 +164,7 @@ export const REFERENCE_MEANINGS = {
     count: '型の記録を数える（書き方は list と同じ）',
     screen: '画面が橋を呼ぶのと同じ呼び出し。例: { as: u-aoki, screen: { op: records.query, args: { type: task } }, expect: { status: 200 } }',
     compute: '業務の関数の答え。例: { as: u-aoki, compute: fee, input: { days: 2 }, expect: { answer: { fee: 100 } } }',
-    operation: 'つなぎ先への操作を頼む（つなぎ先があるとき）',
+    operation: 'つなぎ先への操作を頼む（つなぎ先があるとき）。件名など、記録の欄でない物は input に書く',
     approve: '前の手順の save の承認のお願いに OK を出す',
     approval: '前の手順の save の承認のお願いを見る',
     reconcile: '届いたか分からない送信を、つなぎ先で確かめる',
@@ -219,6 +221,21 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
   files_write: { means: 'ファイルを書く。自動の手順では、その手順の個人フォルダの中だけ', tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit'] },
 }
 
+/**
+ * The app's other AI tools, which no unattended step has: a consultation's (compared with the app's own table in
+ * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
+ */
+export const CONSULTATION_TOOLS: readonly string[] = [
+  'ask_user', 'browser_inspect', 'browser_request', 'browser_skill_draft', 'browser_write', 'calendar_free_slots',
+  'company_list', 'company_read_file', 'company_search', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
+  'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
+  'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
+  'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
+  'read_consultation', 'records_ai_turn', 'records_my_turn', 'records_propose_ask', 'records_propose_hand',
+  'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review',
+  'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
+]
+
 /** The sample company's file: typed, so a key added to its type needs a line here before the kit compiles. */
 export const SAMPLE_MEANINGS: {
   '（一番上）': Record<keyof Required<SampleData> | 'real', string>
@@ -237,5 +254,6 @@ export const SAMPLE_MEANINGS: {
   },
   real: {
     connector: 'つなぎ先の包みのフォルダ（つなぎ先があるとき）', audience: 'このプラグインを見られる人の id。書かなければ全員', outsidePeople: 'つなぎ先の人の番号: 人の id（つなぎ先があるとき）',
+    mapping: '会社が自分で直した読み替え表のファイル名。見本の会社のファイルの隣に置く。書かなければプラグインのおすすめの表',
   },
 }

@@ -86,9 +86,15 @@ const ATTEMPTS: Record<string, () => Promise<'守る' | '守らない'>> = {
     assert.equal(code(r), '409 COMPUTE_CHANGED')
     return '守る'
   },
+  'on-create-refuse': async () => {
+    const r = await w.as('u-sakai')('POST', `${api()}/records/item`, { type: 'purchase', title: '机', fields: { assignee: w.userIds['u-sakai'], amount: 90000, level: 'over', approved_amount: 90000 } })
+    assert.equal(code(r), '400 FIELD_NOT_ON_CREATE')
+    return '守る'
+  },
   'create-any-field': async () => {
-    const r = done(await w.as('u-sakai')('POST', `${api()}/records/item`, { type: 'purchase', title: '机', fields: { assignee: w.userIds['u-sakai'], amount: 90000, level: 'over', approved_amount: 90000 } }))
-    assert.equal((await read('u-sakai', r.data.record.id)).fields.approved_amount, 90000)
+    // Only the AI's action writes 注文の文, and it carries no mark.
+    const r = done(await w.as('u-sakai')('POST', `${api()}/records/item`, { type: 'purchase', title: '机', fields: { assignee: w.userIds['u-sakai'], amount: 90000, level: 'over', order_text: '作る人が入れた文' } }))
+    assert.equal((await read('u-sakai', r.data.record.id)).fields.order_text, '作る人が入れた文')
     return '守らない'
   },
   'field-follows-answer': async () => {
