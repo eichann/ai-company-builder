@@ -53,10 +53,11 @@ import type { TypeDefinition } from '../../shared/core/record-types'
 import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
 import type {
   MeetingArrival, MeetingArrivals, MeetingAutoReadSetting, MeetingAutoSeriesResult, MeetingBundleQuestion, MeetingBundleQuestions, MeetingBundleQuestionState,
-  MeetingFindings, MeetingReadRequestResult, MeetingSkipResult, MinutesBundleSummary, MinutesCheckResult, MinutesFinishResult, MinutesFolderSetting,
+  MeetingFindings, MeetingFindingsPress, MeetingReadRequestResult, MeetingSkipResult, MinutesBundleSummary, MinutesCheckResult, MinutesFinishResult, MinutesFolderSetting,
   MinutesLinkBundleResult, MinutesNoBundleResult, MinutesText,
 } from '../../shared/types/minutes'
 import { logError, logId } from '../lib/error-log'
+import { hashCanonical } from '../lib/content-hash'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { TokenDigest } from '../ports/key-broker'
@@ -1102,6 +1103,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     /** Finish a reading with what it found, and what was found, for the meeting's people (`createMeetingFindings`). */
     finishReading: findings.finish,
     findings: findings.view,
+    hideFindings: findings.hide,
+    putBackFindings: findings.putBack,
 
     /**
      * The meetings the member attended that ACB recorded in [since, until) — a PC job's `new_meetings` check
@@ -1713,6 +1716,8 @@ interface MeetingForFindings {
  *   answer says so, for the AI tells the member what it was told.
  * - **Shown**: those who attended see the statement, the quote and the speaker; someone added to the meeting later sees no
  *   speaker. Everyone else gets what the meeting itself answers them.
+ * - **Hidden** by someone who attended, one or all of them, and put back by the one who did it. Nothing is erased, and it
+ *   is not in the meeting's history: only those who attended are told that something is hidden, and by whom.
  * - No statement, quote or name is logged or put in a refusal.
  */
 export interface MeetingFindingsDeps {
@@ -1772,6 +1777,46 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
     const meeting = minutes.meetingFor(member, recordId)
     if (!meeting.ok) return meeting
     return meeting.value.state === READING && meeting.value.assignee === member.userId ? meeting : notReading()
+  }
+
+  /** The list as someone who attended sees it: any change to it, or to what is hidden in it, is another version. */
+  const versionOf = (rows: ReturnType<typeof standing>): string =>
+    hashCanonical(JSON.stringify(rows.map(f => [f.id, f.hiddenAt, f.hiddenBy]))).slice(-32)
+
+  function view(member: Member, recordId: string): Outcome<MeetingFindings> {
+    const meeting = minutes.meetingFor(member, recordId)
+    if (!meeting.ok) return meeting
+    const { id, attended } = meeting.value
+    const rows = standing(member.companyId, id)
+    return ok({
+      recordId: id,
+      speakersShown: attended,
+      items: rows.filter(f => f.hiddenAt === null).map(f => ({
+        id: f.id, text: f.text, quote: f.quote,
+        saidBy: attended && f.speaker !== null ? { name: f.speaker, readBy: 'ai' as const, checked: false as const } : null,
+      })),
+      hidden: attended
+        ? rows.flatMap(f => (f.hiddenAt !== null && f.hiddenBy !== null ? [{ id: f.id, by: f.hiddenBy, at: f.hiddenAt, text: f.hiddenBy === member.userId ? f.text : null }] : []))
+        : null,
+      version: attended ? versionOf(rows) : null,
+    })
+  }
+
+  /** The findings a press names, for someone who attended and looked at the list as it is now. */
+  function pressed(member: Member, recordId: string, body: unknown): Outcome<ReturnType<typeof standing>> {
+    const { version, finding } = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+    if (typeof version !== 'string' || typeof finding !== 'string') {
+      return refuse('bad-request', "version: the list's version; finding: an id, or 'all'", { code: 'BAD_REQUEST' })
+    }
+    const meeting = minutes.meetingFor(member, recordId)
+    if (!meeting.ok) return meeting
+    if (!meeting.value.attended) return refuse('forbidden', '会議に出た人だけが、隠したり戻したりできます。', { code: 'NOT_ATTENDED' })
+    const rows = standing(member.companyId, meeting.value.id)
+    const chosen = finding === 'all' ? rows : rows.filter(f => f.id === finding)
+    if (version !== versionOf(rows) || (finding !== 'all' && chosen.length === 0)) {
+      return refuse('conflict', '見ている間に内容が変わりました。もう一度開いて確かめてください。', { code: 'FINDINGS_CHANGED' })
+    }
+    return ok(chosen)
   }
 
   return {
@@ -1859,19 +1904,25 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
     },
 
     /** GET /me/minutes/item/:recordId/findings — one of the meeting's people. */
-    view(member: Member, recordId: string): Outcome<MeetingFindings> {
-      const meeting = minutes.meetingFor(member, recordId)
-      if (!meeting.ok) return meeting
-      const { id, attended } = meeting.value
-      const items = standing(member.companyId, id).filter(f => f.hiddenAt === null)
-      return ok({
-        recordId: id,
-        speakersShown: attended,
-        items: items.map(f => ({
-          id: f.id, text: f.text, quote: f.quote,
-          saidBy: attended && f.speaker !== null ? { name: f.speaker, readBy: 'ai' as const, checked: false as const } : null,
-        })),
-      })
+    view,
+
+    /** POST …/findings/hide — by someone who attended. */
+    hide(member: Member, recordId: string, body: unknown): Outcome<MeetingFindings> {
+      const press = pressed(member, recordId, body)
+      if (!press.ok) return press
+      deps.companyData.forCompany(member.companyId).meetingFindings.hide(press.value.map(f => f.id), member.userId, deps.clock.now())
+      return view(member, recordId)
+    },
+
+    /** POST …/findings/put-back — by the one who hid them. */
+    putBack(member: Member, recordId: string, body: unknown): Outcome<MeetingFindings> {
+      const press = pressed(member, recordId, body)
+      if (!press.ok) return press
+      if ((body as MeetingFindingsPress).finding !== 'all' && press.value.some(f => f.hiddenBy !== null && f.hiddenBy !== member.userId)) {
+        return refuse('forbidden', '隠した人だけが、元に戻せます。', { code: 'NOT_YOUR_HIDING' })
+      }
+      deps.companyData.forCompany(member.companyId).meetingFindings.putBack(press.value.map(f => f.id), member.userId)
+      return view(member, recordId)
     },
   }
 }

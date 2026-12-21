@@ -4,6 +4,9 @@
 見本の会社、画面のテスト（test-ui）、本物のサーバーの上の使い捨てのテスト会社（preview --real / test）が入っています。
 コマンドの一覧は `src/cli.ts` の先頭にあります。
 
+**使い方はこの README が正です。** プラグインのリポジトリの README と CLAUDE.md（雛形 `templates/plugin-repo/`）には、
+そのリポジトリだけの決まり（置き場所・版・承認・見本の名前）を書き、コマンドや橋の使い方はここを指します。
+
 ## 始め方: 2つの見本
 
 ```bash
@@ -17,6 +20,7 @@ node plugin-kit/bin/acb-kit.mjs create <id> --kind connector --label 名前 --di
 | `connector`（既定） | `sample/sample-corporate-sales@0.1.0`（見本の法人営業） | つなぎ先の記録を使う。手順・承認の要るお金・練習用のつなぎ先つき |
 
 `preview --real`・`test`・`inspect`・`export-demo` は、どちらの形でも動きます。
+どちらも画面は `ui.bridge: 1` で始まります。件数・作成・業務の関数を使うときは、下の節を見て 2 か 3 に上げます。
 
 - つなぎ先のある形: 見本データの `real.connector` に練習用のつなぎ先を書きます。記録は本体の取り込みで作られます。
 - ACB の中だけの形: `real` の欄は要りません。記録は本体の「作る」で1件ずつ作られ（同じ名前の記録があってもかまいません）、
@@ -41,6 +45,29 @@ node ../core/plugin-kit/bin/acb-kit.mjs check   <id>@0.1.0 --strict
 node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --specs tests/ui
 ```
 
+確かめる順番は、速いものからです。
+
+| コマンド | 分かること | 分からないこと |
+|---|---|---|
+| `check <版> --strict` | 宣言と画面の書き方。直すところ・確かめるところが 0 か（CI と同じ） | 動くかどうか |
+| `preview <版>` / `--serve` | 状態ごとに次に動く人 / 画面の見た目（偽の橋） | 本物の権限・承認 |
+| `compute <版>` | 業務の関数の答え（受け入れのケースの compute の手順。サーバーなし） | 記録を途中で動かすケースの答え（`test` で見ます） |
+| `test-ui <版> --specs tests/ui` | 画面がエラーなく開き、書いたとおりに動くか | 本物の権限・承認 |
+| `test <版>` | 受け入れのケース（だれが見られる・押せる・断られる）。本物のサーバーの使い捨てのテスト会社 | 画面の見た目 |
+| `preview <版> --real` | テスト会社を動かしたままにし、別の端末から人として呼ぶ | 本物のアプリの画面・AI の実行 |
+
+テスト会社（`preview --real`）が動いている間に、別の端末から:
+
+```bash
+node ../core/plugin-kit/bin/acb-kit.mjs real call <人> POST /api/companies/{company}/records/query '{"type":"<型>"}'
+node ../core/plugin-kit/bin/acb-kit.mjs real call <人> GET  /api/companies/{company}/records/item/{record:<見本の id>}
+node ../core/plugin-kit/bin/acb-kit.mjs inspect --as <人>    # その人から見た型・操作・役割・AI ができること
+node ../core/plugin-kit/bin/acb-kit.mjs real reset           # 最初の状態に戻す
+```
+
+会社が使っているプラグインを直す前には、仕事が変わる人として `inspect` を見ます
+（本物のサーバーなら `ACB_KIT_COOKIE=… acb-kit inspect --server <url> --company <id>`）。その人に見えるものだけが出ます。
+
 プラグインのリポジトリには `"type": "module"` だけの `package.json` を置きます（雛形にあります）。
 fixtures が ES module なので、これがないと tests/ui を読めません。
 
@@ -51,6 +78,29 @@ fixtures が ES module なので、これがないと tests/ui を読めませ�
   `// acb-kit ops: records.query, records.act`。書いた操作を橋の操作と照らし、案内は出ません。
   書かないときは、確かめられない呼び出しをファイルごとに1回だけ案内します。
   `Object.prototype.hasOwnProperty.call(…)` のような橋でない `call` は数えません。
+- 「! 確かめる」は直すのが基本です。わざと残すときだけ、リポジトリの一番上の `acb-kit.waivers.json` に、check が出す
+  `[rule] 場所` と同じ rule・where と理由を書きます。理由は毎回の check に出ます。理由のない項目・もう当たらない項目・
+  「✗ 直す」に向けた項目は check が落とします。
+
+```json
+{ "<id>@<version>": [ { "rule": "setting-unread", "where": "plugin.yaml: settings.region", "reason": "次の版で画面に出す" } ] }
+```
+
+- `settings`（会社ごとの設定）は宣言できますが、いまの本体は値を読みません。会社ごとに変わる数字は、記録（型）に置きます。
+
+## 画面から呼べる操作（橋）
+
+画面は `acb.call(op, args)` だけで話します。答えは `{ ok: true, data }` か `{ ok: false, error: { code, message } }` です。
+外への通信・外の URL・HTML の中のスクリプト・ブラウザの保存は使えません（check が断り、アプリの枠も止めます）。
+次の5つは、どの版（`ui.bridge: 1`〜）の画面でも使えます。足された操作は、下の「橋の2版」「橋の3版」です。
+
+| 操作 | 引数 | できること |
+|---|---|---|
+| `records.query` | `{ type, state?, fields?, linkedTo?, link?, sort?, text?, limit?, offset?, countOnly? }` | 自分の型の記録を探す（1回 200 件まで） |
+| `records.get` | `{ recordId }` | 1件を、つながりと一緒に読む |
+| `records.act` | `{ recordId, action, expectedVersion, note?, args?, links?, decision? }` | 型の操作を実行する。操作の `via` に `plugin` が要ります |
+| `approvals.request` | `{ recordId, operation, input }` | 外への操作の承認をお願いする。その操作の `via` に `plugin` が要ります。実行はしません |
+| `ui.open` | `{ target: record / consultation, recordId }`、`{ target: file, path }` | アプリの画面で開く |
 
 ## 画面に渡す型と欄（hands）
 
@@ -132,8 +182,8 @@ hands:
 ## 業務の関数（compute）と橋の3版（ui.bridge: 3）
 
 決まったルールで答えを出す所（「割引15%超は部長の承認」「候補の順番」）を、`plugin.yaml` の `compute` に書きます。
-画面からは `acb.call('compute.run', { name, input })` で呼び、答え `{ answer }` を受け取ります（`ui.bridge: 3` の画面だけ。アプリを出し直してから使えます）。
-同じ答えを、横の相談の AI や外の AI からも同じ口で出すためです。
+画面からは `acb.call('compute.run', { name, input })` で呼び、答え `{ answer }` を受け取ります（`ui.bridge: 3` の画面だけ。アプリ 0.8.13 から。古いアプリは画面を出しません）。
+いま呼べるのは画面からだけです。AI（相談・手順・外の AI）の道具にはまだありません。AI の手順に要る答えは、先に記録の欄へ書いておきます。
 
 ```yaml
 compute:
@@ -154,7 +204,8 @@ compute:
 - まず**表**で書きます。表はプログラムではないので、キットもサーバーも同じ物を読み、同じ答えになります。
 - 表で書けない計算は `function: functions/<名前>.js` に書きます（`function compute(input, rows) { … }` が答えを return）。
   他のファイル・外への通信・時刻・乱数は使えません（日付が要るなら input で受け取ります）。記録を使うなら `reads: [型]` に書くと、
-  呼んだ人が今読める記録だけが、画面に渡している欄だけで `rows.<型>` に入ります。
+  呼んだ人が今読める記録だけが、画面に渡している欄だけで `rows.<型>` に入ります。1件は `{ id, title, state, fields }` で、
+  つながり（links）は入りません（相手の記録で絞るなら、相手の id を欄に持ちます）。`reads` は3つの型まで、1つの型は 1000 件までです。
   キット（preview・test-ui・`acb-kit compute`）は、サーバーが確定の時に使うのと同じ囲い（QuickJS、版を固定）で関数を動かします。
   1回の時間・大きさ・深さに上限があり、超えると何が起きたかを言って止まります。デモ（export-demo）では、関数はページの中でそのまま動きます。
 - 渡す値は `input` に書いた名前・種類だけです。違うと、どこをどう直すかを書いた断り（`COMPUTE_INPUT`）が返ります。
@@ -190,6 +241,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
 
 - **台本**は `demo/script.yaml` に書きます（書き方は `src/demo/script.ts` の先頭、見本は
   `sample/demo/sample-corporate-sales/`）。見る人は［次へ］で進み、画面のボタンを自分で押すこともできます。
+  手順ごとに画面を開き直します。画面の中で開いた所（一覧から開いた1件など）は次の手順に続きません。
 - 同じ台本は `test-ui` が画面のテストとして動かします（`demo/script.yaml` があれば自動で）。画面が変わって
   台本と合わなくなると、プラグインの CI が落ちます。
 - **AI の出力（記録）**: 手順の `ai:` に、テスト会社（`preview --real`）で AI が出した答えを写したファイルか、

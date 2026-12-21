@@ -357,3 +357,56 @@ describe('keeping what a reading found', () => {
     expect((await see('mf-sato')).body.data.items.map((i: Json) => [i.text, i.quote, i.saidBy])).toEqual([[null, null, null], [FINDING2.text, FINDING2.quote, null]])
   })
 })
+
+describe('hiding what a reading found', () => {
+  const press = (user: string, what: 'hide' | 'put-back', version: string, finding: string) =>
+    call(user, 'POST', `${C()}/me/minutes/item/${meetingId}/findings/${what}`, { version, finding })
+  const view = async (user: string) => (await see(user)).body.data as Json
+  const texts = (v: Json) => v.items.map((i: Json) => i.text)
+  beforeEach(async () => { expect((await finish(token, [FINDING, FINDING2])).status).toBe(200) })
+
+  it('one is hidden from everyone and nothing is erased; those who attended are told who did it, someone added later not even that it was', async () => {
+    const before = await view('mf-tanaka')
+    const r = await press('mf-tanaka', 'hide', before.version, before.items[0].id)
+    expect(r.status, r.text).toBe(200)
+    for (const user of ['mf-sato', 'mf-tanaka', 'mf-yamada']) expect(texts(await view(user)), user).toEqual([FINDING2.text])
+    expect((await view('mf-tanaka')).hidden).toEqual([{ id: before.items[0].id, by: 'mf-tanaka', at: expect.any(String), text: FINDING.text }])
+    expect((await view('mf-sato')).hidden).toMatchObject([{ by: 'mf-tanaka', text: null }])
+    const added = await see('mf-yamada')
+    expect([added.body.data.hidden, added.body.data.version]).toEqual([null, null])
+    const history = await call('mf-yamada', 'GET', `${C()}/records/item/${meetingId}/history`)
+    for (const t of [added.text, history.text]) expect(t).not.toContain(before.items[0].id)
+    expect(dump()).toContain(QUOTE)
+  })
+
+  it('all are hidden at once; each puts back only what they hid', async () => {
+    const first = await view('mf-tanaka')
+    await press('mf-tanaka', 'hide', first.version, first.items[0].id)
+    expect((await press('mf-sato', 'hide', (await view('mf-sato')).version, 'all')).status).toBe(200)
+    expect(texts(await view('mf-tanaka'))).toEqual([])
+    const others = await press('mf-sato', 'put-back', (await view('mf-sato')).version, first.items[0].id)
+    expect([others.status, others.body.code]).toEqual([403, 'NOT_YOUR_HIDING'])
+    expect(texts((await press('mf-sato', 'put-back', (await view('mf-sato')).version, 'all')).body.data)).toEqual([FINDING2.text])
+    expect(texts((await press('mf-tanaka', 'put-back', (await view('mf-tanaka')).version, first.items[0].id)).body.data)).toEqual([FINDING.text, FINDING2.text])
+  })
+
+  it('someone who was not there cannot, even with the version in hand', async () => {
+    const { version } = await view('mf-sato')
+    for (const what of ['hide', 'put-back'] as const) {
+      expect((await press('mf-yamada', what, version, 'all')).body.code).toBe('NOT_ATTENDED')
+      for (const user of ['mf-owner', 'mf-admin']) expect((await press(user, what, version, 'all')).body.code).toBe('RECORD_NOT_FOUND')
+    }
+    expect(texts(await view('mf-sato'))).toHaveLength(2)
+  })
+
+  it('a press at a list that has changed since is refused, and so is one that does not say which', async () => {
+    const old = await view('mf-sato')
+    await press('mf-tanaka', 'hide', old.version, old.items[0].id)
+    const late = await press('mf-sato', 'hide', old.version, 'all')
+    expect([late.status, late.body.code]).toEqual([409, 'FINDINGS_CHANGED'])
+    const now = await view('mf-sato')
+    expect((await press('mf-sato', 'hide', now.version, 'fnd-nosuch')).body.code).toBe('FINDINGS_CHANGED')
+    expect((await press('mf-sato', 'hide', now.version, undefined as never)).body.code).toBe('BAD_REQUEST')
+    expect(texts(await view('mf-sato'))).toEqual([FINDING2.text])
+  })
+})
