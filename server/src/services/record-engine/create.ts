@@ -7,8 +7,9 @@ import { fileLinkPath, newRecordId, RECORD_ID_RE } from '../../../shared/core/re
 import { isSameOrAncestorPath, normalizeRepoPath, pathKey } from '../../../shared/core/paths'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow, RecordMemberSet } from '../../ports/records'
+import type { HeldInWrite } from '../../ports/transactions'
 import type { Member } from '../access'
-import { ok, refuse, type Outcome } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
 import { acceptanceOf, MESSAGE_SOURCE_TYPES, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
@@ -281,7 +282,7 @@ export function creating(ctx: EngineContext) {
      * own request id so that the same request again finds this record instead of making a second one. An id already
      * taken makes nothing (`ID_TAKEN`): the write's transaction refuses it.
      */
-    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string }): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { records, reader } = opened
@@ -605,8 +606,9 @@ export function creating(ctx: EngineContext) {
         ...(actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
       }
       const fenced = transactions.run(() => {
-        // The run's fence again, in the write's transaction (the route awaited the place check since the token's).
-        const refusal = runFenceRefusal(deps, member, actor)
+        // The run's fence again, in the write's transaction (the route awaited the place check since the token's), and
+        // what the caller holds in it.
+        const refusal = runFenceRefusal(deps, member, actor) ?? held?.check()
         if (refusal) return refusal
         records.upsert({
           id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,
@@ -617,6 +619,7 @@ export function creating(ctx: EngineContext) {
         records.replaceLinks(id, links)
         if (!records.writeState({ recordId: id, state: initial, fields: JSON.stringify(fields), version: 1, updatedAt: at }, 0)) throw new Error('record id taken')
         records.appendLedger(entry)
+        held?.keep(id)
         return null
       })
       if (fenced) return fenced

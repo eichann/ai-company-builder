@@ -766,4 +766,6 @@ export interface PluginPackage {
   manifest: PluginManifest
   /** A business plugin: the types it owns. A connector: none. */
   types: Record<string, TypeDefinition>
+  /** A business plugin's 業務の関数 files (`functions/<name>.js` → text), checked with the declaration. Absent: none. */
+  functions?: Record<string, string>
 }
