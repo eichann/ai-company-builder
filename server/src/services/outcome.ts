@@ -3,6 +3,8 @@
  * answer (routes/respond.ts maps the kind to the status code). The body is
  * the API's JSON error body, exactly as clients receive it.
  */
+import type { WriteEffect } from '../../shared/core/send-outcome'
+
 export type RefusalKind = 'unauthorized' | 'bad-request' | 'forbidden' | 'not-found' | 'conflict' | 'gone' | 'unavailable' | 'too-large' | 'rate-limited'
 
 export interface Refusal {
@@ -14,7 +16,7 @@ export interface Refusal {
    * lost while a write was sent). Never part of the body: an execution run's key keeps it (`ai-runs.ts` `keyed`), so a
    * write is never sent twice, and the approval is settled. Absent = nothing happened.
    */
-  effect?: { state: 'done' | 'unknown'; ref: { kind: string; id: string } }
+  effect?: WriteEffect
 }
 
 export type Outcome<T> = { ok: true; value: T } | Refusal
