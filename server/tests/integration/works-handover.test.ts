@@ -12,7 +12,7 @@ import { sqliteWorks } from '../../src/adapters/sqlite/works'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { randomIds } from '../../src/adapters/system'
-import type { WorkCloudOffer } from '../../src/ports/works'
+import type { WorkCloudAnswer, WorkCloudOffer } from '../../src/ports/works'
 import { WORK_CLOUD_LEASE_MS, WORK_CLOUD_WAIT_WORDS, WORK_NOT_CONNECTED_RETRY_MS, WORK_PC_GRACE_MS } from '../../../shared/core/works'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -29,7 +29,7 @@ let connected = new Set<string>(['u-alice'])
 const offers: WorkCloudOffer[] = []
 /** Members who left the company. */
 const gone = new Set<string>()
-let answer: (o: WorkCloudOffer) => Promise<{ taken: true } | { taken: false; code: string }> = async () => ({ taken: true })
+let answer: (o: WorkCloudOffer) => Promise<WorkCloudAnswer> = async () => ({ taken: true })
 const log = { info: () => {}, warn: () => {} }
 const handoff = { connected: (_c: string, u: string) => connected.has(u), offer: (o: WorkCloudOffer) => { offers.push(o); return answer(o) } }
 const make = (withHandoff = true) => createWorkService({
@@ -320,14 +320,23 @@ describe('再現（4原則の点検 指摘3）：先に並んだ200件が動か�
     expect(offers.map(o => o.workId)).toEqual([mine.id])
   })
 
+  it('渡したがまだ始まっていない仕事が10件あっても、11件目は同じ見回りで渡る（渡し済みは枠に数えない）', async () => {
+    connected = new Set(['u-alice', 'u-bob'])
+    const onTheirWay = new Set(older(10, 'u-bob', 'waiting'))
+    answer = async o => (onTheirWay.has(o.workId) ? { taken: true, already: true } : { taken: true })
+    const mine = await work({ place: 'cloud' })
+    await works.sweep(CO)
+    expect(offers.map(o => o.workId)).toContain(mine.id)
+  })
+
   it('動いている仕事が200件並んでいても、実行の切れた201件目が待ちに戻る', async () => {
     const ids = older(201, 'u-bob', 'running')
     gone.add('u-bob')
-    // The first 200 are held by live runs; the last one's run is over (none open).
+    // The first 200 are held by live runs; the last one's lease ran out (its runner went silent).
     const run = db.prepare(`INSERT INTO ai_runs (id, company_id, subject_kind, record_id, step, user_id, state, generation, attempts, device_id, conversation_id, claim_expires_at, created_at, updated_at)
       VALUES (?, ?, 'work', ?, 'work-cloud', 'u-bob', 'running', 1, 0, 'cloud-runner-bob', 'c', ?, ?, ?)`)
     const at = new Date(nowMs).toISOString()
-    db.transaction(() => { for (const id of ids.slice(0, 200)) run.run(`run-${id}`, CO, id, new Date(nowMs + 60_000).toISOString(), at, at) })()
+    db.transaction(() => { ids.forEach((id, i) => run.run(`run-${id}`, CO, id, new Date(nowMs + (i < 200 ? 60_000 : -60_000)).toISOString(), at, at)) })()
     await works.sweep(CO)
     const states = (db.prepare('SELECT id, state FROM ai_works WHERE company_id = ? AND user_id = ?').all(CO, 'u-bob') as Json[]).filter(r => ids.includes(r.id))
     expect(states.filter(r => r.state === 'waiting').map(r => r.id)).toEqual([ids[200]])

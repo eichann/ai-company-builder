@@ -86,7 +86,8 @@ export interface WorkCloudOffer {
   userId: string
   workId: string
 }
-export type WorkCloudAnswer = { taken: true } | { taken: false; code: string }
+/** `already`: an earlier offer of it is on its way (nothing was started now, so it does not count among a sweep's offers). */
+export type WorkCloudAnswer = { taken: true; already?: true } | { taken: false; code: string }
 export interface WorkCloudHandoff {
   /** Does the member have their own subscription connected to their runner? (ACB knows only that, never the login.) */
   connected(companyId: string, userId: string): boolean
