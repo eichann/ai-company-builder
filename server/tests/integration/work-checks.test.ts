@@ -133,10 +133,10 @@ describe('確かめが要る任せた仕事（確かめる人が別の人）は�
     expect(new Set(seen).size).toBe(seen.length)
   })
 
-  it('ほかの人に見てもらっている途中のやることも、仕事が止まれば下がる', async () => {
+  it.each(['review', 'preparing'])('確かめる人の手を離れているやること（%s）も、仕事が止まれば下がる', async (state) => {
     const w = await finished(bob.userId)
     const id = taskIdOf(w.id) as string
-    db.prepare("UPDATE record_state SET state = 'review' WHERE company_id = ? AND record_id = ?").run(CO, id)
+    db.prepare("UPDATE record_state SET state = ? WHERE company_id = ? AND record_id = ?").run(state, CO, id)
     ok(works.stop(alice, w.id))
     expect(taskState(id).state).toBe('dismissed')
   })

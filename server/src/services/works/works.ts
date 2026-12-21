@@ -312,7 +312,7 @@ export function createWorkService(deps: WorkServiceDeps) {
   function takeCheckBack(row: WorkRow): void {
     if (!deps.checkTasks || !row.checkTaskId) return
     const task = deps.companyData.forCompany(row.companyId).records.states([row.checkTaskId])[0]
-    if (!task || !['todo', 'in_progress', 'waiting', 'review', 'declined'].includes(task.state ?? '')) return
+    if (!task || !['todo', 'in_progress', 'waiting', 'review', 'declined', 'preparing'].includes(task.state ?? '')) return
     const taken = deps.checkTasks.writer.transition(row.companyId, {
       recordId: row.checkTaskId, action: 'dismiss', expectedVersion: task.version, to: 'dismissed', note: '任せた仕事が止められたため、確かめは要らなくなりました', quiet: true, actor: WORK_CHECK_ACTOR,
     })
