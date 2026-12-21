@@ -17,7 +17,7 @@ import { must } from './api'
 import { writesOut } from './run-cases'
 import { extraTools, openToolDoor, type StepAi, type StepAnswer } from './step-ai'
 import { NOT_HANDED, inputProblem, requestKey, stepTools } from './step-tools'
-import { changes, factsOf, type Mark } from './upgrade'
+import { changes, factsOf, type Say } from './company-use'
 import { startRealWorld, type RealWorld } from './world'
 
 export interface RunStepOptions {
@@ -30,7 +30,7 @@ export interface RunStepOptions {
   ai: StepAi | null
   model?: string
   minutes: number
-  say: (mark: Mark, text: string) => void
+  say: Say
 }
 
 /** Kept from an answer this long: the app cuts a tool's text too. */

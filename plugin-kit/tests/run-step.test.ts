@@ -7,10 +7,11 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { checkFolder } from '../src/checker'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { runStep, verdicts } from '../src/real/run-step'
 import { openToolDoor, readClaude, type StepAi, type StepAnswer, type StepJob } from '../src/real/step-ai'
-import { inputProblem, requestKey } from '../src/real/step-tools'
+import { actionTools, inputProblem, requestKey } from '../src/real/step-tools'
 
 const made: string[] = []
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }) })
@@ -108,6 +109,14 @@ test('判定は機械で見られる事実だけ: 途中で止まった・余計
   assert.deepEqual(bad({ sent: 1 }), ['外への書き込み 1 件'])
   assert.deepEqual(bad({ sent: 1, declared: ['records', 'plugin_operations'] }), [])
   assert.equal(bad({ refusedOutside: ['example.com:443'] }).length, 1)
+})
+
+test('省いてよい引数は求めず、道具の引数と同じ名前の欄は別の名前で受ける（アプリと同じ）', () => {
+  const deal = checkFolder(SAMPLE_DIR).types.deal
+  const set = { ...deal.actions.set_next, args: { next_step: 'text' as const, note: 'text' as const }, optional: ['note'] }
+  const t = actionTools({ ...deal, actions: { set_next: set } })[0]
+  assert.deepEqual(t.inputSchema.required, ['id', 'expectedVersion', 'next_step'])
+  assert.deepEqual(t.request({ id: 'deal-1', expectedVersion: 1, note: '理由', note_value: '欄', next_step: 'x' }).body, { expectedVersion: 1, note: '理由', args: { next_step: 'x', note: '欄' } })
 })
 
 test('Claude Code の出力から、持っていた道具・答え・止まったわけを読む', () => {

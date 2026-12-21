@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, argDefaultOf, canonicalJson, featuresFrom, isActorArg, isSystemOnly, reaches, recordTypeViewOnly,
+  SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, argDefaultOf, canonicalJson, featuresFrom, isActorArg, isSystemOnly, mayLeaveOut, reaches, recordTypeViewOnly,
   toolAllowed, typeRetirementsFrom, type FieldKind, type PluginAiOperation, type PluginAiTools, type PluginStepToolAccess, type TypeDefinition,
 } from '../contract'
 
@@ -67,7 +67,10 @@ function lookups(): StepTool[] {
   ]
 }
 
-function actionTools(t: TypeDefinition): StepTool[] {
+/** An argument's key in the tool's input, as the app writes it: a field named like one of the tool's own keys gets `_value`. */
+const argKey = (arg: string) => (['id', 'expectedVersion', 'note', 'links'].includes(arg) ? `${arg}_value` : arg)
+
+export function actionTools(t: TypeDefinition): StepTool[] {
   return Object.entries(t.actions).flatMap(([name, a]) => {
     if (isSystemOnly(a.who)) return []
     const args = Object.entries(a.args).filter(([arg]) => !isActorArg(t.name, name, arg))
@@ -77,13 +80,13 @@ function actionTools(t: TypeDefinition): StepTool[] {
       `「${t.label}」の「${a.label}」（${a.from?.join(' / ') ?? 'どの状態からでも'} → ${a.to ?? '状態はそのまま'}）。${personOnly ? 'この操作は AI からはできない（本人が画面で行う）。' : ''}`,
       {
         id: { type: 'string', description: '記録の id' }, expectedVersion: version, note: { type: 'string', description: 'ひとことの理由' },
-        ...Object.fromEntries(args.map(([arg, kind]) => [arg, valueSchema(kind, t.fields[arg]?.options, t.fields[arg]?.label)])),
+        ...Object.fromEntries(args.map(([arg, kind]) => [argKey(arg), valueSchema(kind, t.fields[arg]?.options, `${t.fields[arg]?.label ?? arg}${mayLeaveOut(a, arg) ? '（直すときだけ。省くと今のまま）' : ''}`)])),
         ...(links.length ? { links: { type: 'object', description: `この操作で決めるつながり: ${links.join(', ')}` } } : {}),
       },
-      ['id', 'expectedVersion', ...(a.note === 'required' ? ['note'] : []), ...args.map(([arg]) => arg).filter(arg => !argDefaultOf(t.name, name, arg))],
+      ['id', 'expectedVersion', ...(a.note === 'required' ? ['note'] : []), ...args.map(([arg]) => arg).filter(arg => !argDefaultOf(t.name, name, arg) && !mayLeaveOut(a, arg)).map(argKey)],
       i => ({
         method: 'POST', path: `/item/${enc(String(i.id))}/actions/${enc(name)}`,
-        body: { ...Object.fromEntries(['expectedVersion', 'note', 'links'].filter(k => i[k] !== undefined).map(k => [k, i[k]])), args: Object.fromEntries(args.filter(([k]) => i[k] !== undefined).map(([k]) => [k, i[k]])) },
+        body: { ...Object.fromEntries(['expectedVersion', 'note', 'links'].filter(k => i[k] !== undefined).map(k => [k, i[k]])), args: Object.fromEntries(args.filter(([k]) => i[argKey(k)] !== undefined).map(([k]) => [k, i[argKey(k)]])) },
       }), { personOnly })]
   })
 }
