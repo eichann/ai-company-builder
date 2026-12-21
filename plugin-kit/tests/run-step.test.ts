@@ -90,6 +90,19 @@ test('手順の道具のほかは断られ、記録が動かなければ「済�
   assert.match(r.all, /✗ deal__take_back .*\n.*HTTP 4\d\d/)
 })
 
+test('見本の手順は、材料がない時も「できない時の操作」で記録を動かして終わる（理由がなければ断られる）', async () => {
+  const r = await run(SAMPLE_DIR, acting(async (call, job) => {
+    assert.match(job.message, /反映できずに担当へ渡す/)
+    const id = idIn(job.message)
+    const { version } = JSON.parse((await call('records_get', { id })).text).record
+    assert.equal((await call('deal__cannot_reflect', { id, expectedVersion: version })).isError, true)
+    const handed = await call('deal__cannot_reflect', { id, expectedVersion: version, note: '議事録が見つからない' })
+    assert.equal(handed.isError, false, handed.text)
+  }))
+  assert.equal(r.bad, '')
+  assert.equal(r.good, true)
+})
+
 test('AI の番でない記録・人が始める手順・ない手順は、理由を言って AI を動かさない', async () => {
   const never: StepAi = async () => assert.fail('the AI was started')
   await assert.rejects(run(SAMPLE_DIR, never, 'deal-000001'), /AI がする番ではありません。番になっている見本の記録: deal-000002/)

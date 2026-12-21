@@ -1,0 +1,9 @@
+{
+  "sample-buying@0.1.0": [
+    {
+      "rule": "open-create",
+      "where": "types/order_rule.md: fields",
+      "reason": "作った決まりは「準備中」のままで、計算は使わない。承認者が中身を見て「この決まりを使う」を押して初めて効く"
+    }
+  ]
+}
