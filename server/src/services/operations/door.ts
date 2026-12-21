@@ -30,7 +30,7 @@
  * approvals), reached through `deps`. A change made through the bridge is recorded as the person's, with `via` =
  * the plugin and version (ledger cause `plugin`).
  */
-import { PLUGIN_BRIDGE_VERSION, bridgeVersionOf, type PluginBridgeOp } from '../../../shared/types/plugin-bridge'
+import { PLUGIN_BRIDGE_VERSION, bridgeSpeaks } from '../../../shared/types/plugin-bridge'
 import type { DistributedPlugin } from '../../../shared/types/plugins'
 import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../shared/types/records'
 import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
@@ -158,7 +158,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     const bridge = m.ui.bridge
     return {
       id: pluginId, version, manifest: m, functions: found.pkg.functions ?? {}, types: new Set(handed.keys()), fields, creates, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint,
-      speaks: (op: AnyOperation) => bridgeVersionOf(op.name as PluginBridgeOp) <= bridge,
+      speaks: (op: AnyOperation) => bridgeSpeaks(bridge, op.name),
     }
   }
   type Grant = NonNullable<Awaited<ReturnType<typeof granted>>>
