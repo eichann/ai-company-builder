@@ -6,6 +6,8 @@
  * declares; anything else gets one answer (403 `NOT_IN_STEP`) that names
  * nothing, and nothing is asked outside.
  *
+ * The gate: server/src/services/plugins/plugin-ai-tools.ts (`createPluginRunGate`).
+ *
  * Guards (each mutation-checked):
  * - a step without `plugin_operations` calls no operation;
  * - another plugin's operation (one not installed here — another company's —

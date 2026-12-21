@@ -1,3 +1,4 @@
+// これを外すと起きる事故：だれも見ていない自動の実行が、手順に書かれていない記録の操作や作成をしてしまう（#1417 の続き）
 /**
  * The AI's plugin tools (P7, plugins.md "The app (P7)"): which connector
  * operations of the running business plugins the member's AI may call, with
