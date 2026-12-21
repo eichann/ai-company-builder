@@ -17,8 +17,10 @@
  * `erased <companyId> <contentId>`: keep these lines in that log, because a
  * restore from a backup brings the text back and the same ids must be erased
  * again (`content <companyId> restore-reapply <ids…>`). Lines `cleared approval …`
- * are not contents: after a restore run `record` or `finding` again before `content`,
- * while the words that find those approvals are still there. Nothing here prints a text.
+ * are kept there too: after a restore, erase each again as its own record (`record
+ * <companyId> <approvalId> restore-reapply`). `check approval …` names one that may hold
+ * the words and was left alone: look at it, and erase it the same way if it does.
+ * Nothing here prints a text.
  */
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv
@@ -37,6 +39,11 @@ async function main(argv: string[]): Promise<number> {
   })
   const known = (companyId: string) => companies.allIds().includes(companyId)
 
+  const copies = (companyId: string, r: { approvalsCleared: string[]; toCheck: string[] }) => {
+    for (const id of r.approvalsCleared) console.log(`cleared approval ${companyId} ${id}`)
+    for (const id of r.toCheck) console.log(`check approval ${companyId} ${id}`)
+  }
+
   if (command === 'list' && args.length === 2 && known(args[0])) {
     for (const c of erasure.list(args[0], args[1])) {
       console.log(`${c.id} ${c.retention} created=${c.createdAt} expires=${c.expiresAt ?? '-'} erased=${c.erasedAt ?? '-'}${c.erasedReason ? ` (${c.erasedReason})` : ''}`)
@@ -46,6 +53,7 @@ async function main(argv: string[]): Promise<number> {
   if (command === 'record' && args.length === 3 && known(args[0])) {
     const r = erasure.eraseRecord(args[0], args[1], args[2])
     for (const id of r.erased) console.log(`erased ${args[0]} ${id}`)
+    copies(args[0], r)
     console.log(`Erased ${r.erased.length} content(s) of record ${args[1]}; cleared the text of ${r.fixedPayloadsCleared} fixed content version(s).`)
     return 0
   }
@@ -65,7 +73,7 @@ async function main(argv: string[]): Promise<number> {
     const r = erasure.eraseFinding(args[0], args[1], args[2])
     if (!r) { console.error('No such finding in this company.'); return 1 }
     for (const id of r.erased) console.log(`erased ${args[0]} ${id}`)
-    for (const id of r.approvalsCleared) console.log(`cleared approval ${args[0]} ${id}`)
+    copies(args[0], r)
     console.log(`Erased ${r.erased.length} content(s) of finding ${args[1]}; cleared ${r.approvalsCleared.length} approval(s) holding its words. Tasks and decisions citing the same words are erased by their own record.`)
     return 0
   }

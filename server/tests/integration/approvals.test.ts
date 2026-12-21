@@ -624,6 +624,22 @@ describe('the approver loses the record while it is sent (authorization review f
     }
   })
 
+  it('the content erased by an operator: not sent while it was being approved, and the same request asked again is a new one', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1750000)
+    const writes = () => fake.requests.filter(r => r.method === 'PATCH').length
+    const n = writes()
+    arrival.on = (method, path) => {
+      if (method !== 'GET' || !path.endsWith('/deals/1000000001')) return
+      arrival.on = null
+      db.prepare("UPDATE fixed_payloads SET canonical = NULL, body_deleted_at = ? WHERE company_id = ? AND owner_kind = 'approval' AND owner_id = ?").run(ts(), CO, approval.id)
+    }
+    try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { arrival.on = null }
+    expect(writes()).toBe(n)
+    const again = await aiAsksAmount('1000000001', 1750000)
+    expect(again.existing).toBe(false)
+    expect(again.approval.id).not.toBe(approval.id)
+  })
+
   it('the approver removed right before the write leaves: nothing sent, the request stays pending (Codex follow-up round 3)', async () => {
     const { approval } = await aiAsksAmount('1000000001', 1900000)
     const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-boss') as Json

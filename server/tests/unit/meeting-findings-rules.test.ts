@@ -1,12 +1,13 @@
 /** What may be kept of a meeting's minutes (shared/core/meeting-findings.ts), against documents as the provider gives them. */
 import { describe, expect, it } from 'vitest'
-import { FINDING_QUOTES_TOTAL_MAX, findingProblems, type MeetingFindingInput, type MinutesDocument } from '../../../shared/core/meeting-findings'
+import { FINDING_QUOTES_TOTAL_MAX, checkFindings, type MeetingFindingInput, type MinutesDocument } from '../../../shared/core/meeting-findings'
 
 const NOTES = `${'前置きの話をした。'.repeat(200)}\n対象を営業部全体に広げ、見積は150万円に改める。\n`
 const TRANSCRIPT = `00:05:12\n佐藤 健: その場合、お見積は150万円になります。\n鈴木 一郎: はい、10:00から始めて、その金額で進めたいと思います。\n${'鈴木 一郎: そうですね。\n'.repeat(200)}`
 const DOCS: MinutesDocument[] = [{ kind: 'notes', text: NOTES }, { kind: 'transcript', text: TRANSCRIPT }]
 const f = (over: Partial<MeetingFindingInput> = {}): MeetingFindingInput => ({ text: '金額は150万円で合意', quote: '見積は150万円に改める', saidBy: null, ...over })
-const problem = (over: Partial<MeetingFindingInput>, docs = DOCS) => findingProblems([f(over)], docs)[0]?.problem ?? null
+const problems = (...a: Parameters<typeof checkFindings>) => checkFindings(...a).problems
+const problem = (over: Partial<MeetingFindingInput>, docs = DOCS) => problems([f(over)], docs)[0]?.problem ?? null
 
 describe('what a finding must be to be kept', () => {
   it('the quote is in the minutes word for word (spacing aside), inside one document', () => {
@@ -26,27 +27,45 @@ describe('what a finding must be to be kept', () => {
     expect(problem({ saidBy: 'あ'.repeat(61) })).toBe('speaker-length')
   })
 
-  it('a statement may not be the quote again: the quote is erased after three years, the statement is not', () => {
+  it('a statement may not be the quote again, which it would outlive; an ordinary phrase both hold is no reason to lose it', () => {
     const quote = '対象を営業部全体に広げ、見積は150万円に改める。'
-    expect(problem({ quote, text: `まとめ：${quote}` })).toBe('quote-in-text')
-    expect(problem({ quote, text: '対象は営業部全体' })).toBeNull()
+    expect(problem({ quote, text: quote })).toBe('quote-in-text')
+    expect(problem({ quote: '見積は150万円に改める', text: '来月から見積は150万円に改める方向' })).toBeNull()
+    const long = '前置きの話をした。'.repeat(8)
+    expect(problem({ quote: long, text: `まとめると${long.slice(0, 40)}` })).toBe('quote-in-text')
+    expect(problem({ quote: long, text: `まとめると${long.slice(0, 39)}` })).toBeNull()
   })
 
-  it('a quote may not carry who said it: a transcript line\'s name, whole, cut, or in the middle; a time is not a name', () => {
-    for (const quote of ['佐藤 健: その場合、お見積は150万円になります。', '健: その場合、お見積は150万円', 'お見積は150万円になります。 鈴木 一郎: はい、10:00から']) {
-      expect(problem({ quote }), quote).toBe('speaker-in-quote')
+  it('who said it does not travel in the quote: the 「名前:」 it begins with, whole or cut, is left off; a quote over two speakers is refused', () => {
+    for (const quote of ['佐藤 健: その場合、お見積は150万円になります。', '健：その場合、お見積は150万円になります。']) {
+      expect(checkFindings([f({ quote })], DOCS).keep.map(k => k.quote), quote).toEqual(['その場合、お見積は150万円になります。'])
     }
-    expect(problem({ quote: 'その場合、お見積は150万円になります。' })).toBeNull()
+    expect(problem({ quote: 'お見積は150万円になります。 鈴木 一郎: はい、10:00から' })).toBe('speaker-in-quote')
     expect(problem({ quote: 'はい、10:00から始めて' })).toBeNull()
+  })
+
+  it('a statement may name people, the one who said it too: a fact about someone is what later work needs', () => {
+    expect(problem({ quote: 'その場合、お見積は150万円になります。', saidBy: '佐藤 健', text: '決めるのは佐藤 健さん' })).toBeNull()
   })
 
   it('all quotes together stay within a fifth of the minutes and 3000 characters: the ones over it are named, the ones within stay', () => {
     const short: MinutesDocument[] = [{ kind: 'notes', text: 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほ'.repeat(2) }] // 60 characters → 12
-    expect(findingProblems([f({ quote: 'あいうえおか' }), f({ quote: 'きくけこさし' }), f({ quote: 'すせそたちつ' })], short)).toEqual([{ index: 2, problem: 'quotes-total' }])
+    expect(problems([f({ quote: 'あいうえおか' }), f({ quote: 'きくけこさし' }), f({ quote: 'すせそたちつ' })], short)).toEqual([{ index: 2, problem: 'over-limit' }])
     const lines = Array.from({ length: 20 }, (_, i) => `${i}番目の話`.padEnd(200, '話'))
     const long: MinutesDocument[] = [{ kind: 'notes', text: `${lines.join('\n')}\n${'余白'.repeat(20_000)}` }]
-    const over = findingProblems(lines.map(quote => f({ quote })), long)
+    const over = problems(lines.map(quote => f({ quote })), long)
     expect(over.map(p => p.index)).toEqual([15, 16, 17, 18, 19])
     expect(15 * 200).toBe(FINDING_QUOTES_TOTAL_MAX)
+  })
+
+  it('what the meeting already keeps from a reading since taken back counts too', () => {
+    expect(problems([f()], DOCS, { count: 0, quoteLength: 3000 }).map(p => p.problem)).toEqual(['over-limit'])
+    expect(problems([f(), f()], DOCS, { count: 19, quoteLength: 0 })).toEqual([{ index: 1, problem: 'over-limit' }])
+  })
+
+  it('ACB\'s own lines in a document (a tab\'s name, 「省きました」) are not the minutes\' words', () => {
+    const tabs: MinutesDocument[] = [{ kind: 'notes', text: `【メモ】\n金額：見積は150万円に改める\n【文字起こし】\n${'余白の文。'.repeat(100)}\n【長いため、ここから先は省きました】` }]
+    expect(problem({ quote: '金額：見積は150万円に改める' }, tabs)).toBeNull()
+    for (const quote of ['長いため、ここから先は省きました', '150万円に改める 〔文字起こし〕']) expect(problem({ quote }, tabs), quote).toBe('quote-not-found')
   })
 })

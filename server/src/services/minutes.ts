@@ -204,6 +204,11 @@ export const AI_LINKS_BY_CARD = {
   error: '会議を案件・プロジェクトにつなぐのは、メンバーが画面で押したときだけです（つなぐと、会議の内容の一部がその案件を見られる人に見えるため）。AI はつなげません。メンバーに、相談のカードか会議のカードの「どの案件・プロジェクトの会議ですか？」から選んでもらってください。',
   code: 'AI_LINKS_BY_CARD',
 } as const
+/** The meeting's event or documents changed while they were being read: nothing was written, the same request may be sent again. */
+export const MEETING_CHANGED = {
+  error: '読んでいる間に、この会議の予定か議事録が変わりました。もう一度送ってください。',
+  code: 'MEETING_CHANGED',
+} as const
 /** ［AI に読ませる］ tries this much of the text: enough to prove reading works, nothing is kept. */
 const READ_PROBE_CHARS = 200
 /**
@@ -212,6 +217,8 @@ const READ_PROBE_CHARS = 200
  * bounds the string handled.
  */
 const MINUTES_TEXT_FETCH_MAX = 4_000_000
+/** What quotes are looked up in at most: some ten times a day-long transcript, and still searched in tens of milliseconds. */
+const FINDINGS_TEXT_MAX = 1_000_000
 const NOTES_HEADING = '■ 会議メモ'
 const TRANSCRIPT_HEADING = '■ 文字起こし'
 /** Words said in the meeting, read from Meet's record because Drive refused the document. */
@@ -571,9 +578,10 @@ export function createMinutesService(deps: MinutesServiceDeps) {
    * the whole document either way, so this costs no more reading. Without it the end is cut as before.
    * `documents`: the same texts without the headings and notes ACB puts between them (what a quote is looked for in).
    */
-  async function readDocuments(companyId: string, userId: string, ref: SourceRef, max: number, keepEnd = false): Promise<Outcome<{ text: string; truncated: boolean; versions: string[]; documents: MinutesDocument[] }>> {
+  async function readDocuments(companyId: string, userId: string, ref: SourceRef, max: number, keepEnd = false): Promise<Outcome<{ text: string; truncated: boolean; versions: string[]; documents: MinutesDocument[]; fromMeetingRecord: boolean }>> {
     const versions: string[] = []
     const documents: MinutesDocument[] = []
+    let fromMeetingRecord = false
     let parts: Array<{ kind: 'notes' | 'transcript'; text: string | null }> = []
     let truncated = false
     const refused: GoogleReadFailed[] = []
@@ -605,6 +613,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         if (got) {
           parts = [...parts.filter(p => p.kind !== 'transcript'), { kind: 'transcript', text: take(MEET_RECORD_HEADING, got) }]
           documents.push({ kind: 'transcript', text: got.text })
+          fromMeetingRecord = true
         }
       }
     } catch (err) {
@@ -615,7 +624,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       return textRefusal(refused.find(e => NO_COPY_REASONS.includes(e.result.googleReason ?? '')) ?? refused[0])
     }
     const text = parts.map(p => p.text ?? `${p.kind === 'notes' ? NOTES_HEADING : TRANSCRIPT_HEADING}\n${PART_REFUSED_NOTE}`).join('\n\n')
-    return ok({ text, truncated, versions, documents })
+    return ok({ text, truncated, versions, documents, fromMeetingRecord })
   }
 
   /** A document's text within `max`, its beginning and end kept (`readDocuments`' `keepEnd`). */
@@ -1094,11 +1103,19 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       if (!access.ok) return access
       const ref = parseRef(access.value.now.fields.source_ref)
       if (!ref || ref.docs.length === 0) return refuse('conflict', 'この議事録の元の文書が分かりません。', { code: 'MINUTES_SOURCE_UNKNOWN' })
-      const read = await readDocuments(member.companyId, member.userId, ref, MINUTES_TEXT_FETCH_MAX)
+      const read = await readDocuments(member.companyId, member.userId, ref, FINDINGS_TEXT_MAX)
       if (!read.ok) return read
       try {
+        // The version is asked before each text: asked again after, it is the version of the words that came.
+        const versions: string[] = []
+        for (const d of ref.docs) versions.push(`${d.kind}:${await meetings.docVersion(member.companyId, member.userId, d.id)}`)
+        if (versions.join(',') !== read.value.versions.join(',')) return refuse('conflict', MEETING_CHANGED.error, { code: MEETING_CHANGED.code })
         const event = await meetings.event(member.companyId, member.userId, ref.event)
-        return ok({ documents: read.value.documents, docVersion: read.value.versions.join(','), isPrivate: event?.private ?? false })
+        return ok({
+          documents: read.value.documents, isPrivate: event?.private ?? false,
+          // Words from the meeting service's own record have no document version of theirs: said so.
+          docVersion: [...versions, ...(read.value.fromMeetingRecord ? ['meeting-record'] : [])].join(','),
+        })
       } catch (err) {
         if (err instanceof GoogleReadFailed) return googleRefusal(err)
         throw err

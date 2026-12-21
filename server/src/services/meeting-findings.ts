@@ -10,12 +10,12 @@
  *   speaker. Everyone else gets what the meeting itself answers them.
  * - No statement, quote or name is logged or put in a refusal.
  */
-import { findingProblems, FINDINGS_MAX, type FindingProblem, type MeetingFindingInput } from '../../shared/core/meeting-findings'
+import { checkFindings, FINDINGS_MAX, type FindingProblem, type MeetingFindingInput } from '../../shared/core/meeting-findings'
 import type { MeetingFindings, MinutesFinishResult } from '../../shared/types/minutes'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { Member } from './access'
-import type { MinutesService } from './minutes'
+import { MEETING_CHANGED, type MinutesService } from './minutes'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { RecordEngine } from './record-engine'
 import type { ActorInput } from './record-engine/types'
@@ -62,6 +62,15 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
   const notFound = () => refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
   const notReading = () => refuse('conflict', 'この会議は、いまあなたの AI が読んでいるところではありません。', { code: 'MEETING_NOT_READING' })
 
+  const changed = () => refuse('conflict', MEETING_CHANGED.error, { code: MEETING_CHANGED.code })
+
+  /** A meeting's findings of readings that stand: a reading taken back (「元に戻す」) takes what it found with it. */
+  function standing(companyId: string, recordId: string) {
+    const handle = deps.companyData.forCompany(companyId)
+    const undone = new Set(handle.records.ledger(recordId).map(e => e.reversesVersion))
+    return handle.meetingFindings.list(recordId).filter(f => !undone.has(f.readVersion))
+  }
+
   /** The meeting this member's AI is reading now. */
   function reading(member: Member, recordId: string) {
     const meeting = minutes.meetingFor(member, recordId)
@@ -77,6 +86,11 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
     async finish(member: Member, actor: ActorInput, recordId: string, body: unknown, now: () => Member | null): Promise<Outcome<MinutesFinishResult>> {
       const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
       const items = findingsOf(b.findings)
+      // Checked here, not left to the engine: its refusal names what it did not know, which may be the minutes' words.
+      const args = b.args as Record<string, unknown> | null | undefined
+      if (typeof args !== 'object' || args === null || typeof args.summary_text !== 'string' || Object.keys(args).length !== 1 || !Number.isInteger(b.expectedVersion)) {
+        return refuse('bad-request', 'expectedVersion: the meeting\'s version; args: { summary_text } and nothing else', { code: 'BAD_REQUEST' })
+      }
       if (!items || (b.leaveOutProblems !== undefined && typeof b.leaveOutProblems !== 'boolean')) {
         return refuse('bad-request', `findings: a list of at most ${FINDINGS_MAX} { text, quote, saidBy? }; leaveOutProblems: true or false`, { code: 'BAD_REQUEST' })
       }
@@ -98,13 +112,16 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
         const after = reading(current, recordId)
         if (!after.ok) return after
         if (opened === null || after.value.isPrivate || (opened.ok && opened.value.isPrivate)) notKept = 'private-event'
+        else if (!opened.ok && opened.body.code === MEETING_CHANGED.code) return changed()
         else if (!opened.ok) notKept = 'google-not-opened'
         else {
-          leftOut = findingProblems(items, opened.value.documents)
+          const earlier = deps.companyData.forCompany(member.companyId).meetingFindings.list(recordId)
+          const checked = checkFindings(items, opened.value.documents, { count: earlier.length, quoteLength: earlier.reduce((n, f) => n + (f.quote?.length ?? 0), 0) })
+          leftOut = checked.problems
           if (leftOut.length > 0 && b.leaveOutProblems !== true) {
             return refuse('bad-request', '残せない「分かったこと」があります。まだ何も書いていません。引用は議事録の言葉をそのまま写して、もう一度送ってください。直せないものは leaveOutProblems: true で外せます。', { code: 'FINDINGS_PROBLEMS', problems: leftOut })
           }
-          keep = items.filter((_, i) => !leftOut.some(p => p.index === i))
+          keep = checked.keep
           docVersion = opened.value.docVersion
           if (keep.length === 0) notKept = 'all-had-problems'
         }
@@ -119,7 +136,7 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
           if (!meeting.ok) return meeting
           // The documents looked in are still this meeting's, and nobody made the event private meanwhile.
           if (keep.length > 0 && (meeting.value.sourceRef !== sourceRef || meeting.value.isPrivate)) {
-            return refuse('conflict', '読んでいる間に、この会議の予定か議事録が変わりました。もう一度送ってください。', { code: 'MEETING_CHANGED' })
+            return changed()
           }
           return null
         },
@@ -133,7 +150,7 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
           )
         },
       }
-      const done = await deps.act(current, actor, recordId, FINISH_ACTION, { expectedVersion: b.expectedVersion, args: b.args }, held)
+      const done = await deps.act(current, actor, recordId, FINISH_ACTION, { expectedVersion: b.expectedVersion, args: { summary_text: args.summary_text } }, held)
       if (!done.ok) return done
       const { record } = done.value
       return ok({
@@ -150,7 +167,7 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
       const meeting = minutes.meetingFor(member, recordId)
       if (!meeting.ok) return meeting
       const { id, attended } = meeting.value
-      const items = deps.companyData.forCompany(member.companyId).meetingFindings.list(id).filter(f => f.hiddenAt === null)
+      const items = standing(member.companyId, id).filter(f => f.hiddenAt === null)
       return ok({
         recordId: id,
         speakersShown: attended,

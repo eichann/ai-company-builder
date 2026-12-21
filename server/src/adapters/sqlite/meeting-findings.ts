@@ -4,7 +4,7 @@
  * Its texts are rows of the content store with their own numbers. A record's other texts are one row per distinct text
  * (./record-contents.ts), which would tie a finding to whatever says the same words: erasing or expiring one would erase
  * the other, and a quote could land on a row kept for good. So both the row's id and its hash are taken over the finding
- * and the part: no other text ever has them, and none inherits a quote's expiry by having the same words.
+ * and the part (the finding's number is random): another text with the same words never has them, and never inherits a quote's expiry.
  */
 import type Database from 'better-sqlite3'
 import { contentExpiry, type RetentionClass } from '../../../shared/core/record-contents'

@@ -49,7 +49,7 @@ const SECRET = 'fake-google-secret-NOT-REAL-findings-0123456789'
 const ts = () => new Date().toISOString()
 
 const QUOTE = 'その場合、お見積は150万円になります。'
-const FINDING = { text: '金額は百五十万の見込み', quote: QUOTE, saidBy: '佐藤さん（営業）' }
+const FINDING = { text: '金額は百五十万の見込み', quote: QUOTE, saidBy: '佐藤 健（営業）' }
 const FINDING2 = { text: '予算は来期の分で取れそう', quote: '来期の分で確保できる目処が立ちました', saidBy: null }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -209,7 +209,7 @@ describe('keeping what a reading found', () => {
     }
   })
 
-  it('someone added later stays without the speakers even when their own AI is the one reading', async () => {
+  it('being the meeting\'s reader is not having been there: someone added later stays without the speakers as its assignee', async () => {
     expect((await finish(token, [FINDING])).status).toBe(200)
     db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', 'mf-yamada') WHERE company_id = ? AND record_id = ?").run(CO, meetingId)
     expect((await see('mf-yamada')).body.data.items[0].saidBy).toBeNull()
@@ -279,6 +279,35 @@ describe('keeping what a reading found', () => {
     const old = await call(null, 'POST', `/api/records-ai/item/${meetingId}/actions/finish_reading`, { expectedVersion: stateNow().version, args: { summary_text: '研修の相談' } }, token)
     expect(old.status, old.text).toBe(200)
     expect((await see('mf-sato')).body.data.items).toEqual([])
+  })
+
+  it('one write: a finding that cannot be stored takes back the end of the reading and every word with it', async () => {
+    db.exec("CREATE TEMP TRIGGER mf_fail BEFORE INSERT ON meeting_findings WHEN NEW.position = 2 BEGIN SELECT RAISE(ABORT, 'full'); END")
+    try { await finish(token, [FINDING, FINDING2]).catch(() => null) } finally { db.exec('DROP TRIGGER mf_fail') }
+    expect([stateNow().state, findingRows()]).toEqual(['reading', 0])
+    expect(dump()).not.toContain(QUOTE)
+  })
+
+  it('a reading taken back takes its findings off the screen, and they still count against what the meeting may keep', async () => {
+    expect((await finish(token, [FINDING])).status).toBe(200)
+    const back = await call('mf-sato', 'POST', `${C()}/records/item/${meetingId}/undo`, { version: stateNow().version, expectedVersion: stateNow().version })
+    expect(back.status, back.text).toBe(200)
+    expect(stateNow().state).toBe('reading')
+    expect((await see('mf-sato')).body.data.items).toEqual([])
+    const again = await finish(token, [FINDING2])
+    expect(again.status, again.text).toBe(200)
+    expect((await see('mf-sato')).body.data.items.map((i: Json) => i.text)).toEqual([FINDING2.text])
+    expect(findingRows()).toBe(2)
+  })
+
+  it('a document changed while it was read, or arguments the server does not know: refused without the words, nothing written', async () => {
+    const doc = google.doc(GOOGLE_SEED.salesNotesDoc)!.text
+    const r = await whileGoogleAnswers(() => finish(token, [FINDING]), () => { google.changeDoc(GOOGLE_SEED.salesNotesDoc, `${doc}\n追記`) })
+    expect([r.status, r.body.code]).toEqual([409, 'MEETING_CHANGED'])
+    const odd = await finish(token, [FINDING], { args: { summary_text: '要約', [QUOTE]: 'x' } })
+    expect([odd.status, odd.body.code]).toEqual([400, 'BAD_REQUEST'])
+    expect(r.text + odd.text).not.toContain(QUOTE)
+    expect([stateNow().state, findingRows()]).toEqual(['reading', 0])
   })
 
   it('only the member whose AI is reading it finishes it, and once', async () => {

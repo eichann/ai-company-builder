@@ -58,7 +58,7 @@ import { hashCanonical as fixedHash } from '../lib/content-hash'
 import { logError, logId, logCode } from '../lib/error-log'
 import type { Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
-import { approveShown, approvedText } from './approved-content'
+import { approveShown, approvedText, stillApproved } from './approved-content'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
@@ -666,7 +666,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           const same = handle.records.candidates({
             types: [TYPE], states: ['pending'],
             fields: [{ name: 'payload_hash', values: [hashNow] }, { name: 'requested_by', values: [member.userId] }],
-          }, 5)[0]
+          }, 5).find(r => payloadOf(member.companyId, r.id) !== null) // one whose content was erased can never be approved
           if (same && load(member, same.id)) { held?.keep(same.id); existing = { id: same.id, by: member.userId }; return }
           // A create from the same source asked by anyone and still pending, that the requester may read
           // (one pending create per source): that request is the answer. One they cannot read is never
@@ -993,6 +993,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           const asNow = { ...member, role }
           const again = load(asNow, a.row.id)
           if (!again || !approvalNext(again.state, 'approve').ok || !standing(asNow, again).ok) return false
+          // The content approved is still there: an operator may have erased it meanwhile.
+          if (!stillApproved(fixed, shownOk.approved)) return false
           // Approved from a batch card (approval-batches.ts): still small enough under the company's setting as it is now.
           if (route.batch && !route.batch(payload)) return false
           return !payload.record || readsNow(asNow, companyData.forCompany(member.companyId), payload.record.id)

@@ -297,12 +297,25 @@ describe('a meeting\'s findings in the content store (「会議で分かった�
     approval('approval-cut', MEETING, '二百万円まで確保できる見込み')
     approval('approval-other-words', MEETING, '次回は来週の火曜日にします')
     approval('approval-other-meeting', 'meeting-a000000002', QUOTE)
-    expect(erasure.eraseFinding('a', 'fnd-1', 'request')?.approvalsCleared.sort()).toEqual(['approval-cut', 'approval-same'])
+    // A particle any sentence holds is no copy; the same words without a meeting are the operator's to look at.
+    approval('approval-particle', MEETING, 'の')
+    approval('approval-no-meeting', null, QUOTE)
+    const one = erasure.eraseFinding('a', 'fnd-1', 'request')
+    expect([one?.approvalsCleared.sort(), one?.toCheck]).toEqual([['approval-cut', 'approval-same'], ['approval-no-meeting']])
+    expect(['approval-particle', 'approval-no-meeting'].map(holds)).toEqual([true, true])
     expect(['approval-same', 'approval-cut', 'approval-other-words', 'approval-other-meeting'].map(holds)).toEqual([false, false, true, true])
-    erasure.eraseRecord('a', MEETING, 'request')
+    expect(erasure.eraseRecord('a', MEETING, 'request').toCheck).toEqual(['approval-no-meeting'])
     expect(['approval-other-words', 'approval-other-meeting'].map(holds)).toEqual([false, true])
-    source.forCompany('a').fixedPayloads.clearBodies('approval', ['approval-other-meeting'], now)
+    for (const id of ['approval-other-meeting', 'approval-no-meeting']) erasure.eraseRecord('a', id, 'request')
     for (const words of [QUOTE, '鈴木 一郎', '予算は二百万円まで', '来期に始めたい']) expect(dump()).not.toContain(words)
+  })
+
+  it('once the quote has expired nobody can tell which approvals copied it: none is cleared by guess, those quoting the meeting are named', () => {
+    approval('approval-same', MEETING, QUOTE)
+    now = '2029-11-01T01:00:00.000Z'
+    erasure.eraseExpired()
+    expect(erasure.eraseFinding('a', 'fnd-1', 'request')).toMatchObject({ approvalsCleared: [], toCheck: ['approval-same'] })
+    expect(holds('approval-same')).toBe(true)
   })
 
   it('a company\'s archive carries the findings with their words, so a restored meeting still shows them', () => {

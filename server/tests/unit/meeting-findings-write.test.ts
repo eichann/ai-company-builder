@@ -11,13 +11,13 @@ const QUOTE = '見積は150万円に改める'
 const BODY = { expectedVersion: 2, args: { summary_text: '要約' }, findings: [{ text: '金額の合意', quote: QUOTE }] }
 
 /** Runs `finish`, with `change` made after Google answered and before the engine writes. */
-async function finishWith(change: (world: { meeting: Record<string, unknown> | null; caller: typeof MEMBER | null }) => void, whileGoogle = false, body: unknown = BODY) {
+async function finishWith(change: (world: { meeting: Record<string, unknown> | null; caller: typeof MEMBER | null }) => void, whileGoogle = false, body: unknown = BODY, stored: unknown[] = []) {
   const world: { meeting: Record<string, unknown> | null; caller: typeof MEMBER | null } = {
     meeting: { id: 'meeting-1', state: 'reading', version: 2, assignee: 'u-reader', sourceRef: 'ref-1', attended: true, isPrivate: false }, caller: MEMBER,
   }
   const kept: unknown[] = []
   const service = createMeetingFindings({
-    companyData: { forCompany: () => ({ records: { states: () => [{ version: 3 }] }, meetingFindings: { add: (...a: unknown[]) => { kept.push(a) } } }) } as unknown as MeetingFindingsDeps['companyData'],
+    companyData: { forCompany: () => ({ records: { states: () => [{ version: 3 }] }, meetingFindings: { list: () => stored, add: (...a: unknown[]) => { kept.push(a) } } }) } as unknown as MeetingFindingsDeps['companyData'],
     clock: { now: () => '2026-12-21T00:00:00.000Z', nowMs: () => 0 }, ids: { newId: () => 'x', newToken: () => 'x' },
     minutes: {
       meetingFor: () => (world.meeting ? ok(world.meeting as never) : refuse('not-found', 'missing', { code: 'RECORD_NOT_FOUND' })),
@@ -62,5 +62,11 @@ describe('what is asked again inside the write', () => {
       expect((result as { body?: unknown }).body).toMatchObject({ code: 'RECORD_NOT_FOUND' })
       expect(JSON.stringify(result)).not.toContain('problems')
     }
+  })
+
+  it('what the meeting already keeps is counted against what it may keep', async () => {
+    const { result, kept } = await finishWith(() => {}, false, BODY, Array.from({ length: 20 }, () => ({ quote: 'x' })))
+    expect((result as { body?: unknown }).body).toMatchObject({ code: 'FINDINGS_PROBLEMS', problems: [{ index: 0, problem: 'over-limit' }] })
+    expect(kept).toEqual([])
   })
 })
