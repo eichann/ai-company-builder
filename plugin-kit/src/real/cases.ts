@@ -21,6 +21,10 @@
  *   # A 業務の関数 (compute in plugin.yaml) as that person's screen asks it — the same step is a function test
  *   # without a server (`acb-kit compute`, src/compute-cases.ts):
  *   - { as: u-tamura, compute: discount_approval, input: { discount_rate: 16 }, expect: { answer: { needs_approval: true, approver: 部長 } } }
+ *   # A record the case made (a screen's create) is named with `save` and used by that name from then on, as a sample
+ *   # record's id is — also as {record:月の行} inside a value:
+ *   - { as: u-aoki, screen: { op: records.create, args: { type: work_log, title: 1月, requestId: "case-0001" } }, save: 月の行 }
+ *   - { as: u-aoki, act: fix_hours, record: 月の行, args: { hours: 4 } }
  * approved:                              # who approved these steps (newest last); written by a person
  *   - { by: 山田（FDE）, on: 2026-12-19, fingerprint: "sha256:…" }
  * ```
@@ -32,7 +36,7 @@
  * approved case is never removed.
  */
 import { createHash } from 'node:crypto'
-import { canonicalJson, parseYamlLite } from '../contract'
+import { RECORD_ID_RE, canonicalJson, parseYamlLite } from '../contract'
 
 /** What a step does: exactly one of these keys. */
 export const STEP_ACTIONS = ['operation', 'act', 'approve', 'approval', 'read', 'list', 'count', 'screen', 'reconcile', 'outside', 'fault', 'sink', 'compute'] as const
@@ -80,6 +84,12 @@ export function caseFingerprint(steps: unknown): string {
   return `sha256:${createHash('sha256').update(canonicalJson(steps), 'utf8').digest('hex')}`
 }
 
+/** The records a step's values name as {record:…}. */
+export function recordNamesIn(v: unknown): string[] {
+  if (typeof v === 'string') return [...v.matchAll(/\{record:([^}]+)\}/g)].map(m => m[1])
+  return Array.isArray(v) ? v.flatMap(recordNamesIn) : isMap(v) ? Object.values(v).flatMap(recordNamesIn) : []
+}
+
 export function parseCase(file: string, text: string): { ok: true; value: AcceptanceCase } | { ok: false; problems: string[] } {
   const y = parseYamlLite(text)
   if (!y.ok) return { ok: false, problems: [`${y.line} 行目: ${y.error}`] }
@@ -109,6 +119,10 @@ export function parseCase(file: string, text: string): { ok: true; value: Accept
       problems.push(`${at}: 「${String(raw[action])}」は前の手順の save にありません`)
     }
     if (action === 'compute' && typeof raw.compute !== 'string') problems.push(`${at}: compute には業務の関数の名前を書きます`)
+    // A record named before it exists is told here, without a server (a sample id's own existence is the run's to see).
+    const record = action === 'read' ? raw.read : 'record' in raw ? raw.record : null
+    const named = [...(typeof record === 'string' ? [record] : []), ...recordNamesIn(raw)]
+    for (const id of new Set(named)) if (!RECORD_ID_RE.test(id) && !saved.has(id)) problems.push(`${at}: 記録「${id}」は、見本の id でも、前の手順の save の名前でもありません`)
     if ('input' in raw && !isMap(raw.input)) problems.push(`${at}: input は { 名前: 値 } です`)
     if (action === 'compute' && isMap(raw.expect)) {
       for (const k of Object.keys(raw.expect)) if (!['status', 'code', 'answer'].includes(k)) problems.push(`${at}: compute の expect に書けるのは status・code・answer です（「${k}」は書けません）`)
@@ -123,6 +137,7 @@ export function parseCase(file: string, text: string): { ok: true; value: Accept
     if ('save' in raw && (action === 'outside' || action === 'fault' || action === 'sink')) problems.push(`${at}: ${action} の答えは save できません`)
     if ('save' in raw) {
       if (typeof raw.save !== 'string' || !raw.save) problems.push(`${at}: save は名前です`)
+      else if (RECORD_ID_RE.test(raw.save)) problems.push(`${at}: save の名前「${raw.save}」は見本の id と同じ形です（見分けられる名前にしてください。例: 月の行）`)
       else saved.add(raw.save)
     }
     steps.push({ action, raw })

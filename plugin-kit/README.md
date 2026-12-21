@@ -27,6 +27,12 @@ node plugin-kit/bin/acb-kit.mjs create <id> --kind connector --label 名前 --di
 - ACB の中だけの形: `real` の欄は要りません。記録は本体の「作る」で1件ずつ作られ（同じ名前の記録があってもかまいません）、
   練習用のつなぎ先は動きません（`real sink`・受け入れのケースの `outside` / `fault` は使えません。`sink: writes` はいつも 0）。
   受け入れのケースで記録を動かすときは `{ as: 人, act: 型の操作, record: 見本の id, args: { … } }` と書きます（版は自動で添えます）。
+- ケースの中で作った記録は、`save` で名づけると、あとの手順で見本の id と同じように使えます（値の中では `{record:名前}`）:
+
+  ```yaml
+  - { as: u-aoki, screen: { op: records.create, args: { type: work_log, title: 1月, requestId: case-0001 } }, save: 月の行 }
+  - { as: u-aoki, act: fix_hours, record: 月の行, args: { hours: 4 }, expect: { status: 200 } }
+  ```
 - ACB の中だけの形の、もう一つの見本（キットの CI で毎回 test・test-ui・export-demo を通す）: `sample-acb-only/`
   （見本の案件の作業時間。FDE の原価のプラグインをもとに、型2つ・つながり・何段もの状態・承認済みのケース・デモの台本）。
 
