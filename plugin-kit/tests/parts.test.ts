@@ -150,14 +150,22 @@ test('ない部品の名前は、ある名前を言って断る。コマンド�
   assert.equal(run('--replace', 'table').status, 0)
 })
 
+test('部品を1つ頼むと、その部品が使う物も入る', () => {
+  const p = plugin()
+  const r = syncParts(p.dir, { add: ['batch'] })
+  assert.deepEqual(r.problems, [])
+  for (const f of ['base', 'table', 'ask', 'edit', 'batch']) assert.equal(p.has(`acb/${f}.js`), true, f)
+})
+
 test('部品の中身を変えたら、版も上げる（同じ版の名前で違う中身を出さない）', () => {
   // On a change: raise the version in the part's first line, then write the new pair here.
   const RELEASED: Record<string, string> = {
     'acb/base.js': '1.0.0 3301767809a2',
     'acb/ask.js': '1.0.0 111412f2ee85',
-    'acb/edit.js': '1.0.0 8239c066cf8c',
-    'acb/parts.css': '1.2.0 5ed254cad241',
-    'acb/table.js': '1.1.0 7b9e94c371fc',
+    'acb/batch.js': '1.0.0 20ff12adff27',
+    'acb/edit.js': '1.1.0 efd70d8e4b22',
+    'acb/parts.css': '1.3.0 5a10002e2ace',
+    'acb/table.js': '1.2.0 007608beb6b8',
   }
   const now = Object.fromEntries(['acb/base.js', 'acb/parts.css', ...partNames().map(n => `acb/${n}.js`)].map(f => { const h = readHeader(stamped(f))!; return [f, `${h.version} ${h.sha!.slice(0, 12)}`] }))
   assert.deepEqual(now, RELEASED)
