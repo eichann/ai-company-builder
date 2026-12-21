@@ -96,6 +96,35 @@ hands:
 - `requestId`（英数字と _ -、8〜64文字）は画面がつける頼みの番号です。同じ番号でもう一度呼ぶと、2件目は作らずに最初の記録を返します（`reused: true`）。
 - お金の欄は作る時に書けません（承認のお願いを通します）。承認が要る作成は、まだ宣言できません。
 
+## 業務の関数（compute）と橋の3版（ui.bridge: 3）
+
+決まったルールで答えを出す所（「割引15%超は部長の承認」「候補の順番」）を、`plugin.yaml` の `compute` に書きます。
+画面からは `acb.call('compute.run', { name, input })` で呼び、答え `{ answer }` を受け取ります（`ui.bridge: 3` の画面だけ。アプリを出し直してから使えます）。
+同じ答えを、横の相談の AI や外の AI からも同じ口で出すためです。
+
+```yaml
+compute:
+  discount_approval:
+    label: 値引きの承認の要否
+    input:
+      discount_rate: { kind: number, label: 値引き率（%） }   # number / text / boolean / date
+    output:
+      needs_approval: { kind: boolean }
+      approver: { kind: text }
+    table:
+      rows:                                                    # 上から順に、条件が全部当たる最初の行が答え
+        - when: { discount_rate: { gt: 15 } }                  # eq / ne / gt / gte / lt / lte / in。範囲は { gt: 10, lte: 15 }
+          then: { needs_approval: true, approver: 部長 }
+      otherwise: { needs_approval: false, approver: "" }       # どの行にも当たらない時（必ず書きます）
+```
+
+- まず**表**で書きます。表はプログラムではないので、キットもサーバーも同じ物を読み、同じ答えになります。
+- 表で書けない計算は `function: functions/<名前>.js` に書きます（`function compute(input, rows) { … }` が答えを return）。
+  他のファイル・外への通信・時刻・乱数は使えません（日付が要るなら input で受け取ります）。記録を使うなら `reads: [型]` に書くと、
+  呼んだ人が今読める記録だけが、画面に渡している欄だけで `rows.<型>` に入ります。
+  関数をサーバーで確かめ直す仕組みはまだありません（それまでサーバーと偽の橋は関数を断ります）。
+- 渡す値は `input` に書いた名前・種類だけです。違うと、どこをどう直すかを書いた断り（`COMPUTE_INPUT`）が返ります。
+
 ## 画面のテスト
 
 `test-ui` はどの画面も開き、橋に断られる呼び出し・外への通信・エラーのほか、画面に「null」「undefined」と

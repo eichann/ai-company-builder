@@ -1,0 +1,135 @@
+/**
+ * Integration Test: a business plugin's 業務の関数 through the operations door (`compute.run`, the `compute` kind) on
+ * the real shelf, services and database — the plugin's screen asks the plugin's own table, on its own values, and
+ * gets exactly the declared answer; nothing else of the company goes in or comes out.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
+
+vi.mock('../../src/lib/auth', () => ({
+  getUserFromRequest: vi.fn().mockResolvedValue(null),
+  getUsersByIds: vi.fn().mockImplementation((ids: string[]) => new Map(ids.map(id => [id, { email: `${id}@example.com`, name: id }]))),
+  auth: { handler: vi.fn(), api: { getSession: vi.fn().mockResolvedValue(null) } },
+}))
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any
+const CO = 'oc-co'
+const ts = () => new Date().toISOString()
+const FIXTURES = join(__dirname, '../fixtures/plugins')
+const REFUSED = { ok: false, kind: 'forbidden', body: { code: 'PLUGIN_BRIDGE_REFUSED', error: 'この画面からはできない操作です' } }
+
+const COMPUTE = `
+compute:
+  discount_approval:
+    label: 値引きの承認の要否
+    input:
+      discount_rate: { kind: number }
+      amount: { kind: number }
+    output:
+      needs_approval: { kind: boolean }
+      approver: { kind: text }
+    table:
+      rows:
+        - when: { discount_rate: { gt: 15 } }
+          then: { needs_approval: true, approver: 部長 }
+        - when: { discount_rate: { gt: 10 }, amount: { gte: 1000000 } }
+          then: { needs_approval: true, approver: 課長 }
+      otherwise: { needs_approval: false, approver: "" }
+  ranking:
+    label: 案件の順番
+    reads: [deal]
+    output:
+      order: { kind: list, of: { deal: record } }
+    function: functions/ranking.js
+`
+const RANKING = 'function compute(input, rows) {\n  return { order: rows.deal.map(r => ({ deal: r.id })) }\n}\n'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let services: any
+let shelfDir: string
+const owner = { companyId: CO, userId: 'oc-owner', role: 'owner' }
+const member = { companyId: CO, userId: 'oc-member', role: 'member' }
+
+/** The plugin's screen at `version` asks `op`. */
+const bridge = (m: Json, op: string, args: Json, version = '0.6.0') => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version, op, args })
+
+/** A copy of the fixture as `version`, its screen of bridge `bridgeVersion`, with the 業務の関数. */
+function shelve(version: string, bridgeVersion: number): void {
+  const dir = join(shelfDir, `sample-flow@${version}`)
+  cpSync(join(FIXTURES, 'sample-flow'), dir, { recursive: true })
+  const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', `version: ${version}`)
+    .replace('\nupgrade:', `${COMPUTE}\nupgrade:`).replace('  bridge: 1\n', `  bridge: ${bridgeVersion}\n`)
+  writeFileSync(join(dir, 'plugin.yaml'), yaml)
+  mkdirSync(join(dir, 'functions'))
+  writeFileSync(join(dir, 'functions', 'ranking.js'), RANKING)
+}
+
+beforeAll(async () => {
+  shelfDir = makeTempDir('acb-oc-shelf-')
+  shelve('0.6.0', 3)
+  process.env.PLUGINS_DIR = shelfDir
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+
+  const dbModule = await import('../../src/db')
+  dbModule.initDatabase()
+  const db = dbModule.db
+  services = (await import('../../src/composition')).services
+  const loaded = await services.pluginShelf.load()
+  expect(loaded.loaded, JSON.stringify(loaded.refused)).toEqual(expect.arrayContaining(['sample-flow@0.6.0']))
+
+  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
+  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'x', ts(), ts())
+  ensureCompanyScope(db, CO)
+  db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
+  for (const m of [owner, member]) {
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, m.companyId, m.role, ts(), ts())
+  }
+  expect((await services.plugins.install(owner, 'sample-flow', { version: '0.6.0', keyId: null })).ok).toBe(true)
+  expect((await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })).ok).toBe(true)
+}, 60_000)
+
+afterAll(() => {
+  rmSync(shelfDir, { recursive: true, force: true })
+  delete process.env.PLUGINS_DIR
+})
+
+describe('業務の関数（compute.run）：プラグインの画面が、自分の表に自分の値で聞く', () => {
+  it('表が上から当たる行の答えを、決めた output のとおりに返す', async () => {
+    const answer = async (input: Json) => {
+      const r = await bridge(member, 'compute.run', { name: 'discount_approval', input })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      return r.value
+    }
+    expect(await answer({ discount_rate: 16 })).toEqual({ status: 200, value: { answer: { needs_approval: true, approver: '部長' } } })
+    expect((await answer({ discount_rate: 12, amount: 1_200_000 })).value.answer).toEqual({ needs_approval: true, approver: '課長' })
+    expect((await answer({ discount_rate: 12, amount: 900_000 })).value.answer).toEqual({ needs_approval: false, approver: '' })
+    expect((await answer({})).value.answer).toEqual({ needs_approval: false, approver: '' })
+  })
+
+  it('値の種類が違えば、何をどう直すかを言って断る（何も計算しない）', async () => {
+    expect(await bridge(member, 'compute.run', { name: 'discount_approval', input: { discount_rate: '16' } }))
+      .toEqual({ ok: false, kind: 'bad-request', body: { error: '「discount_rate」は数で渡してください', code: 'COMPUTE_INPUT' } })
+    expect((await bridge(member, 'compute.run', { name: 'discount_approval', input: { secret_field: 1 } })).body.code).toBe('COMPUTE_INPUT')
+  })
+
+  // (A screen of bridge 2 asking compute.run: plugin-kit/tests/server-contract.test.ts — such a package is not shelved.)
+  it('宣言にない関数・他の引数からは、いつもの1つの断り', async () => {
+    expect(await bridge(member, 'compute.run', { name: 'nothing_here' })).toEqual(REFUSED)
+    expect(await bridge(member, 'compute.run', { name: 'constructor' })).toEqual(REFUSED)
+    expect(await bridge(member, 'compute.run', { name: 'discount_approval', recordId: 'deal-000001' })).toEqual(REFUSED)
+  })
+
+  it('関数は、サーバーの囲いができるまでサーバーでは動かさない（断る）', async () => {
+    expect(await bridge(member, 'compute.run', { name: 'ranking' })).toEqual(REFUSED)
+  })
+
+  it('会社の外の人・止めたプラグインには答えない', async () => {
+    expect(await bridge({ companyId: CO, userId: 'oc-stranger', role: 'member' }, 'compute.run', { name: 'discount_approval' })).toEqual(REFUSED)
+    expect((await services.plugins.setEnabled(owner, 'sample-flow', { enabled: false })).ok).toBe(true)
+    expect(await bridge(member, 'compute.run', { name: 'discount_approval' })).toEqual(REFUSED)
+    expect((await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })).ok).toBe(true)
+  })
+})
