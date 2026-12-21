@@ -16,6 +16,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
+import { WriteEffect } from '../../../shared/core/send-outcome'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { linkAllowed, type RecordReader } from '../record-access'
@@ -168,7 +169,7 @@ interface PreparedAct extends PreparedWrite<ActAnswer> {
 
 /** Written, then no longer readable by whoever wrote it: the missing-record answer; the write is the run key's (`effect`). */
 const goneAfterWrite = (recordId: string): Refusal => ({
-  ...refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }), effect: { state: 'done', ref: { kind: 'record', id: recordId } },
+  ...refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }), effect: WriteEffect.madeHere({ kind: 'record', id: recordId }),
 })
 
 /** At most this many changes written together (`actTogether`, `undoTogether`). */

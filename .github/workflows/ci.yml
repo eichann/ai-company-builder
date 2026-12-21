@@ -462,6 +462,7 @@ jobs:
             plugin-kit/.acb-kit/sample-corporate-sales.demo.html
             plugin-kit/.acb-kit/sample-time-sheet.demo.html
             plugin-kit/.acb-kit/sample-show-making.demo.html
+            plugin-kit/.acb-kit/sample-sales-desk.demo.html
           retention-days: 7
 
   model-browser-plan:

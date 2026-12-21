@@ -277,6 +277,18 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     frames[entry] = screen.html
     scripts.push(...screen.scripts)
   }
+  // The sample's own look at the outside systems (its demo folder), a frame like the screens.
+  const look = script.world?.look
+  if (look) {
+    const from = dirname(resolve(dirname(opts.script), look))
+    const names = existsSync(from) ? readdirSync(from) : []
+    const beside = new Map(names.map(n => [join(dirname(look), n), new Uint8Array(readFileSync(join(from, n)))]))
+    if (!beside.has(look)) throw new DemoRefused([`world の look「${look}」がありません`])
+    problems.push(...strayContacts(readFileSync(opts.data, 'utf8'), [...beside].map(([where, b]) => ({ where, text: Buffer.from(b).toString('utf8') }))))
+    const page = inlineScreen(look, beside, problems)
+    frames[look] = page.html
+    scripts.push(...page.scripts)
+  }
   if (problems.length > 0) throw new DemoRefused(problems)
   const unsupported = script.steps.find(st => (st.screen.hello as { context?: { slot?: string } }).context?.slot === 'file_action')
   if (unsupported) throw new DemoRefused([`手順「${unsupported.title}」: ファイルの操作の画面（${unsupported.screen.label}）は、本体の画面のデモでは、まだ見せられません（タブと記録のカードの画面だけです）`])
@@ -296,7 +308,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     manifest, manifestText: Buffer.from(loaded.check.pkg.files.find(f => f.path === 'plugin.yaml')!.bytes).toString('utf8'),
     packageFiles: loaded.check.pkg.files.map(f => f.path),
     types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps,
-    runs: script.runs, consult: script.consult, guide: script.guide, world: script.world,
+    runs: script.runs, consult: script.consult, world: script.world,
     // AI runs play between a press and what it shows (a few seconds each): the checks wait for them.
     checkWaitMs: script.runs.length > 0 ? 30_000 : 8000,
   }

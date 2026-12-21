@@ -1,4 +1,5 @@
-# ② 専門家: AI が候補を2人出し、担当が選ぶ。依頼メールは本体の確かめの窓で担当が送る（タップ2）。
+# ② 専門家: 候補のカードの id と、問いの選ぶものの id（g1・g2）をそろえると、画面がその人の行にボタンを置ける。
+# AI が候補を2人出し、担当が選ぶ。依頼メールは本体の確かめの窓で担当が送る（タップ2）。
 label: 専門家に頼む
 events:
   - activity: このネタに詳しい人を探しています
@@ -14,7 +15,7 @@ events:
       g1:
         - activity: 見本 一郎さんへの依頼メールを書いています
           icon: write
-        - deliverable: { form: mail_draft, title: 依頼メールの下書き（見本 一郎さん） }
+        - deliverable: { form: mail_draft, title: 見本 一郎さんへの依頼メール, lines: [見本 一郎様, はじめてご連絡いたします。番組づくり（見本）の星野です。, 12月第4週の収録で、お話をうかがえないでしょうか。テーマは決めたネタのとおりで、30分ほどの対談を考えています。, ご都合のよい日を3つほど教えていただけると助かります。] }
         - confirm: { action: send, title: 見本 一郎さんに依頼メールを送る }
           sheet:
             to: ichiro@example.com
@@ -34,7 +35,7 @@ events:
       g2:
         - activity: 見本 花子さんへの依頼メールを書いています
           icon: write
-        - deliverable: { form: mail_draft, title: 依頼メールの下書き（見本 花子さん） }
+        - deliverable: { form: mail_draft, title: 見本 花子さんへの依頼メール, lines: [見本 花子様, はじめてご連絡いたします。番組づくり（見本）の星野です。, 12月第4週の収録で、お話をうかがえないでしょうか。30分ほどの対談を考えています。, ご都合のよい日を3つほど教えていただけると助かります。] }
         - confirm: { action: send, title: 見本 花子さんに依頼メールを送る }
           sheet:
             to: hanako@example.com

@@ -383,6 +383,23 @@ describe('continuing a Google document people edited (google-drive.md "Continuin
     expect(patches(doc.fileId)).toBe(1)
   })
 
+  it('a press whose answer was lost, pressed again while Drive still cannot say: 「分からない」, never 「もう済んでいます」', async () => {
+    const token = await tokenFor('m-sato')
+    const doc = await putDoc(token, '# 一版\n', '答えが来なかった.md')
+    google.editDriveFile(doc.fileId, '# 他の人の直し\n', SOMEONE_ELSE)
+    expect((await ai(token, 'POST', '/read', { fileId: doc.fileId })).status).toBe(200)
+    const id = (await update(token, '答えが来なかった.md', doc.fileId, '# 二版\n')).body.confirmation.id
+    google.faults.dropAnswerAfterSend(1)
+    google.faults.failNextFileSearches(2)
+    expect((await press('m-sato', id, 'confirm')).body.data?.state).toBe('unknown')
+    const again = await press('m-sato', id, 'confirm')
+    expect(again.body.data?.state, again.text).toBe('unknown')
+    expect(patches(doc.fileId)).toBe(1)
+    // Found now: done, and said so.
+    expect((await press('m-sato', id, 'confirm')).body.code).toBe('DRIVE_CONFIRMATION_DONE')
+    expect(patches(doc.fileId)).toBe(1)
+  })
+
   it('someone else\'s comment: a confirmation; after the press the AI hears that comments may have moved', async () => {
     const token = await tokenFor('m-sato')
     const doc = await putDoc(token, '# 一版\n', 'コメントがある.md')

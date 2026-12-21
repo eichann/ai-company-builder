@@ -34,7 +34,7 @@
     const NAMES = { ...Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f.label])), stage: '段階', next_due: '日にち' }
     return el('section', { class: 'written' }, el('h2', {}, '書き込んだ先'),
       el('ul', {}, [...places].map(([label, p]) => el('li', { 'data-writing': p.writing }, icon(p.writing ? 'clock' : 'check'),
-        el('div', {}, el('b', {}, p.writing ? `${label} に書いています…` : `${label} に書きました ${time(p.at)}`), el('small', {}, p.fields.map(k => NAMES[k]).filter(Boolean).join('・')))))),
+        el('div', {}, el('b', {}, `${label}${/[A-Za-z]$/.test(label) ? ' ' : ''}${p.writing ? 'に書いています…' : `に書きました ${time(p.at)}`}`), el('small', {}, p.fields.map(k => NAMES[k]).filter(Boolean).join('・')))))),
       button('外での見え方を見る', () => void app.outside(), { quiet: true }))
   }
 

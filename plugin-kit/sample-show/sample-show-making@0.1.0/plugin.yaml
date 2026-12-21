@@ -1,6 +1,6 @@
 # 番組づくり（見本）: the kit's sample of a plugin whose screen is the main thing and whose AI works in runs
-# (run-event contract, shared/core/run-events.ts). A short Rundown: ① ネタ → ② 専門家 → ③ 準備 → ④ 台本, three taps,
-# and the side consult. Records in ACB only; fictional names and example.com addresses only. The FDE copies this.
+# (run-event contract, shared/core/run-events.ts). A short Rundown: ① ネタ → ② 専門家 → ③ 準備 → ④ 台本, each
+# stage its own screen (ui/stages/). Records in ACB only; fictional names and example.com addresses only. The FDE copies this.
 id: sample-show-making
 label: 番組づくり（見本）
 version: 0.1.0

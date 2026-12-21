@@ -48,7 +48,7 @@ import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow, JobVersionRow } from '../ports/jobs'
 import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member, memberNow } from './access'
-import { unattendedRunStopped } from './ai-runs'
+import { OPERATION_CHANGED, unattendedRunStopped } from './ai-runs'
 import { EVENT_RECORDS_CHECKED, JOBS_FORBIDDEN, OCCURRENCES_LISTED, occurrenceView, type JobService } from './jobs'
 import { eventShown } from './job-events'
 import { isSetWatchOccurrence, ownSetOccurrence } from './job-set-watch'
@@ -161,9 +161,9 @@ export function createJobRetry(deps: JobRetryDeps) {
   }
 
   /** The operations of the occurrence's run whose outside result nobody knows (in flight counts: it may have happened). */
-  function unknownOperations(handle: CompanyData, occ: JobOccurrenceRow): Array<{ key: string; kind: string }> {
+  function unknownOperations(handle: CompanyData, occ: JobOccurrenceRow): Array<{ key: string; kind: string; updatedAt: string }> {
     if (!occ.runId) return []
-    return handle.aiRuns.operations(occ.runId).filter(o => o.state === 'unknown' || o.state === 'in_progress').map(o => ({ key: o.key, kind: o.kind }))
+    return handle.aiRuns.operations(occ.runId).filter(o => o.state === 'unknown' || o.state === 'in_progress').map(o => ({ key: o.key, kind: o.kind, updatedAt: o.updatedAt }))
   }
 
   /** The new deadline a press would give now, or null when too little time is left before the next slot. */
@@ -369,7 +369,7 @@ export function createJobRetry(deps: JobRetryDeps) {
       }
     },
 
-    /** POST /jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile { done } — an owner / admin settles an unknown result. */
+    /** POST /jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile { done, seen? } — an owner / admin settles an unknown result. */
     reconcile(member: Member, jobId: string, occurrenceId: string, key: string, body: unknown): Outcome<{ occurrenceId: string }> {
       const f = find(member, jobId, occurrenceId)
       if (!f) return hasFullAccess(member.role) ? NOT_FOUND() : FORBIDDEN()
@@ -377,13 +377,18 @@ export function createJobRetry(deps: JobRetryDeps) {
       if (!rightsOf(member, f).reconcile) return FORBIDDEN()
       const done = typeof body === 'object' && body !== null ? (body as { done?: unknown }).done : undefined
       if (typeof done !== 'boolean') return refuse('bad-request', 'done is true or false')
+      // What the person's screen showed (ai-runs.ts `reconcile`): checked here, before the in-flight mark below changes it.
+      const seen = (body as { seen?: unknown }).seen
+      if (seen !== undefined && typeof seen !== 'string') return refuse('bad-request', 'seen is the operation\'s updatedAt')
       // Only an occurrence a person looks at now (a running one's run is still its app's to finish) — or one held while
       // its run had something in flight (stage 4b-0.5): reconciling it resumes nothing (ai-runs.ts `reconcileRun`).
       if (!JOB_RECONCILE_STATES.includes(f.occ.state)) return BLOCKED('NOT_RETRYABLE')
       const run = f.occ.runId ? f.handle.aiRuns.byId(f.occ.runId) : null
-      if (!run || run.step !== JOB_PC_STEP || !unknownOperations(f.handle, f.occ).some(o => o.key === key)) {
+      const op = unknownOperations(f.handle, f.occ).find(o => o.key === key)
+      if (!run || run.step !== JOB_PC_STEP || !op) {
         return refuse('not-found', '操作が見つかりません', { code: 'OPERATION_NOT_FOUND' })
       }
+      if (seen !== undefined && op.updatedAt !== seen) return refuse('conflict', OPERATION_CHANGED.error, { code: OPERATION_CHANGED.code })
       try {
         return transactions.run((): Outcome<{ occurrenceId: string }> => {
           // An operation still marked in flight on a run that no longer runs may have happened: unknown, as a finish

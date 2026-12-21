@@ -2,7 +2,6 @@
   "outside": [
     {
       "label": "HubSpot",
-      "look": "card",
       "fields": [
         "confidence",
         "next_step",
@@ -14,37 +13,25 @@
     },
     {
       "label": "係数表",
-      "look": "sheet",
       "fields": [
         "confidence",
-        "amount",
-        "stage"
-      ],
-      "rate": {
-        "field": "confidence",
-        "label": "係数",
-        "values": {
-          "a": 0.8,
-          "b": 0.5,
-          "c": 0.2
-        },
-        "times": "amount",
-        "total": "見込み"
-      }
+        "amount"
+      ]
     }
   ],
+  "look": "outside/index.html",
   "notice": [
     {
       "recordId": "meeting-000001",
-      "title": "みなと商事 2回目の商談",
+      "title": "みなと商事",
       "kind": "minutes_arrived",
       "text": "議事録が届き、AI が読み始めました"
     },
     {
       "recordId": "deal-000001",
-      "title": "みなと商事 2回目の商談",
+      "title": "みなと商事",
       "kind": "ai_changed",
-      "text": "AI が案件を3か所直しました。HubSpot と係数表にも書きました"
+      "text": "3か所直しました（HubSpot・係数表）"
     }
   ],
   "changes": [

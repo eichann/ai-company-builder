@@ -34,8 +34,10 @@ export interface DemoDocument { id: string; kind: string; title: string; blocks:
 export interface SeedChange { recordId: string; field: string; before: unknown; after: unknown; by: string; at: string; reason?: string; quote?: string; sourceId?: string }
 /** The demo script's `world:` file: what happened before the demo starts, and the documents its runs make. */
 export interface AssumedSeed {
-  /** The outside systems the auto fields are kept in step with, as the members call them, and how the demo draws each. */
+  /** The outside systems the auto fields are kept in step with, as the members call them. */
   outside: OutsideSystem[]
+  /** The sample's own page that shows how they would look (a file beside the script; the demo hands it `outsideOf`). */
+  look?: string
   /** One entry of ACB's お知らせ that moves on (the demo's page puts it into the real 受け箱): its words at each point. */
   notice: Array<{ recordId: string; title: string; kind: string; text: string }>
   changes: SeedChange[]
@@ -44,15 +46,12 @@ export interface AssumedSeed {
   made: Array<{ document: string; recordId: string; at: string }>
 }
 
-export interface OutsideSystem {
-  label: string
-  fields: string[]
-  look: 'card' | 'sheet'
-  /** A sheet's computed columns: a rate by a choice's value, and the product with a number field. */
-  rate?: { field: string; label: string; values: Record<string, number>; times: string; total: string }
-}
+export interface OutsideSystem { label: string; fields: string[] }
 /** One cell of an outside system as it stands there now (an ACB change reaches it a moment later). */
 export interface OutsideCell { value: unknown; changedAt: string | null; writing: boolean }
+
+/** What one outside system holds of the records of a type now. */
+export interface OutsideHeld { label: string; rows: Array<{ id: string; title: string; fields: Record<string, OutsideCell & { label: string }> }> }
 
 export interface Pointed { recordId: string; documentId: string; blockId: string }
 export interface AssumedGate { viewer: string; readable(recordId: unknown): { id: string; type: string; version: number } | null; hands(type: string, field: string): boolean }
@@ -250,9 +249,16 @@ export function createAssumedOps(world: World, seed: AssumedSeed, host: AssumedH
       touch(x.recordId)
       return true
     },
-    /** A field of a record as the outside system shows it now. */
-    outsideCell(system: string, recordId: string, field: string): OutsideCell {
-      return outsideCells.get(cellKey(system, recordId, field)) ?? { value: world.record(recordId)?.fields?.[field] ?? null, changedAt: null, writing: false }
+    /** What each outside system holds of the records of `type` now. */
+    outsideOf(type: string): OutsideHeld[] {
+      const labels = world.types.get(type)?.fields ?? {}
+      return seed.outside.map(o => ({
+        label: o.label,
+        rows: world.data.records.filter(r => r.type === type).map(r => ({
+          id: r.id, title: r.title,
+          fields: Object.fromEntries(o.fields.map(f => [f, { label: labels[f]?.label ?? f, ...(outsideCells.get(cellKey(o.label, r.id, f)) ?? { value: world.record(r.id)?.fields?.[f] ?? null, changedAt: null, writing: false }) }])),
+        })),
+      }))
     },
     /** The part of a document the screen last opened the consultation about. */
     get pointed() { return pointed },

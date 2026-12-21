@@ -115,6 +115,17 @@ const newPlayer = () => createRunPlayer(data.runs, {
 })
 const player = newPlayer()
 const channel = createConsultChannel({ now: () => Date.now() })
+const contextListeners = new Set<() => void>()
+channel.onContext(() => { for (const l of contextListeners) l() })
+/** What the plugin's screen told ACB it shows, in words (the consult AI would read these again with the member's rights). */
+function shownNow(): string {
+  const { recordId, fields = [] } = channel.context ?? {}
+  const member = world.memberOf(bridge.viewer)
+  const got = recordId && member ? world.get(member, recordId) : null
+  if (!member || !got || !got.ok) return ''
+  const type = world.typeOf(member, got.value.record.type)
+  return `${got.value.record.title}（${fields.map(f => type?.fields[f]?.label ?? f).join('・')}）`
+}
 const bridge = createFakeBridge(world, { runs: player, consult: channel, ...(assumed ? { assumed } : {}), runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
 setInterval(() => { void player.pump() }, 150)
 
@@ -240,7 +251,7 @@ function consultTurn(item: ConsultItem | undefined): Response {
       send({ type: 'start-step' })
       if (!item) {
         send({ type: 'text-start', id: 't0' })
-        send({ type: 'text-delta', id: 't0', delta: 'デモなので、用意した問いにだけ答えます。' + (data.guide === 'bar' ? '上' : '左') + 'の案内の「AI に聞けること」から選んでください。' })
+        send({ type: 'text-delta', id: 't0', delta: 'デモなので、用意した問いにだけ答えます。上の案内の「AI に聞けること」から選んでください。' })
         send({ type: 'text-end', id: 't0' })
       } else {
         channel.emit({ kind: 'consult_asked', consultId, text: item.q }, by)
@@ -371,6 +382,7 @@ const api: Partial<ElectronAPI> = {
   refreshNotifications: async () => noticesState() as never,
   watchNotifications: async () => {},
   onNotificationsChanged: noticesChanged.subscribe as never,
+  getDecideState: async () => ({ status: 'ready', checkedAt: storyNow(), answer: { items: [], total: 0 } }) as never,
   markNotificationsRead: async () => { notice.read = true; noticesChanged.emit({ companyId: COMPANY }); return { success: true } as never },
   // The plugin's screens, read by the app's own reading of its declaration; every bridge call through the kit's gate.
   getPluginScreens: async () => {
@@ -534,9 +546,18 @@ const appButton = (name: string) => Array.from(document.querySelectorAll<HTMLEle
 /** What is seen in ACB around the screen (a step of ACB's own place, or the demo's look at the outside). */
 const inApp = (c: DemoCheck) => !!data.world && Array.from(document.querySelectorAll<HTMLElement>('.demo-acb, .demo-out')).some(e => e.innerText.includes(c.text))
 async function checkIn(step: DemoStep, all: DemoCheck[]): Promise<string[]> {
-  if (step.app) { await until(() => all.every(inApp), 12_000); if (all.every(inApp)) return [] }
-  const list = all.filter(c => !inApp(c))
-  if (list.length === 0) return []
+  if (all.length === 0) return []
+  let given = false
+  // Seen around the screen, or in it (the frame looks for as long as the demo waits), whichever comes first.
+  const around = until(() => given || all.every(inApp), step.app ? 15_000 : data.checkWaitMs).then(() => (all.every(inApp) ? [] : null))
+  const inside = checkFrame(step, all).then(missing => (missing.length && all.every(inApp) ? [] : missing))
+  const first = await Promise.race(data.world ? [inside, around.then(r => r ?? inside)] : [inside])
+  given = true
+  return first
+}
+async function checkFrame(step: DemoStep, list: DemoCheck[]): Promise<string[]> {
+  // An entry of ACB's own opens the screen: its frame may still be on its way.
+  if (step.app) await until(() => !!frameOf(step)?.contentWindow && ready.has(frameOf(step)!.contentWindow!), 15_000)
   const f = frameOf(step)
   if (!f?.contentWindow) return list.map(c => `「${c.text}」`)
   const id = ++checkSeq
@@ -617,6 +638,7 @@ function Guide() {
   const [notes, setNotes] = useState<Note[]>(keptNotes)
   const [note, setNote] = useState('')
   const [more, setMore] = useState(false)
+  const context = useSyncExternalStore(cb => { contextListeners.add(cb); return () => { contextListeners.delete(cb) } }, () => channel.context)
   const step = data.steps[index]
   const press = step.press
   useEffect(() => { try { sessionStorage.setItem(NOTES_KEY, JSON.stringify(notes)) } catch { /* a file page may have none */ } }, [notes])
@@ -653,6 +675,8 @@ function Guide() {
       if (step.app) {
         document.querySelector<HTMLButtonElement>(`[data-destination="${step.app}"]`)?.click()
         openedFor = index
+        // Its way in ACB's own place (お知らせ's tab), pressed as the member would.
+        for (const name of step.go ?? []) { await until(() => !!appButton(name), 3000); appButton(name)?.click(); await sleep(300) }
         const missing = await checkIn(step, step.shows)
         if (!live || wasPressed) return
         if (missing.length && !strayed) { setState({ tone: 'ng', text: `台本と画面が合いません（開いたとき）: ${missing.join('、')} が見えません` }); return }
@@ -765,80 +789,43 @@ function Guide() {
   const glows = (q: string) => step.consult === q && !pressed
   const askButton = (q: string, look: string) => <button key={q} type="button" data-acb-demo-target={glows(q) ? '' : undefined} style={glows(q) ? { outline: '3px solid #f5a524', outlineOffset: 2 } : undefined} className={look} onClick={() => { setMore(false); void askScripted(q) }}>{q}</button>
   // The script no longer fits what the viewer did on their own: say so, and let them go on.
-  const skip = state.tone === 'ng' && !busy && index < data.steps.length - 1 && <button type="button" id="skip" className={data.guide === 'bar' ? 'demo-bar-quiet' : 'rounded-control border border-border-control bg-surface px-3 py-1 text-small'} onClick={() => setIndex(index + 1)}>とばす</button>
+  const skip = state.tone === 'ng' && !busy && index < data.steps.length - 1 && <button type="button" id="skip" className="demo-bar-quiet" onClick={() => setIndex(index + 1)}>とばす</button>
 
-  if (data.guide === 'bar') {
-    const at = step.at ? { day: `${Number(step.at.slice(5, 7))}/${Number(step.at.slice(8, 10))}（${'日月火水木金土'[new Date(`${step.at.slice(0, 10)}T00:00:00Z`).getUTCDay()]}）`, time: step.at.slice(11) } : null
-    return (
-      <aside id="demo-guide" data-pressed={pressed ? 'true' : 'false'} aria-label="デモの案内" className="demo-bar">
-        <div className="demo-bar-when"><span className="demo-bar-small">デモ {at?.day}</span>{at && <span className="demo-bar-clock">{at.time}</span>}</div>
-        <div aria-live="polite">
-          <p className="demo-bar-title"><span id="step-count" className="demo-bar-small">{index + 1} / {data.steps.length}</span>{'　'}<span id="step-title">{done ? 'おしまい' : step.title}</span></p>
-          <p id="step-say" className="demo-bar-say">{done ? '見てくださってありがとうございました。どの画面も、このまま触れます。' : step.say}</p>
-          <div className="demo-bar-line">
-            <div id="consult-asks">{step.consult && !done && !more && askButton(step.consult, 'demo-bar-ask')}</div>
-            <p id="check" data-state={state.tone} className="demo-bar-check">{state.text}</p>
-          </div>
-        </div>
-        <div className="demo-bar-buttons">
-          <button type="button" id="demo-more" aria-expanded={more} className="demo-bar-quiet" onClick={() => setMore(!more)}>AI に聞けること・感想</button>
-          <button type="button" id="restart" className="demo-bar-quiet" onClick={restart}>最初から</button>
-          {skip}
-          <button type="button" id="next" disabled={busy || done} className="demo-bar-next" onClick={() => void next()}>{index === data.steps.length - 1 ? 'おしまい' : '次へ'}</button>
-        </div>
-        {more && (
-          <div className="demo-more">
-            <section className="rounded-card border border-border bg-surface-raised p-3">
-              <h2 className="text-small font-semibold">AI に聞けること（右の「AIへの相談」に送ります）</h2>
-              <div id="consult-list" className="mt-2 grid gap-1">{data.consult.map(c => askButton(c.q, 'w-full rounded-control border border-border px-2 py-1 text-left text-small hover:bg-surface-sunken'))}</div>
-            </section>
-            {feedback}
-            <p className="text-caption text-text-muted">どこにもつながりません。この帯とスマホのほかは、本物の ACB の画面です。人・会社・金額は、すべて作りものです。</p>
+  const at = step.at ? { day: `${Number(step.at.slice(5, 7))}/${Number(step.at.slice(8, 10))}（${'日月火水木金土'[new Date(`${step.at.slice(0, 10)}T00:00:00Z`).getUTCDay()]}）`, time: step.at.slice(11) } : null
+  return (
+    <aside id="demo-guide" data-pressed={pressed ? 'true' : 'false'} aria-label="デモの案内" className="demo-bar">
+      <div className="demo-bar-when"><span className="demo-bar-small">デモ {at?.day}</span>{at && <span className="demo-bar-clock">{at.time}</span>}</div>
+      <div aria-live="polite">
+        <p className="demo-bar-title"><span id="step-count" className="demo-bar-small">{index + 1} / {data.steps.length}</span>{'　'}<span id="step-title">{done ? 'おしまい' : step.title}</span></p>
+        <p id="step-say" className="demo-bar-say">{done ? '見てくださってありがとうございました。どの画面も、このまま触れます。' : step.say}</p>
+        {step.ai && !done && (
+          <div id="ai" className="demo-bar-ai">
+            <b className="badge">AI の出力（記録）</b>
+            <span>{step.ai.recorded.from === '手書き' ? '手で書いた見本' : 'テスト会社で動かした AI の答え'}（{step.ai.recorded.on}）を、そのまま再生しています。「{step.ai.actionLabel}」{step.ai.shown.map(([label, v]) => ` ${label}: ${String(v)}`).join('、')}{step.ai.says ? `。${step.ai.says}` : ''}</span>
           </div>
         )}
-      </aside>
-    )
-  }
-
-  return (
-    <aside id="demo-guide" data-pressed={pressed ? 'true' : 'false'} aria-label="デモの案内" className="demo-guide flex shrink-0 flex-col gap-3 overflow-y-auto bg-surface-sunken p-3 text-body text-text">
-      <div className="flex items-center gap-2">
-        <span className="shrink-0 whitespace-nowrap rounded-pill bg-text px-2 text-caption font-semibold text-surface">デモ</span>
-        <span className="text-caption text-text-muted">どこにもつながりません。ほかは本物の ACB の画面です</span>
-      </div>
-      <h1 className="text-title font-semibold">{data.title}</h1>
-      <section className="rounded-card border border-border bg-surface-raised p-3" aria-live="polite">
-        <p className="text-caption text-text-muted" id="step-count">{index + 1} / {data.steps.length}</p>
-        <h2 id="step-title" className="text-body font-semibold">{done ? 'おしまい' : step.title}</h2>
-        <p id="step-say" className="mt-1 text-small leading-relaxed">{done ? '見てくださってありがとうございました。' : step.say}</p>
-        <p id="check" data-state={state.tone} className={`mt-2 rounded-control px-2 py-1 text-small ${state.tone === 'ng' ? 'bg-danger-bg text-danger-text' : state.tone === 'ok' ? 'bg-success-bg text-success-text' : 'bg-info-bg text-info-text'}`}>{state.text}</p>
-        <div className="mt-2 flex gap-2">
-          <button type="button" id="restart" className="rounded-control border border-border-control bg-surface px-3 py-1 text-small" onClick={restart}>最初から</button>
-          <button type="button" id="next" disabled={busy || done} className="rounded-control bg-primary px-3 py-1 text-small font-semibold text-on-primary disabled:opacity-disabled" onClick={() => void next()}>{index === data.steps.length - 1 ? 'おしまい' : '次へ'}</button>
-          {skip}
+        <div className="demo-bar-line">
+          <div id="consult-now">{step.consult && !done && !more && askButton(step.consult, 'demo-bar-ask')}</div>
+          <p id="check" data-state={state.tone} className="demo-bar-check">{state.text}</p>
+          {context?.recordId && <p id="screen-context" hidden={!more} className="demo-bar-check">画面が ACB に伝えている「いま見せている物」: {shownNow()}</p>}
         </div>
-      </section>
-      {step.ai && !done && (
-        <section id="ai" className="rounded-card border border-ai-border bg-ai-bg p-3 text-small">
-          <p className="badge font-semibold text-ai-text">AI の出力（記録）</p>
-          <p className="mt-1 text-caption text-text-muted">{step.ai.recorded.from === '手書き' ? '手で書いた見本' : 'テスト会社で動かした AI の答え'}を、そのまま再生しています（{step.ai.recorded.on}）</p>
-          {step.ai.says && <p className="mt-1 whitespace-pre-wrap">{step.ai.says}</p>}
-          <p className="mt-1 text-caption text-text-muted">「{step.ai.actionLabel}」{step.ai.shown.map(([label, v]) => ` ${label}: ${String(v)}`).join('、')}</p>
-        </section>
+      </div>
+      <div className="demo-bar-buttons">
+        <button type="button" id="demo-more" aria-expanded={more} className="demo-bar-quiet" onClick={() => setMore(!more)}>AI に聞けること・感想</button>
+        <button type="button" id="restart" className="demo-bar-quiet" onClick={restart}>最初から</button>
+        {skip}
+        <button type="button" id="next" disabled={busy || done} className="demo-bar-next" onClick={() => void next()}>{index === data.steps.length - 1 ? 'おしまい' : '次へ'}</button>
+      </div>
+      {more && (
+        <div className="demo-more">
+          <section className="rounded-card border border-border bg-surface-raised p-3">
+            <h2 className="text-small font-semibold">AI に聞けること（右の「AIへの相談」に送ります）</h2>
+            <div id="consult-asks" className="mt-2 grid gap-1">{data.consult.map(c => askButton(c.q, 'w-full rounded-control border border-border px-2 py-1 text-left text-small hover:bg-surface-sunken'))}</div>
+          </section>
+          {feedback}
+          <p className="text-caption text-text-muted">どこにもつながりません。この帯と、「デモ」と書いた窓のほかは、本物の ACB の画面です。人・会社・金額は、すべて作りものです。</p>
+        </div>
       )}
-      {data.consult.length > 0 && (
-        <section className="rounded-card border border-border bg-surface-raised p-3">
-          <h2 className="text-small font-semibold">AI に聞けること（右の「AIへの相談」に送ります）</h2>
-          <ul id="consult-asks" className="mt-2 grid gap-1">
-            {data.consult.map(c => (
-              <li key={c.q}><button type="button" data-acb-demo-target={step.consult === c.q && !pressed ? '' : undefined}
-                style={step.consult === c.q && !pressed ? { outline: '3px solid #f5a524', outlineOffset: 2 } : undefined}
-                className="w-full rounded-control border border-border px-2 py-1 text-left text-small hover:bg-surface-sunken" onClick={() => void askScripted(c.q)}>{c.q}</button></li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {feedback}
     </aside>
   )
 }
@@ -861,16 +848,15 @@ function Phone() {
 function Outside() {
   useSyncExternalStore(cb => { approvalListeners.add(cb); return () => { approvalListeners.delete(cb) } }, () => approvalsSeen)
   const rec = outsideOpen ? world.record(outsideOpen) : null
-  const type = rec && new Map(data.types).get(rec.type)
-  if (!assumed || !data.world || !rec || !type) return null
-  const rows = data.sample.records.filter(r => r.type === rec.type).slice(0, 5).map(r => ({ id: r.id, name: String(r.fields?.customer ?? r.title) }))
-  return <OutsideLook systems={data.world.outside} assumed={assumed} type={type} recordId={rec.id} title={rec.title} rows={rows} onClose={closeOutside} />
+  const entry = data.world?.look
+  if (!assumed || !rec || !entry || !data.frames[entry]) return null
+  return <OutsideLook html={data.frames[entry]} look={{ recordId: rec.id, systems: assumed.outsideOf(rec.type) }} onClose={closeOutside} />
 }
 
 function Page() {
   const pluginPreview = useSyncExternalStore(cb => { openings.listeners.add(cb); return () => { openings.listeners.delete(cb) } }, () => openings.current)
   return (
-    <div className="demo-page" data-guide={data.guide}>
+    <div className="demo-page">
       <Guide />
       <div className="demo-acb"><AppShell pluginPreview={pluginPreview} /></div>
       <SendSheet />

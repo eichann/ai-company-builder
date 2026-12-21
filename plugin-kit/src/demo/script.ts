@@ -22,8 +22,7 @@
  * A demo that plays operations ACB does not have yet adds `world:` (a JSON file: demo/assumed-ops.ts), and its steps may
  * have `at: 2026-12-21T15:20` (the story's time), `go: [案件の一覧, みなと商事]` (buttons that lead to the step's place,
  * pressed by the guide unless it is there), `press: { first: 180万円, fill: { 金額: 150 }, button: 直す }` (typed as the viewer
- * would) and `press: { approval: 承認する }` (the approver's own press on their phone). `guide: bar` puts the guide above
- * ACB as one line instead of beside it.
+ * would) and `press: { approval: 承認する }` (the approver's own press on their phone).
  *
  * `in` narrows to the card (li, tr, article, section, [data-record], .acb-card) holding that text; a text is
  * also found in a field's value. A recorded AI output (`ai:`, relative to the script) is a JSON file the FDE copies
@@ -94,8 +93,6 @@ export interface DemoScript {
   /** Each step's AI run (empty: the plugin has none in its demo). */
   runs: RunScript[]
   consult: ConsultItem[]
-  /** Where the guide is: beside ACB (default), or one line above it. */
-  guide: 'side' | 'bar'
   world: AssumedSeed | null
 }
 
@@ -156,10 +153,11 @@ export function worldOf(scriptPath: string, rel: unknown, loaded: Loaded, out: s
   const made = Array.isArray(v.made) ? v.made as AssumedSeed['made'] : []
   for (const m of made) if (!has(m.recordId) || !documents[m.document]) out.push(`world の made の「${m.document}」は、documents と見本の記録にありません`)
   const outside = Array.isArray(v.outside) ? v.outside as AssumedSeed['outside'] : []
-  for (const o of outside) if (!isObj(o) || !str(o.label) || !['card', 'sheet'].includes(o.look) || !Array.isArray(o.fields)) out.push('world の outside は { label, look: card か sheet, fields: [欄] } の並びです')
+  for (const o of outside) if (!isObj(o) || !str(o.label) || !Array.isArray(o.fields)) out.push('world の outside は { label, fields: [欄] } の並びです')
   const notice = Array.isArray(v.notice) ? v.notice as AssumedSeed['notice'] : []
   for (const n of notice) if (!has(n.recordId) || !str(n.text) || !str(n.title) || !str(n.kind)) out.push('world の notice は { recordId, title, kind, text } の並びです')
-  return { outside, notice, changes, documents, made }
+  if (v.look !== undefined && !(typeof v.look === 'string' && /^[\w/-]+\.html$/.test(v.look))) out.push('world の look は、台本からの相対パスの .html です')
+  return { outside, notice, ...(typeof v.look === 'string' ? { look: v.look } : {}), changes, documents, made }
 }
 
 function aiOutputOf(path: string, file: string, loaded: Loaded, where: string, out: string[], sources: DemoScript['sources']): AiOutput | undefined {
@@ -212,7 +210,6 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   if (!title) out.push('台本に title（デモの名前）を書いてください')
   if (!Array.isArray(y.steps) || y.steps.length === 0) return { ok: false, problems: [...out, '台本に steps（手順の並び）を書いてください'] }
   const world = y.world === undefined ? null : worldOf(path, y.world, loaded, out, sources)
-  if (y.guide !== undefined && y.guide !== 'bar' && y.guide !== 'side') out.push('guide は side（横）か bar（上に1行）です')
   const runParts = readRunScripts(y, path, loaded, sources, world)
   out.push(...runParts.problems)
   const hasRuns = runParts.runs.length > 0
@@ -275,5 +272,5 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       ...(consulted ? { consult: consulted } : {}),
     })
   })
-  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult, guide: y.guide === 'bar' ? 'bar' : 'side', world } }
+  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult, world } }
 }
