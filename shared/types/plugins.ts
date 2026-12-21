@@ -384,6 +384,9 @@ export interface PluginStepView {
   procedure: string
   tools: string[]
   connectorRoles: string[]
+  /** What a run with no person there may do to records (`<type>.<action>`; types it may make). Absent: the step does not say, or an older server. */
+  actions?: string[]
+  creates?: string[]
   /**
    * The step's deliverable folder (plugin-steps.md "The deliverable folder"): whatever runs the
    * step writes files only under `<department>/.personal/<this>/`. Absent from an older server.

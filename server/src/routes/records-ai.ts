@@ -59,7 +59,7 @@ import { services } from '../composition'
 import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
-import { aiActor, holderAgain, keyedWrite, noteEffect } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { answer, refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
@@ -149,6 +149,8 @@ recordsAiRoute.get('/item/:recordId/history', aiReads, (c) => {
 recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
+  const outOfStep = await stepRunCreateRefusal(c, h, (body as { type?: unknown } | null)?.type)
+  if (outOfStep) return outOfStep
   return keyedWrite(c, h, 'record-create', body, async (now) => {
     // The AI's defaults (personal for the member alone, else the consultation's department): records.md.
     const place = await recordEngine.checkPlace(now.member, body, true)
