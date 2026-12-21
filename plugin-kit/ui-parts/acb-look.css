@@ -9,6 +9,7 @@
   --acb-ground: var(--color-surface-raised);
   --acb-corner: var(--radius-card);
   --acb-table-height: 70vh;
+  --acb-ask-width: 28rem;
   /* The widest a column may be, and one column's own width: --acb-col-<its key, or the name in its `width`>. */
   --acb-col: 20rem;
 }

@@ -154,7 +154,8 @@ test('部品の中身を変えたら、版も上げる（同じ版の名前で�
   // On a change: raise the version in the part's first line, then write the new pair here.
   const RELEASED: Record<string, string> = {
     'acb/base.js': '1.0.0 3301767809a2',
-    'acb/parts.css': '1.0.0 c3e13f6ad0a1',
+    'acb/ask.js': '1.0.0 9e01339cd234',
+    'acb/parts.css': '1.1.0 effdc76a5495',
     'acb/table.js': '1.0.0 f644da6f520f',
   }
   const now = Object.fromEntries(['acb/base.js', 'acb/parts.css', ...partNames().map(n => `acb/${n}.js`)].map(f => { const h = readHeader(stamped(f))!; return [f, `${h.version} ${h.sha!.slice(0, 12)}`] }))

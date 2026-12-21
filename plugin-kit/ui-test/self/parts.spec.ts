@@ -13,7 +13,7 @@ const css = (...files: string[]) => files.map(f => `<style>${readFileSync(f, 'ut
 const js = (file: string) => `<script>${readFileSync(join(PARTS, file), 'utf8')}</script>`
 
 /** What the page's own scripts see. */
-interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
+interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; ask(options: Record<string, unknown>, ...content: unknown[]): Promise<boolean>; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
 declare global { interface Window { acbUi: Ui; t: ReturnType<Ui['table']>; app: HTMLElement; again: (more?: Record<string, unknown>) => void; pressed: string[] } }
 
 const test = base.extend<{ errors: string[]; sheet: Page }>({
@@ -27,7 +27,7 @@ const test = base.extend<{ errors: string[]; sheet: Page }>({
   sheet: async ({ page, errors }, use) => {
     expect(errors).toEqual([])
     await page.setViewportSize({ width: 900, height: 700 })
-    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}</body></html>`)
+    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}${js('acb/ask.js')}</body></html>`)
     await page.evaluate(() => { window.app = document.getElementById('app')!; window.pressed = [] })
     await use(page)
   },
@@ -495,4 +495,103 @@ test('合計の行の key が記録の id と同じでも、残す行は1つだ�
   await expect(sheet.getByText('いまの一覧にない行')).toHaveCount(1)
   await expect(sheet.getByRole('grid')).toHaveAttribute('aria-rowcount', '4')
   await expect(sheet.getByRole('button', { name: '合計を写す' })).toBeFocused()
+})
+
+/** A page with a button that asks, and what the answers were. */
+async function askPage(page: Page, options: Record<string, unknown>, field = false): Promise<void> {
+  await page.evaluate(({ options, field }) => {
+    const { el, draw, ask } = window.acbUi
+    draw(window.app, el('h1', {}, '案件'), el('button', { onclick: async () => {
+      const why = el('textarea', { 'aria-label': '理由' }) as HTMLTextAreaElement
+      const yes = await ask({ ...options, ...(field ? { check: () => (why.value.trim() ? '' : '理由を書いてください') } : {}) }, '見込みの表から消えます。', field ? why : null)
+      window.pressed.push(`${yes} ${why.value}`.trim())
+    } }, '失注にする'))
+  }, { options, field })
+}
+const answers = (page: Page) => page.evaluate(() => window.pressed)
+
+test('確かめる窓は、yes を押した時だけ true。閉じたら元のボタンに戻る', async ({ sheet }) => {
+  await askPage(sheet, { title: '3件を失注にしますか？', yes: '失注にする', danger: true })
+  const opener = sheet.locator('#app button')
+  const box = sheet.getByRole('alertdialog', { name: '3件を失注にしますか？' })
+  await opener.click()
+  await expect(box).toBeVisible()
+  await expect(box).toHaveAccessibleDescription('見込みの表から消えます。')
+  // A dangerous one starts on the way out; a key still held down from the button that opened it does nothing.
+  await expect(box.getByRole('button', { name: 'やめる' })).toBeFocused()
+  await sheet.keyboard.press('Enter')
+  await expect(box).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await opener.click()
+  await sheet.keyboard.press('Escape')
+  await opener.click()
+  await box.getByRole('button', { name: '失注にする' }).click()
+  await expect(box).toHaveCount(0)
+  expect(await answers(sheet)).toEqual(['false', 'false', 'true'])
+})
+
+test('開いたボタンの押し過ぎ（二度押し・押しっぱなし）では決まらない', async ({ sheet }) => {
+  await askPage(sheet, { title: '進めますか？', yes: '進める' })
+  const box = sheet.getByRole('dialog')
+  await sheet.locator('#app button').focus()
+  await sheet.keyboard.down('Enter')
+  await expect(box.getByRole('button', { name: '進める' })).toBeFocused()
+  await sheet.keyboard.down('Enter')
+  await expect(box).toBeVisible()
+  await sheet.keyboard.up('Enter')
+  await box.getByRole('button', { name: '進める' }).dispatchEvent('click', { detail: 2 })
+  await expect(box).toBeVisible()
+  expect(await answers(sheet)).toEqual([])
+  await sheet.keyboard.press('Enter')
+  expect(await answers(sheet)).toEqual(['true'])
+})
+
+test('窓に書いた物は、1回の Esc では消えない。変換中の Esc では閉じない。足りない時は文を出して閉じない', async ({ sheet }) => {
+  await askPage(sheet, { title: '戻しますか？', yes: '戻す' }, true)
+  const box = sheet.getByRole('dialog')
+  await sheet.locator('#app button').click()
+  await expect(sheet.getByLabel('理由')).toBeFocused()
+  await box.getByRole('button', { name: '戻す' }).click()
+  await expect(box.getByRole('alert')).toHaveText('理由を書いてください')
+  await sheet.getByLabel('理由').pressSequentially('金額が違う')
+  await expect(box.getByRole('alert')).toHaveCount(0)
+  await sheet.getByLabel('理由').evaluate(n => n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })))
+  await expect(box.getByRole('alert')).toHaveCount(0)
+  await sheet.keyboard.press('Escape')
+  await expect(box.getByRole('alert')).toContainText('書いた物があります')
+  // Writing on takes the warning back.
+  await sheet.keyboard.type('、')
+  await sheet.keyboard.press('Escape')
+  await expect(box).toBeVisible()
+  await expect(sheet.getByLabel('理由')).toHaveValue('金額が違う、')
+  await box.getByRole('button', { name: '戻す' }).click()
+  await sheet.locator('#app button').click()
+  await sheet.getByLabel('理由').fill('x')
+  await sheet.keyboard.press('Escape')
+  await sheet.keyboard.press('Escape')
+  await expect(box).toHaveCount(0)
+  expect(await answers(sheet)).toEqual(['true 金額が違う、', 'false x'])
+})
+
+test('窓が開いている間に画面を描き直しても窓は残り、開いたボタンが消えていたら見出しに戻る。2つ目は開かない', async ({ sheet }) => {
+  await askPage(sheet, { title: '消しますか？', yes: '消す', danger: true })
+  await sheet.locator('#app button').click()
+  const said = await sheet.evaluate(() => {
+    const { el, draw, ask } = window.acbUi
+    draw(document.body, el('h1', {}, '描き直した画面'))
+    try { void ask({ title: 'もう1つ', yes: 'する' }); return '' } catch (e) { return (e as Error).message }
+  })
+  expect(said).toContain('もう1つ開いています')
+  await sheet.getByRole('alertdialog').getByRole('button', { name: '消す' }).click()
+  expect(await answers(sheet)).toEqual(['true'])
+  await expect(sheet.getByRole('heading', { name: '描き直した画面' })).toBeFocused()
+})
+
+test('窓は、プラグインの画面と同じ枠（allow-scripts だけ）の中で開く', async ({ page }) => {
+  await page.setContent('<iframe sandbox="allow-scripts" style="width:600px;height:400px"></iframe>')
+  const html = `${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'))}<main></main>${js('acb/base.js')}${js('acb/ask.js')}<script>acbUi.ask({ title: '消しますか？', yes: '消す' }).then(yes => { document.querySelector('main').textContent = String(yes) })</script>`
+  await page.locator('iframe').evaluate((n, html) => { (n as HTMLIFrameElement).srcdoc = html }, html)
+  const frame = page.frameLocator('iframe')
+  await frame.getByRole('button', { name: '消す' }).click()
+  await expect(frame.locator('main')).toHaveText('true')
 })
