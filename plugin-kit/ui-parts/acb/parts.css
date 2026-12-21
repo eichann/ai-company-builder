@@ -56,3 +56,4 @@
 .acb-ui-batch [data-state="refused"], .acb-ui-batch [data-state="unsure"] { color: var(--color-danger-text); }
 .acb-ui-batch [data-state="done"] { color: var(--color-success-text); }
 .acb-ui-batch-list { margin: 0; padding: 0 0 0 var(--space-4); max-height: 45vh; overflow: auto; display: grid; gap: var(--space-1); }
+.acb-ui-batch-aside { justify-self: start; }
