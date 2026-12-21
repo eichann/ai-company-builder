@@ -8,6 +8,10 @@
  * The alarm is the runner's clock: every 20 s while a run works (the poll keeps the container awake — without a call
  * it sleeps after ~3 minutes and everything in it is lost, stage 0 12-19), and nothing when idle (the container is
  * destroyed at a run's end; an idle one sleeps after 3 minutes).
+ *
+ * 付録F 「計算は使い捨て、会話は続く」: a 任せた仕事's conversation record (the CLI's own files) is kept here between runs, sealed
+ * with its own key from the same root (runner/src/work-memory.ts) — never sent to ACB — and put back into the next turn's
+ * fresh sandbox. While idle, the alarm wakes only when the next record expires; a revoke forgets them all.
  */
 import { DurableObject } from 'cloudflare:workers'
 import type { RunnerCli, RunnerConnection, RunnerEnd, RunnerStartAnswer } from '../../../shared/types/cloud-runs'
@@ -19,6 +23,7 @@ import { openLogin, sealLogin, type SealedLogin } from '../../src/credentials'
 import { createRunnerLog } from '../../src/log'
 import { createRunMachine, DEFAULT_LIMITS, type ActiveRun, type Step } from '../../src/run-machine'
 import { importAcbPublicKey, verifyRunnerToken, type TokenCheck } from '../../src/token'
+import { createMemoryStore } from '../../src/work-memory'
 import { containerWorkspace, hostExec, readFile, readWholeFile, writeFile } from './container-workspace'
 import { intVar, type RunnerEnv } from './env'
 
@@ -79,6 +84,21 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     const day = new Date(nowMs).toISOString().slice(0, 10)
     const d = this.#get<DayCount>('day')
     return d && d.day === day ? d : { day, runs: 0, minutes: 0 }
+  }
+
+  /** The member's conversation records (付録F), or null where the root is not set. */
+  #memory(runner: string) {
+    const root = this.env.RUNNER_CREDENTIAL_ROOT
+    if (!root) return null
+    const kv = { get: (k: string) => this.ctx.storage.kv.get(k), put: (k: string, v: unknown) => this.ctx.storage.kv.put(k, v), delete: (k: string) => { this.ctx.storage.kv.delete(k) } }
+    return createMemoryStore({ kv, root, runner, nowMs: () => Date.now() })
+  }
+
+  /** Nothing runs: the records that expired go, and the alarm waits for the next one to expire (none: no alarm). */
+  async #idleAlarm(runner: string | undefined): Promise<void> {
+    const next = runner ? this.#memory(runner)?.sweep() ?? null : null
+    if (next === null) await this.ctx.storage.deleteAlarm()
+    else await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000))
   }
 
   #login(kind: RunnerCli): SealedLogin | undefined { return this.#get<SealedLogin>(`login:${kind}`) }
@@ -179,6 +199,8 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     if (!v.ok) return v
     this.#put('revoked', true)
     for (const k of ['login:claude', 'login:codex', 'run', 'codexLogin', 'quotaWaitUntil']) this.#del(k)
+    // The conversation records go with the logins (付録F).
+    this.#memory(runner)?.forgetAll()
     await this.ctx.storage.deleteAlarm()
     if (this.#c.running) {
       await containerWorkspace(this.#c).stop().catch(() => undefined)
@@ -283,7 +305,7 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       if (nowMs - pending.startedMs > CODEX_LOGIN_WINDOW_MS) {
         this.#del('codexLogin')
         if (this.#c.running) await this.#c.destroy().catch(() => undefined)
-        return
+        return this.#idleAlarm(this.#get<string>('runner'))
       }
       // Keeps the container awake while the member types the code (it sleeps without a call).
       if (this.#c.running) await hostExec(this.#c, ['true']).catch(() => undefined)
@@ -292,12 +314,13 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
     }
     const run = this.#get<RunRecord>('run')
     const runner = this.#get<string>('runner')
-    if (!run || !runner) return
+    if (!run || !runner) return this.#idleAlarm(runner)
     if (!run.accepted) {
       if (nowMs - run.acceptedMs < RESERVATION_MS) await this.ctx.storage.setAlarm(run.acceptedMs + RESERVATION_MS)
       else {
         this.#del('run')
         await this.env.CAPS.getByName('global').release(runner).catch(() => undefined)
+        await this.#idleAlarm(runner)
       }
       return
     }
@@ -364,6 +387,7 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       deviceId: runner,
       nowMs: () => Date.now(),
       log: this.#log,
+      memory: this.#memory(runner) ?? undefined,
       // Throws when the run was revoked meanwhile: nothing is started or finished after a revoke.
       save: async active => {
         if (!this.#isCurrent(run)) throw new Error('RUN_REVOKED')
@@ -423,7 +447,7 @@ export class MemberRunner extends DurableObject<RunnerEnv> {
       this.#put('quotaWaitUntil', new Date(nowMs + intVar(this.env.RUNNER_QUOTA_WAIT_MINUTES, 60) * 60_000).toISOString())
     }
     this.#del('run')
-    await this.ctx.storage.deleteAlarm()
+    await this.#idleAlarm(runner)
     this.#log.line('runner.cleaned', { runner, end: cleaning.end })
   }
 

@@ -19,10 +19,14 @@
 import { parseJobRunResult } from '../../shared/core/jobs'
 import { secretIn } from '../../shared/core/secret-patterns'
 import type { RunnerCli, RunnerEnd } from '../../shared/types/cloud-runs'
-import { answerValue, continuationInputs, inputFiles, readCliAnswer, runPrompt, runWorkPrompt, workBrief, RUN_INPUT_DIR, RUN_SKILL_DIR } from './cli'
-import { toBase64, utf8, type Bytes } from './bytes'
+import {
+  answerValue, continuationInputs, earlierBrief, followUpBrief, inputFiles, isSessionId, readCliAnswer, runFollowUpFreshPrompt, runFollowUpPrompt, runPrompt,
+  runWorkPrompt, workBrief, RUN_INPUT_DIR, RUN_SKILL_DIR, WORK_EARLIER_FILE, WORK_FOLLOW_UP_FILE,
+} from './cli'
+import { sha256Hex, toBase64, utf8, type Bytes } from './bytes'
 import { checkPinnedSkill } from './skill'
-import type { AcbApi, ClaimedRun, CliProvider, FinishBody, RunnerLog, Workspace } from './ports'
+import type { AcbApi, ClaimedRun, CliProvider, FinishBody, RunnerLog, WorkMemory, WorkMemoryStore, Workspace } from './ports'
+import { MEMORY_LIMITS } from './work-memory'
 import { wrapOutsideText } from '../../shared/core/outside-text'
 
 /** The code ACB gets when the member's subscription has used up its limit (a temporary failure that waits). */
@@ -65,6 +69,15 @@ export interface ActiveRun {
   sentStates?: string[]
   /** A 任せた仕事's run (#1348): its answer is a result text, not a やること's title. */
   kind?: 'work'
+  /**
+   * A 任せた仕事's turn and its conversation (付録F): this try's id, the turn, whether the AI carries the previous turn's
+   * conversation on (`memory`) or reads everything again (`fresh`), the CLI session, what it read (path → sha256), the
+   * prompt a start over uses, and whether the record was kept already (a finish tried again does not keep it twice).
+   */
+  work?: {
+    workId: string; turn: number; attempt: string; from: 'memory' | 'fresh'; session: string | null
+    read: Record<string, string>; freshPrompt: string; retried: boolean; kept: boolean
+  }
 }
 
 export type Step =
@@ -82,6 +95,10 @@ export interface MachineDeps {
   /** Saves the run before a finish leaves (the host's storage), so a resumed step never sends it twice. */
   save(run: ActiveRun): Promise<void>
   limits?: Partial<RunnerLimits>
+  /** Where the member's conversation records are kept between runs (付録F). Absent: every turn starts over. */
+  memory?: WorkMemoryStore
+  /** A new try's id (付録F). */
+  newAttempt?: () => string
 }
 
 /** Letters and digits only, in lower case: a secret spread out with spaces, dashes or line breaks still shows. */
@@ -185,47 +202,158 @@ export function createRunMachine(deps: MachineDeps) {
     const run: ActiveRun = { ...claimed, kind: 'work' }
     const giveBack = (code: string) => finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code } }, 'temporary-failure')
     if (!acb.workFiles || !acb.workFile) return giveBack('WORK_NOT_SUPPORTED')
+    const turn = work.turn
+    const followUp = turn > 1 ? work.followUp : null
+    // A follow-up turn without its request cannot be done as asked (the server never hands one).
+    if (turn > 1 && followUp === null) return giveBack('FOLLOW_UP_MISSING')
     const files: Array<{ path: string; bytes: Bytes }> = [{ path: `${RUN_INPUT_DIR}/00-work.md`, bytes: utf8(workBrief(work)) }]
+    if (followUp) {
+      files.push({ path: WORK_EARLIER_FILE, bytes: utf8(earlierBrief(followUp.earlier, followUp.previous)) })
+      files.push({ path: WORK_FOLLOW_UP_FILE, bytes: utf8(followUpBrief(followUp.request)) })
+    }
+    const fixedFiles = files.length
+    /** What the AI is given of the company's files now (path → sha256 of what was placed): a carried-on conversation compares it. */
+    const read: Record<string, string> = {}
     let bytes = 0
-    let read = 0
+    let fileCount = 0
     for (const folder of work.inputs) {
       const listed = await acb.workFiles(folder)
       if (listed === null) return giveBack('WORK_FILES_NOT_READ')
       for (const path of listed) {
-        if (read >= WORK_FILES_MAX || bytes >= WORK_BYTES_MAX) break
+        if (fileCount >= WORK_FILES_MAX || bytes >= WORK_BYTES_MAX) break
         const file = await acb.workFile(path)
         if (file === null) return giveBack('WORK_FILES_NOT_READ')
-        read += 1
+        fileCount += 1
         if (file.binary) continue
         // Counted in bytes, before it is added: a file past the cap is left out (the AI reads the rest).
         const encoded = utf8(wrapOutsideFile(path, file.text))
         if (bytes + encoded.length > WORK_BYTES_MAX) continue
         bytes += encoded.length
         files.push({ path: `${RUN_INPUT_DIR}/files/${path}`, bytes: encoded })
+        read[path] = await sha256Hex(encoded)
         // Reading takes time: the lease kept every few files, the time left checked.
-        if (read % 10 === 0 && !(await keepLease(run))) return ended('lease-lost', run.runId, 'RENEW_REFUSED')
+        if (fileCount % 10 === 0 && !(await keepLease(run))) return ended('lease-lost', run.runId, 'RENEW_REFUSED')
         if (deps.nowMs() >= run.deadlineMs - MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
       }
     }
+    const placed = files.length - fixedFiles
+    const freshPrompt = followUp ? runFollowUpFreshPrompt(placed) : runWorkPrompt(placed)
+
+    // The conversation (付録F): only for the work the start named, with a store, a workspace and a CLI that keep one.
+    const memory = deps.memory
+    const conversation = deps.cli.conversation
+    const keeps = !!memory && !!conversation && !!workspace.readHome && !!workspace.writeHome && work.workId === run.occurrenceId
+    const attempt = (deps.newAttempt ?? (() => crypto.randomUUID()))()
+    let from: 'memory' | 'fresh' = 'fresh'
+    let session: string | null = conversation?.newId() ?? null
+    let restored: WorkMemory | null = null
+    let changed: string[] = []
+    let freshCode: string | null = null
+    if (memory && keeps && followUp) {
+      // Only the try ACB took for the previous turn is carried on; every other record of the work goes.
+      await memory.forgetOthers(work.workId, followUp.previousAttempt)
+      if (followUp.previousAttempt === null) freshCode = 'MEMORY_MISSING'
+      else {
+        const loaded = await memory.load(work.workId, followUp.previousAttempt)
+        if (!loaded.ok) freshCode = loaded.code
+        else if (loaded.memory.cli !== run.cli) freshCode = 'MEMORY_OTHER_AI'
+        else if (loaded.memory.turn !== turn - 1 || !isSessionId(loaded.memory.session)) freshCode = 'MEMORY_MISSING'
+        // A file the AI read before that it is not given now (no longer readable, gone): its text is in the record — start over.
+        else if (Object.keys(loaded.memory.read).some(p => !(p in read))) freshCode = 'MEMORY_INPUTS_GONE'
+        else {
+          restored = loaded.memory
+          from = 'memory'
+          session = loaded.memory.session
+          changed = Object.keys(read).filter(p => p in loaded.memory.read && loaded.memory.read[p] !== read[p])
+        }
+      }
+    } else if (memory && keeps) {
+      // A first turn: no earlier try of it was taken (else the work would not run again).
+      await memory.forgetOthers(work.workId, null)
+    } else if (followUp) freshCode = 'MEMORY_NOT_KEPT_HERE'
     try {
       await workspace.prepare(files)
     } catch {
       return giveBack('SANDBOX_FAILED')
     }
+    if (restored && workspace.writeHome) {
+      try {
+        await workspace.writeHome(restored.files)
+      } catch {
+        from = 'fresh'
+        session = conversation?.newId() ?? null
+        freshCode = 'MEMORY_UNREADABLE'
+      }
+    }
+    if (turn > 1) {
+      if (from === 'memory') log.line('runner.memory-restored', { run: run.runId, turn, changed: changed.length })
+      else log.line('runner.memory-fresh', { run: run.runId, turn, code: freshCode })
+    }
     if (!(await keepLease(run))) return ended('lease-lost', run.runId, 'RENEW_REFUSED')
     if (await acb.stopped()) return ended('stopped', run.runId, 'AI_STOPPED')
     const launchMs = deps.nowMs()
     if (run.deadlineMs - launchMs < MIN_WORK_MS) return ended('out-of-time', run.runId, 'TIME_LIMIT')
-    const started: ActiveRun = { ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs: launchMs + LEASE_SAFETY_MS }
+    const started: ActiveRun = {
+      ...run, lastRenewMs: launchMs, lastStopCheckMs: launchMs, leaseUntilMs: launchMs + LEASE_SAFETY_MS,
+      work: { workId: work.workId, turn, attempt, from, session, read, freshPrompt, retried: false, kept: false },
+    }
     await deps.save(started)
     try {
-      await workspace.start(deps.cli.command(runWorkPrompt(files.length - 1), (run.deadlineMs - launchMs) / 1000))
+      const prompt = from === 'memory' ? runFollowUpPrompt(changed) : freshPrompt
+      await workspace.start(deps.cli.command(prompt, (run.deadlineMs - launchMs) / 1000, { id: session, resume: from === 'memory' }))
     } catch {
       await workspace.stop().catch(() => undefined)
       return finishOnce(started, { outcome: 'failed', failure: { class: 'temporary', code: 'SANDBOX_FAILED' } }, 'temporary-failure')
     }
     log.line('runner.ai-started', { run: run.runId, cli: run.cli })
     return { kind: 'working', run: started }
+  }
+
+  /**
+   * A carried-on conversation the CLI could not carry on (付録F): once, while time is left, the same turn starts over in the
+   * same sandbox (a new session, every request and the previous result read again). Null: not tried.
+   */
+  async function startOver(run: ActiveRun): Promise<Step | null> {
+    const w = run.work
+    if (!w || w.from !== 'memory' || w.retried) return null
+    const nowMs = deps.nowMs()
+    if (run.deadlineMs - nowMs < MIN_WORK_MS) return null
+    const again: ActiveRun = { ...run, work: { ...w, from: 'fresh', retried: true, session: deps.cli.conversation?.newId() ?? null } }
+    await deps.save(again)
+    try {
+      await workspace.start(deps.cli.command(w.freshPrompt, (run.deadlineMs - nowMs) / 1000, { id: again.work!.session, resume: false }))
+    } catch {
+      return null
+    }
+    log.line('runner.memory-fresh', { run: run.runId, turn: w.turn, code: 'MEMORY_RESUME_FAILED' })
+    return { kind: 'working', run: again }
+  }
+
+  /**
+   * The turn's conversation record kept before its finish leaves (付録F; the sandbox goes after the run): the CLI's own files
+   * for its session, never one that holds a login, sealed by the store in the member's runner. A record not kept only means
+   * the next turn starts over.
+   */
+  async function keepConversation(run: ActiveRun, stdout: string): Promise<void> {
+    const w = run.work
+    const conversation = deps.cli.conversation
+    if (!w || !deps.memory || !conversation || !workspace.readHome || w.workId !== run.occurrenceId) return
+    const id = w.session ?? conversation.idOf(stdout)
+    const not = (code: string) => log.line('runner.memory-not-kept', { run: run.runId, turn: w.turn, code })
+    if (!isSessionId(id)) return not('NO_SESSION')
+    const home = await workspace.readHome(conversation.files(id), MEMORY_LIMITS.rawBytes).catch(() => ({ ok: false as const, code: 'FAILED' as const }))
+    if (!home.ok) return not(`MEMORY_${home.code}`)
+    if (home.files.some(f => carriesLogin(f.text))) return not('MEMORY_HAS_SECRET')
+    const kept = await deps.memory.keep(w.workId, { attempt: w.attempt, turn: w.turn, cli: run.cli, session: id, files: home.files, read: w.read }).catch(() => 'MEMORY_NOT_KEPT')
+    if (kept !== 'KEPT') return not(kept)
+    const size = home.files.reduce((n, f) => n + f.text.length, 0)
+    log.line('runner.memory-kept', { run: run.runId, turn: w.turn, kb: Math.ceil(size / 102_400) * 100 })
+  }
+
+  /** A conversation record that holds a login (a secret's shape, or a login of the member's as it is or in base64). */
+  function carriesLogin(text: string): boolean {
+    if (secretIn(text) !== null) return true
+    return deps.cli.secrets().some(s => s.length >= SECRET_WINDOW && (text.includes(s) || text.includes(toBase64(utf8(s)).replace(/=+$/, ''))))
   }
 
   return {
@@ -334,13 +462,26 @@ export function createRunMachine(deps: MachineDeps) {
       if (work.state === 'lost') return ended('work-lost', run.runId, 'WORK_LOST')
 
       const answer = readCliAnswer(run.cli, work)
+      // A carried-on conversation the CLI failed on (not its subscription's limit): the turn starts over once.
+      if (run.kind === 'work' && answer.kind === 'failed') {
+        const over = await startOver(run)
+        if (over) return over
+      }
       if (run.kind === 'work' && answer.kind === 'answer') {
         // A 任せた仕事: only a checked result text goes back (never one that repeats a login).
         const value = answerValue(answer.text) as { result?: unknown } | null
         const result = value && typeof value.result === 'string' ? value.result.trim() : ''
         if (result.length === 0 || result.length > WORK_RESULT_MAX) return toPerson(run, 'RESULT_NOT_A_RESULT')
         if (carriesSecret(result)) return toPerson(run, 'RESULT_HAS_SECRET')
-        return finishOnce(run, { outcome: 'done', result }, 'finished', true)
+        const w = run.work
+        // The record first (it is gone with the sandbox), once; then the finish, naming the turn and this try.
+        if (w && !w.kept) await keepConversation(run, work.stdout)
+        const done: ActiveRun = w ? { ...run, work: { ...w, kept: true } } : run
+        // A run saved by a runner before follow-ups (no `work`): its turn 1, as that runner would have sent it.
+        const body: FinishBody = w
+          ? { outcome: 'done', result, turn: w.turn, continuity: { ...(w.turn > 1 ? { from: w.from } : {}), attempt: w.attempt } }
+          : { outcome: 'done', result }
+        return finishOnce(done, body, 'finished', true)
       }
       if (answer.kind === 'quota') {
         const step = await finishOnce(run, { outcome: 'failed', failure: { class: 'temporary', code: QUOTA_WAIT_CODE } }, 'quota-wait', true)

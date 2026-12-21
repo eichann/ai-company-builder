@@ -26,6 +26,14 @@ import { createCloudRuns } from '../../src/services/jobs/cloud-runs'
 import { companyCloudLimits } from '../../src/services/jobs/cloud-handover'
 import { fakeCloudRunnerStarter } from '../helpers/fake-cloud-runner-starter'
 import { WORK_FRESH_WORDS, WORK_TURNS_MAX } from '../../../shared/core/works'
+import { Hono, type Context } from 'hono'
+import { createAcbHttp } from '../../../runner/src/acb-http'
+import { claudeProvider } from '../../../runner/src/cli'
+import { createRunnerLog } from '../../../runner/src/log'
+import { createRunMachine, type Step } from '../../../runner/src/run-machine'
+import { createMemoryStore } from '../../../runner/src/work-memory'
+import type { Workspace } from '../../../runner/src/ports'
+import { CLOUD_RUNNER_HEADERS } from '../../../shared/types/cloud-runner'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -65,6 +73,10 @@ const runs = createCloudRuns({
   nextNightAfterQuota: () => new Date(nowMs + 10 * 60 * 60_000).toISOString(),
   works: { cloudMayContinue: works.cloudMayContinue, cloudTurn: works.cloudTurn, cloudReturned: works.cloudReturned, claimable: d => dispatch.workClaimable(d) },
   transactions: sqliteTransactions(db), log,
+  companyFiles: {
+    tree: async (_m, path) => ({ commit: 'c', path, entries: [{ name: 'A社.md', path: `${path}/A社.md`, type: 'file', size: 10 }], truncated: false }),
+    content: async (_m, path) => ({ commit: 'c', path, size: 10, startLine: 1, endLine: 1, hasMore: false, truncated: false, content: 'A社は安い' }),
+  },
 })
 const creds = (pass: string) => ({ key: KEY, runnerId: 'runner-wf-alice', authorization: `Bearer ${pass}` })
 
@@ -273,5 +285,58 @@ describe('前からある仕事の表にも、回の列が足される', () => {
     migrateWorkTurn(old)
     expect(old.prepare('SELECT turn FROM ai_works').get()).toEqual({ turn: 1 })
     old.close()
+  })
+})
+
+describe('端から端まで：実行係の本物の中身が、ACB の本物の受け口で、2回目を前の会話の続きとして答える', () => {
+  it('1回目の会話の記録を本人の実行係に残し、2回目はそれを戻して --resume で続け、ACB は「続きから」と受ける', async () => {
+    const app = new Hono()
+    const cr = (c: Context) => ({ key: c.req.header(CLOUD_RUNNER_HEADERS.key) ?? null, runnerId: c.req.header(CLOUD_RUNNER_HEADERS.runner) ?? null, authorization: c.req.header(CLOUD_RUNNER_HEADERS.authorization) ?? null })
+    const send = (c: Context, r: Json, status = 200) => (r.ok ? c.json({ success: true, data: r.value }, status as 200) : c.json({ success: false, ...r.body }, 409))
+    app.post('/api/cloud-runner/claim', async c => send(c, await runs.claim(cr(c)), 201))
+    app.get('/api/cloud-runner/stop', c => send(c, runs.stop(cr(c))))
+    app.post('/api/cloud-runner/renew', async c => send(c, runs.renew(cr(c), await c.req.json())))
+    app.get('/api/cloud-runner/files', async c => send(c, await runs.workFiles(cr(c), 'tree', c.req.query('path'), 5)))
+    app.get('/api/cloud-runner/file', async c => send(c, await runs.workFiles(cr(c), 'content', c.req.query('path'), 1)))
+    app.post('/api/cloud-runner/finish', async c => send(c, runs.finish(cr(c), await c.req.json())))
+    app.get('/api/cloud-runner/run', c => send(c, runs.run(cr(c))))
+    const map = new Map<string, unknown>()
+    const store = createMemoryStore({ kv: { get: k => map.get(k), put: (k, v) => { map.set(k, v) }, delete: k => { map.delete(k) } }, root: btoa('r'.repeat(32)), runner: 'runner-wf-alice', nowMs: () => nowMs })
+    const home = new Map<string, string>()
+    const started: string[][] = []
+    /** One turn on a fresh sandbox (the run folder is new; the home holds only what the runner puts back). */
+    const turn = async (result: string, said: string) => {
+      home.clear()
+      let session = ''
+      const workspace: Workspace = {
+        async prepare() {},
+        async start(cmd) { started.push(cmd.argv); session = cmd.argv[cmd.argv.indexOf(cmd.argv.includes('--resume') ? '--resume' : '--session-id') + 1]; const p = `.claude/projects/-workspace-run/${session}.jsonl`; home.set(p, (home.get(p) ?? '') + said) },
+        async poll() { return { state: 'exited', exitCode: 0, stdout: JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ result }) }), answer: null, stderrHead: '' } },
+        async stop() {},
+        async readHome(patterns) { const files = [...home.entries()].filter(([p]) => patterns.includes(p)).map(([path, text]) => ({ path, text })); return files.length ? { ok: true, files } : { ok: false, code: 'MISSING' } },
+        async writeHome(files) { for (const f of files) home.set(f.path, f.text) },
+      }
+      const acb = createAcbHttp({ origin: 'http://acb.local', runnerKey: KEY, runnerId: 'runner-wf-alice', pass: starter.asked[0].pass, fetch: ((url: string, init: RequestInit) => app.request(String(url).replace('http://acb.local', ''), init)) as never })
+      const machine = createRunMachine({ acb, workspace, cli: claudeProvider('t'.repeat(40)), deviceId: 'runner-wf-alice', nowMs: () => nowMs, log: createRunnerLog(() => {}), save: async () => {}, memory: store })
+      let step: Step = await machine.begin(starter.asked[0].occurrenceId)
+      for (let i = 0; i < 3 && step.kind === 'working'; i++) step = await machine.tick(step.run)
+      return { step, home: new Map(home) }
+    }
+    const w = await work({ inputs: ['営業部/競合'] })
+    starter.asked.length = 0
+    await works.sweep(CO)
+    expect((await turn('比較表 v1', '1回目の会話')).step).toMatchObject({ kind: 'ended', end: 'finished' })
+    ok(followUp(alice, ok(works.get(alice, w.id)), '価格の列を足して'))
+    starter.asked.length = 0
+    await works.sweep(CO)
+    const second = await turn('比較表 v2', '／2回目の会話')
+    expect(second.step).toMatchObject({ kind: 'ended', end: 'finished' })
+    expect(started[1]).toContain('--resume')
+    expect([...second.home.values()]).toEqual(['1回目の会話／2回目の会話'])
+    const v = ok(works.get(alice, w.id))
+    expect(v).toMatchObject({ state: 'check', result: '比較表 v2', turn: 2 })
+    expect(v.turns[1]).toMatchObject({ request: '価格の列を足して', result: '比較表 v2', note: null })
+    // ACB keeps no conversation: nothing of it is in the database.
+    expect(JSON.stringify(db.prepare('SELECT * FROM ai_work_turns WHERE work_id = ?').all(w.id))).not.toContain('会話')
   })
 })

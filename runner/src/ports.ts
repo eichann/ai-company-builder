@@ -4,6 +4,8 @@
  * storage for its state and the alarm as its clock; a test gives it fakes.
  */
 import type { JobProcedure } from '../../shared/core/jobs'
+import type { WorkContinuity } from '../../shared/core/works'
+import type { CloudWorkFollowUp } from '../../shared/types/cloud-runner'
 import type { RunnerCli } from '../../shared/types/cloud-runs'
 import type { Bytes } from './bytes'
 
@@ -41,13 +43,22 @@ export interface ClaimedRun {
    * A 任せた仕事 (#1348) instead of a job's occurrence: what it is for, when it is done, the company folders it may read (read
    * through `workFiles` / `workFile`, as its member reads them now) and what was saved so far. Absent: an occurrence.
    */
-  work?: { workId: string; title: string; goal: string; doneWhen: string; inputs: string[]; progress: unknown }
+  work?: {
+    workId: string; title: string; goal: string; doneWhen: string; inputs: string[]; progress: unknown
+    /** Which turn (クラウド実行 付録F): 1, or a follow-up's (then `followUp` says what was added). */
+    turn: number
+    followUp: CloudWorkFollowUp | null
+  }
 }
 
 export type FinishBody =
   | { outcome: 'done'; jobResult: 'nothing' | { title: string; summary: string | null } }
-  /** A 任せた仕事's end: what the cloud made (plain text, kept on the work — never written into the company folder). */
-  | { outcome: 'done'; result: string }
+  /**
+   * A 任せた仕事's end: what the cloud made (plain text, kept on the work — never written into the company folder), the turn
+   * it answers and how (付録F: `attempt` is this try's id — ACB keeps the one it takes, and the next turn carries on only that
+   * try's conversation record; `from` from turn 2 on).
+   */
+  | { outcome: 'done'; result: string; turn?: number; continuity?: { from?: WorkContinuity; attempt: string } }
   | { outcome: 'failed'; failure: { class: 'temporary' | 'bad-input'; code: string } }
 
 /**
@@ -88,20 +99,69 @@ export type WorkState =
   /** The work is gone (the sandbox slept or was replaced): nothing can be read. */
   | { state: 'lost' }
 
+/** Files under the sandbox's home (the CLI's own conversation record), as text, by path relative to the home. */
+export type HomeFiles = Array<{ path: string; text: string }>
+
 /** The run's folder in the sandbox: fresh for each run, holds only the Skill and the inputs. */
 export interface Workspace {
   prepare(files: Array<{ path: string; bytes: Bytes }>): Promise<void>
+  /** Starts the command (what an earlier command of the run left — its exit, its answer — is cleared first). */
   start(command: CliCommand): Promise<void>
+  /**
+   * The home's files matching `patterns` (relative; `*` within one name), each a regular file, all together at most
+   * `maxBytes`: `MISSING` when none, `TOO_LARGE`, `FAILED`. Absent: this workspace keeps no conversation (付録F).
+   */
+  readHome?(patterns: string[], maxBytes: number): Promise<{ ok: true; files: HomeFiles } | { ok: false; code: 'MISSING' | 'TOO_LARGE' | 'FAILED' }>
+  /** Puts the files back under the home (each path checked again: under the CLI's own folders only). */
+  writeHome?(files: HomeFiles): Promise<void>
   poll(): Promise<WorkState>
   /** Ends the work now (its whole process group). */
   stop(): Promise<void>
 }
 
+/**
+ * A CLI conversation the command starts or carries on (付録F): `id` the session's (Claude: chosen by the runner; Codex: read
+ * from its first run's output, null until then), `resume` whether it carries an earlier one on.
+ */
+export interface CliSession { id: string | null; resume: boolean }
+
 /** What runs the member's subscription: the command for a run, and the logins' values a result must never repeat. */
 export interface CliProvider {
   cli: RunnerCli
-  command(prompt: string, timeoutS: number): CliCommand
+  command(prompt: string, timeoutS: number, session?: CliSession): CliCommand
   secrets(): string[]
+  /**
+   * The CLI's conversation record (付録F): a new session's id when the runner chooses it (null: the CLI does), the id a
+   * finished command's output names, and the home's files that hold that session's record.
+   */
+  conversation?: {
+    newId(): string | null
+    idOf(stdout: string): string | null
+    files(id: string): string[]
+  }
+}
+
+/** What a turn's conversation record is (付録F): the CLI's own files for it, and what the AI read then. */
+export interface WorkMemory {
+  /** The try that made it (the runner's id; ACB keeps the one it takes). */
+  attempt: string
+  turn: number
+  cli: RunnerCli
+  session: string
+  files: HomeFiles
+  /** The company files the AI was given, by path, with their text's sha256 (to tell what changed or went away). */
+  read: Record<string, string>
+}
+
+/**
+ * Where a member's conversation records are kept between runs (the host's: sealed, in the member's own runner only — never
+ * ACB). `load` answers the record of that try or why not (a code for the log); `keep` answers `KEPT` or why not.
+ */
+export interface WorkMemoryStore {
+  load(workId: string, attempt: string): Promise<{ ok: true; memory: WorkMemory } | { ok: false; code: string }>
+  keep(workId: string, memory: WorkMemory): Promise<string>
+  /** Every record of the work but `attempt`'s (tries ACB did not take) is dropped. */
+  forgetOthers(workId: string, attempt: string | null): Promise<void>
 }
 
 /** Log-safe lines: a fixed event and fields of ids and codes (log.ts makes them). */
