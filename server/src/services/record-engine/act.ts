@@ -8,8 +8,9 @@ import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from
 import { DRIVE_VERSION_NOT_FIXED, LOCAL_FILE_NOT_SHARED } from '../../../shared/core/company-folder'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
+import type { HeldInWrite } from '../../ports/transactions'
 import type { Member } from '../access'
-import { InWriteRefused, ok, refuse, type InWrite, type Outcome, type Refusal } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { sourceFieldsView } from '../source-fields'
 import { currentTypes } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
@@ -284,23 +285,23 @@ export function acting(ctx: EngineContext) {
     },
 
     /** Run an action of the record's type. */
-    async act(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown, inWrite?: InWrite): Promise<Outcome<ActAnswer>> {
+    async act(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ActAnswer>> {
       const prepared = await prepare(member, actor, recordId, actionName, body)
       if (!prepared.ok) return prepared
       const p = prepared.value
-      // Nothing changes: nothing is written, nor held in the write (`inWrite` is never run).
+      // Nothing changes: nothing is written, so nothing is held either.
       if (p.unchanged) return ok(p.unchanged)
       let written: boolean | Refusal
       try {
         written = transactions.run(() => {
+          const refused = held?.check()
+          if (refused) return refused
           const w = p.write()
-          // What the caller holds in the same write (a confirmed answer): refused → the whole write rolls back.
-          if (w === true && inWrite) { const refused = inWrite(recordId); if (refused) throw new InWriteRefused(refused) }
+          if (w === true) held?.keep(recordId)
           return w
         })
       } catch (error) {
         if (error instanceof AskedLimitReached) return refuse('conflict', AI_ASKED_REFUSALS.limit.error, { code: AI_ASKED_REFUSALS.limit.code })
-        if (error instanceof InWriteRefused) return error.refusal
         throw error
       }
       if (written !== true && written !== false) return written

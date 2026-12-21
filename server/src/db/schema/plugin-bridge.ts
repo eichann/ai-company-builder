@@ -17,7 +17,7 @@ export function migrateRecordLedgerVia(conn: Database.Database): void {
 /**
  * A 業務の関数's confirmed answer (ports/compute.ts `ComputeConfirmation`): the answer the screen showed and the
  * server computed again, kept with what it was confirmed for — the record an action changed or a create made, or
- * the approval request — written in that write's own transaction (services/outcome.ts `InWrite`), never apart
+ * the approval request — written in that write's own transaction (ports/transactions.ts `HeldInWrite`), never apart
  * from it. Separate from fixed_payloads (an approved content unchanged since approval is another promise). Append-only (nothing updates or deletes a row but the company's removal). The answer is data
  * like the record's own and is never logged.
  */

@@ -44,7 +44,8 @@ import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { WorkSource } from '../../../shared/core/works'
 import type { Member } from '../access'
-import { ok, refuse, type InWrite, type Outcome } from '../outcome'
+import type { HeldInWrite } from '../../ports/transactions'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { ActorInput } from '../record-engine'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
@@ -77,13 +78,13 @@ export interface OperationsDoorDeps {
   /** The core's place check before a create (record-engine/create.ts `checkPlace`: a folder that is there and placeable). */
   checkPlace(member: Member, body: unknown): Promise<Outcome<null>>
   /** The core's create as `member`, with the id chosen here (record-engine/create.ts `create`). */
-  create(member: Member, actor: ActorInput, body: unknown, chosen: { id: string }, inWrite?: InWrite): Outcome<{ record: RecordSummary }>
+  create(member: Member, actor: ActorInput, body: unknown, chosen: { id: string }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary }>
   /** The membership now (null = no longer a member): read again after the grant's await (second authorization review #3). */
   memberNow: (companyId: string, userId: string) => Member | null
-  /** `inWrite`: held in the action's own transaction, after its write (services/outcome.ts). */
-  act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, inWrite?: InWrite): Promise<Outcome<unknown>>
+  /** `held`: checked right before the action's write and kept right after it, in its own transaction (ports/transactions.ts). */
+  act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<unknown>>
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
-  requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, inWrite?: InWrite): Promise<Outcome<unknown>>
+  requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<unknown>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
   /** Where a 業務の関数's file runs (adapters/compute-sandbox.ts: QuickJS, no host functions, limits). */
@@ -348,6 +349,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       if (!ran.ok) return refuse('conflict', ran.message, { code: 'COMPUTE_FAILED' })
       return ok({ name: name as string, c, input: given, answer: ran.answer, rows: canonicalJson(rows.value) })
     }
+    const changedAnswer = (c: PluginCompute) => refuse('conflict', `「${c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, { code: 'COMPUTE_CHANGED' })
     /**
      * A confirmation (`computed: { name, input?, answer }` on an action, a create or an approval request): the answer
      * the screen showed must be the one computed now, else nothing is done and the caller is told why (with the answer
@@ -361,34 +363,34 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       if (!now.ok) return now
       let same = false
       try { same = canonicalJson(answer) === canonicalJson(now.value.answer) } catch { same = false }
-      if (!same) {
-        return refuse('conflict', `「${now.value.c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, { code: 'COMPUTE_CHANGED' })
-      }
-      return now
+      return same ? now : changedAnswer(now.value.c)
     }
     /**
-     * What a confirmation holds in the write's own transaction (owner decision 12/21, concept audit 2-3): compared again
-     * there, with no await between the comparison and the write — a table answers again from the same values; a
-     * function (pure, run in the sandbox before) is the same answer when the rows it ran on are still what the caller
-     * reads — then the answer kept with what was written. Changed: the write rolls back and nothing is kept. A failure
-     * to keep rolls the write back too, so a record is never changed without its confirmation, nor the other way.
+     * What a confirmation holds in the write's own transaction (owner decision 12/21): right before the write, the
+     * answer is still the one confirmed — a table answers again from the same values; a function (pure) answers the
+     * same while the rows it ran on are still what the caller reads — else nothing is written; right after it, the
+     * answer is kept with what was written. So neither is ever there without the other.
      */
-    const holdIn = (done: Computed | null, op: ComputeConfirmation['op']): InWrite | undefined => done === null ? undefined : target => {
-      const changed = refuse('conflict', `「${done.c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, { code: 'COMPUTE_CHANGED' })
-      const as = deps.memberNow(caller.member.companyId, caller.member.userId)
-      if (!as) return refused()
-      if (done.c.rule.kind === 'table') {
-        if (canonicalJson(runTable(done.c.rule, done.input)) !== canonicalJson(done.answer)) return changed
-      } else {
-        const now = rowsFor(done.c, as)
-        if (!now.ok || canonicalJson(now.value) !== done.rows) return changed
+    const heldFor = (done: Computed | null, op: ComputeConfirmation['op']): HeldInWrite<Refusal> | undefined => {
+      if (done === null) return undefined
+      const { c, name, input, answer, rows } = done
+      return {
+        check() {
+          const as = deps.memberNow(caller.member.companyId, caller.member.userId)
+          if (!as) return refused()
+          const now = c.rule.kind === 'table' ? null : rowsFor(c, as)
+          const same = c.rule.kind === 'table' ? canonicalJson(runTable(c.rule, input)) === canonicalJson(answer) : now !== null && now.ok && canonicalJson(now.value) === rows
+          return same ? null : changedAnswer(c)
+        },
+        keep(target) {
+          const { companyId, userId } = caller.member
+          const written = op === 'approval' ? null : deps.records.get(caller.member, target)
+          deps.confirmations.keep({
+            companyId, pluginId: plugin.id, pluginVersion: plugin.version, name, input: canonicalJson(input), answer: canonicalJson(answer),
+            userId, op, target, targetVersion: written?.ok ? written.value.record.version : null, at: deps.now(),
+          })
+        },
       }
-      const written = op === 'approval' ? null : deps.records.get(as, target)
-      deps.confirmations.keep({
-        companyId: as.companyId, pluginId: plugin.id, pluginVersion: plugin.version, name: done.name, input: canonicalJson(done.input),
-        answer: canonicalJson(done.answer), userId: as.userId, op, target, targetVersion: written?.ok ? written.value.record.version : null, at: deps.now(),
-      })
-      return null
     }
     // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
     const read: ReadTools = {
@@ -453,7 +455,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         const detail = recordOf(recordId)
         if (!detail) return refused()
         // The action's `via` is the engine's to check (one rule for every caller); its refusal is the one answer here.
-        const r = await deps.act(caller.member, caller.actor, detail.record.id, action, body, holdIn(confirmed?.ok ? confirmed.value : null, 'act'))
+        const r = await deps.act(caller.member, caller.actor, detail.record.id, action, body, heldFor(confirmed?.ok ? confirmed.value : null, 'act'))
         if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
         // Asked again after that await, then once more with no await before the answer is built from it (the links
         // checked below read records as this membership).
@@ -525,7 +527,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         if (!placed.ok) return placed
         const again = recordOf(id, held.member)
         if (again) return ok({ record: handedRecord(again.record, fieldsOf(body.type)), reused: true as const })
-        const made = deps.create(held.member, caller.actor, engineBody, { id }, holdIn(confirmed?.ok ? confirmed.value : null, 'create'))
+        const made = deps.create(held.member, caller.actor, engineBody, { id }, heldFor(confirmed?.ok ? confirmed.value : null, 'create'))
         // Already there but not the screen's to read (or removed): nothing made, nothing told.
         if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
         // Nothing was awaited since the grant and the membership were read again: the record as the person reads it now.
@@ -548,7 +550,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
           target = detail.record.id
         }
         // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
-        const r = await deps.requestApproval(caller.member, caller.actor, plugin.id, target, operation, input, holdIn(confirmed?.ok ? confirmed.value : null, 'approval'))
+        const r = await deps.requestApproval(caller.member, caller.actor, plugin.id, target, operation, input, heldFor(confirmed?.ok ? confirmed.value : null, 'approval'))
         if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
         const held = await stillNow(target)
         if (!held) return refused()
