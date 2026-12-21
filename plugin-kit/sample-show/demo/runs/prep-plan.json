@@ -1,0 +1,12 @@
+[
+  { "before": 4, "items": [
+    {"who": "ai", "text": "スタジオの空きを確かめる", "note": "第2スタジオの午後が空いています"},
+    {"who": "person", "field": "studio_booked", "text": "第2スタジオを予約する", "note": "13:00〜16:00。予約の仕組みにはまだつながっていないので、人がします"} ] },
+  { "before": 3, "items": [
+    {"who": "ai", "text": "技術の担当への依頼文を書く", "note": "マイク2本・カメラ3台。下の「依頼文」で読めます"},
+    {"who": "person", "field": "tech_asked", "text": "依頼文を技術の担当に送る"} ] },
+  { "before": 1, "items": [
+    {"who": "person", "field": "guide_ready", "text": "出演者に当日の案内を渡す", "note": "入口・集合の時刻・持ち物"} ] },
+  { "before": 0, "items": [
+    {"who": "note", "text": "13:30 打ち合わせ　14:00 収録"} ] }
+]

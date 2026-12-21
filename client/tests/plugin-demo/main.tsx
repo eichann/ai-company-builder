@@ -81,6 +81,17 @@ const newPlayer = () => createRunPlayer(data.runs, {
 })
 const player = newPlayer()
 const channel = createConsultChannel({ now: () => Date.now() })
+const contextListeners = new Set<() => void>()
+channel.onContext(() => { for (const l of contextListeners) l() })
+/** What the plugin's screen told ACB it shows, in words (the consult AI would read these again with the member's rights). */
+function shownNow(): string {
+  const { recordId, fields = [] } = channel.context ?? {}
+  const member = world.memberOf(bridge.viewer)
+  const got = recordId && member ? world.get(member, recordId) : null
+  if (!member || !got || !got.ok) return ''
+  const type = world.typeOf(member, got.value.record.type)
+  return `${got.value.record.title}（${fields.map(f => type?.fields[f]?.label ?? f).join('・')}）`
+}
 const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
 setInterval(() => { void player.pump() }, 150)
 
@@ -452,6 +463,7 @@ function Guide() {
   const [pressed, setPressed] = useState(false)
   const [notes, setNotes] = useState<Note[]>(keptNotes)
   const [note, setNote] = useState('')
+  const context = useSyncExternalStore(cb => { contextListeners.add(cb); return () => { contextListeners.delete(cb) } }, () => channel.context)
   const step = data.steps[index]
   const press = step.press
   useEffect(() => { try { sessionStorage.setItem(NOTES_KEY, JSON.stringify(notes)) } catch { /* a file page may have none */ } }, [notes])
@@ -577,6 +589,7 @@ function Guide() {
                 className="w-full rounded-control border border-border px-2 py-1 text-left text-small hover:bg-surface-sunken" onClick={() => void askScripted(c.q)}>{c.q}</button></li>
             ))}
           </ul>
+          {context?.recordId && <p id="screen-context" className="mt-2 text-caption text-text-muted">画面が ACB に伝えている「いま見せている物」: {shownNow()}</p>}
         </section>
       )}
       <section className="rounded-card border border-border bg-surface-raised p-3">

@@ -15,7 +15,13 @@
       "id": "episode-000002", "type": "episode", "title": "第11回（12月第3週）", "state": "ready",
       "fields": {
         "producer": "u-hoshino", "topic": "町の本屋は生き残れるか", "angle": "売り場の数字から見る",
-        "guest": "見本 千夏", "guest_title": "かくう書店組合 事務局長", "record_date": "2026-12-18", "studio": "第1スタジオ"
+        "guest": "見本 千夏", "guest_title": "かくう書店組合 事務局長", "record_date": "2026-12-18", "studio": "第1スタジオ",
+        "studio_booked": true, "tech_asked": true, "guide_ready": true,
+        "script_open": "こんばんは。今夜は、町の本屋の話です。\n> 最後に本屋で本を買ったのは、いつですか？",
+        "script_1": "# 売り場で何が起きているか\nQ この10年で、いちばん変わったことは何でしょう？\n- 雑誌の棚が半分になった（見本の数字）",
+        "script_2": "# 続く本屋が、していること\nQ お客さんが戻ってきたお店は、何をしたのですか？",
+        "script_3": "# これから\nQ 町から本屋がなくなると、何がなくなりますか？",
+        "script_close": "次回の予告（10秒）"
       }
     }
   ]

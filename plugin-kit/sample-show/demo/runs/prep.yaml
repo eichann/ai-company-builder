@@ -1,11 +1,16 @@
-# ③ 準備: 押すところはない。AI がチェックリストをまとめ、場所を記録に書いて④へ。
+# ③ 準備: AI が日ごとの予定にまとめる。人がすること（部屋の予約など）は画面で印をつける。台本に進むのは担当が押す。
 label: 収録の準備
 events:
   - activity: スタジオの空きを確かめています
     icon: calendar
     pause: 600
-  - activity: 技術の担当への頼みごとを書いています
+  - act: { action: plan_studio, args: { studio: 第2スタジオ } }
+  - activity: 技術の担当への依頼文を書いています
     icon: write
-  - deliverable: { form: document, title: 収録準備のチェックリスト, lines: [場所：第2スタジオ（12月第4週の午後が空いています）, 技術：マイク2本・カメラ3台を頼む文を用意しました, 出演者：当日の案内メールは④の台本と一緒に送ります, まだ自分ではしないこと：部屋の予約と、技術の担当への投稿（本体にその仕組みがまだありません）] }
-  - act: { action: finish_prep, args: { studio: 第2スタジオ } }
-  - run_done: 準備ができました。④ 台本に進みます
+  - deliverable: { form: document, title: 技術の担当への依頼文, lines: [収録の日の午後、第2スタジオで対談を1本とります。, マイク2本・カメラ3台をお願いします。照明はいつもの形で大丈夫です。, 13:00 から部屋に入れます。準備は 13:30 までにお願いします。] }
+  - show: { shape: prep_plan, title: 収録の日までの予定, data: prep-plan.json }
+  - said_ai: 部屋の予約と、担当への連絡は、人がすることとして残してあります。
+  - ask: この予定で、台本づくりに進みますか？
+    choices: { go: この予定で台本に進む }
+  - act: { action: finish_prep }
+  - run_done: ④ 台本に進みます
