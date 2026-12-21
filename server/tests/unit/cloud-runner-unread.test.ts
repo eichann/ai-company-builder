@@ -14,13 +14,13 @@ type Entry = { path: string; type: 'file' | 'folder' }
 const file = (path: string): Entry => ({ path, type: 'file' })
 
 /** One work over `営業部/案件`, run to its end: what the AI was asked, and the result ACB was sent. */
-async function run(o: { entries: Entry[]; listTruncated?: boolean; content?: (path: string) => Record<string, unknown>; answer?: string }) {
+async function run(o: { entries: Entry[]; inputs?: string[]; listTruncated?: boolean; content?: (path: string) => Record<string, unknown>; answer?: string }) {
   const nowMs = Date.parse('2026-12-21T00:00:00.000Z')
   let asked = ''
   let sent: { outcome?: string; result?: string } = {}
   const runView = { id: 'run-1', state: 'running', generation: 1, claimExpiresAt: new Date(nowMs + 600_000).toISOString(), createdAt: new Date(nowMs).toISOString() }
   const answers: Record<string, (url: URL, init: RequestInit) => unknown> = {
-    'POST /claim': () => ({ run: runView, runToken: 't'.repeat(43), kind: 'work', work: { workId: `wk_${'1'.repeat(32)}`, title: '案件', goal: '全案件を調べる', doneWhen: '表がある', inputs: ['営業部/案件'], progress: null } }),
+    'POST /claim': () => ({ run: runView, runToken: 't'.repeat(43), kind: 'work', work: { workId: `wk_${'1'.repeat(32)}`, title: '案件', goal: '全案件を調べる', doneWhen: '表がある', inputs: o.inputs ?? ['営業部/案件'], progress: null } }),
     'GET /stop': () => ({ stopped: false }),
     'POST /renew': () => ({ run: runView }),
     'GET /files': () => ({ commit: 'c', path: '営業部/案件', depth: 5, entries: o.entries, truncated: o.listTruncated ?? false }),
@@ -56,7 +56,7 @@ describe('クラウドが読み残した資料は、できたものと一緒に�
   it('201件あれば、渡せなかった1件が結果と AI への頼みに出る', async () => {
     const r = await run({ entries: many(201) })
     expect(r.result).toMatch(/^【資料を全部は読めていません】[\s\S]*1件[\s\S]*全案件を調べました。$/)
-    expect(r.asked).toContain(PARTIAL)
+    expect(r.asked).toContain(`${PARTIAL}】\n・多すぎて渡せなかったファイル 1件`)
   })
 
   it('容量を超えて省いたファイルが出る', async () => {
@@ -84,9 +84,21 @@ describe('クラウドが読み残した資料は、できたものと一緒に�
     expect(r.result).toContain('長くて途中までしか読めなかったファイル 1件')
   })
 
+  it('重なったフォルダを頼まれても、同じファイルは1回だけ渡し、読み残しに数えない', async () => {
+    const r = await run({ entries: many(200), inputs: ['営業部/案件', '営業部/案件'] })
+    expect(r.result).toBe('全案件を調べました。')
+  })
+
+  it('長さは ACB と同じ数え方（濁点が分かれた文字は1字）で確かめる', async () => {
+    const r = await run({ entries: many(201), answer: 'か\u3099'.repeat(5000) })
+    expect(r.result?.endsWith('が'.repeat(5000))).toBe(true)
+  })
+
   it('AI に伝えた長さいっぱいの答えに、いちばん長い断り書きを足しても、ACB が受け取れる', async () => {
     const r = await run({ entries: many(201), answer: 'あ'.repeat(WORK_ANSWER_MAX) })
     expect(r.asked).toContain(`${WORK_ANSWER_MAX}字まで`)
+    expect(r.step).toMatchObject({ kind: 'ended', end: 'finished' })
+    expect(r.result).toContain('あ'.repeat(WORK_ANSWER_MAX))
     expect(parseWorkResult(r.result)).toBe(r.result)
     const longest = workUnreadNote({ leftOut: 100_000, notText: 100_000, cutShort: 100_000, listCut: true })!
     expect(longest.length + WORK_ANSWER_MAX).toBeLessThanOrEqual(WORK_RESULT_MAX)

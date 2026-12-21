@@ -190,11 +190,15 @@ export function createRunMachine(deps: MachineDeps) {
     let bytes = 0
     let read = 0
     const unread: WorkUnread = { leftOut: 0, notText: 0, cutShort: 0, listCut: false }
+    // Folders of a work may hold one another: each file is given, and counted, once.
+    const seen = new Set<string>()
     for (const folder of work.inputs) {
       const listed = await acb.workFiles(folder)
       if (listed === null) return giveBack('WORK_FILES_NOT_READ')
       unread.listCut ||= listed.cut
       for (const path of listed.paths) {
+        if (seen.has(path)) continue
+        seen.add(path)
         if (read >= WORK_FILES_MAX || bytes >= WORK_BYTES_MAX) { unread.leftOut += 1; continue }
         const file = await acb.workFile(path)
         if (file === null) return giveBack('WORK_FILES_NOT_READ')
@@ -341,7 +345,7 @@ export function createRunMachine(deps: MachineDeps) {
       if (run.kind === 'work' && answer.kind === 'answer') {
         // A 任せた仕事: only a checked result text goes back (never one that repeats a login).
         const value = answerValue(answer.text) as { result?: unknown } | null
-        const said = value && typeof value.result === 'string' ? value.result.trim() : ''
+        const said = value && typeof value.result === 'string' ? value.result.normalize('NFC').trim() : ''
         // What was not read goes first, whatever the AI wrote: its requester and its checker read it with the result.
         const result = `${run.unreadNote ?? ''}${said}`
         if (said.length === 0 || result.length > WORK_RESULT_MAX) return toPerson(run, 'RESULT_NOT_A_RESULT')
