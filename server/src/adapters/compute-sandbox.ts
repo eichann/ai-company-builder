@@ -6,48 +6,95 @@
  *
  * - Nothing of the host: a fresh WebAssembly instance per run with no host function added — no require, no file, no
  *   network, no timer, no module loader; the instance's memory is its own, not the server's heap.
+ * - Off the request thread: each run is in a worker thread of its own (a run computes synchronously for up to its
+ *   time limit; on the server's thread that would stop every company's requests — tests/security/no-exec-sync.test.ts
+ *   is the same rule). At most `MAX_RUNNING` at once; more wait their turn.
  * - Always ends: the interrupt handler stops it at its deadline, the runtime's memory and stack limits stop it before
- *   it can grow; an instance that aborts (after a stack overflow) is dropped with its run only.
+ *   it can grow, and a worker that still has not answered a little after the deadline is terminated.
  * - The script (shared/core/plugin-compute-run.ts) has no clock or random; what it answers is only text, held to the
  *   declared output by the caller. Nothing of a run (values, rows, answer) is logged here.
  *
  * Swappable behind the port (a Cloudflare Worker per call, later) without touching the door.
  */
-import { newQuickJSWASMModuleFromVariant, shouldInterruptAfterDeadline, type QuickJSContext, type QuickJSRuntime } from 'quickjs-emscripten-core'
-import releaseSync from '@jitl/quickjs-wasmfile-release-sync'
-import type { ComputeEngineResult } from '../../shared/core/plugin-compute-run'
+import { createRequire } from 'module'
+import { pathToFileURL } from 'url'
+import { Worker } from 'worker_threads'
+import type { ComputeEngineLimits, ComputeEngineResult } from '../../shared/core/plugin-compute-run'
 import type { ComputeSandbox } from '../ports/compute'
 
-function free(...things: Array<{ dispose(): void } | null>): void {
-  for (const t of things) { try { t?.dispose() } catch { /* this run's instance only */ } }
+const MAX_RUNNING = 4
+/** After the deadline, how long a worker may take to say it stopped before it is terminated. */
+const GRACE_MS = 2000
+
+const resolve = createRequire(import.meta.url).resolve
+const MODULES = {
+  core: pathToFileURL(resolve('quickjs-emscripten-core')).href,
+  variant: pathToFileURL(resolve('@jitl/quickjs-wasmfile-release-sync')).href,
+}
+
+/** The worker: QuickJS with nothing added, the script, its limits; one message back. */
+const WORKER = `
+const { parentPort, workerData } = require('node:worker_threads')
+const pick = (m, k) => m[k] ?? m.default?.[k]
+;(async () => {
+  const core = await import(workerData.modules.core)
+  const v = await import(workerData.modules.variant)
+  const variant = v.default?.default ?? v.default ?? v
+  const { script, limits } = workerData
+  const rt = (await pick(core, 'newQuickJSWASMModuleFromVariant')(variant)).newRuntime()
+  rt.setMemoryLimit(limits.memoryBytes)
+  rt.setMaxStackSize(limits.stackBytes)
+  let timedOut = false
+  const interrupt = pick(core, 'shouldInterruptAfterDeadline')(Date.now() + limits.ms)
+  rt.setInterruptHandler(r => (interrupt(r) ? (timedOut = true) : false))
+  const vm = rt.newContext()
+  const r = vm.evalCode(script, 'compute.js')
+  if (r.error) {
+    const e = vm.dump(r.error)
+    const message = e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e)
+    return timedOut ? { ok: false, reason: 'timeout', message: '' } : { ok: false, reason: /out of memory/i.test(message) ? 'memory' : 'error', message }
+  }
+  const value = vm.dump(r.value)
+  return { ok: true, text: typeof value === 'string' ? value : String(value) }
+})().then(
+  result => parentPort.postMessage(result),
+  e => parentPort.postMessage({ ok: false, reason: 'error', message: String((e && e.message) || e) }),
+)
+`
+
+let running = 0
+const waiting: Array<() => void> = []
+async function turn(): Promise<() => void> {
+  if (running >= MAX_RUNNING) await new Promise<void>(go => waiting.push(go))
+  running++
+  return () => { running--; waiting.shift()?.() }
+}
+
+function runInWorker(script: string, limits: ComputeEngineLimits): Promise<ComputeEngineResult> {
+  return new Promise(done => {
+    let settled = false
+    const worker = new Worker(WORKER, { eval: true, workerData: { modules: MODULES, script, limits }, resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 } })
+    const finish = (r: ComputeEngineResult) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      void worker.terminate()
+      done(r)
+    }
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout', message: '' }), limits.ms + GRACE_MS)
+    worker.once('message', (r: ComputeEngineResult) => finish(r))
+    worker.once('error', e => finish({ ok: false, reason: /memory/i.test(e.message) ? 'memory' : 'error', message: e.message }))
+    worker.once('exit', () => finish({ ok: false, reason: 'error', message: '関数を動かせませんでした' }))
+  })
 }
 
 export const quickJsSandbox: ComputeSandbox = {
-  async run(script, limits): Promise<ComputeEngineResult> {
-    let rt: QuickJSRuntime | null = null
-    let vm: QuickJSContext | null = null
+  async run(script, limits) {
+    const release = await turn()
     try {
-      rt = (await newQuickJSWASMModuleFromVariant(releaseSync)).newRuntime()
-      rt.setMemoryLimit(limits.memoryBytes)
-      rt.setMaxStackSize(limits.stackBytes)
-      let timedOut = false
-      const interrupt = shouldInterruptAfterDeadline(Date.now() + limits.ms)
-      rt.setInterruptHandler(r => (interrupt(r) ? (timedOut = true) : false))
-      vm = rt.newContext()
-      const r = vm.evalCode(script, 'compute.js')
-      if (r.error) {
-        let e: unknown
-        try { e = vm.dump(r.error) } finally { free(r.error) }
-        const message = e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e)
-        return timedOut ? { ok: false, reason: 'timeout', message: '' } : { ok: false, reason: /out of memory/i.test(message) ? 'memory' : 'error', message }
-      }
-      let v: unknown
-      try { v = vm.dump(r.value) } finally { free(r.value) }
-      return { ok: true, text: typeof v === 'string' ? v : String(v) }
-    } catch (e) {
-      return { ok: false, reason: 'error', message: e instanceof Error ? e.message : String(e) }
+      return await runInWorker(script, limits)
     } finally {
-      free(vm, rt)
+      release()
     }
   },
 }

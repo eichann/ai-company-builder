@@ -104,7 +104,7 @@ async function confirmAt(ctx: GateContext, computed: unknown): Promise<Refusal |
   try { same = canonicalJson(answer) === canonicalJson(now.value.answer) } catch { same = false }
   return same ? null : {
     ok: false, kind: 'conflict',
-    body: { error: `「${now.value.c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, code: 'COMPUTE_CHANGED', answer: now.value.answer },
+    body: { error: `「${now.value.c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, code: 'COMPUTE_CHANGED' },
   }
 }
 
@@ -219,8 +219,6 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   },
   'records.create': async (ctx, withComputed) => {
     const { computed, ...a } = withComputed
-    const stop = await confirmAt(ctx, computed)
-    if (stop) return stop
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()
     const declared = ctx.creates.get(a.type)
     if (!declared) return refused()
@@ -252,6 +250,9 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const id = ctx.world.madeFor([ctx.member.userId, ctx.pluginId, a.type, a.requestId].join('\n'), a.type)
     const before = recordOf(ctx, id)
     if (before) return { ok: true, value: { status: 200, value: { record: handed(before.record, ctx.fieldsOf(a.type)), reused: true } } }
+    // As the door: a retry finds its record before anything is computed again.
+    const stop = await confirmAt(ctx, computed)
+    if (stop) return stop
     const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
     if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
     const fresh = recordOf(ctx, id)

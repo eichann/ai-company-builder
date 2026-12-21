@@ -25,6 +25,14 @@ describe('業務の関数の囲い：サーバーの物には何も届かず、�
     expect(await run('1 + 1')).toEqual({ ok: true, text: '2' })
   })
 
+  it('関数が動いている間も、サーバーのほかの仕事は止まらない（別のスレッドで動く）', async () => {
+    const started = Date.now()
+    const running = run('for (;;) {}')
+    const tick = await new Promise<number>(r => setTimeout(() => r(Date.now() - started), 50))
+    expect(tick).toBeLessThan(500)
+    expect(await running).toEqual({ ok: false, reason: 'timeout', message: '' })
+  })
+
   it('1回ごとに新しい囲い（前の実行の名前や値は残らない）', async () => {
     await run('globalThis.leftover = 42; 0')
     expect(await run('typeof globalThis.leftover')).toEqual({ ok: true, text: 'undefined' })

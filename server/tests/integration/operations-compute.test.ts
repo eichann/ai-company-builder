@@ -165,7 +165,7 @@ describe('業務の関数（compute.run）：プラグインの画面が、自�
     const stopped = await bridge(member, 'records.create', { type: 'deal', title: '値引きの案件', requestId: 'req-compute-01', fields: { stage: 'quote' }, computed: no })
     expect(stopped).toEqual({
       ok: false, kind: 'conflict',
-      body: { code: 'COMPUTE_CHANGED', error: '「値引きの承認の要否」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください', answer: yes.answer },
+      body: { code: 'COMPUTE_CHANGED', error: '「値引きの承認の要否」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください' },
     })
     expect(count()).toBe(before)
     const made = await bridge(member, 'records.create', { type: 'deal', title: '値引きの案件', requestId: 'req-compute-01', fields: { stage: 'quote' }, computed: yes })
@@ -175,6 +175,10 @@ describe('業務の関数（compute.run）：プラグインの画面が、自�
       plugin_id: 'sample-flow', plugin_version: '0.6.0', name: 'discount_approval', answer: '{"approver":"部長","needs_approval":true}',
       user_id: member.userId, op: 'create', target: made.value.value.record.id,
     }])
+    // The same request again is a retry: it finds its record, computes nothing and keeps nothing more.
+    const again = await bridge(member, 'records.create', { type: 'deal', title: '値引きの案件', requestId: 'req-compute-01', fields: { stage: 'quote' }, computed: no })
+    expect(again.ok && again.value.value.reused).toBe(true)
+    expect((db.prepare('SELECT COUNT(*) AS n FROM compute_confirmations').get() as Json).n).toBe(1)
   })
 
   it('会社の外の人・止めたプラグインには答えない', async () => {

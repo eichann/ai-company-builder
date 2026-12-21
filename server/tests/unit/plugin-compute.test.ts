@@ -146,7 +146,7 @@ describe('業務の関数の宣言：表と関数を書け、直す所を日本�
       .replace('then: { needs_approval: true, approver: 課長 }', `then: { needs_approval: true, approver: 課長${extra.map(a => `, ${a}: ""`).join('')} }`)
       .replace('then: { needs_approval: true, approver: 課長 }', `then: { needs_approval: true, approver: 課長${extra.map(a => `, ${a}: ""`).join('')} }`)
       .replace('otherwise: { needs_approval: false, approver: "" }', `otherwise: { needs_approval: false, approver: ""${extra.map(a => `, ${a}: ""`).join('')} }`)
-    expect(errorsOf(big)).toEqual(['業務の関数「discount_approval」の table の 1 行目の then の答えが大きすぎます（64 KB まで）'])
+    expect(errorsOf(big)).toEqual(['業務の関数「discount_approval」の table の 1 行目の then の答えが大きすぎます（32 KB まで）'])
   })
 
   it('contract: 1 や、つなぎ先の包みには書けない', () => {
