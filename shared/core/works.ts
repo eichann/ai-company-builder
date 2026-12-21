@@ -60,6 +60,11 @@ export const WORK_MOVES = {
   drop: { from: ['draft'], to: 'dropped' },
   /** ［止める］: the requester stops it for good, wherever it is. */
   stop: { from: ['waiting', 'running', 'check'], to: 'stopped' },
+  /**
+   * ［続けて頼む］ (クラウド実行 付録F): the requester adds a request to a work waiting for its check; it waits again as its next
+   * turn, and the cloud carries on the same conversation (計算は使い捨て、会話は続く).
+   */
+  followUp: { from: ['check'], to: 'waiting' },
 } as const satisfies Record<string, { from: readonly WorkState[]; to: WorkState }>
 export type WorkMove = keyof typeof WORK_MOVES
 
@@ -149,6 +154,30 @@ export function parseWorkInput(raw: unknown): { ok: true; input: WorkInput; conf
     },
   }
 }
+
+/** A follow-up's words (［続けて頼む］), at most this long. */
+export const WORK_FOLLOW_UP_MAX = 1000
+/** A work's turns at most (the first request and its follow-ups): past it, the member asks anew. */
+export const WORK_TURNS_MAX = 10
+
+/** A follow-up's words, checked (null: not one). */
+export function parseWorkFollowUp(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.normalize('NFC').trim()
+  // eslint-disable-next-line no-control-regex
+  return text.length > 0 && text.length <= WORK_FOLLOW_UP_MAX && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text) ? text : null
+}
+
+/**
+ * How long a member's runner keeps a work's conversation after a turn: past it nothing can be continued, and ACB neither
+ * offers nor starts a follow-up.
+ */
+export const WORK_CONVERSATION_KEPT_MS = 7 * 24 * 60 * 60_000
+const KEPT_CONVERSATION_RE = /^[A-Za-z0-9_-]{8,64}$/
+/** The conversation a finish says the runner kept (its own opaque id), or null: none, or not one. */
+export const parseWorkConversation = (raw: unknown): string | null => (typeof raw === 'string' && KEPT_CONVERSATION_RE.test(raw) ? raw : null)
+/** A finish's failure code: the runner has no such conversation to carry on (nothing was run). */
+export const WORK_CONVERSATION_GONE = 'CONVERSATION_GONE'
 
 /** How long the cloud's hold lasts without its runner asking whether it may continue (each yes renews it). */
 export const WORK_CLOUD_LEASE_MS = 15 * 60_000
@@ -317,10 +346,13 @@ export const WORK_CLOUD_WAIT_WORDS: Record<WorkCloudWait, string> = {
  * A waiting work that will not start by itself, in its requester's words (what they can do on a work's own screen): its run
  * stopped and waits for a person, or its folders are no longer read by its requester or its checker (never which).
  */
-export type WorkBlocked = 'stuck' | 'unreadable'
+export type WorkBlocked = 'stuck' | 'unreadable' | 'ended' | 'followUpsOff'
 export const WORK_BLOCKED_WORDS: Record<WorkBlocked, string> = {
   stuck: 'うまく進められず、止まっています。内容を見直して、［止める］を押してから頼み直してください。',
   unreadable: 'この仕事のフォルダを、あなたか確かめる人が今は読めないため、進められません。［止める］を押して、頼み直してください。',
+  followUpsOff: '続けて頼んだ分は、今は始められません。待つか、［止める］を押して、新しく頼み直してください。',
+  // A follow-up whose conversation is over: never started without it.
+  ended: '続けて頼んだ分は、前のやりとりがもう残っていないため、始められません。［止める］を押して、新しく頼み直してください。',
 }
 
 /** How far a running work got (the runner reports it; §3.1 「30社中8社」). */
@@ -350,6 +382,8 @@ export interface WorkLineFacts {
   readerChecks: boolean
   /** It waits and will not start by itself (the requester's to know). */
   blocked?: WorkBlocked | null
+  /** The work is past its first turn (a follow-up was asked): it goes on in the cloud only. */
+  followUp?: boolean
 }
 
 function progressWords(p: WorkProgress | null): string {
@@ -380,6 +414,8 @@ export function workLine(f: WorkLineFacts): string {
       if (f.cloud === null && f.cloudWait) {
         return `${saved ? `${saved}は残っています。` : ''}クラウドでまだ始められていません。${WORK_CLOUD_WAIT_WORDS[f.cloudWait]}`
       }
+      // A follow-up goes on in the cloud only (the PC does not carry a conversation on yet).
+      if (f.followUp) return f.cloud === null ? '続けて頼んだ内容で、クラウドが続きを始めるのを待っています。PCを閉じていても進みます。' : `続けて頼んだ内容は、クラウドで続けます。今は始められません。${WORK_CLOUD_REASON_WORDS[f.cloud]}`
       if (f.cloud === null) {
         return saved ? `接続が切れました。${saved}を確認し、再開を準備しています。` : '始まるのを待っています。PCを閉じていても、クラウドで始められます。'
       }

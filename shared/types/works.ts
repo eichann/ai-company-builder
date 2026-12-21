@@ -14,6 +14,7 @@
  *                                           with `place: 'cloud'` also ［クラウドで始める］ on a waiting work kept for the PC only
  *   POST /me/works/:workId/drop { version }              ［やめる］ on a draft
  *   POST /me/works/:workId/stop                          ［止める］: the requester, from any unfinished state; never resumed
+ *   (phone door) works.continue { workId, version, note }   ［続けて頼む］: the requester, while it waits for its check (付録F)
  */
 import type { WorkStart, WorkCloudReason, WorkCloudWait, WorkKind, WorkRunPlace, WorkProgress, WorkRunner, WorkSource, WorkState } from '../core/works'
 
@@ -50,7 +51,16 @@ export interface WorkView {
     confirm: boolean; drop: boolean; stop: boolean
     /** ［クラウドで始める］: it is kept for the PC only, which starts nothing, and the cloud could take it. */
     toCloud: boolean
+    /** ［続けて頼む］. */
+    followUp: boolean
   }
+  /** Which turn it is on: 1, then one more for each ［続けて頼む］ (クラウド実行 付録F). */
+  turn: number
+  /**
+   * The turns so far, oldest first (the requester's only; empty for the checker and before any follow-up): the member's
+   * follow-up (`request`, null for the first turn) and what a turn before the present one made (the present one's is `result`).
+   */
+  turns: WorkTurnView[]
   /** What the cloud made (クラウド実行): plain text for the requester and the checker, or null. */
   result: string | null
   version: number
@@ -61,6 +71,12 @@ export interface WorkView {
 /** `GET /me/work-start`. `work`: the one this press (`ref`, the card's id) already made, or null. */
 export interface WorkStartAnswer extends WorkStart {
   work: WorkView | null
+}
+
+export interface WorkTurnView {
+  turn: number
+  request: string | null
+  result: string | null
 }
 
 export interface WorkListAnswer {

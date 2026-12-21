@@ -48,6 +48,8 @@ export const outsideWords = (s: string) => ({
   unreadable: `${s} から読めませんでした`,
   currentUnreadable: `${s} から今の値を読めませんでした`,
   currentUnreadableNothingChanged: `${s} から今の値を読めませんでした（何も変えていません）`,
+  /** Followed by when to try again (plugin-operation-sending.ts `writeUnsettled`). */
+  writeUnsettled: `前の変更が ${s} に届いたかを確かめています（今回の変更は送っていません）`,
   changedFirst: `${s} 側で先に変わっていました。最新の値を見てからもう一度お試しください`,
   changedAfterApproval: `承認のあとで ${s} の値が変わったため、書いていません。もう一度お願いしてください`,
   changedSinceNoUndo: `${s} 側でそのあとに変わっているため、書き戻せません`,

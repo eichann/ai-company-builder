@@ -35,12 +35,23 @@ export interface WorkRow {
   cloudWait?: WorkCloudWait | null
   /** The やること its checker (another member) got when it was finished, or null (概念の棚卸し 12-21 2-8). */
   checkTaskId?: string | null
+  /** Which turn it is on (クラウド実行 付録F): 1, then one more for each ［続けて頼む］. Absent in an older row: 1. */
+  turn?: number
   version: number
   createdAt: string
   updatedAt: string
 }
 
 export type WorkChange = Partial<Pick<WorkRow, 'state' | 'place' | 'runner' | 'leaseUntil' | 'leaseId' | 'progressDone' | 'progressTotal' | 'progressUnit' | 'progressStep' | 'result' | 'cloudWait' | 'checkTaskId'>>
+
+/** One turn of a work (db/schema/works.ts `ai_work_turns`): the member's follow-up, and what the turn made once a later one was asked. */
+export interface WorkTurnRow {
+  turn: number
+  /** The follow-up's words (null for turn 1: the work's own goal). */
+  request: string | null
+  /** Null for the present turn: what it made is the work's own `result`. */
+  result: string | null
+}
 
 /** The last work of a page read (the next page begins after it). */
 export type WorkPageEnd = Pick<WorkRow, 'updatedAt' | 'id'>
@@ -76,6 +87,19 @@ export interface WorkRepository {
    * someone moved it first.
    */
   move(companyId: string, id: string, version: number | null, from: readonly WorkState[], change: WorkChange, at: string): boolean
+  /**
+   * ［続けて頼む］ in one transaction: the work, still waiting for its check at `version`, waits again as its next turn, asked with
+   * `request`, its result kept with the turn that made it. False: someone moved it first.
+   */
+  followUp(companyId: string, id: string, version: number, request: string, at: string): boolean
+  /** A work's turns, oldest first (none before its first follow-up). */
+  turns(companyId: string, id: string): WorkTurnRow[]
+  /** The conversation the requester's present runner keeps for the work, or null: none, or that runner is no longer theirs. */
+  conversationOf(companyId: string, id: string): { id: string; keptAt: string } | null
+  /** The requester's present runner keeps this one now, and no other; null: none. */
+  keepConversation(companyId: string, id: string, conversationId: string | null, at: string): void
+  /** Forget a company's conversations kept at or before then (not of a work running now). */
+  dropConversations(companyId: string, keptBefore: string): void
 }
 
 /**
@@ -104,6 +128,11 @@ export interface WorkCloudHandoff {
    * a member not connected is told then rather than after.
    */
   connectedNow?(companyId: string, userId: string): Promise<boolean | null>
+  /**
+   * Can the member's runner carry on this conversation of the work's now (ports/cloud-runner.ts)? null: it did not say. Asked
+   * before a follow-up is taken; absent: no follow-up is.
+   */
+  conversationKept?(companyId: string, userId: string, workId: string, conversationId: string): Promise<boolean | null>
   offer(offer: WorkCloudOffer): Promise<WorkCloudAnswer>
 }
 

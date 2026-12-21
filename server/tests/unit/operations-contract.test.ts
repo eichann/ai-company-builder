@@ -70,7 +70,7 @@ describe('出したアプリが読む操作の契約は、操作の一覧と同�
 
   it('答えの項目は、操作のコードの型から読む（「何でも」の答えは無い）', () => {
     for (const o of contractNow().operations) expect(Object.keys(o.answer), `${o.name}: answers with its real type`).not.toEqual([])
-    expect(answer(copy(), 'works.stop').properties.can).toEqual({ type: 'object', properties: { confirm: { type: 'boolean' }, drop: { type: 'boolean' }, stop: { type: 'boolean' }, toCloud: { type: 'boolean' } }, required: ['confirm', 'drop', 'stop', 'toCloud'] })
+    expect(answer(copy(), 'works.stop').properties.can).toEqual({ type: 'object', properties: { confirm: { type: 'boolean' }, drop: { type: 'boolean' }, stop: { type: 'boolean' }, toCloud: { type: 'boolean' }, followUp: { type: 'boolean' } }, required: ['confirm', 'drop', 'followUp', 'stop', 'toCloud'] })
   })
 
   it('答えに項目を足す・null だった物が必ず入るようになるのは読める形（落ちない）', () => {
