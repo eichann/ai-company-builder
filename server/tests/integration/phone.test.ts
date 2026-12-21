@@ -15,6 +15,7 @@ vi.mock('../../src/lib/auth', () => ({
 }))
 
 import '../helpers/cloud-works-on'
+import { sqliteMemberRunners } from '../../src/adapters/sqlite/member-runners'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { Hono } from 'hono'
@@ -43,6 +44,8 @@ beforeAll(() => {
   db.prepare("INSERT INTO scope_rules (id, company_id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, ?, 'everyone', NULL, 1, 1, ?)").run(`${CO}-root-r`, CO, `${CO}-root`, TS)
   for (const [user, role] of [['u-owner', 'owner'], ['u-alice', 'member'], ['u-bob', 'member']]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${CO}-${user}`, user, CO, role, TS, TS)
+    // Each connected their runner once; it does not answer here (helpers/cloud-works-on.ts).
+    sqliteMemberRunners(db).numberFor(CO, user, `m-runner-${user}`, TS)
   }
 })
 

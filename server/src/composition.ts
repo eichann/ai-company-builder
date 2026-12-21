@@ -587,7 +587,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
     // The hand-over to the cloud (ports/works.ts), through the cloud dispatch (services/jobs/cloud-dispatch.ts `offerWork`):
     // only where cloud runs are set up. The member's own connection is the runner's to know (its start answers
-    // `NOT_CONNECTED`); ACB keeps no mark of it, so here it is the deployment's. Bound late: the dispatch is built below.
+    // `NOT_CONNECTED`); ACB knows only who never had a runner (`connectedNow`), so here it is the deployment's. Bound late: the dispatch is built below.
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     // A finished work's 「確かめる」 for its checker: the records' service writer (built below), while their やること are made by themselves.
     checkTasks: {
