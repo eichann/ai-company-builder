@@ -1257,7 +1257,73 @@ test('まとめて送る：閉じておく物も一緒に送り、窓には全�
   await expect(said(sheet)).toHaveText('済んだ物 3件・断られた物 1件')
   expect((await sheet.evaluate(() => window.pressed)).sort()).toEqual(['a', 'b', 'c', 'd'])
   expect((await result(sheet)).b).toBe('できません')
-  await expect(sheet.getByRole('button', { name: 'はっきりしている物 1件を見る' })).toBeVisible()
+  await expect(sheet.getByRole('button', { name: '済んだ物 1件を見る', exact: true })).toBeVisible()
+})
+
+test('まとめて送る：閉じた所のボタンは、これから決める物と済んだ物を分けて数える', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { draw, batch } = window.acbUi
+    const left = new Set(['a', 'b', 'c', 'd'])
+    const load = () => window.plan.set([...left].map(id => ({ id, version: 1, title: `案件 ${id}`, before: { n: 1 }, after: { n: 2 } })))
+    window.plan = batch({ label: '案', verb: '直す', fields: [{ key: 'n', label: '数', kind: 'number' }], load, aside: { label: 'はっきりしている物', when: () => true },
+      send: (p: { id: string }) => { if (p.id === 'd') return { ok: false, error: { code: 'NOT_ALLOWED', message: 'できません' } }; left.delete(p.id); return { ok: true, data: p.id === 'b' ? { outcome: 'approval-requested' } : {} } } })
+    load()
+    draw(window.app, window.plan.el)
+  })
+  const closed = sheet.locator('.acb-ui-batch-aside')
+  await expect(closed).toHaveText('はっきりしている物 4件を見る')
+  await closed.click()
+  await sheet.getByLabel('案件 cを入れる').uncheck()
+  await expect(closed).toHaveText('はっきりしている物 4件を閉じる')
+  await closed.click()
+  await agree(sheet)
+  // The refused one stands outside; what is left to decide is counted apart from what is done.
+  await expect(closed).toHaveText('はっきりしている物 1件・済んだ物 1件・承認をお願いした物 1件を見る')
+  expect(await result(sheet)).toEqual({ d: 'できません' })
+  await sheet.getByRole('button', { name: '済んだ物を隠す' }).click()
+  await expect(closed).toHaveText('はっきりしている物 1件を見る')
+})
+
+test('まとめて送る：見てほしい物は、直すか印を付けるまで送らない。案が変われば、もう一度見てもらう', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { draw, batch } = window.acbUi
+    const after: Record<string, number> = { a: 2, b: 2, c: 2, d: 2 }
+    let version = 1
+    let why = '前の月と同じ'
+    const load = () => window.plan.set(Object.entries(after).map(([id, n]) => ({ id, version, title: `案件 ${id}`, before: { n: 1 }, after: { n }, unclear: id !== 'a', why })))
+    window.pressed = []
+    window.plan = batch({ label: '案', verb: '直す', fields: [{ key: 'n', label: '数', kind: 'number' }], load, hold: (p: { unclear: boolean }) => p.unclear,
+      aside: { label: '見なくてよい物', when: () => true }, send: (p: { id: string }) => { window.pressed.push(p.id); delete after[p.id]; return { ok: true, data: {} } } })
+    window.again = () => { if (version === 1) after.c = 9; else why = '別の訳'; version++; load() }
+    load()
+    draw(window.app, window.plan.el)
+  })
+  await expect(go(sheet)).toHaveText('1件を直す（3件はまだ）')
+  // Those to be looked at are in sight, though `aside` would close them.
+  expect(await result(sheet)).toEqual({ b: '見て、よければ印を入れてください', c: '見て、よければ印を入れてください', d: '見て、よければ印を入れてください' })
+  await expect(sheet.getByLabel('案件 bを入れる')).not.toBeChecked()
+  await sheet.getByRole('button', { name: '全部外す' }).click()
+  await sheet.getByRole('button', { name: '全部入れる' }).click()
+  await expect(go(sheet)).toHaveText('1件を直す（3件はまだ）')
+  await sheet.getByLabel('案件 bを入れる').check()
+  await sheet.getByLabel('案件 cを入れる').check()
+  await expect(go(sheet)).toHaveText('3件を直す（1件はまだ）')
+  await sheet.evaluate(() => { window.again() })
+  await expect(go(sheet)).toHaveText('2件を直す（2件はまだ）')
+  await sheet.getByRole('button', { name: /^案件 dの数/ }).click()
+  await sheet.keyboard.type('5')
+  await sheet.keyboard.press('Enter')
+  await expect(go(sheet)).toHaveText('3件を直す（1件はまだ）')
+  // The same value for another reason.
+  await sheet.evaluate(() => { window.again() })
+  await expect(go(sheet)).toHaveText('1件を直す（3件はまだ）')
+  await sheet.getByLabel('案件 dを入れる').check()
+  await sheet.getByLabel('案件 bを入れる').check()
+  await sheet.getByLabel('案件 bを入れる').uncheck()
+  await expect(go(sheet)).toHaveText('2件を直す（2件はまだ）')
+  await agree(sheet)
+  expect((await sheet.evaluate(() => window.pressed)).sort()).toEqual(['a', 'd'])
+  await expect(said(sheet)).toHaveText('済んだ物 2件・まだの物 2件')
 })
 
 test('まとめて送る：読み直しが終わらなくても、1分で画面は戻る', async ({ sheet }) => {

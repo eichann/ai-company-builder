@@ -1,0 +1,9 @@
+name: 空のある物と、取りまとめ役でない人は断られ、ほかの物は決まる
+kind: counterexample
+why: まとめて決める途中で断られても、残りは止まらないこと
+steps:
+  - { as: u-mizuno, act: decide, record: voice-000004, args: { category: trouble, section: facility, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 200, state: handling } }
+  - { as: u-mizuno, act: decide, record: voice-000012, args: { category: question, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 400 } }
+  - { as: u-tani, act: decide, record: voice-000005, args: { category: question, section: welfare, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 403 } }
+  - { as: u-mizuno, act: decide, record: voice-000004, args: { category: request, section: facility, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 409 } }
+  - { as: u-mizuno, act: decide, record: voice-000005, args: { category: question, section: welfare, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 200, state: handling } }

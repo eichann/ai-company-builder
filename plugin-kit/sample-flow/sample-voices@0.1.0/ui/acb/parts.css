@@ -1,0 +1,61 @@
+/* acb-kit part: parts.css 1.4.0 sha256:3f4fa81f01b80e87e5d18e087efadf71384a068674c1572b39d153455ea0b372 */
+/* How the parts in ui/acb/ look. Every size, colour and width comes from a value in acb-look.css (the app's design
+   tokens when that file is not loaded), so change them there. */
+.acb-ui-table { overflow: auto; position: relative; max-height: var(--acb-table-height, 70vh); border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); font-size: var(--acb-text, var(--font-size-body)); }
+.acb-ui-table table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.acb-ui-table th, .acb-ui-table td { box-sizing: border-box; height: var(--acb-row, 2.25rem); padding: 0 var(--acb-pad, var(--space-2)); text-align: start; font-weight: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: var(--border-width) solid var(--acb-line, var(--color-border)); background: var(--acb-ground, var(--color-surface-raised)); }
+.acb-ui-table:not([data-wrap]) tbody tr:not(.acb-ui-gap) > * { max-height: var(--acb-row, 2.25rem); line-height: 1.2; }
+.acb-ui-table[data-wrap] tbody > tr > * { white-space: normal; overflow-wrap: anywhere; padding-block: var(--acb-pad, var(--space-2)); scroll-margin-top: var(--acb-head, 0); }
+.acb-ui-table [data-kind="number"], .acb-ui-table [data-kind="money"] { text-align: end; font-variant-numeric: tabular-nums; }
+.acb-ui-table thead { position: sticky; top: 0; z-index: 3; }
+.acb-ui-table tfoot { position: sticky; bottom: 0; z-index: 2; }
+.acb-ui-table thead th { color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
+.acb-ui-table tfoot > tr > * { font-weight: var(--weight-strong); }
+.acb-ui-table tfoot > tr:first-child > * { border-top: var(--border-width-strong) solid var(--acb-line, var(--color-border)); }
+.acb-ui-table [data-pin] { position: sticky; left: 0; z-index: 1; }
+.acb-ui-table [data-pin="1"] { left: var(--acb-pin-1, 0); }
+.acb-ui-table [data-pin="2"] { left: var(--acb-pin-2, 0); }
+.acb-ui-table tr.acb-ui-gap > td { padding: 0; border: 0; }
+.acb-ui-table td.acb-ui-none { color: var(--color-text-muted); }
+.acb-ui-table tr[data-gone] > * { background: var(--color-warning-bg); }
+.acb-ui-table tr[data-gone] small { display: block; color: var(--color-warning-text); }
+.acb-ui-sort { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.acb-ui-sort span { display: inline-block; width: 1.2em; font-size: .8em; }
+.acb-ui-table [data-cell]:focus-visible, .acb-ui-table [data-cell] > :focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); outline-offset: calc(-1 * var(--focus-ring-width)); }
+.acb-ui-ask { box-sizing: border-box; width: var(--acb-ask-width, 28rem); max-width: calc(100vw - 2 * var(--space-4)); max-height: 85vh; overflow: auto; padding: var(--space-4); border: 0; border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); color: var(--color-text); font-family: var(--font-family-body); font-size: var(--acb-text, var(--font-size-body)); box-shadow: var(--shadow-dialog); }
+.acb-ui-ask::backdrop { background: var(--color-scrim); }
+.acb-ui-ask-body { display: grid; gap: var(--space-2); margin-block: var(--space-3); overflow-wrap: anywhere; }
+.acb-ui-ask-body :is(textarea, input:not([type="checkbox"], [type="radio"]), select) { font: inherit; box-sizing: border-box; width: 100%; padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: inherit; }
+.acb-ui-ask :focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); }
+.acb-ui-ask > .acb-row { justify-content: flex-end; }
+.acb-ui-ask .acb-button[data-danger] { background: var(--color-danger); border-color: var(--color-danger); color: var(--color-on-danger); }
+.acb-ui-edit { display: block; min-width: 0; font-size: var(--acb-text, var(--font-size-body)); }
+.acb-ui-edit-words { display: block; box-sizing: border-box; width: 100%; min-height: 1.75em; padding: 0 var(--space-1); border: var(--border-width) solid transparent; border-radius: var(--radius-control); background: none; color: inherit; font: inherit; text-align: inherit; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.acb-ui-edit-words:hover { border-color: var(--color-border-control); }
+.acb-ui-edit-words[data-empty] { color: var(--color-text-muted); }
+.acb-ui-edit-words[aria-busy] { opacity: .6; }
+.acb-ui-edit :is(input, select, textarea) { display: block; box-sizing: border-box; width: 100%; min-height: 1.75em; padding: 0 var(--space-1); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); font: inherit; text-align: inherit; }
+.acb-ui-edit [aria-invalid] { border-color: var(--color-danger); }
+.acb-ui-edit :focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); outline-offset: calc(-1 * var(--focus-ring-width)); }
+.acb-ui-edit-over { inset: auto; margin: 0; box-sizing: border-box; top: anchor(bottom); left: anchor(left); min-width: anchor-size(width); max-width: var(--acb-edit-width, 28rem); padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--radius-control); background: var(--acb-ground, var(--color-surface-raised)); color: var(--color-text); font-size: var(--acb-text, var(--font-size-body)); text-align: start; white-space: normal; position-try-fallbacks: flip-block; position-visibility: anchors-visible; }
+/* Writing goes on while the page is scrolled: this one never hides. */
+.acb-ui-edit-over[data-long] { top: anchor(top); width: var(--acb-edit-width, 28rem); position-visibility: always; }
+.acb-ui-edit-said { color: var(--color-danger-text, var(--color-danger)); }
+.acb-ui-edit-note { color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
+.acb-ui-table:not([data-wrap]) .acb-ui-edit-words { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An open field asks for no more room than its words had, so the columns do not jump. */
+.acb-ui-table:not([data-wrap]) .acb-ui-edit > :is(input, select) { width: 0; min-width: 100%; }
+.acb-ui-table[data-wrap] .acb-ui-edit > :is(input, select) { width: auto; min-width: 100%; max-width: 100%; field-sizing: content; }
+.acb-ui-batch { display: grid; gap: var(--space-2); min-width: 0; }
+.acb-ui-batch-said { margin: 0; min-height: 1.5em; }
+.acb-ui-batch-value { display: flex; align-items: baseline; gap: var(--space-1); }
+.acb-ui-batch-value > .acb-ui-edit { flex: 1 1 auto; min-width: 5em; }
+:is([data-kind="number"], [data-kind="money"]) > .acb-ui-batch-value { justify-content: flex-end; }
+:is([data-kind="number"], [data-kind="money"]) > .acb-ui-batch-value > .acb-ui-edit { flex-grow: 0; min-width: 4em; }
+.acb-ui-batch-from { color: var(--color-text-muted); white-space: nowrap; }
+.acb-ui-batch [data-state="refused"], .acb-ui-batch [data-state="unsure"] { color: var(--color-danger-text); }
+.acb-ui-batch [data-state="done"] { color: var(--color-success-text); }
+.acb-ui-batch-list { margin: 0; padding: 0 0 0 var(--space-4); max-height: 45vh; overflow: auto; display: grid; gap: var(--space-1); }
+.acb-ui-batch-aside { justify-self: start; }
+.acb-ui-copy { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.acb-ui-copy textarea { flex: 1 0 100%; box-sizing: border-box; font: inherit; padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: inherit; }
