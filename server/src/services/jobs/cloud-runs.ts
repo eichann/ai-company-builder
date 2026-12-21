@@ -167,7 +167,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     if (delivery.runnerId !== null ? delivery.runnerId !== c.runnerId : pass !== 'claim') return UNKNOWN()
     // The claim: a delivery not claimed yet. A call of the run: one its claim holds — and the lookup after a lost finish's
     // answer also one its finish ended.
-    const states = pass === 'claim' ? ['reserved', 'started'] : lookUp ? ['claimed', 'ended'] : ['claimed']
+    const states = pass === 'claim' ? ['reserved', 'started'] : lookUp ? ['claimed', 'ended', ...(delivery.kind === 'work' ? ['quota_wait'] : [])] : ['claimed']
     if (!states.includes(delivery.state)) return GONE()
     // Its deadline (the claim's; once claimed, the run's approved minutes): past it nothing more — but the lookup.
     if (!lookUp && clock.nowMs() >= Date.parse(delivery.deadlineAt)) return GONE()
@@ -295,9 +295,10 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     const run = claimed.value.run
     const turn = deps.works.runTurn(d.companyId, d.occurrenceId, run.id)
     if (!turn) { close('CLAIM_REFUSED'); return GONE() }
-    if (!deliveries.move(d.companyId, d.id, ['claimed'], { runId: run.id, deadlineAt: new Date(clock.nowMs() + CLOUD_WORK_DELIVERY_MS).toISOString() }, clock.now())) return GONE()
+    if (!deliveries.move(d.companyId, d.id, ['claimed'], { runId: run.id, runGeneration: run.generation, deadlineAt: new Date(clock.nowMs() + CLOUD_WORK_DELIVERY_MS).toISOString() }, clock.now())) return GONE()
     deps.log.info('cloud-runner', 'work claimed', { company: logId(d.companyId), delivery: logId(d.id), run: logId(run.id) })
-    return ok({ kind: 'work', created: claimed.value.created, run: runView(run), runToken, work: turn })
+    // The runner counts its time from `createdAt`: this claim's (a run taken over began long ago — Codex, #1).
+    return ok({ kind: 'work', created: claimed.value.created, run: runView(run, clock.now()), runToken, work: turn })
   }
 
   const workView = (workId: string, state: string, createdAt: string): CloudRunView =>
@@ -565,6 +566,13 @@ export function createCloudRuns(deps: CloudRunsDeps) {
         return ok({ run: workView(d.occurrenceId, state, d.createdAt) })
       }
       if (!caller.delivery.runId) return GONE()
+      // A work's delivery that is over answers what became of this runner's own claim (its generation), whatever its run did
+      // since — given back at a quota wait, or taken over by the next delivery (Codex, #6).
+      const d = caller.delivery
+      if (d.kind === 'work' && d.state !== 'claimed') {
+        const state = d.outcomeCode === 'FINISHED' ? 'done' : d.outcomeCode === 'FINISHED_FAILED' || d.state === 'quota_wait' ? 'retry_later' : null
+        return state === null || !d.runGeneration ? GONE() : ok({ run: { id: d.runId as string, generation: d.runGeneration, state, claimExpiresAt: null, createdAt: d.createdAt } })
+      }
       const got = deps.runs.get(caller.member, caller.delivery.runId, 'cloud-runner')
       return got.ok ? ok({ run: runView(got.value.run) }) : coded(got)
     },

@@ -53,7 +53,10 @@ export interface WorkRepository {
   lapsedHolds(companyId: string, now: string, limit: number): WorkRow[]
   /** A company's running works under no older build's hold: a run of the run core holds each (the sweep looks at its lease). */
   runningWithoutHold(companyId: string, limit: number): WorkRow[]
-  /** A company's waiting works whose place and kind may leave the PC (the sweep checks the rest), longest waiting first. */
+  /**
+   * A company's waiting works whose place and kind may leave the PC, longest waiting first — not those whose run waits for a
+   * person (left out before `limit`: they never move by themselves and would fill it). The sweep checks the rest.
+   */
   cloudCandidates(companyId: string, limit: number): WorkRow[]
   /** How many of a member's works are not finished. */
   openCount(companyId: string, userId: string): number

@@ -141,6 +141,7 @@ import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
 import { logError, logId, logWarn, safeLog } from './lib/error-log'
 import { sqliteWorks } from './adapters/sqlite/works'
+import { WORK_CLOUD_RUN_STEP } from '../shared/core/ai-runs'
 import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
 import { createPluginMoneyBatches } from './services/plugins'
@@ -580,6 +581,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // only where cloud runs are set up. The member's own connection is the runner's to know (its start answers
     // `NOT_CONNECTED`); ACB keeps no mark of it, so here it is the deployment's. Bound late: the dispatch is built below.
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    // A stopped work's run ends with it (the run core, built below).
+    endRun: (companyId, workId, code) => aiRuns.endOf(companyId, { kind: 'work', id: workId }, WORK_CLOUD_RUN_STEP, code),
     // Works go to the cloud only when the operator turns them on (`CLOUD_RUNNER_WORKS=on`): a deliberate switch, after the
     // deployed runner is one that runs them (its folders read through the runner route, its result kept on the work).
     handoff: options.cloudRunnerStarter && (givenOptions.cloudRunnerStarter !== undefined || process.env.CLOUD_RUNNER_WORKS === 'on') ? {

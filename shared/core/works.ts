@@ -257,8 +257,15 @@ export const WORK_CLOUD_WAIT_WORDS: Record<WorkCloudWait, string> = {
   NOT_STARTED: 'クラウドが応えませんでした。少しあとで、もう一度クラウドで始めます。',
 }
 
-/** Its run stopped and waits for a person (it never starts again by itself): what the requester can do on a work's own screen. */
-export const WORK_STUCK_WORDS = 'うまく進められず、止まっています。内容を見直して、［止める］を押してから頼み直してください。'
+/**
+ * A waiting work that will not start by itself, in its requester's words (what they can do on a work's own screen): its run
+ * stopped and waits for a person, or its folders are no longer read by its requester or its checker (never which).
+ */
+export type WorkBlocked = 'stuck' | 'unreadable'
+export const WORK_BLOCKED_WORDS: Record<WorkBlocked, string> = {
+  stuck: 'うまく進められず、止まっています。内容を見直して、［止める］を押してから頼み直してください。',
+  unreadable: 'この仕事のフォルダを、あなたか確かめる人が今は読めないため、進められません。［止める］を押して、頼み直してください。',
+}
 
 /** How far a running work got (the runner reports it; §3.1 「30社中8社」). */
 export interface WorkProgress {
@@ -283,8 +290,8 @@ export interface WorkLineFacts {
   cloudWait?: WorkCloudWait | null
   /** The reader is the checker (and not the requester): told the state only, never where or how far it runs. */
   readerChecks: boolean
-  /** Its run waits for a person (the requester's to know): it does not start again by itself. */
-  stuck?: boolean
+  /** It waits and will not start by itself (the requester's to know). */
+  blocked?: WorkBlocked | null
 }
 
 function progressWords(p: WorkProgress | null): string {
@@ -308,7 +315,7 @@ export function workLine(f: WorkLineFacts): string {
     case 'draft':
       return 'まだ任せていません。内容を確かめて［任せる］を押してください。'
     case 'waiting':
-      if (f.stuck) return WORK_STUCK_WORDS
+      if (f.blocked) return WORK_BLOCKED_WORDS[f.blocked]
       if (f.cloud === null && f.cloudWait) {
         return `${saved ? `${saved}は残っています。` : ''}クラウドでまだ始められていません。${WORK_CLOUD_WAIT_WORDS[f.cloudWait]}${f.place === 'auto' ? 'PCでアプリを開いても始められます。' : ''}`
       }

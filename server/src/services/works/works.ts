@@ -29,6 +29,7 @@ import { logCode, logId } from '../../lib/error-log'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { MembershipRepository } from '../../ports/memberships'
+import type { Transactions } from '../../ports/transactions'
 import type { RunSubjects } from '../../ports/run-subjects'
 import type { WorkCloudHandoff, WorkRepository, WorkRow } from '../../ports/works'
 import { memberNow, type Member } from '../access'
@@ -81,8 +82,12 @@ export interface WorkServiceDeps {
    */
   handoff?: WorkCloudHandoff | null
   /** The member as they are in the company now (services/access.ts `memberOf`): whose rights a cloud turn's folders are read with. */
-  memberOf?: (companyId: string, userId: string) => Member | null
+  memberOf: (companyId: string, userId: string) => Member | null
   log: SafeLog
+  /** One transaction for a stop and its run's end (absent: one after the other). */
+  transactions?: Transactions
+  /** End the work's open run for good (the run core's, services/ai-runs.ts `endOf`): a stopped work's run never goes on. */
+  endRun?: (companyId: string, workId: string, code: string) => void
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -126,13 +131,13 @@ export function createWorkService(deps: WorkServiceDeps) {
     // Why the cloud did not take it: the requester's, and only while it still waits (a cloud fact, like `cloud`).
     const kept = own && row.state === 'waiting' ? row.cloudWait ?? null : null
     const cloudWait = kept === 'NOT_CONNECTED' && connectedSinceRefusal(row) ? null : kept
-    // Its run waits for a person (bad input, too many failures in a row): its requester is told it stopped.
-    const stuck = own && row.state === 'waiting' && waitsForPerson(row)
+    // Its run waits for a person, or nobody may read what it needs any more: its requester is told it will not start.
+    const blocked = !own || row.state !== 'waiting' ? null : waitsForPerson(row) ? 'stuck' as const : cloud === null && !readAsAsked(row) ? 'unreadable' as const : null
     return {
       id: row.id, title: row.title, goal: row.goal, inputs, inputsHidden: own ? row.inputs.length - inputs.length : 0, doneWhen: row.doneWhen, due: row.due,
       requesterId: row.userId, checkerId: row.checkerId, place: row.place, kind: row.kind, source: row.source,
       conversationId: own ? row.conversationId : null, state: row.state, runner: own ? row.runner : null, progress, cloud, cloudWait,
-      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId, stuck }),
+      line: workLine({ state: row.state, place: row.place, kind: row.kind, runner: own ? row.runner : null, progress, cloud, cloudWait, readerChecks: !own && row.checkerId === viewer.userId, blocked }),
       can: {
         confirm: own && workMoveAllowed('confirm', row.state),
         drop: own && workMoveAllowed('drop', row.state),
@@ -234,27 +239,31 @@ export function createWorkService(deps: WorkServiceDeps) {
     if (!r || r.subject.kind !== 'work' || r.subject.id !== workId || r.state !== 'running') return null
     return r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > clock.nowMs() ? row : null
   }
+  /** Who reads what a run makes: its requester, then its checker if another. */
+  const readersOf = (row: WorkRow) => (row.checkerId === row.userId ? [row.userId] : [row.userId, row.checkerId])
+  /**
+   * Whether the work can still be done as asked: its requester and its checker (if another) are members and read every folder it
+   * names now (Codex on #1369: what is made of a folder its checker does not read could never be shown to them).
+   */
+  function readAsAsked(row: WorkRow): boolean {
+    return readersOf(row).every(userId => {
+      const reader = deps.memberOf(row.companyId, userId)
+      if (reader === null) return false
+      const reads = readerOf(reader)
+      return row.inputs.every(p => reads.file(p))
+    })
+  }
+  /** The cloud's run may go on with the work now: the cloud may take it, and it can still be done as asked. */
+  const runnable = (row: WorkRow) => mayGoToCloud(row) && readAsAsked(row)
   /**
    * What the cloud runner is to do for this work (its claim): the work's own words, the folders it may read and what was saved
-   * so far — or null when it cannot be done as asked: a folder the requester no longer reads (never named to the runner), or
-   * a checker (if another) who left or does not read every folder (Codex on #1369).
+   * so far — or null when it may not run now (`runnable`): a folder someone no longer reads is never named to the runner.
    */
   function turnOf(row: WorkRow): { workId: string; title: string; goal: string; doneWhen: string; due: string | null; inputs: string[]; progress: { done: number; total: number | null; unit: string | null; step: string | null } | null } | null {
-    if (!mayGoToCloud(row)) return null
-    const member = deps.memberOf?.(row.companyId, row.userId) ?? null
-    if (member === null) return null
-    const seen = view(row, member)
-    if (seen.inputsHidden > 0) return null
-    if (row.checkerId !== row.userId) {
-      const checker = deps.memberOf?.(row.companyId, row.checkerId) ?? null
-      if (checker === null) return null
-      const checkerReads = readerOf(checker)
-      if (!row.inputs.every(p => checkerReads.file(p))) return null
-    }
+    if (!runnable(row)) return null
     const progress = row.progressDone === null ? null : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
-    return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...seen.inputs], progress }
+    return { workId: row.id, title: row.title, goal: row.goal, doneWhen: row.doneWhen, due: row.due, inputs: [...row.inputs], progress }
   }
-  const readersOf = (row: WorkRow) => (row.checkerId === row.userId ? [row.userId] : [row.userId, row.checkerId])
 
   /**
    * The work as a run's subject (ports/run-subjects.ts; the run core asks, services/ai-runs.ts): only its requester's own cloud
@@ -297,7 +306,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         // disconnected: no result), and a finish without one is not a finish.
         const made = body.result === undefined ? null : parseWorkResult(body.result)
         if (made === null) return NO_RESULT()
-        if (!mayGoToCloud(row)) return RUN_GONE()
+        if (!runnable(row)) return RUN_GONE()
         if (!works.move(member.companyId, row.id, row.version, ['running'], { state: 'check', runner: null, result: made, ...saved }, at)) return RUN_GONE()
         deps.log.info('works', 'A run finished a work', { work: logId(row.id) })
         return null
@@ -309,9 +318,9 @@ export function createWorkService(deps: WorkServiceDeps) {
       return null
     },
     renewRefusal(member, run) {
-      // Stopped, left, disconnected or moved on meanwhile: the runner stops its AI.
+      // Stopped, left, disconnected, moved on, or no longer read by whom it is for: the runner stops its AI.
       const row = works.byId(member.companyId, run.subject.id)
-      return row && row.state === 'running' && !oldHold(row) && mayGoToCloud(row) ? null : RUN_GONE()
+      return row && row.state === 'running' && !oldHold(row) && runnable(row) ? null : RUN_GONE()
     },
     // A work's run reaches no record route and binds no record token: its runner reads through its own route only.
     routeRefusal() { return NOT_RUNNABLE() },
@@ -422,7 +431,7 @@ export function createWorkService(deps: WorkServiceDeps) {
         if (asked >= OFFERS_PER_SWEEP) break
         // Read again now (an earlier offer's await may have let it be stopped or taken meanwhile).
         const row = works.byId(companyId, listed.id)
-        if (!row || row.state !== 'waiting' || oldHold(row) || !mayGoToCloud(row)) continue
+        if (!row || row.state !== 'waiting' || oldHold(row) || !runnable(row)) continue
         // Its run waits for a person, or for its retry time: not offered (the run decides when it may go again).
         if (!runFree(row, clock.nowMs())) continue
         // 「自動」 waits a while for the member's PC first, unless something already held it (an older hold, or a run).
@@ -543,7 +552,7 @@ export function createWorkService(deps: WorkServiceDeps) {
     /** Whether that run holds the work and the cloud may still run it (the runner's `GET /stop`). */
     runHolds(companyId: string, workId: string, runId: string): boolean {
       const row = heldByRun(companyId, workId, runId)
-      return !!row && mayGoToCloud(row)
+      return !!row && runnable(row)
     },
     /**
      * Whether a run may take the work now (the dispatch asks before it offers, at its start and at the runner's claim): waiting,
@@ -551,7 +560,7 @@ export function createWorkService(deps: WorkServiceDeps) {
      */
     runMayStart(companyId: string, workId: string): boolean {
       const row = isWorkId(workId) ? works.byId(companyId, workId) : null
-      return !!row && row.state === 'waiting' && !oldHold(row) && turnOf(row) !== null && runFree(row, clock.nowMs())
+      return !!row && row.state === 'waiting' && !oldHold(row) && runnable(row) && runFree(row, clock.nowMs())
     },
     /**
      * The subscription's quota ran out during the work's run (cloud-runs.ts, in the run's give-back transaction): the work waits
@@ -565,7 +574,13 @@ export function createWorkService(deps: WorkServiceDeps) {
 
     /** ［止める］: from any unfinished state, whatever version a runner wrote meanwhile (a stop always wins). */
     stop(member: Member, workId: string): Outcome<WorkView> {
-      const r = moveOwn(member, workId, 'stop', null)
+      const stopIt = () => {
+        const moved = moveOwn(member, workId, 'stop', null)
+        // Its run ends with it (whoever holds it: every later call of the runner is refused).
+        if (moved.ok) deps.endRun?.(member.companyId, workId, 'WORK_STOPPED')
+        return moved
+      }
+      const r = deps.transactions ? deps.transactions.run(stopIt) : stopIt()
       // Not moved: it finished (or was stopped) between the read and the update.
       return !r.ok && r.body.code === 'WORK_CHANGED' ? NOT_NOW('stop') : r
     },

@@ -3,6 +3,7 @@
  * compare-and-set on the version and the state the caller read.
  */
 import type Database from 'better-sqlite3'
+import { AI_RUN_PERSON_STATES } from '../../../shared/core/ai-runs'
 import { WORK_CLOUD_WAITS, type WorkCloudWait } from '../../../shared/core/works'
 import type { WorkChange, WorkRepository, WorkRow } from '../../ports/works'
 
@@ -62,7 +63,10 @@ export function sqliteWorks(conn: Database.Database): WorkRepository {
     runningWithoutHold: (companyId, limit) =>
       many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'running' AND lease_id IS NULL ORDER BY updated_at, rowid LIMIT ?`, companyId, limit),
     cloudCandidates: (companyId, limit) =>
-      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'waiting' AND place <> 'pc' AND kind = 'company' ORDER BY updated_at, rowid LIMIT ?`, companyId, limit),
+      many(`SELECT ${COLUMNS} FROM ai_works WHERE company_id = ? AND state = 'waiting' AND place <> 'pc' AND kind = 'company'
+        AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ai_works.company_id AND r.subject_kind = 'work' AND r.record_id = ai_works.id
+          AND r.closed_at IS NULL AND r.state IN (${AI_RUN_PERSON_STATES.map(() => '?').join(', ')}))
+        ORDER BY updated_at, rowid LIMIT ?`, companyId, ...AI_RUN_PERSON_STATES, limit),
     openCount(companyId, userId) {
       return (conn.prepare("SELECT COUNT(*) AS n FROM ai_works WHERE company_id = ? AND user_id = ? AND state IN ('draft', 'waiting', 'running', 'check')").get(companyId, userId) as { n: number }).n
     },

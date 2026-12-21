@@ -486,6 +486,20 @@ export function createAiRunService(deps: AiRunDeps) {
     },
 
     /**
+     * The subject ended for good (a 任せた仕事 its requester stopped): its open run is closed, whoever holds it, so the holder's
+     * later calls are refused (fencing) and no open run is left behind. In the caller's transaction; nothing open: nothing done.
+     */
+    endOf(companyId: string, subject: RunSubject, step: string, code: string): void {
+      const r = repo(companyId)
+      const run = r.openRun(subject, step)
+      if (!run) return
+      const at = clock.now()
+      const closed = nextRun(run, { kind: 'closed', at })
+      if (!closed.ok || !save(r, closed.move)) throw new Error('ai run: the run moved while its subject ended')
+      event(r, closed.move.after, { event: 'finished', code }, at)
+    },
+
+    /**
      * The holder hands its `auto` job's run over to the cloud (クラウド実行 Level 2, services/jobs/cloud-handover.ts): only the
      * member's own run, held at `generation` by their PC; in one transaction the run returns its lease (`hand_over`) and
      * `reserve` makes the continuation's delivery — a refusal from it rolls both back (the PC's run goes on, nothing changed).

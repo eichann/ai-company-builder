@@ -294,8 +294,10 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
       if (d.kind === 'work') {
         const run = d.state === 'claimed' && d.runId ? handle.aiRuns.byId(d.runId) : null
         if (d.state !== 'claimed') {
-          if (deps.workMayStart?.(companyId, d.occurrenceId) !== true) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'ended', outcomeCode: 'WORK_MOVED_ON' }, at)
-          else if (nowMs >= Date.parse(d.deadlineAt)) deliveries.move(companyId, d.id, OPEN_STATES, { state: 'lapsed', outcomeCode: 'NOT_CLAIMED' }, at)
+          // Only while still unclaimed: another process's claim (which moved the work on) keeps its delivery (Codex, #7).
+          const unclaimed = ['reserved', 'started'] as const
+          if (deps.workMayStart?.(companyId, d.occurrenceId) !== true) deliveries.move(companyId, d.id, unclaimed, { state: 'ended', outcomeCode: 'WORK_MOVED_ON' }, at)
+          else if (nowMs >= Date.parse(d.deadlineAt)) deliveries.move(companyId, d.id, unclaimed, { state: 'lapsed', outcomeCode: 'NOT_CLAIMED' }, at)
         } else if (d.runId !== null && (!run || run.state !== 'running')) deliveries.move(companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: 'RUN_ENDED' }, at)
         // Stopped, its member gone or disconnected meanwhile: the work moved on under its run.
         else if (d.runId !== null && run && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs && deps.workRunHolds?.(companyId, d.occurrenceId, d.runId) === false) deliveries.move(companyId, d.id, ['claimed'], { state: 'ended', outcomeCode: 'WORK_MOVED_ON' }, at)
