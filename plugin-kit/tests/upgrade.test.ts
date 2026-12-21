@@ -67,13 +67,18 @@ test('新しい版で操作を消した・引数を消した・足した・メ�
   assert.match(compareDeal(['decision: true, via: [screen, plugin] }\n  lose', 'decision: true, note: required, via: [screen, plugin] }\n  lose']).breaking.join('\n'), /型「deal」の操作「win」: メモ（note）を必須に/)
 })
 
-test('省いてよい引数を足す・省いてよくするのは止めず、省けなくするのは止める', () => {
-  const lose = (args: string) => [REASON_FIELD, [LOSE, LOSE.replace('note: required', `note: required, args: { lost_reason: text }${args}`)]] as Array<[string, string]>
-  const optional = lose(', optional: [lost_reason]')
-  assert.deepEqual(compareDeal(...optional).breaking, [])
-  const [required, may] = [lose(''), optional].map(edits => packageOf(nextVersion(SAMPLE_DIR, { 'types/deal.md': edits })))
-  assert.deepEqual(compareVersions(required, may).breaking.filter(b => b.includes('引数')), [])
-  assert.match(compareVersions(may, required).breaking.join('\n'), /型「deal」の操作「lose」: 引数「lost_reason」を省けなくしています/)
+test('省いてよい引数を足す・そのまま・省いてよくするのは止めず、省けなくするのと、渡さない呼び方が断られるのは止める', () => {
+  const at = (version: number, args: string, to = 'to: lost, ') => packageOf(nextVersion(SAMPLE_DIR, { 'types/deal.md': [
+    ['version: 1', `version: ${version}`], REASON_FIELD, [LOSE, LOSE.replace('to: lost, ', to).replace('note: required', `note: required${args}`)],
+  ] }))
+  const [required, may] = [', args: { lost_reason: text }', ', args: { lost_reason: text }, optional: [lost_reason]']
+  assert.deepEqual(compareVersions(at(2, ''), at(3, may)).breaking, [])
+  assert.deepEqual(compareVersions(at(2, may), at(3, may)).breaking, [])
+  assert.deepEqual(compareVersions(at(2, required), at(3, may)).breaking, [])
+  assert.match(compareVersions(at(2, may), at(3, required)).breaking.join('\n'), /省いてよい引数「lost_reason」を必須に/)
+  // It no longer moves the record, and nothing it still does must be given.
+  assert.match(compareVersions(at(2, may), at(3, may, '')).breaking.join('\n'), /「lose」: 引数を渡さない呼び方が断られるようになります/)
+  assert.deepEqual(compareVersions(at(2, may, ''), at(3, may, '')).breaking, [])
 })
 
 test('型の版の番号を上げ忘れた変更と、消したつなぎ先への操作も落とす', () => {
