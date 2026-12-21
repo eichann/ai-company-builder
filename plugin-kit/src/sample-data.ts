@@ -5,6 +5,7 @@
  * FDE's reviewers and CI logs (never a real customer's name).
  */
 import { readFileSync } from 'node:fs'
+import { todayProblem } from './sample-clock'
 import { RECORD_ID_RE, coreTypeDefinitions, settingValueProblem, type PluginManifest, type TypeDefinition } from './contract'
 
 export interface SamplePerson {
@@ -73,6 +74,8 @@ function heldProblems(r: SampleRecord, people: Set<string>): string[] {
 export interface SampleData {
   /** Whose eyes the screens and the preview use (a person's id). */
   viewer: string
+  /** The company's 「きょう」 (`YYYY-MM-DD`), for its screens too (sample-clock.ts). Absent: the real day. */
+  today?: string
   people: SamplePerson[]
   /** Role name (without `role:`) → the people holding it. */
   roles?: Record<string, string[]>
@@ -98,6 +101,8 @@ export function typesWithCore(own: Record<string, TypeDefinition>): Map<string, 
 export function sampleDataProblems(data: SampleData, manifest: PluginManifest, types: Map<string, TypeDefinition>): string[] {
   const out: string[] = []
   if (!data || typeof data !== 'object' || !Array.isArray(data.people) || !Array.isArray(data.records)) return ['見本データは { viewer, people, roles, settings, records } の形で書いてください']
+  const badDay = todayProblem(data.today)
+  if (badDay) out.push(badDay)
   const people = new Set<string>()
   for (const p of data.people) {
     if (typeof p?.id !== 'string' || !PERSON_ID_RE.test(p.id)) { out.push(`人の id「${String(p?.id)}」は英数字で書いてください`); continue }

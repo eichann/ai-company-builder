@@ -13,8 +13,10 @@
  * - A step not listed here (a business plugin's `<plugin>__<step>`: the C4 gate, plugins.md) is
  *   not scoped by this table, and a consultation's token (no run) never is.
  *
- * Pure: imports nothing.
+ * Pure: imports only a type.
  */
+
+import type { StepRunWrite } from './plugin-step-runs'
 
 /** Every route a record token reaches (the path under /api/records-ai). */
 export const AI_ROUTES = [
@@ -161,4 +163,25 @@ export function matchAiRoute(method: string, path: string): { route: AiRouteId; 
     if (want.every((w, i) => w.startsWith(':') ? (params[w.slice(1)] = decodeURIComponent(parts[i])) !== '' : w === parts[i])) return { route, params }
   }
   return null
+}
+
+/** The act routes a business plugin's step has a tool for; any other act route is `other`, so a new one starts refused. */
+const PLUGIN_STEP_WRITES: Partial<Record<AiRouteId, StepRunWrite['kind']>> = {
+  'POST /item/:recordId/actions/:action': 'action',
+  'POST /item/:recordId/file-links': 'files', 'POST /item/:recordId/file-links/remove': 'files',
+  'POST /outbound': 'mail-draft', 'PUT /outbound/:messageId': 'mail-draft',
+  'POST /outbound/:messageId/attachments': 'mail-draft', 'DELETE /outbound/:messageId/attachments/:sha256': 'mail-draft',
+  'POST /plugins/:pluginId/create/:operation': 'own-gate', 'POST /google/drive/put': 'own-gate',
+}
+
+/**
+ * What an act route asks of a business plugin's step's run (`stepRunMayWrite`). `POST /item` names its type in the body:
+ * null here, asked again by the route once the body is read.
+ */
+export function pluginStepWrite(route: string, params: Readonly<Record<string, string | undefined>>): StepRunWrite | null {
+  if (route === 'POST /item') return null
+  if (route === 'POST /decisions') return { kind: 'create', type: 'decision' }
+  const kind = Object.prototype.hasOwnProperty.call(PLUGIN_STEP_WRITES, route) ? PLUGIN_STEP_WRITES[route as AiRouteId] : undefined
+  if (kind === 'action') return { kind, type: actionTypeOf(params.recordId), action: params.action ?? '', recordId: params.recordId ?? '' }
+  return kind === 'files' || kind === 'mail-draft' || kind === 'own-gate' ? { kind } : { kind: 'other' }
 }

@@ -161,6 +161,14 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
   const named = new Set<string>()
   for (const [name, step] of Object.entries(manifest.steps)) {
     point(`手順「${name}」`, step.for)
+    for (const a of step.actions ?? []) {
+      const [type, action] = a.split('.')
+      const t = typeOf(type)
+      if (!t || !Object.prototype.hasOwnProperty.call(t.actions, action)) errors.push(`手順「${name}」の actions「${a}」は、このプラグインの types にも本体の型にもない操作です`)
+    }
+    // A person's step running by itself hands over what it made as one やること, and only then counts as done.
+    if (step.creates && step.start === 'person' && step.tools.includes('records') && !step.creates.includes('task')) errors.push(`手順「${name}」の creates に task も書いてください（自動で進んだ時は、用意した物を「やること」にまとめて渡します）`)
+    for (const c of step.creates ?? []) if (!typeOf(c)) errors.push(`手順「${name}」の creates「${c}」は、このプラグインの types にも本体の型にもありません`)
     // The plugin's own procedure is always there, also when a company may use its Skill instead.
     if (!stepFiles.includes(step.procedure.default)) errors.push(`手順「${name}」の手順書 ${step.procedure.default} が包みにありません`)
     named.add(step.procedure.default)
