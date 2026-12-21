@@ -239,9 +239,12 @@ test('守りの例外には「理由・期限・承認」がいる。ないも�
     ].join('\n'),
     'gate.ts': '// eslint-disable-next-line no-control-regex',
     'shared/guardrails/unguarded-calls-baseline.txt': '# counts\na.ts console=1\n',
+    // Each allowance to raise the service areas' baseline is an exception of its own (a line, not the file).
+    'server/tests/unit/service-areas-allowances.txt': `# how to write one\n\nedge jobs→records +1  # ${note}\nentry records a#y  # 理由: x 期限: 2026-12-18 承認: オーナー\n`,
   }
   const found = findExceptions(texts, new Set(['gate.ts']), '2026-12-19').map(e => `${e.file}:${e.line} ${e.problem ? 'bad' : 'ok'}`)
-  assert.deepEqual(found, ['a.ts:1 ok', 'a.ts:3 ok', 'a.ts:4 bad', 'a.ts:6 bad', 'gate.ts:1 bad', 'shared/guardrails/unguarded-calls-baseline.txt:1 bad'])
+  assert.deepEqual(found, ['a.ts:1 ok', 'a.ts:3 ok', 'a.ts:4 bad', 'a.ts:6 bad', 'gate.ts:1 bad', 'shared/guardrails/unguarded-calls-baseline.txt:1 bad',
+    'server/tests/unit/service-areas-allowances.txt:3 ok', 'server/tests/unit/service-areas-allowances.txt:4 bad'])
   assert.equal(noteProblem([`// ${note.replace('2027-03-19', '2026-12-19')}`], '2026-12-19'), null, 'the last day still counts')
 })
 

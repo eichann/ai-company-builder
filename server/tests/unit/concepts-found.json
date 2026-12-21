@@ -1,0 +1,16 @@
+{
+  "writes": [
+    "adapters/sqlite/records.ts meeting_auto_read",
+    "adapters/sqlite/records.ts meeting_auto_series",
+    "adapters/sqlite/records.ts meeting_events",
+    "adapters/sqlite/records.ts meeting_series_off",
+    "adapters/sqlite/task-settings.ts company_record_switches",
+    "adapters/sqlite/task-settings.ts member_record_switches",
+    "adapters/sqlite/task-settings.ts required_work"
+  ],
+  "ops": [
+    "approvals.request",
+    "me.roles",
+    "people.names"
+  ]
+}
