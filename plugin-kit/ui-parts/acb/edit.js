@@ -86,7 +86,8 @@ window.acbUi.edit = (() => {
         const attrs = { key: `field ${session}`, 'aria-label': now.label, 'aria-invalid': words ? 'true' : null, value: typed(from), onkeydown: keys, onfocusout: left, oninput: () => { if (words) { words = ''; show() } } }
         if (long) return el('textarea', { ...attrs, rows: 4 })
         if (from.kind === 'choice') return el('select', { ...attrs, onpointerdown: () => { byKeys = false }, oninput: () => { if (!byKeys) decide(true) } }, from.value == null || !from.required ? el('option', { value: '' }, 'なし') : null, listOf(from).map(x => el('option', { key: x.value, value: x.value }, x.label)))
-        return el('input', { ...attrs, type: from.kind === 'date' ? 'date' : 'text', inputmode: from.kind === 'number' || from.kind === 'money' ? 'decimal' : null })
+        // With a `max` the year takes four digits and goes on to the month; without, it waits for six.
+        return el('input', { ...attrs, type: from.kind === 'date' ? 'date' : 'text', max: from.kind === 'date' ? '9999-12-31' : null, inputmode: from.kind === 'number' || from.kind === 'money' ? 'decimal' : null })
       }
       const value = saving || sent !== undefined ? sent : now.value
       const said = wordsOf(now, value)

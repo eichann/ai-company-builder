@@ -754,7 +754,8 @@ test('日付：1字ずつ打っている間は送らず、決めた時に1回だ
   await sheet.keyboard.press('Escape')
   await words(sheet).click()
   // Digits go into the parts of the date one after the other, in the browser's own order.
-  await sheet.keyboard.type('01152027')
+  // The year takes four and no more (in the Japanese order, six would swallow the month).
+  await sheet.keyboard.type('011512027')
   expect(await sent(sheet)).toEqual([])
   await sheet.keyboard.press('Enter')
   expect(await sent(sheet)).toEqual(['v1 "2027-01-15"'])
