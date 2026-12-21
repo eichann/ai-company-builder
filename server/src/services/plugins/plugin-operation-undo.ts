@@ -25,7 +25,7 @@ export function createOperationUndo(
   deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer'> & {
     checks: Pick<OperationChecks, 'opFor' | 'readable' | 'mayRun' | 'precheckFor' | 'valuesOf'>
     records: Pick<OperationRecords, 'newRow' | 'answerFor' | 'refusalNow'>
-    sending: Pick<OperationSending, 'readOutside' | 'sendAndSettle'>
+    sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle'>
     serialised: Serialised
   },
 ) {
@@ -83,13 +83,16 @@ export function createOperationUndo(
     const externalId = op.externalId as string
 
     return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
+      const open = () => sending.writeUnsettled(member.companyId, plugin, op.object, externalId)
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
+      if (!account.ok) { const held = open(); if (held) return held }
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccountNoUndo, 'ACCOUNT_CHANGED')
       const written = JSON.parse(op.written) as Record<string, string>
       const previous = JSON.parse(op.previous) as Record<string, string>
       const props = Object.keys(written)
-      const outside = await sending.readOutside(member.companyId, plugin, op.object, externalId, props, precheck)
-      if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+      const outside = await sending.readBeforeWrite(member.companyId, plugin, op.accountId, op.object, externalId, props, precheck)
+      if (!outside) return open() ?? refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
+      outside.settle()
       importer.applyOne(member.companyId, plugin, op.accountId, op.object, outside, {}, null)
       if (!same(written, rawOf(outside.properties, props))) {
         const now = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, outside.properties).values
@@ -103,7 +106,7 @@ export function createOperationUndo(
         written: JSON.stringify(previous), previous: JSON.stringify(rawOf(outside.properties, props)),
       })
       const repo = companyData.forCompany(member.companyId).plugins
-      repo.insertOperation(undoRow)
+      if (!repo.insertOpenOperation(undoRow)) return open()!
       const settled = await sending.sendAndSettle(member, human, plugin, undoRow, JSON.parse(undoRow.fields) as Record<string, AcbValue>, precheck,
         { action: `${pluginId}.undo`, note: `${UNDO_LABEL}（${op.id}）`, decision: false })
       if (settled.state === 'applied') repo.updateOperation(op.id, { undoneBy: settled.id }, clock.now())
@@ -129,6 +132,12 @@ export function createOperationUndo(
     return records.refusalNow(member, row.id, await serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, plugin.pluginId).operationOfOtherAccount, 'ACCOUNT_CHANGED')
+      // An update still open on it is settled first, or waited for: archived, it could no longer be read.
+      if (sending.writeUnsettled(member.companyId, plugin, op.object, externalId)) {
+        const outside = await sending.readBeforeWrite(member.companyId, plugin, op.accountId, op.object, externalId, [], precheck)
+        const held = outside ? outside.settle() : sending.writeUnsettled(member.companyId, plugin, op.object, externalId)
+        if (held) return held
+      }
       const repo = companyData.forCompany(member.companyId).plugins
       const undoRow = records.newRow(member, human, plugin, {
         operation: 'undo', accountId: op.accountId, object: op.object, externalId, recordId: row.id, undoOf: op.id, fields: op.fields, written: '{}', previous: '{}',

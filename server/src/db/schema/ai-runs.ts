@@ -82,6 +82,10 @@ export function migrateAiRunColumns(conn: Database.Database): void {
   if (!tokens.has('run_generation')) conn.exec('ALTER TABLE record_ai_tokens ADD COLUMN run_generation INTEGER')
   if (!cols('record_ledger').has('run_id')) conn.exec('ALTER TABLE record_ledger ADD COLUMN run_id TEXT')
   if (!cols('plugin_operations').has('run_id')) conn.exec('ALTER TABLE plugin_operations ADD COLUMN run_id TEXT')
+  // The outside object an update is still open on: at most one per object, cleared once it is settled (services/plugins/
+  // plugin-operation-sending.ts `settleRead`). Null on every row from before: they never hold a new write up.
+  if (!cols('plugin_operations').has('open_on')) conn.exec('ALTER TABLE plugin_operations ADD COLUMN open_on TEXT')
+  conn.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_operations_open ON plugin_operations(company_id, open_on) WHERE open_on IS NOT NULL')
   // Which procedure (records.md "Which procedure"): JSON of AiRunProcedure on the run (set at each
   // claim) and copied onto each ledger entry written in it (never rewritten afterwards).
   if (!cols('ai_runs').has('procedure')) conn.exec('ALTER TABLE ai_runs ADD COLUMN procedure TEXT')

@@ -190,6 +190,8 @@ const LATER_INDEXES = [
   'idx_outbound_mails_receipt',
   // outbound-mail.md "Daily send limit": a member's sends of a company day.
   'idx_outbound_sends_user_day',
+  // One open update per outside object (services/plugins/plugin-operation-sending.ts).
+  'idx_plugin_operations_open',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
@@ -216,6 +218,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   outbound_mail_versions: ['basis_json TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
   inbox_messages: ['from_digest TEXT'],
+  // The outside object an update is still open on, one at a time (services/plugins/plugin-operation-sending.ts).
+  plugin_operations: ['open_on TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)
@@ -254,6 +258,29 @@ describe('the job tables are additive', () => {
     const fresh = new Database(':memory:')
     initDatabase(fresh)
     expect(objects(fresh)).toEqual(once)
+  })
+})
+
+describe('the column of the update still open on an outside object is additive', () => {
+  it('rows from before keep every value and hold nothing up; a second start changes nothing', () => {
+    const conn = frozen()
+    conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('co-a', 'A', 'a', 'u', TS, TS)
+    const cols = conn.prepare('PRAGMA table_info(plugin_operations)').all() as Array<{ name: string; type: string; notnull: number }>
+    // Two updates of one object whose answers were lost, as an earlier build could leave them.
+    for (const id of ['op-1', 'op-2']) {
+      const row: Record<string, unknown> = { company_id: 'co-a', id, operation: 'update_deal', state: 'sent-unknown', external_id: '1', fields: '{}', written: '{"a":"b"}', previous: '{"a":""}', actor_kind: 'human' }
+      const used = cols.filter(c => c.notnull === 1 || c.name in row)
+      conn.prepare(`INSERT INTO plugin_operations (${used.map(c => c.name).join(', ')}) VALUES (${used.map(() => '?').join(', ')})`)
+        .run(...used.map(c => row[c.name] ?? (c.type === 'INTEGER' ? 1 : 'x')))
+    }
+    const rows = () => conn.prepare('SELECT * FROM plugin_operations ORDER BY id').all() as Array<Record<string, unknown>>
+    const before = rows()
+    initDatabase(conn)
+    const once = rows()
+    expect(once.map(r => Object.fromEntries(Object.keys(before[0]).map(k => [k, r[k]])))).toEqual(before)
+    expect(once.map(r => r.open_on)).toEqual([null, null])
+    initDatabase(conn)
+    expect(rows()).toEqual(once)
   })
 })
 

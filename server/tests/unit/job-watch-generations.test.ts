@@ -83,6 +83,8 @@ describe('watch generations are additive', () => {
       outbound_mails: [', receipt_id TEXT'],
       // 「返事の下調べ」: what the AI looked up for a draft, per version.
       outbound_mail_versions: [', basis_json TEXT'],
+      // The outside object an update is still open on (services/plugins/plugin-operation-sending.ts).
+      plugin_operations: [', open_on TEXT'],
       // inbox.md "A meeting time settled by her reply": who wrote each mail that came in (a digest).
       inbox_messages: [', from_digest TEXT'],
     }

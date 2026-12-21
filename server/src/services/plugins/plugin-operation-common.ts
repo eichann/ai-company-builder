@@ -32,6 +32,15 @@ export const UNDO_LABEL = '変更前の値を書き戻す'
 export const CREATE_UNDO_LABEL = '作ったものを取り消す'
 /** A create looked up by search only this long after it was sent (an outside search may not see a new object at once). */
 export const CREATE_SEARCH_DELAY_MS = 60_000
+/** From an operation's row to the moment its request leaves, at most: the pacing's longest wait and the last checks. */
+const LEAVES_WITHIN_MS = 60_000
+/**
+ * An update whose answer was lost holds up the next write to the same outside object this long after it was sent: until
+ * then it may still arrive and land over the next one. After it, a reading that still shows the values of before lets
+ * the next write go; time alone never does. Counted from its row, so the
+ * time until it leaves is on top: never less than ten minutes since the send.
+ */
+export const LATE_ARRIVAL_MS = 10 * 60_000 + LEAVES_WITHIN_MS
 
 export interface OperationActor {
   kind: 'human' | 'ai'
