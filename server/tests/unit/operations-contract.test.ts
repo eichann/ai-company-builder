@@ -42,6 +42,39 @@ describe('出したアプリが読む操作の契約は、操作の一覧と同�
     expect(breaksOf(c => { input(c, 'records.get').properties.recordId = { type: 'number' } })).toEqual(['records.get: input recordId changed'])
   })
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const answer = (c: Contract, name: string) => named(c, name).answer as any
+
+  it('答えの項目が消える・無いことがあるようになる・別の種類の値になると落ちる（型の名前が同じでも）', () => {
+    // What the phone page's buttons read.
+    expect(breaksOf(c => { delete answer(c, 'works.stop').properties.can.properties.confirm })).toEqual(['works.stop: answer can.confirm removed'])
+    expect(breaksOf(c => { delete answer(c, 'works.list').properties.works.items.properties.line })).toEqual(['works.list: answer works[].line removed'])
+    expect(breaksOf(c => { answer(c, 'works.stop').required = answer(c, 'works.stop').required.filter((k: string) => k !== 'title') })).toEqual(['works.stop: answer title may now be absent'])
+    expect(breaksOf(c => { answer(c, 'works.stop').properties.title = { anyOf: [{ type: 'null' }, { type: 'string' }] } })).toEqual(['works.stop: answer title may now be null'])
+    expect(breaksOf(c => { answer(c, 'works.stop').properties.version = {} })).toEqual(['works.stop: answer version may now be anything'])
+    // The mark that tells the two forms of a count apart.
+    expect(breaksOf(c => { for (const f of answer(c, 'records.count').anyOf) if (f.properties.tooMany) f.properties.tooMany.only = false })).toContain('records.count: answer tooMany may now be false')
+    // One of two forms of an answer: a field gone from either, or a form gone.
+    expect(breaksOf(c => { for (const f of answer(c, 'records.count').anyOf) delete f.properties.total })).toEqual(['records.count: answer total removed'])
+    expect(breaksOf(c => { answer(c, 'records.count').anyOf = answer(c, 'records.count').anyOf.filter((f: { properties: object }) => 'total' in f.properties) })).not.toEqual([])
+    expect(breaksOf(c => { for (const f of answer(c, 'approvals.request').properties.approval.anyOf) delete f.properties.changes })).toEqual(['approvals.request: answer approval.changes removed'])
+    expect(breaksOf(c => { delete (named(c, 'works.stop') as Partial<Contract['operations'][number]>).answer })).toEqual(['works.stop: answer its fields are not listed'])
+  })
+
+  it('答えの項目は、操作のコードの型から読む（「何でも」の答えは無い）', () => {
+    for (const o of contractNow().operations) expect(Object.keys(o.answer), `${o.name}: answers with its real type`).not.toEqual([])
+    expect(answer(copy(), 'works.stop').properties.can).toEqual({ type: 'object', properties: { confirm: { type: 'boolean' }, drop: { type: 'boolean' }, stop: { type: 'boolean' }, toCloud: { type: 'boolean' } }, required: ['confirm', 'drop', 'stop', 'toCloud'] })
+  })
+
+  it('答えに項目を足す・null だった物が必ず入るようになるのは読める形（落ちない）', () => {
+    expect(breaksOf(c => { answer(c, 'works.stop').properties.extra = { type: 'string' }; answer(c, 'works.stop').required.push('extra') })).toEqual([])
+    expect(breaksOf(c => { answer(c, 'works.stop').properties.due = { type: 'string' } })).toEqual([])
+    // A base from before the fields were listed is compared as before.
+    const before = copy() as { operations: Array<Partial<Contract['operations'][number]>> }
+    for (const o of before.operations) delete o.answer
+    expect(contractBreaks(before, copy())).toEqual([])
+  })
+
   it('答えを変えずに、省いてよい引数を足すのは読める形（落ちない）', () => {
     expect(breaksOf(c => { input(c, 'records.query').properties.extra = {} })).toEqual([])
   })
