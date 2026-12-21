@@ -279,6 +279,8 @@ export interface EventChange {
   decline?: string
   summary?: string
   visibility?: SeedEvent['visibility']
+  /** Its online meeting is taken off. */
+  withoutMeet?: true
 }
 
 export interface FakeGoogle {
@@ -1793,6 +1795,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     if (change.addAttendee && !e.attendees.some(x => x.email.toLowerCase() === change.addAttendee!.toLowerCase())) e.attendees.push({ email: change.addAttendee, responseStatus: 'needsAction' })
     if (change.decline) for (const a of e.attendees) if (a.email.toLowerCase() === change.decline.toLowerCase()) a.responseStatus = 'declined'
     if (change.visibility !== undefined) e.visibility = change.visibility
+    if (change.withoutMeet) delete e.meetingCode
     if (change.summary !== undefined) e.summary = change.summary
     e.sequence++
     e.updated = Math.max(now(), e.updated + 1)

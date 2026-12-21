@@ -93,6 +93,7 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
   const meetings: MeetingRecordsReader = {
     meetEvents: async (companyId, userId, from, to) => (await meetingsOf(companyId)).meetEvents(companyId, userId, from, to),
     event: async (companyId, userId, eventId) => (await meetingsOf(companyId)).event(companyId, userId, eventId),
+    eventIsPrivate: async (companyId, userId, eventId) => (await meetingsOf(companyId)).eventIsPrivate(companyId, userId, eventId),
     conferenceFor: async (companyId, userId, event) => (await meetingsOf(companyId)).conferenceFor(companyId, userId, event),
     documents: async (companyId, userId, conferenceId) => (await meetingsOf(companyId)).documents(companyId, userId, conferenceId),
     docVersion: async (companyId, userId, docId) => (await meetingsOf(companyId)).docVersion(companyId, userId, docId),

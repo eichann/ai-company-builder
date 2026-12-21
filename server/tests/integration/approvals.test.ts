@@ -624,6 +624,34 @@ describe('the approver loses the record while it is sent (authorization review f
     }
   })
 
+  it('its content erased by an operator while it is being approved: not sent, in nobody\'s queue, and asked again it is a new request', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1750000)
+    const { createRecordContentErasure } = await import('../../src/services/record-contents')
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteRecordContentEraser } = await import('../../src/adapters/sqlite/record-contents')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const base = { companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: { now: ts, nowMs: () => Date.now() } }
+    const erasure = createRecordContentErasure({
+      ...base, eraser: sqliteRecordContentEraser(db), companyIds: () => [CO],
+      writer: createServiceRecordWriter({ ...base, ids: { newId: () => 'x', newToken: () => 'x' }, isMember: () => true, roleOf: () => 'member', notify: () => {} }),
+    })
+    const writes = () => fake.requests.filter(r => r.method === 'PATCH').length
+    const n = writes()
+    arrival.on = (method, path) => {
+      if (method !== 'GET' || !path.endsWith('/deals/1000000001')) return
+      arrival.on = null
+      expect(erasure.eraseApproval(CO, approval.id)).toBe(1)
+    }
+    try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { arrival.on = null }
+    expect(writes()).toBe(n)
+    expect(stateOf(approval.id).state).toBe('stale')
+    const turn = services.records.myTurn({ companyId: CO, userId: 'ap-boss', role: 'member' })
+    expect(turn.value.records.map((r: Json) => r.id)).not.toContain(approval.id)
+    const again = await aiAsksAmount('1000000001', 1750000)
+    expect([again.existing, again.approval.id === approval.id]).toEqual([false, false])
+  })
+
   it('the approver removed right before the write leaves: nothing sent, the request stays pending (Codex follow-up round 3)', async () => {
     const { approval } = await aiAsksAmount('1000000001', 1900000)
     const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-boss') as Json
@@ -1136,5 +1164,51 @@ describe('ログに出るもの（#1278）', () => {
     const lines = printed.join('\n')
     expect(lines).toMatch(/^\[approvals\] The decision of an approval was not recorded: Error company=/m)
     for (const marker of [REASON, NOTE, '決めたこと']) expect(lines, marker).not.toContain(marker)
+  })
+})
+
+// Last in the file: these approvals would count among the precedents asked about above.
+describe('外への書き込みが終わっていない・写せていない時の承認', () => {
+  it('届いたか分からない書き込みが同じ相手に残る間は、承認しても送らず、お願いは待ったまま。時間がたてば、もう一度の承認で進む', async () => {
+    fake.faults.failNextWrite(1)
+    const first = (await aiAsksAmount('1000000002', 610000)).approval
+    const lost = (await person('ap-boss', 'POST', `/${first.id}/approve`, { hash: first.hash, reason: '妥当' })).body.data.operation
+    expect(lost).toMatchObject({ state: 'sent-unknown' })
+    const { approval } = await aiAsksAmount('1000000002', 620000)
+    const approve = () => person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    const n = patches()
+    expect(await approve()).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect([stateOf(approval.id).state, patches()]).toEqual(['pending', n])
+    db.prepare('UPDATE plugin_operations SET created_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 12 * 60_000).toISOString(), CO, lost.id)
+    expect((await approve()).body.data.approval.state).toBe('approved')
+    expect([patches(), fake.deal('1000000002')!.properties.amount]).toEqual([n + 1, '620000'])
+  })
+
+  it('外が同じ値を別の書き方で返しても、届いたと読む（「別の値」と閉じない）', async () => {
+    fake.faults.failNextWrite(1)
+    const { approval } = await aiAsksAmount('1000000002', 625000)
+    const lost = (await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).body.data.operation
+    expect(lost).toMatchObject({ state: 'sent-unknown' })
+    fake.changeDealOutside('1000000002', { amount: '625000.0' })
+    const looked = await call({ user: 'ap-owner', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/operations/${lost.id}/reconcile` })
+    expect(looked.body.data.operation).toMatchObject({ state: 'observed' })
+  })
+
+  it('承認して外には書けたが ACB に写せなかった時、お願いは「失敗」でなく承認済みになる', async () => {
+    const { approval } = await aiAsksAmount('1000000002', 630000)
+    const records = (enabled: 0 | 1) => db.prepare('UPDATE record_settings SET enabled = ? WHERE company_id = ?').run(enabled, CO)
+    // Turned off as the write arrives, on again before the approval is settled; the reading after it fails too (a read is tried again after a 5xx: every try fails).
+    arrival.on = method => {
+      if (method === 'PATCH') records(0)
+      else if (fake.deal('1000000002')!.properties.amount === '630000') { arrival.on = null; records(1); fake.faults.failNext(20) }
+    }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(r.body.data).toMatchObject({ approval: { state: 'approved' }, operation: { state: 'external-ok' } })
+    } finally {
+      arrival.on = null
+      records(1)
+      fake.faults.reset()
+    }
   })
 })

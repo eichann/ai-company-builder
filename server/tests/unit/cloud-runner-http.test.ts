@@ -86,6 +86,20 @@ describe('ACB からクラウドの実行係へ：署名した印と、配る予
     expect(await httpCloudRunner(setup, numbers, down).remove(RUNNER)).toBe(false)
   })
 
+  it('続けられるかは、会話の番号だけで本人の実行係に尋ねる。答えなかったり、尋ね方を知らない実行係なら「わからない」', async () => {
+    const setup = { url: URL_, signingKey, acbOrigin: ACB }
+    const w = fakeWorker({ ok: true, logins: {}, conversationKept: true })
+    expect(await httpCloudRunner(setup, numbers, w.fetchFn).conversationKept!('co-1', 'u-1', 'wk_1', 'conv-1')).toBe(true)
+    expect(w.sent[0].url).toBe(`${URL_}/status`)
+    expect(w.sent[0].body).toEqual({ token: expect.any(String), conversation: { work: 'wk_1', id: 'conv-1' } })
+    const answers = async (body: Record<string, unknown>, user = 'u-1') => httpCloudRunner(setup, numbers, fakeWorker(body).fetchFn).conversationKept!('co-1', user, 'wk_1', 'conv-1')
+    expect(await answers({ ok: true, conversationKept: false })).toBe(false)
+    expect(await answers({ ok: true, logins: {} })).toBeNull()
+    expect(await answers({}, 'u-2')).toBe(false)
+    const down = (async () => { throw new Error('unreachable') }) as unknown as typeof fetch
+    expect(await httpCloudRunner(setup, numbers, down).conversationKept!('co-1', 'u-1', 'wk_1', 'conv-1')).toBeNull()
+  })
+
   it('Ed25519 でない鍵や、実行係が受けない ACB の場所では作らない', () => {
     const { privateKey: rsa } = generateKeyPairSync('rsa', { modulusLength: 2048 })
     expect(() => httpCloudRunner({ url: URL_, signingKey: rsa.export({ format: 'der', type: 'pkcs8' }).toString('base64'), acbOrigin: ACB }, numbers)).toThrow()

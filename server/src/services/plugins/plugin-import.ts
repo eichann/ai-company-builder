@@ -132,6 +132,16 @@ export function createPluginImportService(deps: PluginImportDeps) {
     [...new Set([...Object.values(plugin.mapping.objects[object]?.fields ?? {}).map(f => f.from), MODIFIED])]
 
   /**
+   * Read before what the record already holds (a write went out while an import was reading, or the other way round):
+   * an old reading, nothing to write or to decide by. Both are the outside system's own time of its last change.
+   */
+  function isOlder(companyId: string, plugin: ActivePlugin, accountId: string, object: string, item: { id: string; properties: ExternalProperties }): boolean {
+    const known = companyData.forCompany(companyId).plugins.link(plugin.connectionId, accountId, object, item.id)?.externalUpdatedAt
+    const read = item.properties[MODIFIED]
+    return typeof read === 'string' && !!known && Date.parse(read) < Date.parse(known)
+  }
+
+  /**
    * Translate one outside object and hand it to the engine; remember the
    * link. Returns what happened, or null when it could not be applied.
    */
@@ -153,6 +163,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
       return null
     }
     const updatedAt = typeof item.properties[MODIFIED] === 'string' ? item.properties[MODIFIED] as string : null
+    // Never written over the newer one.
+    if (existing && isOlder(companyId, plugin, accountId, object, item)) return { recordId: existing.recordId, created: false, changed: false }
     // One transaction: the audience is the one in force when the record is written (plugins.md "Who sees its records").
     const result = transactions.run(() => {
       const r = writer.apply(companyId, {
@@ -441,6 +453,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     verifyAccount,
     precheckFor,
     applyOne,
+    isOlder,
     propertiesOf,
   }
 }

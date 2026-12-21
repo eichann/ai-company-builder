@@ -330,6 +330,16 @@ export interface PluginRepository {
   saveMoneyBatch(pluginId: string, field: string, row: PluginMoneyBatchRow | null, history: PluginHistoryRow): void
   insertOperation(row: PluginOperationRow): void
   /**
+   * The same for an update of an outside object, only while no other is open on it (one at a time, kept by the
+   * database): false when another is, nothing written. It stays open until `updateOperation` moves it to `applied`,
+   * `observed` or `failed`, or `releaseOperation`.
+   */
+  insertOpenOperation(row: PluginOperationRow): boolean
+  /** The update still open on an outside object, if any. */
+  openOperation(connectionId: string, object: string, externalId: string): PluginOperationRow | null
+  /** What is known of it stays as it is, but it no longer holds up the next write to that object. */
+  releaseOperation(id: string): void
+  /**
    * Move an operation on (only its state, reason, record version, undone_by,
    * replaced_by change; a create's outside id and record are set once, from null).
    */

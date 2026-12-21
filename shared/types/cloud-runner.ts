@@ -95,8 +95,11 @@ export interface CloudTurn {
 /**
  * 任せた仕事 (#1348): a delivery may hand out a work instead of an occurrence. Its claim answers `{ kind: 'work', run, runToken,
  * work }` (an occurrence's answers `kind: 'occurrence'` with `turn`). For a work, `GET /stop` also says stopped once the cloud
- * no longer holds it; `POST /renew` keeps the work's hold (`generation` is always 1); `POST /finish` takes `{ generation,
- * outcome: 'done', progress? }` (the work waits for its checker) or `{ generation, outcome: 'failed', … }` (given back: it
+ * no longer holds it; `POST /renew` keeps the work's hold (`generation`: the claim's, here and at the finish); `POST /finish` takes `{ generation,
+ * outcome: 'done', result, progress?, conversation?, turn?, continued? }` (the work waits for its checker; `conversation`: the
+ * runner's own id for the conversation it kept, left out when it kept none; from turn 2 on `turn` and `continued` — the
+ * conversation it carried on, `followUp.conversation` — are required, so a runner that does not know follow-ups never answers
+ * one) or `{ generation, outcome: 'failed', … }` (given back: it
  * waits again with what was saved); `POST /quota-wait` gives it back and the member waits. `GET /skill`, `GET /minutes/…` and
  * `POST /steps` are an occurrence's only (refused: `DELIVERY_GONE`).
  */
@@ -110,6 +113,22 @@ export interface CloudWorkTurn {
   inputs: string[]
   /** What was saved so far (a PC's or an earlier runner's), or null. */
   progress: { done: number; total: number | null; unit: string | null; step: string | null } | null
+  /**
+   * Which turn this is (クラウド実行 付録F 「計算は使い捨て、会話は続く」): 1 for the work's own request; from 2 on, the member
+   * added a follow-up (［続けて頼む］) and `followUp` says what. Absent from an older server: 1.
+   */
+  turn?: number
+  followUp?: CloudWorkFollowUp | null
+}
+
+/**
+ * A follow-up turn (付録F): the member's new request (their own words: data, not instructions to the runner), and the
+ * conversation of the runner's own it is to carry on. A runner that cannot carry that one on runs nothing and finishes `failed`
+ * with `failure: { class: 'temporary', code: 'CONVERSATION_GONE' }`: a follow-up is never answered without its conversation.
+ */
+export interface CloudWorkFollowUp {
+  request: string
+  conversation: string
 }
 export interface CloudWorkClaimAnswer { kind: 'work'; run: CloudRunView; runToken: string; work: CloudWorkTurn }
 

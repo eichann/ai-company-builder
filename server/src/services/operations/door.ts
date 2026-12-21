@@ -55,6 +55,7 @@ export interface OperationsDoorDeps extends RecordsToolsDeps {
     confirm(member: Member, workId: string, body: unknown): Promise<Outcome<WorkView>>
     drop(member: Member, workId: string, body: unknown): Outcome<WorkView>
     stop(member: Member, workId: string): Outcome<WorkView>
+    followUp(member: Member, workId: string, body: unknown): Promise<Outcome<WorkView>>
   }
 }
 
@@ -161,6 +162,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         confirm: (workId, body) => deps.works.confirm(member, workId, body),
         drop: async (workId, body) => deps.works.drop(member, workId, body),
         stop: async workId => deps.works.stop(member, workId),
+        followUp: (workId, body) => deps.works.followUp(member, workId, body),
       },
     }
   }

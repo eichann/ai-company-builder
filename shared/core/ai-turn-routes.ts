@@ -22,7 +22,7 @@ export const AI_ROUTES = [
   'GET /item/:recordId', 'GET /item/:recordId/history', 'POST /item', 'POST /item/:recordId/actions/:action', 'POST /item/:recordId/undo',
   'POST /item/:recordId/file-links', 'POST /item/:recordId/file-links/remove',
   'POST /decisions',
-  'GET /minutes/:recordId/text', 'POST /minutes/:recordId/bundle',
+  'GET /minutes/:recordId/text', 'POST /minutes/:recordId/finish', 'POST /minutes/:recordId/bundle',
   'GET /plugins', 'POST /plugins/:pluginId/records/:recordId/operations/:operation', 'POST /plugins/:pluginId/calls/:call',
   'POST /plugins/:pluginId/create/:operation', 'GET /plugins/:pluginId/operations/:operationId',
   'GET /approvals', 'GET /approvals/:approvalId',
@@ -82,7 +82,7 @@ const replyContext: RouteGrant = { route: 'GET /inbox/reply-context/:recordId', 
 export const AI_TURN_STEP_ROUTES: Readonly<Record<string, readonly RouteGrant[]>> = {
   'minutes-reading': [
     // No 'POST /minutes/:recordId/bundle': the AI never links a meeting to a まとまり (minutes.md "The card in a consultation").
-    'GET /minutes/:recordId/text', replyContext,
+    'GET /minutes/:recordId/text', { route: 'POST /minutes/:recordId/finish', only: { kind: 'run-record' } }, replyContext,
     actions('meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading'),
     'POST /item', 'POST /decisions', 'GET /item/:recordId',
     'POST /outbound-recipients', 'POST /outbound', 'PUT /outbound/:messageId', 'GET /outbound/:messageId',

@@ -645,6 +645,9 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
           next_at = excluded.next_at, updated_at = excluded.updated_at
       `).run(companyId, eventKey, next.recordId, next.private ? 1 : 0, next.tries, next.nextAt, at)
     },
+    listedBy(id, userId, by) {
+      return !!conn.prepare('SELECT 1 FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ? AND added_by = ?').get(companyId, id, userId, by)
+    },
     listedRecordIds(userId, type) {
       return (conn.prepare(`SELECT v.record_id FROM record_viewers v JOIN records r ON r.company_id = v.company_id AND r.id = v.record_id
         WHERE v.company_id = ? AND v.user_id = ? AND r.type = ? AND r.removed_at IS NULL`).all(companyId, userId, type) as Array<{ record_id: string }>).map(r => r.record_id)

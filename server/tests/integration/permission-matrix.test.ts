@@ -693,6 +693,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/google/minutes-folder', w => ({ path: `${C(w)}/google/minutes-folder`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/me/minutes/check', w => ({ path: `${C(w)}/me/minutes/check`, body: {} }), [403, 403, 403, 403, 404, 401], 'Google is not set up in this company: GOOGLE_STOPPED, nothing is read (no folder is needed since 2026-11-04)'),
   r('GET /api/companies/:companyId/me/minutes/item/:recordId/text', w => ({ path: `${C(w)}/me/minutes/item/minutes-nosuch01/text` }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/me/minutes/item/:recordId/findings', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/findings` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/minutes/item/:recordId/bundle', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/bundle`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/minutes/item/:recordId/no-bundle', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/no-bundle`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/minutes/item/:recordId/bundle-question', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/bundle-question` }), [404, 404, 404, 404, 404, 401]),
@@ -707,6 +708,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/me/minutes/auto-read', w => ({ path: `${C(w)}/me/minutes/auto-read`, body: { mode: 'sometimes' } }), [400, 400, 400, 400, 404, 401], 'the caller\'s own setting; a bad mode is refused before anything is written'),
   r('GET /api/companies/:companyId/me/minutes/bundle-questions', w => ({ path: `${C(w)}/me/minutes/bundle-questions` }), MEMBERS, 'only the member\'s own meetings are answered'),
   r('GET /api/records-ai/minutes/:recordId/text', () => ({ path: '/api/records-ai/minutes/minutes-nosuch01/text' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('POST /api/records-ai/minutes/:recordId/finish', () => ({ path: '/api/records-ai/minutes/meeting-nosuch01/finish', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/minutes/:recordId/bundle', () => ({ path: '/api/records-ai/minutes/meeting-nosuch01/bundle', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // The member's own notices (notifications.md): any member, their own only (no user id in the path).
   r('GET /api/companies/:companyId/me/notifications', w => ({ path: `${C(w)}/me/notifications` }), MEMBERS),
@@ -1071,6 +1073,7 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/plugins/:pluginId/create/:operation', (w, id) => ({ path: `${C(w)}/plugins/${id}/create/create_deal`, body: { title: '乗っ取り', fields: {} } }), w => w.other.plugin, 'no-such-plugin'),
   x('POST /api/companies/:companyId/plugins/:pluginId/operations/:operationId/recreate', (w, id) => ({ path: `${C(w)}/plugins/other-sales/operations/${id}/recreate`, body: { confirm: true } }), w => w.other.operation, 'no-such-op'),
   x('GET /api/companies/:companyId/me/minutes/item/:recordId/text', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/text` }), w => w.other.record, 'minutes-nosuch01'),
+  x('GET /api/companies/:companyId/me/minutes/item/:recordId/findings', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/findings` }), w => w.other.record, 'meeting-nosuch01'),
   x('POST /api/companies/:companyId/me/minutes/item/:recordId/bundle', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/bundle`, body: { bundleId: id } }), w => w.other.record, 'meeting-nosuch01'),
   x('POST /api/companies/:companyId/me/minutes/item/:recordId/no-bundle', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/no-bundle`, body: {} }), w => w.other.record, 'meeting-nosuch01'),
   x('POST /api/companies/:companyId/me/minutes/item/:recordId/read-request', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/read-request`, body: {} }), w => w.other.record, 'meeting-nosuch01'),
@@ -1288,6 +1291,7 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   'GET /api/records-ai/approvals/:approvalId': 'the AI\'s routes: the company comes from the record token, never from the URL (approvals.test.ts)',
   'GET /api/records-ai/google/drive/puts/:putId': 'the AI\'s routes: the company comes from the record token, never from the URL (another member\'s put: tests/integration/google-drive.test.ts)',
   'GET /api/records-ai/minutes/:recordId/text': 'the AI\'s routes: the company comes from the record token, never from the URL (another company\'s minutes: tests/integration/minutes.test.ts)',
+  'POST /api/records-ai/minutes/:recordId/finish': 'the AI\'s routes: the company comes from the record token, never from the URL',
   'POST /api/records-ai/minutes/:recordId/bundle': 'the AI\'s routes: the company comes from the record token, never from the URL',
 
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.

@@ -20,7 +20,7 @@ import { migrateNotificationsForUser, notificationSchema } from './schema/notifi
 import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
 import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
-import { migrateMeetingAutoRead, migrateMeetingAutoSeries } from './schema/meetings'
+import { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateMeetingFindings } from './schema/meetings'
 import { migrateAiAskedColumns, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
@@ -29,7 +29,7 @@ import { tomariSchema } from './schema/tomari'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
 import { recordMigrationSchema } from './schema/record-migrations'
-import { migrateWorkResult, workSchema, migrateWorkCheckTask } from './schema/works'
+import { migrateWorkCheckTask, migrateWorkResult, migrateWorkTurn, workSchema } from './schema/works'
 import { holdingSchema, migrateHoldingErased } from './schema/holding'
 
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
@@ -192,6 +192,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateMeetingAutoSeries(conn)
   // 「届いた議事録を AI が自動で読む」: the members of that day start at off, once (minutes.md).
   migrateMeetingAutoRead(conn)
+  // 「会議で分かったこと」: a new table only.
+  migrateMeetingFindings(conn)
   migrateAgentEventSandbox(conn)
   // 「もう一方の AI に聞く」: made once, on for the companies that exist then (agents.ts).
   migrateSecondOpinionSetting(conn)
@@ -245,6 +247,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateWorkResult(conn)
   // 概念の棚卸し 12-21 2-8: the checker's やること of a finished 任せた仕事.
   migrateWorkCheckTask(conn)
+  // クラウド実行 付録F: which turn a 任せた仕事 is on (［続けて頼む］).
+  migrateWorkTurn(conn)
   // Scheduled jobs: the deliverable place the responsible person chose when accepting (jobs.md).
   migrateJobAcceptedPlace(conn)
   // Event-triggered jobs (stage 4a, jobs.md "Event-triggered jobs"): the event on an occurrence, the cursors, the gaps.
