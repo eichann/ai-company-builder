@@ -321,6 +321,7 @@ async function main(): Promise<number> {
       if (typeof flags.before !== 'string' || pos.length === 0) { console.error('使い方: acb-kit core-test --before <今の本番の本体のチェックアウト> <版のフォルダ>… [--apps アプリを作ったコミット,…]（候補の本体のチェックアウトから走らせます）'); return 2 }
       const apps = typeof flags.apps === 'string' ? flags.apps.split(',').filter(Boolean) : []
       const bad: string[] = []
+      const untried: string[] = []
       for (const dir of pos) {
         const name = resolve(dir).split(sep).pop()!
         console.log(`\n===== ${name}`)
@@ -332,11 +333,14 @@ async function main(): Promise<number> {
           if (!await coreTest({ pluginDir: dir, fixturePath: data, cases, beforeCore: flags.before, apps, say }) || failed) bad.push(name)
         } catch (err) {
           say('bad', err instanceof Error ? err.message : String(err))
-          bad.push(name)
+          untried.push(name)
         }
       }
-      console.log(bad.length ? `\nこの本体は出せません。動かないプラグイン: ${bad.join(', ')}` : `\n確かめた ${pos.length} 件は、この本体でも動きます`)
-      return bad.length ? 1 : 0
+      if (bad.length) console.log(`\nこの本体は出せません。✗ のあるプラグイン: ${bad.join(', ')}`)
+      if (untried.length) console.log(`\n最後まで確かめられなかったので、まだ出せません: ${untried.join(', ')}（上の ✗ の理由を直して、もう一度。PC が混んでいる時は、すいてから）`)
+      if (bad.length + untried.length) return 1
+      console.log(`\n確かめた ${pos.length} 件は、この本体でも動きます`)
+      return 0
     }
     case 'inspect': {
       let report: InspectReport
