@@ -129,20 +129,16 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     expect(bridgeRoutes.filter(f => !(f in ENTRANCES)), 'the bridge is reached only through its registered entrance').toEqual([])
   })
 
-  it('口は、一覧に無い操作と形の違う引数を、何も読まずに同じ断りで返す', async () => {
+  it('口は、その入口に開いていない操作を、何も読まずに断る（引数の形は bridge-args.test.ts）', async () => {
     const { createOperationsDoor } = await import('../../src/services/operations/door')
     const touched: string[] = []
     const deps = new Proxy({}, { get: (_, k) => { touched.push(String(k)); return () => { throw new Error(`asked ${String(k)}`) } } })
     const door = createOperationsDoor(deps as Parameters<typeof createOperationsDoor>[0])
     const member = { companyId: 'c', userId: 'u', role: 'owner' } as Parameters<typeof door.bridge>[0]
-    const call = (op: string, args: Record<string, unknown>) => door.bridge(member, { pluginId: 'p', version: '1.0.0', op, args })
     const refusal = { ok: false, kind: 'forbidden', body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } }
-    expect(await call('records.delete', { recordId: 'r' })).toEqual(refusal)
-    expect(await call('records.get', { recordId: 'r', extra: 1 })).toEqual(refusal)
-    expect(await call('records.act', { recordId: 'r' })).toEqual(refusal)
     // Well formed, but not open to that entrance (its `surfaces`): every source's tools are handed to every entrance,
     // so this is the only thing keeping 任せた仕事 off the bridge and the records off the phone.
-    expect(await call('works.list', {})).toEqual(refusal)
+    expect(await door.bridge(member, { pluginId: 'p', version: '1.0.0', op: 'works.list', args: {} })).toMatchObject({ ok: false, body: { code: 'UNKNOWN_OP' } })
     expect(await door.phone(member, { op: 'records.query', args: { type: 't' } })).toEqual(refusal)
     expect(touched, 'refused before the grant, the member or a record is asked').toEqual([])
   })

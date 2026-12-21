@@ -149,10 +149,10 @@ describe('業務の関数（compute.run）：プラグインの画面が、自�
   })
 
   // (A screen of bridge 2 asking compute.run: plugin-kit/tests/server-contract.test.ts — such a package is not shelved.)
-  it('宣言にない関数・他の引数からは、いつもの1つの断り', async () => {
+  it('宣言にない関数は、いつもの1つの断り。ほかの引数は受け取らない', async () => {
     expect(await bridge(member, 'compute.run', { name: 'nothing_here' })).toEqual(REFUSED)
     expect(await bridge(member, 'compute.run', { name: 'constructor' })).toEqual(REFUSED)
-    expect(await bridge(member, 'compute.run', { name: 'discount_approval', recordId: 'deal-000001' })).toEqual(REFUSED)
+    expect(await bridge(member, 'compute.run', { name: 'discount_approval', recordId: 'deal-000001' })).toEqual({ ok: false, kind: 'bad-request', body: { error: 'unknown keys', code: 'BAD_REQUEST' } })
   })
 
   it('関数はサーバーの囲いで動き、呼んだ人が今読める記録だけを受け取る', async () => {
