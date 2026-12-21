@@ -88,9 +88,13 @@ export const test = base.extend<{ kit: Kit; server: PreviewServer }>({
     await use(server)
     await server.close()
   },
-  kit: async ({ page, server }, use) => {
+  kit: async ({ page, server }, use, info) => {
     server.bridge.log.length = 0
-    await use(await watch(page, server))
+    const kit = await watch(page, server)
+    await use(kit)
+    // A test that failed on something else says the screen's errors too: they are often why.
+    const problems = kit.problems()
+    if (info.status !== info.expectedStatus && problems.length) throw new Error(`この画面で出ていたエラー:\n${problems.map(p => `- ${p}`).join('\n')}`)
   },
 })
 
