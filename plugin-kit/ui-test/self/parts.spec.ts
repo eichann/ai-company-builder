@@ -259,6 +259,21 @@ test('Tab で入るのは1か所。矢印で動き、Enter で中に入り、Esc
   expect(await sheet.locator('.acb-ui-table [tabindex="0"]').count()).toBe(1)
 })
 
+test('右の端から Home で固定の列へ戻ると、横の位置も左へ戻る。固定の列を上下に動くだけなら、横は動かない', async ({ sheet }) => {
+  await sheet.setViewportSize({ width: 600, height: 700 })
+  await bigTable(sheet, 100)
+  const left = () => box(sheet).evaluate(n => n.scrollLeft)
+  await sheet.keyboard.press('Tab')
+  await sheet.keyboard.press('Control+End')
+  expect(await left()).toBeGreaterThan(100)
+  await sheet.keyboard.press('Control+Home')
+  await expect(sheet.getByRole('rowheader', { name: '案件 0', exact: true })).toBeFocused()
+  expect(await left()).toBe(0)
+  await box(sheet).evaluate(n => { n.scrollLeft = 80 })
+  await sheet.keyboard.press('ArrowDown')
+  expect(await left()).toBe(80)
+})
+
 test('文字の大きさ・行の高さ・列の幅は、囲みの値だけで変わり、下の端まで見られる', async ({ sheet }) => {
   await bigTable(sheet, 1000)
   await sheet.addStyleTag({ content: '#app { --acb-text: 22px; --acb-row: 60px; --acb-col-month: 150px; }' })

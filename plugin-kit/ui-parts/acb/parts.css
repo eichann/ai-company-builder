@@ -26,5 +26,6 @@
 .acb-ui-ask::backdrop { background: var(--color-scrim); }
 .acb-ui-ask-body { display: grid; gap: var(--space-2); margin-block: var(--space-3); overflow-wrap: anywhere; }
 .acb-ui-ask-body :is(textarea, input:not([type="checkbox"], [type="radio"]), select) { font: inherit; box-sizing: border-box; width: 100%; padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: inherit; }
+.acb-ui-ask :focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); }
 .acb-ui-ask > .acb-row { justify-content: flex-end; }
 .acb-ui-ask .acb-button[data-danger] { background: var(--color-danger); border-color: var(--color-danger); color: var(--color-on-danger); }

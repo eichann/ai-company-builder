@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.0.0 needs base>=1.0 parts.css>=1.0 */
+/* acb-kit part: table 1.0.1 needs base>=1.0 parts.css>=1.0 */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -170,6 +170,7 @@ window.acbUi.table = options => {
   }
   function go(i, c) {
     const row = Math.max(-1, Math.min(lines - 1, i))
+    const from = at?.key
     const col = Math.max(0, Math.min(columns.length - 1, c))
     const key = columns[col].key
     if (row >= 0 && row < goneCount + shownRows.length && !wrap) {
@@ -185,7 +186,9 @@ window.acbUi.table = options => {
     at = placeOf(cell)
     standOn(cell).focus({ preventScroll: true })
     if (wrap) cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    else if (col >= pin) {
+    // Back to the columns that stay: what is beside them comes out from under them.
+    else if (col < pin) { if (from !== key) box.scrollLeft = 0 }
+    else {
       const pinned = columns.slice(0, pin).reduce((n, _, k) => n + (cellAt(row, columns[k].key)?.offsetWidth || 0), 0)
       if (cell.offsetLeft - pinned < box.scrollLeft) box.scrollLeft = cell.offsetLeft - pinned
       else if (cell.offsetLeft + cell.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = cell.offsetLeft + cell.offsetWidth - box.clientWidth

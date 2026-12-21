@@ -1,4 +1,4 @@
-/* acb-kit part: parts.css 1.1.0 sha256:effdc76a5495adca689e74ccfe26202a3698d4127a6368e6ad237e7227f25b79 */
+/* acb-kit part: parts.css 1.1.0 sha256:f0c80f804d73db8124a29d096966ed60d05b28ad4dd1537bc3b37ec24d75de6d */
 /* How the parts in ui/acb/ look. Every size, colour and width comes from a value in acb-look.css (the app's design
    tokens when that file is not loaded), so change them there. */
 .acb-ui-table { overflow: auto; position: relative; max-height: var(--acb-table-height, 70vh); border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); font-size: var(--acb-text, var(--font-size-body)); }
@@ -26,5 +26,6 @@
 .acb-ui-ask::backdrop { background: var(--color-scrim); }
 .acb-ui-ask-body { display: grid; gap: var(--space-2); margin-block: var(--space-3); overflow-wrap: anywhere; }
 .acb-ui-ask-body :is(textarea, input:not([type="checkbox"], [type="radio"]), select) { font: inherit; box-sizing: border-box; width: 100%; padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: inherit; }
+.acb-ui-ask :focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); }
 .acb-ui-ask > .acb-row { justify-content: flex-end; }
 .acb-ui-ask .acb-button[data-danger] { background: var(--color-danger); border-color: var(--color-danger); color: var(--color-on-danger); }
