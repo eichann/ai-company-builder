@@ -22,6 +22,9 @@
  * - `procedure-tool`    a step's procedure naming a tool, action or function its AI does not have (procedure-tools.ts).
  * - `waits-unannounced` an action into a state another role must move on, handing the turn to nobody (warning);
  * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
+ * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
+ *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
+ *                       creates (warning).
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
@@ -34,7 +37,7 @@ import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } fr
 import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'sample-data'
+export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'sample-data' | 'open-create'
   | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -88,6 +91,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
+  findings.push(...createFindings(types))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
   findings.push(...uiFindings(manifest, types, pkg))
@@ -161,6 +165,31 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
     const t = Object.prototype.hasOwnProperty.call(types, step.for.type) ? types[step.for.type] : null
     if (t && !TURN_FIELDS.some(f => t.fields[f]?.kind === 'person')) {
       out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `plugin.yaml: steps.${sname}`, message: `手順「${step.label}」は AI の番で始まりますが、型「${step.for.type}」に担当（assignee）も次に動く人（next_actor）の欄もありません。だれの PC の AI も始めません` })
+    }
+  }
+  return out
+}
+
+/** A `who` entry that names people the company chose: a business role, a department's manager, an admin (`system`: nobody). */
+const isChosen = (w: string): boolean => roleOfWho(w) !== null || w === 'dept_manager' || w === 'admin' || w === 'system'
+
+/** What only chosen people may set or reach by an action, but anyone who makes a record may give at once. */
+export function createFindings(types: Record<string, TypeDefinition>): Finding[] {
+  const out: Finding[] = []
+  for (const [name, t] of Object.entries(types)) {
+    // Records that are files are never made through the server's create.
+    if (t.storage === 'file') continue
+    const actions = Object.values(t.actions)
+    // Whoever else may do it (`ok_from`, `who_fallback`) counts too.
+    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => [...a.who, ...(a.okFrom ?? []), ...(a.whoFallback ?? [])].every(isChosen))
+    const fields = Object.entries(t.fields).filter(([f, d]) => d.source === 'server' && !d.money && !d.onCreate
+      && onlyChosen(actions.filter(a => Object.prototype.hasOwnProperty.call(a.args, f)))).map(([f]) => f)
+    if (fields.length > 0) {
+      out.push({ rule: 'open-create', severity: 'warning', where: `types/${name}.md: fields`, message: `欄 ${fields.map(f => `「${t.fields[f].label}」（${f}）`).join('・')} は、決められた役割の人だけが操作で入れる欄ですが、記録を作る時はだれでも入れられます（who が守るのは、作った後の変更だけです）。作る時に入れさせない欄には on_create: refuse を書いてください` })
+    }
+    const states = (t.createStates ?? []).filter(s => s !== t.initial && onlyChosen(actions.filter(a => a.to === s)))
+    if (states.length > 0) {
+      out.push({ rule: 'open-create', severity: 'warning', where: `types/${name}.md: create_states`, message: `状態 ${states.map(s => `「${s}」`).join('・')} は、決められた役割の人だけが操作で進める状態ですが、create_states にあるので、だれでも最初からこの状態で記録を作れます。create_states から外してください` })
     }
   }
   return out

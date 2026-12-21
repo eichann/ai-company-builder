@@ -17,6 +17,7 @@ export interface MeetingFindingRow {
   /** null = none was given, or erased. */
   speaker: string | null
   hiddenAt: string | null
+  hiddenBy: string | null
   /** The content store's rows of its texts (what an operator erases). */
   contentIds: string[]
 }
@@ -27,4 +28,8 @@ export interface MeetingFindingsRepository {
   /** Every finding of a meeting, hidden ones too, in reading order. */
   list(recordId: string): MeetingFindingRow[]
   find(id: string): MeetingFindingRow | null
+  /** Hide these, as this member's doing (one hidden already stays as it is). */
+  hide(ids: readonly string[], by: string, at: string): void
+  /** Put back these, of the ones this member hid. */
+  putBack(ids: readonly string[], by: string): void
 }

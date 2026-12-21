@@ -63,7 +63,7 @@ export const EXAMPLE_TYPE: Doc = {
     domain: { label: 'ドメイン', kind: 'text', source: 'server' },
     email: { label: 'メール', kind: 'text', source: 'server' },
     ok_by: { label: 'OK した人', kind: 'person', source: 'server' },
-    ok_note: { label: 'OK のメモ', kind: 'text', source: 'server' },
+    ok_note: { label: 'OK のメモ', kind: 'text', source: 'server', on_create: 'refuse' },
     amount: { label: '金額', kind: 'number', source: 'server', money: true },
     customer_id: { label: '相手', kind: 'record', source: 'server', target: 'customer' },
   },
@@ -77,7 +77,7 @@ export const EXAMPLE_TYPE: Doc = {
   actions: {
     finish: {
       label: '終える', from: ['open'], to: 'done', who: ['assignee', 'admin'], who_fallback: ['anyone'], notify: ['requested_by'], attach: ['files'], note: 'optional',
-      history_line: true, decision: true, approval: 'none', args: { email: 'text' }, hand_to: 'assignee', ok_from: ['requested_by'],
+      history_line: true, decision: true, approval: 'none', args: { email: 'text' }, optional: ['email'], hand_to: 'assignee', ok_from: ['requested_by'],
       who_unless: { admin: { counterpart_kind: 'person' } }, links: ['customer'], via: ['screen'], ai_on_request: ['assignee'],
     },
   },
@@ -133,7 +133,7 @@ export const PLACES: readonly Place[] = [
   { id: 'setting', file: 'plugin', title: 'settings.<設定>（いまの本体は値を読みません）', at: [['settings', 'limit'], ['settings', 'tone'], ['settings', 'mail']] },
   { id: 'upgrade', file: 'plugin', title: 'upgrade', at: [['upgrade']] },
   { id: 'type', file: 'type', title: 'types/<型>.md の先頭（--- の間）', at: [[]] },
-  { id: 'field', file: 'type', title: 'fields.<欄>', at: [['fields', 'counterpart_kind'], ['fields', 'customer_id'], ['fields', 'amount']] },
+  { id: 'field', file: 'type', title: 'fields.<欄>', at: [['fields', 'counterpart_kind'], ['fields', 'customer_id'], ['fields', 'amount'], ['fields', 'ok_note']] },
   { id: 'link', file: 'type', title: 'links.<つながり>', at: [['links', 'customer'], ['links', 'bundle']] },
   { id: 'action', file: 'type', title: 'actions.<操作>', at: [['actions', 'finish']] },
   { id: 'case', file: 'case', title: 'acceptance/<ケース>.yaml', at: [[]] },

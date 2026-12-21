@@ -193,6 +193,13 @@ export interface FieldDef {
    * definitions compare equal); removing it is a breaking change.
    */
   money?: true
+  /**
+   * YAML `on_create: refuse` (source server): the field is never given when a record is made — by a screen, the core's
+   * screens, an AI or a direct call — so only what sets it later (a type's action, under its `who`) decides it. What the server fills
+   * itself (a まとまり's 責任者, who asked) and what its services copy from an outside system are not calls and stay.
+   * Absent = may be given (left out, so stored definitions compare equal); taking it away is a breaking change.
+   */
+  onCreate?: 'refuse'
 }
 
 /** Whether `field` of the type holds money (`money: true`). */
@@ -240,8 +247,14 @@ export interface ActionDef {
   /** Keep the ledger entry as a decision (判断の記録, §13.2 案 Y). */
   decision: boolean
   approval: ApprovalTier
-  /** Arguments; each names a server field of the same kind, which the action sets. */
+  /** Arguments; each names a server field of the same kind, which the action sets. All required, but for `optional`. */
   args: Record<string, FieldKind>
+  /**
+   * YAML `optional`: arguments a call may leave out. A field left out keeps its value and is in no ledger entry; `null`
+   * is refused as for any argument (leaving out is never emptying), and so is a call that gives nothing at all
+   * (`givesNothing`). Absent = every argument is required (left out of the definition then).
+   */
+  optional?: string[]
   /**
    * For a type implementing `work`: the person field or argument whose
    * value becomes `next_actor` (whose turn it is next). A copy, not an expression.
@@ -420,6 +433,25 @@ export function normalizeRecordTitle(value: unknown): { title: string } | { erro
  */
 export function titleOnOneLine(value: string): string {
   return value.replace(new RegExp(`${TAG_FORBIDDEN_RE.source}+`, 'g'), ' ')
+}
+
+/** Whether a call may leave the argument `name` of `action` out (`optional`): the field then stays as it is. */
+export function mayLeaveOut(action: Pick<ActionDef, 'optional'>, name: string): boolean {
+  return action.optional?.includes(name) ?? false
+}
+
+/** The action as one call uses it: without the arguments it left out. What a call does (`isCorrection`) is read from this. */
+export function asGiven<A extends Pick<ActionDef, 'args' | 'optional'>>(action: A, given: Readonly<Record<string, unknown>>): A {
+  return action.optional ? { ...action, args: Object.fromEntries(Object.entries(action.args).filter(([n]) => !mayLeaveOut(action, n) || given[n] !== undefined)) } : action
+}
+
+/** What a call that gives none of the arguments is told, when every one may be left out and the action does nothing else. */
+export const NOTHING_GIVEN = { error: '直すものを1つは入れてください', code: 'ARG_REQUIRED' } as const
+
+/** Whether a call of an action that only sets fields gives none of them: every argument may be left out, and all were. */
+export function givesNothing(action: Pick<ActionDef, 'to' | 'args' | 'optional'>, given: Readonly<Record<string, unknown>>): boolean {
+  const names = Object.keys(action.args)
+  return action.to === null && names.length > 0 && names.every(n => mayLeaveOut(action, n) && given[n] === undefined)
 }
 
 /** How many actions the AI may run at the member's request in one conversation turn (one record token). */
@@ -782,7 +814,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       if (!ONTOLOGY_NAME_RE.test(fname)) { err(`欄の名前「${fname}」は英小文字・数字・_ で書いてください`); continue }
       if (RESERVED_FIELD_NAMES.has(fname) && fname !== 'title' && fname !== 'summary') { err(`「${fname}」は欄の名前に使えません`); continue }
       if (!isYamlMap(f)) { err(`欄「${fname}」は { label, kind, source } の形で書いてください`); continue }
-      for (const k of Object.keys(f)) if (!['label', 'kind', 'source', 'options', 'option_labels', 'target', 'money'].includes(k)) err(`欄「${fname}」に知らない項目「${k}」があります`)
+      for (const k of Object.keys(f)) if (!['label', 'kind', 'source', 'options', 'option_labels', 'target', 'money', 'on_create'].includes(k)) err(`欄「${fname}」に知らない項目「${k}」があります`)
       const kind = f.kind
       if (!FIELD_KINDS.includes(kind as FieldKind)) { err(`欄「${fname}」の kind は ${FIELD_KINDS.join(' / ')} のどれかです`); continue }
       const source = f.source ?? 'server'
@@ -811,6 +843,11 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
         if (typeof f.money !== 'boolean') err(`欄「${fname}」の money は true か false です`)
         else if (f.money && (kind !== 'number' || source !== 'server')) err(`欄「${fname}」の money: true は kind: number, source: server の欄だけに書けます`)
         else if (f.money) def.money = true
+      }
+      if (f.on_create !== undefined) {
+        if (f.on_create !== 'refuse') err(`欄「${fname}」の on_create は refuse だけです（作る時に入れられない欄にします。書かなければ入れられます）`)
+        else if (source !== 'server') err(`欄「${fname}」の on_create は source: server の欄だけに書けます`)
+        else def.onCreate = 'refuse'
       }
       fields[fname] = def
     }
@@ -942,7 +979,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
     for (const [aname, a] of Object.entries(rawActions)) {
       if (!ONTOLOGY_NAME_RE.test(aname)) { err(`操作の名前「${aname}」は英小文字・数字・_ で書いてください`); continue }
       if (!isYamlMap(a)) { err(`操作「${aname}」は { label, from, to, who } の形で書いてください`); continue }
-      const allowed = ['label', 'from', 'to', 'who', 'who_fallback', 'notify', 'attach', 'note', 'history_line', 'decision', 'approval', 'args', 'hand_to', 'ok_from', 'who_unless', 'links', 'via', 'ai_on_request']
+      const allowed = ['label', 'from', 'to', 'who', 'who_fallback', 'notify', 'attach', 'note', 'history_line', 'decision', 'approval', 'args', 'hand_to', 'ok_from', 'who_unless', 'links', 'via', 'ai_on_request', 'optional']
       for (const k of Object.keys(a)) if (!allowed.includes(k)) err(`操作「${aname}」に知らない項目「${k}」があります（式・連鎖・自動実行は書けません）`)
       if (!isStr(a.label)) err(`操作「${aname}」に label を書いてください`)
       let from: string[] | null = null
@@ -1019,6 +1056,16 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
         else if (typeof a.hand_to !== 'string' || !(personFields.has(a.hand_to) || args[a.hand_to] === 'person')) err(`操作「${aname}」の hand_to は人の欄か人の引数の名前で書いてください`)
         else handTo = a.hand_to
       }
+      let optional: string[] | undefined
+      if (a.optional !== undefined && a.optional !== null) {
+        const o = Array.isArray(a.optional) ? a.optional : null
+        if (!o || o.length === 0 || !o.every(n => typeof n === 'string' && Object.prototype.hasOwnProperty.call(args, n))) err(`操作「${aname}」の optional は、省いてよい引数の名前の並びです（args に書いた名前から選びます）`)
+        // Left out, the work would be handed to (or the notice sent to) whoever was in the field before.
+        else if (o.some(n => n === a.hand_to || (notifyOk && notify.includes(n)))) err(`操作「${aname}」の optional に、hand_to・notify に使う引数は書けません（省くと、前からいる人に渡ったり知らせたりするため）`)
+        // `hand_to` writes the next person itself: left out, it would change all the same.
+        else if (a.hand_to && o.includes('next_actor')) err(`操作「${aname}」に hand_to があるときは、optional に next_actor は書けません（hand_to が次の人を決めるため、省いても変わります）`)
+        else optional = [...new Set(o as string[])]
+      }
       let okFrom: string[] | undefined
       if (a.ok_from !== undefined && a.ok_from !== null) {
         const o = list(a.ok_from)
@@ -1085,6 +1132,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
         approval: approval as ApprovalTier,
         args,
         handTo,
+        ...(optional ? { optional } : {}),
         ...(okFrom ? { okFrom } : {}),
         ...(whoUnless ? { whoUnless } : {}),
         ...(whoFallback ? { whoFallback } : {}),
@@ -1148,6 +1196,7 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
     else if (g.kind !== f.kind || g.source !== f.source || g.target !== f.target) breaking.push(`欄「${n}」の種類・置き場所を変える`)
     else if (f.options && !f.options.every(o => g.options?.includes(o))) breaking.push(`欄「${n}」の選択肢を消す`)
     else if (f.money && !g.money) breaking.push(`欄「${n}」のお金の印（money: true）を外す`)
+    else if (f.onCreate && !g.onCreate) breaking.push(`欄「${n}」の作る時に入れられない印（on_create: refuse）を外す`)
   }
   for (const [n, l] of Object.entries(prev.links)) {
     const m = next.links[n]
@@ -1156,6 +1205,11 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
   }
   for (const s of prev.states) if (!next.states.includes(s)) breaking.push(`状態「${s}」を消す（名前を変える）`)
   for (const a of Object.keys(prev.actions)) if (!(a in next.actions)) breaking.push(`操作「${a}」を消す（名前を変える）`)
+  // The version before, gone back to, still calls it with the argument left out (the type keeps the later definition).
+  for (const [n, a] of Object.entries(prev.actions)) for (const arg of a.optional ?? []) {
+    const now = next.actions[n]
+    if (now && arg in now.args && !mayLeaveOut(now, arg)) breaking.push(`操作「${n}」の省いてよい引数「${arg}」を必須にする`)
+  }
   for (const i of prev.implements) if (!implementsInterface(next, i)) breaking.push(`共通の型「${i}」をやめる`)
   if (prev.storage !== next.storage) breaking.push('記録の置き場所（storage）を変える')
   // Adding it only narrows what is made next (a version bump, like any change); dropping it or

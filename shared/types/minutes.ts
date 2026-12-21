@@ -299,4 +299,25 @@ export interface MeetingFindings {
     /** Who said it as the AI read it: nobody checked it (`checked` says so to every screen). null = not known, erased, or not shown. */
     saidBy: { name: string; readBy: 'ai'; checked: false } | null
   }>
+  /** What was hidden, for those who attended; null for someone added later, who is not told that anything is. */
+  hidden: Array<{
+    id: string
+    /** Who hid it, and may put it back. */
+    by: string
+    at: string
+    /** The statement, for the one who hid it (to know what to put back); null for the others, or erased. */
+    text: string | null
+  }> | null
+  /** The list as it is now: sent back with a press (`MeetingFindingsPress`). null: this member cannot hide. */
+  version: string | null
+}
+
+/**
+ * `POST …/findings/hide` and `…/findings/put-back`, pressed by someone who attended; answers the list as it is after.
+ * Hiding erases nothing. 409 `FINDINGS_CHANGED` when the list is not the one that was looked at.
+ */
+export interface MeetingFindingsPress {
+  version: string
+  /** One of them, or every one: shown now (hide), or hidden by this member (put back). */
+  finding: string | 'all'
 }

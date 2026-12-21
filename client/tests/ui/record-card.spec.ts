@@ -338,6 +338,26 @@ test('a プロジェクト: its 責任者 ends it with ［終える］ (the scre
   expectNoPageErrors(state)
 })
 
+// An action asking for a choice used to vanish from the card without a word (trial 2026-12-21).
+test('a 案件\'s own actions: a choice and a number are asked for, what is left as it was is not sent; what has no input here says so', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'project', asks: '1' })
+  const card = page.getByTestId('record-card')
+  await card.getByRole('button', { name: 'その他の操作' }).click()
+  const mark = page.getByRole('menuitem', { name: /印をつける/ })
+  await expect(mark).toBeDisabled()
+  await expect(mark).toContainText('「印」は、この画面では入れられません')
+  await page.getByRole('menuitem', { name: /まとめて直す/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'まとめて直す' })
+  await expect(dialog).toContainText('人数（入れなければ今のまま）')
+  // Nothing filled in: nothing to press for.
+  await expect(dialog.getByRole('button', { name: 'まとめて直す' })).toBeDisabled()
+  await dialog.getByRole('combobox', { name: '段階' }).selectOption({ label: 'おわり' })
+  await dialog.getByRole('button', { name: 'まとめて直す' }).click()
+  await expect(page.locator('#opened')).toContainText('act project-0000p1 fix_some@3 {"phase":"b"}')
+  await expect(page.locator('#opened')).not.toContainText('heads')
+  expectNoPageErrors(state)
+})
+
 // Owner 2026-11-27 (「その場で直す」): the tiles are corrected where they are shown — 期限 by its date (a chooser holding the
 // value now), なんのため as words in place, 責任者 by choosing among the members in place — never a separate window.
 test('a プロジェクト: 期限・なんのため・責任者 corrected in their tiles, prefilled with today\'s, ending nothing', async ({ page }) => {

@@ -1,0 +1,80 @@
+/**
+ * What a newer version of a plugin breaks for the people already using the older one, read from the two packages
+ * alone (`acb-kit upgrade-test` runs it before any server starts).
+ *
+ * The types are compared by the core's own rule (`compareTypeDefinitions`: what the server refuses at the version
+ * change). It does not look inside an action that stays, so that part is compared here, each finding naming the
+ * action: an argument removed or added (the engine requires every argument, and going back to the old version does not
+ * take the type back, so the old way of calling stops working on both versions), a note that became required, a
+ * plugin operation removed.
+ *
+ * Narrowed `who` / `from` / `via`, or another `to`, may be meant: said (`notes`), never a stop.
+ */
+import { compareTypeDefinitions, viaOf, type ActionDef, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
+
+export interface VersionPackage { manifest: PluginManifest; types: Record<string, TypeDefinition> }
+export interface VersionComparison {
+  /** Stops the change: people or screens of the old version could no longer do what they did. */
+  breaking: string[]
+  /** Someone can do less, or lands elsewhere, than before: for the FDE to confirm it is meant. */
+  notes: string[]
+}
+
+const missing = (before: readonly string[], after: readonly string[]) => before.filter(x => !after.includes(x))
+
+function narrowed(where: string, before: { who: string[]; via?: ActionVia[] }, after: { who: string[]; via?: ActionVia[] }): string[] {
+  const who = missing(before.who, after.who)
+  const via = missing(viaOf(before), viaOf(after))
+  return [
+    ...(who.length ? [`${where}: できる人から ${who.join('、')} が外れます`] : []),
+    ...(via.length ? [`${where}: 呼べる所から ${via.join('、')} が外れます`] : []),
+  ]
+}
+
+function compareAction(where: string, before: ActionDef, after: ActionDef): VersionComparison {
+  const breaking: string[] = []
+  for (const arg of missing(Object.keys(before.args), Object.keys(after.args))) {
+    breaking.push(`${where}: 引数「${arg}」を消しています。前の画面や AI はこの引数を渡してきます`)
+  }
+  for (const link of missing(before.links ?? [], after.links ?? [])) {
+    breaking.push(`${where}: 決められるつながりから「${link}」を消しています。前の画面や AI はこのつながりを渡してきます`)
+  }
+  for (const arg of missing(Object.keys(after.args), Object.keys(before.args))) {
+    breaking.push(`${where}: 引数「${arg}」を足しています。引数はいつも必須なので、前からのやり方では断られます（前の版に戻しても型は戻りません）。新しい操作を別に作ってください`)
+  }
+  if (after.note === 'required' && before.note !== 'required') {
+    breaking.push(`${where}: メモ（note）を必須にしています。前からのやり方（メモなし）では断られます`)
+  }
+  const notes = narrowed(where, before, after)
+  // `from: null` is any state.
+  const from = after.from === null ? [] : before.from === null ? ['（どの状態からでも）'] : missing(before.from, after.from)
+  if (from.length) notes.push(`${where}: 始められる状態から ${from.join('、')} が外れます`)
+  if (before.to !== after.to) notes.push(`${where}: 行き先の状態が ${before.to ?? '（変わらない）'} から ${after.to ?? '（変わらない）'} に変わります`)
+  return { breaking, notes }
+}
+
+export function compareVersions(before: VersionPackage, after: VersionPackage): VersionComparison {
+  const out: VersionComparison = { breaking: [], notes: [] }
+  const add = (c: VersionComparison) => { out.breaking.push(...c.breaking); out.notes.push(...c.notes) }
+  for (const [name, type] of Object.entries(before.types)) {
+    const next = after.types[name]
+    if (!next) { out.breaking.push(`型「${name}」がなくなっています`); continue }
+    const change = compareTypeDefinitions(type, next)
+    out.breaking.push(...change.breaking.map(b => `型「${name}」: ${b}`))
+    if (change.versionProblem) out.breaking.push(`型「${name}」: ${change.versionProblem}`)
+    for (const [action, def] of Object.entries(type.actions)) {
+      const same = next.actions[action]
+      if (same) add(compareAction(`型「${name}」の操作「${action}」`, def, same))
+    }
+  }
+  const nextOperations = after.manifest.uses?.operations ?? {}
+  for (const [name, use] of Object.entries(before.manifest.uses?.operations ?? {})) {
+    const next = nextOperations[name]
+    const where = `つなぎ先への操作「${name}」`
+    if (!next) { out.breaking.push(`${where}がなくなっています`); continue }
+    if (next.note === 'required' && use.note !== 'required') out.breaking.push(`${where}: メモ（note）を必須にしています。前からのやり方（メモなし）では断られます`)
+    out.notes.push(...narrowed(where, use, next))
+  }
+  for (const role of missing(Object.keys(before.manifest.roles), Object.keys(after.manifest.roles))) out.breaking.push(`役割「${role}」がなくなっています`)
+  return out
+}

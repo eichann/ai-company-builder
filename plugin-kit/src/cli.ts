@@ -11,6 +11,15 @@
  *                                                    a disposable test company on the core's real server (src/real/)
  *   acb-kit test <version folder> [--cases dir] [--data f] [--base ref]
  *                                                    the acceptance cases (acceptance/*.yaml) against a test company
+ *   acb-kit upgrade-test <old version folder> <new version folder> [--cases dir] [--data f] [--base ref]
+ *                                                    a company on the old version is moved to the new one and back:
+ *                                                    what its people had must still be there (src/real/upgrade.ts)
+ *   acb-kit core-test --before <core checkout> <version folder>... [--apps commit,commit]
+ *                                                    may this core be released under these plugins, in use on the core
+ *                                                    of --before? The same data moved to this one (src/real/core-test.ts)
+ *   acb-kit run-step <step> --record <id> [--plugin <version folder>] [--data f] [--model m] [--minutes n] [--dry]
+ *                                                    a step the AI does, run once by your own Claude Code on a test
+ *                                                    company (it uses your plan); --dry stops before the AI
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
@@ -47,7 +56,12 @@ import { controlCall, openControl } from './real/control'
 import { client } from './real/api'
 import { inspectCompany, renderInspect, type InspectReport } from './inspect'
 import { runCases } from './real/run-cases'
+import type { Mark } from './real/company-use'
+import { coreTest } from './real/core-test'
+import { upgradeTest } from './real/upgrade'
 import { loadFixture } from './real/fixture'
+import { runStep } from './real/run-step'
+import { claudeCode } from './real/step-ai'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
 
@@ -61,7 +75,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['as', 'base', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'out', 'port', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'script', 'server', 'specs', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -161,6 +175,12 @@ async function previewReal(dir: string, data: string, home: string): Promise<num
   await clearHome(home, true)
   return 0
 }
+
+/** Stopped by a signal, exit as usual: the test company's processes go with this one (processes.ts). */
+const stopOnSignal = () => { process.once('SIGINT', () => process.exit(130)); process.once('SIGTERM', () => process.exit(143)) }
+
+const SAY: Record<Mark, string> = { ok: '○ ', bad: '✗ ', note: '・ ', head: '\n--- ' }
+const say = (mark: Mark, text: string) => console.log(SAY[mark] + text)
 
 const loadVersion = (dir: string) => /@(\d+\.\d+\.\d+)\/?$/.exec(dir)?.[1] ?? ''
 
@@ -266,6 +286,7 @@ async function main(): Promise<number> {
       return failed ? 1 : 0
     }
     case 'test': {
+      stopOnSignal()
       if (!pos[0]) { console.error('使い方: acb-kit test <版のフォルダ> [--cases フォルダ] [--data 見本.json] [--base ref]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
@@ -292,6 +313,57 @@ async function main(): Promise<number> {
       const bad = results.filter(r => !r.pass).length
       console.log(`\n合格 ${results.length - bad} / 不合格 ${bad}${failed ? ` / ケースの直すところ ${failed}` : ''}（承認済み ${cases.filter(c => c.approval === 'approved').length}・提案 ${cases.filter(c => c.approval === 'proposed').length}）`)
       return bad || failed ? 1 : 0
+    }
+    case 'upgrade-test': {
+      stopOnSignal()
+      if (!pos[0] || !pos[1]) { console.error('使い方: acb-kit upgrade-test <前の版のフォルダ> <新しい版のフォルダ> [--cases フォルダ] [--data 前の版の見本.json] [--base ref]'); return 2 }
+      const data = dataFor(pos[0], flags.data)
+      if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      const { cases, failed } = checkCases(casesDirOf(pos[0], flags.cases), typeof flags.base === 'string' ? flags.base : null)
+      const good = await upgradeTest({ beforeDir: pos[0], afterDir: pos[1], fixturePath: data, cases, say })
+      console.log(good ? '\n前の版で使っていたものは、入れ替えても戻しても無事です' : '\n無事ではないところがあります（✗ の行）')
+      return good && !failed ? 0 : 1
+    }
+    case 'core-test': {
+      stopOnSignal()
+      if (typeof flags.before !== 'string' || pos.length === 0) { console.error('使い方: acb-kit core-test --before <今の本番の本体のチェックアウト> <版のフォルダ>… [--apps アプリを作ったコミット,…]（候補の本体のチェックアウトから走らせます）'); return 2 }
+      const apps = typeof flags.apps === 'string' ? flags.apps.split(',').filter(Boolean) : []
+      const bad: string[] = []
+      const untried: string[] = []
+      for (const dir of pos) {
+        const name = resolve(dir).split(sep).pop()!
+        console.log(`\n===== ${name}`)
+        // One that cannot be tried is a stop too: never "the others passed".
+        try {
+          const data = dataFor(dir, undefined)
+          if (!data) throw new Error('見本の会社（<id>.sample.json）がありません')
+          const { cases, failed } = checkCases(casesDirOf(dir, undefined), null)
+          if (!await coreTest({ pluginDir: dir, fixturePath: data, cases, beforeCore: flags.before, apps, say }) || failed) bad.push(name)
+        } catch (err) {
+          say('bad', err instanceof Error ? err.message : String(err))
+          untried.push(name)
+        }
+      }
+      if (bad.length) console.log(`\nこの本体は出せません。✗ のあるプラグイン: ${bad.join(', ')}`)
+      if (untried.length) console.log(`\n最後まで確かめられなかったので、まだ出せません: ${untried.join(', ')}（上の ✗ の理由を直して、もう一度。PC が混んでいる時は、すいてから）`)
+      if (bad.length + untried.length) return 1
+      console.log(`\n確かめた ${pos.length} 件は、この本体でも動きます`)
+      return 0
+    }
+    case 'run-step': {
+      stopOnSignal()
+      const minutes = flags.minutes === undefined ? 10 : Number(flags.minutes)
+      const here = readdirSync('.').filter(d => existsSync(join(d, 'plugin.yaml')))
+      const dir = typeof flags.plugin === 'string' ? flags.plugin : here.length === 1 ? here[0] : null
+      if (!pos[0] || typeof flags.record !== 'string' || !dir || !(minutes > 0)) {
+        console.error('使い方: acb-kit run-step <手順> --record <見本の記録の id> [--plugin <版のフォルダ>] [--data 見本.json] [--model モデル] [--minutes 10] [--dry]\n  版のフォルダは、いまのフォルダに1つだけある時は省けます。--dry は AI を動かさず、渡す文と道具だけを出します。')
+        return 2
+      }
+      const data = dataFor(dir, flags.data)
+      if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      const good = await runStep({ pluginDir: dir, fixturePath: data, step: pos[0], record: flags.record, ai: flags.dry ? null : claudeCode, model: typeof flags.model === 'string' ? flags.model : undefined, minutes, say })
+      if (!flags.dry) console.log(good ? '\n手順は最後まで進みました。中身がよいかは、上の答えと変わった記録を読んで決めてください' : '\n✗ の行を直してください')
+      return good ? 0 : 1
     }
     case 'inspect': {
       let report: InspectReport
@@ -331,7 +403,7 @@ async function main(): Promise<number> {
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | cases | test-ui | export-demo | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
