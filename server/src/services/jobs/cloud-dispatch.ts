@@ -220,14 +220,14 @@ export function createCloudDispatch(deps: CloudDispatchDeps) {
    * is open — asked again, that delivery's answer. A new one: reserved (`reserveWork`) and started at once. Taken only when the
    * member's runner accepted the start.
    */
-  async function offerWork(offer: { companyId: string; userId: string; workId: string }): Promise<{ taken: true } | { taken: false; code: string }> {
+  async function offerWork(offer: { companyId: string; userId: string; workId: string }): Promise<{ taken: true; already?: true } | { taken: false; code: string }> {
     const starter = deps.starter
     if (!starter) return { taken: false, code: 'CLOUD_NOT_SET_UP' }
     const { companyId, userId, workId } = offer
     const answerOf = (d: CloudDeliveryRow): { taken: true } | { taken: false; code: string } =>
       d.state === 'started' || d.state === 'claimed' ? { taken: true } : { taken: false, code: d.outcomeCode ?? 'NOT_STARTED' }
     const before = deliveries.ofOccurrence(companyId, workId).find(d => (OPEN_STATES as readonly string[]).includes(d.state))
-    if (before) return before.state === 'reserved' ? { taken: false, code: 'NOT_STARTED' } : answerOf(before)
+    if (before) return before.state === 'reserved' ? { taken: false, code: 'NOT_STARTED' } : { taken: true, already: true }
     const nowMs = clock.nowMs()
     const made = deps.transactions.run(() => reserveWork(companyId, userId, workId, 'scheduled', nowMs))
     if (typeof made === 'string') {

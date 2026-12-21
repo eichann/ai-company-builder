@@ -3,7 +3,7 @@
 // kind, entrances, input, answer and refusal codes, written from the operations list — server/tests/helpers/
 // operations-contract.ts) only grows in ways the apps and plugins already released can read. Against the base
 // commit's copy, CI fails when an operation is gone, its kind or answer changed, an entrance dropped, a refusal code
-// dropped, or its input lost a key, changed a key's type, became required, or now refuses keys it accepted. What JSON
+// dropped, a field of its answer is gone, may now be absent or is another kind of value, or its input lost a key, changed a key's type, became required, or now refuses keys it accepted. What JSON
 // Schema cannot show (a zod `refine`) is not compared: such a check stays out of an operation's input.
 // (The copy matching the operations list is server/tests/unit/operations-contract.test.ts.)
 //
@@ -18,6 +18,47 @@ export const CONTRACT_PATH = 'shared/types/operations-contract.json'
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
+/** The kinds a value may be (one, or an `anyOf`'s). */
+const kinds = shape => shape.anyOf ?? [shape]
+const nested = shape => shape.type === 'object' || shape.type === 'array'
+const fewest = lists => lists.reduce((a, b) => (b.length < a.length ? b : a))
+
+/**
+ * What of an answer (`was`, the released one) a released reader would no longer find in `is`, one line each. New
+ * fields are fine; a kind no longer answered is too, unless it held fields.
+ */
+function answerBreaks(was, is, at) {
+  const here = at || '(the whole)'
+  if (Object.keys(was).length === 0) return []
+  if (Object.keys(is).length === 0) return [`${here} may now be anything`]
+  const like = (list, k) => list.filter(o => o.type === k.type && o.again === k.again)
+  const breaks = []
+  for (const k of kinds(is)) {
+    const old = like(kinds(was), k)
+    breaks.push(...(old.length === 0 ? [`${here} may now be ${k.type ?? k.again}`] : fewest(old.map(o => kindBreaks(o, k, at)))))
+  }
+  for (const o of kinds(was).filter(nested)) {
+    const now = like(kinds(is), o)
+    breaks.push(...(now.length === 0 ? [`${here} is no longer ${o.type}`] : fewest(now.map(k => kindBreaks(o, k, at)))))
+  }
+  return [...new Set(breaks)]
+}
+
+function kindBreaks(was, is, at) {
+  if (was.only !== undefined && is.only !== was.only) return [`${at} may now be ${!was.only}`]
+  if (was.type === 'array') return answerBreaks(was.items, is.items, `${at}[]`)
+  if (was.type !== 'object') return []
+  const breaks = []
+  for (const [k, shape] of Object.entries(was.properties ?? {})) {
+    const path = at ? `${at}.${k}` : k
+    if (!(k in (is.properties ?? {}))) { breaks.push(`${path} removed`); continue }
+    if ((was.required ?? []).includes(k) && !(is.required ?? []).includes(k)) breaks.push(`${path} may now be absent`)
+    breaks.push(...answerBreaks(shape, is.properties[k], path))
+  }
+  if (was.additionalProperties) breaks.push(...answerBreaks(was.additionalProperties, is.additionalProperties ?? {}, `${at}{}`))
+  return breaks
+}
+
 /** What `now` breaks of `base` (both parsed contracts), one line each; empty = released readers are safe. */
 export function contractBreaks(base, now) {
   const breaks = []
@@ -28,6 +69,8 @@ export function contractBreaks(base, now) {
     if (is.kind !== was.kind) breaks.push(`${was.name}: kind ${was.kind} → ${is.kind}`)
     for (const s of was.surfaces) if (!is.surfaces.includes(s)) breaks.push(`${was.name}: entrance ${s} dropped`)
     if (!same(is.output, was.output)) breaks.push(`${was.name}: answer changed`)
+    // (A base from before the contract held the fields has none to compare.)
+    if (was.answer) breaks.push(...(is.answer ? answerBreaks(was.answer, is.answer, '') : ['its fields are not listed']).map(b => `${was.name}: answer ${b}`))
     for (const r of was.refusals) if (!is.refusals.includes(r)) breaks.push(`${was.name}: refusal ${r} dropped`)
     const wi = was.input, ii = is.input
     for (const [k, schema] of Object.entries(wi.properties ?? {})) {

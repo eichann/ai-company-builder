@@ -31,7 +31,7 @@ import type { CompanyDataSource } from '../../ports/company-data'
 import type { MembershipRepository } from '../../ports/memberships'
 import type { Transactions } from '../../ports/transactions'
 import type { RunSubjects } from '../../ports/run-subjects'
-import type { WorkCloudHandoff, WorkRepository, WorkRow } from '../../ports/works'
+import type { WorkCloudHandoff, WorkPageEnd, WorkRepository, WorkRow } from '../../ports/works'
 import { memberNow, type Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { recordReader } from '../record-access'
@@ -60,7 +60,7 @@ const CANNOT_START = (reason: WorkCloudReason) =>
 
 /** How long the runner is waited for when asked whether the member is connected (no answer: not known, the press goes on). */
 const CONNECTED_WAIT_MS = 5_000
-/** At most this many works are looked at by one sweep of a company. */
+/** How many works a sweep reads at a time (it reads every page). */
 const SWEEP_MAX = 200
 /** How long a sweep waits for the dispatch's answer to one offer (no answer: not taken, asked again next time). */
 const OFFER_WAIT_MS = 30_000
@@ -70,6 +70,14 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => new Promise((r
   const t = setTimeout(() => reject(new Error('timeout')), ms)
   p.then(v => { clearTimeout(t); resolve(v) }, e => { clearTimeout(t); reject(e) })
 })
+
+/**
+ * Every work of a sweep's query, read a page at a time: works nothing can be done for (their people stopped or gone) never hide
+ * the ones behind them (4原則の点検 12-21, finding 3).
+ */
+function* everyPage(read: (limit: number, after: WorkPageEnd | null) => WorkRow[]): Generator<WorkRow> {
+  for (let page = read(SWEEP_MAX, null); page.length > 0; page = read(SWEEP_MAX, page[page.length - 1])) yield* page
+}
 
 /** How many works a list answers. */
 export const WORKS_LISTED = 100
@@ -479,7 +487,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       }
       // A run's lease that ran out: the work waits again (the next claim takes the same run over, its generation raised).
       const nowMs = clock.nowMs()
-      for (const row of works.runningWithoutHold(companyId, SWEEP_MAX)) {
+      for (const row of everyPage((limit, after) => works.runningWithoutHold(companyId, limit, after))) {
         const r = openRunOf(row)
         const live = r !== null && r.state === 'running' && r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > nowMs
         if (live) continue
@@ -494,14 +502,8 @@ export function createWorkService(deps: WorkServiceDeps) {
       // Every waiting work is looked at, a page at a time (works nothing can run never hide the ones behind them), each once: a
       // refused one goes to the end of the line and is not asked again in this sweep.
       const seen = new Set<string>()
-      let page = works.cloudCandidates(companyId, SWEEP_MAX)
-      for (let i = 0; page.length > 0 && asked < OFFERS_PER_SWEEP; i++) {
-        if (i === page.length) {
-          page = works.cloudCandidates(companyId, SWEEP_MAX, page[page.length - 1])
-          i = -1
-          continue
-        }
-        const listed = page[i]
+      for (const listed of everyPage((limit, after) => works.cloudCandidates(companyId, limit, after))) {
+        if (asked >= OFFERS_PER_SWEEP) break
         if (seen.has(listed.id)) continue
         seen.add(listed.id)
         // Read again now (an earlier offer's await may have let it be stopped or taken meanwhile).
@@ -520,6 +522,8 @@ export function createWorkService(deps: WorkServiceDeps) {
         } catch { answer = { taken: false as const, code: 'NO_ANSWER' } }
         if (answer.taken) {
           taken += 1
+          // On its way since an earlier sweep: it takes no place among this one's offers (ten of them would hide the rest).
+          if (answer.already) asked -= 1
           // Why it waited before is no longer true (only at the version offered: a claim meanwhile moved it on).
           if (row.cloudWait) works.move(companyId, row.id, row.version, ['waiting'], { cloudWait: null }, clock.now())
           deps.log.info('works', 'A work went to the cloud', { work: logId(row.id) })
