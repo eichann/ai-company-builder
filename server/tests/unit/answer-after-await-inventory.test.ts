@@ -176,7 +176,8 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
 
   it('the operations door asks the bridge grant again after every write it awaits', () => {
     const bridge = text('services/operations/door.ts')
-    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|checkPlace)\(/g)].length
+    // A 業務の関数's run in the sandbox is awaited too: the grant is asked again after it (door.ts `computeNow`).
+    const awaited = [...bridge.matchAll(/await (?:deps\.(?:act|requestApproval|checkPlace)|runCompute)\(/g)].length
     expect(awaited).toBeGreaterThan(0)
     expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write is followed by stillNow').toBe(awaited)
   })
