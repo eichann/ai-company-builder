@@ -46,8 +46,8 @@ test('番組づくり（見本）の台本から、AI の実行と横の相談�
 })
 
 test('台本に書けない出来事（見る人の操作や本体の出す物）と、まだ無い種類は断る', async () => {
-  has(await problems(variant('runs/prep.yaml', t => t.replace('  - finished: 準備ができました。④ 台本に進みます', '  - answered: 勝手に答える'))), /「answered」は台本には書けません/)
-  has(await problems(variant('runs/prep.yaml', t => t.replace('  - finished: 準備ができました。④ 台本に進みます', '  - wait_for_reply: 返信を待つ'))), /「wait_for_reply」は、まだ無い出来事の種類です/)
+  has(await problems(variant('runs/prep.yaml', t => t.replace('  - run_done: 準備ができました。④ 台本に進みます', '  - answered: 勝手に答える'))), /「answered」は台本には書けません/)
+  has(await problems(variant('runs/prep.yaml', t => t.replace('  - run_done: 準備ができました。④ 台本に進みます', '  - wait_for_reply: 返信を待つ'))), /「wait_for_reply」は、まだ無い出来事の種類です/)
 })
 
 test('送る確かめには本体の窓の中身（sheet）が要り、枝は答えられる物だけ', async () => {
@@ -57,7 +57,7 @@ test('送る確かめには本体の窓の中身（sheet）が要り、枝は答
 })
 
 test('台本の中身で出来事の種類や待ちの番号は変えられない（種類は行の頭の言葉、番号はデモが付ける）', async () => {
-  const opts = variant('runs/prep.yaml', t => t.replace('  - finished: 準備ができました。④ 台本に進みます', '  - milestone: { text: 区切り, kind: confirmed, waitId: w9, outcome: sent }\n  - finished: 準備ができました。④ 台本に進みます'))
+  const opts = variant('runs/prep.yaml', t => t.replace('  - run_done: 準備ができました。④ 台本に進みます', '  - milestone: { text: 区切り, kind: confirmed, waitId: w9, outcome: sent }\n  - run_done: 準備ができました。④ 台本に進みます'))
   const html = await buildDemo(opts)
   const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1].replace(/\\u003c/g, '<'))
   const prep = data.runs.find((r: { step: string }) => r.step === 'prep')

@@ -41,8 +41,9 @@ window.acb = (() => {
 window.acb.runs = (() => {
   const VERSION = 1
   // The kinds of version 1. A kind outside it reaches `onEvent` as { kind, notYet: true } (draw nothing, or a quiet line).
-  const KNOWN = ['started', 'activity', 'said_ai', 'show', 'ask', 'answered', 'deliverable', 'confirm', 'confirmed', 'cancelled', 'milestone', 'finished', 'failed', 'stopped']
-  const ENDS = ['finished', 'failed', 'stopped']
+  const KNOWN = ['run_started', 'activity', 'said_ai', 'show', 'ask', 'answered', 'deliverable', 'confirm', 'confirm_unsure', 'confirmed', 'cancelled', 'milestone', 'run_stopped', 'run_resumed', 'run_done', 'run_failed']
+  // Refusals that asking again will not change (the run is not this person's, the app has no runs yet): stop reading.
+  const FINAL = ['PLUGIN_BRIDGE_REFUSED', 'UNKNOWN_OP', 'BAD_REQUEST']
   const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')
   const ok = answer => { if (answer && answer.ok) return answer.data; const e = new Error(window.acbParts ? window.acbParts.errorText(answer) : 'うまくいきませんでした'); e.answer = answer; throw e }
   return {
@@ -58,8 +59,10 @@ window.acb.runs = (() => {
     confirm(runId, waitId) { return window.acb.call('ui.confirm', { runId, waitId }).then(ok) },
     /**
      * Follow a run: `onEvent(event)` once per event, in order (from `after`, default 0 = all of it); also once for an
-     * unknown kind as { kind, notYet: true, seq }. `onState(state)` when it changes ('running' | 'waiting' | 'ended').
-     * Reads again as often as the answer says (the app: every 2–3 s). Returns stop(); it stops by itself at the end.
+     * unknown kind as { kind, notYet: true, seq }. `onState(state)` when it changes ('running' | 'waiting' | 'stopped' |
+     * 'ended'). Reads again as often as the answer says (the app: every 2–3 s), also while stopped (the person may go
+     * on from the core). Stops by itself once the run has ended and all is read, or on a refusal that asking again will
+     * not change (`onError(answer)`); a passing trouble (busy, offline) is read again later. Returns stop().
      */
     watch(runId, onEvent, opts) {
       const o = opts || {}
@@ -71,16 +74,21 @@ window.acb.runs = (() => {
         if (stopped) return
         window.acb.call('runs.events', { runId, after, version: VERSION }).then(answer => {
           if (stopped) return
-          if (!answer.ok) { if (o.onError) o.onError(answer); timer = setTimeout(tick, 3000); return }
-          let ended = false
-          for (const e of answer.data.events) {
+          if (!answer.ok) {
+            if (o.onError) o.onError(answer)
+            if (!FINAL.includes(answer.error && answer.error.code)) timer = setTimeout(tick, 3000)
+            return
+          }
+          const events = answer.data.events
+          for (const e of events) {
             if (e.seq <= after) continue
             after = e.seq
             onEvent(KNOWN.includes(e.kind) ? e : { kind: e.kind, seq: e.seq, at: e.at, notYet: true })
-            if (ENDS.includes(e.kind)) ended = true
           }
           if (answer.data.state && answer.data.state !== state) { state = answer.data.state; if (o.onState) o.onState(state) }
-          if (!ended) timer = setTimeout(tick, Math.max(200, answer.data.retryAfterMs || 2000))
+          // Ended and read to the last: done. (A long record comes in parts: read on until an answer brings nothing new.)
+          if (state === 'ended' && events.length === 0) return
+          timer = setTimeout(tick, state === 'ended' ? 0 : Math.max(200, answer.data.retryAfterMs || 2000))
         })
       }
       tick()

@@ -17,7 +17,7 @@ events:
     then:
       sent:
         - act: { action: send_script }
-        - finished: 台本を送りました。あとは収録の日を待つだけです
+        - run_done: 台本を送りました。あとは収録の日を待つだけです
       discarded:
         - said_ai: 送らずに止めました。台本を直してから、もう一度始めてください。
-        - finished
+        - run_done

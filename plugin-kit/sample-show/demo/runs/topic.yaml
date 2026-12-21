@@ -29,4 +29,4 @@ events:
         - act: { action: decide_topic, args: { topic: 商店街の空き店舗に「お試し出店」, angle: 書いてくださった向きで組み直し } }
         - deliverable: { form: document, title: 企画メモ（組み直し）, lines: [テーマ：商店街の空き店舗に「お試し出店」, 切り口：書いてくださった向きで組み直し] }
   - milestone: ① ネタが決まりました
-  - finished: ② 専門家に進みます
+  - run_done: ② 専門家に進みます
