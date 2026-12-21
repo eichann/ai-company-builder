@@ -293,9 +293,9 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
      * The records of one handed type the caller reads now, as handed — for a count, a sum or names. Every field it
      * filters or groups by (`also`) is a handed one; `complete` false when not all could be read.
      */
-    const handedRows = (body: { type: string; state?: unknown; fields?: unknown }, also: readonly string[]): Outcome<{ rows: HandedRecord[]; complete: boolean }> => {
+    const handedRows = (body: { type: string; state?: unknown; fields?: unknown }, also: readonly string[], as: Member = caller.member): Outcome<{ rows: HandedRecord[]; complete: boolean }> => {
       if (!plugin.types.has(body.type) || !asksHandedOnly(body) || !also.every(n => isHanded(fieldsOf(body.type), n))) return refused()
-      const r = deps.records.all(caller.member, { type: body.type, ...(body.state !== undefined ? { state: body.state } : {}), ...(body.fields !== undefined ? { fields: body.fields } : {}) })
+      const r = deps.records.all(as, { type: body.type, ...(body.state !== undefined ? { state: body.state } : {}), ...(body.fields !== undefined ? { fields: body.fields } : {}) })
       if (!r.ok) return r
       const fields = fieldsOf(body.type)
       return ok({ rows: r.value.records.map(x => handedRecord(x, fields)), complete: r.value.complete })
@@ -309,10 +309,10 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
      * What a 業務の関数's function reads: of each type of its `reads`, every record the caller reads now, as handed to
      * this entrance (no await). More than one answer reads, or than a function may be given: refused, never a part.
      */
-    const rowsFor = (c: PluginCompute): Outcome<ComputeRows> => {
+    const rowsFor = (c: PluginCompute, as: Member = caller.member): Outcome<ComputeRows> => {
       const rows: ComputeRows = {}
       for (const type of c.reads) {
-        const r = handedRows({ type }, [])
+        const r = handedRows({ type }, [], as)
         if (!r.ok) return refused()
         if (!r.value.complete || r.value.rows.length > COMPUTE_LIMITS.rowsPerType) {
           return refuse('conflict', `読む記録が多すぎます（1つの型につき ${COMPUTE_LIMITS.rowsPerType} 件まで）`, { code: 'COMPUTE_TOO_MANY' })
@@ -336,8 +336,11 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       const rows = rowsFor(c)
       if (!rows.ok) return rows
       const ran = await runCompute(c, values, rows.value, own(plugin.functions, c.rule.file) ?? null, deps.compute.run)
-      if (!(await stillNow(null)) || !holdsNow(null)) return refused()
-      const again = rowsFor(c)
+      if (!(await stillNow(null))) return refused()
+      // The membership as it is now (a demotion meanwhile reads less): the rows read again as that member.
+      const held = holdsNow(null)
+      if (!held) return refused()
+      const again = rowsFor(c, held.member)
       if (!again.ok) return again
       if (canonicalJson(again.value) !== canonicalJson(rows.value)) return refuse('conflict', '計算している間に記録が変わりました。もう一度確かめてください', { code: 'COMPUTE_CHANGED' })
       if (!ran.ok) return refuse('conflict', ran.message, { code: 'COMPUTE_FAILED' })
@@ -367,7 +370,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
      */
     const changedSince = (done: Computed | null): Refusal | null => {
       if (done === null || done.rows === null) return null
-      const now = rowsFor(done.c)
+      const member = deps.memberNow(caller.member.companyId, caller.member.userId)
+      const now = member ? rowsFor(done.c, member) : refused()
       return now.ok && canonicalJson(now.value) === done.rows ? null
         : refuse('conflict', `「${done.c.label}」が読んだ記録が、確かめた後で変わりました。画面でもう一度確かめてから押してください`, { code: 'COMPUTE_CHANGED' })
     }
@@ -447,7 +451,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         const stale = changedSince(confirmed?.ok ? confirmed.value : null)
         if (stale) return stale
         const r = await deps.act(caller.member, caller.actor, detail.record.id, action, body)
-        if (confirmed?.ok && r.ok && (r.value as { entry?: unknown }).entry) keep(confirmed.value, 'act', detail.record.id, caller.member)
+        // Kept when the change was made: answered, or done although the answer is refused (the engine's `effect`).
+        if (confirmed?.ok && ((r.ok && (r.value as { entry?: unknown }).entry) || (!r.ok && r.effect?.state === 'done'))) keep(confirmed.value, 'act', detail.record.id, caller.member)
         if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
         // Asked again after that await, then once more with no await before the answer is built from it (the links
         // checked below read records as this membership).

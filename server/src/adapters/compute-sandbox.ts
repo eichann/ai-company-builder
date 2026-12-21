@@ -23,6 +23,10 @@ import type { ComputeEngineLimits, ComputeEngineResult } from '../../shared/core
 import type { ComputeSandbox } from '../ports/compute'
 
 const MAX_RUNNING = 4
+/** Runs waiting their turn, and how long one may wait: past either, the run is refused as busy (nothing kept waiting). */
+const MAX_WAITING = 16
+const MAX_WAIT_MS = 10_000
+const BUSY: ComputeEngineResult = { ok: false, reason: 'error', message: 'いま計算が混み合っています。少し待ってからもう一度お試しください' }
 /** After the deadline, how long a worker may take to say it stopped before it is terminated. */
 const GRACE_MS = 2000
 
@@ -64,8 +68,17 @@ const pick = (m, k) => m[k] ?? m.default?.[k]
 
 let running = 0
 const waiting: Array<() => void> = []
-async function turn(): Promise<() => void> {
-  if (running >= MAX_RUNNING) await new Promise<void>(go => waiting.push(go))
+/** A slot to run in (call the answer to give it back), or null when too many wait or the wait was too long. */
+async function turn(): Promise<(() => void) | null> {
+  if (running >= MAX_RUNNING) {
+    if (waiting.length >= MAX_WAITING) return null
+    const got = await new Promise<boolean>(go => {
+      const wake = () => { clearTimeout(timer); go(true) }
+      const timer = setTimeout(() => { const i = waiting.indexOf(wake); if (i >= 0) waiting.splice(i, 1); go(false) }, MAX_WAIT_MS)
+      waiting.push(wake)
+    })
+    if (!got) return null
+  }
   running++
   return () => { running--; waiting.shift()?.() }
 }
@@ -73,7 +86,13 @@ async function turn(): Promise<() => void> {
 function runInWorker(script: string, limits: ComputeEngineLimits): Promise<ComputeEngineResult> {
   return new Promise(done => {
     let settled = false
-    const worker = new Worker(WORKER, { eval: true, workerData: { modules: MODULES, script, limits }, resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 } })
+    let worker: Worker
+    try {
+      worker = new Worker(WORKER, { eval: true, workerData: { modules: MODULES, script, limits }, resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 } })
+    } catch (e) {
+      done({ ok: false, reason: 'error', message: e instanceof Error ? e.message : String(e) })
+      return
+    }
     const finish = (r: ComputeEngineResult) => {
       if (settled) return
       settled = true
@@ -91,6 +110,7 @@ function runInWorker(script: string, limits: ComputeEngineLimits): Promise<Compu
 export const quickJsSandbox: ComputeSandbox = {
   async run(script, limits) {
     const release = await turn()
+    if (release === null) return BUSY
     try {
       return await runInWorker(script, limits)
     } finally {
