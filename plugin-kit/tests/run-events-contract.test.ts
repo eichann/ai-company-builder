@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { RUN_EVENTS_VERSION, parseRunEvent, runEventKindsFor, runEventsContract, runEventsProblems, type RunEvent } from '../src/contract'
+import { RUN_EVENTS_VERSION, mayWrite, parseRunEvent, runEventForScreen, runEventKindsFor, runEventsContract, runEventsProblems, type RunEvent } from '../src/contract'
 // @ts-expect-error -- a plain .mjs module (no types): the same check CI runs against the base commit
 import { runEventsBreaks } from '../../shared/guardrails/run-events-contract.mjs'
 
@@ -18,7 +18,12 @@ const COPY = resolve(dirname(fileURLToPath(import.meta.url)), '../../shared/type
 const text = () => JSON.stringify(runEventsContract(), null, 2) + '\n'
 if (process.env.ACB_UPDATE_RUN_EVENTS === '1') writeFileSync(COPY, text())
 
-type Copy = { version: number; kinds: Record<string, { since: number; writer: string; toScreen: boolean; fields: Record<string, Record<string, unknown>> }>; ops: Record<string, unknown> }
+type Spec = Record<string, unknown> & { fields?: Record<string, Spec>; items?: Spec }
+type Copy = {
+  version: number; envelope: Record<string, Spec>
+  kinds: Record<string, { since: number; writer: string; toScreen: boolean; closes?: string; fields: Record<string, Spec> }>
+  ops: Record<string, { where: string; by: string[]; args: Record<string, Spec>; answer: Record<string, Spec> }>
+}
 const copy = (): Copy => JSON.parse(text())
 const breaksOf = (change: (c: Copy) => void): string[] => { const c = copy(); change(c); return runEventsBreaks(copy(), c) }
 
@@ -26,95 +31,141 @@ test('出来事の約束の写しは、コードから作った物と同じ（�
   assert.equal(readFileSync(COPY, 'utf8'), text(), 'ACB_UPDATE_RUN_EVENTS=1 npx tsx --test tests/run-events-contract.test.ts で書き直してください')
 })
 
-test('出した約束は足すだけ: 種類・欄・操作を消す／型・版・書く人・渡し先を変える／欄を必須にすると落ちる', () => {
+test('出した約束は足すだけ: 種類・欄・操作を消す／型・版・書く人・渡し先を変える／欄を必須にする・必須でなくすと落ちる', () => {
   assert.deepEqual(runEventsBreaks(copy(), copy()), [])
   assert.deepEqual(breaksOf(c => { delete c.kinds.ask }), ['ask: removed'])
   assert.deepEqual(breaksOf(c => { c.kinds.said_ai.since = 2; c.version = 2 }), ['said_ai: since changed'])
   assert.deepEqual(breaksOf(c => { c.kinds.confirm.writer = 'core' }), ['confirm: writer changed'])
   assert.deepEqual(breaksOf(c => { c.kinds.consult_asked.toScreen = true }), ['consult_asked: toScreen changed'])
+  assert.deepEqual(breaksOf(c => { (c.kinds.deliverable as unknown as { sealed: string[] }).sealed.push('title') }), ['deliverable: sealed changed'])
   assert.deepEqual(breaksOf(c => { delete c.kinds.ask.fields.freeText }), ['ask.freeText: removed'])
   assert.deepEqual(breaksOf(c => { c.kinds.activity.fields.detail.required = true }), ['activity.detail: now required'])
+  assert.deepEqual(breaksOf(c => { delete c.kinds.failed.fields.text.required }), ['failed.text: no longer always there'])
   assert.deepEqual(breaksOf(c => { c.kinds.said_ai.fields.text.max = 4000 }), ['said_ai.text: max changed'])
   assert.deepEqual(breaksOf(c => { (c.kinds.confirm.fields.action.enum as string[]).push('pay') }), ['confirm.action: enum changed'])
   assert.deepEqual(breaksOf(c => { c.kinds.ask.fields.question = { type: 'json', required: true, maxChars: 10 } }), ['ask.question: type string → json'])
   assert.deepEqual(breaksOf(c => { c.kinds.said_ai.fields.tone = { type: 'string', required: true, max: 10 } }), ['said_ai.tone: added as required'])
-  assert.deepEqual(breaksOf(c => { delete c.ops['runs.answer'] }), ['op runs.answer: removed'])
+  // Inside an object and a list too.
+  assert.deepEqual(breaksOf(c => { c.kinds.confirm.fields.ref.fields!.id.max = 10 }), ['confirm.ref.id: max changed'])
+  assert.deepEqual(breaksOf(c => { c.kinds.ask.fields.choices.items!.fields!.label.max = 10 }), ['ask.choices[].label: max changed'])
+  // A field named like Object's own properties is still a field.
+  assert.deepEqual(breaksOf(c => { (c.kinds.said_ai.fields as Record<string, unknown>)['constructor'] = { type: 'string', required: true, max: 1 } }), ['said_ai.constructor: added as required'])
 })
 
-test('新しい種類は版を上げて足す（同じ版に足すと、その版の読み手が知らない種類に出会うので落ちる）', () => {
+test('封筒と操作も約束: 封筒の欄・操作の引数や答え・呼べる人・どこで動くかを変えると落ちる', () => {
+  assert.deepEqual(breaksOf(c => { c.envelope.seq = { type: 'string', required: true, max: 5 } }), ['envelope.seq: type integer → string'])
+  assert.deepEqual(breaksOf(c => { delete c.ops['runs.answer'] }), ['op runs.answer: removed'])
+  assert.deepEqual(breaksOf(c => { c.ops['ui.confirm'].where = 'server' }), ['op ui.confirm: where core → server'])
+  assert.deepEqual(breaksOf(c => { c.ops['runs.stop'].by = ['core'] }), ['op runs.stop: caller screen dropped'])
+  assert.deepEqual(breaksOf(c => { c.ops['runs.events'].answer = {} }), ['op runs.events answer.events: removed', 'op runs.events answer.state: removed', 'op runs.events answer.retryAfterMs: removed'])
+  assert.deepEqual(breaksOf(c => { c.ops['runs.start'].args.folder = { type: 'string', required: true, max: 5 } }), ['op runs.start args.folder: added as required'])
+})
+
+test('新しい種類は版を上げて足す。出した待ちを新しい種類で閉じるのは落ちる（古い画面では問いが開いたままになる）', () => {
   const kind = { since: RUN_EVENTS_VERSION, writer: 'runner', toScreen: true, about: '', fields: {} }
+  const next = RUN_EVENTS_VERSION + 1
   assert.deepEqual(breaksOf(c => { c.kinds.wait = kind }), [`wait: a new kind takes a version above ${RUN_EVENTS_VERSION} (readers of ${RUN_EVENTS_VERSION} would meet it unannounced)`])
-  assert.deepEqual(breaksOf(c => { c.kinds.wait = { ...kind, since: RUN_EVENTS_VERSION + 1 } }), [`version ${RUN_EVENTS_VERSION} is not the newest kind's (${RUN_EVENTS_VERSION + 1})`])
-  assert.deepEqual(breaksOf(c => { c.kinds.wait = { ...kind, since: RUN_EVENTS_VERSION + 1 }; c.version = RUN_EVENTS_VERSION + 1 }), [])
+  assert.deepEqual(breaksOf(c => { c.kinds.wait = { ...kind, since: next } }), [`version ${RUN_EVENTS_VERSION} is not the newest kind's (${next})`])
+  assert.deepEqual(breaksOf(c => { c.kinds.wait = { ...kind, since: next + 0.5 }; c.version = next + 0.5 }).slice(0, 2), [`version ${next + 0.5} is not a whole number from 1`, `wait: a new kind takes a version above ${RUN_EVENTS_VERSION} (readers of ${RUN_EVENTS_VERSION} would meet it unannounced)`])
+  assert.deepEqual(breaksOf(c => { c.kinds.expired = { ...kind, since: next, closes: 'ask' }; c.version = next }), [`expired: a new kind may not close a released wait (ask); readers of ${RUN_EVENTS_VERSION} would never see it close`])
+  assert.deepEqual(breaksOf(c => { c.kinds.wait = { ...kind, since: next }; c.version = next }), [])
   // An optional field is invisible to older readers: fine.
   assert.deepEqual(breaksOf(c => { c.kinds.said_ai.fields.tone = { type: 'string', max: 10 } }), [])
 })
 
 const at = '2026-12-21T09:00:00.000Z'
-const run = 'run-1'
-let seq = 0
-const ev = (e: Record<string, unknown>): RunEvent => ({ seq: ++seq, at, runId: run, ...e }) as RunEvent
-const fresh = () => { seq = 0 }
-const ask = { kind: 'ask', waitId: 'w1', question: 'どの案で進めますか？', choices: [{ id: 'a', label: '案1' }, { id: 'b', label: '案2' }], freeText: false }
+/** One stream's events, each read through the parser (so a test cannot hold an event the contract would refuse). */
+function stream(runId: string | undefined, ...bodies: Array<Record<string, unknown>>): RunEvent[] {
+  return bodies.map((b, i) => {
+    const r = parseRunEvent({ seq: i + 1, at, ...(runId ? { runId } : {}), ...b })
+    if (!r.ok) throw new Error(r.notYet ? `not yet: ${r.kind}` : r.problem)
+    return r.event
+  })
+}
+const STARTED = { kind: 'started', record: { id: 'show-000001' }, step: { name: 'topic', label: 'ネタ' } }
+const ASK = { kind: 'ask', waitId: 'w1', question: 'どの案で進めますか？', choices: [{ id: 'a', label: '案1' }, { id: 'b', label: '案2' }], freeText: false }
+const CONFIRM = { kind: 'confirm', waitId: 'w2', action: 'send', ref: { kind: 'mail_draft', id: 'd1' }, title: '依頼メールを送る' }
 
 test('知らない種類や、読み手の版より新しい種類は「まだ無い」で返り、壊れた出来事とは分けて答える', () => {
-  assert.deepEqual(parseRunEvent({ kind: 'wait', seq: 1, at, runId: run }), { ok: false, notYet: true, kind: 'wait' })
-  assert.deepEqual(parseRunEvent({ kind: 'said_ai', seq: 1, at, runId: run, text: 'x' }, 0), { ok: false, notYet: true, kind: 'said_ai' })
-  const bad = parseRunEvent({ kind: 'said_ai', seq: 1, at, runId: run })
+  assert.deepEqual(parseRunEvent({ kind: 'wait', seq: 1, at, runId: 'r' }), { ok: false, notYet: true, kind: 'wait' })
+  assert.deepEqual(parseRunEvent({ kind: 'said_ai', seq: 1, at, runId: 'r', text: 'x' }, 0), { ok: false, notYet: true, kind: 'said_ai' })
+  const bad = parseRunEvent({ kind: 'said_ai', seq: 1, at, runId: 'r' })
   assert.equal(bad.ok || bad.notYet, false)
-  // A later optional field is dropped for an older reader, not refused.
-  const later = parseRunEvent({ kind: 'said_ai', seq: 1, at, runId: run, text: 'こんにちは', tone: 'soft' })
-  assert.ok(later.ok)
-  assert.deepEqual(later.event, { kind: 'said_ai', seq: 1, at, runId: run, text: 'こんにちは' })
 })
 
-test('横の相談は実行の一部ではなく、プラグインの画面には渡さない', () => {
-  assert.equal(parseRunEvent({ kind: 'consult_asked', seq: 1, at, runId: run, consultId: 'c1', text: '?' }).ok, false)
-  assert.ok(parseRunEvent({ kind: 'consult_asked', seq: 1, at, consultId: 'c1', text: '?' }).ok)
+test('読み手には宣言した欄だけが渡る（後の版の欄・入れ子の知らない欄は落とす）', () => {
+  const later = parseRunEvent({ kind: 'said_ai', seq: 1, at, runId: 'r', text: 'こんにちは', tone: 'soft' })
+  assert.ok(later.ok)
+  assert.deepEqual(later.event, { kind: 'said_ai', seq: 1, at, runId: 'r', text: 'こんにちは' })
+  const nested = parseRunEvent({ ...CONFIRM, seq: 1, at, runId: 'r', ref: { kind: 'mail_draft', id: 'd1', body: '本文' } })
+  assert.ok(nested.ok)
+  assert.deepEqual((nested.event as { ref: unknown }).ref, { kind: 'mail_draft', id: 'd1' })
+})
+
+test('壊れた封筒・欄は断る: 時刻・番号・JSON にならない値・送ると承認の取り違え・答えの両方書き', () => {
+  const refused = (v: Record<string, unknown>) => { const r = parseRunEvent(v); return !r.ok && !r.notYet }
+  assert.ok(refused({ kind: 'said_ai', seq: 1, at: '2026-02-31T09:00:00Z', runId: 'r', text: 'x' }))
+  assert.ok(refused({ kind: 'said_ai', seq: 2 ** 60, at, runId: 'r', text: 'x' }))
+  assert.ok(refused({ kind: 'show', seq: 1, at, runId: 'r', shape: 'cards', data: { n: Infinity } }))
+  assert.ok(refused({ kind: 'show', seq: 1, at, runId: 'r', shape: 'cards', data: { text: 'x'.repeat(40_000) } }))
+  assert.ok(refused({ ...CONFIRM, seq: 1, at, runId: 'r', action: 'approve' }))
+  assert.ok(refused({ kind: 'answered', seq: 1, at, runId: 'r', waitId: 'w1', choice: 'a', text: 'それと' }))
+  assert.ok(refused({ kind: 'started', seq: 1, at, runId: 'r', record: { id: 'NOT A RECORD' }, step: { name: 'topic', label: 'ネタ' } }))
+  // A record id as long as records.ts allows (73) is a record id.
+  assert.ok(!refused({ kind: 'started', seq: 1, at, runId: 'r', record: { id: `${'a'.repeat(40)}-${'0'.repeat(32)}` }, step: { name: 'topic', label: 'ネタ' } }))
+})
+
+test('画面に渡すのは画面向けの種類だけ。メールを読む実行（封をした実行）では、決めた種類の決めた欄だけ', () => {
   assert.ok(!runEventKindsFor('screen').some(k => k.startsWith('consult_')))
   assert.ok(runEventKindsFor('core').includes('consult_answered'))
+  const [started, said, show, ask, answered, deliverable] = stream('r', STARTED, { kind: 'said_ai', text: '返信の中身の要約' },
+    { kind: 'show', shape: 'cards', data: [1] }, ASK, { kind: 'answered', waitId: 'w1', choice: 'a' },
+    { kind: 'deliverable', id: 'd1', form: 'mail_draft', title: '返信案: 本文の一部', preview: { lines: ['本文'] } })
+  const open = { version: RUN_EVENTS_VERSION, sealed: false }
+  const sealed = { version: RUN_EVENTS_VERSION, sealed: true }
+  assert.equal(runEventForScreen(said, open), said)
+  for (const e of [said, show, ask, answered]) assert.equal(runEventForScreen(e, sealed), null, e.kind)
+  assert.deepEqual(runEventForScreen(deliverable, sealed), { kind: 'deliverable', seq: 6, at, runId: 'r', id: 'd1', form: 'mail_draft' })
+  assert.deepEqual(runEventForScreen(started, sealed), started)
+  assert.equal(runEventForScreen(said, { version: 0, sealed: false }), null)
 })
 
-test('show のデータは大きさに上限がある（ACB は中身を見ないが、大きさは守る）', () => {
-  const big = parseRunEvent({ kind: 'show', seq: 1, at, runId: run, shape: 'guest_cards', data: { text: 'x'.repeat(40_000) } })
-  assert.equal(big.ok, false)
-  assert.ok(parseRunEvent({ kind: 'show', seq: 1, at, runId: run, shape: 'guest_cards', data: [{ name: '見本 太郎' }] }).ok)
+test('書く人が決まっている: 実行係は答え・送った結果・成果物・止める・終わりを書けない', () => {
+  for (const k of ['answered', 'confirmed', 'cancelled', 'confirm_unsure', 'deliverable', 'stopped', 'resumed', 'finished', 'failed', 'started']) assert.equal(mayWrite('runner', k), false, k)
+  for (const k of ['activity', 'said_ai', 'show', 'ask', 'confirm', 'milestone']) assert.equal(mayWrite('runner', k), true, k)
+  assert.equal(mayWrite('server', 'consult_answered'), false)
 })
 
-test('実行の並び: started で始まり、待ちは1つずつ、答えは問いの選ぶものだけ、確かめは送信・承認の結果でだけ閉じ、終わった後は何も無い', () => {
-  fresh()
-  const good = [
-    ev({ kind: 'started', record: { id: 'rec-1' }, step: { name: 'topic', label: 'ネタ' } }),
-    ev({ kind: 'activity', text: 'ニュースを探しています', icon: 'search' }),
-    ev(ask), ev({ kind: 'answered', waitId: 'w1', choice: 'a' }),
-    ev({ kind: 'confirm', waitId: 'w2', action: 'send', ref: { kind: 'mail_draft', id: 'd1' }, title: '依頼メールを送る' }),
-    ev({ kind: 'confirmed', waitId: 'w2', outcome: 'sent' }),
-    ev({ kind: 'finished' }),
-  ]
-  assert.deepEqual(runEventsProblems(good), [])
-
-  fresh()
-  const wrong = [
-    ev({ kind: 'started', record: { id: 'rec-1' }, step: { name: 'topic', label: 'ネタ' } }),
-    ev(ask),
-    ev({ kind: 'answered', waitId: 'w1', choice: 'z' }),
-    ev({ kind: 'confirm', waitId: 'w2', action: 'send', ref: { kind: 'mail_draft', id: 'd1' }, title: '送る' }),
-    // An answer to the screen's question never closes a confirm: only the service's result does.
-    ev({ kind: 'answered', waitId: 'w2', choice: 'a' }),
-    ev({ kind: 'finished' }),
-    ev({ kind: 'said_ai', text: 'まだ話す' }),
-  ]
-  assert.deepEqual(runEventsProblems(wrong), [
-    '3 番目（answered）: 答えは問いの選ぶもののどれかです',
-    '5 番目（answered）: 開いている問い（w2）がありません',
-    '6 番目（finished）: 待ち（w2）が開いたまま終わっています',
-    '7 番目（said_ai）: 実行が終わった後です',
-  ])
+test('実行の並び: 正しい1本は問題なし', () => {
+  assert.deepEqual(runEventsProblems(stream('r', STARTED, { kind: 'activity', text: 'ニュースを探しています', icon: 'search' },
+    ASK, { kind: 'answered', waitId: 'w1', choice: 'a' }, CONFIRM, { kind: 'confirm_unsure', waitId: 'w2' },
+    { kind: 'stopped' }, { kind: 'confirmed', waitId: 'w2', outcome: 'sent' }, { kind: 'resumed' }, { kind: 'said_ai', text: '送りました' }, { kind: 'finished' })), [])
+  assert.deepEqual(runEventsProblems(stream(undefined, { kind: 'consult_asked', consultId: 'c1', text: '?' }, { kind: 'consult_answered', consultId: 'c1', text: '!' })), [])
 })
 
-test('書く人が決まっている: 実行係は答え・送った結果・成果物・終わりを書けない', () => {
-  fresh()
-  const byRunner = [ev({ kind: 'said_ai', text: 'x' }), ev({ kind: 'confirmed', waitId: 'w', outcome: 'sent' })]
-  const problems = runEventsProblems(byRunner, { writer: 'runner' })
-  assert.ok(problems.includes('2 番目（confirmed）: この種類を書くのは server です'))
+test('実行の並び: 決まりを1つずつ破ると、それぞれ落ちる', () => {
+  const p = (...bodies: Array<Record<string, unknown>>) => runEventsProblems(stream('r', ...bodies))
+  assert.deepEqual(p({ kind: 'said_ai', text: 'x' }), ['1 番目（said_ai）: 実行は started から始まります'])
+  assert.deepEqual(p(STARTED, STARTED), ['2 番目（started）: started は最初だけです'])
+  const gap = stream('r', STARTED, { kind: 'said_ai', text: 'x' }); (gap[1] as { seq: number }).seq = 3
+  assert.deepEqual(runEventsProblems(gap), ['2 番目（said_ai）: seq は 2 のはずです'])
+  const mixed = [...stream('r', STARTED), ...stream('other', STARTED, { kind: 'said_ai', text: 'x' }).slice(1)]
+  assert.deepEqual(runEventsProblems(mixed), ['2 番目（said_ai）: ほかの実行・相談の出来事が混ざっています'])
+  assert.deepEqual(p(STARTED, ASK, { ...CONFIRM, waitId: 'w9' }), ['3 番目（confirm）: 待ち（w1）の間、AI は動いていません', '3 番目（confirm）: 前の待ち（w1）が閉じていません'])
+  assert.deepEqual(p(STARTED, ASK, { kind: 'answered', waitId: 'w1', choice: 'a' }, ASK), ['4 番目（ask）: waitId「w1」は使い終わっています'])
+  assert.deepEqual(p(STARTED, { ...ASK, choices: [], freeText: false }, { kind: 'stopped' }), ['2 番目（ask）: 選ぶものも書く欄もない問いです'])
+  assert.deepEqual(p(STARTED, { ...ASK, choices: [{ id: 'a', label: '1' }, { id: 'a', label: '2' }] }, { kind: 'stopped' }), ['2 番目（ask）: 選ぶものの id が重なっています'])
+  assert.deepEqual(p(STARTED, ASK, { kind: 'answered', waitId: 'w1', choice: 'z' }), ['3 番目（answered）: 答えは問いの選ぶもののどれかの1つです'])
+  assert.deepEqual(p(STARTED, ASK, { kind: 'answered', waitId: 'w1', text: '自由に' }), ['3 番目（answered）: 答えは問いの選ぶもののどれかの1つです'])
+  // An answer to the screen's question never closes a confirm: only the service's result does, and it must match.
+  assert.deepEqual(p(STARTED, CONFIRM, { kind: 'answered', waitId: 'w2', choice: 'a' }, { kind: 'failed', text: 'x' }), ['3 番目（answered）: 開いている問い（w2）がありません'])
+  assert.deepEqual(p(STARTED, CONFIRM, { kind: 'confirmed', waitId: 'w2', outcome: 'approved' }), ['3 番目（confirmed）: send の結果は sent です'])
+  assert.deepEqual(p(STARTED, { kind: 'confirm_unsure', waitId: 'w2' }), ['2 番目（confirm_unsure）: 開いている確かめ（w2）がありません'])
+  assert.deepEqual(p(STARTED, { kind: 'stopped' }, { kind: 'said_ai', text: 'x' }), ['3 番目（said_ai）: 止めている間、AI は動いていません'])
+  assert.deepEqual(p(STARTED, { kind: 'stopped' }, { kind: 'stopped' }), ['3 番目（stopped）: もう止まっています'])
+  assert.deepEqual(p(STARTED, { kind: 'resumed' }), ['2 番目（resumed）: 止まっていません'])
+  assert.deepEqual(p(STARTED, ASK, { kind: 'finished' }), ['3 番目（finished）: 待ち（w1）が開いたまま終わっています'])
+  assert.deepEqual(p(STARTED, ASK, { kind: 'failed', text: '止まりました' }), [])
+  assert.deepEqual(p(STARTED, { kind: 'finished' }, { kind: 'milestone', text: 'x' }), ['3 番目（milestone）: 実行が終わった後です'])
+  assert.deepEqual(runEventsProblems(stream(undefined, { kind: 'consult_answered', consultId: 'c1', text: '!' })), ['1 番目（consult_answered）: 聞かれていない相談への答えです'])
 })
