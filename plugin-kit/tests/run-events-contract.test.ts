@@ -125,7 +125,7 @@ test('画面に渡すのは画面向けの種類だけ。メールを読む実�
   const sealed = { version: RUN_EVENTS_VERSION, sealed: true }
   assert.equal(runEventForScreen(said, open), said)
   for (const e of [said, show, ask, answered]) assert.equal(runEventForScreen(e, sealed), null, e.kind)
-  assert.deepEqual(runEventForScreen(deliverable, sealed), { kind: 'deliverable', seq: 6, at, runId: 'r', id: 'd1', form: 'mail_draft' })
+  assert.deepEqual(runEventForScreen(deliverable, sealed), { kind: 'deliverable', seq: 6, at, runId: 'r', id: 'd1', form: 'mail_draft', title: 'できました（中身は本体の画面で見られます）' })
   assert.deepEqual(runEventForScreen(started, sealed), started)
   assert.equal(runEventForScreen(said, { version: 0, sealed: false }), null)
 })
@@ -168,4 +168,65 @@ test('実行の並び: 決まりを1つずつ破ると、それぞれ落ちる',
   assert.deepEqual(p(STARTED, ASK, { kind: 'failed', text: '止まりました' }), [])
   assert.deepEqual(p(STARTED, { kind: 'finished' }, { kind: 'milestone', text: 'x' }), ['3 番目（milestone）: 実行が終わった後です'])
   assert.deepEqual(runEventsProblems(stream(undefined, { kind: 'consult_answered', consultId: 'c1', text: '!' })), ['1 番目（consult_answered）: 聞かれていない相談への答えです'])
+})
+
+/** One valid event of every kind (a new kind fails here until it has one). */
+const ONE_OF_EACH: Record<string, Record<string, unknown>> = {
+  started: STARTED,
+  activity: { kind: 'activity', text: '探しています', icon: 'search', detail: '3件' },
+  said_ai: { kind: 'said_ai', text: 'こんにちは' },
+  show: { kind: 'show', shape: 'cards', title: '候補', data: [{ a: 1 }] },
+  ask: ASK,
+  answered: { kind: 'answered', waitId: 'w1', choice: 'a' },
+  deliverable: { kind: 'deliverable', id: 'd1', form: 'mail_draft', title: '返信案: 本文の一部', preview: { lines: ['本文'] }, recordId: 'show-000001' },
+  confirm: CONFIRM,
+  confirm_unsure: { kind: 'confirm_unsure', waitId: 'w2' },
+  confirmed: { kind: 'confirmed', waitId: 'w2', outcome: 'sent' },
+  cancelled: { kind: 'cancelled', waitId: 'w2', reason: 'discarded' },
+  milestone: { kind: 'milestone', text: '区切り' },
+  stopped: { kind: 'stopped', text: '止めました' },
+  resumed: { kind: 'resumed' },
+  finished: { kind: 'finished', text: '終わりました' },
+  failed: { kind: 'failed', text: '返信の中身に触れた失敗の説明' },
+  consult_asked: { kind: 'consult_asked', consultId: 'c1', text: '?' },
+  consult_answered: { kind: 'consult_answered', consultId: 'c1', text: '!' },
+}
+
+test('画面に渡す形（封をした実行でも）は、どの種類も約束どおりに読める', () => {
+  assert.deepEqual(Object.keys(ONE_OF_EACH).sort(), runEventKindsFor('core').sort())
+  for (const [kind, body] of Object.entries(ONE_OF_EACH)) {
+    const consult = kind.startsWith('consult_')
+    const r = parseRunEvent({ seq: 1, at, ...(consult ? {} : { runId: 'r' }), ...body })
+    assert.ok(r.ok, kind)
+    for (const sealed of [false, true]) {
+      const seen = runEventForScreen(r.event, { version: RUN_EVENTS_VERSION, sealed })
+      if (consult) { assert.equal(seen, null, `${kind} never reaches a screen`); continue }
+      if (seen) assert.ok(parseRunEvent(seen).ok, `${kind} (sealed: ${sealed}) as the screen gets it`)
+    }
+  }
+  // Of a sealed run the run's own words never reach the screen: the core's fixed words stand in.
+  const failed = parseRunEvent({ seq: 1, at, runId: 'r', ...ONE_OF_EACH.failed })
+  assert.ok(failed.ok)
+  assert.doesNotMatch(JSON.stringify(runEventForScreen(failed.event, { version: 1, sealed: true })), /返信の中身/)
+  const draft = parseRunEvent({ seq: 1, at, runId: 'r', ...ONE_OF_EACH.deliverable })
+  assert.ok(draft.ok)
+  assert.doesNotMatch(JSON.stringify(runEventForScreen(draft.event, { version: 1, sealed: true })), /本文/)
+})
+
+test('送ったか分からないまま終われない・待ちの番号が違う結果では閉じない・相談は1問ずつ・穴のある並びは JSON ではない', () => {
+  const p = (...bodies: Array<Record<string, unknown>>) => runEventsProblems(stream('r', ...bodies))
+  assert.deepEqual(p(STARTED, CONFIRM, { kind: 'confirm_unsure', waitId: 'w2' }, { kind: 'failed', text: 'x' }), ['4 番目（failed）: 送ったか分からないまま（w2）終わっています。結果が分かるまで止まります'])
+  assert.deepEqual(p(STARTED, CONFIRM, { kind: 'confirmed', waitId: 'w9', outcome: 'sent' }, { kind: 'failed', text: 'x' }), ['3 番目（confirmed）: 開いている確かめ（w9）がありません'])
+  assert.deepEqual(p(STARTED, ASK, { kind: 'answered', waitId: 'w9', choice: 'a' }, { kind: 'failed', text: 'x' }), ['3 番目（answered）: 開いている問い（w9）がありません'])
+  assert.deepEqual(runEventsProblems(stream(undefined, { kind: 'consult_asked', consultId: 'c1', text: '?' }, { kind: 'consult_asked', consultId: 'c2', text: '?' })), ['2 番目（consult_asked）: 前の相談（c1）にまだ答えていません'])
+  const holes = [1, 2, 3]
+  delete holes[1]
+  assert.equal(parseRunEvent({ kind: 'show', seq: 1, at, runId: 'r', shape: 'cards', data: holes }).ok, false)
+})
+
+test('新しい種類で実行を終わらせない・操作の断りや封の言葉を変えない', () => {
+  const next = RUN_EVENTS_VERSION + 1
+  assert.deepEqual(breaksOf(c => { c.kinds.expired = { since: next, writer: 'server', toScreen: true, ends: true, about: '', fields: {} } as never; c.version = next }), [`expired: a new kind may not end a run; readers of ${RUN_EVENTS_VERSION} would never see it end`])
+  assert.deepEqual(breaksOf(c => { (c.ops['runs.answer'] as unknown as { refusals: string[] }).refusals.pop() }), ['op runs.answer: refusals changed'])
+  assert.deepEqual(breaksOf(c => { (c.kinds.failed as unknown as { sealedWords: Record<string, string> }).sealedWords.text = '本文' }), ['failed: sealedWords changed'])
 })
