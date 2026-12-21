@@ -455,6 +455,9 @@ jobs:
       # (The private FDE cost plugin is not cloned here: this public repository's token cannot read it.)
       - run: node bin/acb-kit.mjs test sample-acb-only/sample-time-sheet@0.1.0
         working-directory: plugin-kit
+      # One work from end to end (the AI proposes, a person says OK once): its cases on a test company.
+      - run: node bin/acb-kit.mjs test sample-flow/sample-voices@0.1.0
+        working-directory: plugin-kit
       # 業務の関数: the samples' compute steps as function tests (no server), then the function sample's cases on a test
       # company (the server's sandbox computes the same answers).
       - run: |
