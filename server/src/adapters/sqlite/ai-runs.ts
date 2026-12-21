@@ -116,7 +116,7 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
         .run(companyId, o.runId, o.key, o.fingerprint, o.kind, o.state, o.generation, o.refKind, o.refId, o.status, o.reconciledBy, o.createdAt, o.updatedAt)
         .changes === 1
     },
-    updateOperation(runId, key, from, change, at) {
+    updateOperation(runId, key, from, change, at, ofGeneration) {
       const sets: string[] = []
       const values: unknown[] = []
       for (const [name, value] of Object.entries(change)) {
@@ -126,11 +126,12 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
         values.push(value)
       }
       return conn.prepare(`UPDATE ai_run_operations SET ${[...sets, 'updated_at = ?'].join(', ')}
-        WHERE company_id = ? AND run_id = ? AND key = ? AND state IN (SELECT value FROM json_each(?))`)
-        .run(...values, at, companyId, runId, key, JSON.stringify(from)).changes === 1
+        WHERE company_id = ? AND run_id = ? AND key = ? AND state IN (SELECT value FROM json_each(?)) AND (? IS NULL OR generation = ?)`)
+        .run(...values, at, companyId, runId, key, JSON.stringify(from), ofGeneration ?? null, ofGeneration ?? null).changes === 1
     },
-    deleteOperation(runId, key, state) {
-      return conn.prepare('DELETE FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ? AND state = ?').run(companyId, runId, key, state).changes === 1
+    deleteOperation(runId, key, state, ofGeneration) {
+      return conn.prepare('DELETE FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ? AND state = ? AND generation = ?')
+        .run(companyId, runId, key, state, ofGeneration).changes === 1
     },
 
     appendEvent(e) {

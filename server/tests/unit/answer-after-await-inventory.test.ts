@@ -135,7 +135,7 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
   })
 
   it('every place that keeps a done write apart from a refused answer is listed', () => {
-    const USES = /effect: \{ state|outcome\.effect|answer\.effect|noteEffect/
+    const USES = /WriteEffect\.|outcome\.effect|answer\.effect|noteEffect/
     const using = files().filter(f => USES.test(text(f)))
     expect(using.filter(f => !(f in EFFECTS)), 'a write answered as missing must keep its key: list it with how').toEqual([])
     expect(Object.keys(EFFECTS).filter(f => !using.includes(f))).toEqual([])
