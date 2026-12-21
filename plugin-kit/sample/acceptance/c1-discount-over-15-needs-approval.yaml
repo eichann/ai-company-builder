@@ -1,0 +1,8 @@
+name: 値引きが15%を超えたら部長の承認、10%超で100万円以上なら課長、それ以外は承認なし
+kind: example
+why: 値引きの承認の要否を、だれが（人も AI も）聞いても同じ表で答えること
+steps:
+  - { as: u-tamura, compute: discount_approval, input: { discount_rate: 16, amount: 500000 }, expect: { answer: { needs_approval: true, approver: 部長 } } }
+  - { as: u-tamura, compute: discount_approval, input: { discount_rate: 15, amount: 1200000 }, expect: { answer: { needs_approval: true, approver: 課長 } } }
+  - { as: u-tamura, compute: discount_approval, input: { discount_rate: 15, amount: 999999 }, expect: { answer: { needs_approval: false, approver: "" } } }
+  - { as: u-tamura, compute: discount_approval, input: { discount_rate: 5 }, expect: { answer: { needs_approval: false, approver: "" } } }
