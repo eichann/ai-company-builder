@@ -172,7 +172,8 @@ export function createFindings(types: Record<string, TypeDefinition>): Finding[]
     // Records that are files are never made through the server's create.
     if (t.storage === 'file') continue
     const actions = Object.values(t.actions)
-    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => a.who.every(isChosen))
+    // Whoever else may do it (`ok_from`, `who_fallback`) counts too.
+    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => [...a.who, ...(a.okFrom ?? []), ...(a.whoFallback ?? [])].every(isChosen))
     const fields = Object.entries(t.fields).filter(([f, d]) => d.source === 'server' && !d.money && !d.onCreate
       && onlyChosen(actions.filter(a => Object.prototype.hasOwnProperty.call(a.args, f)))).map(([f]) => f)
     if (fields.length > 0) {

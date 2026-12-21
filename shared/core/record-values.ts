@@ -13,7 +13,7 @@ export const LONG_TEXT_MAX = 5000
 
 /** The refusal of a create that gives a field marked `on_create: refuse` (the server's engine and the kit's practice company answer the same). */
 export const notOnCreate = (f: Pick<FieldDef, 'label'>): { error: string; code: string } =>
-  ({ error: `「${f.label}」は、作る時には入れられません。作った後に、決められた人が入れます`, code: 'FIELD_NOT_ON_CREATE' })
+  ({ error: `「${f.label}」は、作る時には入れられません。この欄を入れずに、もう一度作ってください`, code: 'FIELD_NOT_ON_CREATE' })
 
 /**
  * A value for the field `f` (its kind, its choices, its money mark), or an error text. A money field (`money: true`) takes

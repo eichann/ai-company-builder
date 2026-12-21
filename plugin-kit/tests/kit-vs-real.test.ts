@@ -206,7 +206,7 @@ test('記録の操作：下見と本物で、答えも、操作の後の記録�
 const entry = (rest: Record<string, unknown> = {}) => ({ type: 'work_entry', title: '打ち合わせ', requestId: 'req-kvr-00001', links: { job: 'job-000001' }, ...rest })
 const CREATES: Array<Record<string, unknown>> = [
   entry({ title: '  ' }), entry({ fields: { hours: '3' } }), entry({ fields: { member: 'u-nobody' } }), entry({ fields: { work_date: '2026-02-31' } }), entry({ fields: { memo: 'x'.repeat(501) } }),
-  entry({ fields: { detail: 'x' } }), entry({ links: { job: 'job-999999' } }), entry({ folder: '営業部' }),
+  entry({ fields: { detail: 'x' } }), entry({ fields: { checked_by: 'u-aoyama' } }), entry({ links: { job: 'job-999999' } }), entry({ folder: '営業部' }),
   entry({ fields: { member: 'u-aoyama', hours: 1, memo: null } }), entry({ fields: { member: 'u-aoyama', hours: 2 } }),
 ]
 

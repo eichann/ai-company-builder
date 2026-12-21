@@ -634,6 +634,7 @@ describe('作る時に入れられない欄（on_create: refuse）は、どの�
   })
 
   it('作った後は、型の操作で入れられる', async () => {
+    await markNotOnCreate(CO, 'stage')
     const made = services.recordEngine.create(member, { kind: 'human' }, body({}))
     const r = await bridge(member, 'records.act', { recordId: made.value.record.id, action: 'pick_stage', expectedVersion: 1, args: { stage: 'quote' } })
     expect(r.ok, JSON.stringify(r)).toBe(true)

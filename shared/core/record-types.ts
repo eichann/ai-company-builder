@@ -195,8 +195,7 @@ export interface FieldDef {
   money?: true
   /**
    * YAML `on_create: refuse` (source server): the field is never given when a record is made — by a screen, the core's
-   * screens, an AI or a direct call — so only what sets it later (a type's action, under its `who`) decides it. A `who`
-   * guards changes only: without this mark anyone who may make a record writes any field on it. What the server fills
+   * screens, an AI or a direct call — so only what sets it later (a type's action, under its `who`) decides it. What the server fills
    * itself (a まとまり's 責任者, who asked) and what its services copy from an outside system are not calls and stay.
    * Absent = may be given (left out, so stored definitions compare equal); taking it away is a breaking change.
    */
