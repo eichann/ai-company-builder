@@ -37,6 +37,25 @@ settings:
   reply_within: { label: 返事の目安, kind: duration, default: 1d, min: 1h, max: 14d }
   amount_approver: { label: 金額を承認する人, kind: role, default: sales_manager }
 
+# 業務の関数（表）: 値引きの承認の要否。15%を超えたら部長、10%を超えて金額が100万円以上なら課長。
+# 画面・横の相談の AI・外の AI が同じ答えを出し、確定の時はサーバーが計算し直す。
+compute:
+  discount_approval:
+    label: 値引きの承認の要否
+    input:
+      discount_rate: { kind: number, label: 値引き率（%） }
+      amount: { kind: number, label: 金額（円） }
+    output:
+      needs_approval: { kind: boolean }
+      approver: { kind: text }
+    table:
+      rows:
+        - when: { discount_rate: { gt: 15 } }
+          then: { needs_approval: true, approver: 部長 }
+        - when: { discount_rate: { gt: 10 }, amount: { gte: 1000000 } }
+          then: { needs_approval: true, approver: 課長 }
+      otherwise: { needs_approval: false, approver: "" }
+
 steps:
   reflect_meeting:
     label: 打ち合わせの中身を案件に反映する
@@ -52,7 +71,7 @@ steps:
     tools: [records, plugin_operations, files_read, files_write]
 
 ui:
-  bridge: 1
+  bridge: 3
   tab: { label: 案件, icon: Briefcase, entry: ui/index.html }
   record_sections:
     - { type: deal, label: 案件の進み, entry: ui/deal.html }

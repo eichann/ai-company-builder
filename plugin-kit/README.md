@@ -129,6 +129,8 @@ compute:
 - **確定**: 画面で見せた答えに従って記録を変える・作る・承認をお願いする時は、`records.act`・`records.create`・`approvals.request` に
   `computed: { name, input, answer }`（見せた答え）を添えます。サーバーが同じ関数をもう一度計算し、違えば何もせず `COMPUTE_CHANGED` で止まります（画面は `compute.run` で今の答えを出し直します）。
   同じなら、その答えを変えた・作った記録や承認のお願いと一緒に残します。
+- **見本**: 表は `sample/sample-corporate-sales@0.1.0` の `discount_approval`（割引15%超は部長の承認）、関数は
+  `sample-mentor/sample-mentor-match@0.1.0` の `mentor_candidates`（メンターの候補を点数順に。デモの HTML の中でも計算します）。
 - **テスト**は受け入れのケースに書きます。`- { as: 人, compute: 関数の名前, input: { … }, expect: { answer: { … } } }`。
   `acb-kit compute <版のフォルダ>` はサーバーなしで compute の手順だけを動かし（関数のテスト）、`acb-kit test` は同じ手順をテスト会社で動かします。
 
