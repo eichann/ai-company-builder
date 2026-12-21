@@ -101,9 +101,7 @@ const BAD: Record<string, string> = {
   '会社の状態から承認済みへ': companyApproval(t => t.replace('states: [pending, approved, sent_back, stale, withdrawn, failed]', 'states: [pending, approved, sent_back, stale, withdrawn, failed, on_hold]')
     .replace('---\n# 承認のお願い', 'actions:\n  resume: { label: 再開, from: [on_hold], to: approved, who: [assignee] }\n---\n# 承認のお願い')),
 }
-const GOOD = companyApproval(t => t.replace('  skill_destination:', '  memo:                { label: メモ, kind: long_text, source: server }\n  skill_destination:')
-  .replace('states: [pending, approved, sent_back, stale, withdrawn, failed]', 'states: [pending, approved, sent_back, stale, withdrawn, failed, on_hold]')
-  .replace('---\n# 承認のお願い', 'actions:\n  hold: { label: 保留にする, from: [on_hold], to: on_hold, who: [assignee] }\n---\n# 承認のお願い'))
+const GOOD = companyApproval(t => t.replace('  skill_destination:', '  x_memo:              { label: メモ, kind: long_text, source: server }\n  skill_destination:'))
 
 describe('承認のお願いの型は、会社やプラグインが広げても、始まりと承認済みへの動きは本体のまま', () => {
   it('始まりは承認の遷移の表と同じ一つ（本体の型・作る係・表が同じ「承認待ち」を指し、そこからは承認も差し戻しもできる）', () => {
@@ -127,7 +125,7 @@ describe('承認のお願いの型は、会社やプラグインが広げても�
       expect(problem?.detail, what).toMatch(/承認のお願い/)
     }
     sync('a', { '.acb/types/approval.md': GOOD })
-    expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.version).toBe(99)
+    expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.fields.x_memo).toBeDefined()
     // A request is still made 承認待ち under the company's extension.
     const made = askApproval('a')
     expect(made.ok && source.forCompany('a').records.states([made.record.id])[0]?.state).toBe('pending')
@@ -195,7 +193,8 @@ describe('承認のお願いの型は、会社やプラグインが広げても�
     const def = parseTypeFile('approval', BAD['最初の状態が承認済み'])
     if (!def.ok) throw new Error('unreadable')
     source.forCompany('a').records.insertTypeVersion({ name: 'approval', version: 99, definition: JSON.stringify(def.definition), source: 'file', commitSha: null, createdAt: TS })
-    expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.initial).toBe('approved')
+    // The core's part in force is the core's, whatever the stored file said (core-type-extension.ts).
+    expect(currentTypes(source.forCompany('a').records).get('approval')?.definition.initial).toBe('pending')
     const made = askApproval('a')
     expect(made.ok && source.forCompany('a').records.states([made.record.id])[0]?.state).toBe('pending')
   })

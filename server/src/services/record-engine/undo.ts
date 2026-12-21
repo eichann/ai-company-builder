@@ -201,6 +201,8 @@ export function undoing(ctx: EngineContext) {
           nextLinks = withLinkTargets(row.id, nextLinks ?? currentLinks, l.name, l.target, targets, target.actorId)
         } else nextFields[c.field] = c.after
       }
+      // A state the type no longer has (one a company had added to a core type): nothing could move the record from there.
+      if (def && nextState !== null && nextState !== now.state && !def.states.includes(nextState)) return conflict('前の状態は今は使われていないため、この変更は取り消せません', 'NOT_UNDOABLE')
       // The member's AI never hands a record to someone else by taking a change back either (independent review of the
       // U4 follow-up: an undo of the member's own 担当を替える put it back on the former assignee, who was told): a person
       // field the undo would set to another member than now, not the member themself, is the member's press on screen.
