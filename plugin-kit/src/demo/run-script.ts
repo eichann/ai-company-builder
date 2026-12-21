@@ -210,6 +210,8 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
       for (const k of Object.keys(v)) if (!['label', 'sealed', 'events'].includes(k)) problems.push(`${rel}: 「${k}」は実行の台本の項目にありません（label・sealed・events）`)
       const ctx: Ctx = { loaded, dir: dirname(path), file: rel, out: problems, sources, deliverables: 0, drafts: 0, recordType: decl.for.type }
       const script: RunScript = { step, label: str(v.label) ?? decl.label, ...(v.sealed === true ? { sealed: true } : {}), items: itemsOf(ctx, v.events, rel) }
+      // A sealed run's question is answered in the core's own place, which the demo does not have yet: it would wait forever.
+      if (script.sealed && JSON.stringify(script.items).includes('"kind":"ask"')) problems.push(`${rel}: 封をした実行（sealed: true）には、まだ ask を書けません（画面からは答えられず、本体の答える場所がデモにまだ無いため）`)
       const record = loaded.data.records.find(r => r.type === decl.for.type)
       if (problems.length === 0) problems.push(...pathProblems(script, record?.id ?? `${decl.for.type}-000000`).map(p => `${rel}: ${p}`))
       runs.push(script)

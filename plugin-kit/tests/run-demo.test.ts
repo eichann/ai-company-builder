@@ -78,6 +78,10 @@ test('実行の台本は plugin.yaml の手順にだけ書け、どの答えの�
   has(await problems(variant('runs/topic.yaml', t => t.replace('      t3:\n', '      t3:\n        - ask: 答えようのない問い\n          choices: {}\n'))), /選ぶものも書く欄もない問いです/)
 })
 
+test('封をした実行（メールを読む実行）には、まだ問いを書けない（画面からは答えられず、デモに本体の答える場所が無い）', async () => {
+  has(await problems(variant('runs/topic.yaml', t => t.replace('label: ネタを決める', 'label: ネタを決める\nsealed: true'))), /封をした実行（sealed: true）には、まだ ask を書けません/)
+})
+
 test('送る窓の中身にも、見本にない本物らしい連絡先は入れられない', async () => {
   has(await problems(variant('runs/expert.yaml', t => t.replace('to: ichiro@example.com', 'to: ichiro@mihon-real.co.jp'))), /見本にないメールアドレス「ichiro@mihon-real\.co\.jp」/)
 })

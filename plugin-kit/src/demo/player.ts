@@ -59,6 +59,8 @@ const notes: Note[] = []
 let onPressed: (() => void) | null = null
 /** The screen's document has loaded (told by the frame itself: the frame's first empty page never says so). */
 let onFrameReady: (() => void) | null = null
+/** Sheet presses the viewer made ahead of the script (the next sheet step takes them as its own). */
+const ahead: string[] = []
 /** The sheet open now (one at a time, as in the app). */
 let sheet: SheetRequest | null = null
 let sheetOpenedAt = 0
@@ -71,8 +73,8 @@ function newPlayer() {
   return createRunPlayer(data.runs, {
     now: () => Date.now(),
     // The AI's change, as the person whose PC runs it (the step's viewer), with the AI as the actor.
-    act: async (recordId, act) => {
-      const member = world.memberOf(bridge.viewer)
+    act: async (recordId, act, by) => {
+      const member = world.memberOf(by)
       const got = member && world.get(member, recordId)
       if (!member || !got || !got.ok) return `記録「${recordId}」がありません`
       const r = await world.act(member, { kind: 'ai' }, recordId, act.action, { expectedVersion: got.value.record.version, ...(act.args ? { args: act.args } : {}), ...(act.note ? { note: act.note } : {}) })
@@ -144,8 +146,15 @@ function markSheet() {
   b?.setAttribute('data-acb-demo-target', '')
 }
 
+/** Sheets of runs whose owner is not the one looking now: shown when they look again (a sheet is its owner's alone). */
+const waiting: SheetRequest[] = []
+
 function openSheet(request: SheetRequest) {
   if (sheet && sheet.waitId === request.waitId && sheet.runId === request.runId) return
+  if (request.by !== bridge.viewer || sheet) {
+    if (!waiting.some(w => w.runId === request.runId && w.waitId === request.waitId)) waiting.push(request)
+    return
+  }
   sheet = request
   sheetOpenedAt = Date.now()
   const c = request.sheet && fill(request.runId, request.sheet)
@@ -185,13 +194,23 @@ function closeSheet() {
   frame.inert = false
 }
 
+/** A waiting sheet of the one looking now, if any (after a sheet closed or the viewer changed). */
+function nextSheet() {
+  if (sheet) return
+  const i = waiting.findIndex(w => w.by === bridge.viewer)
+  if (i >= 0) openSheet(waiting.splice(i, 1)[0])
+}
+
 async function settleSheet(outcome: 'done' | 'discarded') {
   const s = sheet
   if (!s) return
   const press = data.steps[index]?.press
   const label = outcome === 'done' ? (s.action === 'approve' ? '承認する' : '送る') : 'この下書きを捨てる'
   if (press && 'sheet' in press && press.sheet === label && !pressed) { pressed = true; onPressed?.() }
+  // Pressed ahead of the script (in a step that does not press the sheet): the next sheet step counts it as done.
+  else if (!(press && 'sheet' in press)) ahead.push(label)
   closeSheet()
+  setTimeout(nextSheet, 0)
   await player.settle(s.runId, s.waitId, outcome === 'discarded' ? 'discarded' : s.action === 'approve' ? 'approved' : 'sent')
 }
 
@@ -288,6 +307,7 @@ async function enter(i: number) {
   broken = false
   onPressed = () => { void afterPress(step, token) }
   bridge.viewAs(step.as)
+  nextSheet()
   $('step-count').textContent = `${i + 1} / ${data.steps.length}`
   $('step-title').textContent = step.title
   $('step-say').textContent = step.say
@@ -312,6 +332,9 @@ async function enter(i: number) {
     if (problem) { setStatus('ng', `AI の出力（記録）が、いまの見本に当てはまりません: ${problem}`); showFrame(step, token); return }
   }
   if (reuse) { readyFor = token; void opened(step, token) } else showFrame(step, token)
+  // The viewer already pressed this step's sheet button in an earlier step: it is done.
+  const sp = step.press
+  if (sp && 'sheet' in sp && ahead[0] === sp.sheet) { ahead.shift(); pressed = true; onPressed?.() }
 }
 
 /** The step's screen is there: mark its button, check what it shows. */
@@ -402,6 +425,8 @@ function finish() {
 
 function restart() {
   closeSheet()
+  waiting.length = 0
+  ahead.length = 0
   world = newWorld()
   player = newPlayer()
   bridge = createFakeBridge(world, { runs: player })

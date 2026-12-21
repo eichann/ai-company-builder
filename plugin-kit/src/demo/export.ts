@@ -185,6 +185,8 @@ textarea{width:100%;min-height:72px;font:inherit;padding:6px;border-radius:6px;b
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 @media (max-width:760px){.layout{grid-template-columns:1fr}.frame-wrap,iframe{min-height:70vh}}
 .layout.with-consult{grid-template-columns:minmax(260px,300px) 1fr minmax(260px,320px)}
+@media (max-width:1100px){.layout.with-consult{grid-template-columns:minmax(260px,320px) 1fr}#consult{grid-column:1 / -1;max-height:none}}
+@media (max-width:760px){.layout.with-consult{grid-template-columns:1fr}}
 .layout.runs .frame-wrap,.layout.runs iframe{min-height:calc(100vh - 82px)}
 #consult{display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 82px)}
 #consult h2{display:flex;align-items:center;gap:8px}

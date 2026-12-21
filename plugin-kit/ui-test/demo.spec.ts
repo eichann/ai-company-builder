@@ -114,6 +114,29 @@ test('AI の実行: 送る前の確かめは画面の外の本体の窓に出て
   expect(requests).toEqual([])
 })
 
+test('AI の実行: 見る人が台本より先に窓で送っても、次の窓の手順はそれを自分の分として進み、最後まで行ける', async ({ page }) => {
+  const at = read.ok ? read.script.steps.findIndex(s => s.press && 'sheet' in s.press) : -1
+  test.skip(at < 1, '台本に、前の手順のあとで本体の確かめの窓を押す手順がありません')
+  const { requests, errors } = await openDemo(page)
+  for (let i = 0; i < at; i++) {
+    await stepIs(page, i)
+    if (i < at - 1) await page.getByRole('button', { name: '次へ' }).click()
+  }
+  // Still on the step before: the viewer presses its own button, the run goes on to the send and the sheet opens by
+  // itself — and the viewer presses the sheet's button ahead of the script.
+  await page.frameLocator('#frame').locator('[data-acb-demo-target]').click()
+  await expect(page.locator('#sheet-wrap')).toBeVisible({ timeout: settleMs })
+  await expect(page.locator('#sheet-go')).toBeEnabled()
+  await page.locator('#sheet-go').click()
+  for (let i = at - 1; i < steps; i++) {
+    await stepIs(page, i)
+    await page.getByRole('button', { name: i === steps - 1 ? 'おしまい' : '次へ' }).click()
+  }
+  await expect(page.locator('#step-title')).toHaveText('おしまい', { timeout: settleMs })
+  expect(errors).toEqual([])
+  expect(requests).toEqual([])
+})
+
 test('横の相談は、台本に書いた答えだけを、画面の横に出す', async ({ page }) => {
   test.skip(!read.ok || read.script.consult.length === 0, '台本に consult がありません')
   await openDemo(page)
