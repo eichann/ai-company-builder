@@ -1475,9 +1475,10 @@
                   "properties": {
                     "confirm": { "type": "boolean" },
                     "drop": { "type": "boolean" },
-                    "stop": { "type": "boolean" }
+                    "stop": { "type": "boolean" },
+                    "toCloud": { "type": "boolean" }
                   },
-                  "required": ["confirm", "drop", "stop"]
+                  "required": ["confirm", "drop", "stop", "toCloud"]
                 },
                 "checkerId": { "type": "string" },
                 "cloud": {
@@ -1624,9 +1625,10 @@
             "properties": {
               "confirm": { "type": "boolean" },
               "drop": { "type": "boolean" },
-              "stop": { "type": "boolean" }
+              "stop": { "type": "boolean" },
+              "toCloud": { "type": "boolean" }
             },
-            "required": ["confirm", "drop", "stop"]
+            "required": ["confirm", "drop", "stop", "toCloud"]
           },
           "checkerId": { "type": "string" },
           "cloud": {
@@ -1758,9 +1760,10 @@
             "properties": {
               "confirm": { "type": "boolean" },
               "drop": { "type": "boolean" },
-              "stop": { "type": "boolean" }
+              "stop": { "type": "boolean" },
+              "toCloud": { "type": "boolean" }
             },
-            "required": ["confirm", "drop", "stop"]
+            "required": ["confirm", "drop", "stop", "toCloud"]
           },
           "checkerId": { "type": "string" },
           "cloud": {
@@ -1884,9 +1887,10 @@
             "properties": {
               "confirm": { "type": "boolean" },
               "drop": { "type": "boolean" },
-              "stop": { "type": "boolean" }
+              "stop": { "type": "boolean" },
+              "toCloud": { "type": "boolean" }
             },
-            "required": ["confirm", "drop", "stop"]
+            "required": ["confirm", "drop", "stop", "toCloud"]
           },
           "checkerId": { "type": "string" },
           "cloud": {
@@ -2005,9 +2009,10 @@
             "properties": {
               "confirm": { "type": "boolean" },
               "drop": { "type": "boolean" },
-              "stop": { "type": "boolean" }
+              "stop": { "type": "boolean" },
+              "toCloud": { "type": "boolean" }
             },
-            "required": ["confirm", "drop", "stop"]
+            "required": ["confirm", "drop", "stop", "toCloud"]
           },
           "checkerId": { "type": "string" },
           "cloud": {
