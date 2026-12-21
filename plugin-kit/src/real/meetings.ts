@@ -7,9 +7,11 @@
  * Google is there only while the company is made: afterwards the company's Google is turned off, so the server never
  * looks for it again (world.ts restarts it without the practice address).
  */
+import { writeFileSync } from 'node:fs'
 import type { SampleData, SampleRecord } from '../sample-data'
 import { MEETING_TYPE } from '../sample-data'
 import { client, must, type Req, type Session } from './api'
+import { startGoogle } from './processes'
 
 const DAY = 86_400_000
 /** The server looks for meetings of the last 3 days: the oldest a test company's can be. */
@@ -24,7 +26,7 @@ const WAYS: Record<string, ReadonlyArray<'ask' | 'start' | 'finish' | 'fail' | '
   arrived: [], skipped: ['skip'], received: ['ask'], reading: ['ask', 'start'], read: ['ask', 'start', 'finish'], failed: ['ask', 'start', 'fail'],
 }
 
-interface Planned { rec: SampleRecord; attendees: string[]; reader: string; start: string; end: string; daysAgo: number; bundle: string | null }
+export interface Planned { rec: SampleRecord; attendees: string[]; reader: string; start: string; end: string; daysAgo: number; bundle: string | null }
 
 /** Each meeting with who reads it and when it was held (its own minute, by which it is found again). */
 function plan(data: SampleData, nowMs: number): Planned[] {
@@ -87,6 +89,13 @@ export function practiceGoogle(data: SampleData, nowMs: number, base: string) {
       mails: [],
     },
   }
+}
+
+/** The practice Google, started from `file` with the sample's meetings in it. */
+export async function startPracticeGoogle(data: SampleData, base: string, file: string) {
+  const { seed, env, meetings } = practiceGoogle(data, Date.now(), base)
+  writeFileSync(file, JSON.stringify(seed), { mode: 0o600 })
+  return Object.assign(await startGoogle(file, env), { meetings })
 }
 
 export interface MeetingsInput {

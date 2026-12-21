@@ -17,10 +17,10 @@ import { basename, join, resolve } from 'node:path'
 import { reaches } from '../contract'
 import { client, must, signIn, type Req, type Session } from './api'
 import { importedTitleProblems, importedTypesOf, loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
-import { CORE, freePort, startGoogle, startServer, startSink, type Running } from './processes'
+import { CORE, freePort, startServer, startSink, type Running } from './processes'
 import { checkFolder } from '../checker'
 import { MEETING_TYPE, typesWithCore } from '../sample-data'
-import { makeMeetings, meetingProblems, practiceGoogle } from './meetings'
+import { makeMeetings, meetingProblems, startPracticeGoogle, type Planned } from './meetings'
 
 /** The folders the mapping places records in (`visible_to_folder`). */
 function foldersOf(mappingText: string | null): string[] {
@@ -141,7 +141,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   let sinkProc: (Running & { url: string }) | null = null
   let serverProc: Running | null = null
   /** Only until the company is made (meetings.ts). */
-  let googleProc: (Running & { url: string }) | null = null
+  let googleProc: (Running & { url: string; meetings: Planned[] }) | null = null
   /** Every connection refused off this machine, over every start of the server (a restart keeps them). */
   const refused: string[] = []
   const takeRefused = () => {
@@ -198,15 +198,10 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const notes: string[] = []
   const accounts: SeedInput['accounts'] = []
   let ids: Awaited<ReturnType<typeof seedCompany>> | undefined
-  const google = fixture.data.records.some(r => r.type === MEETING_TYPE) ? practiceGoogle(fixture.data, Date.now(), base) : null
   try {
-    if (google) {
-      const file = join(dirs.secrets, 'google-seed.json')
-      writeFileSync(file, JSON.stringify(google.seed), { mode: 0o600 })
-      googleProc = await startGoogle(file, google.env)
-    }
+    if (fixture.data.records.some(r => r.type === MEETING_TYPE)) googleProc = await startPracticeGoogle(fixture.data, base, join(dirs.secrets, 'google-seed.json'))
     await startAll()
-    ids = await seedCompany({ google: google && googleProc ? { url: googleProc.url, meetings: google.meetings } : null, base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
+    ids = await seedCompany({ google: googleProc, base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
     await restart(false)
     writeFileSync(join(dirs.secrets, 'accounts.json'), JSON.stringify(accounts, null, 2), { mode: 0o600 })
   } catch (err) {
@@ -263,7 +258,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
 
 interface SeedInput {
   /** The practice Google holding the sample's meetings (absent: the sample has none). */
-  google: { url: string; meetings: ReturnType<typeof practiceGoogle>['meetings'] } | null
+  google: { url: string; meetings: Planned[] } | null
   base: string
   /** The shelf's packages (`<id>@<version>`), waited for before the first install. */
   shelf: string[]
