@@ -15,8 +15,8 @@
  * the fake answers it.
  */
 import {
-  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
-  type HandedCreate, type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
+  BRIDGE_ERROR, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeVersionOf, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  COMPUTE_LIMITS, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
 
@@ -37,7 +37,10 @@ type Fields = ReadonlySet<string> | null
 interface GateContext {
   world: World; member: Member; actor: Actor; pluginTypes: Set<string>; fieldsOf: (type: string) => Fields; narrowed: boolean; pluginId: string
   creates: ReadonlyMap<string, HandedCreate>
+  runFunction: RunFunction | null
 }
+/** Runs a 業務の関数's file on its values and rows (the kit's QuickJS in Node, the page's own script in the demo). */
+export type RunFunction = (c: PluginCompute, input: Record<string, unknown> | undefined, rows: ComputeRows) => Promise<ComputeRun>
 
 /** A record as the screen gets it: its own facts, and only the handed fields (server: operations/handed.ts). */
 const handed = (r: RecordSummary, fields: Fields): RecordSummary =>
@@ -65,6 +68,46 @@ function handedRows(ctx: GateContext, a: Record<string, unknown>, also: readonly
   return r.ok ? { ok: true, value: { rows: r.value.records.map(x => handed(x, fields)), complete: r.value.complete } } : r
 }
 
+/**
+ * The plugin's 業務の関数 `name` on the person's values and, for a function, the records of its `reads` they read
+ * now, as handed (door.ts `computeNow`).
+ */
+async function computeAt(ctx: GateContext, name: unknown, input: unknown): Promise<Outcome<{ c: PluginCompute; answer: Record<string, unknown> }>> {
+  const c = typeof name === 'string' && ctx.world.manifest.compute ? own(ctx.world.manifest.compute, name) : undefined
+  if (!c) return refused()
+  const problem = computeInputProblem(c, input)
+  if (problem !== null) return { ok: false, kind: 'bad-request', body: { error: problem, code: 'COMPUTE_INPUT' } }
+  const values = input as Record<string, unknown> | undefined
+  if (c.rule.kind === 'table') return { ok: true, value: { c, answer: runTable(c.rule, computeInputOf(c, values)) } }
+  if (ctx.runFunction === null) return refused()
+  const rows: ComputeRows = {}
+  for (const type of c.reads) {
+    const r = handedRows(ctx, { type }, [])
+    if (!r.ok) return refused()
+    if (!r.value.complete || r.value.rows.length > COMPUTE_LIMITS.rowsPerType) {
+      return { ok: false, kind: 'conflict', body: { error: `読む記録が多すぎます（1つの型につき ${COMPUTE_LIMITS.rowsPerType} 件まで）`, code: 'COMPUTE_TOO_MANY' } }
+    }
+    rows[type] = r.value.rows.map(x => ({ id: x.id, title: x.title, state: x.state, fields: { ...x.fields } }))
+  }
+  const ran = await ctx.runFunction(c, values, rows)
+  return ran.ok ? { ok: true, value: { c, answer: ran.answer } } : { ok: false, kind: 'conflict', body: { error: ran.message, code: 'COMPUTE_FAILED' } }
+}
+/** A confirmation riding on an action, a create or a request (door.ts `confirm`): computed again, the same, or stop. */
+async function confirmAt(ctx: GateContext, computed: unknown): Promise<Refusal | null> {
+  if (computed === undefined) return null
+  if (!isObj(computed)) return refused()
+  const { name, input, answer, ...rest } = computed
+  if (Object.keys(rest).length > 0 || answer === undefined) return refused()
+  const now = await computeAt(ctx, name, input)
+  if (!now.ok) return now
+  let same = false
+  try { same = canonicalJson(answer) === canonicalJson(now.value.answer) } catch { same = false }
+  return same ? null : {
+    ok: false, kind: 'conflict',
+    body: { error: `「${now.value.c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, code: 'COMPUTE_CHANGED' },
+  }
+}
+
 const GATE: Record<PluginBridgeOp, Handler> = {
   'records.query': (ctx, a) => {
     if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => !QUERY_KEYS.has(k))) return refused()
@@ -88,8 +131,10 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     return { ok: true, value: { status: 200, value: { record: handed(detail.record, ctx.fieldsOf(detail.record.type)), links } } }
   },
   'records.act': async (ctx, a) => {
-    const { recordId, action, ...body } = a
+    const { recordId, action, computed, ...body } = a
     if (typeof action !== 'string' || Object.keys(body).some(k => !ACT_KEYS.has(k))) return refused()
+    const stop = await confirmAt(ctx, computed)
+    if (stop) return stop
     const detail = recordOf(ctx, recordId)
     if (!detail) return refused()
     const r = await ctx.world.act(ctx.member, ctx.actor, detail.record.id, action, body)
@@ -106,7 +151,9 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   },
   'approvals.request': async (ctx, a) => {
     const { recordId, operation, input } = a
-    if (typeof operation !== 'string' || Object.keys(a).some(k => !['recordId', 'operation', 'input'].includes(k))) return refused()
+    if (typeof operation !== 'string' || Object.keys(a).some(k => !['recordId', 'operation', 'input', 'computed'].includes(k))) return refused()
+    const stop = await confirmAt(ctx, a.computed)
+    if (stop) return stop
     if (input !== undefined && !isObj(input)) return refused()
     const use = ctx.world.manifest.uses ? own(ctx.world.manifest.uses.operations, operation) : undefined
     if (!use || !reaches(use, { from: 'plugin', by: 'person' })) return refused()
@@ -165,17 +212,13 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     return { ok: true, value: { status: 200, value: { roles } } }
   },
   // A 業務の関数 on the caller's values (door.ts `compute`): a table answers; a function is not the server's to run yet.
-  'compute.run': (ctx, a) => {
+  'compute.run': async (ctx, a) => {
     if (Object.keys(a).some(k => !COMPUTE_KEYS.has(k)) || typeof a.name !== 'string' || (a.input !== undefined && !isObj(a.input))) return refused()
-    const c = ctx.world.manifest.compute ? own(ctx.world.manifest.compute, a.name) : undefined
-    if (!c) return refused()
-    const input = a.input as Record<string, unknown> | undefined
-    const problem = computeInputProblem(c, input)
-    if (problem !== null) return { ok: false, kind: 'bad-request', body: { error: problem, code: 'COMPUTE_INPUT' } }
-    if (c.rule.kind !== 'table') return refused()
-    return { ok: true, value: { status: 200, value: { answer: runTable(c.rule, computeInputOf(c, input)) } } }
+    const r = await computeAt(ctx, a.name, a.input)
+    return r.ok ? { ok: true, value: { status: 200, value: { answer: r.value.answer } } } : r
   },
-  'records.create': (ctx, a) => {
+  'records.create': async (ctx, withComputed) => {
+    const { computed, ...a } = withComputed
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()
     const declared = ctx.creates.get(a.type)
     if (!declared) return refused()
@@ -207,6 +250,9 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const id = ctx.world.madeFor([ctx.member.userId, ctx.pluginId, a.type, a.requestId].join('\n'), a.type)
     const before = recordOf(ctx, id)
     if (before) return { ok: true, value: { status: 200, value: { record: handed(before.record, ctx.fieldsOf(a.type)), reused: true } } }
+    // As the door: a retry finds its record before anything is computed again.
+    const stop = await confirmAt(ctx, computed)
+    if (stop) return stop
     const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
     if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
     const fresh = recordOf(ctx, id)
@@ -235,7 +281,7 @@ export interface BridgeLogEntry {
   opened?: unknown
 }
 
-export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
+export function createFakeBridge(world: World, opts: { viewer?: string; runFunction?: RunFunction } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -257,7 +303,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string } = {}) {
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates, runFunction: opts.runFunction ?? null }, args)
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */

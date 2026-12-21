@@ -146,7 +146,7 @@ describe('業務の関数の宣言：表と関数を書け、直す所を日本�
       .replace('then: { needs_approval: true, approver: 課長 }', `then: { needs_approval: true, approver: 課長${extra.map(a => `, ${a}: ""`).join('')} }`)
       .replace('then: { needs_approval: true, approver: 課長 }', `then: { needs_approval: true, approver: 課長${extra.map(a => `, ${a}: ""`).join('')} }`)
       .replace('otherwise: { needs_approval: false, approver: "" }', `otherwise: { needs_approval: false, approver: ""${extra.map(a => `, ${a}: ""`).join('')} }`)
-    expect(errorsOf(big)).toEqual(['業務の関数「discount_approval」の table の 1 行目の then の答えが大きすぎます（64 KB まで）'])
+    expect(errorsOf(big)).toEqual(['業務の関数「discount_approval」の table の 1 行目の then の答えが大きすぎます（16 KB まで）'])
   })
 
   it('contract: 1 や、つなぎ先の包みには書けない', () => {
@@ -206,7 +206,7 @@ describe('関数の答え：決めた output そのもの、記録は渡した�
     expect(computeAnswerProblem(c, {}, given)).toBe('答えに「candidates」がありません')
     expect(computeAnswerProblem(c, { candidates: [{ deal: 'deal-9', score: 2, reason: 'a' }] }, given)).toBe('答えの「candidates」の 1 個目の「deal」は、渡された記録の id ではありません')
     expect(computeAnswerProblem(c, { candidates: [{ deal: 'deal-1', score: '2', reason: 'a' }] }, given)).toBe('答えの「candidates」の 1 個目の「score」は数です')
-    expect(computeAnswerProblem(c, { candidates: Array.from({ length: 501 }, () => ({ deal: 'deal-1', score: 1, reason: '' })) }, given)).toBe('答えの「candidates」は 500 個までです')
+    expect(computeAnswerProblem(c, { candidates: Array.from({ length: 201 }, () => ({ deal: 'deal-1', score: 1, reason: '' })) }, given)).toBe('答えの「candidates」は 200 個までです')
     expect(computeAnswerProblem(c, null, given)).toBe('答えは「名前: 値」の形で返してください')
   })
 })

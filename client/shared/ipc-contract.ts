@@ -681,7 +681,7 @@ export interface IpcInvokeChannels {
   /** 「もう一度」 on one of them (the server decides). */
   'jobs:retryOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string]; result: JobActionResult }
   /** 「後始末」: whether its run's outside operation was made (never starts it again). */
-  'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean]; result: JobActionResult }
+  'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string]; result: JobActionResult }
   'jobs:feedback': { args: [companyId: string, occurrenceId: string, kind: string]; result: JobFeedbackResult }
   // Member proposals (jobs.md "Member proposals" "The app (PR C)"): the chat card and 「定期の仕事」, with the member's session only.
   /** The candidate the card shows (and its proposal once submitted); null: gone or withheld. */
@@ -769,7 +769,7 @@ export interface IpcInvokeChannels {
   'tasks:suggestTags': { args: [companyId: string, title: string, tagsInUse: string[]]; result: TagSuggestions }
   'tasks:retryRun': { args: [companyId: string, runId: string]; result: TaskWriteResult }
   /** What the member found in the outside system about an operation whose result was unknown. */
-  'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean]; result: TaskWriteResult }
+  'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean, seen?: string]; result: TaskWriteResult }
   /** 「取り消す」 right after the member's own action: the ledger's undo of that version (the server checks the actor and later changes). */
   /** A link between records set later (a `one` link such as bundle is replaced) or taken off; the server decides. */
   /** 「新しい〇〇にする」: a new 案件・プロジェクト of the department's kind, the member its 責任者 (the server decides). */

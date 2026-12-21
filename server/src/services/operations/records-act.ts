@@ -12,7 +12,7 @@ export default operation({
   source: 'records',
   kind: 'declared-action',
   surfaces: ['bridge'],
-  input: z.object({ recordId: z.string(), action: z.string(), expectedVersion: any, note: any, args: any, links: any, decision: any }).strict(),
+  input: z.object({ recordId: z.string(), action: z.string(), expectedVersion: any, note: any, args: any, links: any, decision: any, computed: any }).strict(),
   output: { status: 200, shape: '{ record, entry }' },
   run: (tools, { recordId, action, ...body }) => tools.act(recordId, action, body),
 })

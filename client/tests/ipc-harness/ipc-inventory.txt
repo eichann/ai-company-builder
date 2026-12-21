@@ -1282,7 +1282,7 @@ contract.type IpcInvokeChannels.'jobs:mine' = 'jobs:mine': { args: [companyId: s
 contract.type IpcInvokeChannels.'jobs:occurrences' = 'jobs:occurrences': { args: [companyId: string]; result: MyJobOccurrencesResult }
 contract.type IpcInvokeChannels.'jobs:outsideWorks' = 'jobs:outsideWorks': { args: [companyId: string]; result: MyOutsideWorksResult }
 contract.type IpcInvokeChannels.'jobs:pause' = 'jobs:pause': { args: [companyId: string, jobId: string]; result: JobActionResult }
-contract.type IpcInvokeChannels.'jobs:reconcileOccurrence' = 'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean]; result: JobActionResult }
+contract.type IpcInvokeChannels.'jobs:reconcileOccurrence' = 'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:resume' = 'jobs:resume': { args: [companyId: string, jobId: string]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:retryOccurrence' = 'jobs:retryOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:rewatch' = 'jobs:rewatch': { args: [companyId: string, jobId: string, version: number, recordId: string]; result: JobActionResult }
@@ -1392,7 +1392,7 @@ contract.type IpcInvokeChannels.'tasks:list' = 'tasks:list': { args: [companyId:
 contract.type IpcInvokeChannels.'tasks:makeBundlePrivate' = 'tasks:makeBundlePrivate': { args: [companyId: string, recordId: string, folder: string, expectedVersion: number]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:makeBundlePrivatePlan' = 'tasks:makeBundlePrivatePlan': { args: [companyId: string, recordId: string]; result: MakePrivatePlanResult }
 contract.type IpcInvokeChannels.'tasks:proposals' = 'tasks:proposals': { args: [companyId: string, meetingId: string]; result: TaskProposalsResult }
-contract.type IpcInvokeChannels.'tasks:reconcile' = 'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean]; result: TaskWriteResult }
+contract.type IpcInvokeChannels.'tasks:reconcile' = 'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean, seen?: string]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:retryRun' = 'tasks:retryRun': { args: [companyId: string, runId: string]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:share' = 'tasks:share': { args: [companyId: string, recordId: string, folder: string, expectedVersion: number]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:shareCompany' = 'tasks:shareCompany': { args: [companyId: string, recordId: string, expectedVersion: number]; result: TaskWriteResult }
@@ -1738,7 +1738,7 @@ main.handle jobs:mine @ features/jobs/ipc.ts (companyId)
 main.handle jobs:occurrences @ features/jobs/ipc.ts (companyId)
 main.handle jobs:outsideWorks @ features/jobs/ipc.ts (companyId)
 main.handle jobs:pause @ features/jobs/ipc.ts (companyId, jobId)
-main.handle jobs:reconcileOccurrence @ features/jobs/ipc.ts (companyId, jobId, occurrenceId, key, done)
+main.handle jobs:reconcileOccurrence @ features/jobs/ipc.ts (companyId, jobId, occurrenceId, key, done, seen)
 main.handle jobs:resume @ features/jobs/ipc.ts (companyId, jobId)
 main.handle jobs:retryOccurrence @ features/jobs/ipc.ts (companyId, jobId, occurrenceId)
 main.handle jobs:rewatch @ features/jobs/ipc.ts (companyId, jobId, version, recordId)
@@ -1848,7 +1848,7 @@ main.handle tasks:list @ features/tasks/ipc.ts (companyId, options)
 main.handle tasks:makeBundlePrivate @ features/tasks/ipc.ts (companyId, recordId, folder, expectedVersion)
 main.handle tasks:makeBundlePrivatePlan @ features/tasks/ipc.ts (companyId, recordId)
 main.handle tasks:proposals @ features/tasks/ipc.ts (companyId, meetingId)
-main.handle tasks:reconcile @ features/tasks/ipc.ts (companyId, runId, key, done)
+main.handle tasks:reconcile @ features/tasks/ipc.ts (companyId, runId, key, done, seen)
 main.handle tasks:retryRun @ features/tasks/ipc.ts (companyId, runId)
 main.handle tasks:share @ features/tasks/ipc.ts (companyId, recordId, folder, expectedVersion)
 main.handle tasks:shareCompany @ features/tasks/ipc.ts (companyId, recordId, expectedVersion)
@@ -2520,12 +2520,12 @@ preload readStepDeliverables -> invoke pluginSteps:deliverables($0, $1)
 preload readStepDeliverables : (companyId: string, recordId: string) => Promise<StepDeliverablesView | null>
 preload rebuildWritingStyle -> invoke writingStyle:rebuild($0)
 preload rebuildWritingStyle : (companyId: string) => Promise<WritingStyleResult>
-preload reconcileJobOccurrence -> invoke jobs:reconcileOccurrence($0, $1, $2, $3, $4)
-preload reconcileJobOccurrence : (companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean) => Promise<JobActionResult>
+preload reconcileJobOccurrence -> invoke jobs:reconcileOccurrence($0, $1, $2, $3, $4, $5)
+preload reconcileJobOccurrence : (companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string | undefined) => Promise<JobActionResult>
 preload reconcilePluginOperation -> invoke pluginOperations:reconcile($0, $1, $2)
 preload reconcilePluginOperation : (companyId: string, pluginId: string, operationId: string) => Promise<PluginOperationResult>
-preload reconcileTaskRun -> invoke tasks:reconcile($0, $1, $2, $3)
-preload reconcileTaskRun : (companyId: string, runId: string, key: string, done: boolean) => Promise<TaskWriteResult>
+preload reconcileTaskRun -> invoke tasks:reconcile($0, $1, $2, $3, $4)
+preload reconcileTaskRun : (companyId: string, runId: string, key: string, done: boolean, seen?: string | undefined) => Promise<TaskWriteResult>
 preload recreatePluginOperation -> invoke pluginOperations:recreate($0, $1, $2, $3, $4)
 preload recreatePluginOperation : (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string | undefined) => Promise<PluginOperationResult>
 preload refreshInsights -> invoke insights:refresh($0)

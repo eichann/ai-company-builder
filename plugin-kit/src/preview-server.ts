@@ -6,6 +6,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract'
+import { packageFunctions } from './compute-engine'
 import { createFakeBridge } from './fake-bridge'
 import type { Loaded } from './load'
 
@@ -96,7 +97,7 @@ export interface PreviewServer { server: Server; url: string; close(): Promise<v
 
 export async function startPreviewServer(loaded: Loaded, opts: { port?: number } = {}): Promise<PreviewServer> {
   const { manifest } = loaded.world
-  const bridge = createFakeBridge(loaded.world)
+  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions) })
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   const prefix = `/__plugin/${manifest.id}/${manifest.version}/ui/`

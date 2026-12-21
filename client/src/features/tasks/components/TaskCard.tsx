@@ -356,7 +356,7 @@ export function TaskCard({ companyId, rootPath, recordId, knownVersion, renderPr
     onSetBundle={b => linkBundle(b)}
     onRemoveBundle={() => card.bundle ? recordLink(recordId, { link: 'bundle', target: card.bundle.id, expectedVersion: version }, true, `「${card.bundle.title}」から外しました`) : Promise.resolve(null)}
     onRetry={runId => change(async () => { const r = await retryTaskRun(companyId, runId); return r.success ? null : r.error })}
-    onReconcile={(runId, key, done) => change(async () => { const r = await reconcileTaskRun(companyId, runId, key, done); return r.success ? null : r.error })} />
+    onReconcile={(runId, key, done, seen) => change(async () => { const r = await reconcileTaskRun(companyId, runId, key, done, seen); return r.success ? null : r.error })} />
     <ConfirmDialog isOpen={narrowing !== null} title={`${narrowing?.word ?? ''}につなぐ`}
       message={`このやることは、${narrowing?.word ?? ''}より多くの人に見えています。${narrowing?.word ?? ''}と同じ人たちだけに見えるようにしますか？（しない場合は、つなぎません）`}
       confirmText="同じ人たちだけにする" cancelText="つながない" confirmOnEnter={false}
@@ -380,7 +380,7 @@ interface BodyProps {
   renderSections?: (record: RecordViewSummary) => ReactNode
   onRun: (steps: Array<Omit<TaskActInput, 'expectedVersion'>>, done?: string) => Promise<string | null>
   onRetry: (runId: string) => Promise<string | null>
-  onReconcile: (runId: string, key: string, done: boolean) => Promise<string | null>
+  onReconcile: (runId: string, key: string, done: boolean, seen: string) => Promise<string | null>
   linkDrop: ReturnType<typeof useLinkDrop>
   notDownloadedFolderOf?: NotDownloadedFolderOf
   /** ［＋ファイル・フォルダをつなぐ］; null = not offered (a company without the shared folder). */
@@ -550,8 +550,8 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
               {run.unknown.map(op => (
                 <div key={op.key} className="flex flex-wrap items-center gap-2 pl-5">
                   <span className="text-gray-600 dark:text-zinc-300">送った先で確かめてください：</span>
-                  <button type="button" disabled={busy} onClick={() => void runAction(() => onReconcile(run.runId, op.key, true))} className="rounded-small border border-gray-300 px-2 py-0.5 text-small dark:border-zinc-600">届いていた</button>
-                  <button type="button" disabled={busy} onClick={() => void runAction(() => onReconcile(run.runId, op.key, false))} className="rounded-small border border-gray-300 px-2 py-0.5 text-small dark:border-zinc-600">届いていなかった</button>
+                  <button type="button" disabled={busy} onClick={() => void runAction(() => onReconcile(run.runId, op.key, true, op.seen))} className="rounded-small border border-gray-300 px-2 py-0.5 text-small dark:border-zinc-600">届いていた</button>
+                  <button type="button" disabled={busy} onClick={() => void runAction(() => onReconcile(run.runId, op.key, false, op.seen))} className="rounded-small border border-gray-300 px-2 py-0.5 text-small dark:border-zinc-600">届いていなかった</button>
                 </div>
               ))}
               {run.canRetry && <button type="button" disabled={busy} onClick={() => void runAction(() => onRetry(run.runId))} className="ml-5 rounded-small border border-gray-300 px-2 py-0.5 text-small dark:border-zinc-600"><Robot size={11} className="mr-1 inline" />もう一度</button>}

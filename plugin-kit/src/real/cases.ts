@@ -14,6 +14,9 @@
  *   - { sink: writes, expect: { writes: 0 } }
  *   # A plugin in ACB only (no connector) moves its records by its types' actions, as a person does on the app:
  *   - { as: u-aoki, act: fix_hours, record: work_log-000001, args: { hours: 4 }, expect: { status: 200 } }
+ *   # A 業務の関数 (compute in plugin.yaml) as that person's screen asks it — the same step is a function test
+ *   # without a server (`acb-kit compute`, src/compute-cases.ts):
+ *   - { as: u-tamura, compute: discount_approval, input: { discount_rate: 16 }, expect: { answer: { needs_approval: true, approver: 部長 } } }
  * approved:                              # who approved these steps (newest last); written by a person
  *   - { by: 山田（FDE）, on: 2026-12-19, fingerprint: "sha256:…" }
  * ```
@@ -28,7 +31,7 @@ import { createHash } from 'node:crypto'
 import { canonicalJson, parseYamlLite } from '../contract'
 
 /** What a step does: exactly one of these keys. */
-export const STEP_ACTIONS = ['operation', 'act', 'approve', 'approval', 'read', 'list', 'count', 'screen', 'reconcile', 'outside', 'fault', 'sink'] as const
+export const STEP_ACTIONS = ['operation', 'act', 'approve', 'approval', 'read', 'list', 'count', 'screen', 'reconcile', 'outside', 'fault', 'sink', 'compute'] as const
 export type StepAction = (typeof STEP_ACTIONS)[number]
 
 /** Other keys each action takes (besides `expect`, `save`). `as` is required where listed first. */
@@ -45,8 +48,9 @@ const STEP_KEYS: Record<StepAction, { as: boolean; keys: string[] }> = {
   outside: { as: false, keys: [] },
   fault: { as: false, keys: [] },
   sink: { as: false, keys: [] },
+  compute: { as: true, keys: ['input'] },
 }
-export const EXPECT_KEYS = ['status', 'code', 'outcome', 'state', 'total', 'writes'] as const
+export const EXPECT_KEYS = ['status', 'code', 'outcome', 'state', 'total', 'writes', 'answer'] as const
 
 export interface Step {
   action: StepAction
@@ -100,6 +104,12 @@ export function parseCase(file: string, text: string): { ok: true; value: Accept
     if ((action === 'approve' || action === 'approval' || action === 'reconcile') && !saved.has(String(raw[action]))) {
       problems.push(`${at}: 「${String(raw[action])}」は前の手順の save にありません`)
     }
+    if (action === 'compute' && typeof raw.compute !== 'string') problems.push(`${at}: compute には業務の関数の名前を書きます`)
+    if (action === 'compute' && 'input' in raw && !isMap(raw.input)) problems.push(`${at}: input は { 名前: 値 } です`)
+    if (action === 'compute' && isMap(raw.expect)) {
+      for (const k of Object.keys(raw.expect)) if (!['status', 'code', 'answer'].includes(k)) problems.push(`${at}: compute の expect に書けるのは status・code・answer です（「${k}」は書けません）`)
+    }
+    if ('save' in raw && action === 'compute') problems.push(`${at}: compute の答えは save できません（expect の answer で確かめます）`)
     if (action === 'sink' && raw.sink !== 'writes') problems.push(`${at}: sink: writes と書きます（届いた書き込みを数える）`)
     if ('expect' in raw) {
       if (!isMap(raw.expect)) problems.push(`${at}: expect は { … } です`)

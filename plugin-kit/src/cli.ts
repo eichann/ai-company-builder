@@ -12,6 +12,8 @@
  *   acb-kit test <version folder> [--cases dir] [--data f] [--base ref]
  *                                                    the acceptance cases (acceptance/*.yaml) against a test company
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
+ *   acb-kit compute <version folder> [--cases dir] [--data f]
+ *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
  *   acb-kit inspect --as <person> [--home d] [--json]   what the running test company runs, as that person sees it
  *   acb-kit inspect --server <url> --company <id> [--json]   the same on another server; session cookie in ACB_KIT_COOKIE
  *   acb-kit real reset [--home d]                      back to the test company's start (a few seconds)
@@ -30,6 +32,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkFolder, type Finding } from './checker'
+import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
 import { PLUGIN_KINDS, createPlugin, syncParts, type PluginKind } from './create'
 import { loadPlugin } from './load'
@@ -221,6 +224,17 @@ async function main(): Promise<number> {
         },
       })
       return r.status ?? 1
+    }
+    case 'compute': {
+      if (!pos[0]) { console.error('使い方: acb-kit compute <版のフォルダ> [--cases フォルダ] [--data 見本.json]'); return 2 }
+      const data = dataFor(pos[0], flags.data)
+      if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+      const { cases, failed } = checkCases(casesDirOf(pos[0], flags.cases), null)
+      const results = await runComputeSteps(loadPlugin(pos[0], data), cases)
+      for (const r of results) console.log(`${r.pass ? '○' : '✗'} ${r.case} の ${r.step} 番目${r.problems.map(p => `\n    ${p}`).join('')}`)
+      const bad = results.filter(r => !r.pass).length
+      console.log(`\n業務の関数の手順 ${results.length}: 合っている ${results.length - bad} / 違う ${bad}`)
+      return bad || failed ? 1 : 0
     }
     case 'export-demo': {
       if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html]'); return 2 }

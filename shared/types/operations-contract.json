@@ -83,7 +83,8 @@
           "note": {},
           "args": {},
           "links": {},
-          "decision": {}
+          "decision": {},
+          "computed": {}
         },
         "required": [
           "recordId",
@@ -124,7 +125,8 @@
               "type": "string"
             },
             "additionalProperties": {}
-          }
+          },
+          "computed": {}
         },
         "required": [
           "operation"
@@ -295,7 +297,8 @@
           },
           "folder": {
             "type": "string"
-          }
+          },
+          "computed": {}
         },
         "required": [
           "type",
