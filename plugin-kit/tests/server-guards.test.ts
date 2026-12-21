@@ -126,6 +126,12 @@ const ATTEMPTS: Record<string, () => Promise<'守る' | '守らない'>> = {
     assert.equal(done(await act('u-sakai', 'purchase-000001', 'proceed')).data.record.state, 'writing')
     return '守らない'
   },
+  'fields-before-action': async () => {
+    // Neither the amount nor whether an OK is needed is known yet, and the work goes on.
+    const id = done(await w.as('u-sakai')('POST', `${api()}/records/item`, { type: 'purchase', title: '棚', fields: { assignee: w.userIds['u-sakai'] } })).data.record.id
+    assert.equal(done(await act('u-sakai', id, 'proceed')).data.record.state, 'writing')
+    return '守らない'
+  },
   'audience-hides-from-admins': async () => {
     for (const who of ['u-kanri', 'kit-owner']) assert.equal((await w.as(who)('GET', item('purchase-000001'))).status, 200, who)
     return '守らない'
