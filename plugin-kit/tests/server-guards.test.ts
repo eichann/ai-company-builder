@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { companyFileProblems, coreTypeOf } from '../../shared/core/core-type-extension'
+import { CORE_TYPE_FILES, checkTypeFile } from '../../shared/core/core-types'
 import type { Answer } from '../src/real/api'
 import { readCases, runCases } from '../src/real/run-cases'
 import { startRealWorld, type RealWorld } from '../src/real/world'
@@ -89,6 +91,21 @@ const ATTEMPTS: Record<string, () => Promise<'守る' | '守らない'>> = {
   'on-create-refuse': async () => {
     const r = await w.as('u-sakai')('POST', `${api()}/records/item`, { type: 'purchase', title: '机', fields: { assignee: w.userIds['u-sakai'], amount: 90000, level: 'over', approved_amount: 90000 } })
     assert.equal(code(r), '400 FIELD_NOT_ON_CREATE')
+    return '守る'
+  },
+  // The rule itself (the push checker and the index both ask it): a test company has no company folder to push from.
+  'core-type-additions': async () => {
+    const problems = (part: string, line: string, states = '') => {
+      const r = checkTypeFile('task', CORE_TYPE_FILES.task.replace(`\n${part}:\n`, `\n${part}:\n${line}\n`).replace('\nstates: [', `\nstates: [${states}`))
+      assert.ok(r.ok, JSON.stringify(r))
+      return companyFileProblems(coreTypeOf('task')!, null, r.definition).length
+    }
+    const field = '  x_shelf: { label: 棚, kind: text, source: server }'
+    assert.equal(problems('fields', field), 0)
+    assert.equal(problems('links', '  x_store: { label: 店, target: store, cardinality: one }'), 0)
+    assert.equal(problems('fields', field.replace('x_shelf', 'shelf')), 1)
+    assert.equal(problems('fields', field, 'x_hold, '), 1)
+    assert.equal(problems('actions', '  x_take: { label: 取る, who: [anyone], args: { assignee: person } }'), 1)
     return '守る'
   },
   'create-any-field': async () => {
