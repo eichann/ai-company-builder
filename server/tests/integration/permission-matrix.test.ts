@@ -325,7 +325,7 @@ const MATRIX: Row[] = [
   // 「任せた仕事」 (routes/works.ts): every member's own; anyone else's is the one 404; the session only.
   r('POST /api/companies/:companyId/phone/ops/:name', w => ({ path: `${C(w)}/phone/ops/works.stop`, body: { workId: NO_SUCH_WORK } }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works` }), MEMBERS),
-  r('GET /api/companies/:companyId/me/works/start', w => ({ path: `${C(w)}/me/works/start` }), MEMBERS),
+  r('GET /api/companies/:companyId/me/work-start', w => ({ path: `${C(w)}/me/work-start` }), MEMBERS),
   r('POST /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works`, body: {} }), [400, 400, 400, 400, 404, 401], 'no title'),
   r('GET /api/companies/:companyId/me/works/:workId', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/works/:workId/confirm', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/confirm`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),

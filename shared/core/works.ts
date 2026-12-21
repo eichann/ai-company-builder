@@ -219,7 +219,7 @@ export const WORK_CLOUD_REASON_WORDS: Record<WorkCloudReason, string> = {
 
 /**
  * What a member may hand a work of this kind to right now — the one answer every screen offers from and the server refuses by
- * (`GET /me/works/start`). Only places that really start a work: no app takes a work over on the PC, so `pc` is never here.
+ * (`GET /me/work-start`). Only places that really start a work: no app takes a work over on the PC, so `pc` is never here.
  */
 export interface WorkStart {
   /** The places to choose from, best first; empty: it cannot be handed over now. */

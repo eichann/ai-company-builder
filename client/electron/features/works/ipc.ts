@@ -1,6 +1,6 @@
 // 「任せた仕事」 (shared/core/works.ts): the 「任せる案」 card's ［任せる］ with the member's **session** — never the AI's record token,
 // and no chat-server route or AI tool reaches this handler: the work is made by the member's own press, as an approval is.
-//   works:start    what the card may offer now, and the work it already made → `GET /me/works/start`
+//   works:start    what the card may offer now, and the work it already made → `GET /me/work-start`
 //   works:create   the card as shown and the place it said → `POST /me/works` with `confirm: true` (handed over at once)
 //   works:withdraw ［やめる］ after a lost answer: the same press id as a draft, then dropped → the work it made, or none for good
 //   works:act      ［止める］ / ［クラウドで始める］ on that work → `POST /me/works/:id/stop` | `/confirm`
@@ -43,7 +43,7 @@ export function createWorksApi(deps: WorksDeps) {
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return null
     try {
-      const res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/me/works${path}`, {
+      const res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/me/${path}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 15_000),
         headers: { Cookie: cookies.join('; '), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -69,11 +69,11 @@ export function createWorksApi(deps: WorksDeps) {
     async create(companyId: unknown, input: unknown): Promise<WorkCreateResult> {
       const press = pressOf(companyId, input)
       if (!press) return BAD_INPUT
-      let r = await call(press.companyId, 'POST', '', { ...press.input, confirm: true })
+      let r = await call(press.companyId, 'POST', 'works', { ...press.input, confirm: true })
       let work = r?.status === 201 ? workOf(r.data) : null
       // A draft a ［やめる］ left half way (its drop never arrived), and now ［任せる］: handed over as it is.
       if (work?.state === 'draft') {
-        r = await call(press.companyId, 'POST', `/${work.id}/confirm`, { version: work.version, place: press.input.place })
+        r = await call(press.companyId, 'POST', `works/${work.id}/confirm`, { version: work.version, place: press.input.place })
         work = r?.status === 200 ? workOf(r.data) : null
       }
       if (r === null) return OFFLINE
@@ -92,12 +92,12 @@ export function createWorksApi(deps: WorksDeps) {
     async withdraw(companyId: unknown, input: unknown): Promise<WorkWithdrawResult> {
       const press = pressOf(companyId, input)
       if (!press) return { success: false }
-      const r = await call(press.companyId, 'POST', '', { ...press.input, confirm: false })
+      const r = await call(press.companyId, 'POST', 'works', { ...press.input, confirm: false })
       // Refused in the works' own words: the server looked for the press id first, so there is none.
       if (r !== null && r.status < 500 && r.code !== null && NONE_MADE.has(r.code)) return { success: true, work: null }
       let work = r?.status === 201 ? workOf(r.data) : null
       if (work?.state === 'draft') {
-        const dropped = await call(press.companyId, 'POST', `/${work.id}/drop`, { version: work.version })
+        const dropped = await call(press.companyId, 'POST', `works/${work.id}/drop`, { version: work.version })
         work = dropped?.status === 200 ? workOf(dropped.data) : null
       }
       if (!work) return { success: false }
@@ -107,7 +107,7 @@ export function createWorksApi(deps: WorksDeps) {
     /** What the card may offer now, and the work it already made (nothing is made or changed). */
     async start(companyId: unknown, kind: unknown, ref: unknown): Promise<WorkStartResult> {
       if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || !(WORK_KINDS as readonly unknown[]).includes(kind) || typeof ref !== 'string') return { success: false, error: WORKS_NOT_READ_TEXT }
-      const r = await call(companyId, 'GET', `/start?kind=${kind as string}&ref=${encodeURIComponent(ref)}`)
+      const r = await call(companyId, 'GET', `work-start?kind=${kind as string}&ref=${encodeURIComponent(ref)}`)
       // A server before this answer: it may still keep works nothing starts, so nothing is offered there.
       if (r?.status === 404) return { success: false, error: NOT_SUPPORTED_TEXT }
       if (r?.status !== 200 || !isObject(r.data) || !Array.isArray(r.data.places) || typeof r.data.text !== 'string') return { success: false, error: WORKS_NOT_READ_TEXT }
@@ -119,7 +119,7 @@ export function createWorksApi(deps: WorksDeps) {
     /** The member's own ［止める］ / ［クラウドで始める］ on the work the card made. */
     async act(companyId: unknown, workId: unknown, act: unknown, version: unknown): Promise<WorkCreateResult> {
       if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || !isWorkId(workId) || !(WORK_ACTS as readonly unknown[]).includes(act) || !Number.isInteger(version)) return BAD_INPUT
-      const r = act === 'stop' ? await call(companyId, 'POST', `/${workId}/stop`) : await call(companyId, 'POST', `/${workId}/confirm`, { version, place: 'cloud' })
+      const r = act === 'stop' ? await call(companyId, 'POST', `works/${workId}/stop`) : await call(companyId, 'POST', `works/${workId}/confirm`, { version, place: 'cloud' })
       const work = r?.status === 200 ? workOf(r.data) : null
       if (work) return { success: true, work }
       if (r === null || r.status >= 500 || r.status < 300) return NOT_READ(r?.code ?? null)
