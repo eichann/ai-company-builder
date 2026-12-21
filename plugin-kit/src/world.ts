@@ -7,11 +7,12 @@
  * (with `who_unless`) → note → arguments and their values → version; a correction that changes nothing writes
  * nothing). Record links and decisions sent with an action, someone's OK (`ok_from`) and searches by an interface, a
  * person across records, a file or a finish date it does not reproduce, and says so (`KIT_NOT_REPRODUCED`). What it
- * cannot know (who really holds a role in a company, `link:` who-entries) it answers on the safe side.
+ * cannot know (who really holds a role in a company, `link:` who-entries) it answers on the safe side. **Who may read a
+ * record, and which folder one may be put in, it does not ask**: everyone in the sample reads everything.
  * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
  */
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, isCorrection, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, queryProblem, reaches, roleOfWho, setsRecordTitle,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, setsRecordTitle,
   type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, type SampleRecord } from './sample-data'
@@ -58,7 +59,7 @@ export const nameOf = (data: SampleData, id: string): string => data.people.find
 export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string }) {
   const { manifest, types, data } = input
   const now = input.now ?? (() => '2026-12-17T09:00:00.000Z')
-  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: structuredClone(r), version: 0, updatedAt: now(), touched: 0 }]))
+  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: structuredClone(r), version: 1, updatedAt: now(), touched: 0 }]))
   const approvals = new Map<string, ApprovalRequest>()
   /** A screen's create's request key → the record it makes (the server derives the id from the key). */
   const madeIds = new Map<string, string>()
@@ -74,7 +75,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const fields: RecordSummary['fields'] = {}
     for (const [k, def] of Object.entries(t?.fields ?? {})) if (def.source === 'server') {
       // A field with no value: null on a record read in from a connected service, not there on one made in ACB.
-      const v = row.rec.fields?.[k]
+      const v = Array.isArray(row.rec.fields?.[k]) ? JSON.stringify(row.rec.fields[k]) : row.rec.fields?.[k]
       if (v !== undefined || manifest.uses) fields[k] = (v ?? null) as RecordSummary['fields'][string]
     }
     return { id: row.rec.id, type: row.rec.type, typeVersion: t?.version ?? null, title: row.rec.title, summary: '', path: null, state: row.rec.state, fields, version: row.version, updatedAt: row.updatedAt }
@@ -98,13 +99,15 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       if (problem !== null) return refuse('bad-request', problem)
       list = list.filter(r => r.rec.type === q.type)
     }
-    const value = (r: Row, field: string) => r.rec.fields?.[field] ?? null
+    const value = (r: Row, field: string) => summary(r).fields[field] ?? null
+    /** A value of another kind than the bound is in no range (as in the server's database). */
+    const within = (v: unknown, bound: unknown, hit: (order: number) => boolean) => bound === undefined || (typeof v === typeof bound && hit((v as number) < (bound as number) ? -1 : v === bound ? 0 : 1))
     if (q.ids) list = list.filter(r => q.ids!.includes(r.rec.id))
     if (q.state) list = list.filter(r => q.state!.includes(r.rec.state))
     for (const f of q.fields) list = list.filter(r => f.values.includes(value(r, f.name)))
-    for (const c of q.contains) list = list.filter(r => (JSON.parse(String(value(r, c.name) ?? '[]')) as string[]).includes(c.tag))
+    for (const c of q.contains) list = list.filter(r => parseTagsValue(value(r, c.name)).includes(c.tag))
     for (const w of q.ranges) {
-      list = list.filter(r => { const v = value(r, w.name); return v !== null && (w.gte === undefined || v >= w.gte) && (w.lt === undefined || v < w.lt) })
+      list = list.filter(r => { const v = value(r, w.name); return v !== null && within(v, w.gte, o => o >= 0) && within(v, w.lt, o => o < 0) })
     }
     if (q.link) {
       const { name, id } = q.link
@@ -139,16 +142,19 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   }
   const linkIdsTo = (id: string): string[] => [...rows.values()].filter(r => Object.values(r.rec.links ?? {}).flat().includes(id)).map(r => r.rec.id)
 
+  /** A link that says where the record came from (`origin`) is not removed by hand. */
+  const madeWith = (source: Row, name: string) => (types.get(source.rec.type)?.links[name]?.origin ? { fixed: true as const, origin: true as const } : {})
+
   function get(_member: Member, recordId: string): Outcome<RecordDetail> {
     const row = rows.get(recordId)
     if (!row) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
     const links: RecordLinkView[] = []
     for (const [name, v] of Object.entries(row.rec.links ?? {})) {
-      for (const id of Array.isArray(v) ? v : [v]) { const r = rows.get(id); if (r) links.push({ name, direction: 'out', record: summary(r) }) }
+      for (const id of Array.isArray(v) ? v : [v]) { const r = rows.get(id); if (r) links.push({ name, direction: 'out', record: summary(r), ...madeWith(row, name) }) }
     }
     for (const other of rows.values()) {
       for (const [name, v] of Object.entries(other.rec.links ?? {})) {
-        if ((Array.isArray(v) ? v : [v]).includes(recordId)) links.push({ name, direction: 'in', record: summary(other) })
+        if ((Array.isArray(v) ? v : [v]).includes(recordId)) links.push({ name, direction: 'in', record: summary(other), ...madeWith(other, name) })
       }
     }
     return { ok: true, value: { record: summary(row), links } }
@@ -173,6 +179,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const note = b.note === undefined ? '' : b.note
     if (typeof note !== 'string' || note.length > NOTE_MAX) return bad(`note: up to ${NOTE_MAX} characters`)
     if (action.from && !action.from.includes(row.rec.state)) return refuse('conflict', 'いまの状態ではこの操作はできません', 'ACTION_NOT_ALLOWED_IN_STATE', { state: row.rec.state })
+    if (action.whoFallback) return notReproduced('担当がいない時だけほかの人ができる操作')
     const allowed = actionWho(action, row.rec.fields ?? {}).some(w => holdersOf(w, row.rec, data).includes(member.userId) || (w === 'ai' && actor.kind === 'ai'))
     if (!allowed) {
       if (actor.kind === 'human' && (action.okFrom ?? []).some(w => row.rec.fields?.[w] === member.userId)) return notReproduced('ほかの人の OK をもらって進める操作')
@@ -209,7 +216,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const changes: LedgerEntry['changes'] = []
     if (toState !== fromState) changes.push({ field: 'state', before: fromState, after: toState })
     if (title !== row.rec.title) changes.push({ field: RECORD_TITLE_CHANGE, before: row.rec.title, after: title })
-    for (const [name, v] of Object.entries(args)) {
+    const next: Record<string, string | number | boolean | null> = { ...args }
+    if (action.handTo && implementsInterface(def, 'work')) next.next_actor = next[action.handTo] ?? fields[action.handTo] ?? null
+    for (const [name, v] of Object.entries(next)) {
       if ((fields[name] ?? null) !== v) changes.push({ field: name, before: fields[name] ?? null, after: v })
       fields[name] = v
     }
@@ -250,7 +259,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
    * can know: a server type, a title by the engine's rule, server fields that are not money with values of their kind,
    * the first state, links to records that exist; an id already there is `ID_TAKEN`. Places and audiences: none here.
    */
-  function create(_member: Member, _actor: Actor, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }> {
+  function create(member: Member, _actor: Actor, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }> {
     const b = (body ?? {}) as Record<string, unknown>
     const def = typeof b.type === 'string' ? types.get(b.type) : undefined
     if (!def) return bad('Unknown type', 'TYPE_UNKNOWN')
@@ -267,12 +276,16 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
       fields[name] = v
     }
+    // What the engine fills when nobody is named (create.ts): a まとまり's 責任者, who asks and whose turn it is.
+    if (implementsInterface(def, 'bundle') && def.fields.owner?.kind === 'person' && def.fields.owner.source === 'server') fields.owner ??= member.userId
+    if (implementsInterface(def, 'work')) { fields.requested_by ??= member.userId; fields.next_actor ??= fields.assignee ?? null }
     const state = typeof b.state === 'string' ? b.state : def.initial
     if (state !== def.initial && !(def.createStates ?? []).includes(state ?? '')) return bad(`state: ${[def.initial, ...(def.createStates ?? [])].filter(Boolean).join(' / ')}`, 'BAD_STATE')
     const links: Record<string, string | string[]> = {}
     for (const [name, v] of Object.entries((b.links ?? {}) as Record<string, unknown>)) {
       if (!own(def.links, name)) return bad(`${name} is not a link of ${def.name}`)
       const all = Array.isArray(v) ? v : [v]
+      if (all.length > 50) return bad('At most 50 targets per link')
       if (!all.every(x => typeof x === 'string')) return bad(`${name}: a record id`)
       const ids = all as string[]
       if (!ids.every(id => rows.has(id))) return bad('つなぐ先の記録が見つかりません', 'LINK_TARGET_NOT_FOUND')

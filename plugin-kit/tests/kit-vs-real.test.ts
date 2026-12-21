@@ -24,7 +24,7 @@ let home: string
 let real: RealWorld
 let kit: FakeBridge
 let kitWorld: ReturnType<typeof loadPlugin>['world']
-/** A record's version on each side when the comparison starts (a real one has the steps that led to its state behind it). */
+/** A record's version on each side when the comparison starts: 1 on both, but for a real one moved on to its state in the sample. */
 const start = { kit: new Map<string, number>(), real: new Map<string, number>() }
 
 /** The time-sheet sample with one more value of each kind and an action that links, so every rule has a call. */
@@ -129,6 +129,10 @@ const W1 = 'work_entry-000001'
 const act = (action: string, rest: Record<string, unknown> = {}) => ({ recordId: W1, action, ...rest })
 const all = { memo: 'ひとこと', detail: '長い説明', kind_of: 'making', started: '2026-12-01T09:00:00+09:00', work_date: '2026-12-01' }
 
+test('見本の記録は、どちらも版 1 から始まる（状態を進めて作る記録を除く）', () => {
+  for (const id of [W1, 'work_entry-000003']) assert.deepEqual([start.kit.get(id), start.real.get(id)], [1, 1])
+})
+
 /** Reads, as a screen asks them: right ones and each way the query's own rules refuse. */
 const READS: Array<Record<string, unknown>> = [
   { type: 'work_entry' }, { type: 'work_entry', countOnly: true }, { type: 'work_entry', limit: 2, offset: 1, sort: { field: 'hours' } },
@@ -137,7 +141,7 @@ const READS: Array<Record<string, unknown>> = [
   { type: 'work_entry', text: '画面' }, { type: 'work_entry', text: ' 画面 ' }, { type: 'work_entry', text: '' }, { type: 'work_entry', text: 'あ'.repeat(100) }, { type: 'work_entry', text: 'あ'.repeat(101) }, { type: 'work_entry', text: 5 },
   { type: 'work_entry', fields: { hours: { gte: 3 } } }, { type: 'work_entry', fields: { hours: { gte: 3, lt: 4, more: 1 } } }, { type: 'work_entry', fields: { member: { in: ['u-aoyama', 'u-kitano'] } } },
   { type: 'work_entry', fields: { member: { in: [] } } }, { type: 'work_entry', fields: { member: ['u-aoyama'] } }, { type: 'work_entry', fields: { memo: 'x'.repeat(201) } }, { type: 'work_entry', fields: { title: 'x' } },
-  { type: 'work_entry', fields: { memo: null } },
+  { type: 'work_entry', fields: { memo: null } }, { type: 'work_entry', fields: { hours: { gte: '3' } } }, { type: 'work_entry', fields: { work_date: { gte: '2026-12-01', lt: '2026-12-05' } } }, { type: 'work_entry', fields: { work_date: { lt: 5 } } },
   { type: 'work_entry', sort: { field: 'member' } }, { type: 'work_entry', sort: { field: 'hours', order: 'up' } }, { type: 'work_entry', sort: { field: 'hours', order: 'desc' } }, { type: 'work_entry', sort: { field: 'work_date' } },
   { type: 'work_entry', link: { name: 'job', id: 'job-000001' } }, { type: 'work_entry', link: { name: 'job' } }, { type: 'work_entry', link: { name: 'nope', id: 'job-000001' } },
   { type: 'work_entry', linkedTo: { id: 'job-000001' } }, { type: 'job', linkedTo: { id: W1 } }, { type: 'work_entry', link: { name: 'job', id: 'job-999999' } }, { type: 'job', linkedTo: { id: 'job-999999' } },
@@ -184,9 +188,12 @@ test('記録の操作：下見と本物で、答えも、操作の後の記録�
     try { assert.deepEqual(r.kit, r.real); assert.deepEqual(now.kit, now.real) } catch (e) { differ.push(`${JSON.stringify(args).slice(0, 120)}\n${(e as Error).message.slice(0, 900)}`) }
   }
   assert.equal(differ.length, 0, `${differ.length} differ:\n${differ.join('\n\n')}`)
-  // The record just changed comes first in a list asked in no order.
+  // The record just changed comes first in a list asked in no order (this one is third by its id).
+  const third = 'work_entry-000003'
+  await both('u-kitano', 'records.act', { recordId: third, action: 'fix_hours', args: { hours: 8 } }, 0)
   const list = await both('u-aoyama', 'records.query', { type: 'work_entry', limit: 1 })
   assert.deepEqual(list.kit, list.real)
+  assert.equal((list.kit.value as { records: Array<{ id: string }> }).records[0].id, third)
 })
 
 /** Creates in order: `requestId` again is the same record. */
@@ -199,11 +206,15 @@ const CREATES: Array<Record<string, unknown>> = [
 
 test('記録を作る：下見と本物で、答えも断りも同じ', async () => {
   const differ: string[] = []
-  // The made record's id is each side's own.
-  const madeAs = (v: unknown) => { const o = v as { record: { id: string } } | null; return o ? { ...o, record: { ...o.record, id: 'made' } } : v }
+  // The made record's id is each side's own: the first it made, and the same one when asked again.
+  const first: Partial<Record<'kit' | 'real', string>> = {}
+  const madeAs = (v: unknown, side: 'kit' | 'real') => {
+    const o = v as { record: { id: string } } | null
+    return o ? { ...o, record: { ...o.record, id: (first[side] ??= o.record.id) === o.record.id ? 'the first made' : 'another' } } : v
+  }
   for (const args of CREATES) {
     const r = await both('u-aoyama', 'records.create', args)
-    try { assert.deepEqual({ ...r.kit, value: madeAs(r.kit.value) }, { ...r.real, value: madeAs(r.real.value) }) } catch (e) { differ.push(`${JSON.stringify(args).slice(0, 140)}\n${(e as Error).message.slice(0, 900)}`) }
+    try { assert.deepEqual({ ...r.kit, value: madeAs(r.kit.value, 'kit') }, { ...r.real, value: madeAs(r.real.value, 'real') }) } catch (e) { differ.push(`${JSON.stringify(args).slice(0, 140)}\n${(e as Error).message.slice(0, 900)}`) }
   }
   assert.equal(differ.length, 0, `${differ.length} differ:\n${differ.join('\n\n')}`)
 })
