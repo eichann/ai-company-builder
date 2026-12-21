@@ -28,7 +28,7 @@
  */
 import {
   AI_RUN_CLAIM_TTL_MS, AI_RUN_FAILURE_CLASSES, AI_RUN_PERSON_STATES, AI_RUN_STATE_LABELS, AI_RUN_STEP_RE,
-  DEVICE_ID_RE, FAILURE_CODE_RE, OPERATION_KEY_RE, OUTSIDE_WORK_RUN_STEP, parseAiRunProcedure, type AiRunFailureClass, type AiRunProcedure, type AiRunState,
+  DEVICE_ID_RE, FAILURE_CODE_RE, OPERATION_KEY_RE, OUTSIDE_WORK_RUN_STEP, WORK_CLOUD_RUN_STEP, parseAiRunProcedure, type AiRunFailureClass, type AiRunProcedure, type AiRunState,
 } from '../../shared/core/ai-runs'
 import { claimedAt, heldAt, nextRun, startRun, type AiRunMove } from '../../shared/core/ai-run-machine'
 import { parseClientVersion } from '../../shared/core/client-version'
@@ -230,7 +230,8 @@ export function createAiRunService(deps: AiRunDeps) {
    * and the runner never reaches a PC's.
    */
   function reachableBy(run: AiRunRow, via: RunCaller): boolean {
-    const cloudsNow = run.step === JOB_CLOUD_STEP || isCloudDevice(run.deviceId)
+    // A 任せた仕事's run is its cloud runner's only (its step says so after it closed, as a cloud job's does).
+    const cloudsNow = run.step === JOB_CLOUD_STEP || run.step === WORK_CLOUD_RUN_STEP || isCloudDevice(run.deviceId)
     // A closed run of the PC's step (a continuation the runner finished — its device is cleared then): the runner still looks
     // it up after a finish whose answer was lost (only its own delivery's run: cloud-runs.ts), and nothing changes a closed run.
     if (via === 'cloud-runner' && run.step === JOB_PC_STEP && run.state === 'done') return true
@@ -483,20 +484,45 @@ export function createAiRunService(deps: AiRunDeps) {
     },
 
     /**
+     * The member's own cloud runner claims a 任せた仕事's run (概念の棚卸し 12-21 2-1; services/jobs/cloud-runs.ts, which resolved
+     * the member and the work from the delivery — never from what the runner sent): the same run core as every claim (the stop
+     * first, generations, one open run per work, fencing); whether the work may run now and the work's own move are its subject's
+     * (services/works `runSubjects`). Its device is the runner (`cloud-<runner id>`).
+     */
+    async claimCloudWork(member: Member, workId: string, runnerId: string): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
+      if (!/^wk_[0-9a-f]{32}$/.test(workId) || !DEVICE_ID_RE.test(`cloud-${runnerId}`)) return refuse('bad-request', 'not a cloud delivery')
+      return claimSubject(member, { kind: 'work', id: workId }, WORK_CLOUD_RUN_STEP, `cloud-${runnerId}`, `cloud-${runnerId}`, null, { pluginVersion: null, stepsVersion: null })
+    },
+
+    /**
+     * The subject ended for good (a 任せた仕事 its requester stopped): its open run is closed, whoever holds it, so the holder's
+     * later calls are refused (fencing) and no open run is left behind. In the caller's transaction; nothing open: nothing done.
+     */
+    endOf(companyId: string, subject: RunSubject, step: string, code: string): void {
+      const r = repo(companyId)
+      const run = r.openRun(subject, step)
+      if (!run) return
+      const at = clock.now()
+      const closed = nextRun(run, { kind: 'closed', at })
+      if (!closed.ok || !save(r, closed.move)) throw new Error('ai run: the run moved while its subject ended')
+      event(r, closed.move.after, { event: 'finished', code }, at)
+    },
+
+    /**
      * The holder hands its `auto` job's run over to the cloud (クラウド実行 Level 2, services/jobs/cloud-handover.ts): only the
      * member's own run, held at `generation` by their PC; in one transaction the run returns its lease (`hand_over`) and
      * `reserve` makes the continuation's delivery — a refusal from it rolls both back (the PC's run goes on, nothing changed).
      * Something in flight outside: the run waits for a person's reconciliation instead (409 `RUN_NEEDS_RECONCILE`).
      */
-    handOver(member: Member, runId: string, body: unknown, reserve: (run: AiRunRow, at: string) => Refusal | null): Outcome<{ run: AiRunView }> {
-      const own = ownRun(member, runId)
+    handOver(member: Member, runId: string, body: unknown, reserve: (run: AiRunRow, at: string) => Refusal | null, via: RunCaller = 'member', code = 'HANDED_TO_CLOUD'): Outcome<{ run: AiRunView }> {
+      const own = ownRun(member, runId, via)
       if ('ok' in own) return own
       const generation = generationOf(body)
       if (generation === null) return refuse('bad-request', 'generation is a whole number ≥ 1')
       const r = own.r
       return subjectRefusal(() => transactions.run((): Outcome<{ run: AiRunView }> => {
         const run = r.byId(runId)
-        if (!run || !reachableBy(run, 'member')) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
+        if (!run || !reachableBy(run, via)) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
         const nowMs = clock.nowMs()
         const at = nowIso(nowMs)
         const ops = r.operations(run.id)
@@ -509,7 +535,7 @@ export function createAiRunService(deps: AiRunDeps) {
           return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, next.move.after, member) })
         }
         if (!save(r, next.move)) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
-        event(r, next.move.after, { event: 'given_back', code: 'HANDED_TO_CLOUD' }, at)
+        event(r, next.move.after, { event: 'given_back', code }, at)
         const refused = reserve(next.move.after, at)
         if (refused) throw new SubjectRefused(refused)
         return ok({ run: view(r, next.move.after, member) })

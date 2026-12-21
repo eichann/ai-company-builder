@@ -104,10 +104,10 @@ export const CONCEPTS: readonly Concept[] = [
   // ── 定期の仕事と AI の実行 ──
   {
     id: 'ai-runs', label: '実行（AIの番の実行）', area: 'jobs',
-    definition: 'AI が1回実行する単位。対象は記録の手順・定期の仕事の回・外の仕事。預かり（世代）・二重防止・失敗の行き先。',
+    definition: 'AI が1回実行する単位。対象は記録の手順・定期の仕事の回・外の仕事・任せた仕事。預かり（世代）・二重防止・失敗の行き先。',
     tables: ['ai_runs', 'ai_run_operations', 'ai_run_events'],
     differsFrom: {
-      works: '任せた仕事は頼みごと。実行は ai_runs の対象にする案（棚卸し 2-1）。今は works が別の預かり（lease_id）を持つ。',
+      works: '任せた仕事は頼みごと。その実行は ai_runs の対象 work（棚卸し 2-1）。lease_id は前の版が預かった仕事が終わるまでだけ残る。',
       'run-events': 'ai_run_events はサーバー内部の実行の記録。finished は「もう一度待ち」に移る時にも書く。画面向けのできごととは別。',
       'plugin-operations': 'ai_run_operations は二重に外へ書かないための控え。外への書き込みの実績は plugin_operations。',
     },
@@ -137,7 +137,7 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'works', label: '任せた仕事', area: 'works', ops: ['works'], tables: ['ai_works'],
     definition: '相談から切り出した1件の頼みごと（目的・読むもの・終わりの条件・確かめる人）。',
     differsFrom: {
-      'ai-runs': '頼みごとそのもの。PC・クラウドの預かり（runner・lease_id）は今は works が持つが、実行の仕組みと重なる（棚卸し 2-1）。',
+      'ai-runs': '頼みごとそのもの。預かり・世代・期限・失敗の行き先は ai_runs（対象 work）が持ち、works は「実行してよいか」と結果だけを答える（棚卸し 2-1）。',
       'outside-works': '外の仕事は、業務プラグインが外のサービスの1件に紐づけて持つ下書き。名前だけが似ている。',
     },
   },
