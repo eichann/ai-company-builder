@@ -184,6 +184,18 @@ describe('続けて頼めるのは、頼んだ本人が、確認待ちの、ク�
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'wf-r-secret'`).run(CO)
   })
 
+  it('確かめる人がフォルダを今読めない・会社を離れたなら、続けて頼めない（クラウドが受けられない）', async () => {
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('wf-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'wf-r-secret', 'wf-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'wf-r-secret-bob', 'wf-s-secret', 'user', ?, 1, 0, ?)`).run(CO, bob.userId, TS)
+    const w = await finishedWork({ inputs: ['人事部/秘密'], checker: bob.userId })
+    expect(w.can.followUp).toBe(true)
+    db.prepare(`UPDATE scope_rules SET can_read = 0 WHERE company_id = ? AND id = 'wf-r-secret-bob'`).run(CO)
+    expect(ok(works.get(alice, w.id)).can.followUp).toBe(false)
+    expect(code(followUp(alice, w))).toBe('WORK_FOLLOW_UP')
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('wf-r-secret', 'wf-r-secret-bob')`).run(CO)
+  })
+
   it('依頼の文が無い・長すぎるものは断る', async () => {
     const w = await finishedWork()
     expect(code(followUp(alice, w, ''))).toBe('BAD_WORK')
@@ -260,6 +272,17 @@ describe('2回目からの終わりは、続きを知っている実行係のも
     expect(mine).toMatchObject({ state: 'check', result: '比較表 v2', turn: 2 })
     expect(mine.turns[1]).toMatchObject({ turn: 2, result: '比較表 v2', note: WORK_FRESH_WORDS })
     expect(ok(works.get(bob, w.id))).toMatchObject({ result: '比較表 v2', turns: [] })
+  })
+
+  it('前の回のできたものも、今のできたものと同じく、頼んだ人がフォルダを今読める間だけ見える', async () => {
+    db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('wf-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
+    db.prepare(`INSERT OR REPLACE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'wf-r-secret', 'wf-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    const w = await finishedWork({ inputs: ['人事部/秘密'] })
+    ok(followUp(alice, w))
+    expect(ok(works.get(alice, w.id)).turns[0]).toMatchObject({ turn: 1, result: '比較表 v1' })
+    db.prepare(`UPDATE scope_rules SET can_read = 0 WHERE company_id = ? AND id = 'wf-r-secret'`).run(CO)
+    expect(ok(works.get(alice, w.id)).turns.map((t: Json) => t.result)).toEqual([null, null])
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'wf-r-secret'`).run(CO)
   })
 
   it('採った試みは回に残り、次の回の引き受けで渡る（渡された試みの記録だけが続きに使われる）', async () => {
