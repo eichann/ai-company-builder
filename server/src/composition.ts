@@ -870,6 +870,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const { minutes, calendar } = wireMeetings({
     shared, memberships: repos.memberships, serviceRecords, approvals,
     roleProviders: coreConnectors.roleProviders,
+    memberNow: (companyId, userId) => access.memberOf(companyId, userId),
     meetingsOn: featureOn('meetings'),
     projectsOn: featureOn('projects'),
     meetingsRunFor,
@@ -1051,6 +1052,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
+      // Other people's calendars on the member's own list (the member's own permission, read now).
+      calendarOthers: (m, from, to) => calendar.others!.read(m, from, to),
       works: {
         list: (m, view) => works.list(m, view),
         create: (m, b) => works.create(m, b),

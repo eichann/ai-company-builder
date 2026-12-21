@@ -293,6 +293,11 @@ export interface FakeGoogle {
   changeEvent(id: string, change: EventChange): void
   /** An event appears on calendars (an invitation someone sent). */
   addEvent(event: SeedEvent): void
+  /**
+   * `owner` shares their calendar with `viewer` (Google's sharing settings): `reader` sees the events' details,
+   * `freeBusyReader` their times only; null takes the share away. Only the events list reads another's calendar.
+   */
+  shareCalendar(owner: string, viewer: string, role: 'reader' | 'freeBusyReader' | null): void
   /** An event as the fake holds it (null when absent or deleted). */
   event(id: string): { summary: string; description: string | null; start: string; end: string; organizer: string; attendees: number; visibility: string } | null
   /** Every event insert / delete the fake was asked for, with its query's `sendUpdates`. */
@@ -770,6 +775,17 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     }
   }
 
+  /** Calendar shares: owner → viewer → role (all lower case). */
+  const shares = new Map<string, Map<string, 'reader' | 'freeBusyReader'>>()
+  /** Whose calendar the events list reads, and the signed-in person's access to it (Google: 404 without any). */
+  function calendarAccess(c: Context, a: AccessGrant): { owner: string; role: 'owner' | 'reader' | 'freeBusyReader' } {
+    const id = decodeURIComponent(c.req.param('calendarId') ?? '')
+    if (id === 'primary' || id.toLowerCase() === a.email.toLowerCase()) return { owner: a.email, role: 'owner' }
+    const role = shares.get(id.toLowerCase())?.get(a.email.toLowerCase())
+    if (!role) throw apiError(404, 'Not Found', 'notFound')
+    return { owner: id.toLowerCase(), role }
+  }
+
   function calendarOwner(c: Context, a: AccessGrant): string {
     const id = decodeURIComponent(c.req.param('calendarId') ?? '')
     if (id === 'primary' || id.toLowerCase() === a.email.toLowerCase()) return a.email
@@ -780,7 +796,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
 
   app.get('/calendar/v3/calendars/:calendarId/events', c => {
     const a = bearer(c, NEEDS.calendar, 'calendar-json.googleapis.com')
-    const owner = calendarOwner(c, a)
+    const { owner, role } = calendarAccess(c, a)
     const q = c.req.query()
     for (const k of ['timeMin', 'timeMax'] as const) {
       if (q[k] !== undefined && !RFC3339.test(q[k])) throw apiError(400, 'Bad Request', 'badRequest')
@@ -808,10 +824,13 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
       description: '',
       updated: iso(Math.max(created, ...events.map(e => e.updated))),
       timeZone: 'Asia/Tokyo',
-      accessRole: 'owner',
+      accessRole: role,
       defaultReminders: [{ method: 'popup', minutes: 10 }],
       ...(next ? { nextPageToken: next } : {}),
-      items: pageItems.map(e => eventOut(e, owner)),
+      // Times only shows the times only (as Google does for free/busy access).
+      items: pageItems.map(e => (role === 'freeBusyReader'
+        ? { start: eventOut(e, owner).start, end: eventOut(e, owner).end, ...(e.transparency ? { transparency: e.transparency } : {}) }
+        : eventOut(e, owner))),
     })
   })
 
@@ -2074,6 +2093,13 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     expireHistory() { historyKeptFrom = historySeq + 1 },
     revokeAllFor,
     changeEvent,
+    shareCalendar(owner, viewer, role) {
+      const o = owner.toLowerCase()
+      const forOwner = shares.get(o) ?? new Map<string, 'reader' | 'freeBusyReader'>()
+      if (role === null) forOwner.delete(viewer.toLowerCase())
+      else forOwner.set(viewer.toLowerCase(), role)
+      shares.set(o, forOwner)
+    },
     addEvent(e) {
       const t = now()
       usedEventIds.add(e.id)

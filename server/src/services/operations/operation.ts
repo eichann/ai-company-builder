@@ -19,6 +19,7 @@ import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
 import type { WorkInput } from '../../../shared/core/works'
+import type { CalendarOthersView } from '../../../shared/types/calendar'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
@@ -88,6 +89,13 @@ export interface WorkActionTools {
   stop(workId: string): Promise<Outcome<unknown>>
 }
 
+// Other people's calendars (shared/core/calendar-others.ts): those on the caller's own list, each read now with the
+// caller's own permission — only what the calendar service shows them now; one it does not is left out, its name too.
+export interface CalendarReadTools {
+  /** The calendars on the caller's list in [from, to) (instants with their zone, at most 31 days). */
+  others(body: { from: string; to: string }): Promise<Outcome<CalendarOthersView>>
+}
+
 /**
  * Each source's tools, by kind — the registry the door dispatches on (by source, then kind; nothing else). A source
  * without a kind's tools has no operation of that kind. A new source (the company folder's files, a connected
@@ -96,6 +104,7 @@ export interface WorkActionTools {
 export interface ToolsOf {
   records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools; compute: ComputeTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
+  calendar: { read: CalendarReadTools }
 }
 export type OperationSource = keyof ToolsOf
 export type KindOf<S extends OperationSource> = keyof ToolsOf[S] & OperationKind

@@ -71,9 +71,9 @@ describe('スマホのページは、本人のセッションだけで開く', (
 })
 
 describe('スマホの口は、一覧にある操作だけを、本人として動かす（承認や送信の操作は無い）', () => {
-  it('スマホに開いている操作は 任せた仕事の「読む」と「決まった動き」だけで、承認する・送る・承認を頼む操作は1つも無い', () => {
+  it('スマホに開いている操作は 任せた仕事の「読む」と「決まった動き」と、本人が見られる他人の予定の「読む」だけで、承認する・送る・承認を頼む操作は1つも無い', () => {
     const phone = OPERATIONS.filter(o => (o.surfaces as readonly string[]).includes('phone'))
-    expect(phone.map(o => o.name).sort()).toEqual(['works.confirm', 'works.drop', 'works.list', 'works.request', 'works.stop'])
+    expect(phone.map(o => o.name).sort()).toEqual(['calendar.others', 'works.confirm', 'works.drop', 'works.list', 'works.request', 'works.stop'])
     for (const op of phone) {
       expect(['read', 'declared-action'], op.name).toContain(op.kind)
       expect(op.name, op.name).not.toMatch(/approve|send|approval/i)

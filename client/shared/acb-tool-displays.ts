@@ -169,6 +169,8 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('drive_put')]: say('Google Drive にファイルを置きました', 'Google Drive にファイルを置いています', 'Google Drive にファイルを {n} 件置きました', (input, ctx) => companyPath(input.path, ctx.root)),
   // Times only: never an event or a candidate's text.
   [records('calendar_free_slots')]: say('カレンダーの空きを見ました', 'カレンダーの空きを見ています', 'カレンダーの空きを {n} 回見ました'),
+  // No address or title: whose calendars is the member's own list.
+  [records('calendar_others')]: say('ほかの人の予定を見ました', 'ほかの人の予定を見ています', 'ほかの人の予定を {n} 回見ました'),
   [records('inbox_read')]: say('来た連絡を読みました', '来た連絡を読んでいます', '来た連絡を {n} 件読みました'),
   // The outcome only: the reason may quote the outside message.
   [records('inbox_judge')]: say('来た連絡の判断を残しました', '来た連絡の判断を残しています', '来た連絡の判断を {n} 件残しました', input => JUDGEMENT_WORDS[String(input.outcome)]),

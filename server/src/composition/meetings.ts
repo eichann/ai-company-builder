@@ -10,6 +10,7 @@
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import { sha256TokenDigest } from '../adapters/system'
 import type { MembershipRepository } from '../ports/memberships'
+import type { Member } from '../services/access'
 import type { ApprovalService } from '../services/approvals'
 import { createCalendarService } from '../services/calendar'
 import { createMinutesService, type MinutesServiceDeps } from '../services/minutes'
@@ -23,7 +24,9 @@ export interface MeetingsWiringDeps {
   /** The engine's service writer (records.md "Service writer"). */
   serviceRecords: ServiceRecordWriter
   /** The core roles 会議の記録を読む and 予定を読む (connector-roles.md). */
-  roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'meetings' | 'calendar'>
+  roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'meetings' | 'calendar' | 'otherCalendars'>
+  /** The membership now (null: no longer a member): other people's calendars ask it again after their reads. */
+  memberNow: (companyId: string, userId: string) => Member | null
   approvals: Pick<ApprovalService, 'useMeetingLink'>
   /** 「使う機能」 会議と議事録 / プロジェクト (records.md "Features on and off"). */
   meetingsOn: (companyId: string) => boolean
@@ -81,6 +84,14 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
     reader: deps.roleProviders.calendar,
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     holidaysOf: deps.holidaysOf,
+    // Other people's calendars a member chose to read (shared/core/calendar-others.ts): only what the calendar service
+    // shows the member now, through the role 予定を読む.
+    others: {
+      reader: deps.roleProviders.otherCalendars,
+      picks: companyId => deps.shared.companyData.forCompany(companyId).calendarPicks,
+      domainOf: companyId => deps.shared.companyData.forCompany(companyId).connectors.client()?.domain ?? null,
+      memberNow: deps.memberNow,
+    },
   })
 
   return { minutes, calendar }

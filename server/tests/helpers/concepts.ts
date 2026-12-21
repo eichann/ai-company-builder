@@ -146,6 +146,14 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'meetings', label: '会議', area: 'meetings', definition: '会議の出来事と、自動で読む会議の設定。',
     tables: ['meeting_events', 'meeting_auto_read', 'meeting_auto_series', 'meeting_series_off'],
   },
+  {
+    id: 'calendar-others', label: 'ほかの人の予定', area: 'meetings', ops: ['calendar'], tables: ['calendar_picks'],
+    definition: '本人が「見る予定」に入れた人のアドレスの一覧と、その予定の読み取り（読むたびにカレンダー側が見せるものだけ。予定の中身は残さない）。',
+    differsFrom: {
+      meetings: '会議は ACB に残す出来事の記録。こちらは予定をその場で読むだけで、残すのは相手のアドレスだけ。',
+      connectors: 'つないだサービスは本人の許可そのもの。こちらはその許可で「だれの予定を読むか」の一覧で、許可は増やさない。',
+    },
+  },
   // ── 外のサービスとのつなぎ ──
   {
     id: 'connectors', label: 'つないだサービス', area: 'connectors', definition: '外のサービスへのつなぎ（許可・役目の選択・認証の途中）。',
@@ -240,7 +248,7 @@ export const CONCEPTS: readonly Concept[] = [
 ]
 
 /** Where an operation's tools come from (its `source`) → the area that provides them. */
-export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works' }
+export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', calendar: 'meetings' }
 
 /**
  * Files that write tables whose area is not the area of a service with the same name. Every other writer is an
@@ -254,6 +262,7 @@ export const WRITER_AREAS: Readonly<Record<string, Area>> = {
   'adapters/sqlite/company-data.ts': 'company',
   'adapters/sqlite/memberships.ts': 'company',
   'cli/company-archive.ts': 'company',
+  'adapters/sqlite/calendar-picks.ts': 'meetings',
   'adapters/sqlite/connectors.ts': 'connectors',
   'adapters/sqlite/slack.ts': 'connectors',
   'adapters/sqlite/holding.ts': 'permissions',

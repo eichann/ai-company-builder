@@ -10,6 +10,7 @@ import { sqliteCompanyRowsExport } from './company-archive'
 import { sqliteConnectorRepository } from './connectors'
 import { sqliteDepartmentRepository } from './departments'
 import { sqliteGoogleDriveRepository } from './google-drive'
+import { sqliteCalendarPickRepository } from './calendar-picks'
 import { sqliteFixedPayloadRepository } from './fixed-payloads'
 import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './groups'
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
@@ -96,6 +97,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         plugins: sqlitePluginRepository(conn, companyId),
         connectors: sqliteConnectorRepository(conn, companyId),
         googleDrive: sqliteGoogleDriveRepository(conn, companyId),
+        calendarPicks: sqliteCalendarPickRepository(conn, companyId),
         outbound: sqliteOutboundMailRepository(conn, companyId),
         fixedPayloads: sqliteFixedPayloadRepository(conn, companyId),
         notifications: sqliteNotificationRepository(conn, companyId),

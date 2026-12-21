@@ -15,7 +15,7 @@
  * terms (an empty calendar with a reason, a refusal), never a guess.
  */
 import type { ConnectorRole, RoleResolution } from '../../shared/core/connector-roles'
-import type { CalendarBusyRead, CalendarRead, CalendarReader, CalendarWriter } from '../ports/calendar'
+import type { CalendarBusyRead, CalendarRead, CalendarReader, CalendarWriter, OtherCalendarRead, OtherCalendarReader } from '../ports/calendar'
 import type { ChatReader, ChatSender } from '../ports/chat'
 import type { MailReader, MailSender } from '../ports/mail'
 import { MeetingReadFailed, type MeetingRecordsReader } from '../ports/meeting-records'
@@ -23,6 +23,8 @@ import { MeetingReadFailed, type MeetingRecordsReader } from '../ports/meeting-r
 /** What a core connector implements of the roles it declared. */
 export interface RoleImplementations {
   calendar?: CalendarReader
+  /** 予定を読む for a calendar other than the member's own: only what the service shows the member now. */
+  otherCalendars?: OtherCalendarReader
   /** 予定を入れる (the role's `write`): a meeting time the member's reply settled, on her own calendar. */
   calendarWriter?: CalendarWriter
   meetings?: MeetingRecordsReader
@@ -68,6 +70,14 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
       const p = await pick(companyId, 'calendar', 'read', 'calendar')
       if (!p.ok) return { ok: false, reason: p.reason === 'none' ? 'stopped' : 'unavailable' }
       return p.impl.busyBetween(companyId, userId, fromMs, toMs, timeZone)
+    },
+  }
+
+  const otherCalendars: OtherCalendarReader = {
+    async eventsOf(companyId, userId, calendar, fromMs, toMs, timeZone): Promise<OtherCalendarRead> {
+      const p = await pick(companyId, 'calendar', 'read', 'otherCalendars')
+      if (!p.ok) return { ok: false, reason: p.reason === 'none' ? 'stopped' : 'unavailable' }
+      return p.impl.eventsOf(companyId, userId, calendar, fromMs, toMs, timeZone)
     },
   }
 
@@ -153,7 +163,7 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
   }
 
   return {
-    calendar, calendarWriter, meetings, mailReader, mailSender, chatReader, chatSender,
+    calendar, otherCalendars, calendarWriter, meetings, mailReader, mailSender, chatReader, chatSender,
     /** A connector registered later hands in what it implements (once, at wiring). */
     provide(connectorId: string, impl: RoleImplementations): void {
       implementations[connectorId] = { ...implementations[connectorId], ...impl }

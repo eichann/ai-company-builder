@@ -424,6 +424,8 @@ export function createCompanyService(deps: CompanyServiceDeps) {
         companyData.forCompany(companyId).pluginRoles.forgetMember(targetUserId, clock.now(), actor.userId)
         // …and no Google Drive overwrite waits in their name, with its content (google-drive.md).
         companyData.forCompany(companyId).googleDrive.forgetMember(targetUserId)
+        // …and no list of other people's calendars to read (shared/core/calendar-others.ts).
+        companyData.forCompany(companyId).calendarPicks.forgetMember(targetUserId)
         // …and no marks or reviews of 気づき (notifications.md "気づき").
         companyData.forCompany(companyId).insights.forgetMember(targetUserId)
         // …and no scheduled job runs in their name: each pauses, owners / admins are told (jobs.md).

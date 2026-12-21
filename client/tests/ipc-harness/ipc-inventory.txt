@@ -96,6 +96,9 @@ contract.invoke browserRecording:get
 contract.invoke browserRecording:send
 contract.invoke browserRecording:start
 contract.invoke browserRecording:stop
+contract.invoke calendar:othersAdd
+contract.invoke calendar:othersList
+contract.invoke calendar:othersRemove
 contract.invoke calendar:today
 contract.invoke chat-server:getInfo
 contract.invoke chat:hiddenClaim
@@ -516,6 +519,7 @@ contract.type ElectronAPI.acceptAppLinkServer = acceptAppLinkServer: Invoke<'app
 contract.type ElectronAPI.acceptJob = acceptJob: Invoke<'jobs:accept'>
 contract.type ElectronAPI.actOnTask = actOnTask: Invoke<'tasks:act'>
 contract.type ElectronAPI.addAbsence = addAbsence: Invoke<'absences:add'>
+contract.type ElectronAPI.addCalendarOther = addCalendarOther: Invoke<'calendar:othersAdd'>
 contract.type ElectronAPI.addOutboundMailRecipient = addOutboundMailRecipient: Invoke<'outboundMail:addRecipient'>
 contract.type ElectronAPI.allowBrowserWrite = allowBrowserWrite: Invoke<'browserLines:allowWrite'>
 contract.type ElectronAPI.answerAppCommand = answerAppCommand: Invoke<'appCommand:respond'>
@@ -614,6 +618,7 @@ contract.type ElectronAPI.getBrowserSites = getBrowserSites: Invoke<'browser:sit
 contract.type ElectronAPI.getBrowserWriteCard = getBrowserWriteCard: Invoke<'browserLines:writeCard'>
 contract.type ElectronAPI.getBundleChoices = getBundleChoices: Invoke<'tasks:bundles'>
 contract.type ElectronAPI.getBundleKinds = getBundleKinds: Invoke<'tasks:bundleKinds'>
+contract.type ElectronAPI.getCalendarOthers = getCalendarOthers: Invoke<'calendar:othersList'>
 contract.type ElectronAPI.getCalendarToday = getCalendarToday: Invoke<'calendar:today'>
 contract.type ElectronAPI.getChatServerInfo = getChatServerInfo: Invoke<'chat-server:getInfo'>
 contract.type ElectronAPI.getChatSession = getChatSession: Invoke<'chatHistory:getSession'>
@@ -809,6 +814,7 @@ contract.type ElectronAPI.registerAllowedRoot = registerAllowedRoot: Invoke<'fs:
 contract.type ElectronAPI.registerBrowserPc = registerBrowserPc: Invoke<'browserDevice:register'>
 contract.type ElectronAPI.reloadDocView = reloadDocView: Invoke<'docView:reload'>
 contract.type ElectronAPI.removeAbsence = removeAbsence: Invoke<'absences:remove'>
+contract.type ElectronAPI.removeCalendarOther = removeCalendarOther: Invoke<'calendar:othersRemove'>
 contract.type ElectronAPI.removeOutboundMailAttachment = removeOutboundMailAttachment: Invoke<'outboundMail:removeAttachment'>
 contract.type ElectronAPI.removeWritingStyle = removeWritingStyle: Invoke<'writingStyle:remove'>
 contract.type ElectronAPI.renameItem = renameItem: Invoke<'fs:rename'>
@@ -1125,6 +1131,9 @@ contract.type IpcInvokeChannels.'browserRecording:get' = 'browserRecording:get':
 contract.type IpcInvokeChannels.'browserRecording:send' = 'browserRecording:send': { args: [companyId: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserRecording:start' = 'browserRecording:start': { args: [companyId: string, host: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserRecording:stop' = 'browserRecording:stop': { args: [companyId: string]; result: BrowserRecordingResult }
+contract.type IpcInvokeChannels.'calendar:othersAdd' = 'calendar:othersAdd': { args: [companyId: string, calendar: string]; result: CalendarPicksResult }
+contract.type IpcInvokeChannels.'calendar:othersList' = 'calendar:othersList': { args: [companyId: string]; result: CalendarPicksResult }
+contract.type IpcInvokeChannels.'calendar:othersRemove' = 'calendar:othersRemove': { args: [companyId: string, calendar: string]; result: CalendarPicksResult }
 contract.type IpcInvokeChannels.'calendar:today' = 'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
 contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
 contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
@@ -1578,6 +1587,9 @@ main.handle browserRecording:get @ features/browser/recording-ipc.ts (companyId)
 main.handle browserRecording:send @ features/browser/recording-ipc.ts (companyId)
 main.handle browserRecording:start @ features/browser/recording-ipc.ts (companyId, host)
 main.handle browserRecording:stop @ features/browser/recording-ipc.ts (companyId)
+main.handle calendar:othersAdd @ features/calendar/ipc.ts (companyId: string, calendar: string)
+main.handle calendar:othersList @ features/calendar/ipc.ts (companyId: string)
+main.handle calendar:othersRemove @ features/calendar/ipc.ts (companyId: string, calendar: string)
 main.handle calendar:today @ features/calendar/ipc.ts (companyId: string, options?: CalendarTodayOptions)
 main.handle chat-server:getInfo @ main.ts ()
 main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
@@ -1938,6 +1950,8 @@ preload actOnTask -> invoke tasks:act($0, $1, $2)
 preload actOnTask : (companyId: string, recordId: string, input: TaskActInput) => Promise<TaskWriteResult>
 preload addAbsence -> invoke absences:add($0, $1)
 preload addAbsence : (companyId: string, input: AbsenceAddInput) => Promise<AbsenceAddResult>
+preload addCalendarOther -> invoke calendar:othersAdd($0, $1)
+preload addCalendarOther : (companyId: string, calendar: string) => Promise<CalendarPicksResult>
 preload addOutboundMailRecipient -> invoke outboundMail:addRecipient($0, $1, $2, $3)
 preload addOutboundMailRecipient : (companyId: string, messageId: string, email: string, name?: string | undefined) => Promise<OutboundMailResult>
 preload allowBrowserWrite -> invoke browserLines:allowWrite($0, $1, $2)
@@ -2134,6 +2148,8 @@ preload getBundleChoices -> invoke tasks:bundles($0, $1)
 preload getBundleChoices : (companyId: string, text?: string | undefined) => Promise<BundleChoicesResult>
 preload getBundleKinds -> invoke tasks:bundleKinds($0)
 preload getBundleKinds : (companyId: string) => Promise<BundleKindsAnswer>
+preload getCalendarOthers -> invoke calendar:othersList($0)
+preload getCalendarOthers : (companyId: string) => Promise<CalendarPicksResult>
 preload getCalendarToday -> invoke calendar:today($0, $1)
 preload getCalendarToday : (companyId: string, options?: CalendarTodayOptions | undefined) => Promise<CalendarTodayResult>
 preload getChatServerInfo -> invoke chat-server:getInfo()
@@ -2524,6 +2540,8 @@ preload reloadDocView -> invoke docView:reload($0)
 preload reloadDocView : (viewId: number) => Promise<void>
 preload removeAbsence -> invoke absences:remove($0, $1)
 preload removeAbsence : (companyId: string, absenceId: string) => Promise<AbsenceRemoveResult>
+preload removeCalendarOther -> invoke calendar:othersRemove($0, $1)
+preload removeCalendarOther : (companyId: string, calendar: string) => Promise<CalendarPicksResult>
 preload removeOutboundMailAttachment -> invoke outboundMail:removeAttachment($0, $1, $2, $3)
 preload removeOutboundMailAttachment : (companyId: string, messageId: string, sha256: string, expectedVersion: number) => Promise<OutboundMailResult>
 preload removeWritingStyle -> invoke writingStyle:remove($0, $1, $2)

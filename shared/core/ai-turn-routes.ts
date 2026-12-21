@@ -39,6 +39,8 @@ export const AI_ROUTES = [
   'GET /inbox/reply-context/:recordId',
   // When the member is taken (calendar.md "Free slots for the AI"): the times only.
   'GET /calendar/busy',
+  // Colleagues' calendars on the member's own list (shared/core/calendar-others.ts): a consultation's; no step is granted it.
+  'GET /calendar/others',
   'GET /google/drive/status', 'POST /google/drive/read', 'POST /google/drive/put', 'GET /google/drive/puts/:putId',
   // A member's AI proposing a time job (jobs.md "Member proposals"): a consultation's only — a run-bound token is refused there.
   'GET /job-proposals-ai/places', 'POST /job-proposals-ai/candidates',

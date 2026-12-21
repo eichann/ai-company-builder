@@ -18,5 +18,6 @@ import worksConfirm from './works-confirm'
 import worksDrop from './works-drop'
 import worksStop from './works-stop'
 import computeRun from './compute-run'
+import calendarOthers from './calendar-others'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, worksList, worksRequest, worksConfirm, worksDrop, worksStop]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, worksList, worksRequest, worksConfirm, worksDrop, worksStop, calendarOthers]

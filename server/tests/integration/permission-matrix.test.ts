@@ -729,6 +729,8 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/google/drive/view/:fileId', w => ({ path: `${C(w)}/me/google/drive/view/fake-video-nosuch-0001` }), [403, 403, 403, 403, 404, 401], 'session only; the member\'s own view pick (google-drive-stream.test.ts); Google is not set up here: GOOGLE_STOPPED'),
   // The member's AI asks when the member is taken (calendar.md "Free slots for the AI"): its own calendar only, times only.
   r('GET /api/records-ai/calendar/busy', () => ({ path: '/api/records-ai/calendar/busy' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  // Other people's calendars on the member's own list (shared/core/calendar-others.ts): only what Google shows them now.
+  r('GET /api/records-ai/calendar/others', () => ({ path: '/api/records-ai/calendar/others' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('GET /api/records-ai/google/drive/status', () => ({ path: '/api/records-ai/google/drive/status' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/google/drive/read', () => ({ path: '/api/records-ai/google/drive/read', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/google/drive/put', () => ({ path: '/api/records-ai/google/drive/put', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
@@ -751,6 +753,10 @@ const MATRIX: Row[] = [
   // another person); Google is not set up here, so the answer is an empty list with a reason.
   r('GET /api/companies/:companyId/me/calendar/today', w => ({ path: `${C(w)}/me/calendar/today` }), MEMBERS, 'Google not set up: an empty list and `stopped`, nothing read'),
   r('GET /api/companies/:companyId/me/calendar/upcoming', w => ({ path: `${C(w)}/me/calendar/upcoming` }), MEMBERS, 'とまり N10, the same: own calendar only, 14 days at most, nothing read here'),
+  // 「見る予定」: each member's own list of other people's calendars (addresses only; nothing names another member's list).
+  r('GET /api/companies/:companyId/me/calendar/others', w => ({ path: `${C(w)}/me/calendar/others` }), MEMBERS, 'the caller\'s own list only'),
+  r('POST /api/companies/:companyId/me/calendar/others', w => ({ path: `${C(w)}/me/calendar/others`, body: { calendar: 'someone@div.example' } }), [400, 400, 400, 400, 404, 401], 'Google not set up: no company domain, nothing can be added (and Google is not asked)'),
+  r('DELETE /api/companies/:companyId/me/calendar/others', w => ({ path: `${C(w)}/me/calendar/others`, body: { calendar: 'someone@div.example' } }), MEMBERS, 'takes one off the caller\'s own list'),
 
   // Invitations
   r('GET /api/companies/:companyId/invitations', w => ({ path: `${C(w)}/invitations` }), [200, 200, 403, 403, 403, 401]),

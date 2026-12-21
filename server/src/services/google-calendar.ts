@@ -17,7 +17,8 @@ import { companyNow, companyTimeMs, type CalendarTodayReason } from '../../share
 import { GOOGLE_SCOPE, googleCompanyFeatureOn } from '../../shared/core/google'
 import { isExternalAddress } from '../../shared/core/mail'
 import { isPrivateEventVisibility } from '../../shared/core/minutes'
-import type { CalendarBusy, CalendarBusyRead, CalendarNeighbour, CalendarRead, CalendarReadEvent, CalendarReader, CalendarWriteFailure, CalendarWriter } from '../ports/calendar'
+import type { CalendarBusy, CalendarBusyRead, CalendarNeighbour, CalendarRead, CalendarReadEvent, CalendarReader, CalendarWriteFailure, CalendarWriter, OtherCalendarReader } from '../ports/calendar'
+import { createGoogleOtherCalendars } from './google-calendar-others'
 import type { GoogleResult } from './google-client'
 import type { GoogleRequester } from './google-meetings'
 
@@ -149,8 +150,10 @@ export function busyOf(raw: unknown, fromMs: number, toMs: number, timeZone: str
   return end > start ? { startMs: start, endMs: end } : null
 }
 
-export function createGoogleCalendar(deps: GoogleCalendarDeps): CalendarReader {
+/** The member's own calendar, and the others Google shows them (google-calendar-others.ts, the gate of what is shown). */
+export function createGoogleCalendar(deps: GoogleCalendarDeps): CalendarReader & OtherCalendarReader {
   return {
+    ...createGoogleOtherCalendars({ request: deps.request, reasonOf: calendarReasonOf }),
     async busyBetween(companyId, userId, fromMs, toMs, timeZone): Promise<CalendarBusyRead> {
       const busy: CalendarBusy[] = []
       let pageToken: string | null = null
