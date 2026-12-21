@@ -1,13 +1,14 @@
 /** An option or a state added in a newer version that a 業務の関数 leaves out (src/left-out-choices.ts): what is said for certain, what is asked, and what is not said. */
 import { strict as assert } from 'node:assert'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { checkFolder } from '../src/checker'
 import { SAMPLE_DIR } from '../src/create'
 import type { PluginCompute, TypeDefinition } from '../src/contract'
 import { leftOutChoices, versionBefore } from '../src/left-out-choices'
+import { upgradeTest } from '../src/real/upgrade'
 
 const sample = checkFolder(SAMPLE_DIR)
 const deal = sample.types.deal
@@ -74,5 +75,65 @@ test('前の版は、隣のフォルダのうち、同じ id で番号がすぐ�
     assert.equal(versionBefore(join(root, 'sales@0.10.0')), join(root, 'sales@0.9.0'))
     assert.equal(versionBefore(join(root, 'sales@0.2.0')), null)
     assert.equal(versionBefore(join(root, 'notes')), null)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+/** The sample beside its next version, which adds 確度 d and a table on 確度 with a row for each of a, b, c only. */
+function sideBySide(): { root: string; before: string; after: string } {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-left-out-'))
+  const before = join(root, basename(SAMPLE_DIR))
+  const after = join(root, basename(SAMPLE_DIR).replace('@0.1.0', '@0.2.0'))
+  cpSync(SAMPLE_DIR, before, { recursive: true })
+  cpSync(SAMPLE_DIR, after, { recursive: true })
+  const edit = (file: string, from: string, to: string) => {
+    const text = readFileSync(join(after, file), 'utf8')
+    assert.ok(text.includes(from), from)
+    writeFileSync(join(after, file), text.replace(from, to))
+  }
+  edit('plugin.yaml', 'version: 0.1.0', 'version: 0.2.0')
+  edit('plugin.yaml', 'compute:\n', `compute:
+  weight:
+    label: 見込みの割合
+    input:
+      confidence: { kind: text, label: 確度 }
+    output:
+      percent: { kind: number }
+    table:
+      rows:
+        - when: { confidence: { eq: a } }
+          then: { percent: 80 }
+        - when: { confidence: { eq: b } }
+          then: { percent: 50 }
+        - when: { confidence: { eq: c } }
+          then: { percent: 20 }
+      otherwise: { percent: 0 }
+`)
+  edit('types/deal.md', 'options: [a, b, c]', 'options: [a, b, c, d]')
+  edit('types/deal.md', 'version: 1', 'version: 2')
+  return { root, before, after }
+}
+
+test('check は隣の前の版と比べ、言い切れる漏れは「確かめる」、読めない前の版はそう言う。最初の版には何も言わない', () => {
+  const { root, before, after } = sideBySide()
+  try {
+    const of = (dir: string) => checkFolder(dir).findings.filter(f => f.rule === 'left-out-choice').map(f => `${f.severity} ${f.where}`)
+    assert.deepEqual(of(after), ['warning plugin.yaml: compute.weight'])
+    assert.deepEqual(of(before), [])
+    writeFileSync(join(before, 'plugin.yaml'), 'id: [')
+    assert.deepEqual(of(after), [`info ${basename(before)}`])
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('upgrade-test は渡された2つの版で比べて言う（テスト会社を作る前、止まる変更があっても）', async () => {
+  const { root, before, after } = sideBySide()
+  try {
+    // A removed action stops it before any company starts (no such fixture).
+    const text = readFileSync(join(after, 'types/deal.md'), 'utf8')
+    const removed = text.replace(/^ {2}set_confidence:.*\n/m, '')
+    assert.notEqual(removed, text)
+    writeFileSync(join(after, 'types/deal.md'), removed)
+    const said: string[] = []
+    assert.equal(await upgradeTest({ beforeDir: before, afterDir: after, fixturePath: '/nowhere.json', cases: [], say: (_m, t) => said.push(t) }), false)
+    assert.match(said.join('\n'), /plugin\.yaml: compute\.weight: 表「見込みの割合」に、新しく足した.*選択肢 「d」 の行がありません/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
