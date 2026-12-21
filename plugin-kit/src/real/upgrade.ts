@@ -56,7 +56,7 @@ export async function upgradeTest(o: UpgradeOptions): Promise<boolean> {
   const compared = compareVersions(before, after)
   check('前からの操作・引数・欄・状態が、新しい版にもそのままある', compared.breaking)
   for (const n of compared.notes) say('note', `わざとか確かめる: ${n}`)
-  const unmet = unmetLines(after.types, loadSampleData(o.fixturePath))
+  const unmet = Object.values(after.types).some(t => t.rules) ? unmetLines(after.types, loadSampleData(o.fixturePath)) : null
   if (unmet) say('note', unmet.join('\n    '))
   // The server would refuse the change, or people would be refused after it: nothing more to learn from a company.
   if (!good()) return false
