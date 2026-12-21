@@ -161,6 +161,46 @@ test('ui-network: fetch and an outside script', () => {
   assert.ok(found.some(f => f.where.startsWith('ui/index.html')))
 })
 
+/** The sample with this code in its screen. */
+const withCode = (code: string) => variant({ 'ui/index.js': [['async function load() {', `${code}\nasync function load() {`]] })
+
+test('ui-silent: 印刷・保存・確かめの窓は、画面の中で何も起きないので、代わりのやり方と一緒に直すところになる', () => {
+  for (const [code, says] of [
+    ['window.print()', '印刷'], ["b.addEventListener('click', window.print)", '印刷'], ['const p = () => print()', '印刷'],
+    ["if (confirm('消しますか')) load()", '<dialog>'], ["window.alert('済みました')", '<dialog>'], ["const v = prompt('名前')", '<dialog>'],
+    ["a.download = 'x.csv'", 'コピー'], ["a.setAttribute('download', 'x.csv')", 'コピー'], ['a.href = URL.createObjectURL(file)', 'コピー'],
+  ]) {
+    const found = errors(withCode(code).findings, 'ui-silent')
+    assert.equal(found.length, 1, code)
+    assert.match(found[0].where, /^ui\/index\.js:\d+$/)
+    assert.ok(found[0].message.includes(says), `${code}: ${found[0].message}`)
+  }
+  const html = variant({ 'ui/index.html': [['</body>', '<a href="./x.csv" download>保存</a></body>']] })
+  assert.equal(errors(html.findings, 'ui-silent').length, 1)
+})
+
+test('ui-silent: 自分で作った confirm、ほかの物の confirm、文の中の言葉、読むだけの download は言わない', () => {
+  for (const code of [
+    'function confirm(text) { return text }\nconfirm(1)', 'const { confirm } = window.parts || {}\nif (confirm) confirm(1)', 'const o = { confirm() { return 1 } }\no.confirm(1)',
+    "const say = 'window.print() と confirm(1) は使えません'", '// window.print()', 'const fingerprint = x => x\nfingerprint(1)', "if (a.download === 'x') load()",
+  ]) assert.deepEqual(withCode(code).findings.filter(f => f.rule === 'ui-silent'), [], code)
+})
+
+test('ui-silent: 関数の中や引数に同じ名前がある時は、どちらか決められないので知らせるだけにする', () => {
+  for (const code of ["async function ask(confirm) { return confirm('x') }", "function a() {\n  const confirm = () => 1\n  return confirm\n}\nconst b = () => confirm('x')"]) {
+    assert.deepEqual(withCode(code).findings.filter(f => f.rule === 'ui-silent').map(f => f.severity), ['info'], code)
+  }
+})
+
+test('ui-silent: 同梱のライブラリの中の呼び出しは、知らせるだけで直すところにしない', () => {
+  const at = (path: string, code: string) => variant({ [path]: code }).findings.filter(f => f.rule === 'ui-silent').map(f => [f.severity, f.where])
+  assert.deepEqual(at('ui/chart.min.js', 'x.download = 1'), [['info', 'ui/chart.min.js:1']])
+  assert.deepEqual(at('ui/chart.js', '/*! Chart 4 | MIT */\nx.download = 1'), [['info', 'ui/chart.js:2']])
+  assert.deepEqual(at('ui/print.js', 'window.print()'), [['error', 'ui/print.js:1']])
+  // Minified with no name saying so; the FDE's own line in the same file is still theirs.
+  assert.deepEqual(at('ui/all.js', `${'var a=1;'.repeat(200)}window.print()\nwindow.print()`), [['error', 'ui/all.js:2'], ['info', 'ui/all.js:1']])
+})
+
 test('sample-data: a record in a state its type does not have', () => {
   const r = variant({}, d => { (d.records as Array<Record<string, unknown>>)[2].state = 'archived' })
   assert.ok(errors(r.findings, 'sample-data').length > 0)
