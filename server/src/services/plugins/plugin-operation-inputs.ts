@@ -6,6 +6,7 @@
  * read or written here.
  */
 import { acbToExternal, type AcbValue, type CreateContentSlot, type PluginOperation } from '../../../shared/core/plugins'
+import { notOnCreate } from '../../../shared/core/record-values'
 import { isObj, type OperationActor } from './plugin-operation-common'
 import { refuse, type Outcome } from '../outcome'
 import type { ActivePlugin } from './plugins'
@@ -40,12 +41,19 @@ export function attachedInput(op: PluginOperation, b: Record<string, unknown>): 
 }
 
 /** A create of a record: `{ title, fields }` (ACB words) → the outside properties (title through the mapping's `title.from`). */
-export function recordInput(plugin: ActivePlugin, op: PluginOperation, b: Record<string, unknown>): { ok: true; fields: Record<string, AcbValue>; properties: Record<string, string> } | { ok: false; error: string; errors?: string[] } {
+export function recordInput(plugin: ActivePlugin, op: PluginOperation, b: Record<string, unknown>): { ok: true; fields: Record<string, AcbValue>; properties: Record<string, string> } | { ok: false; error: string; code?: string; errors?: string[] } {
   if (typeof b.title !== 'string' || b.title.trim() === '' || b.title.length > TITLE_MAX) return { ok: false, error: `title: 1–${TITLE_MAX} characters` }
   const titleFrom = plugin.mapping.objects[op.object]?.fields.title?.from
   if (!titleFrom) return { ok: false, error: '読み替え表に件名（title）の項目がありません' }
   const asked = b.fields === undefined ? {} : b.fields
   if (!isObj(asked) || Object.keys(asked).length > 30 || 'title' in asked || 'summary' in asked) return { ok: false, error: 'fields: { <field>: value } (up to 30; not title)' }
+  // What is asked becomes the new record's values too: the same fields as any create may not be given (`on_create: refuse`).
+  const recordType = plugin.manifest.objects[op.object]?.recordType
+  const def = recordType ? plugin.types[recordType] : undefined
+  for (const name of Object.keys(asked)) {
+    const f = def && Object.prototype.hasOwnProperty.call(def.fields, name) ? def.fields[name] : undefined
+    if (f?.onCreate) return { ok: false, ...notOnCreate(f) }
+  }
   const translated = acbToExternal({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, asked as Record<string, AcbValue>)
   if (!translated.ok) return { ok: false, error: '書けない値があります（何も送っていません）', errors: translated.errors }
   const title = b.title.normalize('NFC')

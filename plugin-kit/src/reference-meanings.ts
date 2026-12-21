@@ -1,0 +1,246 @@
+/**
+ * What each key and word of `acb-kit reference` means, one line each, for the FDE and the AI working with them. Only
+ * the meaning is written here: which keys exist, and what a value may be, comes from the checks (reference.ts).
+ * tests/reference.test.ts fails for a key without a line here, and for a line whose key is gone.
+ */
+import type { FieldKind, ActionVia } from './contract'
+import type { RealSection } from './real/fixture'
+import type { SampleData, SamplePerson, SampleRecord } from './sample-data'
+
+export const REFERENCE_MEANINGS = {
+  plugin: {
+    id: 'プラグインの名前。フォルダ名の @ の前と同じ。使い始めたら変えない',
+    label: '画面に出す名前',
+    version: 'この版。フォルダ名の @ の後ろと同じ。出した版は直さず、次の版を作る',
+    kind: 'official（どの会社でも使える。省くとこれ）か company（available_to の会社だけ）',
+    contract: '宣言の形の版。業務のプラグインは 2',
+    description: '何をするプラグインか、一文で',
+    available_to: '使える会社の id。kind: company のときに要る',
+    types: '持つ型の名前。1つにつき types/<型>.md が1つ',
+    connector: '使うつなぎ先と、その最低の版。ACB の中だけなら書かない',
+    objects: 'つなぎ先の対象を、どの型の記録にするか',
+    operations: '使うつなぎ先の操作と、だれが頼めるか',
+    field_policy_defaults: 'つなぎ先に書く欄ごとの、承認の要り方のおすすめ',
+    roles: '業務の役割。だれが持つかは会社が管理画面で決める。操作の who に role:<名前> と書く',
+    settings: '会社ごとの設定。いまの本体は値を読まないので、会社ごとの数字は記録に置く',
+    steps: '手順。記録がある状態になったら AI か人が始める仕事',
+    ui: '画面。タブと、記録の中の欄',
+    upgrade: '途中の仕事を、この版に移してよい状態',
+    hands: '画面に渡す型と欄、画面から作れる記録',
+    compute: '業務の関数。決まったルールで答えを出す（画面から compute.run で呼ぶ）',
+  },
+  role: { label: '画面に出す役割の名前', description: 'どんな人が持つか' },
+  hands: {
+    bridge: 'プラグインの画面に渡すもの。書かなければ、自分の型の全部の欄が渡る（作成はできない）',
+    phone: 'スマホの画面に渡すもの。まだ使われていない',
+    mcp: '外の AI に渡すもの。まだ使われていない',
+  },
+  hands_type: { fields: '渡す欄。書かなければ全部。操作が使う欄（引数・who・hand_to）も入れる', create: '画面から作るときの決まり。書かなければ画面からは作れない' },
+  hands_create: {
+    fields: '作るときに画面が入れてよい欄。人の証拠になる欄（承認した額など）は入れない。on_create: refuse の欄は書けない',
+    place: '置き場所。company 会社全体／folder 画面が渡す部署のフォルダ／parent 親と同じ場所',
+    state: '始める状態。書かなければ型の initial',
+    links: '作るときに付けられるつながり',
+  },
+  ui: {
+    bridge: '橋の版。2 で件数・合計・名前・役割・作成、3 で業務の関数が使える',
+    tab: '左に出るタブの画面',
+    record_sections: '記録を開いたときに中に出る画面',
+    file_actions: 'ファイルの右クリックに出る項目',
+    peek: 'のぞき見に出す、自分の番の記録',
+  },
+  ui_tab: { label: 'タブの名前', icon: 'アイコンの名前', entry: '画面の HTML' },
+  ui_section: { type: 'どの型の記録に出すか', label: '欄の見出し', entry: '画面の HTML' },
+  ui_file_action: { label: 'メニューに出す名前', entry: '開く画面の HTML', kinds: 'どの種類のファイルに出すか' },
+  ui_peek: { implements: '出す記録の共通の型', state_group: '出すもの。mine 自分の番／waiting 待ち／ai_turn AI の番' },
+  step: {
+    label: '画面に出す手順の名前',
+    for: 'どの型の、どの状態のときの手順か',
+    start: 'ai_turn は、記録の担当（assignee か next_actor）の PC のアプリが自動で始める。person は人が始める',
+    procedure: 'AI が読む手順書',
+    tools: 'AI に渡す道具。書いていない道具は使えない（一覧は下の「手順の道具」）',
+    connector_roles: '使うつなぎ先の役目',
+    actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、まだ書かない（今のアプリが画面を出さない）',
+    creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。画面（ui）のある版には、まだ書かない',
+  },
+  step_procedure: { default: '手順書のファイル', overridable: 'true なら、会社が自分の Skill に置き換えられる' },
+  state_point: { type: '型の名前', state: 'その型の状態' },
+  compute: {
+    label: '画面に出す名前',
+    description: '何を答えるか',
+    input: '呼ぶ人が渡す値',
+    output: '答えの名前と種類。書いた物をちょうど全部返す',
+    reads: '関数が読む型。呼んだ人が読める記録の id・title・state・欄が渡る（つながりは渡らない）',
+    table: '条件の表で答える。まずこちら',
+    function: '表で書けない計算の .js。通信・時刻・乱数は使えない',
+  },
+  compute_input: { kind: '値の種類', label: '画面に出す名前' },
+  compute_output: { kind: '答えの種類。list は並び（関数だけ）', of: 'kind: list のとき、1つ分の中身（名前: 種類）', label: '画面に出す名前' },
+  compute_table: { rows: '上から順に見て、条件が全部当たる最初の行が答え', otherwise: 'どの行にも当たらないときの答え。必ず書く' },
+  compute_row: { when: '条件。input の名前: 値、または { gt: 15 } のような比べ方', then: '答え。output を全部書く', note: 'この行の理由（読む人のため）' },
+  compute_when: { eq: '同じ', ne: '同じでない', gt: 'より大きい', gte: '以上', lt: 'より小さい', lte: '以下', in: '並びのどれか' },
+  object: { record_type: 'この対象から作る記録の型。記録にしないなら {}' },
+  operation: {
+    who: 'だれが頼めるか。人の欄か viewer / ai / dept_manager / admin か role:<役割>',
+    decision: 'true なら、判断として記録に残す',
+    note: '理由を書いてもらうか',
+    policy: 'auto そのまま書く／prior 先に承認をお願いする／off 使わない',
+    moves_money: 'お金が動く操作。いつも先に承認が要る',
+    via: 'どこから呼べるか。画面から頼むなら plugin を入れる',
+    similar: '新しく作る前に、似た記録を承認の画面で見せる',
+  },
+  operation_similar: { by: '何で似ているとみるか', search: 'つなぎ先の探す操作', status: '見せる状態の欄' },
+  setting: {
+    label: '画面に出す名前', kind: '値の種類', default: '会社が変えないときの値', min: '小さい方の限り', max: '大きい方の限り',
+    options: 'kind: choice の選べる値', option_labels: '選べる値の画面での名前', connector_role: 'kind: connector の、つなぎ先の役目',
+  },
+  upgrade: { from: 'どの版からの入れ替えか', at: '途中の仕事を移してよい型と状態' },
+  type: {
+    label: '画面に出す名前',
+    version: '型の定義の番号。欄や操作を足したら上げる。消す・意味を変えるのは断られる',
+    implements: '共通の型。work を書くと「あなたの番」と担当の仕組みにのる（要る欄は下の「共通の型」）',
+    storage: 'server 記録は ACB だけ／file 会社のフォルダのファイル（省くとこれ）／either 両方。業務の記録はふつう server',
+    fields: '記録の欄',
+    links: 'ほかの記録やファイルへのつながり',
+    states: '状態。仕事が今どこかを表す',
+    state_labels: '状態の画面での名前',
+    initial: '始まりの状態。省くと states の1つ目',
+    final: '終わりの状態。だれの番でもなくなる',
+    create_states: '始まりの状態のほかに、作るときに選べる状態',
+    proposal_states: '案だけの状態。だれの番にもならず、知らせも出ない',
+    place_follows: '見える範囲をそろえる相手（親）へのつながりの名前',
+    auto_match: '共通の型 actor の記録を、同じ相手として自動でまとめるか',
+    actions: '状態を動かす・欄を変える操作。記録を変える道はこれだけ',
+    description: 'この型の説明',
+  },
+  field: {
+    label: '画面に出す名前',
+    kind: '値の種類（下の「欄の種類」）',
+    source: 'server ACB に置く（省くとこれ。操作で変えられる）／file 記録のファイルの文章から読む',
+    options: 'kind: choice の選べる値。英小文字',
+    option_labels: '選べる値の画面での名前',
+    target: 'kind: record の、相手の型',
+    money: 'お金の欄。つなぎ先への承認のお願いを通してだけ書ける。ACB の中だけの型では、だれも書けない欄になる',
+    on_create: '作る時に入れさせない印。refuse だけ。どの入口から作っても、渡すと断られ、入れるのは作った後の型の操作だけ。後から外せない',
+  },
+  link: {
+    label: '画面に出す名前',
+    target: '相手の型。ファイルなら file',
+    interface: '相手を共通の型で書くとき（target とどちらか一方）',
+    cardinality: 'one 1つだけ／many いくつでも（省くとこれ）',
+    inverse: '相手の側から見たときの名前',
+    origin: 'true なら「どこから来たか」。作るときに付け、あとで変えない',
+  },
+  action: {
+    label: 'ボタンに出す名前（押すと起きること）',
+    from: '押せる状態。省くとどの状態でも',
+    to: '押した後の状態。省くと状態は変わらない',
+    who: 'だれが押せるか（下の「who に書ける言葉」）',
+    who_fallback: 'who に書いた人の欄がだれも指していないときだけ押せる人',
+    who_unless: 'この条件のあいだは押せない who。例: { "role:desk": { fee_level: over } }',
+    notify: '知らせる人の欄か、人の引数',
+    attach: '一緒に残すファイルのつながり',
+    note: 'メモ。none 聞かない（省くとこれ）／optional 書ける／required 必ず書く',
+    history_line: 'true なら記録の経緯に1行足す',
+    decision: 'true なら、判断として記録に残す',
+    approval: '承認のお願いは作らない。prior は、プラグインの画面から押せず、あとで元に戻せないという印。人の承認は状態と who で作る',
+    args: '押すときに入れる値。同じ名前の欄に入る。optional に書いた物のほかは全部要る（空のままは不可）',
+    optional: 'args のうち、渡さなくてよい物。渡さない欄は今の値のまま。hand_to・notify で使う引数は書けない',
+    hand_to: '次に動く人（next_actor）にする人の欄。共通の型 work だけ',
+    ok_from: '「だれの OK か」を書けば、代わりに押せる人の欄',
+    links: '押すときに付け替える、記録へのつながり',
+    via: 'どこから押せるか。省くと screen と run。自分の画面のボタンにするなら plugin を入れる',
+    ai_on_request: '本人が自分の AI に頼めば、AI が代わりに押せる人の欄（会社の設定がオンのとき）',
+  },
+  case: {
+    name: '何を確かめるか、一文で',
+    kind: 'example こうなる／counterexample こうならない',
+    why: 'なぜ大事か',
+    steps: '手順の並び。どのケースも見本の会社の最初の状態から始まる',
+    approved: '人が書く承認。AI は書かない',
+  },
+  case_step: {
+    act: '型の操作を押す。版は自動で付く。例: { as: u-aoki, act: finish, record: task-000001, args: { hours: 4 }, expect: { status: 200 } }',
+    read: '記録を1件読む。見えない人は 404。例: { as: u-aoki, read: task-000001, expect: { status: 404 } }',
+    list: '型の記録を探す。例: { as: u-aoki, list: task, state: open, expect: { total: 2 } }',
+    count: '型の記録を数える（書き方は list と同じ）',
+    screen: '画面が橋を呼ぶのと同じ呼び出し。例: { as: u-aoki, screen: { op: records.query, args: { type: task } }, expect: { status: 200 } }',
+    compute: '業務の関数の答え。例: { as: u-aoki, compute: fee, input: { days: 2 }, expect: { answer: { fee: 100 } } }',
+    operation: 'つなぎ先への操作を頼む（つなぎ先があるとき）。件名など、記録の欄でない物は input に書く',
+    approve: '前の手順の save の承認のお願いに OK を出す',
+    approval: '前の手順の save の承認のお願いを見る',
+    reconcile: '届いたか分からない送信を、つなぎ先で確かめる',
+    outside: '練習用のつなぎ先の値を、外で変わったことにする',
+    fault: '練習用のつなぎ先に、わざと失敗させる',
+    sink: 'つなぎ先に届いた書き込みを数える（sink: writes）',
+  },
+  case_expect: {
+    status: 'HTTP の番号。書かなければ成功（2xx）。断られるのは 403、見えないのは 404、変わっていたのは 409',
+    code: '断りの種類。例: NOT_ALLOWED',
+    outcome: '操作の結果。例: approval-requested',
+    state: '記録か承認の、いまの状態',
+    total: '件数',
+    writes: 'このケースでつなぎ先に届いた書き込みの数',
+    answer: '業務の関数の答え。全部がちょうど同じ',
+  },
+} as const
+
+export type PlaceId = Exclude<keyof typeof REFERENCE_MEANINGS, 'case_step' | 'case_expect'>
+
+export const FIELD_KIND_MEANINGS: Record<FieldKind, string> = {
+  text: '短い文字', long_text: '長い文章', number: '数', date: '日（2027-01-09。時刻つきは 2027-01-09T15:00）', datetime: '日時', boolean: 'はい／いいえ',
+  person: '会社の人の id', choice: '決まった選択肢', record: 'ほかの記録の id', tags: '短い言葉の並び',
+}
+
+export const WHO_MEANINGS = {
+  '<人の欄>': 'その欄に入っている人。例: assignee',
+  'role:<役割>': 'plugin.yaml の roles の役割を持つ人',
+  'link:<つながり>': 'つながる先の記録を読める人',
+  ai: 'AI だけ（人は押せない）。人の who と並べれば両方',
+  dept_manager: '部署の管理役',
+  admin: '会社の管理者とオーナー',
+  anyone: 'この記録を読める人ならだれでも',
+  system: 'サーバーだけ。業務のプラグインでは使わない',
+} as const
+
+export const VIA_MEANINGS: Record<ActionVia, string> = {
+  screen: '本体の画面と、本人の相談の AI',
+  plugin: 'このプラグインの画面。押すのは人だけ',
+  run: '無人の実行（AI の番の手順）',
+}
+
+/** A step's tools: what the step's AI really gets for each name (compared with the app in tests/reference.test.ts). */
+export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly string[] }> = {
+  records: {
+    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作は、自動で進む時だけ actions に書いた物を押せる。業務の関数は呼べない',
+    tools: ['records_get', 'records_query', 'records_history', 'records_types', 'records_create', 'records_link_file', 'records_unlink_file', 'decisions_record'],
+  },
+  plugin_operations: { means: 'plugin.yaml の operations を <プラグインの id>__<操作> で頼む。承認が要る物はお願いまで', tools: [] },
+  approvals: { means: '承認のお願いを見る。OK は出せない', tools: ['approvals_list', 'approvals_show'] },
+  outbound_draft: { means: '送るメールの下書きを作る。送れない', tools: ['mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show'] },
+  web_research: { means: 'Web で調べる', tools: ['WebSearch', 'WebFetch'] },
+  files_read: { means: '会社のフォルダのファイルを読む（本人が読める範囲）', tools: ['Read', 'Glob', 'Grep'] },
+  files_write: { means: 'ファイルを書く。自動の手順では、その手順の個人フォルダの中だけ', tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit'] },
+}
+
+/** The sample company's file: typed, so a key added to its type needs a line here before the kit compiles. */
+export const SAMPLE_MEANINGS: {
+  '（一番上）': Record<keyof Required<SampleData> | 'real', string>
+  'people[]': Record<keyof Required<SamplePerson>, string>
+  'records[]': Record<keyof Required<SampleRecord>, string>
+  real: Record<keyof Required<RealSection>, string>
+} = {
+  '（一番上）': {
+    viewer: '下見の画面を、だれとして見るか（人の id）', people: '会社の人', roles: '役割: [人の id]。使う役割は全部、だれかが持つ',
+    settings: '設定の値', records: '記録。1つの型に1件以上', real: 'テスト会社（test・preview --real）だけが読む欄',
+  },
+  'people[]': { id: '人の id。例: u-aoki', name: '名前（架空）', role: 'owner / admin / member', deptManager: '部署の管理役なら true' },
+  'records[]': {
+    id: '記録の id。<型>-<6文字以上>。例: task-000001', type: '型の名前', title: '件名', state: '状態。テスト会社では、型の操作を順に押してこの状態まで進める',
+    fields: '欄の値。人の欄は人の id', links: 'つながり: 相手の記録の id',
+  },
+  real: {
+    connector: 'つなぎ先の包みのフォルダ（つなぎ先があるとき）', audience: 'このプラグインを見られる人の id。書かなければ全員', outsidePeople: 'つなぎ先の人の番号: 人の id（つなぎ先があるとき）',
+    mapping: '会社が自分で直した読み替え表のファイル名。見本の会社のファイルの隣に置く。書かなければプラグインのおすすめの表',
+  },
+}

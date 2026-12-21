@@ -5,6 +5,7 @@
  *   (`validatePluginPackage`, type definitions, settings, fingerprint v2).
  * - `shared/types` — the bridge's ops and its one refusal, the record answers a screen receives.
  * - `client/shared/plugin-bridge*` — how the app reads a frame's message and which CSP the frame gets.
+ * - `client/shared/ai-turn-steps/plugin.ts` — the first message and the tool ceiling of a step the AI does (run-step).
  *
  * Nothing else of the core is imported by the kit's code (tests/boundary.test.ts), and nothing of the
  * core imports the kit. When the core changes one of these, the kit follows by type errors and by
@@ -22,13 +23,14 @@ export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyFiel
 export { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
 export { parseRecordQuery, queryProblem } from '../../shared/core/record-query'
-export { checkValue, NOTE_MAX } from '../../shared/core/record-values'
+export { checkValue, notOnCreate, NOTE_MAX } from '../../shared/core/record-values'
 export { computeInputOf, computeInputProblem, computeAnswerProblem, runTable, COMPUTE_LIMITS, FUNCTION_FILE_RE } from '../../shared/core/plugin-compute-declaration'
 export type { PluginCompute, ComputeInput, ComputeRows, ComputeRow } from '../../shared/core/plugin-compute-declaration'
 export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../shared/core/plugin-compute-run'
 export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../shared/core/plugin-compute-run'
 export { compareTypeDefinitions } from '../../shared/core/record-types'
 export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
+export { validateTypeDefinition, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfaceNames, interfaceDef } from '../../shared/core/record-types'
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE } from '../../shared/core/records'
 export { parseYamlLite } from '../../shared/core/yaml-lite'
@@ -38,7 +40,14 @@ export { pluginFingerprintV2, PLUGIN_SIGNATURE_FILE } from '../../shared/core/pl
 export { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, bridgeSpeaks, bridgeVersionOf } from '../../shared/types/plugin-bridge'
 export type { PluginBridgeOp } from '../../shared/types/plugin-bridge'
 export type { RecordSummary, RecordDetail, RecordLinkView, RecordQueryResult } from '../../shared/types/records'
-export { BRIDGE_OPS, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
+export { BRIDGE_OPS, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, bridgeArgKeys, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
 export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
+export { parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess } from '../../client/shared/ai-turn-steps/plugin'
+export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared/ai-turn-steps/plugin'
+export type { PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
+export { isSystemOnly } from '../../shared/core/record-types'
+export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../shared/core/core-types'
+export { featuresFrom, toolAllowed } from '../../shared/core/features'
+export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'

@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { client, must, signIn, type Req, type Session } from './api'
 import { loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
-import { freePort, startServer, startSink, type Running } from './processes'
+import { CORE, freePort, startServer, startSink, type Running } from './processes'
 import { checkFolder } from '../checker'
 
 /** The folders the mapping places records in (`visible_to_folder`). */
@@ -42,10 +42,16 @@ export interface RealWorldOptions {
   fixturePath: string
   /** Other versions of the same plugin put on the shelf too (upgrade-test); the company starts on `pluginDir`'s. */
   otherVersionDirs?: string[]
+  /** The core checkout the company starts on (default: the kit's own). */
+  core?: string
   /** Where the world's files go (default: a new folder under the system's temp folder). */
   home?: string
   log?: (line: string) => void
 }
+
+/** The temporary folders of this process's test companies: gone with it, a signal's stop included (after its servers, processes.ts). */
+const ownHomes = new Set<string>()
+process.on('exit', () => { for (const d of ownHomes) rmSync(d, { recursive: true, force: true, maxRetries: 3 }) })
 
 export interface RealWorld {
   base: string
@@ -71,6 +77,11 @@ export interface RealWorld {
   /** The world's folder (its data, the start's copy, the shelf, the secrets). */
   home: string
   reset(): Promise<void>
+  /**
+   * Stop the server and start another core checkout's on the same data, as an update of the core does (the outside
+   * service keeps running). `reset()` goes back to the core the company started on.
+   */
+  moveCore(core: string): Promise<void>
   close(): Promise<void>
 }
 
@@ -81,7 +92,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const errors = check.findings.filter(f => f.severity === 'error')
   if (!check.manifest || errors.length) throw new Error(['包みに直すところがあります（acb-kit check）:', ...errors.map(f => `- ${f.where}: ${f.message}`)].join('\n'))
   const manifest = check.manifest
-  const mappingText = mappingOf(opts.pluginDir)
+  const mappingText = fixture.mappingText ?? mappingOf(opts.pluginDir)
   if (manifest.uses && !mappingText) throw new Error('つなぎ先を使うプラグインには mapping.yaml（勧める読み替え表）が要ります')
   // Two forms: with a connector (its practice copy, the records by the import) or ACB only (no outside service at all).
   if (manifest.uses && !fixture.connectorDir) throw new Error('つなぎ先を使うプラグインです: 見本データの real.connector に練習用のつなぎ先の版のフォルダを書いてください')
@@ -90,6 +101,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const versionDirs = [opts.pluginDir, ...(opts.otherVersionDirs ?? [])].map(d => resolve(d))
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
+  if (!opts.home) ownHomes.add(home)
   const dirs = { data: join(home, 'data'), saved: join(home, 'data-start'), shelf: join(home, 'shelf'), secrets: join(home, 'secrets') }
   const kekFile = join(dirs.secrets, 'kek')
   const seedFile = join(dirs.secrets, 'sink-seed.json')
@@ -135,12 +147,16 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   }
   /** The shelf's packages (`<id>@<version>`): the plugin's versions and its connector (when it has one). */
   const shelf = [...versionDirs.map(d => basename(d)), ...(connectorDir ? [basename(connectorDir)] : [])]
-  const startAll = async () => {
-    // ACB only: no practice service, and the server gets no outside address to send to (the guard still refuses any).
-    sinkProc = connectorDir ? await startSink(seedFile, PRACTICE_KEY) : null
-    serverProc = await startServer({ port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc?.url ?? null })
+  const startCore = opts.core ? resolve(opts.core) : CORE
+  const startServerOf = async (core: string) => {
+    serverProc = await startServer({ core, port, dataDir: dirs.data, shelfDir: dirs.shelf, kekFile, authSecret, sinkUrl: sinkProc?.url ?? null })
     // A restart: the company is there; its plugins are usable once the shelf is read again.
     if (ids) await shelfReady(client(base, sessions.get(KIT_OWNER.id)!), `/api/companies/${ids.companyId}`, shelf)
+  }
+  const startAll = async () => {
+    // ACB only: no practice service, and the server gets no outside address to send to (the guard still refuses any).
+    sinkProc = connectorDir ? await startSink(startCore, seedFile, PRACTICE_KEY) : null
+    await startServerOf(startCore)
   }
   // The start, put aside: both processes stopped, the data folder copied (fromCopy: put back).
   const restart = async (fromCopy: boolean) => {
@@ -211,6 +227,13 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     reset: () => serial(async () => {
       if (closed) throw new Error('テスト会社は閉じています')
       await restart(true)
+    }),
+    moveCore: (core: string) => serial(async () => {
+      if (closed) throw new Error('テスト会社は閉じています')
+      takeRefused()
+      await serverProc?.stop()
+      takeRefused()
+      await startServerOf(resolve(core))
     }),
     close: () => serial(async () => {
       if (closed) return
@@ -312,7 +335,7 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
 
   if (i.mappingText !== null) {
     const detail = must(await owner('GET', `${api}/plugins/${manifest.id}`), 'プラグインの中身')
-    const text = mappingWithPeople(detail.mapping?.text ?? i.mappingText, data.real.outsidePeople ?? {}, p => userIds[p])
+    const text = mappingWithPeople(fixture.mappingText ?? detail.mapping?.text ?? i.mappingText, data.real.outsidePeople ?? {}, p => userIds[p])
     // Automatic fields need the admin's acknowledgement; in this made-up company the kit gives it (no workflow exists).
     let saved = await owner('PUT', `${api}/plugins/${manifest.id}/mapping`, { text, acknowledgeAuto: [] })
     if (saved.status === 400 && saved.body?.code === 'AUTO_NEEDS_ACKNOWLEDGEMENT') {
@@ -405,6 +428,8 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
           if (!f || f.source !== 'server' || v === null || v === undefined) continue
           // Money is written only through an approval request, never at creation (the core refuses it).
           if (f.money) { i.notes.push(`${rec.id} のお金の欄「${name}」は入れていません（お金は承認のお願いを通してだけ書けます）`); continue }
+          // Likewise a field its type says is not given at creation (`on_create: refuse`): an action sets it afterwards.
+          if (f.onCreate) { i.notes.push(`${rec.id} の欄「${name}」は入れていません（作る時に入れられない欄です。確かめる時は、型の操作で入れてください）`); continue }
           fields[name] = valueOf(f.kind, v)
         }
         const links = Object.fromEntries(Object.entries(rec.links ?? {}).map(([name, t]) => [name, Array.isArray(t) ? t.map(x => recordIds[x]) : recordIds[t]]))

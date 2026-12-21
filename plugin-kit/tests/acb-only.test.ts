@@ -74,3 +74,21 @@ test('見本データとプラグインの形が合わないときは、テス�
     await assert.rejects(startRealWorld({ pluginDir: DIR, fixturePath: join(tmp, 'acb-only-with.sample.json') }), /real\.connector を消してください/)
   } finally { rmSync(tmp, { recursive: true, force: true }) }
 })
+
+test('作る時に入れられない欄（on_create: refuse）に見本の値があっても、テスト会社は始まり、入れていないと言う', { timeout: 180_000 }, async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'acb-kit-on-create-'))
+  let marked: RealWorld | null = null
+  try {
+    const dir = join(tmp, 'sample-time-sheet@0.1.0')
+    cpSync(DIR, dir, { recursive: true })
+    const type = join(dir, 'types', 'work_entry.md')
+    const text = readFileSync(type, 'utf8')
+    const next = text.replace('label: 時間, kind: number, source: server', 'label: 時間, kind: number, source: server, on_create: refuse')
+    assert.notEqual(next, text)
+    writeFileSync(type, next)
+    marked = await startRealWorld({ pluginDir: dir, fixturePath: DATA })
+    const r = await marked.as('u-aoyama')('GET', `/api/companies/${marked.companyId}/records/item/${marked.recordIds['work_entry-000001']}`)
+    assert.equal(r.data?.record.fields.hours ?? null, null)
+    assert.ok(marked.notes.some(n => n.includes('work_entry-000001') && n.includes('hours')), marked.notes.join('\n'))
+  } finally { await marked?.close(); rmSync(tmp, { recursive: true, force: true }) }
+})

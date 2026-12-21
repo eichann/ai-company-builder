@@ -45,7 +45,7 @@ import { parseYamlLite } from '../../../shared/core/yaml-lite'
 import { aiAskedNeedsSetting, asGiven, autoMatchesIdentity, canonicalTypeJson, compareTypeDefinitions, isCorrection, normalizeRecordTitle, normalizeTagsValue, setsRecordTitle, parseTagsValue, parseTypeFile, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type TypeDefinition } from '../../../shared/core/record-types'
 import { newRecordId, parseRecordFile } from '../../../shared/core/records'
 import { companyExtensionConflicts } from '../../../shared/core/plugin-type-upgrade'
-import { CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
+import { checkTypeFile, CORE_TYPE_FILES, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
 
 const TASK = `---
 label: タスク
@@ -690,5 +690,35 @@ describe('arguments that may be left out (`optional`)', () => {
     expect(errors('args: { assignee: person }, hand_to: assignee, optional: [assignee]').join()).toContain('optional に、hand_to・notify')
     expect(errors('args: { next_actor: person }, hand_to: assignee, optional: [next_actor]').join()).toContain('next_actor')
     expect(errors('args: { assignee: person }, notify: [assignee], optional: [assignee]').join()).toContain('optional に、hand_to・notify')
+  })
+})
+
+describe('a field not given when a record is made (`on_create: refuse`)', () => {
+  const parse = (field: string, version = 1) => parseTypeFile('visit', `---\nlabel: 訪問\nversion: ${version}\nstorage: server\nfields:\n  title: { label: 件名, kind: text, source: file }\n  level: { label: 段階, ${field} }\nstates: [open]\n---\n`)
+  const def = (field: string, version = 1) => { const r = parse(field, version); if (!r.ok) throw new Error(r.errors.join('\n')); return r.definition }
+
+  it('is one word on a server field; absent from the definition when not written', () => {
+    expect(def('kind: text, source: server, on_create: refuse').fields.level.onCreate).toBe('refuse')
+    expect('onCreate' in def('kind: text, source: server').fields.level).toBe(false)
+    for (const bad of ['kind: text, source: server, on_create: allow', 'kind: text, source: server, on_create: true', 'kind: text, source: file, on_create: refuse']) {
+      const r = parse(bad)
+      expect(r.ok ? '' : r.errors.join(), bad).toContain('on_create')
+    }
+  })
+
+  it('is not for the core\'s own types: their services write past the create that reads it', () => {
+    const task = (CORE_TYPE_FILES as Record<string, string>).task
+    const marked = task.replace(/^( {2}due: *\{[^\n]*?)\s*\}/m, '$1, on_create: refuse }')
+    expect(marked).not.toBe(task)
+    const r = checkTypeFile('task', marked)
+    expect(r.ok ? '' : r.errors.join()).toContain('on_create')
+    expect(checkTypeFile('task', task).ok).toBe(true)
+  })
+
+  it('may be added by a later version, and never taken away (a company\'s own extension included)', () => {
+    const open = def('kind: text, source: server'), closed = def('kind: text, source: server, on_create: refuse', 2)
+    expect(compareTypeDefinitions(open, closed)).toMatchObject({ changed: true, breaking: [], versionProblem: null })
+    expect(compareTypeDefinitions(closed, { ...open, version: 3 }).breaking.join()).toContain('on_create')
+    expect(companyExtensionConflicts({ ...open, version: 9 }, closed).join()).toContain('on_create')
   })
 })
