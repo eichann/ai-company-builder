@@ -61,6 +61,8 @@ test('a value JSON would change on the way is never sent, wherever it is and wha
   // 64,000 characters of arguments, in one text or in many values.
   assert.equal(read('a.b', { t: 'x'.repeat(63_900) }).ok, true)
   assert.equal(refused({ id: 1, op: 'a.b', args: { t: 'x'.repeat(64_000) } }).message, 'args too large')
+  // Counted as written out: a line break takes two.
+  assert.equal(refused({ id: 1, op: 'a.b', args: { t: '\n'.repeat(40_000) } }).message, 'args too large')
   assert.equal(refused({ id: 1, op: 'a.b', args: { t: Array(70_000).fill(1) } }).message, 'args too large')
 })
 
