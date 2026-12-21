@@ -36,7 +36,10 @@ import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../sh
 import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
 import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
-import { computeInputOf, computeInputProblem, runTable } from '../../../shared/core/plugin-compute-declaration'
+import { COMPUTE_LIMITS, computeInputOf, computeInputProblem, runTable, type ComputeRows, type PluginCompute } from '../../../shared/core/plugin-compute-declaration'
+import { runCompute } from '../../../shared/core/plugin-compute-run'
+import { canonicalJson } from '../../../shared/core/fixed-content'
+import type { ComputeConfirmation, ComputeConfirmations, ComputeSandbox } from '../../ports/compute'
 import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { WorkSource } from '../../../shared/core/works'
@@ -82,6 +85,11 @@ export interface OperationsDoorDeps {
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>>
+  /** Where a 業務の関数's file runs (adapters/compute-sandbox.ts: QuickJS, no host functions, limits). */
+  compute: ComputeSandbox
+  /** A confirmed answer, kept with what it was confirmed for (append-only; never logged). */
+  confirmations: ComputeConfirmations
+  now: () => string
   /** 任せた仕事 (services/works): the member's own, through its own rules (who sees what, the moves at the version shown). */
   works: {
     list(member: Member, view: 'mine' | 'check'): Outcome<unknown>
@@ -152,7 +160,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     const creates = new Map<string, HandedCreate>([...handed].flatMap(([t, h]) => (h.create ? [[t, h.create] as [string, HandedCreate]] : [])))
     const bridge = m.ui.bridge
     return {
-      id: pluginId, version, manifest: m, types: new Set(handed.keys()), fields, creates, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint,
+      id: pluginId, version, manifest: m, functions: found.pkg.functions ?? {}, types: new Set(handed.keys()), fields, creates, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint,
       speaks: (op: AnyOperation) => bridgeVersionOf(op.name as PluginBridgeOp) <= bridge,
     }
   }
@@ -295,6 +303,69 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       const def = deps.records.typeOf(caller.member, type)
       return def ? Object.entries(def.fields).filter(([n, f]) => f.kind === 'person' && f.source === 'server' && isHanded(fieldsOf(type), n)).map(([n]) => n) : []
     }
+    /**
+     * What a 業務の関数's function reads: of each type of its `reads`, every record the caller reads now, as handed to
+     * this entrance (no await). More than one answer reads, or than a function may be given: refused, never a part.
+     */
+    const rowsFor = (c: PluginCompute): Outcome<ComputeRows> => {
+      const rows: ComputeRows = {}
+      for (const type of c.reads) {
+        const r = handedRows({ type }, [])
+        if (!r.ok) return refused()
+        if (!r.value.complete || r.value.rows.length > COMPUTE_LIMITS.rowsPerType) {
+          return refuse('conflict', `読む記録が多すぎます（1つの型につき ${COMPUTE_LIMITS.rowsPerType} 件まで）`, { code: 'COMPUTE_TOO_MANY' })
+        }
+        rows[type] = r.value.rows.map(x => ({ id: x.id, title: x.title, state: x.state, fields: { ...x.fields } }))
+      }
+      return ok(rows)
+    }
+    /**
+     * The plugin's 業務の関数 `name` on the caller's values (each of its declared kind) and, for a function, the rows it
+     * reads now — run in the sandbox. After the sandbox's await, the grant and the membership are asked again and the
+     * rows read again with no await: the answer is only handed out when they are the ones it ran on.
+     */
+    const computeNow = async (name: unknown, input: unknown): Promise<Outcome<{ c: PluginCompute; answer: Record<string, unknown> }>> => {
+      const c = typeof name === 'string' && plugin.manifest.compute ? own(plugin.manifest.compute, name) : undefined
+      if (!c) return refused()
+      const problem = computeInputProblem(c, input)
+      if (problem !== null) return refuse('bad-request', problem, { code: 'COMPUTE_INPUT' })
+      const values = input as Record<string, unknown> | undefined
+      if (c.rule.kind === 'table') return ok({ c, answer: runTable(c.rule, computeInputOf(c, values)) })
+      const rows = rowsFor(c)
+      if (!rows.ok) return rows
+      const ran = await runCompute(c, values, rows.value, own(plugin.functions, c.rule.file) ?? null, deps.compute.run)
+      if (!(await stillNow(null)) || !holdsNow(null)) return refused()
+      const again = rowsFor(c)
+      if (!again.ok) return again
+      if (canonicalJson(again.value) !== canonicalJson(rows.value)) return refuse('conflict', '計算している間に記録が変わりました。もう一度確かめてください', { code: 'COMPUTE_CHANGED' })
+      if (!ran.ok) return refuse('conflict', ran.message, { code: 'COMPUTE_FAILED' })
+      return ok({ c, answer: ran.answer })
+    }
+    /**
+     * A confirmation (`computed: { name, input?, answer }` on an action, a create or an approval request): the answer
+     * the screen showed must be the one computed now, else nothing is done and the caller is told why (with the answer
+     * now, to show).
+     */
+    const confirm = async (computed: unknown): Promise<Outcome<{ c: PluginCompute; answer: Record<string, unknown> }>> => {
+      if (computed === null || typeof computed !== 'object' || Array.isArray(computed)) return refused()
+      const { name, input, answer, ...rest } = computed as Record<string, unknown>
+      if (Object.keys(rest).length > 0 || answer === undefined) return refused()
+      const now = await computeNow(name, input)
+      if (!now.ok) return now
+      let same = false
+      try { same = canonicalJson(answer) === canonicalJson(now.value.answer) } catch { same = false }
+      if (!same) {
+        return refuse('conflict', `「${now.value.c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, { code: 'COMPUTE_CHANGED', answer: now.value.answer })
+      }
+      return now
+    }
+    /** Keep a confirmed answer with what it was confirmed for (after the write: it names what was made or changed). */
+    const keep = (done: { c: PluginCompute; answer: Record<string, unknown> }, op: ComputeConfirmation['op'], target: string, as: Member) => {
+      const name = Object.entries(plugin.manifest.compute ?? {}).find(([, c]) => c === done.c)?.[0] ?? ''
+      deps.confirmations.keep({
+        companyId: as.companyId, pluginId: plugin.id, pluginVersion: plugin.version, name, answer: canonicalJson(done.answer), userId: as.userId, op, target, at: deps.now(),
+      })
+    }
     // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
     const read: ReadTools = {
       query(body) {
@@ -350,7 +421,11 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       },
     }
     const act: DeclaredActionTools = {
-      async act(recordId, action, body) {
+      async act(recordId, action, withComputed) {
+        const { computed, ...body } = withComputed
+        // A 業務の関数's answer the screen showed: computed again now, and the same, or nothing is done.
+        const confirmed = computed === undefined ? null : await confirm(computed)
+        if (confirmed !== null && !confirmed.ok) return confirmed
         const detail = recordOf(recordId)
         if (!detail) return refused()
         // The action's `via` is the engine's to check (one rule for every caller); its refusal is the one answer here.
@@ -376,11 +451,15 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
             ? linksShown(ch.before, freshNow.member) && linksShown(ch.after, freshNow.member)
             : fields === null || ch.field === 'state' || ch.field === 'title' || fields.has(ch.field))
         const entry = v.entry && Array.isArray(v.entry.changes) ? { ...v.entry, changes: v.entry.changes.filter(shownLine) } : v.entry
+        if (confirmed !== null) keep(confirmed.value, 'act', freshRecord.id, freshNow.member)
         return ok({ ...v, record: handedRecord(freshRecord, fields), ...(entry !== undefined ? { entry } : {}) })
       },
       // The one way a screen makes a record: the create its plugin declares for the type, nothing more (a field, a link
       // or a place it does not declare is the one refusal), as the person, through the core's create.
-      async create(body) {
+      async create(withComputed) {
+        const { computed, ...body } = withComputed
+        const confirmed = computed === undefined ? null : await confirm(computed)
+        if (confirmed !== null && !confirmed.ok) return confirmed
         const declared = plugin.creates.get(body.type)
         const def = deps.records.typeOf(caller.member, body.type)
         if (!declared || !def) return refused()
@@ -427,11 +506,15 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : made
         // Nothing was awaited since the grant and the membership were read again: the record as the person reads it now.
         const fresh = recordOf(id, held.member)
-        return fresh ? ok({ record: handedRecord(fresh.record, fieldsOf(body.type)) }) : refused()
+        if (!fresh) return refused()
+        if (confirmed !== null) keep(confirmed.value, 'create', fresh.record.id, held.member)
+        return ok({ record: handedRecord(fresh.record, fieldsOf(body.type)) })
       },
     }
     const ask: ApprovalRequestTools = {
-      async request(recordId, operation, input) {
+      async request(recordId, operation, input, computed) {
+        const confirmed = computed === undefined ? null : await confirm(computed)
+        if (confirmed !== null && !confirmed.ok) return confirmed
         // The business plugin's use of the operation, in the version the frame runs: it must name `plugin` in `via`.
         const use = plugin.manifest.uses ? own(plugin.manifest.uses.operations, operation) : undefined
         if (!use || !reaches(use, callOf(caller.actor))) return refused()
@@ -455,20 +538,15 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
         if (!card.ok || !holdsNow(target, held.member.role)) return refused()
         // With `hands.bridge` written, the card (the values before and after, precedents, similar records) is the core's
         // to show: the screen learns only that the request is there and its id.
+        if (confirmed !== null) keep(confirmed.value, 'approval', made.approval.id, held.member)
         if (plugin.narrowed) return ok({ ...made, approval: { id: made.approval.id } })
         return ok({ ...made, approval: card.value.approval })
       },
     }
-    // A 業務の関数 of the plugin the frame runs, on the caller's values only: nothing is read or written.
     const compute: ComputeTools = {
       async run({ name, input }) {
-        const c = plugin.manifest.compute ? own(plugin.manifest.compute, name) : undefined
-        if (!c) return refused()
-        const problem = computeInputProblem(c, input)
-        if (problem !== null) return refuse('bad-request', problem, { code: 'COMPUTE_INPUT' })
-        // A function runs only in the compute sandbox, which this server does not have yet: not this entrance's to run.
-        if (c.rule.kind !== 'table') return refused()
-        return ok({ answer: runTable(c.rule, computeInputOf(c, input)) })
+        const r = await computeNow(name, input)
+        return r.ok ? ok({ answer: r.value.answer }) : r
       },
     }
     return { read, 'declared-action': act, 'approval-request': ask, compute }

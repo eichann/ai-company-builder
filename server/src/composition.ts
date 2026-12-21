@@ -13,6 +13,8 @@ import { sqliteCompanyRepository } from './adapters/sqlite/companies'
 import { sqliteMembershipRepository } from './adapters/sqlite/memberships'
 import { sqliteInvitationTokens } from './adapters/sqlite/invitations'
 import { sqliteHoldingTicketLookup } from './adapters/sqlite/holding'
+import { sqliteComputeConfirmations } from './adapters/sqlite/compute-confirmations'
+import { quickJsSandbox } from './adapters/compute-sandbox'
 import { diskHoldingBlobStore } from './adapters/holding-blobs'
 import { sqliteCompanyData } from './adapters/sqlite/company-data'
 import { sqliteClientActivityRepository } from './adapters/sqlite/client-activity'
@@ -1052,6 +1054,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
       requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
+      compute: quickJsSandbox,
+      confirmations: sqliteComputeConfirmations(conn),
+      now: () => shared.clock.now(),
       // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
       works: {
         list: (m, view) => works.list(m, view),

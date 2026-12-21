@@ -45,13 +45,24 @@ compute:
       order: { kind: list, of: { deal: record } }
     function: functions/ranking.js
 `
-const RANKING = 'function compute(input, rows) {\n  return { order: rows.deal.map(r => ({ deal: r.id })) }\n}\n'
+const RANKING = 'function compute(input, rows) {\n  return { order: rows.deal.map(r => ({ deal: r.id })).sort((a, b) => (a.deal < b.deal ? -1 : 1)) }\n}\n'
+const HANDS = `
+hands:
+  bridge:
+    deal:
+      create: { fields: [stage, next_step], place: company }
+`
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let services: any
 let shelfDir: string
 const owner = { companyId: CO, userId: 'oc-owner', role: 'owner' }
 const member = { companyId: CO, userId: 'oc-member', role: 'member' }
+const colleague = { companyId: CO, userId: 'oc-colleague', role: 'member' }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let db: any
+const shown: string[] = []
+let hidden: string
 
 /** The plugin's screen at `version` asks `op`. */
 const bridge = (m: Json, op: string, args: Json, version = '0.6.0') => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version, op, args })
@@ -61,7 +72,7 @@ function shelve(version: string, bridgeVersion: number): void {
   const dir = join(shelfDir, `sample-flow@${version}`)
   cpSync(join(FIXTURES, 'sample-flow'), dir, { recursive: true })
   const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', `version: ${version}`)
-    .replace('\nupgrade:', `${COMPUTE}\nupgrade:`).replace('  bridge: 1\n', `  bridge: ${bridgeVersion}\n`)
+    .replace('\nupgrade:', `${COMPUTE}${HANDS}\nupgrade:`).replace('  bridge: 1\n', `  bridge: ${bridgeVersion}\n`)
   writeFileSync(join(dir, 'plugin.yaml'), yaml)
   mkdirSync(join(dir, 'functions'))
   writeFileSync(join(dir, 'functions', 'ranking.js'), RANKING)
@@ -75,7 +86,7 @@ beforeAll(async () => {
 
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
-  const db = dbModule.db
+  db = dbModule.db
   services = (await import('../../src/composition')).services
   const loaded = await services.pluginShelf.load()
   expect(loaded.loaded, JSON.stringify(loaded.refused)).toEqual(expect.arrayContaining(['sample-flow@0.6.0']))
@@ -84,11 +95,27 @@ beforeAll(async () => {
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'x', ts(), ts())
   ensureCompanyScope(db, CO)
   db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
-  for (const m of [owner, member]) {
+  const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+  const { ensureCoreTypes } = await import('../../src/services/record-index')
+  ensureCoreTypes(sqliteCompanyData(db).forCompany(CO).records, ts())
+  for (const m of [owner, member, colleague]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, m.companyId, m.role, ts(), ts())
   }
   expect((await services.plugins.install(owner, 'sample-flow', { version: '0.6.0', keyId: null })).ok).toBe(true)
   expect((await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })).ok).toBe(true)
+  // 営業部: only the colleague reads it (and the owner).
+  db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('oc-d-sales', CO, '営業部', '営業部', ts(), ts())
+  db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('oc-s-sales', ?, '営業部', 'folder', ?)`).run(CO, ts())
+  db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'oc-r1', 'oc-s-sales', 'everyone', NULL, 0, 0, ?)`).run(CO, ts())
+  db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'oc-r2', 'oc-s-sales', 'user', ?, 1, 1, ?)`).run(CO, colleague.userId, ts())
+  for (const title of ['見本の案件A', '見本の案件B']) {
+    const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title, fields: { assignee: member.userId, stage: 'proposal' } })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    shown.push(made.value.record.id)
+  }
+  const h = services.recordEngine.create(colleague, { kind: 'human' }, { type: 'deal', title: '見えない案件', folder: '営業部', fields: { assignee: colleague.userId, stage: 'proposal' } })
+  expect(h.ok, JSON.stringify(h)).toBe(true)
+  hidden = h.value.record.id
 }, 60_000)
 
 afterAll(() => {
@@ -122,8 +149,32 @@ describe('業務の関数（compute.run）：プラグインの画面が、自�
     expect(await bridge(member, 'compute.run', { name: 'discount_approval', recordId: 'deal-000001' })).toEqual(REFUSED)
   })
 
-  it('関数は、サーバーの囲いができるまでサーバーでは動かさない（断る）', async () => {
-    expect(await bridge(member, 'compute.run', { name: 'ranking' })).toEqual(REFUSED)
+  it('関数はサーバーの囲いで動き、呼んだ人が今読める記録だけを受け取る', async () => {
+    const mine = await bridge(member, 'compute.run', { name: 'ranking' })
+    expect(mine.ok, JSON.stringify(mine)).toBe(true)
+    expect(mine.value.value.answer.order.map((o: Json) => o.deal)).toEqual([...shown].sort())
+    const theirs = await bridge(colleague, 'compute.run', { name: 'ranking' })
+    expect(theirs.value.value.answer.order.map((o: Json) => o.deal)).toEqual([...shown, hidden].sort())
+  })
+
+  it('確定の時はサーバーが計算し直し、下見と同じ答えの時だけ作り、その答えを作った記録と一緒に残す', async () => {
+    const yes = { name: 'discount_approval', input: { discount_rate: 16 }, answer: { needs_approval: true, approver: '部長' } }
+    const no = { ...yes, answer: { needs_approval: false, approver: '' } }
+    const count = () => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ?').get(CO) as Json).n
+    const before = count()
+    const stopped = await bridge(member, 'records.create', { type: 'deal', title: '値引きの案件', requestId: 'req-compute-01', fields: { stage: 'quote' }, computed: no })
+    expect(stopped).toEqual({
+      ok: false, kind: 'conflict',
+      body: { code: 'COMPUTE_CHANGED', error: '「値引きの承認の要否」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください', answer: yes.answer },
+    })
+    expect(count()).toBe(before)
+    const made = await bridge(member, 'records.create', { type: 'deal', title: '値引きの案件', requestId: 'req-compute-01', fields: { stage: 'quote' }, computed: yes })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const kept = db.prepare('SELECT plugin_id, plugin_version, name, answer, user_id, op, target FROM compute_confirmations WHERE company_id = ?').all(CO)
+    expect(kept).toEqual([{
+      plugin_id: 'sample-flow', plugin_version: '0.6.0', name: 'discount_approval', answer: '{"approver":"部長","needs_approval":true}',
+      user_id: member.userId, op: 'create', target: made.value.value.record.id,
+    }])
   })
 
   it('会社の外の人・止めたプラグインには答えない', async () => {
