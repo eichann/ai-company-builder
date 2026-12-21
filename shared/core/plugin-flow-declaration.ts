@@ -190,11 +190,12 @@ function parseEntry(where: string, v: YamlValue | undefined, err: (m: string) =>
 function parseUi(v: YamlValue | undefined, err: (m: string) => void): PluginUi | null {
   if (v === undefined) return null
   if (!isYamlMap(v)) { err('ui は { bridge, tab, peek, record_sections, file_actions } の形で書いてください'); return null }
-  unknownKeys('ui: ', v, ['bridge', 'tab', 'peek', 'record_sections', 'file_actions'], err, {
+  unknownKeys('ui: ', v, ['bridge', 'app', 'tab', 'peek', 'record_sections', 'file_actions'], err, {
     csp: '画面の枠の決まり（通信なし）は本体が決めます', connect: '画面の枠から外へは通信できません（本体への橋だけです）',
     permissions: '画面の枠には権限（カメラ・マイクなど）を渡しません', preload: '画面の枠には何も渡しません',
   })
   if (typeof v.bridge !== 'number' || !PLUGIN_BRIDGE_VERSIONS.includes(v.bridge)) err(`ui の bridge は橋の版（${PLUGIN_BRIDGE_VERSIONS.join(' / ')}）です`)
+  if (v.app !== undefined && !(Number.isInteger(v.app) && Number(v.app) >= 1 && Number(v.app) <= 999)) err('ui の app は、画面が使うアプリの側の番号（1からの整数）です。書かなければ 1 です')
   let tab: PluginUi['tab'] = null
   if (v.tab !== undefined) {
     if (!isYamlMap(v.tab)) err('ui の tab は { label, icon, entry } の形で書いてください')
@@ -246,7 +247,7 @@ function parseUi(v: YamlValue | undefined, err: (m: string) => void): PluginUi |
     })
   }
   if (!tab && !peek && recordSections.length === 0 && fileActions.length === 0) err('ui を書いたら、tab・peek・record_sections・file_actions のどれかを書いてください')
-  return { bridge: typeof v.bridge === 'number' ? v.bridge : 0, tab, peek, recordSections, fileActions }
+  return { bridge: typeof v.bridge === 'number' ? v.bridge : 0, app: typeof v.app === 'number' ? v.app : null, tab, peek, recordSections, fileActions }
 }
 
 function parseUpgrade(v: YamlValue | undefined, version: unknown, err: (m: string) => void): PluginUpgrade | null {

@@ -1,9 +1,9 @@
 /**
  * A disposable test company on the core's real server (`acb-kit preview --real`, `acb-kit test`).
  *
- * Made once from the fixture (people, departments, roles, who sees the records, the plugin and its connector, the records through the
- * server's own import — or, for a plugin in ACB only, through the server's own create route, with no outside service
- * at all), then put aside as a copy of the server's data folder and of the outside service's start.
+ * Made once from the fixture (people, departments, roles, who sees the records, the plugin and its connector, the records of an
+ * outside object through the server's own import and every other through its create route — a plugin in ACB only has no
+ * outside service at all), then put aside as a copy of the server's data folder and of the outside service's start.
  * `reset()` stops both, puts the copy back and starts them again: every case starts from the same company in a few
  * seconds. Sessions survive a reset (they are in the copy).
  *
@@ -14,10 +14,12 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { reaches } from '../contract'
 import { client, must, signIn, type Req, type Session } from './api'
-import { loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
+import { importedTitleProblems, importedTypesOf, loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
 import { CORE, freePort, startServer, startSink, type Running } from './processes'
 import { checkFolder } from '../checker'
+import { typesWithCore } from '../sample-data'
 
 /** The folders the mapping places records in (`visible_to_folder`). */
 function foldersOf(mappingText: string | null): string[] {
@@ -98,6 +100,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   if (manifest.uses && !fixture.connectorDir) throw new Error('つなぎ先を使うプラグインです: 見本データの real.connector に練習用のつなぎ先の版のフォルダを書いてください')
   if (!manifest.uses && fixture.connectorDir) throw new Error('このプラグインはつなぎ先を使いません: 見本データの real.connector を消してください')
   const connectorDir = fixture.connectorDir
+  const sameTitles = importedTitleProblems(fixture, importedTypesOf(manifest))
+  if (sameTitles.length) throw new Error([`${opts.fixturePath}:`, ...sameTitles.map(p => `- ${p}`)].join('\n'))
   const versionDirs = [opts.pluginDir, ...(opts.otherVersionDirs ?? [])].map(d => resolve(d))
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
@@ -113,6 +117,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     // The kit's mark: only a folder holding it is ever emptied by the kit, and never while the process it names runs
     // (cli.ts clearHome).
     writeFileSync(join(home, WORLD_MARK), `${process.pid}\n`, { mode: 0o600 })
+    // Its sign-ins and keys never go into the plugin's repository, whatever that repository ignores.
+    writeFileSync(join(home, '.gitignore'), '*\n', { mode: 0o600 })
     for (const d of [dirs.data, dirs.shelf, dirs.secrets]) mkdirSync(d, { recursive: true, mode: 0o700 })
     mkdirSync(join(dirs.data, 'repos'), { recursive: true })
     for (const dir of versionDirs) cpSync(dir, join(dirs.shelf, basename(dir)), { recursive: true })
@@ -357,91 +363,125 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
   }
   for (const name of Object.keys(data.settings ?? {})) i.notes.push(`設定「${name}」は入れていません（いまの本体は会社の設定値を読みません）`)
 
-  // The records: the server's own import of the outside copy.
+  // The records: the server's own import of the outside copy, and its create route for what lives in ACB only.
   const recordIds: Record<string, string> = {}
+  /** The plugin's types and the core's: a sample may hold a record of either. */
+  const types = typesWithCore(check.types)
   /**
    * A new record (imported or made) starts in its type's first state; one the sample has elsewhere is moved there by
    * the type's actions — the fewest of them, one state after another (聞き取り → 作っている → 確かめている → …) — each
-   * done by a person who may (its assignee first) — the engine decides, as for anyone.
+   * done by a person who may (its assignee first) — the engine decides, as for anyone. Only actions a person can press
+   * from the core are tried: one the AI alone does (or only a plugin's screen reaches) would be refused to everybody.
+   * Null when it is there; else why it is not (the action it stopped at).
    */
-  const moveTo = async (recordId: string, from: string, rec: (typeof data.records)[number]): Promise<boolean> => {
-    const type = check.types[rec.type]
-    const moves = Object.entries(type?.actions ?? {}).flatMap(([name, a]) => (a.to ? (a.from ?? []).map(f => ({ name, from: f, to: a.to as string })) : []))
-    // The shortest way through the states (breadth first): per state reached, the moves that led there.
-    const way = new Map<string, Array<{ name: string; to: string }>>([[from, []]])
-    for (const queue = [from]; queue.length && !way.has(rec.state);) {
-      const at = queue.shift()!
-      for (const m of moves) if (m.from === at && !way.has(m.to)) { way.set(m.to, [...way.get(at)!, m]); queue.push(m.to) }
+  const moveTo = async (recordId: string, from: string, rec: (typeof data.records)[number]): Promise<string | null> => {
+    const all = Object.entries(types.get(rec.type)?.actions ?? {}).flatMap(([name, a]) => (a.to
+      ? (a.from ?? []).map(f => ({ name, from: f, to: a.to as string, pressable: reaches(a, { from: 'core', by: 'person' }) && a.who.some(w => w !== 'ai') }))
+      : []))
+    const moves = all.filter(m => m.pressable)
+    /** The shortest way through the states (breadth first), as the states passed; null = none by these moves. */
+    const wayBy = (by: typeof all): string[] | null => {
+      const way = new Map<string, string[]>([[from, []]])
+      for (const queue = [from]; queue.length && !way.has(rec.state);) {
+        const at = queue.shift()!
+        for (const m of by) if (m.from === at && !way.has(m.to)) { way.set(m.to, [...way.get(at)!, m.to]); queue.push(m.to) }
+      }
+      return way.get(rec.state) ?? null
     }
-    const steps = way.get(rec.state)
-    if (!steps) return false
+    const steps = wayBy(moves)
+    if (!steps) {
+      // Where a person is stopped on the way there: the steps only an action they cannot press makes.
+      const states = [from, ...(wayBy(all) ?? [])]
+      const blocked = states.slice(1).flatMap((to, n) => {
+        const there = all.filter(m => m.from === states[n] && m.to === to)
+        return there.some(m => m.pressable) ? [] : there.map(m => m.name)
+      })
+      return `人が本体の画面から押せる操作では行けません${blocked.length ? `。途中にある、AI だけ、またはプラグインの画面だけの操作: ${[...new Set(blocked)].join(', ')}` : '（そこへ行く操作が型にありません）'}`
+    }
     const assignee = typeof rec.fields?.assignee === 'string' ? rec.fields.assignee : null
     const people = [...(assignee ? [assignee] : []), ...data.people.map(p => p.id).filter(p => p !== assignee), KIT_OWNER.id]
-    for (const step of steps) {
-      let done = false
-      for (const person of people) {
-        const as = client(base, sessions.get(person)!)
-        const now = must(await as('GET', `${api}/records/item/${recordId}`), '記録を読む')
-        const r = await as('POST', `${api}/records/item/${recordId}/actions/${step.name}`, { expectedVersion: now.version ?? now.record?.version, note: '見本の状態にする（キット）' })
-        if (r.status < 300) { done = true; break }
+    let at = from
+    for (const to of steps) {
+      const names = moves.filter(m => m.from === at && m.to === to).map(m => m.name)
+      const refusals = new Set<string>()
+      const press = async (): Promise<boolean> => {
+        for (const name of names) for (const person of people) {
+          const as = client(base, sessions.get(person)!)
+          const now = await as('GET', `${api}/records/item/${recordId}`)
+          // Somebody who does not see the record (「見られる人」 leaves them out): the next person.
+          if (now.status === 404) continue
+          const seen = must(now, `${rec.id} を読む（操作 ${name}）`)
+          const r = await as('POST', `${api}/records/item/${recordId}/actions/${name}`, { expectedVersion: seen.version ?? seen.record?.version, note: '見本の状態にする（キット）' })
+          if (r.status < 300) return true
+          refusals.add(`${name}: ${r.body?.error ?? `HTTP ${r.status}`}`)
+        }
+        return false
       }
-      if (!done) return false
+      if (!(await press())) return `状態 ${at} から ${to} への操作 ${names.join(', ')} をだれもできませんでした${refusals.size ? `（${[...refusals].join(' / ')}）` : '（この記録を見られる人がいません）'}`
+      at = to
     }
-    return true
+    return null
   }
+  const placeInState = async (recordId: string, from: string, rec: (typeof data.records)[number]) => {
+    const why = from === rec.state ? null : await moveTo(recordId, from, rec)
+    if (why) i.notes.push(`${rec.id} を見本の状態 ${rec.state} にできませんでした: ${why}`)
+  }
+
+  // A type bound to an outside object comes in by the import; every other is made in ACB, as in a company.
+  const importedTypes = importedTypesOf(manifest)
+  const imported = data.records.filter(r => importedTypes.has(r.type))
   if (connectorId) {
     must(await owner('POST', `${api}/plugins/${manifest.id}/import`), '取り込む')
-    for (const type of new Set(data.records.map(r => r.type))) {
+    for (const type of new Set(imported.map(r => r.type))) {
       const found = must(await owner('POST', `${api}/records/query`, { type, limit: 200 }), `${type} を探す`)
       if ((found.total ?? 0) > 200) throw new Error(`${type} の記録が 200 件を超えています（テスト会社の見本は 200 件まで）`)
       const items: Array<{ id: string; title: string; state: string }> = found.records ?? found.items ?? []
-      for (const rec of data.records.filter(r => r.type === type)) {
+      for (const rec of imported.filter(r => r.type === type)) {
         const hits = items.filter(x => x.title === rec.title)
         if (hits.length !== 1) throw new Error(`${rec.id}（${rec.title}）は取り込みで ${hits.length} 件になりました（1 件のはずです）`)
-        const hit = hits[0]
-        recordIds[rec.id] = hit.id
-        if (hit.state !== rec.state && !(await moveTo(hit.id, hit.state, rec))) {
-          i.notes.push(`${rec.id} の状態は ${hit.state} のままです（見本は ${rec.state}。そこへ動かす操作をだれもできませんでした）`)
-        }
+        recordIds[rec.id] = hits[0].id
+        await placeInState(hits[0].id, hits[0].state, rec)
       }
     }
     say(`記録を取り込みました: ${Object.keys(recordIds).length} 件`)
-  } else {
-    // ACB only: each record made through the server's create route, as a person makes it (here the kit's owner), for
-    // the whole company (who sees it is then the plugin's 「見られる人」, real.audience); a linked record after its target.
-    const where = { place: 'company' }
-    const valueOf = (kind: string, v: unknown): unknown => {
-      const one = (x: unknown) => (typeof x !== 'string' ? x : kind === 'person' ? (userIds[x] ?? x) : kind === 'record' ? (recordIds[x] ?? x) : x)
-      return Array.isArray(v) ? v.map(one) : one(v)
-    }
-    const targetsOf = (rec: (typeof data.records)[number]) => Object.values(rec.links ?? {}).flatMap(t => (Array.isArray(t) ? t : [t]))
-    const pending = [...data.records]
-    while (pending.length) {
-      const ready = pending.filter(rec => targetsOf(rec).every(t => recordIds[t]))
-      if (ready.length === 0) throw new Error(`つながり先がまだ無いので作れない記録があります（輪になっているか、見本にない記録を指しています）: ${pending.map(r => r.id).join(', ')}`)
-      for (const rec of ready) {
-        pending.splice(pending.indexOf(rec), 1)
-        const def = check.types[rec.type]
-        const fields: Record<string, unknown> = {}
-        for (const [name, v] of Object.entries(rec.fields ?? {})) {
-          const f = def?.fields[name]
-          if (!f || f.source !== 'server' || v === null || v === undefined) continue
-          // Money is written only through an approval request, never at creation (the core refuses it).
-          if (f.money) { i.notes.push(`${rec.id} のお金の欄「${name}」は入れていません（お金は承認のお願いを通してだけ書けます）`); continue }
-          // Likewise a field its type says is not given at creation (`on_create: refuse`): an action sets it afterwards.
-          if (f.onCreate) { i.notes.push(`${rec.id} の欄「${name}」は入れていません（作る時に入れられない欄です。確かめる時は、型の操作で入れてください）`); continue }
-          fields[name] = valueOf(f.kind, v)
-        }
-        const links = Object.fromEntries(Object.entries(rec.links ?? {}).map(([name, t]) => [name, Array.isArray(t) ? t.map(x => recordIds[x]) : recordIds[t]]))
-        const made = must(await owner('POST', `${api}/records/item`, { type: rec.type, title: rec.title, fields, links, ...where }), `${rec.id} を作る`)
-        const created: { id: string; state: string } = made.record
-        recordIds[rec.id] = created.id
-        if (created.state !== rec.state && !(await moveTo(created.id, created.state, rec))) {
-          i.notes.push(`${rec.id} の状態は ${created.state} のままです（見本は ${rec.state}。そこへ動かす操作をだれもできませんでした）`)
-        }
-      }
-    }
-    say(`記録を作りました: ${Object.keys(recordIds).length} 件（会社全体）`)
   }
+  // Made through the server's create route, as a person makes it (here the kit's owner), for the whole company (who sees
+  // it is then the plugin's 「見られる人」, real.audience) — or where its parent is, for a type that follows one
+  // (`place_follows`). A linked record after its target.
+  const valueOf = (kind: string, v: unknown): unknown => {
+    const one = (x: unknown) => (typeof x !== 'string' ? x : kind === 'person' ? (userIds[x] ?? x) : kind === 'record' ? (recordIds[x] ?? x) : x)
+    return Array.isArray(v) ? v.map(one) : one(v)
+  }
+  const targetsOf = (rec: (typeof data.records)[number]) => Object.values(rec.links ?? {}).flatMap(t => (Array.isArray(t) ? t : [t]))
+  const pending = data.records.filter(r => !importedTypes.has(r.type))
+  const toMake = pending.length
+  while (pending.length) {
+    const ready = pending.filter(rec => targetsOf(rec).every(t => recordIds[t]))
+    if (ready.length === 0) throw new Error(`つながり先がまだ無いので作れない記録があります（輪になっているか、見本にない記録を指しています）: ${pending.map(r => r.id).join(', ')}`)
+    for (const rec of ready) {
+      pending.splice(pending.indexOf(rec), 1)
+      const def = types.get(rec.type)
+      const fields: Record<string, unknown> = {}
+      for (const [name, v] of Object.entries(rec.fields ?? {})) {
+        const f = def?.fields[name]
+        if (!f || f.source !== 'server' || v === null || v === undefined) continue
+        // Money is written only through an approval request, never at creation (the core refuses it).
+        if (f.money) { i.notes.push(`${rec.id} のお金の欄「${name}」は入れていません（お金は承認のお願いを通してだけ書けます）`); continue }
+        // Likewise a field its type says is not given at creation (`on_create: refuse`): an action sets it afterwards.
+        if (f.onCreate) { i.notes.push(`${rec.id} の欄「${name}」は入れていません（作る時に入れられない欄です。確かめる時は、型の操作で入れてください）`); continue }
+        fields[name] = valueOf(f.kind, v)
+      }
+      const links = Object.fromEntries(Object.entries(rec.links ?? {}).map(([name, t]) => [name, Array.isArray(t) ? t.map(x => recordIds[x]) : recordIds[t]]))
+      const where = def?.placeFollows && links[def.placeFollows] ? {} : { place: 'company' }
+      const made = must(await owner('POST', `${api}/records/item`, { type: rec.type, title: rec.title, fields, links, ...where }), `${rec.id} を作る`)
+      const created: { id: string; state: string } = made.record
+      recordIds[rec.id] = created.id
+      await placeInState(created.id, created.state, rec)
+    }
+  }
+  if (toMake) say(`記録を作りました: ${toMake} 件`)
+  // The server stamps every change with its own clock, and the kit writes nothing behind it (no SQL).
+  const aged = data.records.filter(r => r.movedDaysAgo)
+  if (aged.length) i.notes.push(`movedDaysAgo はテスト会社では使えません（どの記録も、いま動いたことになります）: ${aged.map(r => r.id).join(', ')}`)
   return { companyId, userIds, recordIds }
 }

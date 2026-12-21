@@ -39,7 +39,7 @@ import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } fr
 import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'sample-data' | 'open-create'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'sample-data' | 'open-create'
   | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -357,6 +357,9 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
+  if (manifest.ui && manifest.ui.app !== null) {
+    out.push({ rule: 'ui-app', severity: manifest.ui.app > 1 ? 'error' : 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app は、まだ書かないでください。今配られているアプリは、app と書いてある版（1 でも）の画面を出しません' })
+  }
   for (const f of pkg.files) {
     if (!f.path.startsWith('ui/')) continue
     const isScript = /\.(?:js|mjs)$/.test(f.path)

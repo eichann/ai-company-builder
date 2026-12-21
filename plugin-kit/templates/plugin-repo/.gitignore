@@ -1,0 +1,7 @@
+# acb-kit: the disposable test company (its sign-ins and keys), the screen tests' output and exported demos
+.acb-kit/
+test-results/
+playwright-report/
+*.demo.html
+node_modules/
+.DS_Store

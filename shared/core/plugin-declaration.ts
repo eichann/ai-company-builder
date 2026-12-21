@@ -605,7 +605,10 @@ export interface PluginStep {
  * bridge of version `bridge`; the core draws the peek, approvals and sending.
  */
 export interface PluginUi {
+  /** The set of server operations the screen may call (shared/types/plugin-bridge.ts). */
   bridge: number
+  /** What the screen needs of the app itself (its `ui.*` calls, places and file kinds), a number the app compares with its own; null: not written (1). */
+  app: number | null
   /** A left tab: its label and icon drawn by the core, its content the frame at `entry`. */
   tab: { label: string; icon: string; entry: string } | null
   /** The peek over the tab, drawn by the core: which records it lists. */

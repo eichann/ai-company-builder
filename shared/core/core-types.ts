@@ -3,7 +3,7 @@
  * `interaction`, written in the same format as `.acb/types/<name>.md` and
  * validated by the same parser. The server stores them per company (source
  * `core`) when the company map is turned on; a company may extend one with
- * its own `.acb/types/<name>.md` (a higher version that only adds).
+ * its own `.acb/types/<name>.md` (its own fields, links and actions: core-type-extension.ts).
  *
  * task (タスク): the first type implementing `work` (仕事). Server only
  * (owner decision 2026-11-01: record data lives only on the server; what
@@ -1031,6 +1031,12 @@ export const OUTSIDE_TIME_ACTION = 'carry_outside_time'
  */
 export const BUNDLE_PART_ENDED_ACTION = 'end_bundle_part'
 
+/**
+ * The ledger action of the operator's move of a record out of a state a company had added to a core type
+ * (server/src/cli/type-extensions.ts): no action of the type.
+ */
+export const CORE_STATE_ACTION = 'return_to_core_state'
+
 /** The server's own migration as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
 export const MIGRATION_ACTOR = Object.freeze({ id: 'acb:migration', kind: 'external' as const, source: 'ACB' })
 
@@ -1075,7 +1081,7 @@ export function serviceMachineInitial(type: string, initial: string | null): str
 
 /**
  * Why a definition of a type whose machine the core runs (`SERVICE_STATE_TYPES`) is refused, in plain Japanese (for the
- * admin who wrote it); empty for every other type. Such a definition may add fields, links and states of its
+ * admin who wrote it); empty for every other type. Such a definition may add fields and links of its
  * own, but not decide the machine: it starts where the core's does (no other `initial`, no `create_states` /
  * `proposal_states`), the core's states stay final or not as the core's are (承認待ち never leaves the approver's
  * turn), and no action of its own moves a record into or out of one of the core's states (承認済み among them: only
@@ -1098,14 +1104,15 @@ export function serviceMachineProblems(def: TypeDefinition): string[] {
     // `from` left out = from any state, the core's included.
     const fromCore = a.from === null || a.from.some(s => core.states.includes(s))
     if (a.to !== null && core.states.includes(a.to)) out.push(`操作「${name}」: ${who}を「${a.to}」にする操作は書けません（この状態へは、ACB の決まった画面からしか動かせません）`)
-    else if (fromCore) out.push(`操作「${name}」: ${who}の「${core.states.join('・')}」から動かす操作は書けません（会社で足した状態の間だけで書いてください）`)
+    else if (fromCore) out.push(`操作「${name}」: ${who}の「${core.states.join('・')}」から動かす操作は書けません（この型に会社の操作は足せません）`)
   }
   return out
 }
 
 /**
  * A company's type file (`.acb/types/<name>.md`) read and checked: `parseTypeFile` plus the rule
- * that the core's machines stay the core's (`serviceMachineProblems`). The index stores only what this accepts.
+ * that the core's machines stay the core's (`serviceMachineProblems`). The index stores only what this accepts — of a
+ * core type's file, only what the company may add (`core-type-extension.ts`).
  */
 export function checkTypeFile(name: string, text: string): TypeParseResult {
   const r = parseTypeFile(name, text)
