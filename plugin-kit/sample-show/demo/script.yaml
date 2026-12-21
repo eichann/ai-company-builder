@@ -1,6 +1,6 @@
 # 番組づくり（見本）のデモの台本: acb-kit export-demo で1枚の HTML になり、acb-kit test-ui で画面のテストとしても走る。
 # AI の作業は runs の台本を再生する（AI もサーバーも使わない）。送る窓は本体の確かめの窓の見せかけで、何も送らない。
-title: 番組づくり（見本） — ネタから台本まで、3回押すだけ
+title: 番組づくり（見本） — ネタから台本まで、決めるのは3回
 plugin: sample-show-making
 runs:
   topic_pick: runs/topic.yaml

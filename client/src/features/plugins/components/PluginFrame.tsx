@@ -33,8 +33,9 @@ interface Props {
 export function PluginFrame(props: Props) {
   const src = pluginFrameUrl(props.plugin, props.entry)
   if (!src) return <div className={props.className} role="status">この画面は表示できません。</div>
-  // A new place (another record, another file) is a new frame: its hello is handed once.
-  return <PluginFrameView key={`${src}#${JSON.stringify(props.context ?? null)}`} {...props} src={props.frameUrl ? props.frameUrl(src) : src} />
+  // A new place (another record, another file, a preview's new copy of the page) is a new frame: its hello is handed once.
+  const at = props.frameUrl ? props.frameUrl(src) : src
+  return <PluginFrameView key={`${at}#${JSON.stringify(props.context ?? null)}`} {...props} src={at} />
 }
 
 /**

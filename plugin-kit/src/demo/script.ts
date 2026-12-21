@@ -39,7 +39,7 @@ export interface DemoPress { button: string; in?: string }
 /** A button of the core's (fake) sheet, outside the plugin's screen. */
 export interface DemoSheetPress { sheet: string }
 /** The sheet's buttons, as the demo's sheet draws them. */
-export const SHEET_BUTTONS = ['送る', '承認する', 'やめる', 'この下書きを捨てる'] as const
+export const SHEET_BUTTONS = ['送る', 'やめる', 'この下書きを捨てる'] as const
 
 export interface AiOutput {
   recorded: { from: string; on: string }

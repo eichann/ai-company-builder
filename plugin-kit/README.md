@@ -115,7 +115,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
 
 - 本体の画面は、本体のチェックアウトの `client/tests/plugin-demo` から組み立てます（初回は 20 秒ほど。同じ本体なら使い回します）。
   そのため、プラグインのリポジトリの CI は本体の client も入れます（雛形の CI に入っています）。
-- 見せられる画面は、タブと記録のカードの画面です（ファイルの操作の画面は、まだ見せられません）。
+- 見せられる画面は、タブと記録のカードの画面です。ファイルの操作の画面と、承認の確かめ（`confirm` の `action: approve`）は、まだ見せられません（書き出す時に断ります）。
 
 - **台本**は `demo/script.yaml` に書きます（書き方は `src/demo/script.ts` の先頭、見本は
   `sample/demo/sample-corporate-sales/`）。見る人は［次へ］で進み、画面のボタンを自分で押すこともできます。
@@ -161,7 +161,7 @@ consult:
       - tool: ほかの専門家の候補を出す                              # 相談の欄に出る道具の行
         show: { shape: guest_cards, title: ほかの候補, data: runs/more-guests.json }
       - tool: 収録の「切り口」を直す
-        act: { record: episode-000001, action: set_angle, args: { angle: … } }   # AI ができる操作で、記録を変える
+        act: { record: episode-000001, action: set_angle, args: { angle: … } }   # AI ができる操作（who に ai、via に screen）で、記録を変える
 ```
 
 ### 画面の側: `acb.runs`

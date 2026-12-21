@@ -26,7 +26,7 @@ function setup(withChannel = true) {
   let id = 0
   const call = async (op: string, args: Record<string, unknown>) => (await bridge.onFrameMessage({ id: ++id, op, args }))!
   const code = (r: Awaited<ReturnType<typeof call>>) => (r.ok ? 'ok' : r.error.code)
-  return { channel, call, code }
+  return { channel, bridge, call, code }
 }
 
 test('アプリと同じく、相談の受け口が無い橋は screen.context / consult.events を「知らない操作」で断る', async () => {
@@ -49,10 +49,10 @@ test('画面が ACB に渡すのは、読める記録と、画面に渡してい
 
 test('画面が読めるのは相談の道具の結果だけ。問いと答えの文は ACB の側にしか無い', async () => {
   const { call, channel } = setup()
-  channel.emit({ kind: 'consult_asked', consultId: 'c1', text: '秘密の問い' })
-  channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'guest_cards', data: [{ name: '見本 三郎' }] })
-  channel.emit({ kind: 'consult_changed', consultId: 'c1', recordIds: ['episode-000001'] })
-  channel.emit({ kind: 'consult_answered', consultId: 'c1', text: '秘密の答え' })
+  channel.emit({ kind: 'consult_asked', consultId: 'c1', text: '秘密の問い' }, 'u-hoshino')
+  channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'guest_cards', data: [{ name: '見本 三郎' }] }, 'u-hoshino')
+  channel.emit({ kind: 'consult_changed', consultId: 'c1', recordIds: ['episode-000001'] }, 'u-hoshino')
+  channel.emit({ kind: 'consult_answered', consultId: 'c1', text: '秘密の答え' }, 'u-hoshino')
   assert.deepEqual(runEventsProblems(channel.all()), [])
   const r = await call('consult.events', { after: 0, version: 2 })
   assert.ok(r.ok)
@@ -63,6 +63,35 @@ test('画面が読めるのは相談の道具の結果だけ。問いと答え�
   const old = await call('consult.events', { after: 0, version: 1 })
   assert.ok(old.ok)
   assert.deepEqual((old.data as { events: unknown[] }).events, [])
+})
+
+test('相談の道具の結果は、頼んだ人の、いま開いている画面にだけ届く（ほかの人にも、開き直した画面にも出さない）', async () => {
+  const { call, channel, bridge } = setup()
+  const kinds = async () => { const r = await call('consult.events', { after: 0, version: 2 }); assert.ok(r.ok); return (r.data as { events: Array<{ kind: string }> }).events.map(e => e.kind) }
+  channel.emit({ kind: 'consult_asked', consultId: 'c1', text: '?' }, 'u-hoshino')
+  channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'guest_cards', data: [] }, 'u-hoshino')
+  // A record that is not there for this person is not named to the screen.
+  channel.emit({ kind: 'consult_changed', consultId: 'c1', recordIds: ['episode-999999'] }, 'u-hoshino')
+  assert.deepEqual(await kinds(), ['consult_show'])
+  bridge.viewAs('u-kawai')
+  assert.deepEqual(await kinds(), [])
+  bridge.viewAs('u-hoshino')
+  channel.openScreen()
+  assert.deepEqual(await kinds(), [])
+  assert.equal(channel.context, null)
+})
+
+test('相談の AI は手順の実行ではない: 相談から呼べる操作（via に screen）だけを使える', async () => {
+  const { world } = loadPlugin(DIR, DATA)
+  const def = world.types.get('episode')!
+  const only = (via: string[]) => { def.actions.set_angle = { ...def.actions.set_angle, via: via as never } }
+  const act = async (consult: boolean) => (await world.act(world.memberOf('u-hoshino')!, { kind: 'ai', ...(consult ? { consult: true as const } : {}) }, 'episode-000001', 'set_angle', { expectedVersion: (world.get(world.memberOf('u-hoshino')!, 'episode-000001') as { value: { record: { version: number } } }).value.record.version, args: { angle: 'x' } })).ok
+  only(['run'])
+  assert.equal(await act(true), false)
+  assert.equal(await act(false), true)
+  only(['screen'])
+  assert.equal(await act(true), true)
+  assert.equal(await act(false), false)
 })
 
 test('check は、画面が自分で AI と話す場所を作っていると知らせる（ACB の相談を使う）', () => {
@@ -98,12 +127,9 @@ test('相談の台本の道具（does）は、約束どおりの show か、AI �
   assert.ok((await problems(variant(t => t.replace('action: set_angle, args: { angle: 借りる側と貸す側の両方から（続いたお店の例を入れる） }', 'action: back_to_topic')))).some(p => /AI ができる操作ではありません/.test(p)))
 })
 
-test('書き出したデモは本物の ACB の画面で、相談はその「AIへの相談」が受け、プラグインの画面の中には無い', async () => {
+test('書き出したデモのプラグインの画面には、相談の台本（問いと答え）が入っていない', async () => {
   const html = await buildDemo({ dir: DIR, data: DATA, script: demoScriptFor(DIR, existsSync)! })
-  // The app's own chat and its words are in the page's script (the real renderer, not a kit page).
-  assert.match(html, /AIに相談する/)
-  assert.match(html, /mcp__acb__/, 'the scripted consult turn uses the real chat\'s tool rows')
   const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1].replace(/\\u003c/g, '<'))
-  for (const frame of Object.values(data.frames) as string[]) assert.doesNotMatch(frame, /id="consult"|consult-log/)
+  for (const frame of Object.values(data.frames) as string[]) for (const c of data.consult) assert.ok(!frame.includes(c.q) && !frame.includes(c.a))
   assert.equal(data.consult[1].does[0].show.shape, 'guest_cards')
 })

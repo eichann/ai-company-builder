@@ -34,7 +34,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { parseRunEvent, parseYamlLite, runEventKindSpec, runEventsProblems, type RunEvent, type TypeDefinition } from '../contract'
+import { callOf, reaches, parseRunEvent, parseYamlLite, runEventKindSpec, runEventsProblems, type RunEvent, type TypeDefinition } from '../contract'
 import type { Loaded } from '../load'
 import type { RunScript, ScriptItem, ScriptedAct, ScriptedEvent, SheetContent } from '../run-player'
 
@@ -77,6 +77,12 @@ function actOf(ctx: Ctx, v: unknown, where: string): ScriptedAct | null {
   const def = type && Object.prototype.hasOwnProperty.call(type.actions, action) ? type.actions[action] : undefined
   if (!def) { ctx.out.push(`${where}: 操作「${action}」は型にありません`); return null }
   if (!def.who.includes('ai')) { ctx.out.push(`${where}: 操作「${action}」は AI ができる操作ではありません（who に ai がありません）`); return null }
+  if (!reaches(def, callOf({ kind: 'ai', runId: ctx.recordType === null ? null : 'run' }))) {
+    ctx.out.push(ctx.recordType === null
+      ? `${where}: 操作「${action}」は、AIへの相談からは呼べません（via に screen を入れてください）`
+      : `${where}: 操作「${action}」は、手順の実行からは呼べません（via に run を入れてください）`)
+    return null
+  }
   const args = v.args === undefined ? {} : v.args
   if (!isObj(args) || Object.values(args).some(x => !['string', 'number', 'boolean'].includes(typeof x))) { ctx.out.push(`${where}: args は { 名前: 値 } で書きます`); return null }
   for (const k of Object.keys(args)) if (!(k in def.args)) ctx.out.push(`${where}: 操作「${action}」に args「${k}」はありません`)
@@ -147,6 +153,7 @@ function itemsOf(ctx: Ctx, list: unknown, where: string): ScriptItem[] {
     }
     if (raw.sheet !== undefined && kind !== 'confirm') ctx.out.push(`${at}: sheet は confirm にだけ書けます`)
     const sheet = kind === 'confirm' ? sheetOf(ctx, raw.sheet, at) : undefined
+    if (kind === 'confirm' && body.action === 'approve') ctx.out.push(`${at}: 承認の確かめ（action: approve）は、本物の画面のデモではまだ見せられません（送る確かめ action: send だけです）`)
     if (kind === 'confirm' && !sheet) ctx.out.push(`${at}: confirm には、本体の確かめの窓に出す sheet を書きます`)
     items.push({ pause, event: event as unknown as ScriptedEvent, ...(Object.keys(branches).length ? { branches } : {}), ...(sheet ? { sheet } : {}) })
   })

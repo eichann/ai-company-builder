@@ -79,6 +79,19 @@ test('実行の台本は plugin.yaml の手順にだけ書け、どの答えの�
   has(await problems(variant('runs/topic.yaml', t => t.replace('      t3:\n', '      t3:\n        - ask: 答えようのない問い\n          choices: {}\n'))), /選ぶものも書く欄もない問いです/)
 })
 
+test('宣言（plugin.yaml）や型の説明にも、本物らしい連絡先は入れられない（デモの HTML にそのまま入るため）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-run-demo-'))
+  roots.push(root)
+  const dir = join(root, 'sample-show-making@0.1.0')
+  cpSync(DIR, dir, { recursive: true })
+  writeFileSync(join(dir, 'plugin.yaml'), readFileSync(join(dir, 'plugin.yaml'), 'utf8') + '# 担当: tantou@mihon-real.co.jp\n')
+  has(await problems({ dir, data: DATA, script: SCRIPT }), /plugin\.yaml: 見本にないメールアドレス「tantou@mihon-real\.co\.jp」/)
+})
+
+test('承認の確かめは、本物の画面のデモではまだ書けない', async () => {
+  has(await problems(variant('runs/script.yaml', t => t.replace('action: send,', 'action: approve,'))), /承認の確かめ（action: approve）は、本物の画面のデモではまだ見せられません/)
+})
+
 test('封をした実行（メールを読む実行）には、まだ問いを書けない（画面からは答えられず、デモに本体の答える場所が無い）', async () => {
   has(await problems(variant('runs/topic.yaml', t => t.replace('label: ネタを決める', 'label: ネタを決める\nsealed: true'))), /封をした実行（sealed: true）には、まだ ask を書けません/)
 })

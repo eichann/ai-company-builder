@@ -14,6 +14,10 @@ export interface ScreenContext { recordId?: string; fields?: string[]; selected?
 export function createConsultChannel(host: { now(): number }) {
   /** The consult's full record (the core's view). */
   const events: RunEvent[] = []
+  /** Whose consultation each event is of (by its place in `events`): a consult is its person's alone. */
+  const owners: string[] = []
+  /** Events up to here belong to a screen shown before: results are for the screen open now, never replayed. */
+  let shownBefore = 0
   let context: ScreenContext | null = null
   const listeners: Array<(c: ScreenContext | null) => void> = []
 
@@ -22,20 +26,21 @@ export function createConsultChannel(host: { now(): number }) {
     setContext(c: ScreenContext) { context = c; for (const l of listeners) l(c) },
     get context() { return context },
     onContext(l: (c: ScreenContext | null) => void) { listeners.push(l) },
-    /** The core writes one consult event (asked, a tool's result, answered); the contract checks it. */
-    emit(e: { kind: string } & Record<string, unknown>): RunEvent {
+    /** The core writes one consult event of `by` (asked, a tool's result, answered); the contract checks it. */
+    emit(e: { kind: string } & Record<string, unknown>, by: string): RunEvent {
       const parsed = parseRunEvent({ ...e, seq: events.length + 1, at: new Date(host.now()).toISOString() })
       if (!parsed.ok) throw new Error(`consult channel: ${parsed.notYet ? `not yet: ${parsed.kind}` : parsed.problem}`)
       events.push(parsed.event)
+      owners.push(by)
       return parsed.event
     },
-    /** What a screen of `version` gets after `after`: the tool results only. */
-    read(after: number, version: number): RunEvent[] {
-      return events.filter(e => e.seq > after).flatMap(e => { const s = runEventForScreen(e, { version, sealed: false }); return s ? [s] : [] }).slice(0, 500)
+    /** What the open screen of `viewer`, reading `version`, gets after `after`: the tool results of their own consult only. */
+    read(after: number, version: number, viewer: string): RunEvent[] {
+      return events.filter((e, i) => e.seq > after && e.seq > shownBefore && owners[i] === viewer).flatMap(e => { const s = runEventForScreen(e, { version, sealed: false }); return s ? [s] : [] }).slice(0, 500)
     },
     all: () => [...events],
-    /** A new demo (the sample company starts again): nothing of the old consult is left. */
-    reset() { events.length = 0; context = null },
+    /** Another screen (or the same one again) is opened: it starts with nothing shown and nothing told. */
+    openScreen() { shownBefore = events.length; context = null },
   }
 }
 

@@ -24,7 +24,7 @@ import {
   type HandedCreate, type PluginBridgeAnswer, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
-import { RUN_OPS, parseRunOpArgs, type RunOp } from './contract'
+import { RUN_OPS, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
 import type { RunPlayer } from './run-player'
 import type { ConsultChannel } from './consult-channel'
 
@@ -331,7 +331,15 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     const refuse = frameAnswer(refused())
     const a = parseRunOpArgs(op, raw)
     if (!granted || !a) return refuse
-    if (op === 'consult.events') return { ok: true, data: { events: channel.read(a.after as number, a.version as number), retryAfterMs: RUN_POLL_MS } }
+    if (op === 'consult.events') {
+      // The viewer's own consult, and of the records it changed only those they read.
+      const events = channel.read(a.after as number, a.version as number, viewer).flatMap<RunEvent>(e => {
+        if (e.kind !== 'consult_changed') return [e]
+        const recordIds = e.recordIds.filter(id => readable(id))
+        return recordIds.length > 0 ? [{ ...e, recordIds }] : []
+      })
+      return { ok: true, data: { events, retryAfterMs: RUN_POLL_MS } }
+    }
     // screen.context: a record the person reads, only field names the plugin hands its screen for that type, selected
     // records the person reads. Names only: the consult AI reads the values again (design 6-3).
     const record = a.recordId === undefined ? null : readable(a.recordId)

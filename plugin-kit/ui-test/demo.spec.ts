@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
-import { buildDemo } from '../src/demo/export'
+import { buildDemo, demoHost } from '../src/demo/export'
 import { readDemoScript } from '../src/demo/script'
 import { loadPlugin } from '../src/load'
 import { slotsOf } from '../src/preview-server'
@@ -25,7 +25,9 @@ const hasAi = read.script.steps.some(s => s.ai)
 const hasRuns = read.script.runs.length > 0
 /** AI runs play between a press and what it shows: a step may wait for a few of them. */
 const settleMs = hasRuns ? 40_000 : 10_000
-test.beforeEach(() => { test.setTimeout(hasRuns ? 240_000 : 30_000) })
+test.beforeEach(() => { test.setTimeout(hasRuns ? 240_000 : 60_000) })
+// The real app's page is built once (then cached); a busy machine takes minutes for it, which is no test's own time.
+test.beforeAll(() => { test.setTimeout(600_000); demoHost() })
 
 /** Export the demo to a file and open it as a client would; every request and console error is kept. */
 async function openDemo(page: Page, from = { dir, data }) {
@@ -48,7 +50,7 @@ async function openDemo(page: Page, from = { dir, data }) {
 }
 
 /** The plugin's screen: the real plugin frame, its page a local copy (blob:) the demo made from the package. */
-const FRAME = 'iframe[sandbox="allow-scripts"][src^="blob:"]'
+const FRAME = 'iframe[sandbox="allow-scripts"][src^="blob:"][data-demo-screen]'
 /** The core's send confirmation: the real mail card in a dialog. */
 const SHEET = '[role="dialog"]'
 const sheetButton = (page: Page, name: string) => page.locator(SHEET).getByRole('button', { name, exact: true })
@@ -67,6 +69,13 @@ test('台本どおりに［次へ］だけで最後まで進み、どの手順�
   await expect(page.locator('#step-title')).toHaveText('おしまい')
   expect(errors).toEqual([])
   expect(requests).toEqual([])
+})
+
+test('デモは本物の ACB の画面: 左に「とまり」、右に「AIへの相談」がある', async ({ page }) => {
+  await openDemo(page)
+  await expect(page.locator('[data-destination-strip] [data-destination="tomari"]')).toBeVisible({ timeout: settleMs })
+  await expect(page.locator('.cm-content').first()).toBeVisible()
+  await expect(page.locator('[data-destination-strip] [data-destination^="plugin:"]')).toBeVisible()
 })
 
 test('光っているボタンを見る人が自分で押しても、台本どおりに進む', async ({ page }) => {
@@ -109,7 +118,7 @@ test('AI の出力（記録）を使う手順は、記録だと分かる印を�
   throw new Error('AI の出力（記録）の印が一度も出ませんでした')
 })
 
-test('AI の実行: 送る前の確かめは画面の外の本体の窓に出て、開いている間は画面を押せず、何も外へ送らない', async ({ page }) => {
+test('AI の実行: 送る前の確かめは本物のメールのカードで、プラグインの画面の外に出る。閉じても送らず、何も外へ出ない', async ({ page }) => {
   const at = read.ok ? read.script.steps.findIndex(s => s.press && 'sheet' in s.press) : -1
   test.skip(at < 0, '台本に本体の確かめの窓を押す手順がありません')
   const { requests, errors } = await openDemo(page)
