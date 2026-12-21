@@ -57,13 +57,15 @@ function readPackage(files: Array<{ path: string; base64: string }>): { manifest
   if (manifest === null) return { errors: ['plugin.yaml がありません'] }
   const types: Record<string, string> = {}
   const steps: Record<string, string> = {}
+  const functions: Record<string, string> = {}
   for (const f of files) {
     const t = /^types\/([^/]+)\.md$/.exec(f.path)
     if (t) types[t[1]] = decode(f.base64)
     if (/^steps\/[^/]+\.md$/.test(f.path)) steps[f.path] = decode(f.base64)
+    if (/^functions\/[^/]+\.js$/.test(f.path)) functions[f.path] = decode(f.base64)
   }
   const ui = files.filter(f => f.path.startsWith('ui/')).map(f => f.path)
-  const parsed = validatePluginPackage({ manifest, types, mapping: text('mapping.yaml'), steps, ui })
+  const parsed = validatePluginPackage({ manifest, types, mapping: text('mapping.yaml'), steps, ui, functions })
   return parsed.ok ? { manifest: parsed.value.manifest, types: parsed.value.types } : { errors: parsed.errors }
 }
 

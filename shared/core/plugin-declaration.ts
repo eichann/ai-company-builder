@@ -9,6 +9,7 @@ import { AI_RUN_FAILURE_CLASSES, type AiRunFailureClass } from './ai-runs'
 import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from './record-types'
 import type { PluginBrowser } from './plugin-browser-declaration'
 import type { PluginHands } from './plugin-hands-declaration'
+import type { PluginCompute } from './plugin-compute-declaration'
 
 /**
  * Who may run a plugin operation, besides the record type's person fields
@@ -715,6 +716,8 @@ export interface PluginManifest {
   upgrade: PluginUpgrade | null
   /** Contract 2, business plugins: what it hands to each entrance (plugin-hands-declaration.ts). Absent: not written. */
   hands?: PluginHands
+  /** Contract 2, business plugins: its 業務の関数 by name (plugin-compute-declaration.ts). Absent: not written. */
+  compute?: Record<string, PluginCompute>
 }
 
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }
@@ -733,7 +736,7 @@ export function comparePluginVersions(a: string, b: string): number {
 export type CommonPart = Pick<PluginManifest, 'id' | 'label' | 'version' | 'kind' | 'contract' | 'description' | 'availableTo'>
 
 /** The parts only a contract-2 business plugin has (empty for contract 1 and connectors). */
-export type FlowPart = Pick<PluginManifest, 'roles' | 'settings' | 'steps' | 'ui' | 'upgrade' | 'hands'>
+export type FlowPart = Pick<PluginManifest, 'roles' | 'settings' | 'steps' | 'ui' | 'upgrade' | 'hands' | 'compute'>
 export const noFlow = (): FlowPart => ({ roles: {}, settings: {}, steps: {}, ui: null, upgrade: null })
 
 /** `role:<name>` in an operation's `who` (contract 2): a role the business plugin declares. */

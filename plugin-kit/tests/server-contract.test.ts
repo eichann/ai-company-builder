@@ -16,11 +16,12 @@ import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import { PLUGIN_BRIDGE_V2_OPS, type PluginBridgeOp, type PluginHands } from '../src/contract'
+import { PLUGIN_BRIDGE_V2_OPS, type PluginBridgeOp, type PluginCompute, type PluginHands } from '../src/contract'
 
-function realGate(hands?: PluginHands, bridge?: number) {
+function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string, PluginCompute>) {
   const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
   if (hands) world.manifest.hands = hands
+  if (compute) world.manifest.compute = compute
   if (bridge !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridge
   const m = world.manifest
   const fingerprint = check.fingerprint ?? ''
@@ -42,9 +43,10 @@ function realGate(hands?: PluginHands, bridge?: number) {
   return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.bridge(asked as never, { pluginId: m.id, version: m.version, op, args })
 }
 
-function kitGate(hands?: PluginHands, bridgeVersion?: number) {
+function kitGate(hands?: PluginHands, bridgeVersion?: number, compute?: Record<string, PluginCompute>) {
   const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
   if (hands) world.manifest.hands = hands
+  if (compute) world.manifest.compute = compute
   if (bridgeVersion !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridgeVersion
   const bridge = createFakeBridge(world)
   return (op: PluginBridgeOp, args: Record<string, unknown>) => bridge.call(op, args)
@@ -177,8 +179,8 @@ test('a screen of bridge 2 is let through as one of bridge 1; an op newer than t
     const one = atBridge(1)(make)
     assert.equal((await two('records.query', { type: 'deal' })).ok, true, make.name)
     assert.equal((await one('records.query', { type: 'deal' })).ok, true, make.name)
-    const three = atBridge(3)(make)
-    assert.equal((await three('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
+    const four = atBridge(4)(make)
+    assert.equal((await four('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
     // Each with arguments a bridge-2 screen may send (the same call passes there).
     for (const op of PLUGIN_BRIDGE_V2_OPS) {
       const args = V2_ARGS[op]
@@ -186,6 +188,50 @@ test('a screen of bridge 2 is let through as one of bridge 1; an op newer than t
       assert.equal(r.ok ? null : r.body.code, 'PLUGIN_BRIDGE_REFUSED', `${make.name} ${op}`)
       if (op !== 'records.create') assert.equal((await atBridge(2)(make)(op, args)).ok, true, `${make.name} ${op} on bridge 2`)
     }
+  }
+})
+
+/** A table and a function, as `compute` in plugin.yaml declares them (shared/core/plugin-compute-declaration.ts). */
+const COMPUTE: Record<string, PluginCompute> = {
+  discount_approval: {
+    label: '値引きの承認の要否', reads: [],
+    input: { discount_rate: { kind: 'number', label: null }, amount: { kind: 'number', label: null } },
+    output: { needs_approval: { kind: 'boolean' }, approver: { kind: 'text' } },
+    rule: {
+      kind: 'table',
+      rows: [
+        { when: [{ input: 'discount_rate', op: 'gt', value: 15 }], then: { needs_approval: true, approver: '部長' } },
+        { when: [{ input: 'discount_rate', op: 'gt', value: 10 }, { input: 'amount', op: 'gte', value: 1_000_000 }], then: { needs_approval: true, approver: '課長' } },
+      ],
+      otherwise: { needs_approval: false, approver: '' },
+    },
+  },
+  ranking: { label: '順番', reads: ['deal'], input: {}, output: { order: { kind: 'list', of: { deal: 'record' } } }, rule: { kind: 'function', file: 'functions/ranking.js' } },
+}
+const COMPUTE_CALLS: Array<Record<string, unknown>> = [
+  { name: 'discount_approval', input: { discount_rate: 16 } },
+  { name: 'discount_approval', input: { discount_rate: 12, amount: 1_000_000 } },
+  { name: 'discount_approval', input: { discount_rate: 12, amount: 999_999 } },
+  { name: 'discount_approval' },
+  { name: 'discount_approval', input: { discount_rate: '16' } },
+  { name: 'discount_approval', input: { secret: 1 } },
+  { name: 'discount_approval', input: [16] },
+  { name: 'discount_approval', recordId: 'deal-000001' },
+  { name: 'nothing_here' },
+  { name: 'hasOwnProperty' },
+  { name: 'ranking' },
+]
+
+test('bridge 3: a 業務の関数 answers as the server gate does, and not to a screen of bridge 2', async () => {
+  const real = realGate(undefined, 3, COMPUTE)
+  const kit = kitGate(undefined, 3, COMPUTE)
+  for (const args of COMPUTE_CALLS) assert.deepEqual(shape(await kit('compute.run', args)), shape(await real('compute.run', args)), JSON.stringify(args))
+  const r = await real('compute.run', COMPUTE_CALLS[0])
+  assert.ok(r.ok)
+  assert.deepEqual(r.value.value, { answer: { needs_approval: true, approver: '部長' } })
+  for (const make of [realGate, kitGate]) {
+    const two = await make(undefined, 2, COMPUTE)('compute.run', COMPUTE_CALLS[0])
+    assert.equal(two.ok ? null : two.body.code, 'PLUGIN_BRIDGE_REFUSED', make.name)
   }
 })
 
