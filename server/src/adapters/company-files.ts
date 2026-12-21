@@ -1,6 +1,7 @@
 // これを外すと起きる事故：任せた仕事のクラウドの実行係が、頼んだ人だけが読める非公開フォルダの中身を読み、それから作ったできたものを、そのフォルダを読めない確かめる人が読めてしまう（#1362）
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RunSubjectMember } from '../ports/run-subjects'
+import type { ScopeWithRules } from '../../shared/core/permissions'
 import { buildView, CompanyFilesError, listTree, readContent, viewReadByAll, type CompanyFilesView } from '../lib/company-files'
 import { COMPANY_FILES_LIMITS } from '../../shared/types/company-files'
 
@@ -25,14 +26,17 @@ export function companyFileViews(companyData: CompanyDataSource) {
  * No shared company folder: nothing to read. Read only — the server never writes the repository here.
  */
 export function runnerCompanyFiles(companyData: CompanyDataSource, hasCompanyFolder: (companyId: string) => boolean) {
-  const views = companyFileViews(companyData)
   const viewOf = async (readers: readonly RunSubjectMember[]) => {
     const [requester, ...others] = readers
     if (!requester || !hasCompanyFolder(requester.companyId)) throw new Error('no company folder')
     if (others.some(o => o.companyId !== requester.companyId)) throw new Error('readers of another company')
-    const view = await views.build(requester.companyId, requester.userId, requester.role)
+    // One reading of the folders' rules for all of them (read where buildView asks first, after its snapshot): never an
+    // intersection of two different moments' rules.
+    let scopes: ScopeWithRules[] | null = null
+    const build = (m: RunSubjectMember) => buildView(id => (scopes ??= companyData.forCompany(id).scopes.listWithRules()), m.companyId, m.userId, m.role)
+    const view = await build(requester)
     if (others.length === 0) return view
-    return viewReadByAll(view, await Promise.all(others.map(o => views.build(o.companyId, o.userId, o.role))))
+    return viewReadByAll(view, await Promise.all(others.map(build)))
   }
   return {
     tree: async (readers: readonly RunSubjectMember[], path: string, depth: number) => listTree(await viewOf(readers), path.split('/'), depth),

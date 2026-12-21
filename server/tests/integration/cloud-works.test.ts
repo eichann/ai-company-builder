@@ -339,7 +339,7 @@ describe('できたものを読める人', () => {
 
 describe('実行係が読むのは、できたものを読む人みんなが読める物だけ（ほかの人の非公開フォルダの中身が、確かめる人に渡らない）', () => {
   // Real repositories and the real reader (adapters/company-files.ts): alice asks for a work on 総務, which bob checks.
-  // Below 総務 are a private folder and a plain folder only alice reads; bob reads 総務 itself.
+  // Below 総務 are a private folder and a plain folder only alice reads, and a plain folder only bob reads; bob reads 総務 itself.
   const bob = { companyId: CO, userId: 'u-cw-bob', role: 'member' as const }
   const realRuns = () => createCloudRuns({
     deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
@@ -367,10 +367,12 @@ describe('実行係が読むのは、できたものを読む人みんなが読�
     }
     const bare = join(process.env.REPOS_DIR as string, `${CO}.git`)
     git(tmp, ['init', '-q', '--bare', '-b', 'main', bare])
-    commitInto(bare, { '総務/規程.md': '総務の規程\n', '総務/限定/鍵の一覧.md': '限定の鍵の一覧\n' }, 'seed')
+    commitInto(bare, { '総務/規程.md': '総務の規程\n', '総務/限定/鍵の一覧.md': '限定の鍵の一覧\n', '総務/bob用/メモ.md': 'bob だけのメモ\n' }, 'seed')
     db.prepare(`INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES ('m-u-cw-bob', 'u-cw-bob', ?, 'member', ?, ?)`).run(CO, TS, TS)
     db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-limited', ?, '総務/限定', 'folder', ?)`).run(CO, TS)
     db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-limited', 'cw-s-limited', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-bobs', ?, '総務/bob用', 'folder', ?)`).run(CO, TS)
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-bobs', 'cw-s-bobs', 'user', 'u-cw-bob', 1, 0, ?)`).run(CO, TS)
     const hr = await createPrivateFolder(db, { companyId: CO, path: '総務/評価', rules: { viewers: [alice.userId], editors: [] }, createdBy: owner.userId })
     commitInto(privateRepoPath(CO, hr.repoId), { '査定.md': 'alice だけの査定の中身\n' }, 'private')
   })
@@ -387,7 +389,7 @@ describe('実行係が読むのは、できたものを読む人みんなが読�
     const { r, pass } = await runWork(bob.userId)
     const tree = ok(await r.workFiles(pass, 'tree', '総務', 5)) as Json
     expect(tree.entries.map((e: Json) => e.path)).toEqual(['総務/規程.md'])
-    for (const path of ['総務/評価/査定.md', '総務/限定/鍵の一覧.md']) {
+    for (const path of ['総務/評価/査定.md', '総務/限定/鍵の一覧.md', '総務/bob用/メモ.md']) {
       const read = await r.workFiles(pass, 'content', path, 1)
       expect(read, path).toMatchObject({ ok: false, body: { code: 'FILE_NOT_READABLE' } })
     }

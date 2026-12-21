@@ -103,6 +103,7 @@ export function createWorkService(deps: WorkServiceDeps) {
     const own = row.userId === viewer.userId
     const reads = own ? readerOf(viewer) : null
     const inputs = reads ? row.inputs.filter(p => reads.file(p)) : []
+    const resultReader = row.result ? (reads ?? readerOf(viewer)) : null
     const cloud = own ? cloudOf(row) : null
     const progress = !own || row.progressDone === null || row.progressUnit === null ? null
       : { done: row.progressDone, total: row.progressTotal, unit: row.progressUnit, step: row.progressStep }
@@ -119,7 +120,7 @@ export function createWorkService(deps: WorkServiceDeps) {
       // What the cloud made: its requester's and its checker's, each only while they read every folder it was made from now
       // (the text may carry what those folders hold — Codex on the runner's works). The run read only what both read
       // (adapters/company-files.ts `runnerCompanyFiles`), so a private folder below those folders never reaches the checker.
-      result: row.result && row.inputs.every(p => readerOf(viewer).file(p)) ? row.result : null,
+      result: row.result && resultReader && row.inputs.every(p => resultReader.file(p)) ? row.result : null,
       version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt,
     }
   }
