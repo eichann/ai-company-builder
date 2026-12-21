@@ -1008,6 +1008,9 @@ test('まとめて送る：違う物だけ直し、外し、前と後を確か�
   await sheet.getByLabel('案件 dを入れる').click()
   await expect(sheet.getByLabel('案件 cを入れる')).toBeDisabled()
   await expect(go(sheet)).toHaveText('2件を直す')
+  // Before and after stand together, at the right end like every amount.
+  const [before, now] = await Promise.all([sheet.locator('tr[data-record="a"] .acb-ui-batch-from').first().boundingBox(), sheet.getByRole('button', { name: /^案件 aの見込み/ }).boundingBox()])
+  expect(now!.x - before!.x - before!.width).toBeLessThan(12)
   await go(sheet).click()
   const list = sheet.getByRole('dialog').getByRole('listitem')
   await expect(list).toHaveText(['案件 a見込み: 100 → 120', '案件 b見込み: なし → 45決まる日: なし → 2027/01/15'])

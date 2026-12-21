@@ -47,6 +47,8 @@
 .acb-ui-batch-said { margin: 0; min-height: 1.5em; }
 .acb-ui-batch-value { display: flex; align-items: baseline; gap: var(--space-1); }
 .acb-ui-batch-value > .acb-ui-edit { flex: 1 1 auto; min-width: 5em; }
+:is([data-kind="number"], [data-kind="money"]) > .acb-ui-batch-value { justify-content: flex-end; }
+:is([data-kind="number"], [data-kind="money"]) > .acb-ui-batch-value > .acb-ui-edit { flex-grow: 0; min-width: 4em; }
 .acb-ui-batch-from { color: var(--color-text-muted); white-space: nowrap; }
 .acb-ui-batch [data-state="refused"], .acb-ui-batch [data-state="unsure"] { color: var(--color-danger-text); }
 .acb-ui-batch [data-state="done"] { color: var(--color-success-text); }
