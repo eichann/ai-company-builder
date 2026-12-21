@@ -1309,10 +1309,27 @@ test('コピー：見えている並びと絞り込みで、数は計算でき�
   expect(cells[1]).toEqual(["'=1+1", '一行目|"二行目"\tです', '123.4567#', '2026/12/22', '-1.5#'])
   expect(cells[3][0]).toBe('０１２ &lt;b&gt;')
   // Sorted and filtered: what is seen.
-  await sheet.getByRole('columnheader', { name: '時間' }).getByRole('button').click()
-  await sheet.evaluate(() => { window.t.set(window.t.rows.filter(r => r.id !== 'c')) })
+  for (let i = 0; i < 2; i++) await sheet.getByRole('columnheader', { name: '時間' }).getByRole('button').click()
+  await sheet.evaluate(() => { window.t.set(window.t.rows.filter(r => r.id !== 'c').reverse()) })
   await press(sheet)
-  expect((await copied(sheet)).text.split('\r\n').slice(1).map(l => l.split('\t')[0])).toEqual(["'=1+1", "' @x"])
+  expect((await copied(sheet)).text.split('\r\n').slice(1).map(l => l.split('\t')[0])).toEqual(["' @x", "'=1+1"])
+  // Less than a yen, and a heading that names another unit.
+  await sheet.evaluate(() => {
+    const columns = [{ key: 'a', label: '単価（万円）', kind: 'money', unit: '万円', value: () => 1.25 }, { key: 'b', label: '金額（万円）', kind: 'money', unit: '円', value: () => 10_000 }]
+    window.acbUi.draw(window.app, window.acbUi.copy({ columns, rows: () => [{}] }))
+  })
+  await press(sheet)
+  expect((await copied(sheet)).text).toBe('単価（万円）\t金額（万円）（円）\r\n0.000125\t10000')
+  // A round that failed does not leave the words of the one before.
+  await sheet.evaluate(() => {
+    let broken = false
+    console.error = () => {}
+    window.acbUi.draw(window.app, window.acbUi.copy({ columns: [{ key: 'a', label: 'a', value: () => { if (broken) throw new Error('x'); broken = true; return 1 } }], rows: () => [{}] }))
+  })
+  await press(sheet)
+  await expect(sheet.getByRole('status')).toHaveText('1行をコピーしました')
+  await press(sheet)
+  await expect(sheet.getByRole('status')).toHaveText('コピーする中身を作れませんでした')
 })
 
 test('コピー：描いていない行も入る。できなかった時は、選べる文を出す', async ({ sheet }) => {

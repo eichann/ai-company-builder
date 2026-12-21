@@ -26,10 +26,10 @@ window.acbUi.copy = (() => {
     const cell = (c, r) => {
       const v = typeof c.copy === 'function' ? c.copy(r) : c.value(r)
       if (v == null) return { text: '' }
-      if (typeof v === 'number') return Number.isFinite(v) ? { text: String(c.kind === 'money' && c.unit === '万円' ? Number((v / 10_000).toFixed(4)) : v), number: true } : { text: '' }
+      if (typeof v === 'number') return Number.isFinite(v) ? { text: String(c.kind === 'money' && c.unit === '万円' ? v / 10_000 : v), number: true } : { text: '' }
       return words((c.kind === 'date' && date(v)) || String(v))
     }
-    const heading = c => words(c.kind === 'money' && !c.label.includes(c.unit || '円') ? `${c.label}（${c.unit || '円'}）` : c.label)
+    const heading = c => words(c.kind === 'money' && !c.label.normalize('NFKC').includes(`(${c.unit || '円'})`) ? `${c.label}（${c.unit || '円'}）` : c.label)
     return { head: used.map(heading), body: rows.map(r => used.map(c => cell(c, r))), marked: () => marked }
   }
   /** Tabs between cells; one with a tab, a line end or a quote in it is in quotes, as spreadsheets write it. */
@@ -48,7 +48,7 @@ window.acbUi.copy = (() => {
       taken = true
     }
     window.addEventListener('copy', give, true)
-    try { return document.execCommand('copy') && taken } finally { window.removeEventListener('copy', give, true) }
+    try { return document.execCommand('copy') && taken } catch { return false } finally { window.removeEventListener('copy', give, true) }
   }
 
   return function copy(source, { label = '表をコピー' } = {}) {
@@ -60,8 +60,14 @@ window.acbUi.copy = (() => {
         left ? el('textarea', { key: `left ${round}`, readonly: true, rows: 6, 'aria-label': 'コピーする中身', value: left }) : null)
     }
     function press() {
-      const { head, body, marked } = cellsOf(source)
       round++
+      let cells
+      try { cells = cellsOf(source) } catch (error) {
+        console.error(error)
+        show('コピーする中身を作れませんでした')
+        return
+      }
+      const { head, body, marked } = cells
       if (!body.length) { show('コピーする行がありません'); return }
       const lines = [head, ...body]
       if (put(lines)) { show(`${body.length.toLocaleString('ja-JP')}行をコピーしました${marked() ? `（式に見える文 ${marked()}か所は、頭に ' を付けました）` : ''}`); return }

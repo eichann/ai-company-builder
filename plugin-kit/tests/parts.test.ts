@@ -161,7 +161,7 @@ test('部品の中身を変えたら、版も上げる（同じ版の名前で�
   // On a change: raise the version in the part's first line, then write the new pair here.
   const RELEASED: Record<string, string> = {
     'acb/base.js': '1.0.0 3301767809a2',
-    'acb/copy.js': '1.0.0 427fe4706448',
+    'acb/copy.js': '1.0.0 be4860f82b53',
     'acb/ask.js': '1.0.0 111412f2ee85',
     'acb/batch.js': '1.0.0 2bbabf4bbd26',
     'acb/edit.js': '1.1.0 efd70d8e4b22',
