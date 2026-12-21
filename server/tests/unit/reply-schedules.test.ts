@@ -883,6 +883,22 @@ describe('a meeting time the AI chose for the reply she sent (owner decision 202
     expect(calls).toEqual([])
   })
 
+  it('replies one after another each keep their own time: another\'s, none, or one that was no answer never carries over; her AI checks each once', async () => {
+    const eleven = { ...CHOSEN, start: '11:00', end: '11:30' }
+    const a = sentFromAcb(CHOSEN)
+    const b = sentFromAcb(eleven)
+    const none = sentFromAcb(null)
+    // A time that settled nothing (written to a colleague only) is not left for the next message, sent by ACB or seen in her mail.
+    sentFromAcb({ ...CHOSEN, start: '15:00', end: '15:30' }, { to: [{ address: 'bob@acme.example' }] })
+    const seen = answered()
+    await schedules.whenIdle()
+    const start = (id: string) => events.get(scheduleEventId('a', id))?.startMs
+    expect([a, b].map(x => start(x.id))).toEqual([SLOT_START, SLOT_START + 60 * 60_000])
+    expect(creates()).toHaveLength(2)
+    for (const x of [none, seen]) expect(handle().inbox.schedule(x.id)?.state).toBe('reading')
+    for (const x of [a, b, none, seen]) expect(ledger(x.id).filter(e => e.fromState === 'handled' && e.toState === 'replied')).toHaveLength(1)
+  })
+
   it('a reply with no time (proposals, or her own edit): her AI is asked, as before', async () => {
     const { id } = sentFromAcb(null)
     expect(handle().inbox.schedule(id)?.state).toBe('reading')

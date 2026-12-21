@@ -71,19 +71,19 @@ const CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
   ['records.get', { recordId: 'deal-000001' }],
   ['records.get', { recordId: 'deal-000001', extra: 1 }],
   ['records.get', { recordId: 'deal-999999' }],
-  ['records.act', { recordId: 'deal-000001', action: 'reopen', expectedVersion: 0 }],
-  ['records.act', { recordId: 'deal-000001', action: 'no_such_action', expectedVersion: 0 }],
-  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 0, files: [] }],
-  ['records.act', { recordId: 'deal-000001', action: 'win', expectedVersion: 0, args: { nope: 1 } }],
-  ['records.act', { recordId: 'deal-000001', action: 'lose', expectedVersion: 0 }],
-  ['records.act', { recordId: 'deal-000003', action: 'meeting_held', expectedVersion: 0 }],
-  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 5, args: { next_step: 'x' } }],
-  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 0, args: { next_step: '見積もりを送る' } }],
+  ['records.act', { recordId: 'deal-000001', action: 'reopen', expectedVersion: 1 }],
+  ['records.act', { recordId: 'deal-000001', action: 'no_such_action', expectedVersion: 1 }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, files: [] }],
+  ['records.act', { recordId: 'deal-000001', action: 'win', expectedVersion: 1, args: { nope: 1 } }],
+  ['records.act', { recordId: 'deal-000001', action: 'lose', expectedVersion: 1 }],
+  ['records.act', { recordId: 'deal-000003', action: 'meeting_held', expectedVersion: 1 }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 6, args: { next_step: 'x' } }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '見積もりを送る' } }],
   ['approvals.request', { recordId: 'deal-000001', operation: 'refresh_deal', input: {} }],
   ['approvals.request', { recordId: 'deal-000001', operation: 'nope', input: {} }],
   ['approvals.request', { recordId: 'customer-999999', operation: 'update_deal', input: {} }],
   ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: 'x' }],
-  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 1 } } }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 2, fields: { amount: 1 } } }],
 ]
 
 /** What matters to the screen: allowed or not, the status, the refusal's code; for an allowed call, its value. */
@@ -111,9 +111,9 @@ const HANDED_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
   ['records.query', { type: 'deal', linkedTo: { id: 'deal-000001' } }],
   ['records.query', { type: 'deal', linkedTo: { id: 'customer-000001' } }],
   ['records.query', { type: 'deal', linkedTo: { id: 'deal-000001', hops: 2 } }],
-  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 1 } } }],
-  ['records.act', { recordId: 'deal-000001', action: 'set_confidence', expectedVersion: 0, args: { confidence: 'a' } }],
-  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '提案書を送る' } }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 2, fields: { amount: 1 } } }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_confidence', expectedVersion: 1, args: { confidence: 'a' } }],
+  ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 2, args: { next_step: '提案書を送る' } }],
 ]
 
 test('the kit fake hands the screen only what the plugin hands it, as the server gate does', async () => {
@@ -123,11 +123,11 @@ test('the kit fake hands the screen only what the plugin hands it, as the server
     assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${op} ${JSON.stringify(args)}`)
   }
   // The last call changed the record: its answer has the handed line (not an unchanged correction's empty entry).
-  const acted = await kit('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 2, args: { next_step: '契約書を送る' } })
+  const acted = await kit('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 3, args: { next_step: '契約書を送る' } })
   assert.ok(acted.ok)
   assert.deepEqual((acted.value.value as { entry: { changes: Array<{ field: string }> } }).entry.changes.map(c => c.field), ['next_step'])
   // An approval request's answer names the request only (its card is the core's to show).
-  const asked = await real('approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 2, fields: { amount: 2 } } })
+  const asked = await real('approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 3, fields: { amount: 2 } } })
   assert.ok(asked.ok, JSON.stringify(asked))
   assert.deepEqual(Object.keys((asked.value.value as { approval: object }).approval), ['id'])
   const got = await kit('records.get', { recordId: 'deal-000001' })
@@ -242,18 +242,21 @@ test('bridge 3: an answer confirmed on an action, a create or a request is compu
   const yes = { name: 'discount_approval', input: { discount_rate: 16 }, answer: { needs_approval: true, approver: '部長' } }
   const no = { ...yes, answer: { needs_approval: false, approver: '' } }
   const calls: Array<[PluginBridgeOp, Record<string, unknown>]> = [
-    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 0, args: { next_step: 'x' }, computed: no }],
-    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 0, args: { next_step: '値引きを相談する' }, computed: yes }],
-    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: 'y' }, computed: { ...yes, extra: 1 } }],
-    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: 'y' }, computed: { name: 'ranking', answer: { order: [] } } }],
+    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: 'x' }, computed: no }],
+    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '値引きを相談する' }, computed: yes }],
+    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 2, args: { next_step: 'y' }, computed: { ...yes, extra: 1 } }],
+    ['records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 2, args: { next_step: 'y' }, computed: { name: 'ranking', answer: { order: [] } } }],
     ['records.create', { type: 'deal', title: '確かめて作る', requestId: 'req-compute-1', fields: { next_step: 'z' }, computed: no }],
     ['records.create', { type: 'deal', title: '確かめて作る', requestId: 'req-compute-1', fields: { next_step: 'z' }, computed: yes }],
-    ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 1 } }, computed: no }],
-    ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 1 } }, computed: yes }],
+    ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 2, fields: { amount: 1 } }, computed: no }],
+    ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 2, fields: { amount: 1 } }, computed: yes }],
   ]
   const strip = (x: unknown) => JSON.parse(JSON.stringify(x).replace(/"deal-[0-9a-z]{6,32}"/g, (m: string) => (/deal-00000\d/.test(m) ? m : '"deal-made"')))
   for (const [op, args] of calls) assert.deepEqual(strip(shape(await kit(op, args))), strip(shape(await real(op, args))), `${op} ${JSON.stringify(args)}`)
-  const stopped = await real('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: 'w' }, computed: no })
+  // The right answer went through (not refused alike on both for another reason): the action's step is there.
+  const now = await real('records.get', { recordId: 'deal-000001' })
+  assert.equal(now.ok && (now.value.value as { record: { fields: Record<string, unknown> } }).record.fields.next_step, '値引きを相談する')
+  const stopped = await real('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 2, args: { next_step: 'w' }, computed: no })
   assert.equal(stopped.ok ? null : stopped.body.code, 'COMPUTE_CHANGED')
 })
 

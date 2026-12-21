@@ -19,7 +19,7 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine } from '../../src/services/record-engine'
-import { checkValue } from '../../src/services/record-engine/values'
+import { checkValue } from '../../shared/core/record-values'
 import { canonicalTypeJson, parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 import {
   convertEduStudents, EDU_ROLE_TYPES, eduOldStudentOf, eduPlanOf, type EduAnswer, type EduConversion, type EduOldStudent,
