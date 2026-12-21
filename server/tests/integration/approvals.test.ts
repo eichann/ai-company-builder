@@ -212,7 +212,7 @@ describe('making a request', () => {
     expect(again).toMatchObject({ existing: true, approval: { id: approval.id } })
   })
 
-  it('お願いと一緒に確かめる物・残す物は、お願いを作るのと同じひとまとまり（断れば・残せなければ、お願いも作らない。前のお願いが答えなら何も残さない）', async () => {
+  it('お願いと一緒に確かめる物・残す物は、お願いを作るのと同じひとまとまり（断れば・残せなければ、お願いも作らない。前のお願いが答えなら、そのお願いに残す）', async () => {
     const id = recordOf('1000000001')
     const count = () => (db.prepare(`SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'`).get(CO) as Json).n
     const ask = (held: Json) => services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { amount: 1777000 }, note: '一緒に残す' }, held)
@@ -226,7 +226,38 @@ describe('making a request', () => {
     const made = await ask(held)
     expect(made, JSON.stringify(made)).toMatchObject({ ok: true, value: { existing: false } })
     expect(await ask(held)).toMatchObject({ ok: true, value: { existing: true } })
-    expect([count(), kept]).toEqual([n + 1, [made.value.approval.id]])
+    expect([count(), kept]).toEqual([n + 1, [made.value.approval.id, made.value.approval.id]])
+    // The waiting request is the answer only while what was confirmed still holds, and only with it kept.
+    expect(await ask({ check: () => refusal, keep: held.keep })).toEqual(refusal)
+    expect(await ask({ check: () => null, keep: () => { throw new Error('no room') } })).toMatchObject({ ok: false, body: { code: 'APPROVAL_NOT_RECORDED' } })
+    expect([count(), kept.length]).toEqual([n + 1, 2])
+  })
+
+  it('確かめた答えなしで待っているお願いに、同じ人が答えを確かめて同じお願いをしたら、お願いは1つのまま、答えはそのお願いに1行残る（同じ答えは2行にしない）', async () => {
+    const { sqliteComputeConfirmations } = await import('../../src/adapters/sqlite/compute-confirmations')
+    const confirmations = sqliteComputeConfirmations(db)
+    const id = recordOf('1000000001')
+    const answered = (discount: number) => ({
+      check: () => null,
+      keep: (target: string) => confirmations.keep({
+        companyId: CO, pluginId: 'sample-sales', pluginVersion: '0.1.0', name: 'discount_approval', input: `{"discount_rate":${discount}}`, answer: '{"needs_approval":true}',
+        userId: 'ap-member', op: 'approval', target, targetVersion: null, at: new Date().toISOString(),
+      }),
+    })
+    const ask = async (held?: Json) => {
+      const r = await services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { amount: 1888000 }, note: '後から確かめる' }, held)
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      return r.value
+    }
+    const rows = () => db.prepare('SELECT target, input, user_id FROM compute_confirmations WHERE company_id = ? ORDER BY seq').all(CO)
+    const first = await ask()
+    expect([first.existing, rows()]).toEqual([false, []])
+    const row = (discount: number) => ({ target: first.approval.id, input: `{"discount_rate":${discount}}`, user_id: 'ap-member' })
+    for (const again of [await ask(answered(16)), await ask(answered(16))]) expect(again).toMatchObject({ existing: true, approval: { id: first.approval.id } })
+    expect(rows()).toEqual([row(16)])
+    // Another value confirmed for the same request is another confirmation.
+    await ask(answered(20))
+    expect(rows()).toEqual([row(16), row(20)])
   })
 
   it('fixed content is never rewritten (trigger); only its text may be cleared by retention', async () => {
@@ -1038,6 +1069,21 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect((await person(asker, 'GET', `/${a.approval.id}`)).status).toBe(200)
     expect((await person(asker, 'POST', `/${a.approval.id}/withdraw`)).status).not.toBe(200)
     expect(stateOf(a.approval.id).state).toBe('pending')
+  })
+
+  it('ほかの人の待っているお願いが答えになる時も、同じ中身なら確かめた答えはそのお願いに残り、中身が違えば残さない（そのお願いの答えではないため）', async () => {
+    const meeting = meetingWith(customerOf('2000000001'))
+    const kept: string[] = []
+    const ask = (userId: string, title: string, held?: Json) => services.approvals.request({ companyId: CO, userId, role: 'member' }, { kind: 'human' }, 'sample-sales', null, 'create_deal',
+      { title, fields: { next_step: '提案書を送る' }, note: '新しい研修の相談', basis: { meetingId: meeting, quote: null } }, held)
+    const held = { check: () => null, keep: (t: string) => { kept.push(t) } }
+    const first = await ask('ap-member', '確かめる新規案件')
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    const id = first.value.approval.id
+    expect(await ask('ap-boss2', '別の名前の案件', held)).toMatchObject({ ok: true, value: { existing: true, approval: { id } } })
+    expect(kept).toEqual([])
+    expect(await ask('ap-boss2', '確かめる新規案件', held)).toMatchObject({ ok: true, value: { existing: true, approval: { id } } })
+    expect(kept).toEqual([id])
   })
 
   it('a request the requester cannot read is never met nor mentioned: they get their own; the similar list shows only what each may read', async () => {
