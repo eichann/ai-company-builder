@@ -281,6 +281,9 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     switch (op) {
       case 'runs.start': {
         const record = readable(a.recordId)
+        // The same request again answers the run it made, even after the record moved on.
+        const asked = record && player.requested(viewer, record.id, a.step as string, a.requestId as string)
+        if (asked) return { ok: true, data: { runId: asked, reused: true } }
         const step = Object.prototype.hasOwnProperty.call(manifest.steps, a.step as string) ? manifest.steps[a.step as string] : undefined
         // A declared step a person starts (never one the AI's turn runs by itself), of this record's type, in the state
         // the step is for (the engine does not run a record that left it).

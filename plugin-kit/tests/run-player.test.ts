@@ -175,7 +175,7 @@ test('下書きを捨てると cancelled になり、その枝へ進む', async 
 })
 
 test('止めると何も出なくなり、確かめは開いたまま（送った結果は事実として残る）', async () => {
-  const { call, data, start, step, waitOf, player } = setup()
+  const { call, data, code, start, step, waitOf, player } = setup()
   const { runId } = await start()
   await step(1000)
   data(await call('runs.answer', { runId, waitId: waitOf('ask'), choice: 'one' }))
@@ -187,6 +187,38 @@ test('止めると何も出なくなり、確かめは開いたまま（送っ�
   await step(10_000)
   assert.deepEqual(kinds(player.all()[0].events).slice(-3), ['confirm', 'stopped', 'cancelled'])
   assert.deepEqual(runEventsProblems(player.all()[0].events), [])
+  // Going on is the core's: the screen has no op for it; the core's resume lets the rest out.
+  assert.equal(code(await call('runs.resume', { runId })), 'UNKNOWN_OP')
+  assert.ok(player.resume(runId).ok)
+  await step(100, 2)
+  assert.deepEqual(kinds(player.all()[0].events).slice(-4), ['cancelled', 'resumed', 'said_ai', 'finished'])
+  assert.deepEqual(runEventsProblems(player.all()[0].events), [])
+})
+
+test('同じ頼みは、記録が次の状態に進んだ後でも、同じ実行を返す', async () => {
+  const { call, data, start, step, waitOf, player } = setup()
+  const first = await start()
+  await step(1000)
+  data(await call('runs.answer', { runId: first.runId, waitId: waitOf('ask'), choice: 'one' }))
+  await step(100, 4)
+  await player.settle(first.runId, waitOf('confirm'), 'sent')
+  await step(100)
+  // Move the deal out of `open` (as a person would), then retry the same request.
+  const deal = await call('records.get', { recordId: 'deal-000001' })
+  data(await call('records.act', { recordId: 'deal-000001', action: 'meeting_held', expectedVersion: (data<{ record: { version: number } }>(deal)).record.version }))
+  assert.deepEqual(await start(), { runId: first.runId, reused: true })
+})
+
+test('隠れた出来事が多くても、画面に渡す出来事が答えの上限を使い切らない', async () => {
+  let now = 0
+  const many: RunScript = { step: 'prepare_proposal', label: 'x', sealed: true, items: Array.from({ length: 600 }, () => ({ pause: 0, event: { kind: 'said_ai', text: '中身' } })) }
+  const player = createRunPlayer([many], { now: () => now, act: () => null })
+  const r = await player.start('deal-000001', 'prepare_proposal', 'req-00000001', 'u-tamura')
+  assert.ok(r.ok)
+  now += 1
+  const read = await player.events(r.runId, 'u-tamura', 1, 1, 'screen')
+  assert.ok(read.ok)
+  assert.deepEqual(kinds(read.events), ['finished'])
 })
 
 test('シートを開けない時は opened: false。AI の作業が書けない・落ちた時は、実行は失敗で終わる', async () => {

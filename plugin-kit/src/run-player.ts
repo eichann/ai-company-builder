@@ -152,6 +152,8 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
   return {
     /** Whether the script has a run for this step. */
     has: (step: string) => byStep.has(step),
+    /** The run an accepted request made, whatever happened since (the same request always answers it). */
+    requested: (by: string, recordId: string, step: string, requestId: string) => requests.get([by, recordId, step, requestId].join('\n')) ?? null,
     async start(recordId: string, step: string, requestId: string, by: string): Promise<{ ok: true; runId: string; reused?: true } | RunRefusal> {
       const script = byStep.get(step)
       if (!script) return no('NO_SCRIPT')
@@ -185,11 +187,12 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
       const run = mine(runId, by)
       if ('ok' in run) return run
       await pump(run)
-      const events = run.events.filter(e => e.seq > after).slice(0, EVENTS_PER_READ).flatMap(e => {
+      // What this reader may have first, then the limit: hidden events never use up an answer.
+      const events = run.events.filter(e => e.seq > after).flatMap(e => {
         if (reader === 'core') return runEventKindSpec(e.kind)!.since <= version ? [e] : []
         const seen = runEventForScreen(e, { version, sealed: run.sealed })
         return seen ? [seen] : []
-      })
+      }).slice(0, EVENTS_PER_READ)
       return { ok: true as const, events, state: stateOf(run) }
     },
     async answer(runId: string, waitId: string, answer: { choice?: string; text?: string }, opts: { by: string | null; from: 'screen' | 'core' }): Promise<{ ok: true } | RunRefusal> {
@@ -235,6 +238,16 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
       run.stopped = true
       emit(run, { kind: 'stopped' })
       return { ok: true, stopped: true }
+    },
+    /** The person goes on with a stopped run — from the core only (never the screen's). An open wait stays open. */
+    resume(runId: string): { ok: true } | RunRefusal {
+      const run = runs.get(runId)
+      if (!run) return no('NOT_FOUND')
+      if (!run.stopped || run.ended) return no('NOT_WAITING')
+      run.stopped = false
+      emit(run, { kind: 'resumed' })
+      run.dueAt = host.now() + (run.queue[0]?.pause ?? 0)
+      return { ok: true }
     },
     /** Let every run out up to now (the demo's host calls it on a timer, so a confirm's sheet opens without a reader). */
     async pump() { for (const run of runs.values()) await pump(run) },
