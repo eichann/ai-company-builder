@@ -114,6 +114,29 @@ test('main sends B6\'s request with the session and the plugin of the frame the 
   assert.deepEqual(JSON.parse(String(b.sent[0].init.body)), { pluginId: 'planning', version: '0.1.0', op: 'records.query', args: { type: 'program_plan' } })
 })
 
+test('a server from before this app: a screen of bridge 1 to 3 sends the request it always sent, and reads the answers it always read', async () => {
+  // Written out, not taken from the shared list: what released servers read.
+  const calls: Array<[string, Record<string, unknown>]> = [
+    ['records.query', { type: 'program_plan', state: 'open', limit: 20 }], ['records.get', { recordId: REC }],
+    ['records.act', { recordId: REC, action: 'finish', expectedVersion: 2, args: { note: 'x' } }],
+    ['approvals.request', { recordId: null, operation: 'create_plan', input: { fields: { title: '架空の企画' } } }],
+    ['records.count', { type: 'program_plan' }], ['records.sum', { type: 'program_plan', field: 'amount' }],
+    ['people.names', { ids: ['u1'] }], ['me.roles', {}], ['records.create', { type: 'program_plan', input: { fields: {} } }],
+    ['compute.run', { compute: 'score', input: { a: 1 } }],
+  ]
+  for (const [op, args] of calls) {
+    const read = parseBridgeMessage({ id: 1, op, args })
+    assert.ok(read.ok && read.call.to === 'server', op)
+    const b = bridge({ status: 200, body: { success: true, data: { from: op } } })
+    assert.deepEqual(await b.api.call('c1', { id: 'planning', version: '0.1.0' }, op, read.call.args), { ok: true, data: { from: op } }, op)
+    assert.equal(b.sent[0].init.method, 'POST')
+    assert.equal(b.sent[0].init.body, JSON.stringify({ pluginId: 'planning', version: '0.1.0', op, args }), op)
+  }
+  // Its refusal without a code stays a refusal the screen can read.
+  const old = bridge({ status: 400, body: { error: 'Invalid request body' } })
+  assert.deepEqual(await old.api.call('c1', { id: 'planning', version: '0.1.0' }, 'records.query', { type: 'program_plan' }), { ok: false, error: { code: 'HTTP_400', message: 'Invalid request body' } })
+})
+
 test('main refuses before the server: a package the company does not list, a ui.* op, values JSON would change, too much', async () => {
   const notKept = bridge({ status: 200, body: {} }, false)
   assert.equal(((await notKept.api.call('c1', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'NOT_AVAILABLE')
