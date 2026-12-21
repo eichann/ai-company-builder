@@ -45,7 +45,13 @@ const PAUSE: Record<string, number> = { activity: 900, said_ai: 700, show: 600, 
 const TEXT_FIELD: Record<string, string> = { activity: 'text', said_ai: 'text', milestone: 'text', run_done: 'text', run_failed: 'text', ask: 'question' }
 const MAX_PATHS = 200
 
-export interface ConsultItem { q: string; a: string }
+/**
+ * One scripted question to ACB's consultation (とまり / the consultation panel — never a panel of the plugin) and its
+ * answer. `does`: the consult AI's tool calls while it answers, shown as tool lines in ACB's panel, each changing the
+ * screen: `show` hands the screen data to draw (consult_show), `act` changes a record by an AI action (consult_changed).
+ */
+export interface ConsultItem { q: string; a: string; does: ConsultDoes[] }
+export interface ConsultDoes { tool: string; show?: { shape: string; title?: string; data: unknown }; act?: ScriptedAct }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
@@ -219,10 +225,32 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
   }
   const consult: ConsultItem[] = []
   if (y.consult !== undefined) {
-    if (!Array.isArray(y.consult)) problems.push('consult は { q: 問い, a: 答え } の並びで書きます')
+    if (!Array.isArray(y.consult)) problems.push('consult は { q: 問い, a: 答え, does: [ … ] } の並びで書きます')
     else y.consult.forEach((c, i) => {
-      if (isObj(c) && str(c.q) && str(c.a) && str(c.q)!.length <= 2000 && str(c.a)!.length <= 4000) consult.push({ q: str(c.q)!, a: str(c.a)! })
-      else problems.push(`consult の ${i + 1} 番目: { q: 問い, a: 答え } で書きます（問いは 2000 字、答えは 4000 字まで）`)
+      const where = `consult の ${i + 1} 番目`
+      if (!(isObj(c) && str(c.q) && str(c.a) && str(c.q)!.length <= 2000 && str(c.a)!.length <= 4000)) { problems.push(`${where}: { q: 問い, a: 答え } で書きます（問いは 2000 字、答えは 4000 字まで）`); return }
+      for (const k of Object.keys(c)) if (!['q', 'a', 'does'].includes(k)) problems.push(`${where}: 「${k}」は consult の項目にありません（q・a・does）`)
+      const does: ConsultDoes[] = []
+      const ctx: Ctx = { loaded, dir: dirname(scriptPath), file: 'script.yaml', out: problems, sources, deliverables: 0, drafts: 0, recordType: null }
+      if (c.does !== undefined && !Array.isArray(c.does)) problems.push(`${where}: does は道具の並び（- tool: 候補を出す …）で書きます`)
+      else (c.does as unknown[] ?? []).forEach((d, j) => {
+        const at = `${where} の does ${j + 1}`
+        if (!isObj(d) || !str(d.tool) || str(d.tool)!.length > 40 || (d.show === undefined) === (d.act === undefined)) { problems.push(`${at}: { tool: 道具の名前（40 字まで）, show: { … } } か { tool, act: { record, action, args } } のどちらかで書きます`); return }
+        if (d.show !== undefined) {
+          const v = isObj(d.show) ? { ...d.show } : null
+          if (v && typeof v.data === 'string' && v.data.endsWith('.json')) v.data = readJson(ctx, v.data, at)
+          // The tool's result exactly as the screen will get it (contract version 2).
+          const r = v && parseRunEvent({ ...v, kind: 'consult_show', consultId: 'c', seq: 1, at: '2026-01-01T00:00:00Z' })
+          if (!r || !r.ok) { problems.push(`${at}: show は { shape: 形の名前, title: 見出し, data: JSON } です${r && !r.ok && !r.notYet ? `（${r.problem}）` : ''}`); return }
+          const e = r.event as { shape: string; title?: string; data: unknown }
+          does.push({ tool: str(d.tool)!, show: { shape: e.shape, ...(e.title ? { title: e.title } : {}), data: e.data } })
+        } else {
+          if (!isObj(d.act) || !str(d.act.record)) { problems.push(`${at}: act には、変える記録（record）を書きます（相談は実行の外なので、どの記録かを決めておきます）`); return }
+          const act = actOf(ctx, d.act, at)
+          if (act) does.push({ tool: str(d.tool)!, act })
+        }
+      })
+      consult.push({ q: str(c.q)!, a: str(c.a)!, does })
     })
   }
   return { runs, consult, problems }

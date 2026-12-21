@@ -26,6 +26,7 @@ import {
 import type { Actor, Member, Outcome, Refusal, World } from './world'
 import { RUN_OPS, parseRunOpArgs, type RunOp } from './contract'
 import type { RunPlayer } from './run-player'
+import type { ConsultChannel } from './consult-channel'
 
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
@@ -235,7 +236,10 @@ export interface BridgeLogEntry {
 
 const isRunOp = (op: unknown): op is RunOp => typeof op === 'string' && Object.prototype.hasOwnProperty.call(RUN_OPS, op)
 
-export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer } = {}) {
+/** The consult's ops (ACB's chat beside the screen): answered only with a consult channel attached. */
+const CONSULT_OPS: readonly string[] = ['screen.context', 'consult.events']
+
+export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -318,17 +322,43 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
         const r = run && player.confirm(run.runId, a.waitId as string, viewer)
         return r && r.ok ? { ok: true, data: { opened: r.opened } } : refuse
       }
+      default: return refuse
     }
+  }
+
+  /** A consult op (ACB's own chat): what the screen shows, and the consult AI's tool results for it. */
+  function consultCall(channel: ConsultChannel, op: RunOp, raw: Record<string, unknown>): PluginBridgeAnswer {
+    const refuse = frameAnswer(refused())
+    const a = parseRunOpArgs(op, raw)
+    if (!granted || !a) return refuse
+    if (op === 'consult.events') return { ok: true, data: { events: channel.read(a.after as number, a.version as number), retryAfterMs: RUN_POLL_MS } }
+    // screen.context: a record the person reads, only field names the plugin hands its screen for that type, selected
+    // records the person reads. Names only: the consult AI reads the values again (design 6-3).
+    const record = a.recordId === undefined ? null : readable(a.recordId)
+    if (a.recordId !== undefined && !record) return refuse
+    const names = (a.fields as string[] | undefined) ?? []
+    if (names.length > 0) {
+      if (!record) return refuse
+      const handedHere = fieldsOf(record.type)
+      const def = world.typeOf(world.memberOf(viewer)!, record.type)
+      if (!def || !names.every(n => Object.prototype.hasOwnProperty.call(def.fields, n) && (handedHere === null || handedHere.has(n)))) return refuse
+    }
+    const selected = (a.selected as string[] | undefined) ?? []
+    if (!selected.every(id => readable(id))) return refuse
+    channel.setContext({ ...(record ? { recordId: record.id } : {}), ...(names.length ? { fields: names } : {}), ...(selected.length ? { selected } : {}) })
+    return { ok: true, data: { accepted: true } }
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */
   async function onFrameMessage(data: unknown): Promise<({ id: string | number } & PluginBridgeAnswer) | null> {
     const at = new Date().toISOString()
     const msg = isObj(data) ? data : null
-    // Runs: only with a player attached (the app does not have them yet, and answers UNKNOWN_OP as parseBridgeMessage does).
-    if (opts.runs && msg && isRunOp(msg.op) && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
+    // Runs and the consult: only with a player / channel attached (the app does not have them yet, and answers
+    // UNKNOWN_OP as parseBridgeMessage does).
+    const consultOp = msg !== null && CONSULT_OPS.includes(msg.op as string)
+    if (msg && isRunOp(msg.op) && (consultOp ? opts.consult : opts.runs) && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
       const args = msg.args === undefined ? {} : msg.args
-      const answer = isObj(args) ? await runCall(opts.runs, msg.op, args) : frameAnswer(refused())
+      const answer = !isObj(args) ? frameAnswer(refused()) : consultOp ? consultCall(opts.consult!, msg.op, args) : await runCall(opts.runs!, msg.op, args)
       log.push({ at, op: msg.op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) })
       return { id: msg.id, ...answer }
     }

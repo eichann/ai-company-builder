@@ -96,3 +96,5 @@ body { background: var(--color-bg); }
 @keyframes show-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes show-blink { 50% { opacity: .25; } }
 @media (max-width: 720px) { .show { grid-template-columns: 1fr; height: auto; } .show-side { border-right: 0; border-bottom: var(--border-width) solid var(--color-border); } .show-main { height: auto; } }
+.show-consulted { border-left: 3px solid var(--color-ai-border); padding-left: 31px; margin-left: 0; }
+.show-from { font-size: var(--font-size-caption); font-weight: 600; padding: 0 8px; margin-right: 8px; border-radius: var(--radius-pill); background: var(--color-ai-bg); color: var(--color-ai-text); }

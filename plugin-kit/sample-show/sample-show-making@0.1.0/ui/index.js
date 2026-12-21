@@ -1,6 +1,8 @@
 // 番組づくり（見本）の画面: 収録の一覧と、選んだ収録の「AI と進める流れ」。
 // The AI's work arrives as run events (acb.runs.watch); this screen only draws them. Questions are answered here
-// (acb.runs.answer); sending is never this screen's: it asks the core to open its own sheet (acb.runs.confirm).
+// (acb.runs.answer); sending is never this screen's: it asks the core to open its own sheet (acb.runs.confirm). Consulting the AI is ACB's
+// own chat (とまり, the consultation panel), not this screen's: the screen tells ACB what it shows (acb.screen.context)
+// and draws what the consult AI's tools hand it (acb.consult.watch).
 const { el, errorText } = window.acbParts
 
 const STAGES = [
@@ -14,7 +16,7 @@ const FACTS = [['topic', 'ネタ'], ['angle', '切り口'], ['guest', '出演'],
 const ICONS = { search: '🔍', read: '📖', check: '✓', write: '✎', calendar: '📅', mail: '✉', think: '…' }
 
 const app = document.getElementById('app')
-const state = { episodes: [], selected: null, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), busy: false, error: '' }
+const state = { episodes: [], selected: null, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), consulted: [], busy: false, error: '' }
 
 const stageOf = s => STAGES.findIndex(x => x.state === s)
 const stepLabel = step => (STAGES.find(s => s.step === step) || {}).label || ''
@@ -94,7 +96,7 @@ async function answer(runId, waitId, a) {
 async function select(id) {
   if (id === state.selected) return
   for (const stop of state.watching.values()) stop()
-  Object.assign(state, { selected: id, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), error: '' })
+  Object.assign(state, { selected: id, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), consulted: [], error: '' })
   await loadRecord()
   await loadRuns()
   draw()
@@ -222,7 +224,9 @@ function main() {
     el('header', { class: 'show-head' }, el('div', {}, el('p', { class: 'acb-muted' }, '収録'), el('h2', {}, rec.title)), tracker(rec)),
     facts(rec),
     state.error ? el('p', { class: 'acb-error', role: 'alert' }, state.error) : null,
-    el('div', { class: 'show-feed' }, state.runs.map(runView)),
+    el('div', { class: 'show-feed' }, state.runs.map(runView),
+      // What the consult AI (in ACB's panel) handed this screen: drawn here like the run's own cards.
+      state.consulted.map(e => el('section', { class: 'show-shown show-consulted' }, el('h3', {}, el('span', { class: 'show-from' }, 'AIへの相談から'), e.title || ''), cards(e)))),
     rec.state === 'ready'
       ? el('p', { class: 'show-ready' }, '台本まで送りました。あとは収録の日を待つだけです。')
       : stage && !going
@@ -247,6 +251,26 @@ function draw() {
   }
   const now = app.querySelector('.show-feed')
   if (now && atBottom) now.scrollTop = now.scrollHeight
+  tellContext()
+}
+
+/** Tell ACB's consultation what this screen shows (names only; ACB reads the values itself), when it changes. */
+let toldContext = ''
+function tellContext() {
+  const rec = state.record
+  const ctx = rec ? { recordId: rec.id, fields: FACTS.map(([k]) => k).filter(k => rec.fields[k] != null && rec.fields[k] !== '') } : {}
+  const key = JSON.stringify(ctx)
+  if (key === toldContext) return
+  toldContext = key
+  void acb.screen.context(ctx)
+}
+
+/** The consult AI's tool results for this screen: cards to show, or records it changed (read again). */
+function followConsult() {
+  acb.consult.watch(async e => {
+    if (e.kind === 'consult_show') { state.consulted.push(e); draw() }
+    if (e.kind === 'consult_changed' && state.record && e.recordIds.includes(state.record.id)) { await loadRecord(); await loadEpisodes(); draw() }
+  })
 }
 
 acb.ready.then(async () => {
@@ -254,4 +278,5 @@ acb.ready.then(async () => {
   await loadRecord()
   await loadRuns()
   draw()
+  followConsult()
 })

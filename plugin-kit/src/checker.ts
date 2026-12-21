@@ -29,7 +29,7 @@ import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-f
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'sample-data'
+export type RuleId = 'package' | 'dead-end' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-op' | 'ui-network' | 'ui-chat' | 'sample-data'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -108,6 +108,8 @@ export function typeNameMatch(message: string, manifestText: string): string {
 
 /** A person on a plugin's screen: the call its bridge makes. */
 const RUN_OP_NAMES: readonly string[] = Object.keys(RUN_OPS)
+/** Words of a chat with the AI drawn by the screen itself (its own input, log or panel). */
+const CHAT_RE = /AI\s*に(?:相談|聞く|質問|話しかけ)|チャット|\b(?:chat|consult)[-_ ]?(?:panel|box|input|log|messages?|send)\b|相談(?:する|欄|の欄)/i
 const ON_SCREEN = { from: 'plugin', by: 'person' } as const
 
 const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
@@ -316,6 +318,11 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     for (const m of text.matchAll(/(?:src|href|action)\s*=\s*["']\s*(?:https?:)?\/\/[^"']+|url\(\s*["']?(?:https?:)?\/\/[^)]+\)|@import\s+["']?(?:https?:)?\/\//gi)) {
       out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `外の場所を読み込もうとしています（${m[0].slice(0, 80)}）。画面は自分の包みのファイルしか読めません` })
     }
+    // Consulting the AI is ACB's own chat (とまり, the consultation panel), never a panel of the screen (owner 12/21).
+    if (f.path !== 'ui/acb-bridge.js') {
+      const chat = CHAT_RE.exec(isScript ? withoutComments(text) : text)
+      if (chat) out.push({ rule: 'ui-chat', severity: 'warning', where: `${f.path}:${lineOf(chat.index)}`, message: `画面の中に AI と話す場所を作っているようです（「${chat[0]}」）。AI への相談は ACB の「とまり」と右の「AIへの相談」でします。画面は acb.screen.context で「いま見せている物」を ACB に伝え、相談の AI が出した物は acb.consult.watch で受け取って描きます` })
+    }
     if (isHtml) {
       for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
         if (!/\bsrc\s*=/.test(m[1]) && m[2].trim() !== '') out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: 'html の中に直接書いたスクリプトは動きません（画面の決まり）。.js のファイルに分けてください' })
@@ -337,7 +344,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     if (f.path === 'ui/acb-bridge.js') continue
     const unnamed: number[] = []
     // Runs (acb.runs, or their ops by name): the kit's preview and demo play them; the app does not have them yet.
-    const runOps: number[] = [...code.matchAll(/\bacb\.runs\.[a-z]+\s*\(/g)].map(m => lineOf(m.index ?? 0))
+    const runOps: number[] = [...code.matchAll(/\bacb\.(?:runs|screen|consult)\.[a-z]+\s*\(/g)].map(m => lineOf(m.index ?? 0))
     for (const c of uiCalls(f.path, code)) {
       const where = `${c.file}:${c.line}`
       if (c.op === null) { unnamed.push(c.line); continue }
@@ -373,7 +380,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         }
       }
     }
-    if (runOps.length > 0) out.push({ rule: 'ui-op', severity: 'info', where: `${f.path}:${runOps[0]}`, message: `AI の実行（acb.runs）は、まだアプリにありません。キットの下見とデモ（台本の runs）でだけ動きます。アプリに入るのは、実行の仕組みができてアプリを出した後です（同じ約束のまま動きます）` })
+    if (runOps.length > 0) out.push({ rule: 'ui-op', severity: 'info', where: `${f.path}:${runOps[0]}`, message: `AI の実行と相談の受け取り（acb.runs・acb.screen・acb.consult）は、まだアプリにありません。キットの下見とデモでだけ動きます。アプリに入るのは、実行の仕組みができてアプリを出した後です（同じ約束のまま動きます）` })
     out.push(...unnamedOpFindings(f.path, text, unnamed, screenBridge))
   }
   return out

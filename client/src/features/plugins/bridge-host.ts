@@ -31,6 +31,18 @@ export interface BridgeHostDeps {
   /** Where the frame is shown, handed once in the hello (A6). */
   context?: BridgeFrameContext
   maxInFlight?: number
+  /**
+   * Preview pages only (the plugin kit's one-file demo, client/tests/plugin-demo): ops the app does not have yet
+   * (the run-event contract's `runs.*`, `ui.confirm`, `screen.context`, `consult.events`), answered by the page's
+   * own stand-in. The app never passes it: there such ops stay unknown and never reach main.
+   */
+  previewOps?: PluginPreviewOps
+}
+
+/** A preview page's answerer for ops the app does not have yet (see `previewOps`). */
+export interface PluginPreviewOps {
+  names: readonly string[]
+  call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
 }
 
 export function createBridgeHost(deps: BridgeHostDeps) {
@@ -47,6 +59,15 @@ export function createBridgeHost(deps: BridgeHostDeps) {
   }
 
   async function onMessage(data: unknown): Promise<void> {
+    const preview = deps.previewOps
+    const m = data as { id?: unknown; op?: unknown; args?: unknown } | null
+    if (preview && m && typeof m === 'object' && typeof m.op === 'string' && preview.names.includes(m.op) && (typeof m.id === 'string' || typeof m.id === 'number')) {
+      const id = m.id
+      if (inFlight >= maxInFlight) { reply(id, { ok: false, error: { code: BRIDGE_ERROR.busy, message: 'too many calls at once' } }); return }
+      inFlight++
+      try { reply(id, await preview.call(m.op, m.args ?? {})) } catch { reply(id, { ok: false, error: { code: BRIDGE_ERROR.failed, message: 'the call failed' } }) } finally { inFlight-- }
+      return
+    }
     const envelope = parseBridgeMessage(data)
     if (!envelope.ok) {
       if (envelope.id !== null) reply(envelope.id, { ok: false, error: { code: envelope.code, message: envelope.message } })

@@ -3,7 +3,7 @@ import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../../../shared/pl
 import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '../../../../shared/plugin-bridge'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { callPluginBridge, type PluginBridgePort } from '../api'
-import { createBridgeHost, type BridgeHost } from '../bridge-host'
+import { createBridgeHost, type BridgeHost, type PluginPreviewOps } from '../bridge-host'
 
 interface Props {
   companyId: string
@@ -20,6 +20,8 @@ interface Props {
   port?: PluginBridgePort
   /** Preview pages only: where the `acb-plugin://` address is served (Chromium there cannot load the scheme). */
   frameUrl?: (src: string) => string
+  /** Preview pages only: ops the app does not have yet, answered by the page (bridge-host.ts `previewOps`). */
+  previewOps?: PluginPreviewOps
 }
 
 /**
@@ -41,7 +43,7 @@ export function PluginFrame(props: Props) {
  * opaque origin: no storage, cookies or the app's window), no popups, forms,
  * top navigation or downloads; `allow=""` grants no device or feature.
  */
-export function PluginFrameView({ companyId, plugin, title, onOpen, context, className, port, src }: Props & { src: string }) {
+export function PluginFrameView({ companyId, plugin, title, onOpen, context, className, port, src, previewOps }: Props & { src: string }) {
   const latest = useLatestRef({ companyId, plugin, onOpen, port, context })
   const host = useRef<BridgeHost | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
@@ -57,13 +59,14 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
         },
         open: target => latest.current.onOpen(target),
         context: latest.current.context,
+        ...(previewOps ? { previewOps } : {}),
       })
       return
     }
     host.current?.close()
     host.current = null
     frame.current = null
-  }, [latest])
+  }, [latest, previewOps])
 
   return (
     <iframe

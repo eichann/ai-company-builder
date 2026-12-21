@@ -22,6 +22,7 @@ actions:
   book_guest:   { label: 出演が決まる, from: [expert], to: prep, who: [producer, ai], args: { guest: text, guest_title: text, guest_email: text, record_date: date }, via: [screen, plugin, run] }
   finish_prep:  { label: 準備ができた, from: [prep], to: script, who: [producer, ai], args: { studio: text }, via: [screen, plugin, run] }
   send_script:  { label: 台本を送った, from: [script], to: ready, who: [producer, ai], via: [screen, plugin, run] }
+  set_angle:    { label: 切り口を直す, from: [topic, expert, prep, script], who: [producer, ai], args: { angle: text }, via: [screen, plugin, run] }
   back_to_topic: { label: ネタからやり直す, from: [expert, prep, script], to: topic, who: [producer], note: optional, via: [screen, plugin] }
 ---
 # 収録

@@ -114,6 +114,7 @@ import type { RecordViewSummary } from '../../shared/record-views'
 import { usePluginScreens } from '../features/plugins/hooks/usePluginScreens'
 import { LazyPluginFileActionDialog as PluginFileActionDialog } from '../features/plugins/components/LazyPluginSlots'
 import { pluginSlots, type FileActionOpen } from './pluginSlots'
+import type { PluginPreviewOps } from '../features/plugins/bridge-host'
 import { companyHasSharedFolder } from '../../shared/company-folder'
 import { closeStopsTheAI } from '../../shared/chat-windows'
 import { consultationStatusOfConversation, someConsultationStatus, subscribeConsultationStatuses } from '../features/chat/consultationStatusStore'
@@ -158,12 +159,17 @@ const FALLBACK_LEFT_PANEL = 'skills'
 interface AppShellProps {
   /** The inbox's first day: only a preview on a fixed clock before it (the manual's) hands another. */
   inboxNewsSince?: string
+  /**
+   * Preview pages only (the plugin kit's one-file demo, client/tests/plugin-demo): where a plugin screen's
+   * `acb-plugin://` page is served, and the ops the app does not have yet that the page answers. The app passes none.
+   */
+  pluginPreview?: { frameUrl: (src: string) => string; previewOps?: PluginPreviewOps }
 }
 
 // A plan's state moving on any card (the chat's ［任せる］) makes the inbox read its plans again.
 const PLAN_STATES = { subscribe: subscribePlanStates, version: planStatesVersion }
 
-export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
+export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) {
   // The startup timeline (shared/lib/startupTimeline.ts): first time only, a timestamp; no effect needed.
   startupMarkAfterPaint('shell')
   // Drawn again when the language changes: the left tabs' names are read as they are drawn.
@@ -467,7 +473,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const consultationTopics = useConsultationTopics(currentCompany?.id ?? '', topicIds)
   // Business plugins' four slots (plugin-frame.md "The four slots"): only verified packages the company lists now.
   const pluginScreens = usePluginScreens(currentCompany?.id)
-  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction })
+  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, ...pluginPreview })
   // 「使う機能」 (records.md "Features on and off"): an older server or main without them = everything on.
   const features = featuresFrom(taskList.data?.features)
   // A record opened from 受け箱 or 決めること opens in a tab in the middle.

@@ -59,6 +59,9 @@ come in through the server's own import of the practice copy, and nothing leaves
 - A screen talks only through `acb.call(op, args)`: `records.query`, `records.get`, `records.act`,
   `approvals.request`, `ui.open`. No fetch, no outside URL, no inline script, no storage — the app's
   frame refuses them and the checker fails on them.
+- Talking with the AI is ACB's own (とまり, the 「AIへの相談」 panel): never build a chat in a screen (check warns,
+  `ui-chat`). A screen tells ACB what it shows (`acb.screen.context`) and draws what the consult AI's tools hand it
+  (`acb.consult.watch`); sending and approving are the core's sheet (`acb.runs.confirm`).
 - A screen may run an action only if its type lists `plugin` in `via`; an operation only as an
   approval request, and only if its use lists `plugin` in `via`.
 - Every state that is not final needs a way out; a state where the AI holds the turn needs an action a

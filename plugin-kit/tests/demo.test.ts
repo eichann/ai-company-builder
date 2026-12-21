@@ -46,8 +46,15 @@ test('書き出したデモは外のものを何も読み込まず、ネット�
   assert.match(csp, /^default-src 'none'; script-src 'sha256-/)
   assert.doesNotMatch(csp, /unsafe-inline'[^;]*;?\s*$|script-src[^;]*unsafe/)
   assert.doesNotMatch(csp, /connect-src|https?:|\*/)
-  // No address the page or a screen would load from: every file is inside.
-  assert.doesNotMatch(html, /\b(?:src|href)\s*=\s*\\?["'](?!data:)[^"'\\]+\\?["']/)
+  // No address the page or a screen would load from: every file is inside (the page's markup, and each screen's).
+  // The app's script is code, not markup: its strings are not loads (and the policy above refuses any load anyway).
+  const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+  assert.doesNotMatch(markup, /\b(?:src|href)\s*=\s*["'](?!data:)[^"']+["']/)
+  const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1].replace(/\\u003c/g, '<'))
+  for (const frame of Object.values(data.frames) as string[]) {
+    const frameMarkup = frame.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    assert.doesNotMatch(frameMarkup, /\b(?:src|href)\s*=\s*["'](?!data:)[^"']+["']/)
+  }
 })
 
 test('見本データ（*.sample.json）でないものからはデモを書き出さない', async () => {

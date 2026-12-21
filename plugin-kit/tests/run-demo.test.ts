@@ -41,7 +41,8 @@ test('番組づくり（見本）の台本から、AI の実行と横の相談�
   const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1].replace(/\\u003c/g, '<'))
   assert.deepEqual(data.runs.map((r: { step: string }) => r.step), ['topic_pick', 'expert_ask', 'prep', 'script_write'])
   assert.equal(data.consult.length, 3)
-  assert.match(html, /本体の確かめの窓（デモ: 何も送りません）/)
+  // The page is the real app (its own chat and mail card), not a page of the kit's: no stand-in sheet or chat markup.
+  assert.doesNotMatch(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ''), /sheet-wrap|consult-log/)
   assert.match(html, /default-src 'none'/)
 })
 

@@ -97,6 +97,46 @@ window.acb.runs = (() => {
   }
 })()
 
+// Consulting the AI is ACB's own chat (とまり, the consultation panel beside the screen), never this screen's: do not
+// build a chat here. The screen only tells ACB what it shows, and draws what the consult AI's tools hand it.
+window.acb.screen = {
+  /**
+   * Tell ACB's consultation what this screen shows now: { recordId, fields: [handed field names on view], selected:
+   * [record ids] }. Names only — ACB reads the values again with the person's rights. Call it when what is shown changes.
+   */
+  context(ctx) { return window.acb.call('screen.context', ctx || {}) },
+}
+window.acb.consult = (() => {
+  const VERSION = 2
+  const KNOWN = ['consult_show', 'consult_changed']
+  const FINAL = ['PLUGIN_BRIDGE_REFUSED', 'UNKNOWN_OP', 'BAD_REQUEST']
+  return {
+    /**
+     * Follow the consult AI's tool results for this screen: `onEvent(e)` once each — { kind: 'consult_show', shape, title,
+     * data } (draw it as you like) or { kind: 'consult_changed', recordIds } (read those records again). Returns stop().
+     */
+    watch(onEvent, opts) {
+      const o = opts || {}
+      let after = 0, stopped = false, timer = null
+      const tick = () => {
+        if (stopped) return
+        window.acb.call('consult.events', { after, version: VERSION }).then(answer => {
+          if (stopped) return
+          if (!answer.ok) { if (o.onError) o.onError(answer); if (!FINAL.includes(answer.error && answer.error.code)) timer = setTimeout(tick, 3000); return }
+          for (const e of answer.data.events) {
+            if (e.seq <= after) continue
+            after = e.seq
+            onEvent(KNOWN.includes(e.kind) ? e : { kind: e.kind, seq: e.seq, notYet: true })
+          }
+          timer = setTimeout(tick, Math.max(200, answer.data.retryAfterMs || 2000))
+        })
+      }
+      tick()
+      return () => { stopped = true; clearTimeout(timer) }
+    },
+  }
+})()
+
 // Small helpers for the common shapes (optional).
 window.acbParts = {
   /** A record's state shown with the type's own words (pass the type's state_labels). */

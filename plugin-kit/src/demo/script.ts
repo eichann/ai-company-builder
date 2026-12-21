@@ -189,7 +189,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       else out.push(`${where}: consult は台本の consult に書いた問いのどれかです`)
       if (press) out.push(`${where}: consult の手順には press を書きません（横の相談に聞くだけの手順です）`)
     }
-    if (then.length > 0 && !press) out.push(`${where}: then は press のあとに見えるものです（press を書いてください）`)
+    if (then.length > 0 && !press && s.consult === undefined) out.push(`${where}: then は press（または consult）のあとに見えるものです（press を書いてください）`)
     let ai: AiOutput | undefined
     if (s.ai !== undefined) {
       if (typeof s.ai !== 'string') out.push(`${where}: ai は AI の出力の記録のファイル（台本からの相対パス）で書いてください`)

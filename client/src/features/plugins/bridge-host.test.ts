@@ -68,3 +68,31 @@ test('a known server op goes to main; an unknown op or bad args are answered wit
   port.close()
   host.close()
 })
+
+test('ops the app does not have yet (runs.*) are refused as unknown, and never reach main — unless a preview page hands its own answerer', async () => {
+  const calls: string[] = []
+  const deps = { call: async (op: string) => { calls.push(op); return { ok: true as const, data: null } }, open: () => ({ ok: true as const, data: null }) }
+  const plain = createBridgeHost(deps)
+  const f = frame()
+  plain.handOver(f.target)
+  const refused = await ask(f.posts[0].ports[0], { id: 1, op: 'runs.start', args: { recordId: REC, step: 's', requestId: 'req-00000001' } }) as { ok: boolean; error?: { code: string } }
+  assert.equal(refused.ok, false)
+  assert.equal(refused.error?.code, 'UNKNOWN_OP')
+  assert.deepEqual(calls, [])
+  f.posts[0].ports[0].close()
+  plain.close()
+
+  const previewed: string[] = []
+  const preview = createBridgeHost({ ...deps, previewOps: { names: ['runs.start'], call: async (op: string) => { previewed.push(op); return { ok: true, data: { runId: 'run-0001' } } } } })
+  const g = frame()
+  preview.handOver(g.target)
+  const answered = await ask(g.posts[0].ports[0], { id: 2, op: 'runs.start', args: {} })
+  assert.deepEqual(answered, { id: 2, ok: true, data: { runId: 'run-0001' } })
+  // Only the names it was handed: anything else is read as before.
+  const other = await ask(g.posts[0].ports[0], { id: 3, op: 'runs.stop', args: {} }) as { ok: boolean; error?: { code: string } }
+  assert.equal(other.error?.code, 'UNKNOWN_OP')
+  assert.deepEqual(previewed, ['runs.start'])
+  assert.deepEqual(calls, [])
+  g.posts[0].ports[0].close()
+  preview.close()
+})
