@@ -24,7 +24,7 @@ export function waitMs(): number {
 export function lateWords(ms: number, wrote: readonly string[] | null, busy: { load: number; cores: number } = { load: loadavg()[0], cores: cpus().length }): string {
   const crowded = busy.load > busy.cores
   return [
-    ...(wrote === null ? [] : [wrote.length ? `止まってはいません。最後に書いた物:\n${wrote.slice(-20).map(l => `    ${l}`).join('\n')}` : '止まってはいませんが、まだ何も書いていません']),
+    ...(wrote === null ? [] : [wrote.length ? `起動の途中だったので、キットが止めました。最後に書いた物:\n${wrote.slice(-20).map(l => `    ${l}`).join('\n')}` : 'まだ何も書いていないうちに時間になり、キットが止めました']),
     `この PC の負荷は ${busy.load.toFixed(0)}（CPU ${busy.cores} 個）です。${crowded ? '混んでいるようです' : '負荷は高くありませんが、メモリが足りない時も遅くなります'}`,
     `空いてからやり直すか、待つ秒数を延ばしてください（例: --wait ${Math.min(3600, Math.ceil(ms / 1000) * 3)}）`,
   ].join('\n')

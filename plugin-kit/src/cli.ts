@@ -190,7 +190,8 @@ const loadVersion = (dir: string) => /@(\d+\.\d+\.\d+)\/?$/.exec(dir)?.[1] ?? ''
 async function main(): Promise<number> {
   const [cmd, ...rest] = process.argv.slice(2)
   const { pos, flags } = parseArgs(rest)
-  if (flags.wait !== undefined) setWait(flags.wait)
+  // Before anything is started: a wrong ACB_KIT_WAIT too.
+  setWait(flags.wait)
   switch (cmd) {
     case 'create': {
       const kind = flags.kind === undefined ? 'connector' : flags.kind
