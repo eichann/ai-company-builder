@@ -101,6 +101,23 @@ export type MeetingAutoReadResult =
   | { success: true; setting: MeetingAutoReadSetting }
   | { success: false; error: string }
 
+/** 「会議で分かったこと」 as its card shows it: only what the server answered this member, never decided here by who they are. */
+export interface MeetingFindingsView {
+  items: Array<{ id: string; text: string; /** null = erased. */ quote: string | null; /** As the AI read it; null = not known, or not shown to this member. */ saidBy: string | null }>
+  /** What was hidden; null for someone who is not told that anything is. `text` only for the one who hid it. */
+  hidden: Array<{ id: string; mine: boolean; by: string; text: string | null }> | null
+  /** Goes back with a press; null = this member hides nothing. */
+  version: string | null
+}
+
+/** `findings` null: nothing to show (an older server, or a meeting this member is not one of the people of), quietly. */
+export type MeetingFindingsResult =
+  | { success: true; findings: MeetingFindingsView | null }
+  /** `changed`: the list was not the one looked at any more; it is read again. */
+  | { success: false; error: string; changed?: true }
+
+export type MeetingFindingsPressKind = 'hide' | 'put-back'
+
 /**
  * Said on `window` (detail: the company id) when the member changed the setting in Settings: the
  * 「議事録が届きました」 block reads it again, so its suggestion never outlives a choice (Codex review).
