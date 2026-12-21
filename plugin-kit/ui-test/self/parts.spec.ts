@@ -1375,6 +1375,40 @@ test('コピー：見えている並びと絞り込みで、数は計算でき�
   await expect(sheet.getByRole('status')).toHaveText('コピーする中身を作れませんでした')
 })
 
+/** Tab-separated text read back the way a spreadsheet does: a cell that starts with a quote goes on to its closing one. */
+function readBack(text: string): string[][] {
+  const rows: string[][] = [['']]
+  for (let i = 0, quoted = false, fresh = true; i < text.length; i++) {
+    const row = rows.at(-1)!
+    const c = text[i]
+    if (quoted) {
+      if (c !== '"') row[row.length - 1] += c
+      else if (text[i + 1] === '"') { row[row.length - 1] += '"'; i++ } else quoted = false
+    } else if (c === '"' && fresh) { quoted = true; fresh = false } else if (c === '\t') { row.push(''); fresh = true } else if (c === '\r' && text[i + 1] === '\n') { rows.push(['']); fresh = true; i++ } else { row[row.length - 1] += c; fresh = false }
+  }
+  return rows
+}
+
+test('コピー：どんな文でも、表計算の読み方で元の行と列に戻り、式の印で始まる欄はどこにもない', async ({ sheet }) => {
+  const words = ['a\tb', 'a\nb', 'a\r\nb', 'a\rb', '"', '""', '"a"', 'a"b', '"a\tb"', '\t', '\n', 'x\n=1+1', '"=1+1"', "'=1", '<td>x</td>', '&amp;', '</table><script>window.pressed.push(1)</script>', '0012', '1-2',
+    ...['=', '+', '-', '@', '＝', '＋', '－', '＠', '−'].flatMap(sign => ['', ' ', '　', '\u00a0', '\t', '\n', '\u200b', '\ufeff', '\u0000', '\u202e'].map(before => `${before}${sign}A1`))]
+  await copyPage(sheet)
+  await sheet.evaluate(words => {
+    window.pressed = []
+    window.acbUi.draw(window.app, window.acbUi.copy({ rows: () => words, columns: [{ key: 'w', label: '=見出し', value: (w: string) => w }, { key: 'n', label: '数', kind: 'number', value: () => -1 }, { key: 'end', label: '終わり', value: () => '終' }] }))
+  }, words)
+  await press(sheet)
+  const { text } = await copied(sheet)
+  const back = readBack(text)
+  expect(back[0]).toEqual(["'=見出し", '数', '終わり'])
+  // 90 of them begin with a sign, whatever stands before it.
+  expect(back.slice(1)).toEqual(words.map((w, i) => [i < words.length - 90 ? w : `'${w}`, '-1', '終']))
+  const cells = await sheet.evaluate(() => [...Array.from(new DOMParser().parseFromString((window.now as { html: string }).html, 'text/html').querySelectorAll('tr'))].map(tr => [...Array.from(tr.cells)].map(c => c.textContent!)))
+  expect(cells.map(r => r.length)).toEqual(back.map(() => 3))
+  expect(cells.flatMap(r => [r[0], r[2]]).filter(t => /^[\s\p{C}]*[=+\-@＝＋－＠−]/u.test(t))).toEqual([])
+  expect(await sheet.evaluate(() => window.pressed)).toEqual([])
+})
+
 test('コピー：描いていない行も入る。できなかった時は、選べる文を出す', async ({ sheet }) => {
   await copyPage(sheet, { count: 4000 })
   await press(sheet)

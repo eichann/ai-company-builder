@@ -19,7 +19,7 @@ window.acbUi.copy = (() => {
     const used = columns.filter(c => c.copy !== false && (typeof c.copy === 'function' || c.value))
     let marked = 0
     const words = text => {
-      if (!/^[\s\u200b\ufeff]*[=+\-@＝＋－＠−]/.test(text)) return { text }
+      if (!/^[\s\p{C}]*[=+\-@＝＋－＠−]/u.test(text)) return { text }
       marked++
       return { text: `'${text}` }
     }
