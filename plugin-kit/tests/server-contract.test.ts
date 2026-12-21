@@ -25,8 +25,11 @@ const FUNCTIONS: Record<string, string> = {
   'functions/broken.js': 'function compute() { return { order: [{ deal: "deal-999999" }] } }\n',
 }
 
+/** One clock for both sides: the two worlds are made a moment apart. */
+const NOW = () => '2026-12-21T00:00:00.000Z'
+
 function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string, PluginCompute>) {
-  const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
   if (hands) world.manifest.hands = hands
   if (compute) world.manifest.compute = compute
   if (bridge !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridge
@@ -47,14 +50,14 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
     approvalCard: (mem, id) => world.approvalCard(mem, id),
     compute: { run: quickJsEngine },
     confirmations: { keep: () => {} },
-    now: () => '2026-12-21T00:00:00.000Z',
+    now: NOW,
   })
   const asked = world.memberOf(world.data.viewer)!
   return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.bridge(asked as never, { pluginId: m.id, version: m.version, op, args })
 }
 
 function kitGate(hands?: PluginHands, bridgeVersion?: number, compute?: Record<string, PluginCompute>) {
-  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
   if (hands) world.manifest.hands = hands
   if (compute) world.manifest.compute = compute
   if (bridgeVersion !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridgeVersion
