@@ -48,14 +48,14 @@ const aiRouteOf = (c: Context) => `${c.req.method} ${c.req.routePath.replace(/^\
  * (`runWriteRefusal`). Asked by the act guard for every route, so a new act route starts refused.
  */
 export async function stepRunRefusal(c: Context, h: RecordTokenHolder): Promise<Response | null> {
-  const write = h.run ? pluginStepWrite(aiRouteOf(c), c.req.param()) : null
-  const refused = write && h.run ? await pluginRunGate.runWriteRefusal(h.member, h.run.id, write) : null
+  const write = pluginStepWrite(aiRouteOf(c), c.req.param())
+  const refused = write && await pluginRunGate.runWriteRefusal(h.member, h.run?.id ?? null, write)
   return refused ? refusal(c, refused) : null
 }
 
 /** The same for a create, whose type is in the body (`POST /item`). A body with no type is left to the create's own answer. */
 export async function stepRunCreateRefusal(c: Context, h: RecordTokenHolder, type: unknown): Promise<Response | null> {
-  const refused = h.run && typeof type === 'string' ? await pluginRunGate.runWriteRefusal(h.member, h.run.id, { kind: 'create', type }) : null
+  const refused = typeof type === 'string' ? await pluginRunGate.runWriteRefusal(h.member, h.run?.id ?? null, { kind: 'create', type }) : null
   return refused ? refusal(c, refused) : null
 }
 

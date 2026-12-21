@@ -88,8 +88,8 @@ test('step-records: a step that uses records says what it may do when it runs by
   const unsaid = variant({ 'plugin.yaml': [['    creates: []\n', '']] })
   assert.deepEqual(unsaid.findings.filter(f => f.rule === 'step-records').map(f => [f.severity, f.where]), [['warning', 'plugin.yaml: steps.reflect_meeting']])
   // A person's action (`who`), and one the AI may take but not in a run (`via`).
-  const person = variant({ 'plugin.yaml': [['actions: [deal.finish_after_meeting]', 'actions: [deal.take_back]']] })
-  assert.ok(errors(person.findings, 'step-records').some(f => f.message.includes('deal.take_back')))
+  const person = variant({ 'plugin.yaml': [['actions: [deal.finish_after_meeting]', 'actions: [deal.reopen]']] })
+  assert.ok(errors(person.findings, 'step-records').some(f => f.message.includes('deal.reopen')))
   const noRun = variant({ 'types/deal.md': [['args: { next_step: text }, via: [screen, plugin, run] }', 'args: { next_step: text }, via: [screen, plugin] }']] })
   assert.ok(errors(noRun.findings, 'step-records').some(f => f.message.includes('deal.set_next')))
 })
