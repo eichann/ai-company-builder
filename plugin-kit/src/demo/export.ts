@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { spawnSync, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { functionExpression } from '../contract'
 import { loadPlugin } from '../load'
 import { slotsOf } from '../preview-server'
 import { dataSourceProblem, strayContacts } from './guard'
@@ -213,7 +214,13 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     ...script.sources,
     ...declared,
     ...[...files].filter(([p]) => /\.(?:html|js|mjs|css|json|svg)$/.test(p)).map(([p, b]) => ({ where: p, text: Buffer.from(b).toString('utf8') })),
+    ...Object.entries(loaded.check.pkg.functions).map(([where, text]) => ({ where, text })),
   ])
+  // The 業務の関数's files: pure, so the page runs them itself (page-functions.ts), each a script allowed by its
+  // hash. Each is put in as a maker, so every run starts from the file afresh (as in the engine); line ends as the
+  // browser reads them (an HTML page has no CR), so the hash is of what runs.
+  const functionScripts = Object.entries(loaded.check.pkg.functions)
+    .map(([file, source]) => inlineSafe(`(globalThis.__acbFunctions ||= {})[${JSON.stringify(file)}] = () => ${functionExpression(source)};`.replace(/\r\n?/g, '\n'), 'script'))
   const frames: Record<string, string> = {}
   const scripts: string[] = []
   for (const entry of new Set(script.steps.map(s => s.screen.entry))) {
@@ -229,7 +236,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   // One policy for the page and its screens' frames: nothing from the network, only these scripts.
   const policy = [
     "default-src 'none'",
-    `script-src ${[...new Set([js, ...scripts])].map(sha256).join(' ')}`,
+    `script-src ${[...new Set([js, ...functionScripts, ...scripts])].map(sha256).join(' ')}`,
     "style-src 'unsafe-inline'", 'img-src data: blob:', 'font-src data:', 'frame-src blob:', 'worker-src blob:', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
   for (const entry of Object.keys(frames)) frames[entry] = frames[entry].replace(CSP_SLOT, policy)
@@ -256,6 +263,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
 </head><body>
 <div id="root"></div>
 <script type="application/json" id="acb-demo-data">${json}</script>
+${functionScripts.map(s => `<script>${s}</script>`).join('\n')}
 <script type="module">${js}</script>
 </body></html>
 `

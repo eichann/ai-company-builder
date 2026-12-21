@@ -19,6 +19,10 @@
  * older app cannot read its declaration and shows no screen, never one whose calls fail). A server answers
  * every version up to this one; an op only to a screen of its version or later. Version 3 adds `compute.run` (a
  * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts).
+ *
+ * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
+ * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
+ * them; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
 export const PLUGIN_BRIDGE_VERSION = 3
 

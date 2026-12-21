@@ -34,6 +34,7 @@ import type { PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
 import { createWorld } from '../../../plugin-kit/src/world'
 import { createFakeBridge, frameAnswer } from '../../../plugin-kit/src/fake-bridge'
 import { createRunPlayer, type SheetRequest } from '../../../plugin-kit/src/run-player'
+import { pageFunctions } from '../../../plugin-kit/src/demo/page-functions'
 import { createConsultChannel } from '../../../plugin-kit/src/consult-channel'
 import { RUN_OPS, type PluginBridgeOp } from '../../../plugin-kit/src/contract'
 import type { DemoData } from '../../../plugin-kit/src/demo/data'
@@ -80,7 +81,7 @@ const newPlayer = () => createRunPlayer(data.runs, {
 })
 const player = newPlayer()
 const channel = createConsultChannel({ now: () => Date.now() })
-const bridge = createFakeBridge(world, { runs: player, consult: channel, viewer: data.steps[0]?.as ?? data.sample.viewer })
+const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
 setInterval(() => { void player.pump() }, 150)
 
 /** The ops the app does not have yet, answered by the kit's bridge (the real frame host hands them here). */

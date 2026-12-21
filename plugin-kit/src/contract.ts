@@ -22,6 +22,8 @@ export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyFiel
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
 export { computeInputOf, computeInputProblem, computeAnswerProblem, runTable, COMPUTE_LIMITS, FUNCTION_FILE_RE } from '../../shared/core/plugin-compute-declaration'
 export type { PluginCompute, ComputeInput, ComputeRows, ComputeRow } from '../../shared/core/plugin-compute-declaration'
+export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../shared/core/plugin-compute-run'
+export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../shared/core/plugin-compute-run'
 export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE } from '../../shared/core/records'

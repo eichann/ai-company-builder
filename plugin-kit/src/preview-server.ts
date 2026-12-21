@@ -6,6 +6,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract'
+import { packageFunctions } from './compute-engine'
 import { createFakeBridge } from './fake-bridge'
 import { createRunPlayer, type RunScript } from './run-player'
 import { createConsultChannel } from './consult-channel'
@@ -112,7 +113,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   }) : undefined
   // ACB's consult as the screen meets it (what it shows, the consult AI's tool results): nothing is asked in the preview.
   const consult = createConsultChannel({ now: () => Date.now() })
-  const bridge = createFakeBridge(loaded.world, { consult, ...(runs ? { runs } : {}) })
+  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, ...(runs ? { runs } : {}) })
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   const prefix = `/__plugin/${manifest.id}/${manifest.version}/ui/`
