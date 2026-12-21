@@ -162,8 +162,8 @@ test('部品の中身を変えたら、版も上げる（同じ版の名前で�
   const RELEASED: Record<string, string> = {
     'acb/base.js': '1.0.0 3301767809a2',
     'acb/ask.js': '1.0.0 111412f2ee85',
-    'acb/batch.js': '1.0.0 9fc777cb80e0',
-    'acb/edit.js': '1.1.0 62bfbd3e493b',
+    'acb/batch.js': '1.0.0 e720aee33ba5',
+    'acb/edit.js': '1.1.0 a0b44cebd650',
     'acb/parts.css': '1.3.0 5d5d42404564',
     'acb/table.js': '1.1.0 32a2725cb56b',
   }

@@ -23,6 +23,8 @@ window.acbUi.batch = (() => {
   const { el, draw, own, typing, table, ask, edit } = window.acbUi
   let made = 0
   const plain = v => (v == null || v === '' ? null : v)
+  /** The value as it is compared, shown and sent: a date is its day. */
+  const valueOf = (f, v) => (f.kind === 'date' && typeof v === 'string' ? plain(v.slice(0, 10)) : plain(v))
   const same = (a, b) => JSON.stringify(plain(a)) === JSON.stringify(plain(b))
   const SAID = { sending: '送っています', done: '済みました', asked: '承認をお願いしました', unsure: '届いたか、まだ分かりません' }
   const NAMES = [['done', '済んだ物'], ['asked', '承認をお願いした物'], ['refused', '断られた物'], ['unsure', '届いたか分からない物'], ['waiting', 'まだの物']]
@@ -32,10 +34,8 @@ window.acbUi.batch = (() => {
     if (!label || !verb || !fields?.length || typeof send !== 'function' || typeof load !== 'function') throw new Error('batch: label・verb（ボタンの言葉）・fields・send・load を書いてください')
     const mine = `batch ${++made}`
     const box = own(el('section', { class: 'acb-ui-batch', 'aria-label': label }))
-    /** id → { p: the proposal, edits, on: ticked, state: waiting | sending | done | asked | refused | unsure, said, sent, hidden } */
+    /** id → { p: the proposal, edits, on: ticked, state: waiting | sending | done | asked | refused | unsure, said, sent, hidden, gone: no longer proposed } */
     let rows = new Map()
-    /** A row the table still shows (somebody is typing in it) though its proposal is gone. */
-    const rowOf = p => rows.get(p.id) || { p, edits: {}, on: false, state: 'waiting', said: '案から外れました' }
     let busy = false
     let stop = false
     let progress = ''
@@ -43,21 +43,25 @@ window.acbUi.batch = (() => {
     let round = false
     let reading = false
 
-    const after = r => Object.fromEntries(fields.map(f => [f.key, plain(f.key in r.edits ? r.edits[f.key] : r.p.after[f.key])]))
+    const after = r => Object.fromEntries(fields.map(f => [f.key, valueOf(f, f.key in r.edits ? r.edits[f.key] : r.p.after[f.key])]))
     const differing = r => { const to = after(r); return fields.filter(f => !same(r.p.before[f.key], to[f.key])) }
-    const open = r => r.state === 'waiting' || r.state === 'refused'
+    const open = r => !r.gone && (r.state === 'waiting' || r.state === 'refused')
+    const seen = r => !r.hidden && !(r.gone && r.state === 'waiting')
     const chosen = () => [...rows.values()].filter(r => open(r) && r.on && differing(r).length)
-    const count = state => [...rows.values()].filter(r => !r.hidden && r.state === state && (state !== 'waiting' || differing(r).length)).length
+    const count = state => [...rows.values()].filter(r => seen(r) && r.state === state && (state !== 'waiting' || differing(r).length)).length
+
+    /** Nothing more can be done with it here. */
+    const over = r => seen(r) && (r.state === 'done' || r.state === 'asked' || r.gone)
 
     function cellOf(f, r) {
       const id = r.p.id
       const to = after(r)[f.key]
       const from = same(r.p.before[f.key], to) ? null : el('span', { key: 'from', class: 'acb-ui-batch-from' }, edit.words(f, r.p.before[f.key]) || 'なし', el('span', { 'aria-hidden': 'true' }, ' → '))
-      return el('div', { class: 'acb-ui-batch-value' }, from, open(r) && !busy
-        ? edit({ ...f, id: `${mine} ${id} ${f.key}`, label: `${r.p.title}の${f.label}`, value: to, save: next => {
+      return el('div', { class: 'acb-ui-batch-value' }, from, !busy && (open(r) || (r.gone && r.state === 'waiting'))
+        ? edit({ ...f, id: `${mine} ${id} ${f.key}`, label: `${r.p.title}の${f.label}`, value: to, show: v => edit.words(f, v), save: next => {
           // The proposals may have been read again while this field was open.
           const r = rows.get(id)
-          if (!r || !open(r) || busy) return 'この案は、もう直せません'
+          if (!open(r) || busy) return 'この案は、もう直せません'
           // Put right by hand: it is meant to be sent, whatever was said of it before.
           Object.assign(r, { edits: { ...r.edits, [f.key]: next }, on: true, state: 'waiting', said: '' })
           show()
@@ -68,19 +72,19 @@ window.acbUi.batch = (() => {
       label, wrap, empty, pin: 0,
       columns: [
         { key: 'acb-on', label: '入れる', sort: false, cell: p => {
-          const r = rowOf(p)
-          return el('input', { type: 'checkbox', 'aria-label': `${p.title}を入れる`, checked: open(r) && r.on && differing(r).length > 0, disabled: busy || !open(r) || !differing(r).length, onchange: e => { const r = rows.get(p.id); if (r) r.on = e.target.checked; show() } })
+          const r = rows.get(p.id)
+          return el('input', { type: 'checkbox', 'aria-label': `${p.title}を入れる`, checked: open(r) && r.on && differing(r).length > 0, disabled: busy || !open(r) || !differing(r).length, onchange: e => { rows.get(p.id).on = e.target.checked; show() } })
         } },
         { key: 'acb-title', label: '名前', value: p => p.title },
-        ...fields.map(f => ({ key: f.key, label: f.label, kind: f.kind === 'number' || f.kind === 'money' ? f.kind : null, value: p => after(rowOf(p))[f.key], cell: p => cellOf(f, rowOf(p)) })),
+        ...fields.map(f => ({ key: f.key, label: f.label, kind: f.kind === 'number' || f.kind === 'money' ? f.kind : null, value: p => after(rows.get(p.id))[f.key], cell: p => cellOf(f, rows.get(p.id)) })),
         { key: 'acb-why', label: '理由', value: p => p.why },
         ...columns,
-        { key: 'acb-state', label: '結果', value: p => { const r = rowOf(p); return r.said || SAID[r.state] || (differing(r).length ? '' : '変わりません') }, cell: (p, words) => el('span', { 'data-state': rowOf(p).state }, words) },
+        { key: 'acb-state', label: '結果', value: p => { const r = rows.get(p.id); return (r.gone && r.state === 'waiting' && '案から外れました') || r.said || SAID[r.state] || (differing(r).length ? '' : '変わりません') }, cell: (p, words) => el('span', { 'data-state': rows.get(p.id).state }, words) },
       ],
     })
 
     function show() {
-      list.set([...rows.values()].filter(r => !r.hidden).map(r => r.p))
+      list.set([...rows.values()].filter(seen).map(r => r.p))
       const n = chosen().length
       const off = [...rows.values()].filter(r => open(r) && !r.on && differing(r).length).length
       const all = on => () => { for (const r of rows.values()) if (open(r)) r.on = on; show() }
@@ -92,10 +96,10 @@ window.acbUi.batch = (() => {
             el('button', { key: 'on', type: 'button', class: 'acb-button', disabled: !off, onclick: all(true) }, '全部入れる'),
             el('button', { key: 'off', type: 'button', class: 'acb-button', disabled: !n, onclick: all(false) }, '全部外す'),
             count('unsure') ? el('button', { key: 'again', type: 'button', class: 'acb-button', onclick: () => { note = ''; void reload() } }, '届いたか確かめる') : null,
-            count('done') + count('asked') ? el('button', { key: 'tidy', type: 'button', class: 'acb-button', onclick: () => { for (const r of rows.values()) if (r.state === 'done' || r.state === 'asked') r.hidden = true; show() } }, '済んだ物を隠す') : null,
+            [...rows.values()].some(over) ? el('button', { key: 'tidy', type: 'button', class: 'acb-button', onclick: () => { for (const r of rows.values()) if (over(r)) r.hidden = true; show() } }, '済んだ物を隠す') : null,
           ],
           off && !busy ? el('span', { key: 'left', class: 'acb-muted' }, `外している物 ${off}件`) : null),
-        el('p', { class: 'acb-ui-batch-said', role: 'status' }, progress || (round ? NAMES.map(([s, name]) => [name, count(s)]).filter(([, k]) => k).map(([name, k]) => `${name} ${k}件`).join('・') : '')),
+        el('p', { class: 'acb-ui-batch-said', role: 'status' }, progress || (reading && '読み直しています') || (round ? NAMES.map(([s, name]) => [name, count(s)]).filter(([, k]) => k).map(([name, k]) => `${name} ${k}件`).join('・') : '')),
         el('p', { class: 'acb-error', role: 'alert', hidden: !note }, note),
         list.el)
     }
@@ -106,11 +110,13 @@ window.acbUi.batch = (() => {
       note = ''
       // A field left open holds words that are not in the proposal yet.
       if (typing(list.el)) { note = '打ちかけの所があります。Enter で決めるか、Esc でやめてから押してください。'; show(); return }
+      const lacks = chosen().map(r => [r, fields.find(f => f.required && after(r)[f.key] === null)]).find(([, f]) => f)
+      if (lacks) { note = `${lacks[0].p.title}の${lacks[1].label}が空です。書くか、外してから押してください。`; show(); return }
       // What is agreed to is what is sent, whatever is drawn again meanwhile.
       const agreed = chosen().map(r => {
         const to = after(r)
         const changed = differing(r)
-        return { r, changed, p: { id: r.p.id, version: r.p.version, title: r.p.title, before: r.p.before, after: to, changed: Object.fromEntries(changed.map(f => [f.key, to[f.key]])) } }
+        return { r, changed, p: structuredClone({ id: r.p.id, version: r.p.version, title: r.p.title, before: r.p.before, after: to, changed: Object.fromEntries(changed.map(f => [f.key, to[f.key]])) }) }
       })
       if (!agreed.length) return
       busy = true
@@ -143,25 +149,27 @@ window.acbUi.batch = (() => {
 
     async function reload() {
       busy = true
-      show()
       reading = true
-      try { await load() } catch (error) {
+      show()
+      let late
+      // A reading that never ends must not hold the screen for good.
+      try { await Promise.race([load(), new Promise((_, no) => { late = setTimeout(no, 60_000, new Error('load: no end in a minute')) })]) } catch (error) {
         console.error(error)
         note = '読み直せませんでした。少し待ってから、もう一度お試しください。'
-      } finally { reading = false; busy = false; stop = false }
+      } finally { clearTimeout(late); reading = false; busy = false; stop = false }
       show()
     }
 
     /** What the records say now, onto what is known of the round and what the person put right. */
     function take(r, p) {
-      const next = { ...r, p }
+      const next = { ...r, p, gone: false, hidden: false }
       // The same proposal as before the round, or nothing more to do.
       const old = fields.every(f => same(p.after[f.key], r.p.after[f.key]) || same(p.after[f.key], p.before[f.key]))
       const landed = r.sent && fields.every(f => same(p.before[f.key], r.sent.after[f.key]))
       const moved = p.version !== r.p.version
       if (r.state === 'done' || r.state === 'asked') {
         // Read before it was done, or as it was made: the round's result stays. Else it is a new proposal, to be looked at.
-        if (r.state === 'asked' || !moved || (landed && old)) return r
+        if (r.state === 'asked' || !moved || (landed && old)) return { ...r, gone: false }
         return { p, edits: {}, on: false, state: 'waiting', said: '直した後に、また案が出ました' }
       }
       if (r.state === 'unsure') {
@@ -181,9 +189,9 @@ window.acbUi.batch = (() => {
         if (ids.has('') || ids.size !== proposals.length || proposals.some(p => p.version == null || !p.before || !p.after)) throw new Error('batch: 案には、ちがう id・version・before・after が要ります（1つの記録に案は1つ）')
         // Read before the round ended: `load` reads again after it.
         if (busy && !reading) return
-        const next = new Map(proposals.map(given => { const p = { ...given, before: { ...given.before }, after: { ...given.after } }; const r = rows.get(p.id); return [p.id, r ? take(r, p) : { p, edits: {}, on: true, state: 'waiting', said: '' }] }))
-        // What the round did is told though the record needs nothing more.
-        for (const [id, r] of rows) if (!next.has(id) && ['done', 'asked', 'unsure'].includes(r.state)) next.set(id, r)
+        const next = new Map(proposals.map(given => { const p = structuredClone(given); const r = rows.get(p.id); return [p.id, r ? take(r, p) : { p, edits: {}, on: true, state: 'waiting', said: '' }] }))
+        // What the round did is still told, and what the person chose holds when the proposal comes back.
+        for (const [id, r] of rows) if (!next.has(id)) next.set(id, { ...r, gone: true })
         rows = next
         show()
       },

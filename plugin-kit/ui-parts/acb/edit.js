@@ -16,7 +16,7 @@
 // is not (the field stays open with it), or { note } when it was taken but not done yet, such as an approval asked for.
 // What somebody was looking at when they began is what is saved over: `save` is the one given then, with its version.
 // For a form of your own: acbUi.edit.read('money', '１２０万円') → { value: 1200000 } or { error: '…' };
-// acbUi.edit.words({ kind: 'money', unit: '万円' }, 1200000) → '120'.
+// acbUi.edit.words({ kind: 'money', unit: '万円' }, 1200000) → '120', not rounded.
 window.acbUi.edit = (() => {
   const { el, draw, own, number, money, date } = window.acbUi
   const places = new Map()
@@ -206,6 +206,7 @@ window.acbUi.edit = (() => {
     return place.node
   }
   edit.read = read
-  edit.words = (o, value) => wordsOf(asKind(o), value)
+  /** Not rounded, unlike what a table shows: for saying exactly what will be sent. */
+  edit.words = (o, value) => (o.kind === 'money' && o.unit === '万円' && typeof value === 'number' ? number(Number((value / 10_000).toFixed(4))) : wordsOf(asKind(o), value))
   return edit
 })()

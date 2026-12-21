@@ -988,7 +988,7 @@ async function batchPage(page: Page, fate: Record<string, string> = {}): Promise
         if (f === 'done but lost') throw new Error('timeout')
         return { ok: true, data: f === 'asked' ? { outcome: 'approval-requested' } : { record: {} } }
       },
-      load: async () => { if (company.fate.load) throw new Error('offline'); window.plan.set(proposals()) },
+      load: async () => { if (company.fate.load === 'never') await new Promise(() => {}); if (company.fate.load) throw new Error('offline'); window.plan.set(proposals()) },
     })
     window.again = () => { draw(window.app, el('h1', {}, '見込み'), window.plan.el); window.plan.set(proposals()) }
     window.again()
@@ -1117,6 +1117,64 @@ test('まとめて送る：打ちかけの所があれば送らない。直し�
   await sheet.evaluate(() => window.again())
   await agree(sheet)
   expect((await sent(sheet))[0]).toBe('a v1 {"amount":1300000}')
+})
+
+test('まとめて送る：窓には丸めない値を出し、確かめた後に案の中身が変わっても、確かめた物を送る', async ({ sheet }) => {
+  await batchPage(sheet)
+  await sheet.evaluate(() => {
+    const r = { ...window.company.records.a, amount: 1_000_001 }
+    const after = { amount: 1_000_499, due: '2026-12-01T09:00:00Z' }
+    window.plan.set([{ id: 'a', version: 1, title: '案件 a', before: { amount: r.amount, due: r.due }, after }])
+    window.now = after
+  })
+  await go(sheet).click()
+  await expect(sheet.getByRole('dialog').getByRole('listitem')).toHaveText('案件 a見込み: 100.0001 → 100.0499')
+  await sheet.evaluate(() => { window.now.amount = 5 })
+  await sheet.getByRole('dialog').getByRole('button', { name: /直す$/ }).click()
+  await expect.poll(() => sent(sheet)).toEqual(['a v1 {"amount":1000499}'])
+})
+
+test('まとめて送る：案から外れて戻っても、直した値と外した印は残る。断られた物は、案から外れても結果に残る', async ({ sheet }) => {
+  await batchPage(sheet, { b: 'refused' })
+  await sheet.getByRole('button', { name: /^案件 aの見込み/ }).click()
+  await sheet.keyboard.type('110')
+  await sheet.keyboard.press('Enter')
+  await sheet.getByLabel('案件 aを入れる').click()
+  await sheet.evaluate(() => { window.plan.set([]) })
+  await expect(go(sheet)).toHaveText('0件を直す')
+  await sheet.evaluate(() => { window.again() })
+  await expect(sheet.getByLabel('案件 aを入れる')).not.toBeChecked()
+  await expect(sheet.getByRole('button', { name: /^案件 aの見込み: 110/ })).toBeVisible()
+  await agree(sheet)
+  await sheet.evaluate(() => { delete window.company.propose.b; window.again() })
+  await expect(said(sheet)).toHaveText('済んだ物 1件・断られた物 1件・まだの物 1件')
+  await expect(sheet.getByLabel('案件 bを入れる')).toBeDisabled()
+  await sheet.getByRole('button', { name: '済んだ物を隠す' }).click()
+  expect(Object.keys(await result(sheet)).sort()).toEqual(['a', 'c'])
+})
+
+test('まとめて送る：必ず要る値が空の案は、窓を開く前に名前を言って止まる', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { draw, batch } = window.acbUi
+    window.plan = batch({ label: '案', verb: '直す', fields: [{ key: 'amount', label: '見込み', kind: 'money', required: true }], send: () => {}, load: () => {} })
+    window.plan.set([{ id: 'a', version: 1, title: '案件 a', before: { amount: 5 }, after: { amount: null } }])
+    draw(window.app, window.plan.el)
+  })
+  await go(sheet).click()
+  await expect(sheet.getByRole('alert')).toContainText('案件 aの見込みが空です')
+  await expect(sheet.getByRole('dialog')).toHaveCount(0)
+})
+
+test('まとめて送る：読み直しが終わらなくても、1分で画面は戻る', async ({ sheet }) => {
+  await sheet.clock.install()
+  await batchPage(sheet, { load: 'never' })
+  await sheet.evaluate(() => { console.error = () => {} })
+  await go(sheet).click()
+  await sheet.getByRole('dialog').getByRole('button', { name: /直す$/ }).click()
+  await expect(said(sheet)).toHaveText('読み直しています')
+  await sheet.clock.runFor(61_000)
+  await expect(sheet.getByRole('alert')).toContainText('読み直せませんでした')
+  await expect(said(sheet)).toHaveText('済んだ物 3件')
 })
 
 test('まとめて送る：承認に回っただけの物は、済んだとは言わない', async ({ sheet }) => {
