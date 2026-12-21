@@ -64,7 +64,7 @@ const minutesAsked: string[] = []
 
 const runs = createCloudRuns({
   deliveries, runs: services.aiRuns as never, jobRuns: services.jobRuns, clock, ids: randomIds, tokenDigest: sha256TokenDigest, runnerKey: () => KEY,
-  memberOf: (co, user) => services.access.memberOf(co, user), aiStops: m => services.agentStops.policyFor(m as never),
+  memberOf: (co, user) => services.access.memberOf(co, user), aiStops: m => services.agentStops.policyFor(m as never), runnerRemoved: () => false,
   // Google is the only fake: the minutes' text as the member's own permission would read it.
   minutesText: async (_m, meetingId) => { minutesAsked.push(meetingId); return outcomeOk({ header: '（外から来た文）', text: MINUTES_TEXT, footer: '（ここまで）', truncated: false }) as never },
   shelfContent: (m, item, version) => services.skillShelf.content(m as never, item, version),

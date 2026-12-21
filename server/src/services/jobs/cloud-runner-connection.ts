@@ -2,7 +2,8 @@
  * 「自分の契約をつなぐ」 (クラウド実行): the member connects their own AI subscription to their own cloud runner. ACB hands
  * them a one-time page of the runner (their login goes there only, sealed in the runner's storage — ACB never sees, stores
  * or logs it) and shows whether it is connected. Only the member themselves; the stop of their unattended runs refuses the
- * link (a stopped member's runner takes nothing anyway).
+ * link (a stopped member's runner takes nothing anyway). It ends when they leave the company: their runner's record is removed
+ * (./runner-removals.ts).
  */
 import { aiStopCovers } from '../../../shared/core/agent-stop'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
@@ -10,6 +11,7 @@ import type { CloudRunnerConnections, CloudRunnerConnectionView } from '../../po
 import { logCode, logId, type SafeLog } from '../../lib/error-log'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
+import { createRunnerRemovals, type RunnerRemovalsDeps } from './runner-removals'
 
 export interface CloudRunnerConnectionDeps {
   /** Null: cloud runs are not set up on this server. */
@@ -20,6 +22,8 @@ export interface CloudRunnerConnectionDeps {
    * not being connected are asked again at the next sweep (services/works/works.ts `cloudConnected`).
    */
   connectedNow?: (companyId: string, userId: string) => void
+  /** The runners of members who left (ports/member-runners.ts). */
+  removals: Omit<RunnerRemovalsDeps, 'log'>
   log: SafeLog
 }
 
@@ -47,6 +51,9 @@ export function createCloudRunnerConnection(deps: CloudRunnerConnectionDeps) {
       if (s.connected) deps.connectedNow?.(member.companyId, member.userId)
       return ok({ setUp: true, ...s })
     },
+
+    /** The server's own clock, every minute: remove the runner records of members who left. */
+    removeLeft: createRunnerRemovals({ ...deps.removals, log: deps.log }).sweep,
   }
 }
 

@@ -30,6 +30,9 @@ export const OK_BY_CANNOT_READ = {
   code: 'OK_BY_CANNOT_READ',
 }
 
+/** The generic undo of an entry with an outside system's receipt (undo.ts): it would change ACB's side alone. */
+export const OUTSIDE_CHANGE_NOT_UNDOABLE = 'この変更は外のサービスの内容と合わせてあるため、ここでは取り消せません。外のサービスの今の内容を見て、必要なら直してください。'
+
 /** The generic create refuses the types the server's own services make (records.md "Service-owned types"). */
 export const TYPE_CREATED_BY_SERVICE = { error: 'この種類の記録は ACB が決まった手順で作ります。ここからは作れません', code: 'TYPE_CREATED_BY_SERVICE' }
 /** …and the generic action / undo routes refuse the types whose state only those services change. */

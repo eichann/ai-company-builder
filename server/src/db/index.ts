@@ -7,6 +7,7 @@ import { DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_V
 import { APP_DB_PATH, DATA_DIR } from '../lib/config'
 import { agentSchema, migrateAgentEventSandbox, migrateSecondOpinionSetting } from './schema/agents'
 import { aiRunSchema, migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
+import { migrateMemberRunners } from './schema/member-runners'
 import { cloudDeliverySchema, cloudLimitsSchema, migrateCloudDeliveryReason } from './schema/cloud-deliveries'
 import { jobRunStepSchema } from './schema/job-run-steps'
 import { jobSchema, migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
@@ -238,6 +239,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateJobOccurrenceRetries(conn)
   // クラウド実行 Level 2–3: why a delivery was made; a member's open deliveries counted by the company's limit.
   migrateCloudDeliveryReason(conn)
+  // Each member's runner number, and the runners' records to remove when they leave (made once; reads memberships and deliveries).
+  migrateMemberRunners(conn)
   // クラウド実行: what the cloud made for a 任せた仕事, kept on the work.
   migrateWorkResult(conn)
   // 概念の棚卸し 12-21 2-8: the checker's やること of a finished 任せた仕事.

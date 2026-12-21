@@ -22,7 +22,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, PLUGIN_BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
@@ -254,8 +254,9 @@ export const OPS_DECLARATION_RE = /acb-kit ops:\s*([a-z.]+(?:\s*,\s*[a-z.]+)*)/
 
 /** An op newer than the screen's bridge version (`ui.bridge`): an app that shows the screen may not know it. */
 export function newerOpProblem(op: string, bridge: number): string | null {
-  const server = (PLUGIN_BRIDGE_OPS as readonly string[]).includes(op) ? bridgeVersionOf(op as (typeof PLUGIN_BRIDGE_OPS)[number]) : 1
-  return server > bridge ? `「${op}」は ui の bridge: ${server} の画面だけで使えます（この画面は bridge: ${bridge}。古いアプリが画面を出し、呼び出しで断られます）` : null
+  // Null: an op the app answers itself (`ui.open`), or one no version has, which the op check names.
+  const since = bridgeVersionOf(op)
+  return since !== null && since > bridge ? `「${op}」は ui の bridge: ${since} の画面だけで使えます（この画面は bridge: ${bridge}。古いアプリが画面を出し、呼び出しで断られます）` : null
 }
 
 function unnamedOpFindings(file: string, text: string, lines: number[], bridge: number): Finding[] {

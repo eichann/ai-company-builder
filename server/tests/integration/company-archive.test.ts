@@ -104,6 +104,7 @@ beforeAll(async () => {
     db.prepare(`INSERT INTO agent_stops (id, company_id, user_id, tool, reason, stopped_at, stopped_by) VALUES (?, ?, NULL, NULL, '', ?, ?)`).run(`stop-${name}`, id, ts, owner)
     db.prepare(`INSERT INTO broker_tokens (id, company_id, user_id, token_hash, services, conversation_id, created_at, expires_at) VALUES (?, ?, ?, ?, '[]', 'c', ?, ?)`)
       .run(`tok-${name}`, id, member, createHash('sha256').update(`tok-${name}`).digest('hex'), ts, ts)
+    db.prepare('INSERT INTO ai_cloud_member_runners (company_id, user_id, runner_id, created_at) VALUES (?, ?, ?, ?)').run(id, member, `m-runner-of-${name}`, ts)
     // A 「ブラウザ操作」 recording (agent-browser.md "Recording"): temporary, never in an archive.
     db.prepare(`INSERT INTO browser_recordings (company_id, id, user_id, domain, lines, content, created_at, delete_at) VALUES (?, ?, ?, 'shop.example.test', 1, '{"recorded":"${name}"}', ?, '2100-01-01T00:00:00.000Z')`)
       .run(id, `br_${name === 'A' ? 'a' : 'b'}${'0'.repeat(31)}`, member, ts)
@@ -137,7 +138,7 @@ describe('per-company export and restore', () => {
     expect(manifest.heldContents).toEqual([join(holdingDir, co.A, 'item-a')])
     const source = companyRows(db, co.A)
     for (const [table, rows] of Object.entries(source)) {
-      if (table === 'broker_tokens' || table === 'browser_recordings' || table === 'browser_skill_drafts') continue
+      if (table === 'broker_tokens' || table === 'ai_cloud_member_runners' || table === 'browser_recordings' || table === 'browser_skill_drafts') continue
       expect(manifest.counts[table], table).toBe(rows.length)
     }
     expect(manifest.counts.scope_rules).toBeGreaterThan(0)
@@ -174,6 +175,11 @@ describe('per-company export and restore', () => {
     const before = companyRows(db, co.A)
     const after = companyRows(conn, co.A)
     delete before.broker_tokens
+    // A restored member connects again, with a runner of their own there.
+    expect(before.ai_cloud_member_runners).toHaveLength(1)
+    expect(after.ai_cloud_member_runners).toEqual([])
+    delete before.ai_cloud_member_runners
+    delete after.ai_cloud_member_runners
     delete after.broker_tokens
     expect(after.browser_recordings).toEqual([])
     delete before.browser_recordings
@@ -204,6 +210,7 @@ describe('per-company export and restore', () => {
       .toEqual([co.A, co.B].sort().map(id => ({ company_id: id, n: 3 })))
     const again = companyRows(conn, co.A)
     delete again.broker_tokens
+    delete again.ai_cloud_member_runners
     delete again.browser_recordings
     delete again.browser_skill_drafts
     expect(again).toEqual(after)
