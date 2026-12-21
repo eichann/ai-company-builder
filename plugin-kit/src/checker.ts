@@ -331,7 +331,7 @@ const NETWORK_PATTERNS: Array<{ re: RegExp; what: string }> = [
 
 /**
  * What the frame (`sandbox="allow-scripts"` only) ignores: no error the screen can catch, nothing on the screen.
- * `bare`: a browser function also called by its name alone, unless the screens' scripts have their own of that name.
+ * `re` finds it named as the window's (called, or handed on: `addEventListener('click', window.print)`); `bare`, called by its name alone.
  */
 const SILENT_PATTERNS: Array<{ re: RegExp; bare?: RegExp; name?: string; what: string }> = [
   ...([
@@ -341,7 +341,7 @@ const SILENT_PATTERNS: Array<{ re: RegExp; bare?: RegExp; name?: string; what: s
     ['prompt', 'prompt は、画面の中では何も出ず、いつも空（null）になります。入力の欄は、画面の中か <dialog> の showModal() に作ってください'],
   ] as const).map(([name, what]) => ({
     name, what,
-    re: new RegExp(`\\b(?:window|globalThis|self)\\s*(?:\\?\\.|\\.)\\s*${name}\\s*(?:\\?\\.\\s*)?\\(`, 'g'),
+    re: new RegExp(`\\b(?:window|globalThis|self)\\s*(?:\\?\\.|\\.)\\s*${name}\\b(?!\\s*=(?!=))`, 'g'),
     // Not a member (`x.confirm(`), and not a definition (`confirm() {`).
     bare: new RegExp(`(?<![\\w$.]|\\bfunction\\s+)${name}\\s*\\((?![^()]*\\)\\s*\\{)`, 'g'),
   })),
@@ -353,16 +353,19 @@ const SILENT_PATTERNS: Array<{ re: RegExp; bare?: RegExp; name?: string; what: s
 
 /** A library the plugin carries, not the FDE's own code: by its place, its name or the licence note it starts with. */
 const isLibrary = (path: string, text: string): boolean =>
-  /(?:^|\/)(?:vendor|vendors|lib|libs|third[-_]party)\/|[.-]min\.m?js$/.test(path) || /^\s*\/(?:\*!|\*[^]{0,400}?@license|\/!)/.test(text)
+  /(?:^|\/)(?:vendors?|third[-_]party)\/|[.-]min\.m?js$/.test(path) || /^\s*\/(?:\*!|\*[^]{0,400}?@license|\/!)/.test(text)
 /** A line nobody writes by hand: minified code, a library's too (without its name saying so). */
 const MINIFIED_LINE = 1000
 
 /** Quoted text blanked (same length): a word in a sentence is not a call. */
 const withoutStrings = (code: string): string => code.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, q => ' '.repeat(q.length))
 
-/** A script of the screens has its own function of this name (the scripts of a page share their names). */
-const defines = (code: string, name: string): boolean =>
-  new RegExp(`\\bfunction\\s+${name}\\b|\\b(?:const|let|var)\\s+(?:${name}\\b|\\{[^}]*\\b${name}\\b[^}]*\\})|\\bimport\\b[^;'"]*\\b${name}\\b`).test(code)
+/** The scripts of a page share their top level: a function of this name made there is the one called everywhere. */
+const definedForAll = (code: string, name: string): boolean =>
+  new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b|^(?:export\\s+)?(?:const|let|var)\\s+(?:${name}\\b|\\{[^}]*\\b${name}\\b[^}]*\\})|^import\\b[^;'"]*\\b${name}\\b`, 'm').test(code)
+/** The name is also made inside a function, or handed to one: which of the two a call means is not read here. */
+const definedInside = (code: string, name: string): boolean =>
+  new RegExp(`\\bfunction\\s+${name}\\b|\\b(?:const|let|var)\\s+(?:${name}\\b|\\{[^}]*\\b${name}\\b[^}]*\\})|\\([^()]*\\b${name}\\b[^()]*\\)\\s*(?:=>|\\{)|\\b${name}\\s*=>`).test(code)
 
 function silentFindings(path: string, text: string, isScript: boolean, own: Set<string>): Finding[] {
   const code = isScript ? withoutComments(text) : text.replace(/<!--[\s\S]*?-->/g, m => m.replace(/[^\n]/g, ' '))
@@ -370,14 +373,21 @@ function silentFindings(path: string, text: string, isScript: boolean, own: Set<
   const texts = code.split('\n')
   const library = isScript && isLibrary(path, text)
   return SILENT_PATTERNS.flatMap(p => {
-    const found = [...(p.name ? calls : code).matchAll(p.re), ...(p.bare && !own.has(p.name!) ? calls.matchAll(p.bare) : [])]
-    const lines = [...new Set(found.map(m => code.slice(0, m.index).split('\n').length))].sort((a, b) => a - b)
-    const [carried, written] = [true, false].map(c => lines.filter(l => (library || (isScript && texts[l - 1].length > MINIFIED_LINE)) === c))
-    const where = (at: number[]) => `${path}:${at[0]}`
-    const all = written.length > 1 ? `（${written.slice(0, 10).join('・')} 行目${written.length > 10 ? ' ほか' : ''}）` : ''
+    const lineOf = (m: RegExpMatchArray) => code.slice(0, m.index).split('\n').length
+    const named = [...(p.name ? calls : code).matchAll(p.re)].map(lineOf)
+    const bare = p.bare && !own.has(p.name!) ? [...calls.matchAll(p.bare)].map(lineOf) : []
+    const unsure = p.name !== undefined && definedInside(calls, p.name)
+    const carried = (l: number) => library || (isScript && texts[l - 1].length > MINIFIED_LINE)
+    const say = (severity: Severity, found: number[], before = ''): Finding[] => {
+      const lines = [...new Set(found)].sort((a, b) => a - b)
+      const all = lines.length > 1 ? `（${lines.slice(0, 10).join('・')} 行目${lines.length > 10 ? ' ほか' : ''}）` : ''
+      return lines.length ? [{ rule: 'ui-silent', severity, where: `${path}:${lines[0]}`, message: `${before}${p.what}${all}` }] : []
+    }
+    const written = bare.filter(l => !carried(l))
     return [
-      ...(written.length ? [{ rule: 'ui-silent' as const, severity: 'error' as const, where: where(written), message: `${p.what}${all}` }] : []),
-      ...(carried.length ? [{ rule: 'ui-silent' as const, severity: 'info' as const, where: where(carried), message: `同梱のライブラリの中にあります。この画面で使っていなければ、そのままで構いません。${p.what}` }] : []),
+      ...say('error', [...named.filter(l => !carried(l)), ...(unsure ? [] : written)]),
+      ...say('info', unsure ? written : [], `自分で作った ${p.name} を呼んでいるなら、そのままで構いません。`),
+      ...say('info', [...named, ...bare].filter(carried), '同梱のライブラリの中にあります。この画面で使っていなければ、そのままで構いません。'),
     ]
   })
 }
@@ -398,7 +408,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
-  const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && defines(withoutComments(s.text), p.name!)) ? [p.name] : [])))
+  const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
   for (const f of pkg.files) {
     if (!f.path.startsWith('ui/')) continue
     const isScript = /\.(?:js|mjs)$/.test(f.path)
