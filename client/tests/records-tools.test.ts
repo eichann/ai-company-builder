@@ -128,7 +128,7 @@ test('decisions_record (decision version 6): who said it and whether anyone obje
   const first = minutesFirstMessage({ id: 'meeting-abcdef123456', title: '定例', meetingAt: null })
   for (const words of ['反対しなかった', 'said_by', 'objection', '次回決めよう', 'たぶん A 社', '決めたことの案']) assert.ok(first.includes(words), words)
   // What was clearly agreed, also when the summary says it already; a wish only heard is not agreed.
-  for (const text of [decision.description, first]) for (const words of ['はっきり合意したこと', '避けること・入れないこと', '希望', 'いったん', '合意ではな']) assert.ok(text.includes(words), words)
+  for (const text of [decision.description, first]) for (const words of ['はっきり合意したこと', '避けること・入れないこと', '希望', '決まらずに終わったこと', '合意では']) assert.ok(text.includes(words), words)
   assert.match(first, /要約やほかの所に書いた合意も、ここから省かない/)
   assert.match(decision.description, /要約などに書いた合意も省かない/)
 })

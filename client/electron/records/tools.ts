@@ -439,12 +439,12 @@ const DECISION_TOOL: RecordToolSpec = {
     objection: z.enum(['none', 'raised', 'unknown']).optional().describe('反対が出たか：none（反対なし）・raised（反対あり）・unknown（議事録から分からない） / whether anyone objected'),
   }).strict(),
   description: '「決めたことの案」をサーバーの記録として残す（ファイルは作らない。決める立場の人が「そうです」と確かめるまでは決めたことではない）。' +
-    '拾うのは、はっきり合意したこと：決める立場の人が「こうする」と言い切ったこと、一人が言って相手が受けたこと（「はい」「それで」「承知しました」）、または誰かが言い切ってほかの人が反対しなかったこと。避けること・入れないことの合意も拾い、要約などに書いた合意も省かない。希望・事情・考えを聞いただけのことや「いったん」「考えます」で終わったことは合意ではない。誰が言ったか（said_by）と反対が出たか（objection）を添える。' +
+    '拾うのは、はっきり合意したこと：決める立場の人が「こうする」と言い切ったこと、一人が言って相手が受けたこと（「はい」「それで」「承知しました」）、または誰かが言い切ってほかの人が反対しなかったこと。避けること・入れないことの合意も拾い、要約などに書いた合意も省かない。希望・事情・考えを聞いただけのことや「いったん」「考えます」と言って決まらずに終わったことは合意ではない。誰が言ったか（said_by）と反対が出たか（objection）を添える。' +
     '「次回決めよう」「検討しよう」のような保留や、見込み（「たぶん A 社」）は決めたことにしない（残さない）。' +
     'folder の部署のフォルダを読める人だけが見られる（出席者だけの会議からは folder を付けず、その会議の人だけが見られる）。' +
     'まとまり（案件など）・会議はつながり（links）で示す。会議から残すときは quote（根拠の議事録の文そのまま）を付け、同じ根拠なら1回だけ残る。その件だけの一回限りの判断（特別な値引きなど）は exception: true（例外（この件だけ））にする。\n' +
     'Record a proposed decision (決めたことの案) as a server record (no file): it is not a decision until the person who decides confirms it. ' +
-    'Pick up what was clearly agreed: what someone with authority settled, what one said and the other accepted, or what someone settled and nobody objected to — what to avoid or leave out too, and also when the summary says it. A wish, a fact or a view only heard, or what ended in 「いったん」 / 「考えます」, is not agreed. Add who said it (said_by) and whether anyone objected (objection). ' +
+    'Pick up what was clearly agreed: what someone with authority settled, what one said and the other accepted, or what someone settled and nobody objected to — what to avoid or leave out too, and also when the summary says it. A wish, a fact or a view only heard, or what was left open with 「いったん」 / 「考えます」, is not agreed. Add who said it (said_by) and whether anyone objected (objection). ' +
     'Never record a postponement (「次回決めよう」, 「検討しよう」) or an expectation (「たぶん A 社」) as a decision. ' +
     'Record a decision as a server record (no file; it starts unconfirmed and a person confirms it). Only those who can read the department folder `folder` see it (from a meeting for its attendees, give no folder: that meeting\'s people see it). ' +
     'Link the bundle (a deal…) / meeting. From a meeting give `quote` (the minutes text, exactly): the same basis records once. Mark a one-off judgement for this case only (a special discount…) `exception: true`.',
