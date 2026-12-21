@@ -5,13 +5,17 @@
  *
  *   GET  /me/works?view=mine|check          the caller's works (mine: theirs, newest first; check: those they check)
  *   GET  /me/works/:workId                  one work: its requester or its checker (anyone else: the one 404)
+ *   GET  /me/work-start?kind=&ref=         what may be handed over right now (`WorkStartAnswer`): the only places a screen offers
  *   POST /me/works { WorkInput, confirm? }  → 201 WorkView. `confirm: true` hands it over at once (the chat card's
  *                                           ［任せる］); else a draft for the member to confirm (a phone request)
- *   POST /me/works/:workId/confirm { version, place? }   ［任せる］ on a draft: the requester, at the version shown
+ *   POST /me/work-withdraw { WorkInput with its ref }    ［やめる］ after a lost answer → the work that press made, or a dropped one
+ *                                           in its place (the press, arriving late, makes nothing)
+ *   POST /me/works/:workId/confirm { version, place? }   ［任せる］ on a draft: the requester, at the version shown;
+ *                                           with `place: 'cloud'` also ［クラウドで始める］ on a waiting work kept for the PC only
  *   POST /me/works/:workId/drop { version }              ［やめる］ on a draft
  *   POST /me/works/:workId/stop                          ［止める］: the requester, from any unfinished state; never resumed
  */
-import type { WorkCloudReason, WorkCloudWait, WorkKind, WorkRunPlace, WorkProgress, WorkRunner, WorkSource, WorkState } from '../core/works'
+import type { WorkStart, WorkCloudReason, WorkCloudWait, WorkKind, WorkRunPlace, WorkProgress, WorkRunner, WorkSource, WorkState } from '../core/works'
 
 export interface WorkView {
   id: string
@@ -42,12 +46,21 @@ export interface WorkView {
   /** The plain one-liner (§3.1), as the reader should read it. */
   line: string
   /** The reader's own buttons. */
-  can: { confirm: boolean; drop: boolean; stop: boolean }
+  can: {
+    confirm: boolean; drop: boolean; stop: boolean
+    /** ［クラウドで始める］: it is kept for the PC only, which starts nothing, and the cloud could take it. */
+    toCloud: boolean
+  }
   /** What the cloud made (クラウド実行): plain text for the requester and the checker, or null. */
   result: string | null
   version: number
   createdAt: string
   updatedAt: string
+}
+
+/** `GET /me/work-start`. `work`: the one this press (`ref`, the card's id) already made, or null. */
+export interface WorkStartAnswer extends WorkStart {
+  work: WorkView | null
 }
 
 export interface WorkListAnswer {

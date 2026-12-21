@@ -15,7 +15,7 @@ import { interfaceLinkMisses } from './links'
 import { MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
 import { ASSIGNEE_CANNOT_READ } from './refusals'
 import type { RecordChange, RecordEngineDeps } from './types'
-import { checkValue } from './values'
+import { checkValue } from '../../../shared/core/record-values'
 import type { Role } from '../../../shared/core/roles'
 
 /** Who a core service acts for (the ledger's actor): a person, their AI, or an outside system. */

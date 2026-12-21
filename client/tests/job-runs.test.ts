@@ -20,7 +20,8 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRunRegistry } from '../electron/records/runs'
 import { decideToolWrite, type WriteGuard } from '../electron/write-guard'
 import { jobFirstMessage, jobToolAccess, jobTurnCandidate, jobWriteArea, parseJobTurn, parseJobTurns } from '../shared/ai-turn-steps/job'
-import type { JobGrant } from '../../shared/core/jobs'
+import { parseJobRunResult, type JobGrant } from '../../shared/core/jobs'
+import { createJobReportTools } from '../electron/features/ai-turns/job-report-tool'
 import { OUTSIDE_TITLE_NOTE } from '../../shared/core/outside-text'
 import { aiTurnQueue } from '../shared/ai-turn-steps/registry'
 import { freshLog, handUrgent } from '../src/features/chat/aiTurns'
@@ -841,4 +842,19 @@ test('［クラウドで続ける］：持っている世代で頼み、通っ�
   assert.deepEqual(second.stopped, [])
   assert.deepEqual(await second.claims.settle(COMPANY, OCC), { outcome: 'put-back' })
   assert.deepEqual(finishes(refusing), [{ generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'UNFINISHED' } }])
+})
+
+test('the lengths the AI is told — in the message and in the tool — are the lengths the server takes', async () => {
+  const got: unknown[] = []
+  const tools = createJobReportTools(async r => { got.push(r); return null })
+  const { title, summary } = tools.specs[0].schema.shape as Record<string, { description?: string }>
+  const message = jobFirstMessage({ name: 'x', found: { kind: 'files', files: ['a.txt'] }, procedure: '# 手順', grant: GRANT, deadline: '10:00' })
+  const stated = (text: string) => [...text.matchAll(/(\d+)文字まで/g)].map(m => Number(m[1]))
+  const said = stated(`${title.description}${summary.description}`)
+  assert.equal(said.length, 2)
+  assert.deepEqual(stated(message), said)
+  await tools.execute('job_report', { title: 'あ'.repeat(said[0]), summary: 'い'.repeat(said[1]) }, undefined as never)
+  assert.equal(got.length, 1)
+  assert.notEqual(parseJobRunResult(got[0]), null)
+  assert.equal(parseJobRunResult({ title: 'あ', summary: 'い'.repeat(said[1] + 1) }), null)
 })

@@ -13,6 +13,8 @@ import { sqliteCompanyRepository } from './adapters/sqlite/companies'
 import { sqliteMembershipRepository } from './adapters/sqlite/memberships'
 import { sqliteInvitationTokens } from './adapters/sqlite/invitations'
 import { sqliteHoldingTicketLookup } from './adapters/sqlite/holding'
+import { sqliteComputeConfirmations } from './adapters/sqlite/compute-confirmations'
+import { quickJsSandbox } from './adapters/compute-sandbox'
 import { diskHoldingBlobStore } from './adapters/holding-blobs'
 import { sqliteCompanyData } from './adapters/sqlite/company-data'
 import { sqliteClientActivityRepository } from './adapters/sqlite/client-activity'
@@ -592,6 +594,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // deployed runner is one that runs them (its folders read through the runner route, its result kept on the work).
     handoff: options.cloudRunnerStarter && (givenOptions.cloudRunnerStarter !== undefined || process.env.CLOUD_RUNNER_WORKS === 'on') ? {
       connected: () => true,
+      // Asked of the runner before a hand-over (bound late: built below); not answered or not set up: not known.
+      connectedNow: async (companyId, userId) => {
+        const member = access.memberOf(companyId, userId)
+        const r = member ? await cloudRunnerConnection.status(member) : null
+        return r?.ok && r.value.setUp ? r.value.connected : null
+      },
       offer: offer => cloudDispatch.offerWork(offer),
     } : null,
   })
@@ -1055,11 +1063,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
       holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
       checkPlace: (m, b) => recordEngine.checkPlace(m, b),
-      create: (m, actor, b, chosen) => recordEngine.create(m, actor, b, chosen),
+      create: (m, actor, b, chosen, held) => recordEngine.create(m, actor, b, chosen, held),
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
-      act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
-      requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
+      act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
+      requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
+      compute: quickJsSandbox,
+      confirmations: sqliteComputeConfirmations(conn),
+      now: () => shared.clock.now(),
       // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
       works: {
         list: (m, view) => works.list(m, view),

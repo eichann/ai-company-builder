@@ -110,7 +110,7 @@ const EQUALITY = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.E
  */
 const TABLE_READERS: Record<string, readonly string[]> = {
   INTERFACES: ['isInterfaceName', 'interfaceDef', 'interfaceNames'].map(f => `shared/core/record-types.ts\t${f}`),
-  RETIRED_INTERFACE_NAMES: ['shared/core/record-types.ts\tinterfaceNameProblem', 'server/src/adapters/sqlite/records.ts\trenamed', 'server/src/services/records.ts\tparseQuery'],
+  RETIRED_INTERFACE_NAMES: ['shared/core/record-types.ts\tinterfaceNameProblem', 'server/src/adapters/sqlite/records.ts\trenamed', 'shared/core/record-query.ts\tparseRecordQuery'],
 }
 
 /**
@@ -127,7 +127,7 @@ export const IMPLEMENTS_READS: Record<string, string> = {
   'shared/core/interface-usage.ts\tinterfaceImpact': 'enumerates the claims, each checked with interfaceProblems',
   'shared/core/plugin-flow-declaration.ts\tparseUi': 'reads ui.peek.implements out of plugin.yaml and checks it with isInterfaceName',
   'server/src/cli/interface-usage.ts\tinstalledPeeks': 'hands an installed plugin\'s peek interface to interfaceImpact',
-  'server/src/services/records.ts\tparseQuery': 'reads a query\'s implements and keeps it (the query asks implementsInterface)',
+  'shared/core/record-query.ts\tparseRecordQuery': 'reads a query\'s implements and keeps it (the query asks implementsInterface)',
   'server/src/services/records.ts\trunQuery': 'hands the query\'s implements to implementsInterface',
   'client/src/features/plugins/model.ts\tpeekItems': 'hands the peek\'s interface name to implementsInterface',
   'client/electron/features/tasks/ipc.ts\tlist': 'copies each type\'s claims to the renderer (typeImplements)',

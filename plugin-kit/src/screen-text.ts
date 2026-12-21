@@ -11,7 +11,7 @@ export function strayEmptyValues(text: string): string[] {
   for (const m of text.matchAll(STRAY)) {
     const at = m.index ?? 0
     const around = text.slice(Math.max(0, at - 15), at + m[0].length + 15).replace(/\s+/g, ' ').trim()
-    out.push(`画面に「${m[1]}」と出ています: …${around}…（値のない欄は null で届きます。空のときの文を出してください）`)
+    out.push(`画面に「${m[1]}」と出ています: …${around}…（値のない欄は null で届くか、項目ごとありません。空のときの文を出してください）`)
   }
   return out
 }

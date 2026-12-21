@@ -15,16 +15,16 @@ const code = (r: { ok: true } | { ok: false; body: { code?: string } }) => (r.ok
 
 test('a choice argument outside its options is BAD_VALUE', async () => {
   const w = fresh()
-  const r = await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_confidence', { expectedVersion: 0, args: { confidence: 'd' } })
+  const r = await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_confidence', { expectedVersion: 1, args: { confidence: 'd' } })
   assert.equal(code(r), 'BAD_VALUE')
 })
 
 test('a correction that changes nothing writes no entry and keeps the version', async () => {
   const w = fresh()
-  const r = await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_next', { expectedVersion: 0, args: { next_step: '見積もりを送る' } })
+  const r = await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_next', { expectedVersion: 1, args: { next_step: '見積もりを送る' } })
   assert.ok(r.ok)
   assert.equal((r.value as { entry: unknown }).entry, null)
-  const again = await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_next', { expectedVersion: 0, args: { next_step: '電話する' } })
+  const again = await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_next', { expectedVersion: 1, args: { next_step: '電話する' } })
   assert.ok(again.ok)
 })
 
@@ -50,7 +50,7 @@ test('linkedTo follows links both ways, two hops when asked, without the start',
 test('asking the same approval twice answers the first request, pending', async () => {
   const w = fresh()
   const m = w.memberOf('u-tamura')!
-  const input = { expectedVersion: 0, fields: { amount: 1 } }
+  const input = { expectedVersion: 1, fields: { amount: 1 } }
   const a = await w.requestApproval(m, screen, 'sample-corporate-sales', 'deal-000001', 'update_deal', input)
   const b = await w.requestApproval(m, screen, 'sample-corporate-sales', 'deal-000001', 'update_deal', input)
   assert.ok(a.ok && b.ok)

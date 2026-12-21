@@ -1090,12 +1090,14 @@ const PLAN_H = 'bp_00000000000000000000000000000202'
 /**
  * A sandboxed frame the page makes while the AI operates (opaque origin, possibly a process of its own —
  * DevTools Fetch on the page does not see such a frame), whose script at once tries a write and a read
- * of the operated host (agent-browser.md "Login helpers").
+ * of the operated host (agent-browser.md "Login helpers"). The page keeps what became of both
+ * (`__frameRequests`): the frame may load late, so the scene waits for that answer, never for a time.
  */
 const SANDBOXED_FRAME = `(() => {
   const f = document.createElement('iframe')
+  window.__frameRequests = new Promise(resolve => addEventListener('message', e => { if (e.source === f.contentWindow) resolve(e.data) }))
   f.setAttribute('sandbox', 'allow-scripts')
-  f.srcdoc = '<script>fetch("https://op.test/line/frame-write", { method: "POST", body: "x", mode: "no-cors" }).catch(() => {}); fetch("https://op.test/line/frame-read", { mode: "no-cors" }).catch(() => {})<' + '/script>'
+  f.srcdoc = '<script>const ask = (path, init) => fetch("https://op.test" + path, { mode: "no-cors", ...init }).then(() => "sent", () => "refused"); Promise.all([ask("/line/frame-write", { method: "POST", body: "x" }), ask("/line/frame-read")]).then(([write, read]) => parent.postMessage({ write, read }, "*"))<' + '/script>'
   document.body.append(f)
   return 1
 })()`
@@ -1166,6 +1168,7 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   let stopped = false
   let monoJump = 0
   let beforeRead: (() => Promise<void>) | null = null
+  let beforeLeave: (() => Promise<void>) | null = null
   // The window as the runner gets it; the harness may act once, right before the run's own first read
   // (after the facts were read again through the read session).
   const window = {
@@ -1174,6 +1177,12 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
       async request(r: { method: string; path: string }) {
         if (r.method === 'GET' && beforeRead) { const act = beforeRead; beforeRead = null; await act() }
         return win.run.request(r)
+      },
+      // A scene may hold the window in ai mode until what it watches has happened.
+      async leaveAi() {
+        const act = beforeLeave
+        beforeLeave = null
+        try { await act?.() } finally { await win.run.leaveAi() }
       },
     } satisfies BrowserRunSurface,
     preview: win.preview,
@@ -1259,15 +1268,22 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   // A script left in the page makes a sandboxed frame once the window is in ai mode (right before the run's
   // first read): the run stops before the permit.
   const frameFacts = () => ({ main: page.mainFrame.processId, frames: page.mainFrame.framesInSubtree.filter(f => f !== page.mainFrame).map(f => ({ origin: f.origin, processId: f.processId })) })
+  // Both requests of the frame are answered before the window leaves ai mode: in `human` mode a page's requests are
+  // allowed, so a frame that loaded only after the run would reach the site and say nothing about the ai-mode rule.
+  const makeFrame = async (name: string) => {
+    beforeLeave = async () => { out[name] = await Promise.race([js('window.__frameRequests'), wait(30_000).then(() => 'the frame never asked')]) }
+    // The run goes on at once: the frame counts from the moment it is made, loaded or not.
+    await js(SANDBOXED_FRAME)
+  }
   await page.loadURL('https://op.test/line/episode/show/101').catch(() => {})
   await wait(300)
   await plan(PLAN_G, { change: { template: '307' } })
-  beforeRead = async () => { await js(SANDBOXED_FRAME); await wait(500); out.sandboxedFrame = frameFacts() }
+  beforeRead = async () => { await makeFrame('frameRequestsBeforeRead'); out.sandboxedFrame = frameFacts() }
   out.frameBeforeRead = await runPlan(PLAN_G)
   // The same frame made while the permit is asked: the last check before the request leaves stops it.
   await page.loadURL('https://op.test/line/episode/show/101').catch(() => {})
   await wait(300)
-  await plan(PLAN_H, { change: { template: '308' } }, { onPermit: async () => { await js(SANDBOXED_FRAME); await wait(500) } })
+  await plan(PLAN_H, { change: { template: '308' } }, { onPermit: () => makeFrame('frameRequestsAtPermit') })
   out.frameAtPermit = await runPlan(PLAN_H)
   out.frameAtPermitReports = servers[PLAN_H].state.reports
   out.records = records.map(r => `${r.planId.slice(-1)}:${r.state}`)

@@ -406,7 +406,10 @@ contract.invoke voice:start
 contract.invoke voice:stop
 contract.invoke workSwitches:get
 contract.invoke workSwitches:set
+contract.invoke works:act
 contract.invoke works:create
+contract.invoke works:start
+contract.invoke works:withdraw
 contract.invoke writeAccess:get
 contract.invoke writingStyle:rebuild
 contract.invoke writingStyle:remove
@@ -515,6 +518,7 @@ contract.type ElectronAPI = export interface ElectronAPI { }
 contract.type ElectronAPI.acceptAppLinkServer = acceptAppLinkServer: Invoke<'appLink:acceptServer'>
 contract.type ElectronAPI.acceptJob = acceptJob: Invoke<'jobs:accept'>
 contract.type ElectronAPI.actOnTask = actOnTask: Invoke<'tasks:act'>
+contract.type ElectronAPI.actOnWork = actOnWork: Invoke<'works:act'>
 contract.type ElectronAPI.addAbsence = addAbsence: Invoke<'absences:add'>
 contract.type ElectronAPI.addOutboundMailRecipient = addOutboundMailRecipient: Invoke<'outboundMail:addRecipient'>
 contract.type ElectronAPI.allowBrowserWrite = allowBrowserWrite: Invoke<'browserLines:allowWrite'>
@@ -688,6 +692,7 @@ contract.type ElectronAPI.getTomariSettings = getTomariSettings: Invoke<'tomari:
 contract.type ElectronAPI.getTomariView = getTomariView: Invoke<'tomari:view'>
 contract.type ElectronAPI.getViewers = getViewers: Invoke<'viewers:get'>
 contract.type ElectronAPI.getWatchChoices = getWatchChoices: Invoke<'jobs:watchChoices'>
+contract.type ElectronAPI.getWorkStart = getWorkStart: Invoke<'works:start'>
 contract.type ElectronAPI.getWorkSwitches = getWorkSwitches: Invoke<'workSwitches:get'>
 contract.type ElectronAPI.getWriteAccess = getWriteAccess: Invoke<'writeAccess:get'>
 contract.type ElectronAPI.getWritingStyle = getWritingStyle: Invoke<'writingStyle:status'>
@@ -923,6 +928,7 @@ contract.type ElectronAPI.withdrawApproval = withdrawApproval: Invoke<'approvals
 contract.type ElectronAPI.withdrawBrowserPc = withdrawBrowserPc: Invoke<'browserDevice:withdraw'>
 contract.type ElectronAPI.withdrawJobProposal = withdrawJobProposal: Invoke<'jobProposals:withdraw'>
 contract.type ElectronAPI.withdrawRelayCard = withdrawRelayCard: Invoke<'relay:withdraw'>
+contract.type ElectronAPI.withdrawWork = withdrawWork: Invoke<'works:withdraw'>
 contract.type ElectronAPI.writeFile = writeFile: Invoke<'fs:writeFile'>
 contract.type EnvStatusResult = export interface EnvStatusResult { }
 contract.type EnvStatusResult.error = error?: string
@@ -1276,7 +1282,7 @@ contract.type IpcInvokeChannels.'jobs:mine' = 'jobs:mine': { args: [companyId: s
 contract.type IpcInvokeChannels.'jobs:occurrences' = 'jobs:occurrences': { args: [companyId: string]; result: MyJobOccurrencesResult }
 contract.type IpcInvokeChannels.'jobs:outsideWorks' = 'jobs:outsideWorks': { args: [companyId: string]; result: MyOutsideWorksResult }
 contract.type IpcInvokeChannels.'jobs:pause' = 'jobs:pause': { args: [companyId: string, jobId: string]; result: JobActionResult }
-contract.type IpcInvokeChannels.'jobs:reconcileOccurrence' = 'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean]; result: JobActionResult }
+contract.type IpcInvokeChannels.'jobs:reconcileOccurrence' = 'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:resume' = 'jobs:resume': { args: [companyId: string, jobId: string]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:retryOccurrence' = 'jobs:retryOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string]; result: JobActionResult }
 contract.type IpcInvokeChannels.'jobs:rewatch' = 'jobs:rewatch': { args: [companyId: string, jobId: string, version: number, recordId: string]; result: JobActionResult }
@@ -1386,7 +1392,7 @@ contract.type IpcInvokeChannels.'tasks:list' = 'tasks:list': { args: [companyId:
 contract.type IpcInvokeChannels.'tasks:makeBundlePrivate' = 'tasks:makeBundlePrivate': { args: [companyId: string, recordId: string, folder: string, expectedVersion: number]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:makeBundlePrivatePlan' = 'tasks:makeBundlePrivatePlan': { args: [companyId: string, recordId: string]; result: MakePrivatePlanResult }
 contract.type IpcInvokeChannels.'tasks:proposals' = 'tasks:proposals': { args: [companyId: string, meetingId: string]; result: TaskProposalsResult }
-contract.type IpcInvokeChannels.'tasks:reconcile' = 'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean]; result: TaskWriteResult }
+contract.type IpcInvokeChannels.'tasks:reconcile' = 'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean, seen?: string]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:retryRun' = 'tasks:retryRun': { args: [companyId: string, runId: string]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:share' = 'tasks:share': { args: [companyId: string, recordId: string, folder: string, expectedVersion: number]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:shareCompany' = 'tasks:shareCompany': { args: [companyId: string, recordId: string, expectedVersion: number]; result: TaskWriteResult }
@@ -1435,7 +1441,10 @@ contract.type IpcInvokeChannels.'voice:start' = 'voice:start': { args: [requestI
 contract.type IpcInvokeChannels.'voice:stop' = 'voice:stop': { args: [requestId: string]; result: void }
 contract.type IpcInvokeChannels.'workSwitches:get' = 'workSwitches:get': { args: [companyId: string]; result: WorkSwitchesResult }
 contract.type IpcInvokeChannels.'workSwitches:set' = 'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
+contract.type IpcInvokeChannels.'works:act' = 'works:act': { args: [companyId: string, workId: string, act: WorkAct, version: number]; result: WorkCreateResult }
 contract.type IpcInvokeChannels.'works:create' = 'works:create': { args: [companyId: string, input: unknown]; result: WorkCreateResult }
+contract.type IpcInvokeChannels.'works:start' = 'works:start': { args: [companyId: string, kind: string, ref: string]; result: WorkStartResult }
+contract.type IpcInvokeChannels.'works:withdraw' = 'works:withdraw': { args: [companyId: string, input: unknown]; result: WorkWithdrawResult }
 contract.type IpcInvokeChannels.'writeAccess:get' = 'writeAccess:get': { args: [companyId: string, refresh?: boolean]; result: WriteAccess | null }
 contract.type IpcInvokeChannels.'writingStyle:rebuild' = 'writingStyle:rebuild': { args: [companyId: string]; result: WritingStyleResult }
 contract.type IpcInvokeChannels.'writingStyle:remove' = 'writingStyle:remove': { args: [companyId: string, connectorId?: string | null, audience?: WritingAudience | null]; result: WritingStyleResult }
@@ -1729,7 +1738,7 @@ main.handle jobs:mine @ features/jobs/ipc.ts (companyId)
 main.handle jobs:occurrences @ features/jobs/ipc.ts (companyId)
 main.handle jobs:outsideWorks @ features/jobs/ipc.ts (companyId)
 main.handle jobs:pause @ features/jobs/ipc.ts (companyId, jobId)
-main.handle jobs:reconcileOccurrence @ features/jobs/ipc.ts (companyId, jobId, occurrenceId, key, done)
+main.handle jobs:reconcileOccurrence @ features/jobs/ipc.ts (companyId, jobId, occurrenceId, key, done, seen)
 main.handle jobs:resume @ features/jobs/ipc.ts (companyId, jobId)
 main.handle jobs:retryOccurrence @ features/jobs/ipc.ts (companyId, jobId, occurrenceId)
 main.handle jobs:rewatch @ features/jobs/ipc.ts (companyId, jobId, version, recordId)
@@ -1839,7 +1848,7 @@ main.handle tasks:list @ features/tasks/ipc.ts (companyId, options)
 main.handle tasks:makeBundlePrivate @ features/tasks/ipc.ts (companyId, recordId, folder, expectedVersion)
 main.handle tasks:makeBundlePrivatePlan @ features/tasks/ipc.ts (companyId, recordId)
 main.handle tasks:proposals @ features/tasks/ipc.ts (companyId, meetingId)
-main.handle tasks:reconcile @ features/tasks/ipc.ts (companyId, runId, key, done)
+main.handle tasks:reconcile @ features/tasks/ipc.ts (companyId, runId, key, done, seen)
 main.handle tasks:retryRun @ features/tasks/ipc.ts (companyId, runId)
 main.handle tasks:share @ features/tasks/ipc.ts (companyId, recordId, folder, expectedVersion)
 main.handle tasks:shareCompany @ features/tasks/ipc.ts (companyId, recordId, expectedVersion)
@@ -1888,7 +1897,10 @@ main.handle voice:start @ voice-input.ts (id: unknown, deviceId?: unknown)
 main.handle voice:stop @ voice-input.ts (id: string)
 main.handle workSwitches:get @ features/work-switches/ipc.ts (companyId)
 main.handle workSwitches:set @ features/work-switches/ipc.ts (companyId, which, on)
+main.handle works:act @ features/works/ipc.ts (companyId, workId, act, version)
 main.handle works:create @ features/works/ipc.ts (companyId, input)
+main.handle works:start @ features/works/ipc.ts (companyId, kind, ref)
+main.handle works:withdraw @ features/works/ipc.ts (companyId, input)
 main.handle writeAccess:get @ features/sync/ipc.ts (companyId: string, refresh?: boolean)
 main.handle writingStyle:rebuild @ features/writing-style/ipc.ts (companyId)
 main.handle writingStyle:remove @ features/writing-style/ipc.ts (companyId, connectorId, audience)
@@ -1936,6 +1948,8 @@ preload acceptJob -> invoke jobs:accept($0, $1, $2, $3)
 preload acceptJob : (companyId: string, jobId: string, version: number, fingerprint: string) => Promise<JobActionResult>
 preload actOnTask -> invoke tasks:act($0, $1, $2)
 preload actOnTask : (companyId: string, recordId: string, input: TaskActInput) => Promise<TaskWriteResult>
+preload actOnWork -> invoke works:act($0, $1, $2, $3)
+preload actOnWork : (companyId: string, workId: string, act: "stop" | "toCloud", version: number) => Promise<WorkCreateResult>
 preload addAbsence -> invoke absences:add($0, $1)
 preload addAbsence : (companyId: string, input: AbsenceAddInput) => Promise<AbsenceAddResult>
 preload addOutboundMailRecipient -> invoke outboundMail:addRecipient($0, $1, $2, $3)
@@ -2035,7 +2049,7 @@ preload createTask : (companyId: string, input: TaskCreateInput) => Promise<Task
 preload createWork -> invoke works:create($0, $1)
 preload createWork : (companyId: string, input: unknown) => Promise<WorkCreateResult>
 preload decideBrowserStop -> invoke browserLines:decide($0, $1, $2)
-preload decideBrowserStop : (companyId: string, cardId: string, choice: "proceed" | "stop") => Promise<{ ok: true; } | { ok: false; message: string; }>
+preload decideBrowserStop : (companyId: string, cardId: string, choice: "stop" | "proceed") => Promise<{ ok: true; } | { ok: false; message: string; }>
 preload decideDriveOverwrite -> invoke google:decideDriveOverwrite($0, $1, $2, $3)
 preload decideDriveOverwrite : (companyId: string, confirmationId: string, action: "confirm" | "decline", trust?: boolean | undefined) => Promise<DriveOverwriteDecisionResult>
 preload declineMinutesBundle -> invoke minutes:noBundle($0, $1)
@@ -2282,6 +2296,8 @@ preload getViewers -> invoke viewers:get($0, $1)
 preload getViewers : (companyId: string, query: ViewersQuery) => Promise<ViewersResult>
 preload getWatchChoices -> invoke jobs:watchChoices($0, $1)
 preload getWatchChoices : (companyId: string, text: string) => Promise<WatchChoicesResult>
+preload getWorkStart -> invoke works:start($0, $1, $2)
+preload getWorkStart : (companyId: string, kind: string, ref: string) => Promise<WorkStartResult>
 preload getWorkSwitches -> invoke workSwitches:get($0)
 preload getWorkSwitches : (companyId: string) => Promise<WorkSwitchesResult>
 preload getWriteAccess -> invoke writeAccess:get($0, $1)
@@ -2504,12 +2520,12 @@ preload readStepDeliverables -> invoke pluginSteps:deliverables($0, $1)
 preload readStepDeliverables : (companyId: string, recordId: string) => Promise<StepDeliverablesView | null>
 preload rebuildWritingStyle -> invoke writingStyle:rebuild($0)
 preload rebuildWritingStyle : (companyId: string) => Promise<WritingStyleResult>
-preload reconcileJobOccurrence -> invoke jobs:reconcileOccurrence($0, $1, $2, $3, $4)
-preload reconcileJobOccurrence : (companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean) => Promise<JobActionResult>
+preload reconcileJobOccurrence -> invoke jobs:reconcileOccurrence($0, $1, $2, $3, $4, $5)
+preload reconcileJobOccurrence : (companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string | undefined) => Promise<JobActionResult>
 preload reconcilePluginOperation -> invoke pluginOperations:reconcile($0, $1, $2)
 preload reconcilePluginOperation : (companyId: string, pluginId: string, operationId: string) => Promise<PluginOperationResult>
-preload reconcileTaskRun -> invoke tasks:reconcile($0, $1, $2, $3)
-preload reconcileTaskRun : (companyId: string, runId: string, key: string, done: boolean) => Promise<TaskWriteResult>
+preload reconcileTaskRun -> invoke tasks:reconcile($0, $1, $2, $3, $4)
+preload reconcileTaskRun : (companyId: string, runId: string, key: string, done: boolean, seen?: string | undefined) => Promise<TaskWriteResult>
 preload recreatePluginOperation -> invoke pluginOperations:recreate($0, $1, $2, $3, $4)
 preload recreatePluginOperation : (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string | undefined) => Promise<PluginOperationResult>
 preload refreshInsights -> invoke insights:refresh($0)
@@ -2768,5 +2784,7 @@ preload withdrawJobProposal -> invoke jobProposals:withdraw($0, $1)
 preload withdrawJobProposal : (companyId: string, proposalId: string) => Promise<JobProposalResult>
 preload withdrawRelayCard -> invoke relay:withdraw($0, $1, $2)
 preload withdrawRelayCard : (relayId: string, companyId: string, sourceSessionId: string) => Promise<RelayCardAnswer>
+preload withdrawWork -> invoke works:withdraw($0, $1)
+preload withdrawWork : (companyId: string, input: unknown) => Promise<WorkWithdrawResult>
 preload writeFile -> invoke fs:writeFile($0, $1)
 preload writeFile : (path: string, content: string) => Promise<boolean>

@@ -347,7 +347,9 @@ test('a sandboxed frame the page makes while the AI operates stops the run — b
   assert.deepEqual(r.frameAtPermit, { outcome: 'failed', reason: 'foreign-frames' })
   assert.deepEqual(r.frameAtPermitReports, [{ result: 'failed', reason: 'context-changed' }])
   assert.equal(writesOfRuns().some(h => ['201/307', '201/308'].includes(idsOf(h.body))), false)
-  // The frame's own write and read, sent the moment it loaded (also while it was still loading at a check).
+  // The frame's own write and read, answered while the window was still in ai mode: both refused, in both runs.
+  assert.deepEqual(r.frameRequestsBeforeRead, { write: 'refused', read: 'refused' })
+  assert.deepEqual(r.frameRequestsAtPermit, { write: 'refused', read: 'refused' })
   assert.equal(hitsTo('op.test').some(h => h.path === '/line/frame-write' || h.path === '/line/frame-read'), false)
   assert.match(result.refusalLog.join('\n'), /to op\.test \(ai-other-frame\)/)
   const facts = r.sandboxedFrame as { main: number; frames: Array<{ origin: string; processId: number }> }

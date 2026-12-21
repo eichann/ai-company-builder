@@ -8,6 +8,7 @@ import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from
 import { DRIVE_VERSION_NOT_FIXED, LOCAL_FILE_NOT_SHARED } from '../../../shared/core/company-folder'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
+import type { HeldInWrite } from '../../ports/transactions'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { sourceFieldsView } from '../source-fields'
@@ -16,6 +17,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
+import { WriteEffect } from '../../../shared/core/send-outcome'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { linkAllowed, type RecordReader } from '../record-access'
@@ -26,7 +28,8 @@ import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { actorGone, credentialGone, type ActorInput } from './types'
-import { checkValue, NOTE_MAX, OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
+import { checkValue, NOTE_MAX } from '../../../shared/core/record-values'
+import { OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
 
 /**
  * The person fields that make a record the member's for an AI-only action (`who: [ai]`): the one it
@@ -168,7 +171,7 @@ interface PreparedAct extends PreparedWrite<ActAnswer> {
 
 /** Written, then no longer readable by whoever wrote it: the missing-record answer; the write is the run key's (`effect`). */
 const goneAfterWrite = (recordId: string): Refusal => ({
-  ...refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }), effect: { state: 'done', ref: { kind: 'record', id: recordId } },
+  ...refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }), effect: WriteEffect.madeHere({ kind: 'record', id: recordId }),
 })
 
 /** At most this many changes written together (`actTogether`, `undoTogether`). */
@@ -284,14 +287,21 @@ export function acting(ctx: EngineContext) {
     },
 
     /** Run an action of the record's type. */
-    async act(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown): Promise<Outcome<ActAnswer>> {
+    async act(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ActAnswer>> {
       const prepared = await prepare(member, actor, recordId, actionName, body)
       if (!prepared.ok) return prepared
       const p = prepared.value
+      // Nothing changes: nothing is written, so nothing is held either.
       if (p.unchanged) return ok(p.unchanged)
       let written: boolean | Refusal
       try {
-        written = transactions.run(() => p.write())
+        written = transactions.run(() => {
+          const refused = held?.check()
+          if (refused) return refused
+          const w = p.write()
+          if (w === true) held?.keep(recordId)
+          return w
+        })
       } catch (error) {
         if (error instanceof AskedLimitReached) return refuse('conflict', AI_ASKED_REFUSALS.limit.error, { code: AI_ASKED_REFUSALS.limit.code })
         throw error

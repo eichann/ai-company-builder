@@ -1891,9 +1891,9 @@ export const jobsApi = {
   /** 「もう一度」: the occurrence back to its turn with a new deadline (the server checks everything again). */
   retryOccurrence: (companyId: string, jobId: string, occurrenceId: string) =>
     getData(`/api/companies/${enc(companyId)}/jobs/${enc(jobId)}/occurrences/${enc(occurrenceId)}/retry`, jobRetrySchema, { method: 'POST' }),
-  /** Whether an outside operation of the occurrence's run whose result was unknown happened (`done`) or not. */
-  reconcileOccurrence: (companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean) =>
-    getData(`/api/companies/${enc(companyId)}/jobs/${enc(jobId)}/occurrences/${enc(occurrenceId)}/operations/${enc(key)}/reconcile`, jobReconcileSchema, { method: 'POST', body: { done } }),
+  /** Whether an outside operation of the occurrence's run whose result was unknown happened (`done`) or not; `seen`: which attempt the page showed. */
+  reconcileOccurrence: (companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string) =>
+    getData(`/api/companies/${enc(companyId)}/jobs/${enc(jobId)}/occurrences/${enc(occurrenceId)}/operations/${enc(key)}/reconcile`, jobReconcileSchema, { method: 'POST', body: { done, ...(seen !== undefined ? { seen } : {}) } }),
 }
 
 // Member proposals (jobs.md "Member proposals", PR B): what members sent from the AI chat, for owners / admins. Approving goes

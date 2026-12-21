@@ -18,7 +18,10 @@ import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
+import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { WorkInput } from '../../../shared/core/works'
+import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
+import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
@@ -54,13 +57,13 @@ export interface ReadTools {
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
-  act(recordId: string, action: string, body: Record<string, unknown>): Promise<Outcome<unknown>>
+  act(recordId: string, action: string, body: Record<string, unknown> & { computed?: unknown }): Promise<Outcome<{ record: HandedRecord; entry: LedgerEntry | null }>>
   /** Make a record the way the plugin declares a create of its type (`hands.bridge.<type>.create`), once per request id. */
-  create(body: { type: string; title: string; requestId: string; fields?: Record<string, unknown>; links?: Record<string, unknown>; folder?: string }): Promise<Outcome<{ record: HandedRecord; reused?: true }>>
+  create(body: { type: string; title: string; requestId: string; fields?: Record<string, unknown>; links?: Record<string, unknown>; folder?: string; computed?: unknown }): Promise<Outcome<{ record: HandedRecord; reused?: true }>>
 }
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */
-  request(recordId: string | null, operation: string, input: Record<string, unknown>): Promise<Outcome<unknown>>
+  request(recordId: string | null, operation: string, input: Record<string, unknown>, computed?: unknown): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
 }
 
 export interface ComputeTools {
@@ -75,17 +78,17 @@ export interface ComputeTools {
 // and those they check. Never a run, an approval or a send.
 export interface WorkReadTools {
   /** The caller's own 任せた仕事 (`mine`) or those they check (`check`), as the caller may see them now. */
-  list(view: 'mine' | 'check'): Outcome<unknown>
+  list(view: 'mine' | 'check'): Outcome<WorkListAnswer>
 }
 /** What an operation says of a draft. Where it was asked from (`source`) is the door's, from the entrance. */
 export type WorkDraft = Omit<WorkInput, 'source' | 'conversationId'> & { source?: never; conversationId?: never }
 export interface WorkActionTools {
   /** A draft as the caller: nothing runs until they ［任せる］ it (`confirm`). */
-  draft(draft: WorkDraft): Promise<Outcome<unknown>>
+  draft(draft: WorkDraft): Promise<Outcome<WorkView>>
   /** ［任せる］, ［やめる］, ［止める］ (shared/core/works.ts `WORK_MOVES`), as the requester. */
-  confirm(workId: string, body: { version: number; place?: string }): Promise<Outcome<unknown>>
-  drop(workId: string, body: { version: number }): Promise<Outcome<unknown>>
-  stop(workId: string): Promise<Outcome<unknown>>
+  confirm(workId: string, body: { version: number; place?: string }): Promise<Outcome<WorkView>>
+  drop(workId: string, body: { version: number }): Promise<Outcome<WorkView>>
+  stop(workId: string): Promise<Outcome<WorkView>>
 }
 
 /**
@@ -110,7 +113,7 @@ type KindsWithTools = { [S in OperationSource]: keyof ToolsOf[S] }[OperationSour
 export type UnlistedKinds = OnlyNever<Exclude<KindsWithTools, OperationKind>>
 export type KindsWithoutTools = OnlyNever<Exclude<OperationKind, KindsWithTools>>
 
-export interface Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType> {
+export interface Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType, A = unknown> {
   /** The contract's name: once released, never removed and never given another meaning. */
   name: string
   /** What it reads or writes (出どころ). */
@@ -120,16 +123,19 @@ export interface Operation<S extends OperationSource, K extends KindOf<S>, I ext
   surfaces: readonly Surface[]
   /** Its arguments (an unknown key or a wrong shape is the door's one refusal). */
   input: I
-  /** Its answer: the HTTP status and the shared type it is (in the released contract). */
+  /**
+   * Its answer: the HTTP status and what it is called in the released contract. Its fields there are read off what `run`
+   * answers with (tests/helpers/operation-answers.ts), so a tool answers with its real type, never `unknown`.
+   */
   output: { status: 200 | 202; shape: string }
-  run(tools: ToolsOf[S][K], input: z.output<I>): Outcome<unknown> | Promise<Outcome<unknown>>
+  run(tools: ToolsOf[S][K], input: z.output<I>): Outcome<A> | Promise<Outcome<A>>
 }
 export type AnyOperation = { [S in OperationSource]: { [K in KindOf<S>]: Operation<S, K, z.ZodType> }[KindOf<S>] }[OperationSource]
 
-export function operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType>(op: Operation<S, K, I>): Operation<S, K, I> {
+export function operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType, A>(op: Operation<S, K, I, A>): Operation<S, K, I, A> {
   return op
 }
 
 /** The door's one refusal: it tells nothing apart (off, stopped, not here, out of scope, unreadable, missing). */
 export const refused = () => refuse('forbidden', PLUGIN_BRIDGE_REFUSED.error, { code: PLUGIN_BRIDGE_REFUSED.code })
-export { ok }
+export { ok, refuse, type Outcome }

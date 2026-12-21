@@ -13,7 +13,7 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { randomIds } from '../../src/adapters/system'
 import type { WorkCloudAnswer, WorkCloudOffer } from '../../src/ports/works'
-import { WORK_CLOUD_LEASE_MS, WORK_CLOUD_WAIT_WORDS, WORK_NOT_CONNECTED_RETRY_MS, WORK_PC_GRACE_MS } from '../../../shared/core/works'
+import { WORK_CLOUD_LEASE_MS, WORK_CLOUD_WAIT_WORDS, WORK_NOT_CONNECTED_RETRY_MS } from '../../../shared/core/works'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -93,26 +93,21 @@ describe('クラウドへ渡すのは、許された待ちの仕事だけ（渡�
     expect(offers).toHaveLength(2)
   })
 
-  it('「自動」でまだ何も受け持っていない仕事は、しばらくPCを待ってからクラウドへ。「クラウド」はすぐ', async () => {
+  it('「自動」の仕事も、来ないPCを待たずに、「クラウド」と同じくすぐ渡す', async () => {
     const auto = await work()
     const cloud = await work({ place: 'cloud' })
     await works.sweep(CO)
-    expect(offers.map(o => o.workId)).toEqual([cloud.id])
-    nowMs += WORK_PC_GRACE_MS + 1
-    offers.length = 0
-    await works.sweep(CO)
-    // The 「クラウド」 one is asked again too (it waits for its runner's claim; the dispatch answers from its open delivery).
     expect(offers.map(o => o.workId).sort()).toEqual([cloud.id, auto.id].sort())
   })
 
-  it('「このPCのみ」・PCにあるものを使う仕事・契約をつないでいない人・止められた人の仕事は、クラウドに渡さない', async () => {
-    await work({ place: 'pc' })
-    await work({ kind: 'this_pc' })
-    nowMs += WORK_PC_GRACE_MS + 1
+  it('前から「このPCのみ」で待つ仕事・契約をつないでいない人・止められた人の仕事は、クラウドに渡さない', async () => {
+    // As the builds before kept them (now refused before they are made).
+    const kept = await work()
+    db.prepare("UPDATE ai_works SET place = 'pc' WHERE company_id = ? AND id = ?").run(CO, kept.id)
     await works.sweep(CO)
     expect(offers).toEqual([])
-    connected = new Set()
     await work({ place: 'cloud' })
+    connected = new Set()
     await works.sweep(CO)
     expect(offers).toEqual([])
     connected = new Set(['u-alice'])
@@ -253,7 +248,7 @@ describe('クラウドが受けなかった仕事は、なぜ待つかを本人�
     const after = ok(works.get(alice, w.id))
     expect(after.cloudWait).toBeNull()
     expect(after.line).not.toContain('つながっていません')
-    // Nothing moved (an 「自動」 work's wait for the PC is not started again).
+    // Nothing moved.
     expect(after.version).toBe(before.version)
     answer = async () => ({ taken: true })
     await works.sweep(CO)

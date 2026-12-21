@@ -34,7 +34,7 @@ import { createRunnerLog } from '../../../runner/src/log'
 import { createRunMachine, type Step } from '../../../runner/src/run-machine'
 import type { Workspace } from '../../../runner/src/ports'
 import { CLOUD_RUNNER_HEADERS } from '../../../shared/types/cloud-runner'
-import { WORK_BLOCKED_WORDS } from '../../../shared/core/works'
+import { WORK_BLOCKED_WORDS, WORK_KINDS, WORK_PLACES } from '../../../shared/core/works'
 import { WORK_CLOUD_RUN_STEP } from '../../../shared/core/ai-runs'
 import { execFileSync } from 'child_process'
 import { mkdirSync, writeFileSync } from 'fs'
@@ -362,7 +362,10 @@ describe('できたものを読める人', () => {
     db.prepare(`INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES ('cw-s-secret', ?, '人事部/秘密', 'folder', ?)`).run(CO, TS)
     db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id IN ('cw-r-secret', 'cw-r-secret-bob')`).run(CO)
     db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret', 'cw-s-secret', 'user', ?, 1, 0, ?)`).run(CO, alice.userId, TS)
+    // Bob reads it when it is handed over (else it is refused before it is made), and loses it before the cloud takes it.
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'cw-r-secret-bob', 'cw-s-secret', 'user', 'u-cw-bob', 1, 0, ?)`).run(CO, TS)
     await work({ inputs: ['人事部/秘密'], checker: 'u-cw-bob' })
+    db.prepare(`DELETE FROM scope_rules WHERE company_id = ? AND id = 'cw-r-secret-bob'`).run(CO)
     await works.sweep(CO)
     // Not even offered: a run may not take it (what it made could never be shown to its checker).
     expect(workDeliveries()).toEqual([])
@@ -667,5 +670,53 @@ describe('任せた仕事の実行も、PC の［クラウドで続ける］（c
     await new Promise(r => setTimeout(r, 0))
     expect(workDeliveries()).toMatchObject([{ occurrence_id: w.id, reason: 'handover', lease_id: null }])
     expect(starter.asked.map(a => a.occurrenceId)).toEqual([w.id])
+  })
+})
+
+describe('出している場所は、どれも任せれば本当に始まる（始まらない場所は出さない・約束しない）', () => {
+  /** ［任せる］ at `place` → the next sweep → the member's runner claims it: whether it runs. */
+  const starts = async (w: Json) => {
+    starter.asked.length = 0
+    await works.sweep(CO)
+    if (starter.asked.length === 0) return false
+    ok(await runs.claim(creds(starter.asked[0].pass)) as never)
+    const running = ok(works.get(alice, w.id)).state === 'running'
+    ok(works.stop(alice, w.id))
+    dispatch.scan(CO)
+    return running
+  }
+
+  it('出している場所それぞれで任せると、次の見回りで実行係へ渡り、引き受けて動き出す', async () => {
+    const { places } = ok(await works.start(alice, 'company', null))
+    expect(places.length).toBeGreaterThan(0)
+    for (const place of places) expect(await starts(await work({ place })), place).toBe(true)
+  })
+
+  it('前の版のアプリが送る場所と種類は、どれも「始まる」か「作らずに断る」のどちらか（待ち続ける仕事を作らない）', async () => {
+    for (const place of WORK_PLACES) {
+      for (const kind of WORK_KINDS) {
+        const before = ok(works.list(alice, 'mine')).works.length
+        const r = await works.create(alice, { title: '調べもの', goal: '調べる', inputs: [], doneWhen: '表がある', place, kind, source: 'chat', confirm: true }) as Json
+        expect(r.ok, `${place}/${kind}`).toBe(place !== 'pc' && kind === 'company')
+        if (r.ok) expect(await starts(r.value), `${place}/${kind}`).toBe(true)
+        else {
+          expect(r.body.code, `${place}/${kind}`).toBe('WORK_CANNOT_START')
+          expect(ok(works.list(alice, 'mine')).works, `${place}/${kind}`).toHaveLength(before)
+        }
+      }
+    }
+  })
+
+  it('前から「このPCのみ」で待っている仕事は、黙って動かさず、本人が［クラウドで始める］を押すと始まる', async () => {
+    const w = await work()
+    db.prepare("UPDATE ai_works SET place = 'pc' WHERE company_id = ? AND id = ?").run(CO, w.id)
+    await works.sweep(CO)
+    expect(starter.asked).toEqual([])
+    const kept = ok(works.get(alice, w.id))
+    expect(kept).toMatchObject({ state: 'waiting', place: 'pc', can: { toCloud: true, stop: true } })
+    expect(kept.line).toContain('［クラウドで始める］')
+    const moved = ok(await works.confirm(alice, w.id, { version: kept.version, place: 'cloud' }))
+    expect(moved).toMatchObject({ state: 'waiting', place: 'cloud', can: { toCloud: false } })
+    expect(await starts(moved)).toBe(true)
   })
 })

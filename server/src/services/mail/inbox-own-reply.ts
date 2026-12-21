@@ -5,7 +5,7 @@
 import { INBOX_ACTIONS, INBOX_ACTOR } from '../../../shared/core/core-types'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { draftScheduleSlot, mayReadTime, parseScheduleReading, scheduleEventId, SCHEDULE_WORDS, settledSlot, type DraftSchedule, type ScheduleReading } from '../../../shared/core/reply-schedule'
-import type { IncomingMessage, InboxChannel, InboxReplyCheckResult, IntakeOutcome } from '../../../shared/types/inbox'
+import type { IncomingMessage, InboxChannel, InboxReplyCheckResult } from '../../../shared/types/inbox'
 import type { CompanyData } from '../../ports/company-data'
 import { type Member, ok, refuse, type Outcome, recordReader, readableRows, type ServiceActor, NOT_AI_TURN, VERSION_CONFLICT, INBOX_LIMITS, REPLIED_THERE, str, isObject, oneLine, fieldsOf, type InboxContext } from './inbox-core'
 
@@ -21,7 +21,7 @@ export const REPLIED_DONE = '返事をしたので完了にしました'
 /** The most tasks one reply check decides. */
 const REPLY_CHECK_MAX = 20
 
-export function createInboxOwnReply(ctx: InboxContext, receive: (companyId: string, reporterId: string, raw: unknown) => IntakeOutcome) {
+export function createInboxOwnReply(ctx: InboxContext) {
   const { deps, clock, handleOf, notFound, disabled, featureOn, featureOff, settingsOf, memberOf, readable, replyRequestsOf, logFailure, writerKey, newestWriterOf } = ctx
   /**
    * The tasks the member's own reply may have finished (owner FB #19): made from this message (its
@@ -39,19 +39,6 @@ export function createInboxOwnReply(ctx: InboxContext, receive: (companyId: stri
   }
 
   /**
-   * The member's own reply was seen in the thread (owner FB #19): tasks made from the message that are
-   * still theirs to do become their AI's check — the interaction goes to 「返事のあとを確かめる」
-   * (`replied`, an AI turn on their PC, run when the app opens) — or, with their 自動で進める off,
-   * each gets the note 「返事は済み」 and the member decides. Only the interaction's own assignee's
-   * reply, only from 対応済み.
-   */
-  /**
-   * The meeting time the reply being received was sent with (`receiveOwnReply`): set only for that one synchronous
-   * `receive` of that one message, so nothing else can settle it.
-   */
-  let sentWithSlot: DraftSchedule | null = null
-
-  /**
    * Her reply carried the meeting time her AI chose (inbox.md "A meeting time the AI chose for a reply"): used instead of
    * reading the sent reply — the same rule as a time read (`settledSlot`), on a row `reading` for her. Not usable → her AI
    * reads the reply as before.
@@ -65,7 +52,14 @@ export function createInboxOwnReply(ctx: InboxContext, receive: (companyId: stri
     }
   }
 
-  function afterOwnReply(companyId: string, handle: CompanyData, interactionId: string, replierId: string, channel: InboxChannel, answeredHers = false): void {
+  /**
+   * The member's own reply was seen in the thread (owner FB #19): tasks made from the message that are
+   * still theirs to do become their AI's check — the interaction goes to 「返事のあとを確かめる」
+   * (`replied`, an AI turn on their PC, run when the app opens) — or, with their 自動で進める off,
+   * each gets the note 「返事は済み」 and the member decides. Only the interaction's own assignee's
+   * reply, only from 対応済み. `sentWith`: the meeting time this very reply was sent with (`receiveOwnReply`), else null.
+   */
+  function afterOwnReply(companyId: string, handle: CompanyData, interactionId: string, replierId: string, channel: InboxChannel, answeredHers: boolean, sentWith: DraftSchedule | null): void {
     const cur = fieldsOf(handle, interactionId)
     // Another reply of hers while her AI is asked for the time: what it read before this one is stale (a corrected time).
     const asking = handle.inbox.schedule(interactionId)
@@ -97,7 +91,7 @@ export function createInboxOwnReply(ctx: InboxContext, receive: (companyId: stri
           if (handle.inbox.moveSchedule(interactionId, ['proposed'], { state: 'reading', createdAt: now }, now)) handle.inbox.askScheduleAgain(interactionId, now)
         } else handle.inbox.startSchedule({ interactionId, userId: replierId, state: 'reading', eventId: scheduleEventId(companyId, interactionId), createdAt: now })
         // This very reply carried the time her AI chose: that time, once the reply counted as her answer (above).
-        if (sentWithSlot) settleFromDraft(companyId, handle, interactionId, sentWithSlot)
+        if (sentWith) settleFromDraft(companyId, handle, interactionId, sentWith)
       }
       return
     }
@@ -111,28 +105,21 @@ export function createInboxOwnReply(ctx: InboxContext, receive: (companyId: stri
 
   return {
     replyCheckTasks, afterOwnReply,
+
     /**
-     * A reply ACB sent for her (`ReplySent`), with the meeting time its AI chose when the sent version carried one: received
-     * as any reply of hers; the time is used only if this message counts as her answer and her AI would be asked for the
-     * time (`afterOwnReply`).
+     * A reply ACB sent for her with a meeting time, already in: her Sent mail / Slack's signal of this very message came
+     * first (the time then not known). When that is what started her AI's reading of the time (her row, started once it was
+     * seen), the time she sent settles it instead.
      */
-    receiveOwnReply(companyId: string, reporterId: string, raw: IncomingMessage, schedule: DraftSchedule | null): IntakeOutcome {
-      sentWithSlot = schedule
-      let outcome: IntakeOutcome
-      try { outcome = receive(companyId, reporterId, raw) } finally { sentWithSlot = null }
-      // Her Sent mail / Slack's signal of this very message came in first (the time then not known): when that is what
-      // started her AI's reading of the time (her row, started once it was seen), the time she sent settles it instead.
-      if (outcome === 'duplicate' && schedule) {
-        const handle = handleOf(companyId)
-        const known = handle.inbox.message(raw.channel, raw.messageId)
-        const row = known?.direction === 'out' ? handle.inbox.schedule(known.interactionId) : null
-        // …and only while it is her newest message there: a reply she sent after it (a correction) is what counts.
-        const newestOut = known ? handle.inbox.messagesOf(known.interactionId).filter(x => x.direction === 'out').at(-1) : undefined
-        if (known && row?.state === 'reading' && row.userId === reporterId && row.createdAt >= known.seenAt && newestOut?.messageId === known.messageId) {
-          settleFromDraft(companyId, handle, known.interactionId, schedule)
-        }
+    afterSeenFirst(companyId: string, reporterId: string, raw: IncomingMessage, schedule: DraftSchedule): void {
+      const handle = handleOf(companyId)
+      const known = handle.inbox.message(raw.channel, raw.messageId)
+      const row = known?.direction === 'out' ? handle.inbox.schedule(known.interactionId) : null
+      // …and only while it is her newest message there: a reply she sent after it (a correction) is what counts.
+      const newestOut = known ? handle.inbox.messagesOf(known.interactionId).filter(x => x.direction === 'out').at(-1) : undefined
+      if (known && row?.state === 'reading' && row.userId === reporterId && row.createdAt >= known.seenAt && newestOut?.messageId === known.messageId) {
+        settleFromDraft(companyId, handle, known.interactionId, schedule)
       }
-      return outcome
     },
 
     /**

@@ -99,6 +99,11 @@ export type WorkCloudAnswer = { taken: true; already?: true } | { taken: false; 
 export interface WorkCloudHandoff {
   /** Does the member have their own subscription connected to their runner? (ACB knows only that, never the login.) */
   connected(companyId: string, userId: string): boolean
+  /**
+   * The same, asked of the runner itself: null when it did not answer (or is not known). Asked before a work is handed over, so
+   * a member not connected is told then rather than after.
+   */
+  connectedNow?(companyId: string, userId: string): Promise<boolean | null>
   offer(offer: WorkCloudOffer): Promise<WorkCloudAnswer>
 }
 

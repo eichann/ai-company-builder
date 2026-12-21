@@ -7,11 +7,12 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { Hono } from 'hono'
 import { createAcbHttp } from '../../../runner/src/acb-http'
 import { sha256Hex, utf8, toBase64 } from '../../../runner/src/bytes'
-import { claudeProvider, codexProvider, readCliAnswer } from '../../../runner/src/cli'
+import { claudeProvider, codexProvider, readCliAnswer, runPrompt } from '../../../runner/src/cli'
 import { createRunnerLog } from '../../../runner/src/log'
 import { createRunMachine, QUOTA_WAIT_CODE, repeatsSecret, type ActiveRun, type Step } from '../../../runner/src/run-machine'
 import type { CliCommand, CliProvider, Workspace, WorkState } from '../../../runner/src/ports'
 import { shelfListing } from '../../../shared/core/skill-shelf'
+import { parseJobRunResult } from '../../../shared/core/jobs'
 
 const MINUTE = 60_000
 const T0 = Date.parse('2026-12-20T13:00:00.000Z')
@@ -442,5 +443,15 @@ describe('終わりの直前の延長に答えが無くても、結果を捨て�
     const end = await t.machine.tick((retry as Extract<Step, { kind: 'working' }>).run)
     expect(end).toMatchObject({ kind: 'ended', end: 'finished' })
     expect(t.acb.finishes).toHaveLength(1)
+  })
+})
+
+describe('the lengths the AI is told are the lengths ACB takes', () => {
+  it('an answer of exactly the stated lengths passes the server\'s reading; one character more does not', () => {
+    const [title, summary] = [...runPrompt(1).matchAll(/（(\d+)字まで/g)].map(m => Number(m[1]))
+    const answer = (t: number, s: number) => parseJobRunResult({ title: 'あ'.repeat(t), summary: 'い'.repeat(s) })
+    expect(answer(title, summary)).toEqual({ title: 'あ'.repeat(title), summary: 'い'.repeat(summary) })
+    expect(answer(title + 1, summary)).toBeNull()
+    expect(answer(title, summary + 1)).toBeNull()
   })
 })

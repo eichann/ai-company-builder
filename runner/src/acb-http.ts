@@ -38,6 +38,9 @@ export interface AcbHttpOptions {
   fetch: typeof fetch
 }
 
+/** How many levels below a work's folder are listed (the server's most). */
+const WORK_LIST_DEPTH = 5
+
 /** `pass()`: the pass in use now (the host keeps it with the run, so a resumed step goes on with it). */
 export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { pass(): string; minutes(meetingId: string): Promise<string | null> } {
   const base = `${opts.origin.replace(/\/+$/, '')}${CLOUD_RUNNER_BASE}`
@@ -161,24 +164,29 @@ export function createAcbHttp(opts: AcbHttpOptions): AcbApi & { pass(): string; 
     },
 
     /** A work's folder: the files under it (only within the work's folders, as its member reads them now), or null. */
-    async workFiles(path: string): Promise<string[] | null> {
-      const a = await call('GET', `/files?path=${encodeURIComponent(path)}&depth=5`)
+    async workFiles(path: string): Promise<{ paths: string[]; cut: boolean } | null> {
+      const a = await call('GET', `/files?path=${encodeURIComponent(path)}&depth=${WORK_LIST_DEPTH}`)
       if (!a || a.status !== 200) return null
       const entries = dataOf(a.json).entries
       if (!Array.isArray(entries)) return null
-      return entries.filter(isObj).filter(e => e.type === 'file' && typeof e.path === 'string').map(e => e.path as string)
+      const listed = entries.filter(isObj).filter((e): e is { type: unknown; path: string } => typeof e.path === 'string')
+      // A folder at the last level listed has files the list does not show (the company's folders are never empty: git).
+      const levels = (p: string) => p.split('/').filter(Boolean).length
+      const deeper = listed.some(e => e.type === 'folder' && levels(e.path) - levels(path) >= WORK_LIST_DEPTH)
+      return { paths: listed.filter(e => e.type === 'file').map(e => e.path), cut: dataOf(a.json).truncated === true || deeper }
     },
 
     /** One file's text from the start (the server's page: at most its size). */
-    async workFile(path: string): Promise<{ text: string; binary: boolean } | null> {
+    async workFile(path: string): Promise<{ text: string; binary: boolean; cut: boolean } | null> {
       const a = await call('GET', `/file?path=${encodeURIComponent(path)}&offset=1`)
       if (!a || a.status !== 200) return null
       const d = dataOf(a.json)
-      if (d.binary === true) return { text: '', binary: true }
+      if (d.binary === true) return { text: '', binary: true, cut: false }
       // The member's view's reading (shared/types/company-files.ts `CompanyFileContent`): the text in `content`.
       if (typeof d.content !== 'string') return null
       const text = d.content
-      return { text: d.hasMore === true || d.truncated === true ? `${text}\n\n（このファイルは長いため、ここまでです）` : text, binary: false }
+      const cut = d.hasMore === true || d.truncated === true
+      return { text: cut ? `${text}\n\n（このファイルは長いため、ここまでです）` : text, binary: false, cut }
     },
 
     /** One meeting's minutes (only one the turn named), or null when they could not be read now. */

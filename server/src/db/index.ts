@@ -40,7 +40,7 @@ import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDri
 // lane B ▼
 import { identitySchema, migrateIdentityMemberMarked, migrateIdentityProposalMembersSeen } from './schema/identities'
 import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSender, migrateInboxMessageSourceRef } from './schema/inbox'
-import { migrateRecordLedgerVia } from './schema/plugin-bridge'
+import { computeConfirmationSchema, migrateRecordLedgerVia } from './schema/plugin-bridge'
 // lane B ▲
 // lane C ▼
 import { migratePluginStepRequestCloser, pluginStepSchema } from './schema/plugin-steps'
@@ -146,6 +146,8 @@ const SCHEMA = [
   // lane C ▼
   pluginStepSchema,
   pluginRoleSchema,
+  // 業務の関数: confirmed answers, kept with what they were confirmed for (new table only).
+  computeConfirmationSchema,
   // 「ブラウザ操作」 plans (agent-browser.md "Plans, executions, permits and locks").
   browserPlanSchema,
   // Plans of opened lines (agent-browser.md "Plans of opened lines on the server"): new tables only.

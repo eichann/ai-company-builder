@@ -16,7 +16,7 @@
 //     sends where it belongs.
 import path from 'node:path'
 import { readdir, realpath, stat } from 'node:fs/promises'
-import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
+import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
 import { jobPathProblem } from '../../../../shared/core/jobs'
 import { diskKey } from '../../../../shared/core/paths'
 import { literalPathspec } from '../../../shared/git-pathspec'
@@ -620,7 +620,7 @@ export function createJobRuns(deps: JobRunDeps) {
       if (!h || h.set) return null
       return async (result: unknown) => {
         const parsed = parseJobRunResult(result)
-        if (parsed === null || parsed === 'nothing') return 'title は1行・80文字まで、summary は300文字までにしてください。'
+        if (parsed === null || parsed === 'nothing') return `title は1行・${JOB_TASK_TITLE_MAX}文字まで、summary は${JOB_TASK_SUMMARY_MAX}文字までにしてください。`
         if (h.reported !== null) return h.reported === 'done' ? null : JOB_REPORT_REFUSED
         const r = h.lost ? null : await deps.finishRun(h.companyId, h.occurrenceId, null, { jobResult: parsed })
         h.reported = r && r.status < 300 ? 'done' : 'refused'

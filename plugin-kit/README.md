@@ -122,13 +122,26 @@ compute:
 - 表で書けない計算は `function: functions/<名前>.js` に書きます（`function compute(input, rows) { … }` が答えを return）。
   他のファイル・外への通信・時刻・乱数は使えません（日付が要るなら input で受け取ります）。記録を使うなら `reads: [型]` に書くと、
   呼んだ人が今読める記録だけが、画面に渡している欄だけで `rows.<型>` に入ります。
-  関数をサーバーで確かめ直す仕組みはまだありません（それまでサーバーと偽の橋は関数を断ります）。
+  キット（preview・test-ui・`acb-kit compute`）は、サーバーが確定の時に使うのと同じ囲い（QuickJS、版を固定）で関数を動かします。
+  1回の時間・大きさ・深さに上限があり、超えると何が起きたかを言って止まります。デモ（export-demo）では、関数はページの中でそのまま動きます。
 - 渡す値は `input` に書いた名前・種類だけです。違うと、どこをどう直すかを書いた断り（`COMPUTE_INPUT`）が返ります。
+  関数が止まった・決めた形で答えなかった時は `COMPUTE_FAILED`、読む記録が多すぎる時は `COMPUTE_TOO_MANY` です。
+- **確定**: 画面で見せた答えに従って記録を変える・作る・承認をお願いする時は、`records.act`・`records.create`・`approvals.request` に
+  `computed: { name, input, answer }`（見せた答え）を添えます。サーバーが同じ関数をもう一度計算し、違えば何もせず `COMPUTE_CHANGED` で止まります（画面は `compute.run` で今の答えを出し直します）。
+  同じなら、その答えを変えた・作った記録や承認のお願いと一緒に残します。
+- **テスト**は受け入れのケースに書きます。`- { as: 人, compute: 関数の名前, input: { … }, expect: { answer: { … } } }`。
+  `acb-kit compute <版のフォルダ>` はサーバーなしで compute の手順だけを動かし（関数のテスト）、`acb-kit test` は同じ手順をテスト会社で動かします。
+
+## 下見で再現できない操作
+
+下見（preview・test-ui・デモ）の記録は、本物のサーバーと同じ決まりで断り、同じ答えを返します（毎回の CI で本物と比べています）。
+再現できない操作は `KIT_NOT_REPRODUCED` と断ります: 操作と一緒に送るつながり（links）と判断の根拠（decision）、ほかの人の OK で進める操作。
+これらは `preview --real` か `acb-kit test`（テスト会社）で確かめてください。
 
 ## 画面のテスト
 
 `test-ui` はどの画面も開き、橋に断られる呼び出し・外への通信・エラーのほか、画面に「null」「undefined」と
-出ていないことを確かめます（値のない欄は null で届きます）。プラグイン自身のテストでも、
+出ていないことを確かめます（値のない欄は null で届くか、項目ごとありません）。プラグイン自身のテストでも、
 `strayEmptyValues(await frame.locator('body').innerText())` で同じことを確かめられます。
 
 ## ACB なしで見せるデモ（export-demo）

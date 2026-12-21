@@ -3,7 +3,7 @@
 // occurrence); the AI never creates one. Only a consultation main holds a job run for gets it (made per turn
 // by `records/tool-providers.ts`); it calls nothing on the server.
 import { z } from 'zod'
-import { JOB_TASK_TITLE_MAX } from '../../../../shared/core/jobs'
+import { JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX } from '../../../../shared/core/jobs'
 import { JOB_REPORT_TOOL, JOB_STEP_TOOL } from '../../../shared/ai-turn-steps/job'
 import { JOB_STEP_NOTE_MAX } from '../../../../shared/core/cloud-continue'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
@@ -14,8 +14,8 @@ export function createJobReportTools(report: (result: unknown) => Promise<string
     name: JOB_REPORT_TOOL, readOnly: false,
     display: recordToolDisplay(JOB_REPORT_TOOL),
     schema: z.object({
-      title: z.string().min(1).max(JOB_TASK_TITLE_MAX).describe('私へのやることの名前（1行、80文字まで）'),
-      summary: z.string().max(300).optional().describe('作ったもの・確かめてほしいことの短い説明（300文字まで）'),
+      title: z.string().min(1).max(JOB_TASK_TITLE_MAX).describe(`私へのやることの名前（1行、${JOB_TASK_TITLE_MAX}文字まで）`),
+      summary: z.string().max(JOB_TASK_SUMMARY_MAX).optional().describe(`作ったもの・確かめてほしいことの短い説明（${JOB_TASK_SUMMARY_MAX}文字まで）`),
     }).strict(),
     description: '定期の仕事の最後に1回だけ呼ぶ：私へのやることの名前と説明を渡す（やることはアプリが作る。自分で records_create はしない）。\n' +
       'Call once at the end of a scheduled job: the title (and a short summary) of the one task the app makes for the member.',

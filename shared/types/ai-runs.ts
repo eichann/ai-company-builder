@@ -7,7 +7,7 @@
  *   POST /api/companies/:companyId/ai-runs/:runId/renew                      { generation } → { run }
  *   POST /api/companies/:companyId/ai-runs/:runId/finish                     AiRunFinishRequest → { run }
  *   POST /api/companies/:companyId/ai-runs/:runId/retry                      「もう一度」 → { run }
- *   POST /api/companies/:companyId/ai-runs/:runId/operations/:key/reconcile  { done } → { run }
+ *   POST /api/companies/:companyId/ai-runs/:runId/operations/:key/reconcile  { done, seen? } → { run }
  *
  * All with the member's session (their app's main process); a run is only its
  * member's. The AI's calls carry the run through their record token
