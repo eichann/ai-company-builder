@@ -195,3 +195,26 @@ test('sample-data: a record section with no record of its type, and roles not wr
   assert.ok(msgs.some(m => m.includes('案件の進み')))
   assert.ok(msgs.some(m => m.includes('sales_manager')))
 })
+
+test('open-create: a field or a first state only a role may give later, which anyone may give when making the record', () => {
+  const role: [string, string] = ['who: [assignee], args: { confidence: choice }', 'who: [role:sales_manager, dept_manager], args: { confidence: choice }']
+  const at = (r: { findings: Finding[] }) => warnings(r.findings, 'open-create').map(f => f.where)
+  const open = variant({ 'types/deal.md': [role] })
+  assert.deepEqual(at(open), ['types/deal.md: fields'])
+  assert.match(warnings(open.findings, 'open-create')[0].message, /confidence.*on_create: refuse/)
+  // Marked, or also set by the person whose record it is: nothing to say.
+  assert.deepEqual(at(variant({ 'types/deal.md': [role, [/(confidence: *\{[^\n]*source: server)/, '$1, on_create: refuse']] })), [])
+  assert.deepEqual(at(variant({ 'types/deal.md': [[role[0], role[1].replace('dept_manager', 'assignee')]] })), [])
+  assert.deepEqual(at(variant({ 'types/deal.md': [[role[0], `${role[1]}, ok_from: [assignee]`]] })), [])
+  // A state only the manager moves it to, offered as a first state.
+  const won = variant({ 'types/deal.md': [['initial: open\n', 'initial: open\ncreate_states: [after_meeting]\n'], ["to: after_meeting, who: [assignee]", 'to: after_meeting, who: [role:sales_manager]']] })
+  assert.ok(at(won).includes('types/deal.md: create_states'), JSON.stringify(won.findings))
+})
+
+test('package: a screen\'s create may not name a field that is not given at creation', () => {
+  const r = variant({
+    'types/deal.md': [[/(confidence: *\{[^\n]*source: server)/, '$1, on_create: refuse']],
+    'plugin.yaml': [['\nui:\n', '\nhands:\n  bridge:\n    deal: { create: { fields: [confidence], place: company } }\n\nui:\n']],
+  })
+  assert.ok(errors(r.findings, 'package').some(f => f.message.includes('on_create')), JSON.stringify(r.findings))
+})

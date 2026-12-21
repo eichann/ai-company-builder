@@ -423,6 +423,8 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
           if (!f || f.source !== 'server' || v === null || v === undefined) continue
           // Money is written only through an approval request, never at creation (the core refuses it).
           if (f.money) { i.notes.push(`${rec.id} のお金の欄「${name}」は入れていません（お金は承認のお願いを通してだけ書けます）`); continue }
+          // Likewise a field its type says is not given at creation (`on_create: refuse`): an action sets it afterwards.
+          if (f.onCreate) { i.notes.push(`${rec.id} の欄「${name}」は入れていません（作る時に入れられない欄です。確かめる時は、型の操作で入れてください）`); continue }
           fields[name] = valueOf(f.kind, v)
         }
         const links = Object.fromEntries(Object.entries(rec.links ?? {}).map(([name, t]) => [name, Array.isArray(t) ? t.map(x => recordIds[x]) : recordIds[t]]))

@@ -1040,6 +1040,15 @@ describe('B4: a task as the outcome', () => {
     expect(fieldsOf(ok(engine.create(m('u-alice'), AI_ACTOR, { type: 'task', title: '手で', personal: true, fields: { assignee: 'u-alice' }, links: { interaction: [row.id] } })).record.id).due).toBeUndefined()
   })
 
+  it('a type whose 期限 is not given at creation (on_create: refuse) is made from a message with none filled in', () => {
+    const def = parseTypeFile('visit', `---\nlabel: 訪問\nversion: 1\nimplements: [work]\nstorage: server\nfields:\n${[['assignee', 'person'], ['requested_by', 'person'], ['next_actor', 'person'], ['waiting_on', 'text']].map(([n, k]) => `  ${n}: { label: ${n}, kind: ${k}, source: server }\n`).join('')}  due: { label: 期限, kind: date, source: server, on_create: refuse }\nlinks:\n  interaction: { label: もとの連絡, target: interaction, cardinality: one, origin: true }\nstates: [open]\ninitial: open\n---\n`)
+    if (!def.ok) throw new Error(def.errors.join('\n'))
+    handle().records.insertTypeVersion({ name: 'visit', version: 1, definition: canonicalTypeJson(def.definition), source: 'file', commitSha: null, createdAt: '2026-11-01T00:00:00.000Z' })
+    inbox.receive('a', 'u-alice', mail())
+    const made = ok(engine.createByAi(m('u-alice'), { kind: 'ai', source: 'claude-code', conversationId: 'conv-1' }, { type: 'visit', title: '訪問する', personal: true, links: { interaction: [interactions()[0].id] } }))
+    expect(fieldsOf(made.record.id).due).toBeUndefined()
+  })
+
   it('a 返事のお願い links the 相手 found now (名寄せ), when the message had none', () => {
     inbox.receive('a', 'u-alice', mail())
     const [row] = interactions()

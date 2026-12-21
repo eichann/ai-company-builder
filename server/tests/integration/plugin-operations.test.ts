@@ -902,6 +902,30 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
 })
 
 describe('creates (milestone 4): create_deal only through an approval', () => {
+  it('a field its type says is not given at creation is neither offered to the AI nor taken, whoever asks', async () => {
+    // The running plugin's own type, marked for this test alone.
+    const running = await services.plugins.active(CO, 'sample-sales')
+    expect(running.ok, JSON.stringify(running)).toBe(true)
+    const stage = running.plugin.types.deal.fields.stage
+    stage.onCreate = 'refuse'
+    try {
+      const token = await tokenFor('op-member')
+      const tools = await call({ token, method: 'GET', path: '/api/records-ai/plugins' })
+      const of = (name: string) => tools.body.data.plugins[0].operations.find((o: Json) => o.name === name).fields.map((f: Json) => f.name)
+      expect(of('create_deal')).not.toContain('stage')
+      expect(of('create_deal')).toContain('next_step')
+      expect(of('update_deal')).toContain('stage')
+      const approvals = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'").get(CO) as Json).n
+      const before = approvals()
+      for (const ask of [(b: Json) => person('op-member', 'POST', '/create/create_deal', b), (b: Json) => ai(token, 'POST', '/create/create_deal', b)]) {
+        for (const stage of ['proposal', null]) expect(await ask({ title: '例示の取引', fields: { stage } })).toMatchObject({ status: 400, body: { code: 'FIELD_NOT_ON_CREATE' } })
+      }
+      expect(approvals()).toBe(before)
+      const straight = await services.pluginOperations.createRecord({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', 'create_deal', { title: '例示の取引', fields: { stage: 'proposal' } })
+      expect(straight).toMatchObject({ ok: false, body: { code: 'FIELD_NOT_ON_CREATE' } })
+    } finally { delete stage.onCreate }
+  })
+
   const dealPosts = () => fake.requests.filter(r => r.method === 'POST' && /\/deals$/.test(r.path)).length
   const NEW_DEAL = { title: 'AI 研修（例示製作所）', fields: { stage: 'proposal', amount: 1200000 } }
 

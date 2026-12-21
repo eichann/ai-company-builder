@@ -133,7 +133,7 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
             if (op.createsRecord) {
               for (const [field, rule] of Object.entries(mapping.objects[op.object]?.fields ?? {})) {
                 const f = def.fields[field]
-                if (!rule.write || !f) continue
+                if (!rule.write || !f || f.onCreate) continue
                 fields.push({ name: field, label: f.label, kind: f.kind, ...(f.options ? { options: [...f.options] } : {}), ...(f.optionLabels ? { optionLabels: { ...f.optionLabels } } : {}), policy: 'prior' })
               }
             }
