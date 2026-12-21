@@ -10,7 +10,10 @@ const STATE_LABELS = { topic: 'ネタ', expert: '専門家', prep: '収録準備
 const ICONS = { search: '🔍', read: '📖', check: '✓', write: '✎', calendar: '📅', mail: '✉', think: '…' }
 
 const app = document.getElementById('app')
-const newEpisode = () => ({ record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), consulted: [], unseen: new Set(), changed: new Set(), edits: new Map(), view: null, ui: stages.map(() => ({})), logOpen: false, busy: false, saving: Promise.resolve(true), error: '' })
+const newEpisode = () => ({ record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), consulted: [], unseen: new Set(), changed: new Set(), edits: new Map(), view: null, ui: stages.map(() => ({})), logOpen: false, busy: false, saving: Promise.resolve(), error: '' })
+/** Corrections that could not be saved, by 収録, and answers being written, by question: they outlive looking elsewhere. */
+const unsaved = []
+const words = new Map()
 const state = Object.assign({ episodes: [], selected: null }, newEpisode())
 
 const stageOf = s => (s === 'ready' ? stages.length : stages.findIndex(x => x.state === s))
@@ -100,14 +103,6 @@ async function start() {
   draw()
 }
 
-/** Go on with the open wait, once what was corrected is saved; a correction that could not be saved stops here, said on the screen. */
-async function goOn(run, now, send) {
-  if (!(await state.saving)) { state.saving = Promise.resolve(true); return }
-  // The stage's own view starts over with the answer (whom the person was looking at before choosing).
-  state.ui[now] = {}
-  try { await send(run.runId) } catch (e) { tell(e.message) }
-}
-
 const tell = message => { state.error = message; draw() }
 
 /** An action of the record as it is at the press (`args(fields)`); what someone else changed first is shown, not written over. */
@@ -120,29 +115,40 @@ async function act(action, args) {
   draw()
 }
 
-/** Corrections are saved one after another; a step that rests on them (［この台本で進める］) waits for the last (`saving`). */
+/** Corrections are saved one after another, each to the 収録 it was made in; a step that rests on them (［この台本で進める］) waits. */
 function edit(...correction) {
-  const { saving } = state
-  state.saving = saving.then(() => save(...correction))
+  const id = state.selected
+  state.saving = state.saving.then(() => save(id, ...correction))
 }
 
-/** Correct one text field in place: `change(now)` gives the new text (null: the words it corrects are gone). True when saved. */
-async function save(action, field, change, typed) {
-  const id = state.selected
+/** Correct one text field in place: `change(now)` gives the new text (null: the words it corrects are gone). */
+async function save(id, action, field, change, typed) {
   let problem = ''
   for (let tries = 0; tries < 3; tries++) {
-    const text = change(state.record.fields[field])
+    // The person may be looking at another 収録 by now: the correction still goes where it was made.
+    const r = await acb.call('records.get', { recordId: id })
+    if (!r.ok) { problem = errorText(r); break }
+    const now = r.data.record
+    const text = change(now.fields[field])
     if (text === null) { problem = 'ほかの人か AI が、この行を先に直していました。'; break }
-    const r = await acb.call('records.act', { recordId: id, expectedVersion: state.record.version, action, args: { [field]: text } })
-    if (id !== state.selected) return false
-    problem = r.ok ? '' : errorText(r)
-    const again = !r.ok && r.error && /VERSION|conflict/i.test(r.error.code)
-    await loadRecord()
-    if (!again) break
+    const done = await acb.call('records.act', { recordId: id, expectedVersion: now.version, action, args: { [field]: text } })
+    problem = done.ok ? '' : errorText(done)
+    if (done.ok || !/VERSION|conflict/i.test(done.error.code)) break
   }
-  // What was typed is never lost silently.
-  tell(problem ? `直せませんでした。${problem} 書いた文：「${typed}」` : '')
-  return problem === ''
+  // What was typed is never lost silently: it stays on the screen until the person closes it, whatever is saved next.
+  if (problem) unsaved.push({ id, text: `直せませんでした。${problem} 書いた文：「${typed}」` })
+  if (id === state.selected) await loadRecord()
+  draw()
+}
+
+/** Go on with the open wait, once what was corrected is saved; one that could not be saved stops here until it is seen to. */
+async function goOn(run, now, send) {
+  const id = state.selected
+  await state.saving
+  if (id !== state.selected || unsaved.some(u => u.id === id)) return
+  // The stage's own view starts over with the answer (whom the person was looking at before choosing).
+  state.ui[now] = {}
+  try { await send(run.runId) } catch (e) { tell(e.message) }
 }
 
 async function select(id) {
@@ -243,7 +249,7 @@ function main() {
   const unsure = !!wait && events.some(e => e.kind === 'confirm_unsure' && e.seq > wait.seq)
   const said = mode === 'now' ? events.filter(e => e.kind === 'said_ai').pop() : null
   const failed = mode === 'now' && run ? events.filter(e => e.kind === 'run_failed').pop() : null
-  const ctx = { record: rec, mode: mode === 'done' ? 'done' : 'now', run, events, going, open: wait, unsure, consulted, changed: state.changed, edits: state.edits, ui: state.ui[now], redraw: draw, act, edit,
+  const ctx = { record: rec, mode: mode === 'done' ? 'done' : 'now', run, events, going, open: wait, unsure, consulted, changed: state.changed, edits: state.edits, ui: state.ui[now], words, redraw: draw, act, edit,
     answer: a => void goOn(run, now, id => acb.runs.answer(id, wait.waitId, a)), confirm: () => void goOn(run, now, id => acb.runs.confirm(id, wait.waitId)) }
   const content = stage.render(ctx).filter(Boolean)
   const began = mode !== 'later' && (run || mode === 'done')
@@ -252,6 +258,7 @@ function main() {
     el('header', { class: 'show-head' }, el('h2', {}, rec.title), tabs(at, now)),
     el('div', { class: 'stage', 'data-stage': stage.state, 'data-mode': mode },
       state.error ? el('p', { class: 'acb-error', role: 'alert' }, state.error) : null,
+      unsaved.filter(u => u.id === rec.id).map(u => el('p', { class: 'acb-error unsaved', role: 'alert' }, u.text, el('button', { class: 'acb-button', onclick: () => { unsaved.splice(unsaved.indexOf(u), 1); draw() } }, '閉じる'))),
       rec.state === 'ready' ? el('p', { class: 'show-ready' }, ticksLeft(rec.fields) ? `台本まで送りました。③ 準備で人がすることが、あと ${ticksLeft(rec.fields)} つあります。` : '台本まで送りました。あとは収録の日を待つだけです。') : null,
       mode === 'done' && rec.state !== 'ready' ? el('p', { class: 'finished' }, `${stage.no} ${stage.label}は終わりました。決まったことを見られます。`) : null,
       elsewhere.map(i => el('p', { class: 'arrived' }, `AIへの相談から「${state.consulted.filter(e => stages[i].shapes.includes(e.shape)).pop().title || stages[i].label}」が、${stages[i].no} ${stages[i].label}の画面に届きました。`, el('button', { class: 'acb-button', onclick: () => openStage(i) }, '見る'))),

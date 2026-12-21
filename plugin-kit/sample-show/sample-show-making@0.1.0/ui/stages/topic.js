@@ -15,7 +15,8 @@
   /** Words of one's own instead of one of the ideas (only while it is asked). */
   function ownWords(ctx) {
     if (!ctx.open || ctx.open.kind !== 'ask' || !ctx.open.freeText) return null
-    const text = el('input', { type: 'text', class: 'show-free', placeholder: 'どれでもなければ、ほかの考えを書く', 'aria-label': 'ほかの考えを書いて答える' })
+    const key = `${ctx.record.id} ${ctx.open.waitId}`
+    const text = el('input', { type: 'text', class: 'show-free', value: ctx.words.get(key) || '', oninput: e => ctx.words.set(key, e.target.value), placeholder: 'どれでもなければ、ほかの考えを書く', 'aria-label': 'ほかの考えを書いて答える' })
     return el('form', { class: 'show-free-row', onsubmit: e => { e.preventDefault(); if (text.value.trim()) ctx.answer({ text: text.value.trim() }) } }, text, el('button', { class: 'acb-button', type: 'submit' }, '書いて答える'))
   }
 

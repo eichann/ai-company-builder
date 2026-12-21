@@ -9,7 +9,7 @@
 //            render(ctx) }                       its content: an array of elements
 // ctx: { record, mode: 'done' | 'now', run, events, open (the open question / confirmation; only of the stage the record is at),
 //        unsure (it may have gone out: nothing may be sent again), consulted (what ACB's
-//        consultation handed this screen), ui (this stage's own view state), answer(a), confirm(), act(action, fields => args), redraw() }
+//        consultation handed this screen), ui (this stage's own view state), words (an answer being written, by its question), answer(a), confirm(), act(action, fields => args), redraw() }
 window.show = (() => {
   const { el } = window.acbParts
   const stages = []

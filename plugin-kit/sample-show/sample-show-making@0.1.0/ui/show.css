@@ -39,6 +39,8 @@ body { background: var(--color-bg); }
 .said b { font-weight: 600; margin-right: 8px; padding: 1px 7px; border-radius: var(--radius-pill); background: var(--color-ai-bg); color: var(--color-ai-text); }
 .finished, .show-ready { font-size: var(--font-size-small); color: var(--color-success-text); background: var(--color-success-bg); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3) !important; }
 .arrived { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; background: var(--color-ai-bg); color: var(--color-ai-text); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3) !important; }
+.unsaved { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.unsaved .acb-button { flex: none; }
 .working { color: var(--color-text-muted); padding: var(--space-6) 0 !important; text-align: center; }
 .show-start { justify-self: start; padding: 10px 20px; font-weight: 600; }
 .not-yet { background: var(--color-surface-raised); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-card); padding: var(--space-5); display: grid; gap: var(--space-4); max-width: 640px; width: 100%; margin: var(--space-4) auto 0; }

@@ -140,6 +140,7 @@ async function alone(page: Page, start: { state: string; fields: Record<string, 
   await page.evaluate(({ state, fields, run }) => {
     const record = { id: 'episode-1', type: 'episode', title: '第1回', state, version: 1, fields: { ...fields } as Record<string, unknown> }
     const copy = () => JSON.parse(JSON.stringify(record))
+    const other = { id: 'episode-0', type: 'episode', title: '第0回', state: 'script', version: 1, fields: { script_1: 'Q 前の文' } }
     const told: unknown[] = []
     const held: Array<() => void> = []
     let holding = false
@@ -157,7 +158,8 @@ async function alone(page: Page, start: { state: string; fields: Record<string, 
       const { id, op, args } = e.data
       me.calls.push({ op, args })
       const answer = (data: unknown) => port1.postMessage({ id, ok: true, data })
-      if (op === 'records.query') answer({ records: [copy()] })
+      if (op === 'records.query') answer({ records: [copy(), other] })
+      else if (op.startsWith('records.') && args.recordId === other.id) answer({ record: other })
       else if (op === 'records.get') { const now = { record: copy() }; if (holding) { holding = false; held.push(() => answer(now)) } else answer(now) }
       else if (op === 'records.act') {
         if (me.refuse) { port1.postMessage({ id, ok: false, error: { code: 'NOT_ALLOWED', message: me.refuse } }); return }
@@ -217,15 +219,50 @@ test('古い読み取りの答えがあとから届いても、その場で直�
 
 test('直した文が保存できなかった時は、［この台本で進める］を押しても先へ進まず、わけを出す', async ({ page }) => {
   const ask = RUN('ask', 2, { waitId: 'w1', question: '進みますか？', choices: [{ id: 'ok', label: 'この台本で進める' }], freeText: false })
-  await alone(page, { state: 'script', fields: { script_1: 'Q 前の文' }, run: { step: 'script_write', events: [RUN('run_started', 1, { step: { name: 'script_write', label: '台本' }, record: { id: 'episode-1' } }), ask] } })
+  await alone(page, { state: 'script', fields: { script_1: 'Q 前の文', script_2: 'Q 二つ目' }, run: { step: 'script_write', events: [RUN('run_started', 1, { step: { name: 'script_write', label: '台本' }, record: { id: 'episode-1' } }), ask] } })
   await on(page, a => { a.refuse = 'いまは直せません' })
   await retype(page, '前の文', '直した文')
   await page.getByRole('button', { name: 'この台本で進める' }).click()
   await expect(page.getByRole('alert')).toContainText('書いた文：「直した文」')
   expect(await on(page, a => a.calls.filter(c => c.op === 'runs.answer').length)).toBe(0)
-  // Told of it, the person can go on with the script as it is.
+  // A later correction that is saved does not hide it; closed by the person, they can go on with the script as it is.
+  await on(page, a => { a.refuse = null })
+  await retype(page, '二つ目', '直せた文')
+  await page.keyboard.press('Enter')
+  await expect(LINE(page, '直せた文')).toBeVisible()
+  await page.getByRole('button', { name: 'この台本で進める' }).click()
+  await expect(page.getByRole('alert')).toContainText('書いた文：「直した文」')
+  await page.waitForTimeout(300)
+  expect(await on(page, a => a.calls.filter(c => c.op === 'runs.answer').length)).toBe(0)
+  await page.getByRole('button', { name: '閉じる' }).click()
   await page.getByRole('button', { name: 'この台本で進める' }).click()
   await expect.poll(() => on(page, a => a.calls.filter(c => c.op === 'runs.answer').length)).toBe(1)
+})
+
+test('直してすぐほかの回を開いても、直した文は元の回に保存される', async ({ page }) => {
+  await alone(page, { state: 'script', fields: { script_1: 'Q 前の文', script_2: 'Q 二つ目' } })
+  await on(page, a => a.hold())
+  await retype(page, '前の文', '直した文')
+  await page.keyboard.press('Enter')
+  // A second one waits behind the first when the person leaves.
+  await retype(page, '二つ目', '直した二つ目')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: /第0回/ }).click()
+  await expect(page.getByRole('heading', { name: '第0回' })).toBeVisible()
+  await on(page, a => a.release())
+  await expect.poll(() => on(page, a => a.calls.filter(c => c.op === 'records.act').map(c => c.args.recordId))).toEqual(['episode-1', 'episode-1'])
+  await page.getByRole('button', { name: /第1回/ }).click()
+  await expect(LINE(page, '直した文')).toBeVisible()
+  await expect(LINE(page, '直した二つ目')).toBeVisible()
+})
+
+test('書きかけの答えは、ほかの段階を見て戻っても残っている', async ({ page }) => {
+  const ask = RUN('ask', 1, { waitId: 'w1', question: 'どの案で行きますか？', choices: [{ id: 't1', label: '案1で行く' }], freeText: true })
+  await alone(page, { state: 'topic', fields: {}, run: { step: 'topic_pick', events: [ask] } })
+  await page.getByLabel('ほかの考えを書いて答える').fill('書きかけ')
+  await page.getByRole('button', { name: '② 専門家', exact: true }).click()
+  await page.getByRole('button', { name: '① ネタ', exact: true }).click()
+  await expect(page.getByLabel('ほかの考えを書いて答える')).toHaveValue('書きかけ')
 })
 
 test('終わった段階には、答えるボタンが残らない（その段階の問いが開いたままでも）', async ({ page }) => {
