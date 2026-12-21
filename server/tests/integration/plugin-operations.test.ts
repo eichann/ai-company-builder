@@ -232,6 +232,44 @@ describe('the AI updates a deal, a person writes the previous value back', () =>
     expect(again).toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
   })
 
+  it('外に書いた変更・外から来た変更は、ACB の値だけを戻せない（書き戻しは外の値と一緒に）', async () => {
+    const id = recordOf('1000000001')
+    const generic = (user: string, version: number) => call({
+      user, method: 'POST', path: `/api/companies/${CO}/records/item/${id}/undo`, body: { version, expectedVersion: versionOf(id) },
+    })
+    const acb = () => services.recordEngine.history(owner, id).value
+    const nextStep = () => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields).next_step
+    const outside = () => fake.deal('1000000001')!.properties.hs_next_step
+    const start = nextStep()
+
+    // Written by ACB, confirmed by the outside system.
+    const w = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '見積もりを送る' }))
+    expect(w.body.data.operation, JSON.stringify(w.body)).toMatchObject({ state: 'applied' })
+    const written = acb().entries.at(-1)
+    expect(written.receipt).toMatchObject({ kind: 'written' })
+    for (const user of ['op-member', 'op-owner']) {
+      expect(await generic(user, written.version), user).toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+      expect([nextStep(), outside(), versionOf(id)], user).toEqual(['見積もりを送る', '見積もりを送る', written.version])
+    }
+
+    // Its own way back still works, both sides together; that write-back is no ACB-only change either.
+    expect((await person('op-member', 'POST', `/operations/${w.body.data.operation.id}/undo`)).body.data.operation).toMatchObject({ state: 'applied' })
+    expect([nextStep(), outside()]).toEqual([start, start])
+    expect(await generic('op-member', acb().entries.at(-1).version)).toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+    expect([nextStep(), outside()]).toEqual([start, start])
+
+    // Changed in the outside system and brought in.
+    fake.changeDealOutside('1000000001', { hs_next_step: '外で直した' })
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    const observed = acb().entries.at(-1)
+    expect(observed.receipt).toMatchObject({ kind: 'observed' })
+    expect(await generic('op-owner', observed.version)).toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+    expect([nextStep(), outside()]).toEqual(['外で直した', '外で直した'])
+
+    fake.changeDealOutside('1000000001', { hs_next_step: start })
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+  })
+
   it('the AI must give its reason for a decision; nothing is sent without it', async () => {
     const token = await tokenFor('op-member')
     const id = recordOf('1000000001')
@@ -526,6 +564,10 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
     // The deal's ledger notes it (no field changes), with the receipt naming the meeting.
     const entry = services.recordEngine.history({ companyId: CO, userId: 'op-member', role: 'member' }, id).value.entries.at(-1)
     expect(entry).toMatchObject({ action: 'sample-sales.log_meeting', actorKind: 'ai', changes: [], receipt: { kind: 'written', object: 'meeting', externalId: made[0].id, operationId: op.id } })
+    // The generic undo takes nothing back, though the entry changed no field: the meeting is there.
+    expect(await call({ user: 'op-member', method: 'POST', path: `/api/companies/${CO}/records/item/${id}/undo`, body: { version: entry.version, expectedVersion: entry.version } }))
+      .toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+    expect([versionOf(id), fake.meeting(made[0].id)!.archived]).toEqual([entry.version, false])
     // The AI cannot archive it; its owner can — only that meeting.
     expect((await ai(token, 'POST', `/operations/${op.id}/undo`)).status).toBe(404)
     const back = await person('op-member', 'POST', `/operations/${op.id}/undo`)
