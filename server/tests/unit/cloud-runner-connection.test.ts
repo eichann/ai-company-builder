@@ -17,6 +17,7 @@ function make(connected: boolean) {
     connections: { connectLink: async () => 'https://runner.example/connect/x', status: async (_c, u) => (u === alice.userId ? view(connected) : null) },
     aiStops: () => ({ all: false, tools: [] }) as never,
     connectedNow: (companyId, userId) => { told.push(`${companyId}/${userId}`) },
+    removals: { remover: null } as never,
     log: log as never,
   })
   return { service, told }

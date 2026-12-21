@@ -30,6 +30,7 @@ const SRC = resolve(__dirname, '../../src')
 const CONTROL_PLANE_TABLES: Record<string, string> = {
   companies: 'the registry of companies itself: a row is a company (its id is the company condition)',
   memberships: 'who belongs where: the sign-in check looks a user up across companies before a company is chosen',
+  ai_cloud_runner_removals: 'runners whose member left: it must outlive the company and names nobody, so it holds the runner number and times only',
   ssh_keys: 'per user, unused since R1 (still created by db/schema/company.ts)',
 }
 
@@ -349,6 +350,9 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
     ['UPDATE scope_rules SET company_id = (SELECT s.company_id FROM scopes s WHERE s.id = scope_rules.scope_id) WHERE company_id IS NULL', MIGRATION],
     ['DELETE FROM department_managers WHERE company_id IS NULL AND department_id NOT IN (SELECT id FROM departments)', MIGRATION],
     ['UPDATE department_managers SET company_id = (SELECT d.company_id FROM departments d WHERE d.id = department_managers.department_id) WHERE company_id IS NULL', MIGRATION],
+  ],
+  'db/schema/member-runners.ts': [
+    ['SELECT company_id, user_id FROM (SELECT company_id, user_id FROM ai_cloud_deliveries UNION SELECT company_id, user_id FROM ai_cloud_quota_waits) AS used WHERE NOT EXISTS (SELECT 1 FROM memberships m WHERE m.company_id = used.company_id AND m.user_id = used.user_id)', MIGRATION],
   ],
   'db/schema/outbound-mail.ts': [
     ['SELECT COUNT(*) AS n FROM outbound_mails WHERE receipt_id IS NOT NULL', MIGRATION],

@@ -86,6 +86,8 @@ export interface CloudRunsDeps {
   /** The member as they are in the company now (services/access.ts `memberOf`), or null when they left. */
   memberOf: (companyId: string, userId: string) => RunSubjectMember | null
   aiStops: (member: RunSubjectMember) => AgentStopPolicy
+  /** The runner's member left (ports/member-runners.ts `removed`): nothing it sends counts any more. */
+  runnerRemoved: (runnerId: string) => boolean
   /** A meeting's minutes as outside text, read now with the member's own permission (services/minutes.ts `text`). */
   minutesText: (member: RunSubjectMember, meetingId: string, current: () => RunSubjectMember | null) => Promise<Outcome<MinutesText>>
   /** A shelf item's files at a version, as the member reads them (services/plugins/skill-shelf.ts `content`). */
@@ -159,6 +161,8 @@ export function createCloudRuns(deps: CloudRunsDeps) {
     if (key === null) return NOT_SET_UP()
     if (hashOf(c.key) !== hashOf(key)) return UNKNOWN()
     if (c.runnerId === null || !RUNNER_ID_RE.test(c.runnerId)) return UNKNOWN()
+    // A runner whose member left: its passes are over, also once they are back (then with another runner).
+    if (deps.runnerRemoved(c.runnerId)) return UNKNOWN()
     const m = /^Bearer ([A-Za-z0-9_-]{32,200})$/.exec(c.authorization ?? '')
     if (!m) return UNKNOWN()
     const delivery = pass === 'claim' ? deliveries.byPassHash(hashOf(m[1])) : deliveries.byRunTokenHash(hashOf(m[1]))
@@ -555,7 +559,9 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       if (readers.length === 0 || readers[0] !== w.caller.member || readers.some(r => r === null)) return refuse('not-found', 'このフォルダやファイルは読めません。', { code: 'FILE_NOT_READABLE' })
       const who = readers as RunSubjectMember[]
       try {
-        return ok(kind === 'tree' ? await deps.companyFiles.tree(who, path, Math.min(Math.max(1, n), 5)) : await deps.companyFiles.content(who, path, Math.max(1, n)))
+        const read = kind === 'tree' ? await deps.companyFiles.tree(who, path, Math.min(Math.max(1, n), 5)) : await deps.companyFiles.content(who, path, Math.max(1, n))
+        // The member may have left while it was read.
+        return deps.runnerRemoved(c.runnerId as string) ? UNKNOWN() : ok(read)
       } catch {
         return refuse('not-found', 'このフォルダやファイルは読めません。', { code: 'FILE_NOT_READABLE' })
       }

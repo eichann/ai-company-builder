@@ -121,8 +121,8 @@ export const CONCEPTS: readonly Concept[] = [
   },
   {
     id: 'cloud-deliveries', label: 'クラウドへの受け渡し', area: 'jobs',
-    definition: '本人のクラウド実行係に、回（または任せた仕事）を1回渡すこと。期限・分数・混雑待ち・会社の上限。',
-    tables: ['ai_cloud_deliveries', 'ai_cloud_quota_waits', 'ai_cloud_limits'],
+    definition: '本人のクラウド実行係に、回（または任せた仕事）を1回渡すこと。期限・分数・混雑待ち・会社の上限。どの実行係が誰のものかと、離れた人の実行係の記録を消す印も持つ。',
+    tables: ['ai_cloud_deliveries', 'ai_cloud_quota_waits', 'ai_cloud_limits', 'ai_cloud_member_runners', 'ai_cloud_runner_removals'],
     differsFrom: { 'ai-runs': '受け渡しは「渡した」こと（attempt は渡した何回目か）。実行そのものと預かりの世代は ai_runs。occurrence_id には任せた仕事の id も入る（棚卸し 2-1）。' },
   },
   {
@@ -250,6 +250,7 @@ export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records'
 export const WRITER_AREAS: Readonly<Record<string, Area>> = {
   'adapters/sqlite/compute-confirmations.ts': 'operations',
   'adapters/sqlite/cloud-deliveries.ts': 'jobs',
+  'adapters/sqlite/member-runners.ts': 'jobs',
   'adapters/sqlite/job-run-steps.ts': 'jobs',
   'adapters/sqlite/second-opinion.ts': 'jobs',
   'adapters/sqlite/company-archive.ts': 'company',

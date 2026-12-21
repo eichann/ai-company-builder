@@ -22,6 +22,7 @@ import { createWorkService } from '../../src/services/works'
 import { sqliteWorks } from '../../src/adapters/sqlite/works'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
+import { sqliteMemberRunners } from '../../src/adapters/sqlite/member-runners'
 import { randomIds } from '../../src/adapters/system'
 import { AI_STOPPED_WORDS } from '../../../shared/core/agent-stop'
 
@@ -376,8 +377,20 @@ describe('道：セッションだけが通る', () => {
     expect((await call('/me/works')).status).toBe(404)
   })
 
-  it('本人のセッションで任せ、一覧に1件として出る', async () => {
+  it('一度もつないだことのない人には、実行係に届かないときも任せる前に断り、何も残さない（「自動」でも。PC が引き取る仕組みはない）', async () => {
+    currentUser.id = 'u-bob'
+    const count = () => (db.prepare("SELECT COUNT(*) AS n FROM ai_works WHERE user_id = 'u-bob'").get() as { n: number }).n
+    const before = count()
+    for (const place of ['auto', 'cloud']) {
+      const made = await call('/me/works', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input({ inputs: [], place })) })
+      expect([made.status, await made.json()]).toMatchObject([409, { code: 'WORK_CANNOT_START', reason: 'NOT_CONNECTED' }])
+    }
+    expect(count()).toBe(before)
+  })
+
+  it('本人のセッションで任せ、一覧に1件として出る（つないだことがあれば、実行係がいま答えなくても任せられる）', async () => {
     currentUser.id = 'u-carol'
+    sqliteMemberRunners(db).numberFor(CO, 'u-carol', 'm-runner-of-carol', TS)
     const made = await call('/me/works', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input({ inputs: [] })) })
     expect(made.status).toBe(201)
     const w = (await made.json() as Json).data
