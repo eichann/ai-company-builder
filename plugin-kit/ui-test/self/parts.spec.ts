@@ -13,8 +13,8 @@ const css = (...files: string[]) => files.map(f => `<style>${readFileSync(f, 'ut
 const js = (file: string) => `<script>${readFileSync(join(PARTS, file), 'utf8')}</script>`
 
 /** What the page's own scripts see. */
-interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; ask(options: Record<string, unknown>, ...content: unknown[]): Promise<boolean>; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
-declare global { interface Window { acbUi: Ui; t: ReturnType<Ui['table']>; app: HTMLElement; again: (more?: Record<string, unknown>) => void; pressed: string[] } }
+interface Ui { el(tag: string, attrs?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement; draw(root: Element, ...children: unknown[]): void; table(o: Record<string, unknown>): { el: HTMLElement; set(rows: unknown[]): void; rows: { id: string }[] }; ask(options: Record<string, unknown>, ...content: unknown[]): Promise<boolean>; edit: ((o: Record<string, unknown>) => HTMLElement) & { read(kind: string, words: string, o?: Record<string, unknown>): { value?: unknown; error?: string } }; money(yen: unknown, unit?: string): string; number(n: unknown): string; date(d: unknown): string }
+declare global { interface Window { acbUi: Ui; t: ReturnType<Ui['table']>; app: HTMLElement; again: (more?: Record<string, unknown>) => void; pressed: string[]; answer: (next: unknown) => unknown; now: Record<string, unknown> } }
 
 const test = base.extend<{ errors: string[]; sheet: Page }>({
   errors: async ({ page }, use) => {
@@ -27,7 +27,7 @@ const test = base.extend<{ errors: string[]; sheet: Page }>({
   sheet: async ({ page, errors }, use) => {
     expect(errors).toEqual([])
     await page.setViewportSize({ width: 900, height: 700 })
-    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}${js('acb/ask.js')}</body></html>`)
+    await page.setContent(`<!doctype html><html lang="ja"><head>${css(join(TOKENS, 'primitives.css'), join(TOKENS, 'theme.css'), join(PARTS, 'acb-parts.css'), join(PARTS, 'acb', 'parts.css'), join(PARTS, 'acb-look.css'))}</head><body><main id="app"></main>${js('acb/base.js')}${js('acb/table.js')}${js('acb/ask.js')}${js('acb/edit.js')}</body></html>`)
     await page.evaluate(() => { window.app = document.getElementById('app')!; window.pressed = [] })
     await use(page)
   },
@@ -428,7 +428,7 @@ test('一覧から外れた打ちかけの行も、合計の行も、矢印と�
   await sheet.keyboard.press('ArrowLeft')
   await expect(sheet.locator('tr[data-record="d5"] [data-cell="title"]')).toBeFocused()
   await sheet.keyboard.press('ArrowDown')
-  await expect(sheet.locator('tr[data-record="d0"] [data-cell="title"]')).toBeFocused()
+  await expect(sheet.locator('tr[data-record="d6"] [data-cell="title"]')).toBeFocused()
   await sheet.keyboard.press('ArrowUp')
   await sheet.keyboard.press('ArrowUp')
   await expect(sheet.locator('tr[data-record="d4"] [data-cell="title"]')).toBeFocused()
@@ -641,4 +641,374 @@ test('窓は、プラグインの画面と同じ枠（allow-scripts だけ）の
   const frame = page.frameLocator('iframe')
   await frame.getByRole('button', { name: '消す' }).click()
   await expect(frame.locator('main')).toHaveText('true')
+})
+
+/**
+ * One value to put right in place. A save is noted as `version value`; `answer` decides what comes of it (by default it
+ * is saved and the screen is drawn again with the next version).
+ */
+async function editPage(page: Page, options: Record<string, unknown>): Promise<void> {
+  await page.evaluate(options => {
+    const { el, draw, edit } = window.acbUi
+    window.now = { version: 1, value: options.value ?? null }
+    window.again = more => {
+      Object.assign(window.now, more)
+      const version = window.now.version as number
+      draw(window.app, edit({ id: 'x', label: '値', ...options, value: window.now.value, save: (next: unknown) => { window.pressed.push(`v${version} ${JSON.stringify(next)}`); return window.answer(next) } }), el('p', {}, 'ほかの所'), el('button', {}, 'ほかのボタン'))
+    }
+    window.answer = next => { window.again({ version: (window.now.version as number) + 1, value: next }) }
+    window.again()
+  }, options)
+}
+const words = (page: Page) => page.locator('.acb-ui-edit-words')
+const field = (page: Page) => page.locator('.acb-ui-edit :is(input, select, textarea)')
+const sent = (page: Page) => page.evaluate(() => window.pressed)
+
+test('その場で直す：押すと同じ所が欄になり、Enter で保存して元の所へ戻る。Esc ならそのまま', async ({ sheet }) => {
+  await editPage(sheet, { value: '見積もりを送る' })
+  await words(sheet).click()
+  await expect(field(sheet)).toBeFocused()
+  await sheet.keyboard.type('電話する')
+  await sheet.keyboard.press('Escape')
+  await expect(words(sheet)).toHaveText('見積もりを送る')
+  await expect(words(sheet)).toBeFocused()
+  await sheet.keyboard.press('Enter')
+  await sheet.keyboard.type('電話する')
+  await sheet.keyboard.press('Enter')
+  await expect(words(sheet)).toHaveText('電話する')
+  await expect(words(sheet)).toBeFocused()
+  // Opened and closed as it was: nothing is sent.
+  await sheet.keyboard.press('Enter')
+  await sheet.keyboard.press('Enter')
+  expect(await sent(sheet)).toEqual(['v1 "電話する"'])
+})
+
+test('その場で直す：ほかの所を押すと保存し、焦点は押した所に残る', async ({ sheet }) => {
+  await editPage(sheet, { value: 'a' })
+  await words(sheet).click()
+  await field(sheet).fill('b')
+  await sheet.getByRole('button', { name: 'ほかのボタン' }).click()
+  await expect(sheet.getByRole('button', { name: 'ほかのボタン' })).toBeFocused()
+  await words(sheet).click()
+  await field(sheet).fill('')
+  await sheet.getByText('ほかの所').click()
+  expect(await sent(sheet)).toEqual(['v1 "b"', 'v2 null'])
+})
+
+test('その場で直す：変換を決める Enter では保存しない', async ({ sheet }) => {
+  await editPage(sheet, { value: '' })
+  await words(sheet).click()
+  const keys = await sheet.context().newCDPSession(sheet)
+  await keys.send('Input.imeSetComposition', { text: 'にほん', selectionStart: 3, selectionEnd: 3 })
+  await field(sheet).evaluate(n => { for (const key of ['Enter', 'Escape']) n.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true })) })
+  await sheet.evaluate(() => window.again())
+  await keys.send('Input.insertText', { text: '日本' })
+  await expect(field(sheet)).toHaveValue('日本')
+  expect(await sent(sheet)).toEqual([])
+  await sheet.keyboard.press('Enter')
+  expect(await sent(sheet)).toEqual(['v1 "日本"'])
+})
+
+test('金額と数：読み方', async ({ sheet }) => {
+  const read = (kind: string, text: string, o = {}) => sheet.evaluate(([k, t, x]) => window.acbUi.edit.read(k as string, t as string, x as Record<string, unknown>), [kind, text, o] as const)
+  for (const [text, unit, yen] of [['１２０万円', '円', 1_200_000], ['1,200,000', '円', 1_200_000], ['120', '万円', 1_200_000], ['12.5', '万円', 125_000], ['3000円', '万円', 3000], ['５千円', '円', 5000], ['-3', '円', -3], ['0', '円', 0]] as const) expect(await read('money', text, { unit }), text).toEqual({ value: yen })
+  for (const text of ['百万', '12万3千', '1.5.2', '0.5', '1e5']) expect((await read('money', text)).error, text).toBeTruthy()
+  expect(await read('money', ' ')).toEqual({ value: null })
+  expect((await read('money', '', { required: true })).error).toContain('空のまま')
+  expect(await read('number', '１，２００．５')).toEqual({ value: 1200.5 })
+  expect((await read('number', '3万円')).error).toBeTruthy()
+  // Never another number than the one written.
+  for (const [kind, text] of [['number', '９００７１９９２５４７４０９９３'], ['number', '9'.repeat(400)], ['number', '1.2345678901234567'], ['money', '9'.repeat(310)], ['money', '0.00001円'], ['money', '1.00005万円'], ['money', '999999999999999万円'], ['number', `0.${'0'.repeat(400)}1`]] as const) expect((await read(kind, text)).error, text).toBeTruthy()
+  expect(await read('money', '1.2300円', { unit: '万円' })).toHaveProperty('error')
+  expect(await read('money', '0.29万円')).toEqual({ value: 2900 })
+  expect(await read('number', '.05')).toEqual({ value: 0.05 })
+  expect(await read('date', '2028-02-29')).toEqual({ value: '2028-02-29' })
+  expect((await read('date', '2026-02-31')).error).toBeTruthy()
+})
+
+test('金額：読めない物は、打った文を残して何を書けばよいかを言う。丸めて見える金額は、直さなければ変わらない', async ({ sheet }) => {
+  await editPage(sheet, { kind: 'money', unit: '万円', value: 1_234_567 })
+  await expect(words(sheet)).toHaveText('123.5')
+  await words(sheet).click()
+  await expect(field(sheet)).toHaveValue('123.4567')
+  await sheet.keyboard.press('Enter')
+  // Written another way, but the same amount.
+  await words(sheet).click()
+  await field(sheet).fill('１２３．４５６７万円')
+  await sheet.keyboard.press('Enter')
+  expect(await sent(sheet)).toEqual([])
+  await words(sheet).click()
+  await field(sheet).fill('百二十')
+  await sheet.getByText('ほかの所').click()
+  await expect(sheet.getByRole('alert')).toContainText('120万円')
+  await expect(field(sheet)).toHaveValue('百二十')
+  expect(await sent(sheet)).toEqual([])
+  await field(sheet).fill('130')
+  await expect(sheet.getByRole('alert')).toHaveCount(0)
+  await sheet.keyboard.press('Enter')
+  expect(await sent(sheet)).toEqual(['v1 1300000'])
+})
+
+test('日付：1字ずつ打っている間は送らず、決めた時に1回だけ送る。途中の日付では閉じない', async ({ sheet }) => {
+  await editPage(sheet, { kind: 'date', value: '2026-12-22' })
+  await expect(words(sheet)).toHaveText('2026/12/22')
+  await words(sheet).click()
+  await field(sheet).evaluate((n: HTMLInputElement) => { n.value = '0002-12-22' })
+  await sheet.keyboard.press('Enter')
+  await expect(sheet.getByRole('alert')).toContainText('4桁')
+  await field(sheet).focus()
+  await sheet.keyboard.press('Delete')
+  await sheet.keyboard.press('Enter')
+  await expect(sheet.getByRole('alert')).toContainText('日まで')
+  expect(await sent(sheet)).toEqual([])
+  await sheet.keyboard.press('Escape')
+  await words(sheet).click()
+  // Digits go into the parts of the date one after the other, in the browser's own order.
+  // The year takes four and no more (in the Japanese order, six would swallow the month).
+  await sheet.keyboard.type('011512027')
+  expect(await sent(sheet)).toEqual([])
+  await sheet.keyboard.press('Enter')
+  expect(await sent(sheet)).toEqual(['v1 "2027-01-15"'])
+})
+
+test('選ぶ欄：選んだら保存する。もう選べない値も、開いて閉じるだけでは消えない', async ({ sheet }) => {
+  await editPage(sheet, { kind: 'person', value: 'u9', options: [{ value: 'u1', label: '担当 一' }, { value: 'u2', label: '担当 二' }] })
+  await words(sheet).click()
+  await sheet.getByRole('button', { name: 'ほかのボタン' }).focus()
+  expect(await sent(sheet)).toEqual([])
+  await words(sheet).click()
+  await field(sheet).selectOption('u2')
+  await expect(words(sheet)).toHaveText('担当 二')
+  expect(await sent(sheet)).toEqual(['v1 "u2"'])
+  // Two that read the same but are not.
+  await editPage(sheet, { id: 'z', kind: 'choice', value: 1, options: [{ value: 1, label: '旧' }, { value: '1', label: '新' }] })
+  await words(sheet).click()
+  await field(sheet).selectOption({ label: '新' })
+  expect(await sent(sheet)).toEqual(['v1 "u2"', 'v1 "1"'])
+  await sheet.evaluate(() => { window.pressed.pop() })
+  // What must be there cannot be emptied, and one that is still empty can be opened and left.
+  await editPage(sheet, { id: 'r', kind: 'choice', required: true, value: null, options: ['a'] })
+  await words(sheet).click()
+  await sheet.keyboard.press('Enter')
+  await expect(field(sheet)).toHaveCount(0)
+  expect(await sent(sheet)).toEqual(['v1 "u2"'])
+  await editPage(sheet, { id: 'y', kind: 'boolean', value: false })
+  await expect(words(sheet)).toHaveText('いいえ')
+  await words(sheet).click()
+  await field(sheet).selectOption('はい')
+  expect(await sent(sheet)).toEqual(['v1 "u2"', 'v1 true'])
+})
+
+test('キーボードで選ぶ間は送らず、Enter で決める', async ({ sheet }) => {
+  await editPage(sheet, { kind: 'choice', value: 'a', options: ['a', 'b', 'c'] })
+  await words(sheet).focus()
+  await sheet.keyboard.press('Enter')
+  await sheet.keyboard.press('b')
+  await field(sheet).evaluate((n: HTMLSelectElement) => { n.value = 'c'; n.dispatchEvent(new Event('input', { bubbles: true })) })
+  expect(await sent(sheet)).toEqual([])
+  await sheet.keyboard.press('Enter')
+  expect(await sent(sheet)).toEqual(['v1 "c"'])
+})
+
+test('長い文：Enter は改行、⌘か Ctrl と Enter で保存', async ({ sheet }) => {
+  await editPage(sheet, { kind: 'long_text', value: '' })
+  await words(sheet).click()
+  await sheet.keyboard.type('一行目')
+  await sheet.keyboard.press('Enter')
+  await sheet.keyboard.type('二行目')
+  await sheet.keyboard.press('Control+Enter')
+  await expect(field(sheet)).toHaveCount(0)
+  expect(await sent(sheet)).toEqual(['v1 "一行目\\n二行目"'])
+})
+
+test('直している間に記録が新しくなっても、開いた時の版で送る。断られたら、打った文と、いまの値が見える', async ({ sheet }) => {
+  await editPage(sheet, { value: 'もと' })
+  await sheet.evaluate(() => { window.answer = () => 'ほかの人が先に直しました。' })
+  await words(sheet).click()
+  await field(sheet).fill('わたしの')
+  await sheet.evaluate(() => window.again({ version: 2, value: 'ほかの人の' }))
+  await expect(field(sheet)).toHaveValue('わたしの')
+  await sheet.keyboard.press('Enter')
+  await expect(sheet.getByRole('alert')).toContainText('いまは「ほかの人の」です')
+  await expect(field(sheet)).toHaveValue('わたしの')
+  await expect(field(sheet)).toBeFocused()
+  await sheet.keyboard.press('Enter')
+  expect(await sent(sheet)).toEqual(['v1 "わたしの"', 'v2 "わたしの"'])
+})
+
+test('保存している間は2回送らず、失敗しても打った文は残る。承認に回っただけなら、直ったようには見せない', async ({ sheet }) => {
+  await editPage(sheet, { value: 'もと' })
+  await sheet.evaluate(() => { window.answer = () => new Promise(done => { window.addEventListener('done', () => done('混み合っています。'), { once: true }) }) })
+  await words(sheet).click()
+  await field(sheet).fill('新しい')
+  await sheet.keyboard.press('Enter')
+  await expect(words(sheet)).toHaveAttribute('aria-busy', 'true')
+  await words(sheet).click()
+  await expect(field(sheet)).toHaveCount(0)
+  // Somebody working elsewhere by then is not pulled back.
+  await sheet.getByRole('button', { name: 'ほかのボタン' }).focus()
+  await sheet.evaluate(() => window.dispatchEvent(new Event('done')))
+  await expect(field(sheet)).toHaveValue('新しい')
+  await expect(sheet.getByRole('button', { name: 'ほかのボタン' })).toBeFocused()
+  await sheet.evaluate(() => { window.answer = () => ({ note: '承認をお願いしました' }) })
+  await field(sheet).focus()
+  await sheet.keyboard.press('Enter')
+  await expect(words(sheet)).toHaveText('もと')
+  await expect(sheet.getByRole('status')).toHaveText('承認をお願いしました')
+  await sheet.evaluate(() => window.again({ value: '新しい' }))
+  await expect(sheet.getByRole('status')).toHaveCount(0)
+  expect(await sent(sheet)).toHaveLength(2)
+})
+
+/** A table sorted by an amount that is put right in place. */
+async function editTable(page: Page, count: number): Promise<void> {
+  await page.evaluate(count => {
+    const { el, draw, table, edit } = window.acbUi
+    let rows = Array.from({ length: count }, (_, i) => ({ id: `d${i}`, title: `案件 ${i}`, amount: (i + 1) * 100, version: 1 }))
+    const save = (id: string, amount: unknown) => { rows = rows.map(r => (r.id === id ? { ...r, amount: amount as number, version: r.version + 1 } : r)); window.t.set(rows) }
+    window.t = table({
+      label: '案件', sort: { key: 'amount', dir: 'asc' },
+      columns: [
+        { key: 'title', label: '案件', value: (r: { title: string }) => r.title },
+        { key: 'amount', label: '金額', kind: 'money', value: (r: { amount: number }) => r.amount, cell: (r: { id: string; title: string; amount: number }) => edit({ id: `${r.id} amount`, label: `${r.title}の金額`, kind: 'money', value: r.amount, save: (next: unknown) => save(r.id, next) }) },
+        { key: 'go', label: '次', cell: (r: { id: string }) => el('button', { onclick: () => { window.pressed.push(r.id) } }, '進める') },
+      ],
+    })
+    window.again = more => { save(more!.id as string, more!.amount) }
+    window.t.set(rows)
+    draw(window.app, window.t.el)
+  }, count)
+}
+const titles = (page: Page) => page.locator('.acb-ui-table tbody tr[data-record] [data-cell="title"]').allTextContents()
+
+test('打っている間は、その行を今の場所に置いたままにし、欄を出てから並べ替える', async ({ sheet }) => {
+  await editTable(sheet, 4000)
+  await sheet.getByRole('button', { name: /^案件 2の金額/ }).click()
+  const input = sheet.getByLabel('案件 2の金額')
+  const top = (await input.boundingBox())!.y
+  const keys = await sheet.context().newCDPSession(sheet)
+  await keys.send('Input.imeSetComposition', { text: '３', selectionStart: 1, selectionEnd: 1 })
+  // The same record is changed elsewhere, so that it belongs at the other end.
+  await sheet.evaluate(() => window.again({ id: 'd2', amount: 9_999_999 }))
+  await frames(sheet)
+  expect((await input.boundingBox())!.y).toBe(top)
+  expect((await titles(sheet)).slice(0, 4)).toEqual(['案件 0', '案件 1', '案件 2', '案件 3'])
+  await keys.send('Input.insertText', { text: '３０' })
+  await expect(input).toHaveValue('３０')
+  // Taken from the list: still where it was, and marked.
+  await sheet.evaluate(() => window.t.set(window.t.rows.filter(r => r.id !== 'd2')))
+  expect((await input.boundingBox())!.y).toBe(top)
+  await expect(sheet.getByText('いまの一覧にない行')).toHaveCount(1)
+  await sheet.evaluate(() => window.again({ id: 'd2', amount: 9_999_999 }))
+  await sheet.keyboard.press('Escape')
+  await frames(sheet)
+  expect((await titles(sheet)).slice(0, 3)).toEqual(['案件 0', '案件 1', '案件 3'])
+})
+
+test('欄を出るために押したボタンは、並べ替えで逃げない', async ({ sheet }) => {
+  await editTable(sheet, 20)
+  const next = sheet.locator('tr[data-record="d3"] button', { hasText: '進める' })
+  // Measured again with the field open (another width of the window): the field asks for no room of its own.
+  const wide = (width: number) => sheet.setViewportSize({ width, height: 700 }).then(() => frames(sheet))
+  await wide(860)
+  const closed = (await next.boundingBox())!.x
+  await wide(900)
+  await sheet.getByRole('button', { name: /^案件 0の金額/ }).click()
+  await sheet.getByLabel('案件 0の金額').fill('99999')
+  await expect.poll(() => sheet.evaluate(() => document.querySelector<HTMLElement>('.acb-ui-table table')!.style.tableLayout)).toBe('')
+  await wide(860)
+  expect(Math.abs((await next.boundingBox())!.x - closed)).toBeLessThan(2)
+  // The press that opened the field is let go late (a slow machine): that is not this press.
+  await sheet.evaluate(() => { const real = window.setTimeout; window.setTimeout = ((run: () => void, ms = 0) => real(run, ms || 30)) as typeof window.setTimeout })
+  await sheet.locator('th', { hasText: '案件 5' }).dispatchEvent('pointerdown', { button: 0 })
+  await sheet.locator('th', { hasText: '案件 5' }).dispatchEvent('pointerup')
+  const go = (await next.boundingBox())!
+  await sheet.mouse.move(go.x + 5, go.y + 5)
+  await sheet.mouse.down()
+  await sheet.waitForTimeout(80)
+  await sheet.mouse.up()
+  expect(await sheet.evaluate(() => window.pressed)).toEqual(['d3'])
+  await expect.poll(async () => (await titles(sheet)).at(-1)).toBe('案件 0')
+})
+
+test('欄を開いても列の幅は変わらず、押している間は、長い値で保存されても列が動かない', async ({ sheet }) => {
+  for (const wrap of [false, true]) {
+    await sheet.evaluate(wrap => {
+      const { el, draw, table, edit } = window.acbUi
+      window.now = { memo: 'あ' }
+      window.pressed = []
+      window.t = table({ label: '表', wrap, columns: [
+        { key: 'memo', label: 'メモ', cell: () => edit({ id: `memo ${wrap}`, label: 'メモ', value: window.now.memo, save: (next: unknown) => { window.now.memo = next; window.t.set([{ id: 'a' }]) } }) },
+        { key: 'go', label: '次', cell: () => el('button', { onclick: () => { window.pressed.push('go') } }, '進める') }, { key: 'rest', label: '残り', value: () => 'い'.repeat(12) },
+      ] })
+      window.t.set([{ id: 'a' }])
+      draw(window.app, window.t.el)
+    }, wrap)
+    const next = sheet.getByRole('button', { name: '進める' })
+    const x = async () => (await next.boundingBox())!.x
+    const closed = await x()
+    await words(sheet).click()
+    // The press is over once the columns are free again.
+    const free = () => expect.poll(() => sheet.evaluate(() => document.querySelector<HTMLElement>('.acb-ui-table table')!.style.tableLayout)).toBe('')
+    await free()
+    expect(Math.abs(await x() - closed)).toBeLessThan(2)
+    await field(sheet).fill('とても長いメモを書いて、列が広がるようにする')
+    const pressedAt = (await next.boundingBox())!
+    await sheet.mouse.move(pressedAt.x + 4, pressedAt.y + 6)
+    await sheet.mouse.down()
+    await sheet.waitForTimeout(60)
+    expect(Math.abs(await x() - pressedAt.x)).toBeLessThan(1)
+    await sheet.mouse.up()
+    expect(await sheet.evaluate(() => window.pressed)).toEqual(['go'])
+    // Let go: the words have the room they need (where long words wrap, the field had it already).
+    if (!wrap) await expect.poll(x).toBeGreaterThan(pressedAt.x + 40)
+  }
+})
+
+test('表の中では行の高さが変わらず、直し方の文は全部見える', async ({ sheet }) => {
+  await editTable(sheet, 20)
+  const row = sheet.locator('tr[data-record="d1"]')
+  const before = (await row.boundingBox())!.height
+  await sheet.getByRole('button', { name: /^案件 1の金額/ }).click()
+  await sheet.keyboard.type('たくさん')
+  await sheet.keyboard.press('Enter')
+  const said = sheet.getByRole('alert')
+  await expect(said).toBeVisible()
+  expect((await row.boundingBox())!.height).toBe(before)
+  const [cell, over] = await Promise.all([sheet.getByLabel('案件 1の金額').boundingBox(), sheet.locator('.acb-ui-edit-over').boundingBox()])
+  expect(over!.y).toBeGreaterThanOrEqual(cell!.y + cell!.height - 1)
+  expect(over!.y).toBeLessThan(cell!.y + cell!.height + 12)
+  expect(over!.height).toBeGreaterThan(18)
+  // Esc once: the words come back, and the arrow keys go on from them.
+  await sheet.keyboard.press('Escape')
+  await sheet.keyboard.press('ArrowDown')
+  await expect(sheet.getByRole('button', { name: /^案件 2の金額/ })).toBeFocused()
+})
+
+test('その場で直す：まだ無い種類は、使える種類を言って止まる', async ({ sheet }) => {
+  const said = await sheet.evaluate(() => { try { window.acbUi.edit({ id: 'x', label: 'x', kind: 'file', save: () => {} }); return '' } catch (e) { return (e as Error).message } })
+  expect(said).toContain('まだありません（text・')
+})
+
+test('保存を待つ間に行が一覧から外れても、失敗したら打った文と理由が見える。済んだら行は残らない', async ({ sheet }) => {
+  for (const said of ['混み合っています。', undefined]) {
+    await sheet.evaluate(said => {
+      const { draw, table, edit } = window.acbUi
+      const rows = ['a', 'b'].map(id => ({ id }))
+      window.t = table({ label: '表', columns: [{ key: 'memo', label: 'メモ', cell: (r: { id: string }) => edit({ id: `${said} ${r.id}`, label: r.id, value: 'もと', save: () => new Promise(done => { window.addEventListener('done', () => done(said), { once: true }) }) }) }] })
+      window.t.set(rows)
+      draw(window.app, window.t.el)
+    }, said)
+    await sheet.getByRole('button', { name: /^a:/ }).press('Enter')
+    await field(sheet).fill('わたしの')
+    await sheet.getByRole('button', { name: /^b:/ }).focus()
+    await sheet.evaluate(() => { window.t.set([{ id: 'b' }]) })
+    await frames(sheet)
+    await sheet.evaluate(() => { window.dispatchEvent(new Event('done')) })
+    await frames(sheet)
+    if (said) {
+      await expect(sheet.getByLabel('a', { exact: true })).toHaveValue('わたしの')
+      await expect(sheet.getByRole('alert')).toHaveText(said)
+    } else await expect(drawnRows(sheet)).toHaveCount(1)
+  }
 })

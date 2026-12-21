@@ -1,4 +1,4 @@
-/* acb-kit part: table 1.0.1 needs base>=1.0 parts.css>=1.0 sha256:1ccae0d1018ac5398df30122e4325d6c13fdc1bd0549b978b43725b271df686f */
+/* acb-kit part: table 1.1.0 needs base>=1.0 parts.css>=1.0 sha256:7b9e94c371fca2d28264ab730dc7610f801ce2f3a7f2945ffa76063e9ba9107d */
 // A table: heading and left columns that stay, sorting, only the rows in view drawn (thousands of rows), and the arrow keys.
 //
 //   const table = acbUi.table({
@@ -18,6 +18,7 @@
 // Table: label · columns · empty · pin: how many left columns stay · sort: { key, dir: 'asc' | 'desc' } at first ·
 // foot: rows => [{ key, cells: { <column key>: content } }] · row: r => attributes of its <tr> · wrap: true = long words
 // wrap and every row is drawn (up to about 1,000 rows).
+// While somebody is in a field of a row, the row stays where it is; it goes to its sorted place when they leave the field.
 // Rows need an `id`. Every row has one height (--acb-row) unless `wrap`; longer content is cut.
 window.acbUi.table = options => {
   const { el, draw, own, typing, number, money, date } = window.acbUi
@@ -33,9 +34,13 @@ window.acbUi.table = options => {
   let seen = []
   /** The cell the arrow keys stand on: a row's part ('thead', 'tbody', 'tfoot') and key, and the column's. */
   let at = null
-  /** The rows the arrow keys go through: those kept that left the list, the list, the totals. */
+  /** The rows as they stand on screen: the list in its order, but for those somebody is busy in (`place`). */
+  let order = []
+  /** How many rows the arrow keys go through: those, and the totals. */
   let lines = 0
-  let goneCount = 0
+  /** A button in the table is held down: rows or columns that move now would take it from under the finger. */
+  let pressing = false
+  let releasing = 0
   let drawn = 0
   let waiting = 0
 
@@ -94,40 +99,51 @@ window.acbUi.table = options => {
   }
   const gap = (key, count) => (count > 0 ? el('tr', { key: `gap ${key}`, class: 'acb-ui-gap', 'aria-hidden': 'true' }, el('td', { colspan: columns.length, style: `height:${count * rowHeight}px` })) : null)
 
-  /** The rows somebody is in or has half-typed words in: drawn wherever the table is scrolled to, and kept when they left the list. */
+  /** The rows somebody is in, has half-typed words in or is saving: drawn wherever the table is scrolled to, and kept when they left the list. */
   function busyRows() {
-    return [...box.querySelectorAll('tbody tr[data-key]:not(.acb-ui-gap)')].filter(tr => tr.contains(document.activeElement) || typing(tr)).map(tr => tr.getAttribute('data-key'))
+    return [...box.querySelectorAll('tbody tr[data-key]:not(.acb-ui-gap)')].filter(tr => tr.contains(document.activeElement) || typing(tr) || tr.querySelector('[aria-busy="true"]')).map(tr => tr.getAttribute('data-key'))
   }
-  /** The rows drawn now: a busy one that left the list is still shown from here. */
-  let known = new Map()
+  /**
+   * The list's order, except: the row whose field somebody is in stays where it stands, and so does one that left the
+   * list with half-typed words in it (marked as such).
+   */
+  function place(busy) {
+    const before = order
+    const active = document.activeElement
+    const field = active?.closest('input, textarea, select, [contenteditable]') && box.contains(active) ? active.closest('tbody tr[data-key]')?.getAttribute('data-key') : null
+    order = shownRows.map(r => ({ r, id: String(r.id), gone: false }))
+    if (!busy.length) return
+    const listed = new Set(order.map(x => x.id))
+    const stay = before.map((x, i) => ({ ...x, i })).filter(x => busy.includes(x.id) && (x.id === field || !listed.has(x.id)))
+    const now = new Map(order.filter(x => stay.some(s => s.id === x.id)).map(x => [x.id, x]))
+    order = order.filter(x => !now.has(x.id))
+    for (const s of stay) order.splice(Math.min(s.i, order.length), 0, now.get(s.id) || { r: s.r, id: s.id, gone: true })
+  }
 
-  const firstRow = () => Math.max(0, Math.floor(box.scrollTop / rowHeight) - goneCount - OVER)
+  const firstRow = () => Math.max(0, Math.floor(box.scrollTop / rowHeight) - OVER)
   function render() {
     waiting = 0
     const focused = box.contains(document.activeElement)
     const view = box.clientHeight || 600
     const from = wrap ? 0 : firstRow()
-    const to = wrap ? shownRows.length : Math.min(shownRows.length, from + Math.ceil(view / rowHeight) + OVER * 2)
     const busy = busyRows()
-    const places = new Map(busy.length ? shownRows.map((r, i) => [String(r.id), i]) : [])
-    const gone = busy.filter(id => !places.has(id) && known.has(id))
-    const indexes = [...new Set([...busy.map(id => places.get(id)).filter(i => i !== undefined), ...Array.from({ length: Math.max(0, to - from) }, (_, k) => from + k)])].sort((a, b) => a - b)
-    goneCount = gone.length
-    const body = gone.map((id, i) => bodyRow(known.get(id), i, true))
+    if (!pressing) place(busy)
+    const to = wrap ? order.length : Math.min(order.length, from + Math.ceil(view / rowHeight) + OVER * 2)
+    const indexes = [...new Set([...busy.map(id => order.findIndex(x => x.id === id)).filter(i => i >= 0), ...Array.from({ length: Math.max(0, to - from) }, (_, k) => from + k)])].sort((a, b) => a - b)
+    const body = []
     let next = 0
     for (const i of indexes) {
-      body.push(gap(`before ${i}`, i - next), bodyRow(shownRows[i], goneCount + i, false))
+      body.push(gap(`before ${i}`, i - next), bodyRow(order[i].r, i, order[i].gone))
       next = i + 1
     }
-    body.push(gap('end', shownRows.length - next))
-    known = new Map([...gone.map(id => [id, known.get(id)]), ...indexes.map(i => [String(shownRows[i].id), shownRows[i]])])
+    body.push(gap('end', order.length - next))
     const foot = shownRows.length && options.foot ? options.foot(shownRows) : []
-    lines = goneCount + shownRows.length + foot.length
+    lines = order.length + foot.length
     draw(box, el('table', { role: 'grid', 'aria-label': label, 'aria-rowcount': lines + 1, 'aria-colcount': columns.length },
       el('colgroup', {}, columns.map((c, i) => el('col', { key: c.key, style: seen[i] ? `width:${seen[i]}px` : null }))),
       el('thead', {}, el('tr', { 'aria-rowindex': 1 }, columns.map(headCell))),
       el('tbody', {}, body.some(Boolean) ? body : el('tr', { key: 'gap none' }, el('td', { class: 'acb-ui-none', colspan: columns.length }, empty))),
-      foot.length ? el('tfoot', {}, foot.map((f, n) => el('tr', { key: f.key, 'aria-rowindex': goneCount + shownRows.length + 2 + n }, columns.map((c, i) => el(i === 0 ? 'th' : 'td', { ...cellAttrs(c, i), scope: i === 0 ? 'row' : null }, f.cells[c.key]))))) : null))
+      foot.length ? el('tfoot', {}, foot.map((f, n) => el('tr', { key: f.key, 'aria-rowindex': order.length + 2 + n }, columns.map((c, i) => el(i === 0 ? 'th' : 'td', { ...cellAttrs(c, i), scope: i === 0 ? 'row' : null }, f.cells[c.key]))))) : null))
     drawn = from
     measure()
     tabs()
@@ -144,7 +160,7 @@ window.acbUi.table = options => {
     for (let i = 0; i < pin; i++) { box.style.setProperty(`--acb-pin-${i}`, `${left}px`); left += widths[i] || 0 }
     box.style.setProperty('--acb-pinned', `${left}px`)
     box.style.setProperty('--acb-head', `${box.querySelector('thead').getBoundingClientRect().height}px`)
-    if (wrap) return
+    if (wrap || pressing) return
     seen = widths.map((w, i) => Math.max(seen[i] || 0, Math.ceil(w)))
     const one = box.querySelector('tbody tr[data-record]:not([data-gone])')
     const h = one ? one.getBoundingClientRect().height : rowHeight
@@ -173,7 +189,7 @@ window.acbUi.table = options => {
     const from = at?.key
     const col = Math.max(0, Math.min(columns.length - 1, c))
     const key = columns[col].key
-    if (row >= 0 && row < goneCount + shownRows.length && !wrap) {
+    if (row >= 0 && row < order.length && !wrap) {
       const head = box.querySelector('thead').offsetHeight
       const foot = box.querySelector('tfoot')?.offsetHeight || 0
       const top = row * rowHeight
@@ -218,8 +234,25 @@ window.acbUi.table = options => {
     tabs()
   })
 
+  /** The columns as wide as they are now, whatever their words become (a field that closes, a value that grows). */
+  let letGo = () => {}
+  function hold() {
+    const whole = box.querySelector('table')
+    const cols = [...whole.querySelectorAll('col')]
+    const were = cols.map(c => c.getAttribute('style') || '')
+    const widths = [...whole.querySelectorAll('thead th')].map(h => h.getBoundingClientRect().width)
+    whole.style.cssText = `table-layout:fixed;width:${whole.getBoundingClientRect().width}px`
+    cols.forEach((c, i) => { c.style.width = `${widths[i]}px` })
+    letGo = () => { whole.style.cssText = ''; cols.forEach((c, i) => c.setAttribute('style', were[i])) }
+  }
+
   function later() { if (!waiting) waiting = requestAnimationFrame(render) }
-  box.addEventListener('focusout', () => { if (box.querySelector('tr[data-gone]')) later() })
+  box.addEventListener('focusout', e => { if (e.target.matches('input, textarea, select, [contenteditable]') || box.querySelector('tr[data-gone]')) later() })
+  box.addEventListener('acb-ui-settled', later)
+  // A press on the scroll bar is on the box itself, and nobody tells when it ends.
+  box.addEventListener('pointerdown', e => { if (e.target !== box && e.button === 0) { clearTimeout(releasing); if (!pressing) hold(); pressing = true } })
+  const released = () => { if (pressing) { clearTimeout(releasing); releasing = setTimeout(() => { pressing = false; letGo(); render() }) } }
+  for (const type of ['pointerup', 'pointercancel', 'blur', 'dragend']) window.addEventListener(type, released)
   box.addEventListener('scroll', () => {
     if (wrap) return
     if (drawn !== firstRow()) later()
