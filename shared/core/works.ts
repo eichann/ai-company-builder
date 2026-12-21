@@ -346,10 +346,11 @@ export const WORK_CLOUD_WAIT_WORDS: Record<WorkCloudWait, string> = {
  * A waiting work that will not start by itself, in its requester's words (what they can do on a work's own screen): its run
  * stopped and waits for a person, or its folders are no longer read by its requester or its checker (never which).
  */
-export type WorkBlocked = 'stuck' | 'unreadable' | 'ended'
+export type WorkBlocked = 'stuck' | 'unreadable' | 'ended' | 'followUpsOff'
 export const WORK_BLOCKED_WORDS: Record<WorkBlocked, string> = {
   stuck: 'うまく進められず、止まっています。内容を見直して、［止める］を押してから頼み直してください。',
   unreadable: 'この仕事のフォルダを、あなたか確かめる人が今は読めないため、進められません。［止める］を押して、頼み直してください。',
+  followUpsOff: '続けて頼んだ分は、今は始められません。待つか、［止める］を押して、新しく頼み直してください。',
   // A follow-up whose conversation is over: never started without it.
   ended: '続けて頼んだ分は、前のやりとりがもう残っていないため、始められません。［止める］を押して、新しく頼み直してください。',
 }

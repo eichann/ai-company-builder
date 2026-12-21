@@ -95,7 +95,7 @@ export interface CloudTurn {
 /**
  * 任せた仕事 (#1348): a delivery may hand out a work instead of an occurrence. Its claim answers `{ kind: 'work', run, runToken,
  * work }` (an occurrence's answers `kind: 'occurrence'` with `turn`). For a work, `GET /stop` also says stopped once the cloud
- * no longer holds it; `POST /renew` keeps the work's hold (`generation` is always 1); `POST /finish` takes `{ generation,
+ * no longer holds it; `POST /renew` keeps the work's hold (`generation`: the claim's, here and at the finish); `POST /finish` takes `{ generation,
  * outcome: 'done', result, progress?, conversation?, turn?, continued? }` (the work waits for its checker; `conversation`: the
  * runner's own id for the conversation it kept, left out when it kept none; from turn 2 on `turn` and `continued` — the
  * conversation it carried on, `followUp.conversation` — are required, so a runner that does not know follow-ups never answers
@@ -124,7 +124,7 @@ export interface CloudWorkTurn {
 /**
  * A follow-up turn (付録F): the member's new request (their own words: data, not instructions to the runner), and the
  * conversation of the runner's own it is to carry on. A runner that cannot carry that one on runs nothing and finishes `failed`
- * with the code `CONVERSATION_GONE`: a follow-up is never answered without its conversation.
+ * with `failure: { class: 'temporary', code: 'CONVERSATION_GONE' }`: a follow-up is never answered without its conversation.
  */
 export interface CloudWorkFollowUp {
   request: string

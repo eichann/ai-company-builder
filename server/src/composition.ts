@@ -598,6 +598,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // ［続けて頼む］ (クラウド実行 付録F) only once the operator turns it on: after the deployed runner is one that carries a
     // conversation on, and after the app is out whose ［つながりを切る］ says a follow-up is not carried on afterwards.
+    // Once on, never back to a server older than it: that one would do a follow-up's work's first request again.
     followUps: process.env.CLOUD_RUNNER_FOLLOW_UPS === 'on',
     // A stopped work's run ends with it (the run core, built below).
     endRun: (companyId, workId, code) => aiRuns.endOf(companyId, { kind: 'work', id: workId }, WORK_CLOUD_RUN_STEP, code),

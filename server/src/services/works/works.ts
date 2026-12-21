@@ -185,10 +185,10 @@ export function createWorkService(deps: WorkServiceDeps) {
     // Why the cloud did not take it: the requester's, and only while it still waits (a cloud fact, like `cloud`).
     const kept = own && row.state === 'waiting' ? row.cloudWait ?? null : null
     const cloudWait = kept === 'NOT_CONNECTED' && connectedSinceRefusal(row) ? null : kept
-    // Its run waits for a person, or nobody may read what it needs any more: its requester is told it will not start.
-    const blocked = !own || row.state !== 'waiting' ? null : ended(row) ? 'ended' as const : waitsForPerson(row) ? 'stuck' as const : cloud === null && !readAsAsked(row) ? 'unreadable' as const : null
-    const toCloud = own && mayMoveToCloud(row)
     const turn = row.turn ?? 1
+    // Its run waits for a person, or nobody may read what it needs any more: its requester is told it will not start.
+    const blocked = !own || row.state !== 'waiting' ? null : ended(row) ? 'ended' as const : turn > 1 && deps.followUps !== true ? 'followUpsOff' as const : waitsForPerson(row) ? 'stuck' as const : cloud === null && !readAsAsked(row) ? 'unreadable' as const : null
+    const toCloud = own && mayMoveToCloud(row)
     // What the cloud made, now or in a turn before: its requester's and its checker's, each only while they read every folder it
     // was made from now (the text may carry what those folders hold — Codex on the runner's works). The run read only what both
     // read (adapters/company-files.ts `runnerCompanyFiles`), so a private folder below those folders never reaches the checker.
@@ -235,6 +235,10 @@ export function createWorkService(deps: WorkServiceDeps) {
   function followUpOpen(row: WorkRow): boolean {
     return deps.followUps === true && workMoveAllowed('followUp', row.state) && (row.turn ?? 1) < WORK_TURNS_MAX && conversationOf(row) !== null && runnable(row)
   }
+
+  /** The member's runner says it can carry the conversation on now (false: it cannot; null: it does not say). */
+  const runnerKeeps = (row: WorkRow, conversation: string): Promise<boolean | null> =>
+    withTimeout(deps.handoff?.conversationKept?.(row.companyId, row.userId, row.id, conversation) ?? Promise.resolve(null), CONNECTED_WAIT_MS).catch(() => null)
 
   /** A run may start this work now: `runnable`, and a follow-up only while they are switched on and its conversation is kept. */
   const mayStart = (row: WorkRow) => runnable(row) && ((row.turn ?? 1) === 1 || (deps.followUps === true && !ended(row)))
@@ -642,6 +646,16 @@ export function createWorkService(deps: WorkServiceDeps) {
         // connect, so it is asked again only now and then (`cloudConnected` clears it at once when their settings show it).
         if (row.cloudWait === 'NOT_CONNECTED' && !connectedSinceRefusal(row) && Date.parse(row.updatedAt) + WORK_NOT_CONNECTED_RETRY_MS > clock.nowMs()) continue
         asked += 1
+        // A follow-up only to a runner that says, now, that it can carry the conversation on (it may have been signed in another
+        // way, or be an older build, since the request was taken): one that cannot is never started.
+        const conversation = (row.turn ?? 1) > 1 ? conversationOf(row) : null
+        if (conversation !== null) {
+          const kept = await runnerKeeps(row, conversation)
+          const now = works.byId(companyId, row.id)
+          if (now?.version !== row.version || conversationOf(now) !== conversation) continue
+          if (kept === false) works.keepConversation(companyId, row.id, null, clock.now())
+          if (kept !== true) continue
+        }
         const offeredAtMs = clock.nowMs()
         let answer
         try {
@@ -808,14 +822,13 @@ export function createWorkService(deps: WorkServiceDeps) {
         if (version !== row.version) return CHANGED()
         if (!workMoveAllowed('followUp', row.state)) return NOT_NOW('followUp')
         if ((row.turn ?? 1) >= WORK_TURNS_MAX) return TOO_MANY_TURNS()
-        if (deps.followUps !== true) return FOLLOW_UP_CLOSED()
         const conversation = conversationOf(row)
         if (conversation === null) return CONVERSATION_ENDED()
         return followUpOpen(row) ? { ok: true, row, conversation } : FOLLOW_UP_CLOSED()
       }
       const before = askable()
       if (!before.ok) return before
-      const kept = await withTimeout(deps.handoff?.conversationKept?.(member.companyId, member.userId, workId, before.conversation) ?? Promise.resolve(null), CONNECTED_WAIT_MS).catch(() => null)
+      const kept = await runnerKeeps(before.row, before.conversation)
       const now = askable()
       if (!now.ok) return now
       if (now.conversation !== before.conversation) return CHANGED()

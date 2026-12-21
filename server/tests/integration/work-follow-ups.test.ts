@@ -166,6 +166,7 @@ describe('続けて頼めるのは、頼んだ本人が、確認待ちの、ク�
     await works.sweep(CO)
     expect(starter.asked).toEqual([])
     expect(works.runMayStart(CO, w.id)).toBe(false)
+    expect(ok(works.get(alice, w.id)).line).toContain('続けて頼んだ分は、今は始められません。')
     // Not even offered: the work is not marked as refused, minute after minute.
     expect(ok(works.get(alice, w.id)).version).toBe(asked.version)
     flags.followUps = true
@@ -434,6 +435,21 @@ describe('前のやりとりが残っていない仕事は、続けて頼めず�
     const pressed = followUp(alice, second)
     ok(works.stop(alice, second.id))
     expect(code(await pressed)).toBe('WORK_CHANGED')
+  })
+
+  it('頼みを受けたあと、始める前にも尋ねる。続けられなくなっていたら始めずに伝え、答えが無ければ待つ', async () => {
+    const w = await finishedWork()
+    ok(await followUp(alice, w))
+    starter.asked.length = 0
+    starter.kept = null
+    await works.sweep(CO)
+    expect(starter.asked).toEqual([])
+    expect(kept()).toHaveLength(1)
+    starter.kept = false
+    await works.sweep(CO)
+    expect(kept()).toEqual([])
+    starter.kept = true
+    await neverStarts(w.id)
   })
 
   it('引き受けた実行係が「もう無い」と返したら、何も動かさずにそう伝える', async () => {
