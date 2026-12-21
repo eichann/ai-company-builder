@@ -16,6 +16,9 @@ test('はっきりしない物だけが見えていて、空の1件を残した�
   await expect(proposals(f)).toHaveCount(3)
   // The AI called this one clear; its day has passed, and the screen saw that by itself.
   await expect(proposals(f).filter({ hasText: '倉庫の鍵' })).toContainText('返事の期限が過ぎている')
+  // Nothing the person has not looked at goes with the one OK.
+  await expect(go(f)).toHaveText('7件を決める（3件はまだ）')
+  await f.getByLabel('倉庫の鍵を入れる').check()
   await expect(go(f)).toHaveText('8件を決める（2件はまだ）')
   await put(f, '行事の知らせと部屋の受け持つ係', '広報係')
   await expect(go(f)).toHaveText('9件を決める（1件はまだ）')

@@ -5,10 +5,11 @@ window.voices = (() => {
     category: { request: '要望', trouble: '困りごと', question: '質問', praise: 'よかった声' },
     section: { facility: '設備係', operation: '業務係', welfare: '厚生係', publicity: '広報係' },
   }
+  const listed = options => Object.entries(options).map(([value, label]) => ({ value, label }))
   /** 人が決める3つの欄。AI の案は、頭に ai_ を付けた別の欄にある。 */
   const FIELDS = [
-    { key: 'category', label: '分け方', kind: 'choice', options: OPTIONS.category },
-    { key: 'section', label: '受け持つ係', kind: 'choice', options: OPTIONS.section },
+    { key: 'category', label: '分け方', kind: 'choice', options: listed(OPTIONS.category) },
+    { key: 'section', label: '受け持つ係', kind: 'choice', options: listed(OPTIONS.section) },
     { key: 'due', label: '返事の期限', kind: 'date' },
   ]
   const has = (options, value) => Object.prototype.hasOwnProperty.call(options, value)
@@ -16,10 +17,10 @@ window.voices = (() => {
   /** 見てほしい訳。空の並びなら、はっきりしている。today は YYYY-MM-DD。 */
   function reasonsToLook(voice, today) {
     const f = voice.fields
-    const found = FIELDS.flatMap(({ key, label, options }) => {
+    const found = FIELDS.flatMap(({ key, label }) => {
       const value = f[`ai_${key}`]
       if (!value) return [`${label}が空`]
-      if (options && !has(options, value)) return [`${label}が一覧にない`]
+      if (OPTIONS[key] && !has(OPTIONS[key], value)) return [`${label}が一覧にない`]
       return key === 'due' && value < today ? [`${label}が過ぎている`] : []
     })
     return f.ai_unclear ? [...found, f.ai_unclear] : found

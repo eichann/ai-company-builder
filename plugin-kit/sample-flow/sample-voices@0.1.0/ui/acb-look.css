@@ -17,3 +17,6 @@
 /* .board { --acb-text: 18px; --acb-row: 3rem; } */
 /* The kit's older classes follow these values too, if you want it: */
 /* .acb-page { font-size: var(--acb-text); } .acb-card { border-color: var(--acb-line); border-radius: var(--acb-corner); background: var(--acb-ground); } */
+
+/* この画面の列の幅。声の本文と訳を読みやすく、短い欄は細く。 */
+.acb-ui-batch { --acb-col-acb-on: 3.5rem; --acb-col-acb-title: 7rem; --acb-col-category: 6rem; --acb-col-section: 6rem; --acb-col-due: 6rem; --acb-col-acb-why: 8rem; --acb-col-look: 11rem; --acb-col-body: 13rem; --acb-col-acb-state: 8rem; }

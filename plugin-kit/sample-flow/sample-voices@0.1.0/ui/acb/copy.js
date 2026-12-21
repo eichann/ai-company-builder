@@ -1,4 +1,4 @@
-/* acb-kit part: copy 1.0.0 needs base>=1.0 table>=1.3 parts.css>=1.4 sha256:be4860f82b537f312862ac765dca8b35eed546bf406dbad5f1937944ea6e68d6 */
+/* acb-kit part: copy 1.0.0 needs base>=1.0 table>=1.3 parts.css>=1.4 sha256:b08d672b9c98cf37d9aab3689b1995f5f9d26038241ee62ce5c20a47651b014c */
 // A button that copies a table's rows for a spreadsheet: those the table was given, in the order shown now, also the
 // ones not drawn. Files cannot be saved from a plugin's screen, so this is also the way to print or keep a list.
 //
@@ -19,7 +19,7 @@ window.acbUi.copy = (() => {
     const used = columns.filter(c => c.copy !== false && (typeof c.copy === 'function' || c.value))
     let marked = 0
     const words = text => {
-      if (!/^[\s\u200b\ufeff]*[=+\-@＝＋－＠−]/.test(text)) return { text }
+      if (!/^[\s\p{C}]*[=+\-@＝＋－＠−]/u.test(text)) return { text }
       marked++
       return { text: `'${text}` }
     }

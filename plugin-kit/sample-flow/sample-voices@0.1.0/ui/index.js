@@ -32,7 +32,9 @@ async function readAll(query, most = Infinity) {
 
 const plan = batch({
   label: 'AI が作った案', verb: '決める', empty: '確かめる案はありません。',
-  fields: FIELDS.map(f => ({ ...f, required: true })),
+  fields: FIELDS.map(f => ({ ...f, required: true, empty: '選ぶ' })),
+  // 見てほしい物は、人が直すか「入れる」に印を付けるまで決まらない。
+  hold: p => p.look.length > 0,
   // 見てほしい物を上に。はっきりしている物は、件数のボタンの下に閉じておく（一緒に決まる）。
   order: (p, { state }) => (state === 'refused' ? 0 : p.look.length ? 1 : 2),
   aside: { label: 'はっきりしている物', when: p => !p.look.length },
