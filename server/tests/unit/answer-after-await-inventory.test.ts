@@ -181,6 +181,9 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|checkPlace)\(/g)].length
     expect(awaited).toBeGreaterThan(0)
     expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write is followed by stillNow').toBe(awaited)
+    // A 業務の関数's run in the sandbox is awaited too: the grant and the membership asked again right after it.
+    expect(text('services/operations/compute-tools.ts')).toMatch(/await runCompute\([^\n]*\n\s*if \(!\(await scope\.stillNow\(\)\)\) return refused\(\)[\s\S]{0,200}scope\.holdsNow\(\)/)
+    expect(bridge).toMatch(/stillNow: \(\) => stillNow\(null\),\n\s*holdsNow: \(\) => holdsNow\(null\)/)
   })
 
   it('every record answer after an outside await reads the record again', () => {
@@ -318,7 +321,7 @@ describe('a check made before an await is asked again after it (authorization re
     // An approval request: the requester asked in the creating transaction — the token, the operation's own precheck
     const approvals = text('services/approvals.ts')
     // (the operation's own precheck: role, `who`, record), and the approver chosen again for the people as they are now.
-    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,120}if \(still\(\)\)[\s\S]{0,200}resolveApprover\(member, rule, place, [^\n]*\) !== approver[\s\S]{0,1600}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
+    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,120}if \(still\(\)\)[\s\S]{0,200}resolveApprover\(member, rule, place, [^\n]*\) !== approver[\s\S]{0,1800}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
     expect(text('services/plugins/plugin-operation-approvals.ts').match(/folder: place, still: \(\) => precheck\.now\?\.\(\) \?\? null/g)).toHaveLength(3)
     // 「同じ」: the person's standing asked again after the plugin's await, the record read and the meeting linked as they are now.
     expect(approvals).toMatch(/async sameAs\([\s\S]{0,3000}await deps\.plugin\([\s\S]{0,900}standing\(now, again\)[\s\S]{0,600}recordReader\(now,/)

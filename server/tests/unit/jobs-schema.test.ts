@@ -20,6 +20,8 @@ const JOB = `job.${'1'.repeat(32)}`
 const NEW_TABLES = ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_settings']
 /** Tables later builds add (each its own additive `CREATE TABLE IF NOT EXISTS`): expected beside the job tables. */
 const LATER_TABLES = [
+  // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
+  'compute_confirmations',
   // google-drive.md "Picker and its token": the one-time pick tickets.
   'google_drive_pick_tickets',
   // google-drive.md "Continuing a document people edited": what the AI read, and an overwrite waiting for the member's press.
