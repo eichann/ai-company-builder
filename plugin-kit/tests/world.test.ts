@@ -7,6 +7,7 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { sampleDataProblems, typesWithCore } from '../src/sample-data'
 import { createWorld, type Actor } from '../src/world'
 
 const fresh = () => loadPlugin(SAMPLE_DIR, SAMPLE_DATA).world
@@ -70,4 +71,27 @@ test('a field marked `on_create: refuse` is never given when a record is made, e
   assert.equal(make(world, { confidence: 'a' }), 'ok')
   for (const confidence of ['a', null]) assert.equal(make(marked, { confidence }), 'FIELD_NOT_ON_CREATE')
   assert.equal(make(marked, {}), 'ok')
+})
+
+test('movedDaysAgo の記録は、見本を開いた時からその日数だけ前に動き、一覧では新しい順に並ぶ', () => {
+  const { check, data } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const records = data.records.map(r => (r.id === 'deal-000001' ? { ...r, movedDaysAgo: 30 } : r.id === 'deal-000002' ? { ...r, movedDaysAgo: 3 } : r))
+  const w = createWorld({ manifest: check.manifest!, types: typesWithCore(check.types), data: { ...data, records }, now: () => '2027-01-31T00:00:00.000Z' })
+  const r = w.query(w.memberOf('u-tamura')!, { type: 'deal' })
+  assert.ok(r.ok)
+  assert.deepEqual(r.value.records.map(x => [x.id, x.updatedAt.slice(0, 10)]), [['deal-000003', '2027-01-31'], ['deal-000002', '2027-01-28'], ['deal-000001', '2027-01-01']])
+})
+
+test('下見の会社の「いま」は開いた時の時刻（決まった日付ではない）', () => {
+  const w = fresh()
+  const r = w.query(w.memberOf('u-tamura')!, { type: 'deal' })
+  assert.ok(r.ok)
+  assert.ok(Math.abs(Date.now() - Date.parse(r.value.records[0].updatedAt)) < 60_000)
+})
+
+test('movedDaysAgo が日数でなければ、見本データの直すところになる', () => {
+  const { check, data } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const problems = (movedDaysAgo: unknown) => sampleDataProblems({ ...data, records: [{ ...data.records[0], movedDaysAgo: movedDaysAgo as number }] }, check.manifest!, typesWithCore(check.types)).filter(p => p.includes('movedDaysAgo'))
+  assert.equal(problems(0).length, 0)
+  for (const bad of [-1, 1.5, '30', 1e9]) assert.equal(problems(bad).length, 1, String(bad))
 })
