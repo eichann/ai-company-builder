@@ -49,6 +49,10 @@ export interface RealWorldOptions {
   log?: (line: string) => void
 }
 
+/** The temporary folders of this process's test companies: gone with it, a signal's stop included (after its servers, processes.ts). */
+const ownHomes = new Set<string>()
+process.on('exit', () => { for (const d of ownHomes) rmSync(d, { recursive: true, force: true, maxRetries: 3 }) })
+
 export interface RealWorld {
   base: string
   companyId: string
@@ -97,6 +101,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const versionDirs = [opts.pluginDir, ...(opts.otherVersionDirs ?? [])].map(d => resolve(d))
 
   const home = opts.home ? resolve(opts.home) : mkdtempSync(join(tmpdir(), 'acb-kit-real-'))
+  if (!opts.home) ownHomes.add(home)
   const dirs = { data: join(home, 'data'), saved: join(home, 'data-start'), shelf: join(home, 'shelf'), secrets: join(home, 'secrets') }
   const kekFile = join(dirs.secrets, 'kek')
   const seedFile = join(dirs.secrets, 'sink-seed.json')
