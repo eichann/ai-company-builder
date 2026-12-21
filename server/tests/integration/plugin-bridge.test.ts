@@ -597,6 +597,7 @@ async function markNotOnCreate(company: string, field: string): Promise<void> {
   records.insertTypeVersion({ name: 'deal', version: next.version, definition: canonicalTypeJson(next), source: 'plugin', commitSha: null, createdAt: ts() })
 }
 
+// The gate: server/src/services/record-engine/create.ts
 describe('作る時に入れられない欄（on_create: refuse）は、どの入口から作っても断る', () => {
   const deals = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n as number
   const body = (fields: Json) => ({ type: 'deal', title: '作る時の欄', folder: '企画部', fields: { assignee: member.userId, ...fields } })

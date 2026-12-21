@@ -1,3 +1,4 @@
+// これを外すと起きる事故：後から決まった人だけが入れるはずの欄（決めた人・承認した日など）に、記録を作る人が最初から値を入れてしまい、決まりを通っていない記録が残る（#1417）
 /** Creating a record that lives on the server (records.md "The state engine"). */
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
