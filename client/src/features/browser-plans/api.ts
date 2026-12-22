@@ -47,7 +47,7 @@ export function getBrowserInspection(companyId: string, planId: string, reads: B
 /** Reading a write card main holds in memory for the signed-in member (`browserLines:writeCard`). */
 export type BrowserWriteReads = ElectronPort<'getBrowserWriteCard'>
 /** ［確かめた］ (a person's value) and ［済んでいた］［されていなかった］: the member's own answers. */
-export type BrowserWriteAnswers = ElectronPort<'confirmBrowserWriteValue' | 'confirmBrowserWrite' | 'allowBrowserWrite'>
+export type BrowserWriteAnswers = ElectronPort<'confirmBrowserWriteValue' | 'confirmBrowserWrite' | 'allowBrowserWrite' | 'pressBrowserWrite'>
 /** ［そのまま進める］／［やめる］ on a stopped card: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
 export type BrowserStopDecisions = ElectronPort<'decideBrowserStop'>
 /** ［任せる］: the app writes the plan to the site; ［やめる］ (a write run's card): it does not. */
@@ -68,6 +68,11 @@ export function confirmBrowserWrite(companyId: string, cardId: string, result: '
 /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"). */
 export function allowBrowserWrite(companyId: string, cardId: string, allow: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
   return answers.allowBrowserWrite(companyId, cardId, allow)
+}
+
+/** ［申請する］ (true) or ［やめる］ (false) for a write the person sends from ACB, naming the registration the card showed. */
+export function pressBrowserWrite(companyId: string, cardId: string, seq: number, pressed: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
+  return answers.pressBrowserWrite(companyId, cardId, seq, pressed)
 }
 
 export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop', decisions: BrowserStopDecisions = window.electronAPI) {

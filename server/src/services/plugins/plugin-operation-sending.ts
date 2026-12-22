@@ -80,7 +80,7 @@ export function createOperationSending(
    */
   async function sendAndSettle(
     member: Member, actor: OperationActor, plugin: ActivePlugin, op: PluginOperationRow, acbFields: Record<string, AcbValue>,
-    precheck: Precheck, unmet: () => Refusal | null, ledger: { action: string; note: string; decision: boolean },
+    precheck: Precheck, unmet: () => Refusal | null, ledger: { action: string; note: string; decision: boolean; restsOn?: () => { actor: Member; meetingId: string } | null },
   ): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(member.companyId).plugins
     const written = JSON.parse(op.written) as Record<string, string>
@@ -106,6 +106,8 @@ export function createOperationSending(
       recordId, type: plugin.manifest.objects[op.object].recordType as string, folder: null, title: null,
       audience: pluginAudience(companyData.forCompany(member.companyId), plugin.pluginId),
       fields: acbFields as Record<string, LedgerValue>, links: {}, action: ledger.action, source: plugin.pluginId, note: ledger.note, decision: ledger.decision,
+      // The meeting it rests on, with the member as they are now (the write was awaited); the writer judges it.
+      ...(ledger.decision && ledger.restsOn ? { restsOn: ledger.restsOn() ?? undefined } : {}),
       expectedVersion: current.version,
       actor: { ...actorOf(op, actor.kind === 'human' ? actor.proposedBy ?? null : null), source: actor.kind === 'ai' ? actor.source ?? null : null, via: actor.kind === 'human' ? actor.via ?? null : null },
       receipt: receiptFor(plugin, op, externalId, wire.updatedAtOf(r.body)),

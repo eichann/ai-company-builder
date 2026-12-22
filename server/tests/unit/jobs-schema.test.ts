@@ -109,6 +109,8 @@ const LATER_TABLES = [
   'browser_frame_refusal_checks',
   // browser design 12-22 §2 (`confirm: person`): a held write registered for the person's press.
   'browser_frame_presses',
+  // 申請の1回の土台 (shared/core/browser-request.ts): one application as one operation.
+  'browser_requests',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.
@@ -168,6 +170,9 @@ const LATER_TABLES = [
   'plugin_money_batches',
   // A plugin type's `unique` keys (shared/core/type-create.ts), one per type, key and values.
   'record_unique_keys',
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
+  'sheet_destinations',
+  'sheet_copies',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

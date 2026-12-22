@@ -77,6 +77,7 @@ import { withoutSteerParts } from '../queuedSends'
 import { isAutomaticConsultation } from '../automaticConsultationsStore'
 import { useAuthStore } from '../../../stores/authStore'
 import { relayMarkOfId, type RelayOffer } from '../../../../shared/relay'
+import { withQuote } from '../composerQuote'
 
 // Shown only now and then (sends while the AI works, ⌘F): loaded when first needed, not at start (the startup bundle's
 // budget, testing.md). The long-consultation line stays: arriving late it would move a restored conversation's view.
@@ -176,6 +177,8 @@ export type ChatInputRequest =
   | { kind: 'insertText'; text: string }
   /** chat.openAbout: the composer takes the focus (nothing is sent). */
   | { kind: 'focusInput' }
+  /** chat.openAbout with a quote (a plugin screen's consult.open): put above the person's words, nothing sent. */
+  | { kind: 'insertQuote'; quote: { source: string; text: string } }
   /** chat.openConsultation with a message: that message is brought into view (a card 「頼んだこと」 opened). */
   | { kind: 'revealMessage'; messageId: string }
   /** 「AI に直してもらう」: `message` sent into this tab's consultation (kept, `appSent`); `answer` gets the reply when that turn ends. */
@@ -742,6 +745,13 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       onInputRequestConsumed?.()
       const { messageId } = inputRequest
       setReveal(r => ({ messageId, seq: (r?.seq ?? 0) + 1 }))
+      return
+    }
+    if (inputRequest?.kind === 'insertQuote') {
+      // After the saved conversation is back (its draft restored), so the quote goes above that draft, not under a restore.
+      if (!isShown || !historyReadyRef.current) return
+      const api = chatInputApiRef.current
+      if (api?.replaceText(withQuote(inputRequest.quote, api.getValue()))) onInputRequestConsumed?.()
       return
     }
     if (isShown && inputRequest?.kind === 'insertText') {
