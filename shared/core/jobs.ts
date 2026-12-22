@@ -1422,6 +1422,12 @@ export function occurrenceTaskId(occurrenceId: string): string {
   return `task-${occurrenceId.slice(4)}`
 }
 
+/** Schema 7's record of an occurrence (きっかけ ③a): its type's, its id from the occurrence's — one occurrence, one record. */
+export function occurrenceRecordId(type: string, occurrenceId: string): string {
+  if (!OCCURRENCE_ID_RE.test(occurrenceId) || !ONTOLOGY_NAME_RE.test(type)) throw new Error('occurrenceRecordId: not an occurrence id or a type')
+  return `${type}-${occurrenceId.slice(4)}`
+}
+
 /**
  * The step name of a PC job's run (`ai_runs.step`, placement `a`, B PR 5a): claimed by the responsible
  * person's app through `POST /job-run-claims`, never through the record claim.

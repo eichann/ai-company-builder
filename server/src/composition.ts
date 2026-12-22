@@ -584,6 +584,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     occurrenceRetry: (member, occ) => jobRetry.viewFor(member, occ),
     // Event-triggered jobs (jobs.md): the states a business plugin runs as 「AI の番」 (never a trigger's); built below.
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
+    // Schema 7 (きっかけ ③a): a business plugin's type now, for a job that makes its records; built below.
+    typeRunning: (companyId, type) => plugins.typeRunning(companyId, type),
   })
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
@@ -1126,6 +1128,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     meetingsRunFor: (companyId, userId, jobId) => !jobStopsFor('meetings')(companyId, userId, jobId),
     tasksStopFor: jobStopsFor('tasks'),
+    // Schema 7 (きっかけ ③a): the job's record, made by the record engine as its responsible person.
+    jobRecords: {
+      memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+      typeRunning: (companyId, type) => plugins.typeRunning(companyId, type),
+      create: (...a) => recordEngine.create(...a),
+    },
   })
 
   // クラウド実行 Level 1: a cloud job's due occurrence handed to its member's own runner (services/jobs/cloud-dispatch.ts).

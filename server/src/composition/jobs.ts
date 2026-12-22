@@ -52,6 +52,7 @@ export interface JobsWiringDeps<R extends { memberships: MembershipRepository }>
   occurrenceRetry: NonNullable<JobServiceDeps['occurrenceRetry']>
   /** Event-triggered jobs: a business plugin step's 「AI の番」 states (built later: the plugins' lane). */
   aiStepStates: NonNullable<JobServiceDeps['aiStepStates']>
+  typeRunning: JobServiceDeps['typeRunning']
   /** Member proposals: whether a folder exists and its sub-folders (the permission editor's, over the repositories). */
   placeExists: JobProposalDeps['placeExists']
   placeFolders: JobProposalDeps['placeFolders']
@@ -92,6 +93,7 @@ export function wireJobs<R extends { memberships: MembershipRepository }>(deps: 
     // 「もう一度」 on an owner / admin's occurrence view (jobs.md "「もう一度」"); bound late (built later).
     occurrenceRetry: deps.occurrenceRetry,
     aiStepStates: deps.aiStepStates,
+    typeRunning: deps.typeRunning,
   })
 
   // A member proposes a time job from the AI chat (jobs.md "Member proposals"): candidates, the submit, withdraw / return.
@@ -168,6 +170,7 @@ export interface JobOccurrencesWiringDeps {
   meetingsRunFor: NonNullable<JobOccurrenceDeps['meetingsRunFor']>
   /** F20: the job's やること does not run for its responsible person now (record-switch-work.ts). */
   tasksStopFor: NonNullable<JobOccurrenceDeps['tasksStopFor']>
+  jobRecords: JobOccurrenceDeps['jobRecords']
 }
 
 export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
@@ -188,6 +191,7 @@ export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
     aiStepStates: deps.aiStepStates,
     meetingsRunFor: deps.meetingsRunFor,
     tasksStopFor: deps.tasksStopFor,
+    jobRecords: deps.jobRecords,
     // The set watch (4b-4 PR2): a meeting's 「議事録を確認する」 is told by its id, the one minutes-review.ts gives it.
     minutesReviewId: meetingId => minutesReviewIdOf(sha256TokenDigest, meetingId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),

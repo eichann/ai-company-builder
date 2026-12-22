@@ -30,9 +30,10 @@
  *   transaction as the occurrence's change; their text is built when read (notifications.ts). No notice
  *   when it ran (D9).
  */
+import { createJobRecordMaker, type JobRecordDeps } from './job-records'
 import { addBusinessDays } from '../../shared/core/business-days'
 import {
-  JOB_ACTOR, JOB_ON_TIME_MS, JOB_PLACEMENTS, JOB_SERVER_STEP, isEventOccurrenceSlot, isRecordTrigger, isTimeTrigger, newOccurrenceId, occurrenceTaskId, storedJobDefinition,
+  JOB_ACTOR, JOB_ON_TIME_MS, JOB_PLACEMENTS, JOB_SERVER_STEP, isEventOccurrenceSlot, isRecordTrigger, isTimeTrigger, newOccurrenceId, occurrenceRecordId, occurrenceTaskId, storedJobDefinition,
   type JobDefinition, type JobDeliveryPlace, type JobOccurrenceState, type JobOutcomeCode,
 } from '../../shared/core/jobs'
 import { latestJobSlot } from '../../shared/core/job-schedule'
@@ -93,23 +94,12 @@ export interface JobOccurrenceDeps {
    */
   tasksStopFor?: (companyId: string, userId: string, jobId: string) => boolean
   /**
-   * Schema 7 (きっかけ ③a): make the job's record as its responsible person — the record engine's own create, as they could
-   * make it themselves now, with this run (its id in the ledger, so the row is never an event) — or say it was not made.
-   * Called inside the occurrence's transaction. Absent → never made.
+   * Schema 7 (きっかけ ③a): what makes the job's record as its responsible person — the record engine's own create, as they
+   * could make it themselves now, with this run (job-records.ts). Called inside the occurrence's transaction. Absent → never made.
    */
-  recordForRun?: (companyId: string, made: RecordForRun) => { ok: true; recordId: string } | { ok: false }
+  jobRecords?: JobRecordDeps<{ companyId: string; userId: string; role: Role }>
 }
 
-/** What a schema 7 occurrence makes (きっかけ ③a): `id` from the occurrence, so a second try never makes a second one. */
-export interface RecordForRun {
-  userId: string
-  type: string
-  folder: string
-  title: string
-  due: string | null
-  id: string
-  runId: string
-}
 
 /** Company time `YYYY-MM-DDTHH:MM` in `timeZone` → the UTC instant (ISO). Two passes settle a zone's offset. */
 export function companyTimeToUtc(local: string, timeZone: string): string {
@@ -185,6 +175,7 @@ function eventEndState(code: JobOutcomeCode): { to: JobOccurrenceState; notice: 
 }
 
 export function createJobOccurrences(deps: JobOccurrenceDeps) {
+  const recordForRun = deps.jobRecords ? createJobRecordMaker(deps.jobRecords) : null
   const { companyData, transactions, clock, ids } = deps
   const log = deps.log ?? logInfo
   // Event-triggered jobs (stage 4a, services/job-events.ts): the scan the clock runs, the checks before acting.
@@ -497,7 +488,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
           const run = definition.run
           const due = run.dueBusinessDays === null ? null : run.dueBusinessDays === 0 ? day : addBusinessDays(day, run.dueBusinessDays, deps.holidaysOf(companyId))
           openServerRun(handle, occ, definition.actingUser, runId, 'create_record', `${job.id}:${version.version}:${version.fingerprint}`, at)
-          const made = deps.recordForRun?.(companyId, {
+          const made = recordForRun?.(companyId, {
             userId: definition.actingUser, type: run.type, folder: run.folder, title: run.title, due, id: occurrenceRecordId(run.type, occ.id), runId,
           })
           // Rolled back whole (no run, no key, no record), then marked for a person below.

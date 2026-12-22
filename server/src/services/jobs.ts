@@ -20,7 +20,7 @@
  */
 import {
   JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
-  parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
+  jobRecordTypeProblem, parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
 } from '../../shared/core/jobs'
 import type { JobList, JobOccurrenceView, JobState, JobVersionView, JobView, JobWaiting } from '../../shared/types/jobs'
 import type { Clock, IdGenerator } from '../ports/clock'
@@ -37,7 +37,7 @@ import { nextJobSlot } from '../../shared/core/job-schedule'
 import { jobChainStopText } from '../../shared/core/job-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { companyNow } from './notifications'
-import { createJobEvents, eventShown, recordTriggerProblems, shownSlot, type AiStepStates } from './job-events'
+import { createJobEvents, eventShown, recordTriggerProblems, recordTypeNow, shownSlot, type AiStepStates } from './job-events'
 import { fieldsNow, setWatchSkillNames } from './job-set-watch'
 import { isMeetingPerson } from './meeting-people'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
@@ -58,6 +58,8 @@ const SKILL_MISSING = () => refuse('conflict', '会社のスキルが見つか�
 const SKILL_NOT_HERE = () => refuse('conflict', 'この会社は全社フォルダを使っていないため、手順には「会社の Skill」に公開された Skill を選んでください。', { code: 'JOB_SKILL_NOT_HERE' })
 const SHELF_NOT_HERE = () => refuse('conflict', 'この会社は全社フォルダを使っているため、手順には全社フォルダの .claude/skills/ にある Skill を選んでください。', { code: 'JOB_SKILL_NOT_HERE' })
 const SHELF_SKILL_MISSING = () => refuse('conflict', '手順の Skill が「会社の Skill」に見つかりません。公開されているか確かめてから、もう一度ためしてください。', { code: 'JOB_SKILL_MISSING' })
+/** Schema 7 (きっかけ ③a): its type is not a running business plugin's, or cannot carry the responsible person as its assignee. */
+const RECORD_TYPE_NOT_READY = () => refuse('conflict', 'この記録の種類は、いま定期の仕事では作れません。業務プラグインが動いているか、担当（と期限）を入れられる種類かを確かめてください。', { code: 'JOB_RECORD_TYPE_NOT_READY' })
 const SKILL_CHANGED = () => refuse('conflict', '手順のスキルが、この版を作ったあとに変わりました。新しい版を作ってから承認してください。', { code: 'JOB_SKILL_CHANGED' })
 const NOT_RESPONSIBLE = () => refuse('forbidden', 'この定期の仕事を止められるのは、承認された版の責任者か管理者だけです。', { code: 'JOB_NOT_RESPONSIBLE' })
 const PAUSED_BY_OTHER = () => refuse('forbidden', '止めた本人か管理者だけが、この定期の仕事を再開できます。', { code: 'JOB_PAUSED_BY_OTHER' })
@@ -123,6 +125,8 @@ export interface JobServiceDeps {
    * Absent → every department Skill is missing.
    */
   departmentSkill?: (companyId: string, place: string, name: string) => Promise<{ tree: string; decision: string | null } | null>
+  /** Schema 7 (きっかけ ③a): whether a type is a business plugin's that runs now (plugins.ts `typeRunning`). Absent → none runs. */
+  typeRunning?: (companyId: string, type: string) => boolean
   /** Has the company the shared company folder? Without it a Skill is pinned from the Skill shelf (`shelfSkill`). */
   hasCompanyFolder: (companyId: string) => boolean
   /**
@@ -315,6 +319,19 @@ export function createJobService(deps: JobServiceDeps) {
     if (acting === null) return OWNER_NOT_MEMBER()
     if (!fitsRights(handle, acting, definition)) return GRANT_EXCEEDS()
     return ok(undefined)
+  }
+
+  /**
+   * What the run needs is there now: a schema 7 record's type a running business plugin's that can carry its assignee (and due),
+   * or the Skill a procedure pins (`skillPinned`). Asked when a version is saved, approved, accepted and resumed.
+   */
+  async function runNeedsHere(companyId: string, definition: JobDefinition): Promise<Outcome<void>> {
+    const run = definition.run
+    if (run.kind === 'operation' && run.operation === 'create_record') {
+      const def = recordTypeNow(companyData.forCompany(companyId), run.type)
+      return def && deps.typeRunning?.(companyId, run.type) === true && jobRecordTypeProblem(def, run) === null ? ok(undefined) : RECORD_TYPE_NOT_READY()
+    }
+    return skillPinned(companyId, definition)
   }
 
   async function skillPinned(companyId: string, definition: JobDefinition): Promise<Outcome<void>> {
@@ -789,7 +806,7 @@ export function createJobService(deps: JobServiceDeps) {
         if (isClosed(proposal)) return PROPOSAL_CLOSED()
         if (v.version !== found.job.latestVersion) return NOT_LATEST()
       }
-      const skill = await skillPinned(member.companyId, definition)
+      const skill = await runNeedsHere(member.companyId, definition)
       if (!skill.ok) return skill
       // Stage 4a: the trigger again (a business plugin installed since may run that state as the AI's turn, ⑧).
       const problems = triggerProblems(handle, definition, member)
@@ -866,7 +883,7 @@ export function createJobService(deps: JobServiceDeps) {
       if (wanted && b.place !== undefined && !place) return BAD_BODY('{ version, fingerprint?, place: { connector, kind, ref } }')
       if (wanted && !place) return PLACE_NEEDED()
       // What is accepted must still be what was pinned: a Skill deleted or changed since refuses it.
-      const skill = await skillPinned(member.companyId, definition)
+      const skill = await runNeedsHere(member.companyId, definition)
       if (!skill.ok) return skill
       const problems = triggerProblems(handle, definition, null)
       if (problems.length > 0) return TRIGGER_NOT_ALLOWED(problems)
@@ -941,7 +958,7 @@ export function createJobService(deps: JobServiceDeps) {
         // Rights and the Skill cannot be checked on a shape this server does not know: it stays paused here.
         const definition = definitionOf(approved)
         if (definition === null) return SCHEMA_UNKNOWN()
-        const skill = await skillPinned(member.companyId, definition)
+        const skill = await runNeedsHere(member.companyId, definition)
         if (!skill.ok) return skill
       }
       // Re-checked after the await (SERVERCORE-1, jobs.md "Resume checks again"): a stop that landed meanwhile — an
@@ -1153,7 +1170,7 @@ export function createJobService(deps: JobServiceDeps) {
       // An event job run by the PC (schema 3, stage 4b-1): its pinned Skill must still be what was pinned (the press
       // approves and accepts a new version of it) — read asynchronously, so everything that can change meanwhile is
       // checked again inside the write's transaction below (owner memo §6 「選び直しの残り」).
-      const skill = await skillPinned(member.companyId, pre.value.next)
+      const skill = await runNeedsHere(member.companyId, pre.value.next)
       if (!skill.ok) return skill
       const result = transactions.run((): Outcome<void> => {
         // Again, now: still the job's responsible person, not retired, the version shown, no draft waiting, the record
@@ -1219,7 +1236,7 @@ export function createJobService(deps: JobServiceDeps) {
       const acting = memberNow(roleOfNow, companyId, userId)
       return acting !== null && fitsRights(companyData.forCompany(companyId), acting, definition)
     },
-    skillStillPinned: (companyId: string, definition: JobDefinition) => skillPinned(companyId, definition),
+    skillStillPinned: (companyId: string, definition: JobDefinition) => runNeedsHere(companyId, definition),
     /**
      * Member proposals of a set watch (4b-4 PR6b): a definition built by the server, pinned and parsed as a save pins and
      * parses it (`definitionFrom`: the department Skills' trees and the run Skill's reasons read now, the responsible person a

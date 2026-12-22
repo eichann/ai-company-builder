@@ -84,6 +84,11 @@ class CursorMoved extends Error {
   constructor() { super('cursor moved'); this.name = 'CursorMoved' }
 }
 
+/** A type's definition now (the type file the company synced); null when there is none. */
+export function recordTypeNow(handle: CompanyData, type: string) {
+  return currentTypes(handle.records).get(type)?.definition ?? null
+}
+
 /** Whether `state` of `type` is the AI's turn now: an AI-only action starts there, or a business plugin's step runs there. */
 export function aiTurnState(handle: CompanyData, aiStepStates: AiStepStates | undefined, type: string, state: string | null): boolean {
   if (state === null) return false

@@ -522,6 +522,7 @@ export function createPluginService(deps: PluginServiceDeps) {
       return !shelf.stoppedNow(install.pluginId, install.version)
     },
 
+
     /** The installed business plugin a type is of, on or off; null when none on the shelf declares it. One type has one owner. */
     typeOwner(companyId: string, type: string): string | null {
       return companyData.forCompany(companyId).plugins.installs().find(i => {
