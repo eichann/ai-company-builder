@@ -1290,8 +1290,8 @@ export function createJobService(deps: JobServiceDeps) {
         handle.jobs.approve(id, row.version, row.fingerprint, by, now, job.state === 'draft' ? 'active' : job.state)
         if (liftsPause) handle.jobs.resume(id, { pausedReason: job.pausedReason, pausedBy: job.pausedBy, pausedAt: job.pausedAt, approvedVersion: row.version }, 'active', now)
         const state = (handle.jobs.find(id) as JobRow).state
-        // What still waits for the person before is never theirs to run any more: held now, rather than left to expire and
-        // tell them (and whoever chose them) that it did not run.
+        // What still waits for (or runs as) the person before is never theirs to run any more: held now — a run going on is
+        // ended, as a pause ends it — rather than left to expire and tell them (and whoever chose them) that it did not run.
         if (handedOver) deps.occurrenceHolds?.holdDue(companyId, id, 'JOB_VERSION_CHANGED')
         if (row.consentFingerprint !== job.acceptedConsent) {
           const inserted = handle.notifications.insert([{

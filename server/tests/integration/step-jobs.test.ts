@@ -221,13 +221,15 @@ describe('handing a timed step to someone else, and taking it away', () => {
     db.prepare('DELETE FROM ai_job_occurrences WHERE company_id = ? AND id = ?').run(CO, still)
   })
 
-  it('a pause the server made because of its person ends when someone else is chosen; a person\'s own pause stays', async () => {
+  it('a pause the server made because of its person ends when someone else is chosen; an admin\'s or a person\'s own pause stays', async () => {
     pause(jobId, 'OWNER_LEFT')
     expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-alice' })).body.data.state).toBe('active')
     expect(db.prepare('SELECT state, paused_reason FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, jobId)).toEqual({ state: 'active', paused_reason: null })
     pause(jobId, 'ADMIN')
     expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-bob' })).body.data.state).toBe('paused')
     expect(jobRow(jobId).state).toBe('paused')
+    pause(jobId, 'BY_RESPONSIBLE')
+    expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-alice' })).body.data.state).toBe('paused')
   })
 
   it('taking the person away holds what still waits', async () => {
