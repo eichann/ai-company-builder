@@ -11,13 +11,13 @@
  *   nothing.
  * - Each message is read with `parseBridgeMessage` (its shape, not the
  *   server's ops); refused ones are answered with the reason and go nowhere.
- *   `ui.*` ops are the core screen's (`open`); every other op goes to main
+ *   `ui.*` ops are the core screen's (`open`, `open_mail`); every other op goes to main
  *   (`call`), which adds the session — the frame never sees it.
  * - An op the app or the server does not have is told to the screen's place
  *   (`onMissing`), so the person reads that an update is needed.
  * - At most `maxInFlight` calls at once (`BUSY` beyond).
  */
-import { BRIDGE_ERROR, isAppOp, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, isAppOp, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 
 /** What the host needs of the frame's window: only `postMessage`. */
@@ -32,6 +32,11 @@ export interface BridgeHostDeps {
   call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
   /** `ui.open`: the core app opens it, only what the person may open. */
   open: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  /**
+   * `ui.open_mail`: ACB's own window for one of the member's mails, where only their press sends. Without it the screen is
+   * told the op is not here. The answer never says what the window found (the screen reads `records.mails` again).
+   */
+  openMail?: (target: BridgeOpenMailArgs) => void
   /**
    * `screen.context`: keep what the screen says it shows, for the consultation's next message. The answer is the same
    * whatever is kept (the screen never learns what the person can read: main checks that when it is used).
@@ -66,6 +71,12 @@ export function createBridgeHost(deps: BridgeHostDeps) {
     return { ok: true, data: { accepted: true } }
   }
 
+  function openMail(target: BridgeOpenMailArgs): PluginBridgeAnswer {
+    if (!deps.openMail) return { ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'not on this screen' } }
+    deps.openMail(target)
+    return { ok: true, data: null }
+  }
+
   async function onMessage(data: unknown): Promise<void> {
     const envelope = parseBridgeMessage(data)
     if (!envelope.ok) {
@@ -82,7 +93,8 @@ export function createBridgeHost(deps: BridgeHostDeps) {
       const { call } = envelope
       const answer = call.to === 'server' ? await deps.call(call.op, call.args)
         : call.op === 'ui.open' ? await deps.open(call.args)
-          : screenContext(call.args)
+          : call.op === 'ui.open_mail' ? openMail(call.args)
+            : screenContext(call.args)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
       reply(envelope.id, answer)
     } catch {

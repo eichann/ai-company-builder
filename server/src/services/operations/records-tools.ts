@@ -15,6 +15,8 @@ import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
+import type { OutboundMailView } from '../../../shared/types/outbound-mail'
+import type { ScreenMail } from '../../../shared/types/screen-mails'
 import type { Member } from '../access'
 import type { HeldInWrite } from '../../ports/transactions'
 import { ok, type Outcome, type Refusal } from '../outcome'
@@ -55,6 +57,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: ApprovalView }>>
+  /** The member's own mails about a まとまり they read (services/mail/outbound-mail.ts `ownMailsAbout`): drafts and sent, never thrown away. */
+  mailsAbout(member: Member, recordId: string): OutboundMailView[]
 }
 
 /** What a plugin is granted: its package's declarations, and the types and fields it hands this entrance. */
@@ -86,6 +90,16 @@ export interface RecordsScope {
 }
 
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
+/**
+ * A mail as a screen gets it (v3 段15), field by field: what showing it needs, never what sending needs (the content's
+ * hash, the From, the addresses) nor what the AI looked up. A field added to the mail's view is not handed on by itself.
+ */
+const screenMail = (m: OutboundMailView): ScreenMail => ({
+  id: m.id, state: m.state, channel: m.channel, subject: m.subject, body: m.body,
+  to: m.to.map(r => ({ name: r.name })), ccCount: m.cc.length,
+  attachments: (m.attachments ?? []).map(a => ({ name: a.name, size: a.size, bytesDeleted: a.bytesDeleted })),
+  sentAt: m.sentAt, updatedAt: m.updatedAt, lastChangedBy: m.lastChangedBy,
+})
 /** Ids asked per query when looking for names (the records query's `in` takes 50). */
 const NAMES_PER_QUERY = 50
 
@@ -238,6 +252,14 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     roles() {
       const { companyId, userId } = caller.member
       return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, plugin.id, r, userId)) })
+    },
+    // The member's own mails about a record of the scope: only to a plugin one of whose steps drafts mail (`outbound_draft`),
+    // reading back what such a step makes. Read with no await between the record's check and the answer.
+    mails(recordId) {
+      if (!Object.values(plugin.manifest.steps).some(s => s.tools.includes('outbound_draft'))) return refused()
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      return ok({ mails: deps.mailsAbout(caller.member, detail.record.id).map(screenMail) })
     },
   }
   const act: DeclaredActionTools = {

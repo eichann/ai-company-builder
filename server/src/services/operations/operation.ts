@@ -25,6 +25,7 @@ import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugins'
 import type { ConnectorRole } from '../../../shared/core/connector-roles'
 import type { DoorMailMessages, DoorMailThread } from '../../../shared/types/door-mail'
+import type { ScreenMails } from '../../../shared/types/screen-mails'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
@@ -64,6 +65,8 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** The caller's own mails (drafts and sent) about a record of the scope, as a screen gets them; only to a plugin whose steps draft mail. */
+  mails(recordId: string): Outcome<ScreenMails>
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */

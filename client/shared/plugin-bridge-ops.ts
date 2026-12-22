@@ -23,7 +23,7 @@ export const APP_UI_VERSION = 1
  * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
  * which does not know it, and show 「使えません」).
  */
-export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context'] as const
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'ui.open_mail'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
 /** The app's own ops, known or not: a later app's `ui.` op is not the server's to answer. */
 export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op === 'screen.context')
@@ -47,11 +47,20 @@ export type BridgeUiOpenArgs =
   | { target: 'file'; path: string }
   | { target: 'consultation'; recordId: string }
 
-/** A call as read: one for the server (its op's name and arguments not looked into), `ui.open`, or `screen.context`. */
+/**
+ * `ui.open_mail` (v3 段15): open one of the member's mails (`records.mails`' id) in ACB's own window — the inbox's card,
+ * where only the member's press sends. The app opens it and says nothing back of it: the card reads the mail with the
+ * member's own session, and whether it went is not the screen's to hear (it reads `records.mails` again).
+ */
+export interface BridgeOpenMailArgs { recordId: string }
+const MAIL_RECORD_PREFIX = 'outbound_message-'
+
+/** A call as read: one for the server (its op's name and arguments not looked into), or one of the app's own. */
 export type BridgeCall =
   | { to: 'server'; op: string; args: Record<string, unknown> }
   | { to: 'app'; op: 'ui.open'; args: BridgeUiOpenArgs }
   | { to: 'app'; op: 'screen.context'; args: BridgeScreenContext }
+  | { to: 'app'; op: 'ui.open_mail'; args: BridgeOpenMailArgs }
 
 /** What a call answers (main → renderer → frame, with the frame's `id` added). */
 export type PluginBridgeAnswer =
@@ -89,6 +98,13 @@ function uiOpenArgs(a: Record<string, unknown>): Parsed<BridgeUiOpenArgs> {
     return { ok: true, value: { target: 'file', path: a.path } }
   }
   return { ok: false, error: 'target' }
+}
+
+function openMailArgs(a: Record<string, unknown>): Parsed<BridgeOpenMailArgs> {
+  const extra = extraKeys(a, ['recordId'])
+  if (extra) return { ok: false, error: extra }
+  if (!isRecordId(a.recordId) || !a.recordId.startsWith(MAIL_RECORD_PREFIX)) return { ok: false, error: 'recordId' }
+  return { ok: true, value: { recordId: a.recordId } }
 }
 
 /** `screen.context`'s arguments, exactly (also main's check of what the renderer hands the consultation). */
@@ -155,6 +171,10 @@ export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> 
   if (op === 'screen.context') {
     const sc = parseScreenContext(a)
     return sc.ok ? { ok: true, value: { to: 'app', op, args: sc.value } } : sc
+  }
+  if (op === 'ui.open_mail') {
+    const m = openMailArgs(a)
+    return m.ok ? { ok: true, value: { to: 'app', op, args: m.value } } : m
   }
   if (op !== 'ui.open') return { ok: true, value: { to: 'server', op, args: a } }
   const ui = uiOpenArgs(a)

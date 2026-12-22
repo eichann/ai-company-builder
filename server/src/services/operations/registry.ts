@@ -23,5 +23,6 @@ import runsStart from './runs-start'
 import runsList from './runs-list'
 import mailMessages from './mail-messages'
 import mailThread from './mail-thread'
+import recordsMails from './records-mails'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList, recordsMails]

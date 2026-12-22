@@ -564,6 +564,22 @@ describe('outbound mail', () => {
     expect((await person('m-sato', 'POST', `/outbound/${d.id}/discard`, {})).body.data.draft.state).toBe('discarded')
   })
 
+  it('a plugin screen\'s mails about the deal (v3 段15): its author\'s own, sent or a draft, never one thrown away or a colleague\'s', async () => {
+    const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
+    const tanaka = { companyId: CO, userId: 'm-tanaka', role: 'member' }
+    const discarded = (db.prepare("SELECT r.id FROM records r JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id WHERE r.company_id = ? AND r.type = 'outbound_message' AND s.state = 'discarded'").all(CO) as Json[]).map(r => r.id)
+    expect(discarded.length).toBeGreaterThan(0)
+    const mine = services.outboundMail.ownMailsAbout(sato, bundleId)
+    expect(mine.map((m: Json) => m.id)).toContain(draft.id)
+    expect(mine.find((m: Json) => m.id === draft.id).state).toBe('sent')
+    expect(mine.some((m: Json) => discarded.includes(m.id))).toBe(false)
+    // A colleague who reads the deal and the sent mail does not get it here: the screen lists its author's alone.
+    expect((await person('m-tanaka', 'GET', `/outbound/${draft.id}`)).status).toBe(200)
+    expect(services.outboundMail.ownMailsAbout(tanaka, bundleId)).toEqual([])
+    // Only mails whose まとまり it is: the meeting is not one.
+    expect(services.outboundMail.ownMailsAbout(sato, meetingId)).toEqual([])
+  })
+
   it('the meeting\'s mail is made once: reading again with the same subject returns the earlier one; another subject is a new draft', async () => {
     const to = [pick(recipients, 'calendar', GOOGLE_SEED.customerSuzuki).ref]
     const before = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'outbound_message'").get(CO) as Json).n

@@ -36,9 +36,10 @@ export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.nam
 export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
 /**
  * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
- * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`).
+ * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`), and
+ * the member's own mails about a record (`records.mails`, v3 段15; ACB's window opens one: the app's `ui.open_mail`).
  */
-export const PLUGIN_BRIDGE_V4_OPS = ['runs.start', 'runs.list'] as const
+export const PLUGIN_BRIDGE_V4_OPS = ['runs.start', 'runs.list', 'records.mails'] as const
 /**
  * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen
  * itself; an older one would pass the server's answer to the screen as it is (the door refuses runs to such a screen).

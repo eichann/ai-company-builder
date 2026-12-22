@@ -7,6 +7,7 @@ import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { callPluginBridge, type PluginBridgePort } from '../api'
 import { createBridgeHost, type BridgeHost, type MissingOp } from '../bridge-host'
 import { screenGone, screenSaid } from '../../../shared/lib/screenContext'
+import { runCommand } from '../../../shared/commands/commands'
 
 interface Props {
   companyId: string
@@ -72,6 +73,8 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
           return callPluginBridge(now.companyId, now.plugin, op, args, now.port)
         },
         open: target => latest.current.onOpen(target),
+        // ACB's own window for the member's mail (the inbox's card): it reads the mail with their session, and only their press sends.
+        openMail: ({ recordId }) => { void runCommand('card.open', { kind: 'mail', id: recordId }).catch(() => {}) },
         screenContext: said => {
           const now = latest.current
           screenSaid(sayer, {

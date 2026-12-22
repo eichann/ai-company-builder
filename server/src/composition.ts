@@ -1096,6 +1096,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
       requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      // v3 段15: the member's own mails about a まとまり a plugin screen reads (outbound mail's own rule of whose they are).
+      mailsAbout: (m, recordId) => outboundMail.ownMailsAbout(m, recordId),
       // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
       compute: quickJsSandbox,
       confirmations: sqliteComputeConfirmations(conn),

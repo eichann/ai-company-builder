@@ -359,6 +359,20 @@ compute:
 - 質問に答えられるのは、その回を始めた本人だけです。AI が自分の質問に答えることはありません。メールを読む手順の回は、画面には始まりと終わりだけが見えます。
 - 下見（preview・test-ui・デモ）には相談がないので、`runs.*` はいつも断ります。テスト会社（`acb-kit test`）とアプリで確かめてください。
 
+## AI が用意したメールを見せて、ACB の窓で送ってもらう（橋の4版・ui.bridge: 4）
+
+`acb.call('records.mails', { recordId })` は、その記録（案件など）について、**その人の**メール（AI が用意した下書きと、送った物。捨てた物は除く）を、
+新しい順に20件まで返します。`{ mails: [{ id, state, channel, subject, body, to: [{ name }], ccCount, attachments: [{ name, size, bytesDeleted }], sentAt, updatedAt, lastChangedBy }] }`。
+
+- 読めるのは、手順のどれかが道具 `outbound_draft`（メールの下書きを作る）を持つプラグインの画面だけです。ほかの画面からは断ります。
+- 宛先は名前だけです。メールアドレス・送る時の印・AI が調べたことは渡しません。同僚のメールは入りません。
+- 画面からは送れません。送るのは ACB の窓で、その人が押します。窓を開くには、アプリの操作 `ui.open_mail` を使います（あいさつの
+  `appOps` に入っている時だけ。入っていない古いアプリでは、`ui.open { target: 'record' }` で案件を開いてください）。
+
+| 操作 | 引数 | できること |
+|---|---|---|
+| `ui.open_mail` | `{ recordId }`（`records.mails` の `id`） | そのメールを ACB の窓（受け箱の［確かめて送る…］と同じカード）で開く。答えはいつも同じで、送ったかどうかは返りません（`records.mails` を読み直してください） |
+
 ## サーバーが守ること・守らないこと
 
 本物のサーバーで試した結果です（`sample-approval/` の見本。`tests/server-guards.test.ts` が毎回試し、結果が変わるとこの表も直すまで落ちます）。
