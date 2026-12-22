@@ -479,6 +479,14 @@ const ARG = (max: number, required = true, pattern?: string): FieldSpec => ({ ty
  * version is given to them when the app ships them (stream B), and the server's door then lists them
  * (shared/types/operations-contract.json). Every op returns at once: none waits for the AI. `by`: who may call it
  * (`runs.say` and `runs.resume` are the core's only and so not here: a screen's call is no proof of the person's will).
+ *
+ * Where a run is held decides who answers (係 B 12/22): a run the server holds (an automatic run, `ai_runs`) is answered
+ * by the server; a person's step started from a screen runs as the person's consultation on their own PC, and their
+ * app holds it — it answers `runs.events` / `runs.answer` / `runs.stop` from what it holds, and writes the "server"
+ * kinds (run_started, answered, run_stopped, the end) from the consultation's own state. Either way `runs.start` and
+ * `runs.list` go through the server's door (the screen's own plugin's step, a record it is handed and the person reads
+ * now, the person's own runs), and the app asks the door again before it hands a run's events or takes an answer.
+ * `where` names the side for a run the server holds.
  * Refusals (`refusals`): the bridge's one `PLUGIN_BRIDGE_REFUSED` for anything out of reach (a record the person does
  * not read, a step not declared for the record's type and state, a run that is not theirs, arguments not of this
  * shape), `RUN_NOT_WAITING` for an answer to a wait that is closed or not the open one, `BAD_REQUEST` for an answer
