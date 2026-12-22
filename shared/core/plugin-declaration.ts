@@ -10,6 +10,7 @@ import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from
 import type { PluginBrowser } from './plugin-browser-declaration'
 import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
+import type { PluginSheet } from './plugin-sheets-declaration'
 import type { JobMissed, PluginStepWhen } from './triggers'
 
 /**
@@ -618,6 +619,11 @@ export interface PluginStepCommon {
    */
   actions?: string[]
   creates?: string[]
+  /**
+   * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
+   * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
+   */
+  browserSkills?: string[]
 }
 
 /**
@@ -749,6 +755,8 @@ export interface PluginManifest {
   hands?: PluginHands
   /** Contract 2, business plugins: its 業務の関数 by name (plugin-compute-declaration.ts). Absent: not written. */
   compute?: Record<string, PluginCompute>
+  /** Contract 2, business plugins: the sheets the core copies records into (plugin-sheets-declaration.ts). Absent: not written. */
+  sheets?: Record<string, PluginSheet>
 }
 
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }

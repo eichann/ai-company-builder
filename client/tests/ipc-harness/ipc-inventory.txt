@@ -83,6 +83,7 @@ contract.invoke browserLines:card
 contract.invoke browserLines:confirmValue
 contract.invoke browserLines:confirmWrite
 contract.invoke browserLines:decide
+contract.invoke browserLines:pressWrite
 contract.invoke browserLines:runWrite
 contract.invoke browserLines:writeCard
 contract.invoke browserPlans:cancel
@@ -160,6 +161,8 @@ contract.invoke docView:reload
 contract.invoke docView:review
 contract.invoke docView:setBounds
 contract.invoke docView:setZoom
+contract.invoke documents:rewriteParagraph
+contract.invoke documents:undoParagraph
 contract.invoke editor:backupBeforeOverwrite
 contract.invoke editor:backupEdits
 contract.invoke editor:saveImage
@@ -797,6 +800,7 @@ contract.type ElectronAPI.pauseJob = pauseJob: Invoke<'jobs:pause'>
 contract.type ElectronAPI.placeAskedSkill = placeAskedSkill: Invoke<'skillAsk:place'>
 contract.type ElectronAPI.playDocViewDriveVideo = playDocViewDriveVideo: Invoke<'docView:playDriveVideo'>
 contract.type ElectronAPI.playDocViewLinkedVideo = playDocViewLinkedVideo: Invoke<'docView:playLinkedVideo'>
+contract.type ElectronAPI.pressBrowserWrite = pressBrowserWrite: Invoke<'browserLines:pressWrite'>
 contract.type ElectronAPI.pressMeetingFindings = pressMeetingFindings: Invoke<'minutes:pressFindings'>
 contract.type ElectronAPI.pressRelayCard = pressRelayCard: Invoke<'relay:press'>
 contract.type ElectronAPI.pressTomariFinish = pressTomariFinish: Invoke<'tomari:finish'>
@@ -845,6 +849,7 @@ contract.type ElectronAPI.retryJobOccurrence = retryJobOccurrence: Invoke<'jobs:
 contract.type ElectronAPI.retryTaskRun = retryTaskRun: Invoke<'tasks:retryRun'>
 contract.type ElectronAPI.reviseJobCandidate = reviseJobCandidate: Invoke<'jobProposals:revise'>
 contract.type ElectronAPI.rewatchJob = rewatchJob: Invoke<'jobs:rewatch'>
+contract.type ElectronAPI.rewriteParagraph = rewriteParagraph: Invoke<'documents:rewriteParagraph'>
 contract.type ElectronAPI.runBrowserPlan = runBrowserPlan: Invoke<'browserPlans:run'>
 contract.type ElectronAPI.runBrowserWrite = runBrowserWrite: Invoke<'browserLines:runWrite'>
 contract.type ElectronAPI.sameAsApproval = sameAsApproval: Invoke<'approvals:sameAs'>
@@ -913,6 +918,7 @@ contract.type ElectronAPI.toggleSkillNurturing = toggleSkillNurturing: Invoke<'s
 contract.type ElectronAPI.tomariCardAnswered = tomariCardAnswered: Invoke<'tomari:cardAnswered'>
 contract.type ElectronAPI.tomariClearAsked = tomariClearAsked: Invoke<'tomari:clearAsked'>
 contract.type ElectronAPI.undoContactFinish = undoContactFinish: Invoke<'inbox:undoContact'>
+contract.type ElectronAPI.undoParagraph = undoParagraph: Invoke<'documents:undoParagraph'>
 contract.type ElectronAPI.undoPluginOperation = undoPluginOperation: Invoke<'pluginOperations:undo'>
 contract.type ElectronAPI.undoTaskAction = undoTaskAction: Invoke<'tasks:undo'>
 contract.type ElectronAPI.unlinkFileFromTask = unlinkFileFromTask: Invoke<'tasks:unlinkFile'>
@@ -1124,6 +1130,7 @@ contract.type IpcInvokeChannels.'browserLines:card' = 'browserLines:card': { arg
 contract.type IpcInvokeChannels.'browserLines:confirmValue' = 'browserLines:confirmValue': { args: [companyId: string, cardId: string, name: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:confirmWrite' = 'browserLines:confirmWrite': { args: [companyId: string, cardId: string, result: 'done' | 'not_done']; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:decide' = 'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
+contract.type IpcInvokeChannels.'browserLines:pressWrite' = 'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:runWrite' = 'browserLines:runWrite': { args: [companyId: string, cardId: string, contentHash: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:writeCard' = 'browserLines:writeCard': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserPlans:cancel' = 'browserPlans:cancel': { args: [companyId: string, planId: string]; result: BrowserPlanActAnswer }
@@ -1201,6 +1208,8 @@ contract.type IpcInvokeChannels.'docView:reload' = 'docView:reload': { args: [vi
 contract.type IpcInvokeChannels.'docView:review' = 'docView:review': { args: [viewId: number, review: DocViewReview | null]; result: void }
 contract.type IpcInvokeChannels.'docView:setBounds' = 'docView:setBounds': { args: [viewId: number, bounds: DocViewBounds | null]; result: void }
 contract.type IpcInvokeChannels.'docView:setZoom' = 'docView:setZoom': { args: [viewId: number, factor: number]; result: void }
+contract.type IpcInvokeChannels.'documents:rewriteParagraph' = 'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
+contract.type IpcInvokeChannels.'documents:undoParagraph' = 'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
 contract.type IpcInvokeChannels.'editor:backupBeforeOverwrite' = 'editor:backupBeforeOverwrite': { args: [rootPath: string, filePath: string]; result: EditorBackupResult }
 contract.type IpcInvokeChannels.'editor:backupEdits' = 'editor:backupEdits': { args: [rootPath: string, filePath: string, content: string, reason?: EditorEditsReason]; result: EditorBackupResult }
 contract.type IpcInvokeChannels.'editor:saveImage' = 'editor:saveImage': { args: [documentPath: string, bytes: ArrayBuffer]; result: DocumentImageResult }
@@ -1583,6 +1592,7 @@ main.handle browserLines:card @ features/browser/inspect.ts (companyId, planId)
 main.handle browserLines:confirmValue @ features/browser/write-lines.ts (companyId, cardId, name)
 main.handle browserLines:confirmWrite @ features/browser/write-lines.ts (companyId, cardId, result)
 main.handle browserLines:decide @ features/browser/write-lines.ts (companyId, cardId, choice)
+main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId, cardId, seq, pressed)
 main.handle browserLines:runWrite @ features/browser/write-lines.ts (companyId, cardId, contentHash)
 main.handle browserLines:writeCard @ features/browser/write-lines.ts (companyId, cardId)
 main.handle browserPlans:cancel @ features/browser/plans-ipc.ts (companyId, planId)
@@ -1660,6 +1670,8 @@ main.handle docView:reload @ features/doc-frames/ipc.ts (viewId)
 main.handle docView:review @ features/doc-frames/ipc.ts (viewId, review)
 main.handle docView:setBounds @ features/doc-frames/ipc.ts (viewId, bounds)
 main.handle docView:setZoom @ features/doc-frames/ipc.ts (viewId, factor)
+main.handle documents:rewriteParagraph @ features/plugins/paragraph-rewrites.ts (companyId, cardId)
+main.handle documents:undoParagraph @ features/plugins/paragraph-rewrites.ts (companyId, cardId)
 main.handle editor:backupBeforeOverwrite @ features/fs/ipc.ts (rootPath: string, filePath: string)
 main.handle editor:backupEdits @ features/fs/ipc.ts (rootPath: string, filePath: string, content: string, reason?: unknown)
 main.handle editor:saveImage @ features/fs/ipc.ts (documentPath: string, bytes: unknown)
@@ -2512,6 +2524,8 @@ preload playDocViewDriveVideo -> invoke docView:playDriveVideo($0, $1)
 preload playDocViewDriveVideo : (viewId: number, index: number) => Promise<void>
 preload playDocViewLinkedVideo -> invoke docView:playLinkedVideo($0, $1)
 preload playDocViewLinkedVideo : (viewId: number, videoLink: number) => Promise<void>
+preload pressBrowserWrite -> invoke browserLines:pressWrite($0, $1, $2, $3)
+preload pressBrowserWrite : (companyId: string, cardId: string, seq: number, pressed: boolean) => Promise<BrowserWriteGetResult>
 preload pressMeetingFindings -> invoke minutes:pressFindings($0, $1, $2, $3, $4)
 preload pressMeetingFindings : (companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string) => Promise<MeetingFindingsResult>
 preload pressRelayCard -> invoke relay:press($0, $1, $2, $3)
@@ -2608,6 +2622,8 @@ preload reviseJobCandidate -> invoke jobProposals:revise($0, $1, $2, $3)
 preload reviseJobCandidate : (companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput) => Promise<JobCandidateReviseResult>
 preload rewatchJob -> invoke jobs:rewatch($0, $1, $2, $3)
 preload rewatchJob : (companyId: string, jobId: string, version: number, recordId: string) => Promise<JobActionResult>
+preload rewriteParagraph -> invoke documents:rewriteParagraph($0, $1)
+preload rewriteParagraph : (companyId: string, cardId: string) => Promise<ParagraphRewriteOutcome>
 preload runBrowserPlan -> invoke browserPlans:run($0, $1, $2)
 preload runBrowserPlan : (companyId: string, planId: string, contentHash: string) => Promise<BrowserPlanRunAnswer>
 preload runBrowserWrite -> invoke browserLines:runWrite($0, $1, $2)
@@ -2744,6 +2760,8 @@ preload tomariClearAsked -> invoke tomari:clearAsked($0, $1)
 preload tomariClearAsked : (companyId: string, requestId: string) => Promise<boolean>
 preload undoContactFinish -> invoke inbox:undoContact($0, $1, $2)
 preload undoContactFinish : (companyId: string, interactionId: string, input: ContactUndoRequest) => Promise<ContactUndoAnswer>
+preload undoParagraph -> invoke documents:undoParagraph($0, $1)
+preload undoParagraph : (companyId: string, cardId: string) => Promise<ParagraphRewriteOutcome>
 preload undoPluginOperation -> invoke pluginOperations:undo($0, $1, $2, $3)
 preload undoPluginOperation : (companyId: string, pluginId: string, operationId: string, conversationId?: string | undefined) => Promise<PluginOperationResult>
 preload undoTaskAction -> invoke tasks:undo($0, $1, $2, $3)

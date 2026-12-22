@@ -104,9 +104,12 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
    * services named near it (its api or its path). A new file that writes fails here until it asks a path that `write`
    * stops; a new write in a listed file fails the count, so whoever adds it checks that it is behind the same stop.
    */
-  const FILE_WRITES: Record<string, { path: AiStopPath; writes: number }> = {
+  const FILE_WRITES: Record<string, { path: AiStopPath; writes: number; askedIn?: string }> = {
     'services/google-drive.ts': { path: 'drive-put', writes: 3 },          // keep the replaced revision, a new revision, a new file (all behind the put's fence)
     'services/google-relay.ts': { path: 'google-relay-write', writes: 1 }, // the relayed call (its method is the script's)
+    // A sheet copy's write (and the tab's read, a POST) only builds the call: it leaves through the relay's `coreCall`,
+    // which asks (composition wires `call` to it; a person's copy is not stopped, an AI's is).
+    'adapters/google-sheet-cells.ts': { path: 'google-relay-write', writes: 2, askedIn: 'services/google-relay.ts' },
   }
   const FILE_API = /\bapi\s*:\s*(?:['"`](?:drive|docs|sheets|slides)['"`]|w\.api\b)|\/upload\/drive\/|\/drive\/v\d\/|\/v\d\/spreadsheets|\/v\d\/documents|\/v\d\/presentations/
   const WRITE_METHOD = /\bmethod\s*:\s*(?:['"`](?:POST|PUT|PATCH|DELETE)['"`]|(?!['"`])[\w.$]+)|[{,]\s*method\s*(?=[,}])/g
@@ -114,10 +117,16 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
   it('AI が外のファイル・文書を作る・変える所は、どれも「書き込み」で止まる経路を聞く（書き込みを止めると止まる）', () => {
     const found = Object.fromEntries(sources.map(s => [s.file, fileWrites(s.text)] as const).filter(([, n]) => n > 0))
     expect(found).toEqual(Object.fromEntries(Object.entries(FILE_WRITES).map(([f, w]) => [f, w.writes])))
-    for (const [file, { path }] of Object.entries(FILE_WRITES)) {
+    for (const [file, { path, askedIn }] of Object.entries(FILE_WRITES)) {
       expect(AI_STOP_PATHS[path] as readonly string[], `${file}: ${path} is stopped by 書き込み`).toContain('write')
-      const text = sources.find(s => s.file === file)!.text
-      expect(text, `${file} asks ${path}`).toMatch(new RegExp(`aiStopCovers\\([^\\n]*?'${path}'\\)`))
+      const text = sources.find(s => s.file === (askedIn ?? file))!.text
+      expect(text, `${askedIn ?? file} asks ${path}`).toMatch(new RegExp(`aiStopCovers\\([^\\n]*?'${path}'\\)`))
+      if (askedIn) {
+        // Asked elsewhere only while it cannot reach Google by itself and the one place that builds it hands it the relay.
+        expect(sources.find(s => s.file === file)!.text, `${file} reaches Google only through what it is handed`).not.toMatch(/\bgoogle\.request\(|services\/google-client/)
+        expect(sources.find(s => s.file === 'composition/google.ts')!.text, `${file}: composition hands it the relay's coreCall`).toMatch(/createGoogleSheetCells\(\{\s*call: req => googleRelay\.coreCall\(req\)/)
+        expect(sources.filter(s => /createGoogleSheetCells\(/.test(s.text)).map(s => s.file), `${file} is built in one place only`).toEqual(['adapters/google-sheet-cells.ts', 'composition/google.ts'])
+      }
     }
   })
 
@@ -152,7 +161,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/ai-runs.ts': 3,              // unattended-run (claim), run-token (token, write fence)
     'services/broker-relay.ts': 4,         // key-broker: person relay hand-over, after the token, before the call, while the host resolves
     'services/google-drive.ts': 6,         // drive-put / drive-read: the wrapper (both), the put before anything and right before each write leaves (its fence), a read, a put's lookup
-    'services/google-relay.ts': 7,         // google-relay(-write): the wrapper (a read's and a write's), both stops, the owner lookup and the call (before and inside the client)
+    'services/google-relay.ts': 9,         // google-relay(-write): the wrapper (a read's and a write's), both stops, the owner lookup and the call (before and inside the client); the core's own calls (a sheet copy): a read's and a write's
     'services/plugins/plugin-calls.ts': 8,         // connector-read: the judgement in `aiStop`, asked by each read before every attempt
     'services/plugins/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)
     'services/plugin-operation-checks.ts': 3,    // plugin-operation: precheck before every send, both entrances

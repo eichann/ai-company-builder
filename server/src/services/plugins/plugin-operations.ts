@@ -73,7 +73,7 @@ import {
   approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
-import { attachedInput, noteOf, recordInput } from './plugin-operation-inputs'
+import { attachedInput, basisOf, noteOf, recordInput } from './plugin-operation-inputs'
 import { createOperationRecords, kindOf } from './plugin-operation-records'
 import { createOperationSending, refusedByRules } from './plugin-operation-sending'
 import { createOperationUndo } from './plugin-operation-undo'
@@ -132,10 +132,12 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
      * { <ACB field>: value }, note? }; `read` (refresh): {}; a create attached
      * to the record (log_meeting): { title, body?, at, outcome?, note? }.
      */
-    async run(member: Member, actor: OperationActor, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<RunAnswer>> {
+    async run(member: Member, actor: OperationActor, pluginId: string, recordId: string, operation: string, body: unknown, only?: 'update'): Promise<Outcome<RunAnswer>> {
       const c = await recordChecks(member, actor, pluginId, recordId, operation)
       if (c.refusal) return c.refusal
       const { plugin, op, link, place } = c
+      // `only`: a caller that may change values and nothing else (a plugin's screen, 「その場で直す」) — not a refresh, not a create.
+      if (only !== undefined && op.kind !== only) return refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' })
 
       if (op.kind === 'read') {
         // The operation's own `who` asked too, before the read leaves and after it (its precheck), not only reading the record.
@@ -152,6 +154,9 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const noted = noteOf(b, op, actor)
       if (!noted.ok) return noted.refusal
       const note = noted.note
+      // The meeting it rests on (「元の会議」): kept with a decision (sending.ts), only while the actor reads it (asked when written).
+      const meetingId = basisOf(b)
+      const restsOn = () => meetingId === null ? null : checks.basisOf(member, meetingId)
       const asked = b.fields as Record<string, AcbValue>
       const names = Object.keys(asked)
       // A move to or from a closing stage (won / lost) asks first even where the field is automatic.
@@ -209,7 +214,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
           fields: JSON.stringify(asked), written: JSON.stringify(translated.properties), previous: JSON.stringify(previous),
         })
         if (!companyData.forCompany(member.companyId).plugins.insertOpenOperation(row0)) return open()!
-        const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${pluginId}.${operation}`, note, decision: op.decision })
+        const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${pluginId}.${operation}`, note, decision: op.decision, restsOn })
         return refusedByRules(settled, unmet) ?? answerFor(member, settled)
       }), true)
     },

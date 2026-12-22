@@ -115,6 +115,7 @@ import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, Sk
 import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
 import type { StepDeliverablesView } from './step-deliverables'
+import type { ParagraphRewriteOutcome } from './paragraph-proposals'
 // lane C ▲
 
 // ---------------------------------------------------------------------------
@@ -1154,6 +1155,7 @@ export interface IpcInvokeChannels {
   'browserLines:cancelWrite': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
   'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
+  'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
   'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
@@ -1186,6 +1188,9 @@ export interface IpcInvokeChannels {
   'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
   /** What a step made for a record (its やること's 確かめる点, files, mail draft) for the record's card. */
   'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+  /** 「段落の書き換え案」's ［この段落を書き換える］ / ［元に戻す］: the card's id only (main holds what it stands for). */
+  'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
+  'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
   // lane C ▲
 }
 
@@ -1769,6 +1774,7 @@ export interface ElectronAPI {
   confirmBrowserWrite: Invoke<'browserLines:confirmWrite'>
   cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
   allowBrowserWrite: Invoke<'browserLines:allowWrite'>
+  pressBrowserWrite: Invoke<'browserLines:pressWrite'>
   decideBrowserStop: Invoke<'browserLines:decide'>
   getBrowserPc: Invoke<'browserDevice:get'>
   registerBrowserPc: Invoke<'browserDevice:register'>
@@ -1783,6 +1789,8 @@ export interface ElectronAPI {
   listPersonSteps: Invoke<'pluginSteps:onRecord'>
   startPersonStep: Invoke<'pluginSteps:start'>
   readStepDeliverables: Invoke<'pluginSteps:deliverables'>
+  rewriteParagraph: Invoke<'documents:rewriteParagraph'>
+  undoParagraph: Invoke<'documents:undoParagraph'>
   readStepContinuation: Invoke<'pluginSteps:continuation'>
   continueStep: Invoke<'pluginSteps:continue'>
   // lane C ▲

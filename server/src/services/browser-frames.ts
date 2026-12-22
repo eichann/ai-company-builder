@@ -57,7 +57,9 @@
  * Time-outs are judged on every touch, never by a timer. Everything is the member's own session; another member's or
  * another company's run is the same 404 as one that does not exist.
  */
-import { browserAiStopped, levelAllows, type BrowserOperationSettings } from '../../shared/core/browser-operation'
+import { browserAiStopped, levelAllows, normalizeBrowserHost, type BrowserOperationSettings } from '../../shared/core/browser-operation'
+import { browserWriteReadiness, type BrowserReadinessFacts } from '../../shared/core/browser-readiness'
+import type { BrowserReadinessView } from '../../shared/types/browser-readiness'
 import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS } from '../../shared/core/browser-press'
 import { BROWSER_PLAN_TIMES, BROWSER_REPORT_REASONS } from '../../shared/core/browser-plans'
 import { browserSkillDeclarationFrom, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillWrite } from '../../shared/core/browser-skill'
@@ -221,13 +223,22 @@ const pressRefOf = (v: unknown): { seq: number; fingerprint: string } | null => 
 const iso = (ms: number) => new Date(ms).toISOString()
 const ms = (s: string) => Date.parse(s)
 const RESULTS: readonly BrowserFrameWriteResult[] = ['done', 'not_sent', 'unknown', 'refused']
-/** A frame's promise fields as the frames table keeps them (`{ body?, bind? }`), or null when none were declared. */
+/**
+ * A frame's promise fields as the frames table keeps them (`{ body?, bind?, show?, button? }`), or null when none were
+ * declared. `show` and `button` (a `confirm: person` target's card) are kept beside them; a row written before has neither.
+ */
 const framePromiseColumn = (w: BrowserSkillWrite): string | null =>
-  (w.body || w.bind ? canonicalJson({ ...(w.body ? { body: [...w.body] } : {}), ...(w.bind ? { bind: { ...w.bind } } : {}) }) : null)
-/** A frame row as the promise reads it. */
-const promiseFrameOf = (f: { path: string; fields: string; promise: string | null }): BrowserPromiseFrame => {
-  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string> }
-  return { path: f.path, fields: JSON.parse(f.fields) as Record<string, string>, ...(p.body ? { body: p.body } : {}), ...(p.bind ? { bind: p.bind } : {}) }
+  (w.body || w.bind ? canonicalJson({
+    ...(w.body ? { body: [...w.body] } : {}), ...(w.bind ? { bind: { ...w.bind } } : {}),
+    ...(w.show ? { show: { ...w.show } } : {}), ...(w.button !== undefined ? { button: w.button } : {}), ...(w.money ? { money: [...w.money] } : {}),
+  }) : null)
+/** A frame row as the promise reads it (a `confirm: person` frame's `show` too: a field it cannot explain is refused). */
+const promiseFrameOf = (f: { path: string; fields: string; promise: string | null; confirm: 'person' | null }): BrowserPromiseFrame & { button?: string; money?: string[] } => {
+  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string>; show?: Record<string, string>; button?: string; money?: string[] }
+  return {
+    path: f.path, fields: JSON.parse(f.fields) as Record<string, string>, ...(p.body ? { body: p.body } : {}), ...(p.bind ? { bind: p.bind } : {}),
+    ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: p.show } : {}), ...(typeof p.button === 'string' ? { button: p.button } : {}), ...(Array.isArray(p.money) ? { money: p.money } : {}) } : {}),
+  }
 }
 const CONFIRM_ANSWERS: readonly BrowserFrameConfirmAnswer[] = ['done', 'not_done']
 
@@ -256,6 +267,8 @@ interface StartFrames {
   /** The approved declaration's addresses (a Skill run; an ad-hoc plan has none), answered by the start only. */
   afterRead: readonly string[]
   neverRead: readonly string[]
+  /** The approved declaration's account marker name (a Skill run), or null. */
+  accountMarker: string | null
   /** The run may open at once (a pre-approved Skill version whose text nobody changed since). */
   preApproved: boolean
   /** A Skill's steps sealed at the folder version the frames come from (answered by the start only); null for an ad-hoc plan. */
@@ -266,6 +279,22 @@ interface StartFrames {
 
 /** A press id in a path: the run's confirmation number. */
 const PRESS_SEQ_RE = /^[1-9][0-9]{0,5}$/
+
+/** 「ブラウザ操作」's 準備の1枚 (UX check 12-23): the longest Skill name or path `readiness` reads. */
+export const BROWSER_READINESS_REF_MAX = 600
+const READINESS_BAD = '頼み方の形が正しくありません。'
+
+/** The PC check's refusal as the fact (`check` with no plan: `ELSEWHERE` cannot happen; anything unknown is "not registered"). */
+const readinessPcFact = (code: unknown): BrowserReadinessFacts['pc'] =>
+  code === 'BROWSER_DEVICE_PENDING' ? 'pending' : code === 'BROWSER_DEVICE_REVOKED' ? 'revoked' : 'none'
+
+/** A Skill refusal's code as the fact (`resolve`, then `approvedFrames`). */
+const readinessSkillFact = (code: unknown): Exclude<BrowserReadinessFacts['skill'], null | 'ok'> =>
+  code === 'BROWSER_SKILL_AMBIGUOUS' ? 'ambiguous'
+    : code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED' ? 'site-not-registered'
+      : code === 'BROWSER_SKILL_BAD_DECLARATION' ? 'unreadable'
+        : code === 'BROWSER_SKILL_NOT_APPROVED' ? 'not-approved'
+          : 'not-found'
 
 export function createBrowserFrameService(deps: BrowserFrameDeps) {
   const { companyData, transactions, clock, monotonic, ids, tokenDigest } = deps
@@ -367,7 +396,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           fields: p.fields as Record<string, string>, max: f.max, used: f.used,
           left: usable ? f.max - f.used : 0,
           ...(p.body ? { body: [...p.body] } : {}), ...(p.bind ? { bind: { ...p.bind } } : {}),
-          ...(f.confirm === 'person' ? { confirm: 'person' as const } : {}),
+          ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: { ...p.show } } : {}), ...(p.button !== undefined ? { button: p.button } : {}), ...(p.money ? { money: [...p.money] } : {}) } : {}),
         }
       }),
       writes: (() => {
@@ -487,7 +516,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       if (!steps) return refuse('conflict', W.skillChanged, { code: 'BROWSER_SKILL_CHANGED' })
       return ok({
         host: a.frames.domain, source: 'skill', skill: a.skill, declarationHash: a.declarationHash, files: a.files, writes: a.frames.writes,
-        afterRead: a.frames.afterRead, neverRead: a.frames.neverRead,
+        afterRead: a.frames.afterRead, neverRead: a.frames.neverRead, accountMarker: a.frames.accountMarker?.meta ?? null,
         preApproved: a.mode === 'pre_approved' && !a.needsRunCard, approval: a.approval, steps,
       })
     }
@@ -506,12 +535,54 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     return ok({
       host: parsed.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null,
       writes: parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, query: w.query, max: w.max, fields: w.fields })),
-      afterRead: [], neverRead: [], preApproved: false, approval: null, steps: null,
+      afterRead: [], neverRead: [], accountMarker: null, preApproved: false, approval: null, steps: null,
     })
   }
 
   return {
     pastWindow,
+
+    /**
+     * 「ブラウザ操作」's 準備の1枚: the facts this gate asks before a write, told apart, and the one next thing to do.
+     * `host`: the site (a registered domain's spelling); `skill`: a company Skill's name or path. One of them at least;
+     * with a Skill, the site is its declaration's domain (a different `host` is a bad request: two questions in one).
+     */
+    async readiness(member: Member, query: { host?: string; skill?: string }, deviceKey?: string): Promise<Outcome<BrowserReadinessView>> {
+      const badAsk = () => refuse('bad-request', READINESS_BAD, { code: 'BROWSER_READINESS_BAD_REQUEST' })
+      const { host: askedHost, skill } = query
+      if (askedHost === undefined && skill === undefined) return badAsk()
+      if (skill !== undefined && (skill.length === 0 || skill.length > BROWSER_READINESS_REF_MAX)) return badAsk()
+      const named = askedHost === undefined ? undefined : normalizeBrowserHost(askedHost)
+      if (askedHost !== undefined && (!named || named !== askedHost)) return badAsk()
+
+      let skillState: BrowserReadinessFacts['skill'] = null
+      let host = named
+      if (skill !== undefined) {
+        const which = await deps.skills.resolve(member, skill)
+        const approved = which.ok ? await deps.skills.approvedFrames(member, which.value) : which
+        if (approved.ok) {
+          if (host !== undefined && host !== approved.value.frames.domain) return badAsk()
+          host = approved.value.frames.domain
+          skillState = 'ok'
+        } else {
+          skillState = readinessSkillFact(approved.body.code)
+        }
+      }
+
+      const pc = deps.devices.check(member, deviceKey, null)
+      const policy = deps.browserPolicy(member)
+      const site = host === undefined ? undefined : policy.sites.find(s => s.host === host)
+      const facts: BrowserReadinessFacts = {
+        pc: pc.ok ? 'enabled' : readinessPcFact(pc.body.code),
+        companyOn: policy.mode === 'on',
+        // A Skill not read (so no site known): its own condition is told; the site is not judged on top of it.
+        site: host === undefined ? 'write' : !site ? 'none' : levelAllows(site.level, 'write') ? 'write' : 'read',
+        aiStopped: browserAiStopped(deps.aiStops(member)),
+        personWrites: host === undefined ? true : deps.siteGrants.allows(member, host, 'write'),
+        skill: skillState,
+      }
+      return ok(browserWriteReadiness(facts, clock.now()))
+    },
 
     /**
      * Who holds a domain for the operator runs' start (step ⑤b, services/browser-runs.ts): the run not ended there (its id,
@@ -584,7 +655,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         r.insertRun(run, f.writes.map((w, i) => ({ idx: i + 1, method: w.method, path: w.path, query: w.query, fields: canonicalJson({ ...w.fields }), max: w.max, promise: framePromiseColumn(w), confirm: w.confirm === 'person' ? 'person' as const : null })))
         // The write ledger: earlier writes in doubt this run's frames may meet — the app asks the person before writing.
         const doubts = doubtsFor(member.companyId, f.host, member.userId, f.writes)
-        return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], doubts, ...(f.steps ? { steps: f.steps } : {}) })
+        return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], ...(f.accountMarker ? { accountMarker: f.accountMarker } : {}), doubts, ...(f.steps ? { steps: f.steps } : {}) })
       })
     },
 

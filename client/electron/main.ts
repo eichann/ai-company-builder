@@ -118,6 +118,7 @@ import { createDecideWatch } from './features/inbox/decide-watch'
 import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
+import { createAiWriteKeeper } from './features/backups/ai-write-keeper'
 import { registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
@@ -135,6 +136,7 @@ import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugi
 import { fieldsOfRecordAnswer } from '../shared/screen-events'
 import { createPluginRuns } from './features/plugin-steps/runs'
 import { createPluginDocuments } from './features/plugins/documents'
+import { createParagraphRewrites, registerParagraphRewritesIpc } from './features/plugins/paragraph-rewrites'
 import { createPluginFileServer } from './features/plugins/protocol'
 import { registerPluginScreensIpc } from './features/plugins/screens'
 import { servePluginFiles } from './electron-adapter'
@@ -212,7 +214,7 @@ import { createBrowserRunRecords } from './features/browser/run-records'
 import { browserOperatorOf } from './agents/registry'
 import { browserAiStopped } from '../../shared/core/browser-operation'
 import { createProcedureReader } from './features/ai-turns/procedures'
-import { createPersonStepBinder, registerPluginStepsIpc } from './features/plugin-steps/ipc'
+import { createMadeFilesReader, createPersonStepBinder, registerPluginStepsIpc } from './features/plugin-steps/ipc'
 import { createStepWriteAreas } from './features/plugin-steps/write-areas'
 import { registerAppCommandsIpc } from './features/app-commands/ipc'
 import { createStartupTimeline } from './services/startup-timeline'
@@ -1149,13 +1151,22 @@ const pluginRuns = createPluginRuns({
 })
 // A screen's `documents.read` (係 C3): the company's own checkout on this PC — the one registered folder whose private
 // scopes' record names the company (exactly one; none, or a working folder without that record: not read).
+const companyRootOf = (companyId: string): string | null => {
+  const roots = [...allowedRoots].filter(r => readPrivateScopesCache(r)?.companyId === companyId)
+  return roots.length === 1 ? roots[0] : null
+}
 const pluginDocuments = createPluginDocuments({
   door: createPluginBridgeApi(pluginBridgeDeps).relay,
-  rootOf: companyId => {
-    const roots = [...allowedRoots].filter(r => readPrivateScopesCache(r)?.companyId === companyId)
-    return roots.length === 1 ? roots[0] : null
-  },
+  rootOf: companyRootOf,
 })
+// 「段落の書き換え案」: the consultation's AI proposes a paragraph of what a step made; the member's press on the card rewrites it.
+const paragraphRewrites = createParagraphRewrites({
+  madeFiles: createMadeFilesReader({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+  rootOf: companyRootOf,
+  paths: allowedRoots,
+  memberId: () => session.userId(),
+})
+registerParagraphRewritesIpc(ipc, paragraphRewrites)
 registerPluginBridgeIpc(ipc, {
   ...pluginBridgeDeps,
   runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args),
@@ -1338,6 +1349,7 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     cancel: (companyId, runId) => browserWorks.cancel(companyId, runId),
     confirm: (companyId, runId, answer) => browserWorks.confirm(companyId, runId, answer),
     allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
+    press: (companyId, runId, seq, pressed) => browserWorks.press(companyId, runId, seq, pressed),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
@@ -1614,7 +1626,9 @@ app.whenReady().then(async () => {
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
       driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
+      paragraphRewrites,
       recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
+      aiWriteKeeper: createAiWriteKeeper({ paths: allowedRoots }),
       apiKey: apiKey.read,
       claudeCli,
       // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).

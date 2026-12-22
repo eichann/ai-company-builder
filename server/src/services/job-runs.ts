@@ -59,7 +59,11 @@ import { runRefReader } from './run-refs'
 
 export interface JobRunDeps {
   /** A business plugin's step started by `when:` (schema 7, services/jobs/step-jobs.ts): its step now, or null (may not run now). */
-  timedSteps?: { stepNow(companyId: string, definition: JobDefinition): unknown }
+  timedSteps?: {
+    stepNow(companyId: string, definition: JobDefinition): unknown
+    /** Where its procedure's text is now (the installed version and file); null when it may not run. */
+    procedureOf?(companyId: string, definition: JobDefinition): { version: string; file: string } | null
+  }
   companyData: CompanyDataSource
   /** Who reads an approval request or a draft (record-access.ts): what earlier runs made is shown by it. */
   concerned?: ConcernedReading
@@ -465,6 +469,11 @@ export function createJobRuns(deps: JobRunDeps) {
     return { madeBefore: made.slice(0, JOB_MADE_BEFORE_LISTED), ...(made.length > JOB_MADE_BEFORE_LISTED ? { madeBeforeTotal: made.length } : {}) }
   }
 
+  function stepOf(companyId: string, d: JobDefinition): Pick<JobTurnView, 'step'> {
+    const at = d.run.kind === 'plugin_step' ? deps.timedSteps?.procedureOf?.(companyId, d) ?? null : null
+    return d.run.kind === 'plugin_step' && at ? { step: { ...d.run, version: at.version, file: at.file } } : {}
+  }
+
   function turnView(member: Member, f: Found): JobTurnView {
     const d = f.definition
     if (d.run.kind !== 'procedure' && d.run.kind !== 'plugin_step') throw new Error('not a PC job')
@@ -478,7 +487,9 @@ export function createJobRuns(deps: JobRunDeps) {
       ...(f.event ? { kind: 'event' as const, source: { recordId: f.occ.eventRecordId as string, ...(f.occ.eventMeetingId ? { meetingId: f.occ.eventMeetingId } : {}) } } : {}),
       state: f.occ.state as 'due' | 'running', check: d.check, checkSince: checkSince(f), checkUntil: checkUntil(f, member),
       ...(d.check.kind === 'new_files' ? { sinceCommit: sinceCommit(f), checkedCommit: f.occ.checkedCommit ?? null } : {}),
-      ...(d.run.kind === 'procedure' ? { procedure: d.run.procedure } : { step: d.run }), grant: d.grant,
+      // A timed plugin step's: where its procedure's text is now, for the app to read and check against the fingerprint (none
+      // while it may not run: the app then has no turn to run).
+      ...(d.run.kind === 'procedure' ? { procedure: d.run.procedure } : stepOf(f.handle.companyId, d)), grant: d.grant,
       ...(placeOf(f) ? { deliverTo: placeOf(f) as JobDeliveryPlace } : {}),
       // 「もう一度」 (B PR 5b): the app counts its attempts per occurrence and press.
       ...(f.occ.retries ? { retries: f.occ.retries } : {}),

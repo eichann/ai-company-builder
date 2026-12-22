@@ -9,7 +9,10 @@
 #   false on a pull request. A draft pull request runs nothing (env PR_DRAFT=true):
 #   its checks run once it is marked ready for review.
 # - A push to main, the nightly schedule and a manual run (workflow_dispatch)
-#   run everything, the macOS jobs included: main is where the Mac is checked.
+#   run every Linux job; the macOS areas (sync, clientmac, perf, universal) are
+#   false there because ci-mac.yml runs those jobs, unfiltered, on its own queue
+#   (main's Linux checks must not wait for the Mac). clientmac, perf and
+#   universal stay as areas for check-areas.mjs (`--files`).
 # - The renderer bundle's size budget (ci.yml) runs on main and nightly only;
 #   on a pull request the same job builds and checks the preloads (area ui).
 # Typecheck and lint are not areas: they run on every non-draft run.
@@ -31,7 +34,7 @@ areas=(sync client clientmac ui perf universal server admin model kit)
 
 COMMON=(
   package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches/
-  .github/workflows/ci.yml .github/actions/ .github/scripts/changed-areas.sh
+  .github/workflows/ci.yml .github/workflows/sync-harness.yml .github/actions/ .github/scripts/changed-areas.sh
 )
 
 # Sync harness (4 macOS shards). What client/tests/sync/*.test.ts load, plus
@@ -214,8 +217,13 @@ emit() {
 }
 
 if [ "$event" != "pull_request" ]; then
-  echo "Event $event: running every job (macOS included)."
-  for a in "${areas[@]}"; do emit "$a" true; done
+  echo "Event $event: running every Linux job (the macOS ones are ci-mac.yml's)."
+  for a in "${areas[@]}"; do
+    case "$a" in
+      sync|clientmac|perf|universal) emit "$a" false ;;
+      *) emit "$a" true ;;
+    esac
+  done
   exit 0
 fi
 

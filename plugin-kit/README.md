@@ -165,13 +165,14 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | `approvals.request` | `{ recordId, operation, input }` | 外への操作の承認をお願いする。その操作の `via` に `plugin` が要ります。実行はしません |
 | `ui.open` | `{ target: record / consultation, recordId }`、`{ target: file, path }` | アプリの画面で開く |
 
-アプリの操作 `screen.context`・`consult.events`・`documents.read` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
+アプリの操作 `screen.context`・`consult.events`・`documents.read`・`consult.open` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
 
 | 操作 | 引数 | できること |
 |---|---|---|
 | `screen.context` | `{ recordId?, fields?, selected? }`（欄は名前だけ 40 まで、選んだ記録は 50 まで） | いま見せている記録・見えている欄の名前・選んでいる記録を、横の「AIへの相談」に伝える。値は渡しません（AI が本人の権利で読み直します）。答えはいつも `{ accepted: true }` |
 | `consult.events` | `{ after, version: 2 }` | 横の相談の AI が、この画面に出した印（`consult_show`、形 `acb_marks`：記録・欄の名前・`look` / `check` / `changed`）と、AI が変えた記録（`consult_changed`、`recordIds`：画面が伝えた記録だけ。読み直す合図）を、`after` より後の分だけ受け取る。問いと答えの文は来ません。答えは `{ events, retryAfterMs }` |
 | `documents.read` | `{ recordId, path }`（path は `records.made_files` の答えにある物） | このプラグインの手順がその案件で作った文書（本人の PC の `.personal/` にある md・txt・html、1MB まで）を読む。答えは `{ path, version, paragraphs: [{ id, text }] }`。段落は空行で分け、id は段落の中身から作るので、id が変わった段落が「変わった所」です。読めない時は、どの理由でも同じ断り（`NOT_AVAILABLE`）。下見では断られます |
+| `consult.open` | `{ recordId, path, version, paragraphId }`（`documents.read` の答えの版と段落の id） | その案件の横の「AIへの相談」を開き、その段落を出所つきの引用として入力欄の上に置く。本人が書いていた文はそのまま残り、何も送りません。画面から文は渡せません（アプリが文書を読み直して引用します）。文書が変わっていたら `DOCUMENT_CHANGED` で断ります |
 
 ## 画面に渡す型と欄（hands）
 
@@ -351,7 +352,7 @@ compute:
   「確かめてください」と言います（関数は1つのファイルに1行）。見本の記録を1件その値にして、答えを確かめてください。
   画面（`ui/*.js`）は見ません。表示のために状態を名指しする画面が多く、知らせが増えすぎるためです。
 
-## 橋の4版（ui.bridge: 4）: つながっている物・見ている人・承認の様子
+## 橋の4版（ui.bridge: 4）: つながっている物・見ている人・承認の様子・その場で直す
 
 `ui` に `bridge: 4` と書いた画面だけが使えます。アプリは中身を見ずにサーバーへ渡すので、サーバーが答えれば使えます。
 
@@ -360,11 +361,31 @@ compute:
 | `records.linked` | `{ recordId }` | `{ items: [{ id, kind, kindLabel, title, at, state, stateLabel }], more }`。このプラグインの型の記録のうち、本人が今読める物の見出しだけ（欄の中身は出ません。開くのは `ui.open`）。`hands.bridge` を書いた画面は、渡している型だけ |
 | `me.person` | `{}` | `{ id, name }`。見ている本人 |
 | `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
+| `records.correct` | `{ recordId, operation, expectedVersion, fields }` | `{ operation: { id, state, undoable } \| null, record: { id, version } }`。その場で直す。`uses.operations` の更新の操作（`via` に `plugin`）で、渡している欄を、見た版に対して。全部の欄が自動（`field_policy_defaults: auto`、お金の欄でない）のときだけすぐ書きます |
+| `records.undo` | `{ recordId, operationId }` | 同じ形。［元に戻す］。`records.correct` の変更と、AI がひとりでに変えた自動の欄（だれも承認していないもの。知らせ「AI が変えました」）を、その記録の最後の変更のときだけ前の値に戻します。戻すのは、画面を押した人です |
 
 - `approvals.status` の `input` は `{ fields: { 欄: 頼んだ値 } }` です。`hands.bridge` を書いた画面には `null`（中身と承認した人の言葉 `note` は ACB の画面で見ます）。
 - `waitingFor` は、今それを承認できる人（役割を持ち、その場所を読める人。頼んだ本人は入りません）の名前です。
+- `records.correct` の断り：承認が要る欄があれば `APPROVAL_REQUIRED`（`approvals.request` でお願いにします）、見た版が古ければ `VERSION_CONFLICT`。外の道具に先に書き、そのあと ACB に書きます。
+- `records.undo` の断り：あとで変わっていれば `CHANGED_SINCE`、外の道具で変わっていれば `CHANGED_OUTSIDE`。
+- 練習用の会社には外の道具がありません。キットは `uses.operations` の操作を全部「更新」として扱います（読み直しの操作も書き込みになります。本物のサーバーでは断られます）。
 - 承認する・送ることは、どの版でも画面からはできません（ACB の画面で本人が押します）。
 - 型が `state_labels` を書いていない状態は `stateLabel: null` です。
+
+## 上の人の OK をお願いする（橋の4版・ui.bridge: 4）
+
+型の決まりに `ok_by` があり（例：割引を 15% より大きくするには、営業の責任者の OK が要る）、`records.act` が `RULE_NOT_MET` で
+`unmet[].ok` を返した時は、`acb.call('records.request_ok', { recordId, action, input })` で、その同じ操作の OK をお願いできます。
+`input` は `records.act` に渡す物と同じ（`{ expectedVersion, args, note }`）です。
+
+- 書く前に `acb.call('records.ok_needed', { recordId, action, input })` で、その変更にだれの OK が要るかを聞けます（何も書きません）。
+  答えは `{ oks: [{ rule, label, say }], more }` で、`oks` が空なら OK は要りません。割引の何%からといった線は画面に書かず、これで聞いてください（決まりは型の1か所だけにします）。
+  画面に渡していない欄の決まりは名指しせず、`more: true` で「ほかにも要る」とだけ伝えます。
+- お願いできるのは、その型を持つプラグインの画面からだけで、値の変更だけです（つながり・ファイルは付けられません）。持ち主だけ・この人たちだけの記録ではお願いできません。足りない欄が残っている時は、先にそれを埋めるよう同じ形で断られます。OK が要らない変更は断られます（`OK_NOT_NEEDED`）。
+- 記録はまだ変わりません。決まりが名指しする人が ACB の画面で承認した時に、その操作がお願いした人として1回だけ行われます。
+- お願いの後に記録や決まりが変わると、そのお願いは使えなくなります（もう一度お願いします）。
+- `acb.call('records.ok_status', { approvalId })` で、その人がこの画面のプラグインから出したお願いの今の状態（`pending`・`approved` など）だけが分かります。
+- 下見（preview・test-ui・デモ）には承認がないので、どちらもいつも断ります。テスト会社とアプリで確かめてください。
 
 ## 画面から人の手順を始める（橋の4版・ui.bridge: 4 と ui.app: 2）
 
@@ -584,6 +605,16 @@ node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --shots .acb-kit/shot
 並べて残します。`.acb-kit/shots/index.html` を開くと、まとめて見られます。
 良し悪しは判定しません。グラフの線や目盛りが消えても、ほかの試験は通ります。出す前に、写真を開いて目で確かめてください（AI にも見せられます）。
 撮るたびに日付で変わらないように、見本に `today` を書いておくと見比べやすくなります。
+
+## 前のデモと並べて見比べる（beside）
+
+```bash
+node ../core/plugin-kit/bin/acb-kit.mjs beside demo.html 見本のデモ.html --out .acb-kit/beside
+```
+
+2つのデモ（export-demo で書いた1枚の HTML）を、同じ窓の大きさ（1600×950）で［次へ］を押しながら手順ごとに撮り、
+左右に並べます。`.acb-kit/beside/index.html` を開くと、手順ごとに見比べられます。見本には、前にオーナーやお客さんが
+良いと言ったデモを置きます。良し悪しは判定しません。見劣りする所を目で挙げて、直してから人に見せます。
 
 ## 見本の会社の「きょう」を決める（today）
 

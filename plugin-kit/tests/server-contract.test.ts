@@ -50,6 +50,8 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
     requestApproval: (mem, actor, pluginId, id, op, body) => world.requestApproval(mem, actor as never, pluginId, id, op, body),
     approvalCard: (mem, id) => world.approvalCard(mem, id),
     approvalsOn: (mem, pluginId, ops, id) => world.approvalsOn(mem, pluginId, ops, id),
+    runUpdate: (mem, actor, pluginId, id, op, body) => world.runUpdate(mem, actor as never, pluginId, id, op, body) as never,
+    undoLast: (mem, pluginId, opId, last) => world.undoLast(mem, pluginId, opId, last) as never,
     compute: { run: quickJsEngine },
     confirmations: { keep: () => {} },
     now: NOW,
@@ -246,6 +248,34 @@ test('bridge 4: what is linked, who is looking and how a record\'s requests stan
   assert.equal(world.approvalsOn(world.memberOf('u-ogawa')!, world.manifest.id, ['update_deal'], 'deal-000001').length, 1)
   assert.deepEqual(world.approvalsOn(world.memberOf('u-mori')!, world.manifest.id, ['update_deal'], 'deal-000001'), [])
   assert.equal((await realGate(undefined, 3)('me.person', {})).ok, false, 'not to a screen of bridge 3')
+})
+
+const CORRECT_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+  ['records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { next_step: '12/24 デモ' } }],
+  ['records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { amount: 7 } }],
+  ['records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { confidence: 'a' } }],
+  ['records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { confidence: 'a' } }],
+  ['records.correct', { recordId: 'deal-000001', operation: 'refresh_deal', expectedVersion: 3, fields: { next_step: 'x' } }],
+  ['records.correct', { recordId: 'deal-999999', operation: 'update_deal', expectedVersion: 1, fields: { next_step: 'x' } }],
+  ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000001' }],
+  ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' }],
+  ['records.undo', { recordId: 'customer-000001', operationId: 'op-00000002' }],
+  ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' }],
+]
+
+test('bridge 4: 「その場で直す」 and ［元に戻す］ answer as the server gate does', async () => {
+  for (const hands of [undefined, { bridge: { deal: { fields: ['next_step', 'assignee', 'amount'], create: null } } } satisfies PluginHands]) {
+    const real = realGate(hands, 4)
+    const kit = kitGate(hands, 4)
+    for (const [op, args] of CORRECT_CALLS) assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${hands ? 'hands' : 'every field'} ${op} ${JSON.stringify(args)}`)
+  }
+  const kit = kitGate(undefined, 4)
+  const made = await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { next_step: '直した' } })
+  assert.deepEqual(made, { ok: true, value: { status: 200, value: { operation: { id: 'op-00000001', state: 'applied', undoable: true }, record: { id: 'deal-000001', version: 2 } } } })
+  assert.equal(((await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { amount: 7 } })) as { body: { code: string } }).body.code, 'APPROVAL_REQUIRED')
+  await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { confidence: 'a' } })
+  assert.equal(((await kit('records.undo', { recordId: 'deal-000001', operationId: 'op-00000001' })) as { body: { code: string } }).body.code, 'CHANGED_SINCE')
+  assert.equal((await kit('records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' })).ok, true)
 })
 
 /** A table and a function, as `compute` in plugin.yaml declares them (shared/core/plugin-compute-declaration.ts). */
