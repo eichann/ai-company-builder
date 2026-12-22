@@ -9,6 +9,10 @@
   "include": [
     "./**/*.ts",
     "../*-ui.tsx",
+    // The corporate-sales screen demo (owner 2026-12-17; not a preview page with a spec).
+    "../corporate-sales-demo.tsx",
+    "../demo/**/*.ts",
+    "../demo/**/*.tsx",
     // The manual's screenshot scenes (pnpm manual:shoot) use the same helpers.
     "../manual/*.ts",
     // Declares Window['electronAPI'] (the typed fake in fixtures/electron-api.ts).
