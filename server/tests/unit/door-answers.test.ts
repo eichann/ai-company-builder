@@ -108,6 +108,7 @@ function world() {
       writeDone()
       if (action === 'nope') return { ok: false, kind: 'forbidden', body: { error: 'x', code: 'NOT_VIA' } } as never
       if (action === 'rule') return { ok: false, kind: 'conflict', body: RULES_BROKEN } as never
+      if (action === 'rule_on_screen') return { ok: false, kind: 'conflict', body: { ...RULES_BROKEN, error: '段階 b には点が要ります（足りない欄: 点）', unmet: RULES_BROKEN.unmet.filter(u => u.rule === 'on_screen') } } as never
       if (action === 'conflict') return { ok: false, kind: 'conflict', body: { error: '先に変わりました', code: 'VERSION_CONFLICT' } } as never
       return { ok: true, value: { record: records.get(id)!, entry: { changes: [{ field: 'stage', before: 'a', after: 'b' }, { field: 'secret', before: 's', after: 't' }, { field: 'links.task', before: '', after: 'task-000001' }, { field: 'links.memo', before: '', after: 'memo-000001' }, { field: 'state', before: 'open', after: 'open' }] } } }
     },
@@ -211,13 +212,17 @@ describe('決まりの断りは、画面に渡した欄の決まりだけを言�
     expect(r.ok).toBe(false)
     return (r as { body: { error: string; unmet: Array<{ rule: string }> } }).body
   }
-  const NOT_SHOWN = 'この画面に出ていない欄の決まりにも当たっています。ACB で記録を開いて確かめてください。'
+  const NOT_SHOWN = 'この画面に出ていない欄にも決まりがあります。当たっていないか、ACB で記録を開いて確かめてください。'
 
   it('操作: 渡していない欄を when か need に持つ決まりは、名前も言葉も出さず、ほかにもあると1行で言う', async () => {
     const body = await call('records.act', { recordId: 'deal-000001', action: 'rule', expectedVersion: 1 })
     expect(body.unmet.map(u => u.rule)).toEqual(['on_screen'])
     expect(body.error).toBe(`段階 b には点が要ります（足りない欄: 点）\n${NOT_SHOWN}`)
     expect(JSON.stringify(body)).not.toMatch(/内緒|secret|needs_hidden|when_hidden/)
+  })
+  it('出ていない欄の決まりがあることは、それが当たった時だけでなく、いつも言う（言うかどうかで、その決まりの when が分からないように）', async () => {
+    const body = await call('records.act', { recordId: 'deal-000001', action: 'rule_on_screen', expectedVersion: 1 })
+    expect(body).toMatchObject({ unmet: [{ rule: 'on_screen' }], error: `段階 b には点が要ります（足りない欄: 点）\n${NOT_SHOWN}` })
   })
   it('作る時と承認のお願いも同じ。作る記録の型が分からない承認のお願いは、どの決まりも言わない', async () => {
     const made = await call('records.create', { type: 'deal', title: 'rule', requestId: 'req-00009', fields: { stage: 'a' } })

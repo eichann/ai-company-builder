@@ -236,24 +236,23 @@ export function ruleRefusal(type: RuledType & { actions: Record<string, { args: 
 
 const ruleWords = (b: UnmetRule) => `${b.say}（足りない欄: ${b.missing.map(m => m.label).join('・')}）`
 
-/** Said in place of the rules a screen may not be told about: that there are some, and where the person can see them. */
-export const RULES_NOT_SHOWN = 'この画面に出ていない欄の決まりにも当たっています。ACB で記録を開いて確かめてください。'
+/** Said in place of the rules a screen may not be told about: that the type has some, and where the person can see them. */
+export const RULES_NOT_SHOWN = 'この画面に出ていない欄にも決まりがあります。当たっていないか、ACB で記録を開いて確かめてください。'
 
 /**
  * A rule refusal passed on to a screen that is shown only some fields (`shows`): a rule is told only when every field
  * it reads (`when` and `need`) is shown there. Any other would tell what the hidden fields hold — which one is empty,
  * that one is not what the rule wants, that the record matches the rule's `when`, or, by what it leaves out, that a
- * hidden need is met. Those rules are left out, their own words too, and one line says some were; so is every rule
- * when the type's rules are not known (`rules` undefined). A screen's refusal is never an AI's (no line about guessing).
+ * hidden need is met. Those rules are left out, their own words too; so is every rule when the type's rules are not
+ * known (`rules` undefined). One line says the type has such rules, on every rule refusal of the type, broken or not:
+ * said only when one of them broke, it would tell that one's `when` matched. A screen's refusal is never an AI's.
  * `shows` null: every field is shown, and the body is handed back as it is, as is a body that is not a rule refusal.
  */
 export function shownRulesOnly<B extends Record<string, unknown>>(body: B, rules: Readonly<Record<string, TypeRule>> | undefined, shows: ((field: string) => boolean) | null): B {
   if (shows === null || body.code !== RULE_NOT_MET || !Array.isArray(body.unmet)) return body
-  const unmet = body.unmet as UnmetRule[]
-  const told = unmet.filter(u => {
-    const rule = rules ? own(rules, u.rule) : undefined
-    return rule !== undefined && [...rule.when, ...rule.need].every(c => shows(c.field))
-  })
-  if (told.length === unmet.length) return body
+  const shown = (rule: TypeRule | undefined) => rule !== undefined && [...rule.when, ...rule.need].every(c => shows(c.field))
+  const hidden = rules === undefined || Object.values(rules).some(rule => !shown(rule))
+  if (!hidden) return body
+  const told = (body.unmet as UnmetRule[]).filter(u => rules !== undefined && shown(own(rules, u.rule)))
   return { ...body, unmet: told, error: [...told.map(ruleWords), RULES_NOT_SHOWN].join('\n') }
 }
