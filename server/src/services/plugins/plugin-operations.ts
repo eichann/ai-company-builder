@@ -86,8 +86,11 @@ export {
   type OperationActor, type OperationView, type PluginOperationDeps,
 } from './plugin-operation-common'
 
-/** How many of a record's operations a reader is told of (the newest). */
-export const OPERATIONS_ON_RECORD_MAX = 50
+/**
+ * How many of a record's operations are read for a reader (the newest): the reader is told of fewer (`records.history`
+ * keeps 50 after leaving out what they may not see, so what is hidden does not take a place).
+ */
+export const OPERATIONS_ON_RECORD_MAX = 1000
 
 export function createPluginOperationService(deps: PluginOperationDeps) {
   const { companyData, clock, plugins, importer } = deps

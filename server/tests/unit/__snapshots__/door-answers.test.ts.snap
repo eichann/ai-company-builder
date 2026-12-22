@@ -557,6 +557,28 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
       "value": {
         "entries": [
           {
+            "at": "2026-12-26T00:00:00.000Z",
+            "by": "person",
+            "byName": null,
+            "fields": [
+              "score",
+            ],
+            "id": "op6",
+            "operation": "svc_update",
+            "targets": [
+              {
+                "label": "外の道具",
+                "place": "outside",
+                "result": "done",
+              },
+              {
+                "place": "acb",
+                "result": "done",
+              },
+            ],
+            "undoable": false,
+          },
+          {
             "at": "2026-12-25T00:00:00.000Z",
             "by": "person",
             "byName": null,

@@ -12,6 +12,8 @@ import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { offeringOnly, shownRulesOnly } from '../../../shared/core/type-rules'
 import { shownUniqueOnly } from '../../../shared/core/type-create'
 import { newRecordId } from '../../../shared/core/records'
+import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
+import { storedWriteOutcome, unsettledWrite } from '../../../shared/core/send-outcome'
 import { sha256Hex } from '../../lib/content-hash'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
@@ -25,16 +27,31 @@ import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecor
 import { refused, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type RecordHistoryEntry, type ToolsOf, type WriteResult } from './operation'
 import type { PluginOperationRow } from '../../ports/plugins'
 
-/** Where one write stands, at the outside system and in ACB's record (a write goes outside first, then to ACB). */
-function resultsOf(o: PluginOperationRow): [WriteResult, WriteResult] {
-  switch (o.state) {
-    case 'pending': return ['waiting', 'waiting']
-    case 'sent-unknown': return ['unknown', 'waiting']
-    // Written outside; not copied into ACB (a reason says why), or on its way there.
-    case 'external-ok': return ['done', o.reason !== null ? 'failed' : 'waiting']
-    case 'applied': case 'observed': return ['done', 'done']
-    case 'failed': return ['failed', 'skipped']
+/** The field names an operation asked for (its stored JSON object); null when it does not read as one. */
+function namesOf(fields: string): string[] | null {
+  try {
+    const v: unknown = JSON.parse(fields)
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : null
+  } catch {
+    return null
   }
+}
+
+/** How many of a record's writes a screen is told of (the newest it may see). */
+const HISTORY_SHOWN = 50
+
+/**
+ * Where one write stands, at the outside system and in ACB's record (a write goes outside first, then to ACB): the
+ * stored word read through the one reading of it (send-outcome.ts), never compared here.
+ */
+function resultsOf(o: PluginOperationRow): [WriteResult, WriteResult] {
+  const outside = storedWriteOutcome('plugin-write', o.state).state
+  if (outside === 'not-sent') return ['failed', 'skipped']
+  const open = unsettledWrite(o.state)
+  // Taken outside, ACB's record still behind: on its way, or not copied (a reason says why).
+  if (open === 'accepted') return ['done', o.reason !== null ? 'failed' : 'waiting']
+  const acb: WriteResult = open !== null ? 'waiting' : o.recordVersion !== null ? 'done' : 'unknown'
+  return [outside === 'sent' ? 'done' : 'unknown', acb]
 }
 
 export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
@@ -266,12 +283,14 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const shown = deps.shownVersions(caller.member, id)
       if (!on.ok || shown === null) return refused()
       const handed = fieldsOf(detail.record.type)
+      // Left out first, counted after: what this reader may not see never takes one of the places.
       const kept = on.value.operations.flatMap(o => {
         if (o.recordVersion !== null && !shown.has(o.recordVersion)) return []
-        const asked = Object.keys(JSON.parse(o.fields) as Record<string, unknown>)
+        const asked = namesOf(o.fields)
+        if (asked === null) return []
         const fields = asked.filter(f => isHanded(handed, f))
         return asked.length > 0 && fields.length === 0 ? [] : [{ o, fields }]
-      })
+      }).slice(0, HISTORY_SHOWN)
       const readers = [...new Set(kept.map(k => k.o.actorId))].filter(userId => {
         const as = deps.memberNow(caller.member.companyId, userId)
         return as !== null && recordOf(id, as) !== null
@@ -285,7 +304,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             byName: readers.includes(o.actorId) && Object.prototype.hasOwnProperty.call(names, o.actorId) ? names[o.actorId] : null,
             fields,
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
-            undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null,
+            // Whether the caller may ask for it to be written back (the core's undo decides the rest): their own, or an admin's.
+            undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && (o.actorId === caller.member.userId || FULL_ACCESS_ROLES.has(caller.member.role)),
           }
         }),
       })

@@ -130,6 +130,10 @@ function world() {
       const op = (id: string, actorId: string, fields: Record<string, unknown>, state: string, recordVersion: number | null, more: Record<string, unknown> = {}) =>
         ({ id, pluginId, operation: 'svc_update', recordId, actorId, actorKind: 'human', fields: JSON.stringify(fields), state, reason: null, recordVersion, undoneBy: null, createdAt: `2026-12-2${id.slice(-1)}T00:00:00.000Z`, ...more })
       return { ok: true, value: { outside: '外の道具', operations: [
+        // Newer than all of them: 60 writes of a field the screen is not handed (they must not take the places shown).
+        ...Array.from({ length: 60 }, (_, i) => op(`hidden-${i}9`, 'u-me', { secret: i }, 'applied', null)),
+        // Another person's, applied: not this member's to write back.
+        op('op6', 'u-other', { score: 3 }, 'applied', 2),
         op('op5', 'u-gone', { amount: 1 }, 'failed', null),
         op('op4', 'u-me', { stage: 'c' }, 'applied', 3),
         op('op3', 'u-me', { secret: 'x' }, 'applied', 2, { actorKind: 'ai' }),
