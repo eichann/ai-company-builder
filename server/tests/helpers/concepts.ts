@@ -156,6 +156,12 @@ export const CONCEPTS: readonly Concept[] = [
     tables: ['google_drive_picks', 'google_drive_pick_tickets', 'google_drive_view_picks', 'google_drive_doc_reads', 'google_drive_folder_trust',
       'google_drive_overwrite_confirmations', 'google_drive_puts'],
   },
+  {
+    id: 'sheet-copies', label: '表への写し', area: 'connectors',
+    definition: '業務プラグインが宣言した欄の、記録の今の値を、会社の表の ACB 専用のタブに写すこと。写す先は管理者が認めたものだけ、控えは1回ずつ。',
+    tables: ['sheet_destinations', 'sheet_copies'],
+    differsFrom: { 'google-drive': 'ドライブに置くのはファイルそのもの。表への写しは、決まったタブの決まった行のセルだけを書く。' },
+  },
   { id: 'slack', label: 'Slack', area: 'connectors', definition: 'Slack のつなぎと届いた出来事。', tables: ['slack_apps', 'slack_accounts', 'slack_events_seen', 'slack_history'] },
   {
     id: 'outside-works', label: '外の仕事', area: 'connectors',
