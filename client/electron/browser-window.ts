@@ -843,7 +843,8 @@ export function createBrowserWindowShell(options: {
       let lastNotice = 0
       const signIn: SignInHooks = {
         mainTarget: null,
-        reached: () => pageDebugger.endForSignIn(),
+        // Set once the page's debugger exists (just below): a navigation cannot come before.
+        reached: () => {},
         refused: words => {
           const now = Date.now()
           if (win.isDestroyed() || now - lastNotice < SIGN_IN_NOTICE_MS) return
@@ -853,6 +854,7 @@ export function createBrowserWindowShell(options: {
       }
       guardContents(contents, state, signIn)
       const pageDebugger = createPageDebugger(contents, state, () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) })
+      signIn.reached = () => pageDebugger.endForSignIn()
       /**
        * The mode, and the proxy to match: entering `ai` the request rule and the frames' navigation
        * refuse the login helpers at once (`state.mode` is set before any await), then the proxy drops
