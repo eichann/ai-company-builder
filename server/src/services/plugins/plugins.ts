@@ -55,6 +55,8 @@ import {
   TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,
 } from './plugin-service-common'
 import { createPluginViews } from './plugin-views'
+import { createCompanyShape, SHAPE_NOT_SAFE } from './company-shape'
+import type { CompanyShape } from '../../../shared/types/company-shape'
 
 export {
   AUTO_CREATE_PREFIX, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
@@ -78,6 +80,18 @@ export function createPluginService(deps: PluginServiceDeps) {
   const { listItem, detail } = createPluginViews({ ...deps, evaluation })
   const relayScope = createPluginRelayScope(deps)
   const aiTools = createPluginAiTools({ ...deps, evaluation })
+  /** The mapping in force as the company's rules read it: per object and field, written back or not (company-shape.ts). */
+  const writeBackOf = (companyId: string, install: PluginInstallRow): Record<string, Record<string, boolean>> | 'unreadable' | null => {
+    if (install.mappingVersion === 0) return null
+    const found = shelf.find(companyId, install.pluginId, install.version)
+    const row = companyData.forCompany(companyId).plugins.mapping(install.pluginId, install.mappingVersion)
+    const editing = found && found.fingerprint === install.fingerprint ? useForEditing(companyId, found) : null
+    const parsed = row && editing?.ok ? parseForCompany(companyId, editing.use, row.text) : null
+    if (!parsed?.ok) return 'unreadable'
+    return Object.fromEntries(Object.entries(parsed.mapping.objects).map(([object, o]) =>
+      [object, Object.fromEntries(Object.entries(o.fields).map(([field, f]) => [field, f.write]))]))
+  }
+  const companyShape = deps.shapeReads ? createCompanyShape({ ...deps, ...deps.shapeReads, writeBackOf }) : null
 
   const history = (pluginId: string, action: string, by: string, at: string, change: Record<string, unknown>): PluginHistoryRow =>
     ({ id: deps.ids.newId(), pluginId, action, at, by, change: JSON.stringify(change) })
@@ -236,6 +250,12 @@ export function createPluginService(deps: PluginServiceDeps) {
   }
 
   return {
+    /** GET /api/companies/:id/shape — the company's shape for an FDE (company-shape.ts; owners and admins). */
+    shape(member: Member): Outcome<CompanyShape> {
+      if (!companyShape) return refuse('unavailable', SHAPE_NOT_SAFE.error, { code: SHAPE_NOT_SAFE.code })
+      return companyShape.shape(member)
+    },
+
     /** GET /plugins — the shelf as this company sees it (available_to applied) and its installs. */
     async list(member: Member): Promise<Outcome<{ plugins: PluginListItem[] }>> {
       const allowed = requireFullAccess(member, PLUGINS_FORBIDDEN)

@@ -15,6 +15,7 @@ import type { Member } from '../access'
 import type { PluginShelf } from './plugin-shelf'
 import { typeHistory } from '../record-index'
 import type { Role } from '../../../shared/core/roles'
+import type { CompanyFeatures } from '../../../shared/core/features'
 
 export const PLUGINS_FORBIDDEN = 'つなぎ先のプラグインを設定できるのは、オーナーと管理者だけです'
 
@@ -176,6 +177,15 @@ export interface PluginServiceDeps {
    * version naming it is a conflict and is not stored. composition.ts passes the run table's answer; absent = none.
    */
   retiredType?: (companyId: string, type: string) => boolean
+  /**
+   * What the company's shape (company-shape.ts) reads beyond the plugins: the members, the features in force, and a
+   * random source for its placeholders. Absent (tests that do not export one): the shape is refused.
+   */
+  shapeReads?: {
+    members: (companyId: string) => Array<{ userId: string; role: Role }>
+    featuresOf: (companyId: string) => CompanyFeatures
+    randomInt: (max: number) => number
+  }
 }
 
 /**
