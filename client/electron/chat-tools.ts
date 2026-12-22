@@ -4,7 +4,7 @@ import * as fs from 'fs/promises'
 import * as path from 'path'
 import { exec } from 'child_process'
 import crypto from 'crypto'
-import { checkWritePath, decideGitDirWrite, decideRecordEdit, decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, type WriteGuard } from './write-guard'
+import { checkWritePath, decideGitDirWrite, decideRecordEdit, decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, notePersonalWrite, type WriteGuard } from './write-guard'
 import { agentEnv } from './agents/agent-env'
 import { withoutBrokerEnv } from '../shared/broker-env'
 import { categorizeTool, type GuardReason, type ToolDecision, type ToolEventTracker } from '../shared/agent-events'
@@ -197,6 +197,7 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
           // The folder made may have been swapped meanwhile: checked again, then a new file renamed over the name.
           opens(absPath)
           await writeVerifiedFile(absPath, content)
+          notePersonalWrite(writeGuard, 'Write', { file_path: absPath }, workingDirectory)
           return `File written: ${filePath}`
         })
       },
@@ -240,9 +241,6 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
           if (!result.approved) throw new Error('ユーザーにより拒否されました')
           log.refuseIfStopped()
         }
-        // A redirect into a `.personal` file (never synced): its current version kept first, or nothing runs.
-        const kept = await keepBeforePersonalWrite(writeGuard, 'Bash', { command }, workingDirectory)
-        if (kept.deny) { log.decide('guard-denied', kept.code); throw new Error(kept.message) }
 
         // Block dangerous command patterns
         const DANGEROUS_PATTERNS = [
@@ -284,6 +282,9 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
           }
         }
 
+        // A command that changes a `.personal` file (never synced): its current version kept first, or nothing runs.
+        const kept = await keepBeforePersonalWrite(writeGuard, 'Bash', { command }, workingDirectory)
+        if (kept.deny) { log.decide('guard-denied', kept.code); throw new Error(kept.message) }
         let exitedWithError = false
         return log.run(() => new Promise<string>((resolve) => {
           exec(
@@ -306,6 +307,7 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
                     (err ? `stderr:\n${err}` : ''),
                 )
               } else {
+                notePersonalWrite(writeGuard, 'Bash', { command }, workingDirectory)
                 resolve(out || '(no output)')
               }
             },

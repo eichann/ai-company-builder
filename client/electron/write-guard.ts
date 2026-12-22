@@ -125,6 +125,8 @@ export interface WriteGuard {
    * there was nothing to keep, false when it could not be kept (the write is then refused). Absent: nothing is kept.
    */
   keepBeforeWrite?: (absolutePath: string) => Promise<boolean>
+  /** The AI's write to that file ended: what is on disk now is its own draft (not kept again until someone else changes it). */
+  wroteFile?: (absolutePath: string) => void
   /**
    * A scheduled job's run (`jobs.md`): Claude Code's file reads (Read, Glob, Grep) only inside these company
    * paths — its grant's read paths — or its own write area, both as written and where they resolve on disk.
@@ -382,16 +384,39 @@ const inPersonalFolder = (rel: string): boolean => rel.normalize('NFC').split('/
 export function personalWriteTargets(guard: Pick<WriteGuard, 'root'>, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): string[] {
   const key = FILE_TOOLS[toolName]
   const command = toolInput?.command
-  const targets: unknown[] = key ? [toolInput?.[key]] : toolName === 'Bash' && typeof command === 'string' ? bashWriteTargets(command) : []
+  // A shell command: its redirects, and every literal word that names something under `.personal` (rm, mv, cp, sed -i…
+  // name the file; one that does not exist keeps nothing). Not seen: a path built at run time, or one after a `cd`.
+  const targets: unknown[] = key ? [toolInput?.[key]] : toolName === 'Bash' && typeof command === 'string' ? [...bashWriteTargets(command), ...personalWords(command)] : []
   const out: string[] = []
   for (const target of targets) {
     if (typeof target !== 'string' || target === '') continue
+    // As written, and where it resolves on disk (a folder link may lead into `.personal` under another name): the file
+    // kept is the one on disk.
     const rel = repoRelativePath(guard.root, target, cwd)
-    if (rel === null || !inPersonalFolder(rel)) continue
-    const file = path.join(guard.root, ...rel.split('/'))
+    const real = realRelativePath(guard.root, target, cwd)
+    if (!(rel !== null && inPersonalFolder(rel)) && !(real !== null && inPersonalFolder(real))) continue
+    const file = path.join(guard.root, ...(real ?? rel ?? '').split('/'))
     if (!out.includes(file)) out.push(file)
   }
   return out
+}
+
+/** The words of a command that name a `.personal` path, quotes removed (`a/.personal/b.md`, `'x/.PERSONAL/y'`). */
+function personalWords(command: string): string[] {
+  const out: string[] = []
+  for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+)/g)) {
+    const word = m[1] ?? m[2] ?? m[3] ?? ''
+    if (/(^|\/)\.personal(\/|$)/i.test(word)) out.push(word)
+  }
+  return out
+}
+
+/** After a call that may have changed `.personal` files: tell the keeper what is on disk now is the AI's. */
+export function notePersonalWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): void {
+  if (!guard?.wroteFile) return
+  for (const file of personalWriteTargets(guard, toolName, toolInput, cwd)) {
+    try { guard.wroteFile(file) } catch { /* the next write keeps once more */ }
+  }
 }
 
 export function notKeptMessage(rel: string): string {
@@ -400,7 +425,8 @@ export function notKeptMessage(rel: string): string {
 
 /**
  * Before a call changes a `.personal` file: its current version kept (backup history, 「AI が書き換える前の内容」), or the
- * call refused. Run after every other refusal (a refused call keeps nothing), before the tool runs.
+ * call refused. Run after the guards' own refusals, before the tool runs (a call the member then declines may leave one
+ * copy more: harmless).
  */
 export async function keepBeforePersonalWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): Promise<GuardDecision> {
   if (!guard?.keepBeforeWrite) return { deny: false }

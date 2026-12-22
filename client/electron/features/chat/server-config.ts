@@ -165,7 +165,7 @@ export interface ChatServerConfigDeps {
   /** The records tool created a record in a consultation (its success, by id): とまり's 「作ったもの」 (owner 2026-12-17 B). */
   recordMade?: (companyId: string, conversationId: string, recordId: unknown) => void
   /** Keep a `.personal` file's current version before the AI changes it (features/backups/ai-write-keeper.ts); false: not kept. */
-  aiWriteKeeper?: (root: string, file: string) => Promise<boolean>
+  aiWriteKeeper?: { keep(root: string, file: string): Promise<boolean>; written(file: string): void }
 }
 
 function hostOf(url: string): string | undefined {
@@ -179,7 +179,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
   const toolsOf = (conversationId: string | null | undefined) => turnToolsOf(deps.narrowing, conversationId)
   const { paths, companyFolderRefusal, generation } = deps
   const keeper = deps.aiWriteKeeper
-  const keepBeforeWrite = (root: string) => keeper ? { keepBeforeWrite: (file: string) => keeper(root, file) } : {}
+  const keepBeforeWrite = (root: string) => keeper ? { keepBeforeWrite: (file: string) => keeper.keep(root, file), wroteFile: (file: string) => keeper.written(file) } : {}
   return {
     // Where each turn works: main's places only (place.ts); without what it needs, no turn runs.
     ...(paths && companyFolderRefusal && generation ? { chatPlace: createChatPlaces({ paths, companyFolderRefusal, generation }) } : {}),

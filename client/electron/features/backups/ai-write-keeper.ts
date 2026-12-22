@@ -3,8 +3,8 @@
 // copy is this PC's. Kept as the editor's overwrite is (keep-current.ts → .backups/<ts>_before_ai_edit/, or the private
 // backups), shown in the backup history, cleared with the rest after 30 days.
 // How much it keeps:
-// - a file the AI writes many times in a row is kept once per KEEP_AGAIN_MS (the first copy is the member's version;
-//   the rest are the AI's own drafts of a moment ago);
+// - a version the AI itself just wrote (`written`: the file's size and change time right after its write) is not kept
+//   again; any other version — the member's, or one changed since in any way — is;
 // - a file larger than MAX_KEEP_BYTES is not copied: the write is refused instead (nothing is lost, and .backups does
 //   not fill with large copies).
 
@@ -14,45 +14,53 @@ import type { PathGuard } from '../ports'
 import { logCode, safeLog, type SafeLog } from '../../app-log'
 
 export const MAX_KEEP_BYTES = 20 * 1024 * 1024
-export const KEEP_AGAIN_MS = 60_000
-/** Files remembered for KEEP_AGAIN_MS (the oldest go first). */
+/** Files whose AI-written version is remembered (the oldest go first). */
 const MAX_REMEMBERED = 500
 
 export interface AiWriteKeeperDeps {
   paths: PathGuard
-  now?: () => number
   log?: Pick<SafeLog, 'warn'>
   keep?: typeof keepCurrentVersion
 }
 
+/** What identifies a version on disk without reading it: size, change time, inode. */
+const stamp = (st: fs.Stats) => `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`
+
 export function createAiWriteKeeper(deps: AiWriteKeeperDeps) {
-  const now = deps.now ?? Date.now
   const log = deps.log ?? safeLog
   const keep = deps.keep ?? keepCurrentVersion
-  const keptAt = new Map<string, number>()
+  /** file → the stamp of the version the AI wrote last. */
+  const aiWrote = new Map<string, string>()
 
-  /** True when kept, or nothing to keep (no such file yet); false when it could not be kept. */
-  return async function keepBeforeWrite(root: string, file: string): Promise<boolean> {
-    let size: number
-    try {
-      const st = await fs.promises.stat(file)
+  return {
+    /** True when kept, or nothing to keep (no such file yet, or the AI's own version); false when it could not be kept. */
+    async keep(root: string, file: string): Promise<boolean> {
+      let st: fs.Stats
+      try {
+        st = await fs.promises.stat(file)
+      } catch (error) {
+        // A new file: nothing to keep. Anything else (no permission…): not known, so not written.
+        return (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+      }
       if (!st.isFile()) return true
-      size = st.size
-    } catch {
-      // A new file: nothing to keep.
-      return true
-    }
-    const last = keptAt.get(file)
-    if (last !== undefined && now() - last < KEEP_AGAIN_MS) return true
-    if (size > MAX_KEEP_BYTES) {
-      log.warn('[backups] a personal file too large to keep before an AI write', { reason: logCode('too_large') })
-      return false
-    }
-    const kept = await keep(deps.paths, root, file, 'before_ai_edit')
-    if (!kept.success) return false
-    keptAt.delete(file)
-    keptAt.set(file, now())
-    if (keptAt.size > MAX_REMEMBERED) keptAt.delete(keptAt.keys().next().value as string)
-    return true
+      if (aiWrote.get(file) === stamp(st)) return true
+      if (st.size > MAX_KEEP_BYTES) {
+        log.warn('[backups] a personal file too large to keep before an AI write', { reason: logCode('too_large') })
+        return false
+      }
+      const kept = await keep(deps.paths, root, file, 'before_ai_edit')
+      // A file that exists is kept only by a copy made (keep-current answers a read it could not do as "missing").
+      return kept.success && kept.backupPath !== undefined
+    },
+    /** The AI's write to `file` ended: this version is its own. */
+    written(file: string): void {
+      try {
+        const st = fs.statSync(file)
+        if (!st.isFile()) return
+        aiWrote.delete(file)
+        aiWrote.set(file, stamp(st))
+        if (aiWrote.size > MAX_REMEMBERED) aiWrote.delete(aiWrote.keys().next().value as string)
+      } catch { /* gone: nothing to remember */ }
+    },
   }
 }

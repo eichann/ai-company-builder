@@ -25,7 +25,7 @@ import type { AgentConnection, AgentEvent, AgentHostConfig } from './connection'
 import { fromClaudeRateLimitInfo } from '../../shared/rate-limits'
 import { agentProgressFromSdkMessage } from '../../shared/agent-progress'
 import type { PermissionMode } from '../../shared/permission-mode'
-import { decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, realPathOf } from '../write-guard'
+import { decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, notePersonalWrite, realPathOf } from '../write-guard'
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import nodePath from 'node:path'
 
@@ -539,6 +539,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           noteToolResult(privateReads.context, privateReads.state, String(input.tool_name), input.tool_response)
         }
         recordToolEnd(toolEvents, input)
+        // A `.personal` file the AI just wrote: that version is its own (not kept again before its next write).
+        if (input.hook_event_name === 'PostToolUse') notePersonalWrite(writeGuard, String(input.tool_name), input.tool_input, typeof input.cwd === 'string' && input.cwd ? input.cwd : workingDirectory)
         // A command the sandbox refused: the AI relays the company's sentence instead of retrying.
         if (enforced && sandbox && input.hook_event_name === 'PostToolUseFailure') {
           const read = sandboxConcern(sandbox.resolved, String(input.tool_name), input.tool_input, sandbox.home) === 'read'
