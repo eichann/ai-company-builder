@@ -129,6 +129,19 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     expect(bridgeRoutes.filter(f => !(f in ENTRANCES)), 'the bridge is reached only through its registered entrance').toEqual([])
   })
 
+  it('人が押したことになる操作（［任せる］［やめる］［止める］［続けて頼む］）は、本人のセッションの入口（スマホ）にだけ開く：プラグインの画面や AI には出ない', async () => {
+    const { OPERATIONS } = await import('../../src/services/operations/registry')
+    const { PRESS_SURFACES } = await import('../../src/services/operations/operation')
+    const press = OPERATIONS.filter(o => o.press === 'person')
+    // The person's own moves of a work (shared/core/works.ts WORK_MOVES and the follow-up): taking `press` off one fails.
+    expect(press.map(o => o.name).sort()).toEqual(['works.confirm', 'works.continue', 'works.drop', 'works.stop'])
+    // Every change to a 任せた仕事 is a press unless it says why not here: a new move written without `press` fails.
+    const NOT_PRESS: Record<string, string> = { 'works.request': 'a draft only: nothing runs until the person presses ［任せる］ (works.confirm)' }
+    const unmarked = OPERATIONS.filter(o => o.source === 'works' && o.kind !== 'read' && o.press !== 'person').map(o => o.name).sort()
+    expect(unmarked).toEqual(Object.keys(NOT_PRESS).sort())
+    for (const o of press) expect((o.surfaces as readonly string[]).filter(s => !(PRESS_SURFACES as readonly string[]).includes(s)), o.name).toEqual([])
+  })
+
   it('口は、その入口に開いていない操作を、何も読まずに断る（引数の形は bridge-args.test.ts）', async () => {
     const { createOperationsDoor } = await import('../../src/services/operations/door')
     const touched: string[] = []

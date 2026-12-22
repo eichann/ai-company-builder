@@ -30,6 +30,13 @@ import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 export const SURFACES = ['bridge', 'phone'] as const
 export type Surface = typeof SURFACES[number]
 /**
+ * The entrances where a call is a person's own press on ACB's own screen, with their session: the phone page. Not a
+ * plugin's screen (the plugin wrote it), never an AI. An operation that counts as the person's press (`press: 'person'`:
+ * ［任せる］, ［やめる］…) may be open to these alone — its type cannot list another (design 「共通の口」 12/22 §3-3).
+ */
+export const PRESS_SURFACES = ['phone'] as const satisfies readonly Surface[]
+export type PressSurface = typeof PRESS_SURFACES[number]
+/**
  * The kinds of operation, an open list: a new kind (later, say, asking a person and waiting for their press, an event
  * for the screen, a pure computation, an outside search) is one more name here and its tools in `ToolsOf` — no
  * existing operation or entrance is rewritten, and the door's tool builders fail to compile until they hand it.
@@ -115,14 +122,20 @@ type KindsWithTools = { [S in OperationSource]: keyof ToolsOf[S] }[OperationSour
 export type UnlistedKinds = OnlyNever<Exclude<KindsWithTools, OperationKind>>
 export type KindsWithoutTools = OnlyNever<Exclude<OperationKind, KindsWithTools>>
 
-export interface Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType, A = unknown> {
+/**
+ * The entrances that may call an operation. One that counts as the person's own press says so (`press: 'person'`) and is
+ * open to the press entrances alone (PRESS_SURFACES); any other may be open to any entrance.
+ */
+export type OperationSurfaces =
+  | { press?: undefined; surfaces: readonly Surface[] }
+  | { press: 'person'; surfaces: readonly PressSurface[] }
+
+export type Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType, A = unknown> = OperationSurfaces & {
   /** The contract's name: once released, never removed and never given another meaning. */
   name: string
   /** What it reads or writes (出どころ). */
   source: S
   kind: K
-  /** The entrances that may call it. */
-  surfaces: readonly Surface[]
   /** Its arguments (an unknown key or a wrong shape is the door's one refusal). */
   input: I
   /**
