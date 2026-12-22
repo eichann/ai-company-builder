@@ -94,6 +94,16 @@ test('ai-turn-no-human: an ai_turn step on a type with no assignee or next actor
   assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('reflect_meeting')))
 })
 
+test('step-name: a step whose run name the app would silently skip (over 40 characters with the plugin id) is stopped', () => {
+  const named = (step: string) => variant({ 'plugin.yaml': [['  reflect_meeting:\n', `  ${step}:\n`]] }).findings.filter(f => f.rule === 'step-name')
+  // `sample-corporate-sales__reflect_meeting` is 39: it runs.
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'step-name'), [])
+  assert.deepEqual(named('reflect_meeting1'), [])
+  const long = named('reflect_meeting12')
+  assert.deepEqual(long.map(f => [f.severity, f.where]), [['error', 'plugin.yaml: steps.reflect_meeting12']])
+  assert.match(long[0].message, /41 文字/)
+})
+
 test('step-records: a step that uses records says what it may do when it runs by itself', () => {
   const say = (step: string) => variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: [records]\n    ${step}\n`]] }).findings.filter(f => f.rule === 'step-records' && f.where.endsWith('reflect_meeting'))
   // Not said: told, never stopped (a plugin in use says nothing).
