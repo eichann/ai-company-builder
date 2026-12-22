@@ -53,6 +53,7 @@ export async function browserCommand(pos: string[], flags: Record<string, string
   console.log('')
   for (const l of r.log) console.log(`・ ${l}`)
   if (r.numbers.length > 0) console.log(`見本の番号：${r.numbers.join('、')}`)
+  for (const l of r.notYet) console.log(`！ ${l}`)
   if (r.outside > 0) console.log(`ほかのサイトへの通信 ${r.outside} 件は断りました。`)
   console.log('（操作は値を順に入れる再生です。窓の守りは本物のアプリでだけ確かめられます）')
   return r.ok ? 0 : 1

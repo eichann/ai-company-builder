@@ -29,7 +29,16 @@ export interface ReplicaSend {
   frame: number
   confirm: boolean
 }
-export type ReplicaBuild = { ok: true; pages: ReplicaPage[]; sends: ReplicaSend[] } | { ok: false; problems: string[] }
+export type ReplicaBuild = {
+  ok: true
+  pages: ReplicaPage[]
+  sends: ReplicaSend[]
+  /**
+   * What the real app does not do yet (plain words): a file field is drawn, but a send with a file is not one the app lets
+   * out today. `try` fails while any is here, so the sample never says a step works that the app would refuse.
+   */
+  notYet: string[]
+} | { ok: false; problems: string[] }
 
 /** The fields a page sends: its own (never a file field's: the sample sends no file) and the target's fixed ones. */
 export const pageSendFields = (page: SitePage, frame: BrowserSkillWrite): string[] =>
@@ -60,15 +69,19 @@ export function buildReplica(site: SiteShape, skillText: string): ReplicaBuild {
       const left = browserConfirmUnexplained(w, sent, browserPromiseImplicitField)
       if (left.length > 0) problems.push(`「${page.title}」の ${left.join('・')} は、送る前のカードで説明できません（browser.yaml の bind か show に入れてください）。`)
     } else if (w.body) {
+      // Stricter than the app, which asks the person once about a field outside `body`: a sample is changed instead.
       const outside = page.fields.filter(f => f.kind !== 'file').map(f => f.name).filter(n => !w.body!.includes(n) && !Object.keys(w.bind ?? {}).includes(n))
       if (outside.length > 0) problems.push(`「${page.title}」の ${outside.join('・')} は、browser.yaml の body にありません。`)
     }
+    const clash = page.fields.map(f => f.name).filter(n => Object.prototype.hasOwnProperty.call(w.fields, n))
+    if (clash.length > 0) problems.push(`「${page.title}」の ${clash.join('・')} は、browser.yaml の決まった項目と同じ名前です（見本では決まった値で送られてしまうので、名前を変えてください）。`)
     sends.push({ page: page.path, frame, confirm: w.confirm === 'person' })
   }
   if (problems.length > 0) return { ok: false, problems }
   const pages: ReplicaPage[] = site.pages.map(p => ({ path: p.path, html: pageHtml(site, p, declaration.writes[(frameOfPage(declaration, p) as number) - 1]) }))
   if (site.login === 'shared') pages.unshift({ path: '/', html: loginHtml(site) })
-  return { ok: true, pages, sends }
+  const notYet = site.pages.flatMap(p => p.fields.filter(f => f.kind === 'file').map(f => `「${p.title}」の「${f.label}」：ファイルを添付して送ることは、今のアプリではまだできません（見本では欄の形だけ見せます）。`))
+  return { ok: true, pages, sends, notYet }
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')

@@ -4,7 +4,7 @@
  * Guards: no password field, no real host, no expired recording; a page's send must fit a write target of the Skill's
  * `browser.yaml` by the core's rule, and a target the person sends must have every field explained; the built pages hold
  * no form action and no outside address; in `try` nothing leaves for another host, a send the person did not press is
- * not sent, a bound field holding another value is not sent.
+ * not sent, a target is not used past its max, a file field keeps the step from being called working.
  */
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
@@ -61,19 +61,63 @@ test('a built page with a password field, a form action or an outside address is
   assert.ok(replicaPageProblem('<img src="https://cdn.example.com/x.png">', 'a.acb-twin.test'))
 })
 
-test('try: through the shared sign-in entry, the card shows every field, and only the press sends — nothing leaves the sample', { timeout: 60_000 }, async () => {
-  const pressed = await tryBrowserStep({ site: site(), skillText: SKILL, values: VALUES, press: true, today: '2026-12-22' })
+const today = '2026-12-22'
+/** The sample without its file field (attachments are not sent by the app yet). */
+const noFile = (): SiteShape => { const s = site(); return { ...s, pages: s.pages.map(p => ({ ...p, fields: p.fields.filter(f => f.kind !== 'file') })) } }
+
+test('try: through the shared sign-in entry, the card shows every field, and only the press sends', { timeout: 60_000 }, async () => {
+  const pressed = await tryBrowserStep({ site: noFile(), skillText: SKILL, values: VALUES, press: true, today })
   assert.ok(pressed.ok, pressed.log.join('\n'))
   assert.deepEqual(pressed.numbers, ['R-0001'])
   assert.deepEqual(pressed.cards, [{ page: '稟議を申請する', lines: [{ heading: '件名', value: VALUES['件名'] }, { heading: '金額', value: VALUES['金額'] }, { heading: '承認経路', value: '部長まで' }], fixed: 1 }])
-  assert.equal(pressed.outside, 0)
 
-  const notPressed = await tryBrowserStep({ site: site(), skillText: SKILL, values: VALUES, press: false, today: '2026-12-22' })
+  const notPressed = await tryBrowserStep({ site: noFile(), skillText: SKILL, values: VALUES, press: false, today })
   assert.equal(notPressed.ok, false)
   assert.deepEqual(notPressed.numbers, [])
   assert.match(notPressed.log.join(), /押していないので、送っていません/)
 
-  const otherLabel = await tryBrowserStep({ site: site(), skillText: SKILL.replace('amount: 金額', 'amount: 合計'), values: VALUES, press: true, today: '2026-12-22' })
+  const otherLabel = await tryBrowserStep({ site: noFile(), skillText: SKILL.replace('amount: 金額', 'amount: 合計'), values: VALUES, press: true, today })
   assert.equal(otherLabel.ok, false)
-  assert.match(otherLabel.log.join(), /約束にありません/)
+  assert.match(otherLabel.log.join(), /値のファイルにありません/)
+})
+
+test('try: a file field is drawn but the step is not called working, since the app does not send attachments yet', { timeout: 60_000 }, async () => {
+  const r = await tryBrowserStep({ site: site(), skillText: SKILL, values: VALUES, press: true, today })
+  assert.equal(r.ok, false)
+  assert.equal(r.notYet.length, 1)
+  assert.match(r.notYet[0], /契約書/)
+})
+
+test('try: a request to anywhere but the sample is refused and counted', { timeout: 60_000 }, async () => {
+  let refused = ''
+  const r = await tryBrowserStep({
+    site: noFile(), skillText: SKILL, values: VALUES, press: true, today,
+    onPage: async tab => { await tab.goto('https://outside.example.com/x').catch((e: Error) => { refused = e.message }) },
+  })
+  assert.equal(r.outside, 1)
+  assert.match(refused, /ERR_BLOCKED_BY_CLIENT/)
+})
+
+test('try: a target is used at most its max, and a page\'s own _method is checked as the app checks it', { timeout: 60_000 }, async () => {
+  const s = noFile()
+  const twice = await tryBrowserStep({ site: { ...s, pages: [s.pages[0], { ...s.pages[0], path: '/requests/again' }] }, skillText: SKILL, values: VALUES, press: true, today })
+  assert.equal(twice.ok, false)
+  assert.deepEqual(twice.numbers, ['R-0001'])
+  assert.match(twice.log.join(), /1 回までなので/)
+  // A target that only fixes its own field (no body, no person's press): any other field may go, but not a method override.
+  const plain = SKILL.replace(/\n    (?:body|bind|show|confirm): .*/g, '')
+  const r = await tryBrowserStep({
+    site: s, skillText: plain, values: VALUES, press: true, today,
+    onPage: async tab => { await tab.goto(`https://${s.host}${s.pages[0].path}`); await tab.evaluate(() => { const f = document.getElementById('f')!; f.insertAdjacentHTML('beforeend', '<input name="_method" value="DELETE">'); (f.querySelector('button') as HTMLButtonElement).click() }); await tab.waitForTimeout(500) },
+  })
+  assert.match(r.log.join(), /どの書き込み先にも合わない/)
+})
+
+test('a site field named like a secret or labelled as one, named _method, or clashing with a fixed field is refused', () => {
+  assert.match(problemsOf(SITE_TEXT.replace('{ name: title, label: 件名', '{ name: pin, label: 暗証番号')).join(), /パスワード/)
+  assert.match(problemsOf(SITE_TEXT.replace('{ name: title,', '{ name: _method,')).join(), /_method/)
+  assert.match(problemsOf(SITE_TEXT.replace('path: /requests/new', 'path: /requests/{n}')).join(), /path/)
+  const s = noFile()
+  const clash = buildReplica({ ...s, pages: [{ ...s.pages[0], fields: [...s.pages[0].fields, { name: 'kind', label: '種類', kind: 'text' }] }] }, SKILL)
+  assert.ok(!clash.ok && /決まった項目と同じ名前/.test(clash.problems.join()))
 })

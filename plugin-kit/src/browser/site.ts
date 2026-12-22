@@ -23,6 +23,7 @@
  * What may never be in it (refused here, with plain words): a password field, a host that is not a twin's, a path that is
  * not a plain one, a field kind the sample cannot draw. Values are never in it either: they come from the sample company.
  */
+import { isSensitiveFieldName } from '../../../shared/core/browser-recording'
 import { isBrowserSkillPath } from '../../../shared/core/browser-skill'
 import { isYamlMap, parseYamlLite, type YamlValue } from '../../../shared/core/yaml-lite'
 
@@ -54,6 +55,10 @@ export type SiteRead = { ok: true; site: SiteShape } | { ok: false; problems: st
 const isMap = (v: unknown): v is Record<string, YamlValue> => isYamlMap(v as YamlValue | undefined)
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_.[\]-]{0,63}$/
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+/** A sample's path: a plain one with no placeholder (a sample page has one address). */
+const plainPath = (v: unknown): v is string => isBrowserSkillPath(v) && !(v as string).includes('{')
+/** A label that asks for a secret (the name alone can hide it). */
+const SECRET_LABEL_RE = /パスワード|暗証|合言葉|認証コード|ワンタイム/
 const word = (v: unknown, max = 60): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max && !/[\u0000-\u001f<>]/.test(v)
 
 /** The file's text → the shape, or every problem in plain words. */
@@ -80,12 +85,13 @@ export function readSiteShape(text: string): SiteRead {
   for (const [i, p] of (Array.isArray(v.pages) ? v.pages : []).entries()) {
     const at = `pages の ${i + 1} 枚目`
     if (!isMap(p)) { problems.push(`${at} の書き方が決まりに合っていません。`); continue }
-    if (!isBrowserSkillPath(p.path)) problems.push(`${at} の path が決まりに合っていません。`)
+    if (!plainPath(p.path)) problems.push(`${at} の path が決まりに合っていません（{ } の無い、ふつうの場所にしてください）。`)
     if (!word(p.title)) problems.push(`${at} の title を書いてください。`)
     const fields: SiteField[] = []
     for (const f of Array.isArray(p.fields) ? p.fields : []) {
       if (!isMap(f) || typeof f.name !== 'string' || !NAME_RE.test(f.name) || !word(f.label, 40)) { problems.push(`${at} の欄の書き方が決まりに合っていません。`); continue }
-      if (f.kind === 'password' || /pass(word)?|pwd/i.test(f.name)) { problems.push(`${at} の「${f.label}」：見本の画面にパスワードの欄は作りません（入口はボタンだけです）。`); continue }
+      if (f.name === '_method') { problems.push(`${at} の「${f.label}」：_method という名前の欄は作れません。`); continue }
+      if (f.kind === 'password' || isSensitiveFieldName(f.name) || SECRET_LABEL_RE.test(f.label)) { problems.push(`${at} の「${f.label}」：見本の画面にパスワードの欄は作りません（入口はボタンだけです）。`); continue }
       if (!(SITE_FIELD_KINDS as readonly unknown[]).includes(f.kind)) { problems.push(`${at} の「${f.label}」の kind は ${SITE_FIELD_KINDS.join('・')} のどれかにしてください。`); continue }
       const options = f.kind === 'select' && Array.isArray(f.options) && f.options.every(o => word(o, 40)) ? f.options as string[] : undefined
       if (f.kind === 'select' && !options) problems.push(`${at} の「${f.label}」に options（選べるもの）を書いてください。`)
@@ -94,7 +100,7 @@ export function readSiteShape(text: string): SiteRead {
     if (new Set(fields.map(f => f.name)).size !== fields.length) problems.push(`${at} に同じ name の欄が2つあります。`)
     const s = p.submit
     const method = isMap(s) && (s.method === 'POST' || s.method === 'PUT' || s.method === 'PATCH') ? s.method : null
-    if (!isMap(s) || !word(s.label, 20) || !method || !isBrowserSkillPath(s.path)) problems.push(`${at} の submit（送るボタンと送り先）が決まりに合っていません。`)
+    if (!isMap(s) || !word(s.label, 20) || !method || !plainPath(s.path)) problems.push(`${at} の submit（送るボタンと送り先）が決まりに合っていません。`)
     const d = p.done
     const number = isMap(d) && typeof d.number === 'string' && /^[A-Z]{1,4}-\{n\}$/.test(d.number) ? d.number : null
     if (!isMap(d) || !word(d.title) || (d.number !== undefined && !number)) problems.push(`${at} の done（送った後の画面）が決まりに合っていません（number は「R-{n}」の形）。`)
