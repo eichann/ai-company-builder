@@ -251,15 +251,18 @@ Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts
 - After a PR is merged, remove its worktree (`git worktree remove <path>`); each is ~2 GB.
 - CI (`.github/workflows/ci.yml`, owner decision 2026-12-23): on a ready (non-draft) PR, typecheck
   and changed-file lint always run, and the Linux jobs (server, client 1/2, admin, plugin kit,
-  models, and the renderer UI tests for screen changes) only when their inputs change
-  (`.github/scripts/changed-areas.sh`; a skipped job reports success). **No macOS job runs on a
-  PR**, except the sync harness when the PR touches what sync loads (area `sync`: `client/electron/sync/`,
-  the sync tests and the shared files they read). The renderer bundle size and `docker-images.yml`
-  do not run on PRs. Required for merge: Typecheck, Lint (changed files), Server tests, Plugin kit;
-  the other jobs that ran should be green too. A push to main, the nightly run and a manual run
-  execute everything, macOS included: the Mac is checked on main, and the latest nightly run must be
-  green before an app release is built (a red macOS job on main is fixed first). macOS jobs can
-  run on a self-hosted Mac (`MAC_RUNNER`; see `ci.yml`).
+  models, the renderer UI tests and preload check for screen changes) only when their inputs change
+  (`.github/scripts/changed-areas.sh`). **No macOS job runs on a PR**, except the sync harness when
+  the PR touches what sync loads or how a member's files are written (area `sync`: `client/electron/sync/`,
+  the sync tests, the shared files they read, file operations, backups, the app's git runner,
+  dependencies). The renderer bundle's size budget runs on main only; `docker-images.yml` runs on a
+  PR only when it changes the server, the admin console, the Docker files or the lockfile.
+  Required for merge: Typecheck, Lint (changed files), Merge gate (Linux) — the gate fails when
+  Changed paths fails or when any job its area asked for did not pass. A push to main (never
+  cancelled by the next one), the nightly run and a manual run execute everything, macOS
+  included: the Mac is checked on main, and the latest nightly run must be green before an app
+  release is built (a red macOS job on main is fixed first). macOS jobs can run on a self-hosted
+  Mac (`MAC_RUNNER`; see `ci.yml`).
 - `docs/` holds internal notes and stays uncommitted: this is a public (AGPL) repository, and
   `.git/info/exclude` ignores `/docs/*` except the published `docs/self-hosting/` and
   `docs/images/` (a few older notes are still tracked; leave them, add no new ones). Durable

@@ -8,13 +8,40 @@ name: Docker images
 # Both Dockerfiles once went unbuildable on main without anyone noticing
 # (unpinned pnpm, no lockfile) because nothing built them between deploys.
 #
-# Not on pull requests (owner decision 2026-12-23, to keep the PR queue short):
-# on a push to main that changes an input, nightly and by hand. A break shows
-# on main within one merge, before any deploy.
+# Owner decision 2026-12-23 (keep the PR queue short): a ready (non-draft) pull
+# request runs it only when it changes the server, the admin console, the
+# Dockerfiles / compose files or the dependencies (the lockfile); a push to main
+# that changes any input (shared/ and the manuals too), nightly and by hand run it
+# as before.
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'server/Dockerfile'
+      - 'admin/Dockerfile'
+      - '.dockerignore'
+      - 'docker-compose.yml'
+      - 'docs/self-hosting/docker-compose.production.yml'
+      - 'deploy/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'patches/**'
+      - 'server/package.json'
+      - 'server/src/**'
+      - 'server/tsconfig.json'
+      - 'admin/package.json'
+      - 'admin/src/**'
+      - 'admin/public/**'
+      - 'admin/next.config.ts'
+      - 'admin/tsconfig.json'
+      - 'admin/postcss.config.mjs'
+      - 'admin/.dockerignore'
+      - '.github/workflows/docker-images.yml'
   push:
     branches: [main]
-    paths: &image-inputs
+    paths:
       - 'server/Dockerfile'
       - 'admin/Dockerfile'
       - '.dockerignore'
@@ -49,7 +76,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: docker-images-${{ github.event.pull_request.number || github.ref }}
+  group: docker-images-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: true
 
 permissions:
@@ -58,6 +85,8 @@ permissions:
 jobs:
   build-and-smoke-test:
     name: Build and smoke-test images
+    # Not on a draft pull request (it runs when the PR is marked ready for review).
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

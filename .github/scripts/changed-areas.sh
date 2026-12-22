@@ -10,8 +10,8 @@
 #   its checks run once it is marked ready for review.
 # - A push to main, the nightly schedule and a manual run (workflow_dispatch)
 #   run everything, the macOS jobs included: main is where the Mac is checked.
-# - The renderer bundle size (ci.yml) and the Docker images (docker-images.yml)
-#   do not run on pull requests at all; ci.yml gates the bundle on the event.
+# - The renderer bundle's size budget (ci.yml) runs on main and nightly only;
+#   on a pull request the same job builds and checks the preloads (area ui).
 # Typecheck and lint are not areas: they run on every non-draft run.
 #
 # The lists follow what each job's tests load. For the areas with test entry
@@ -62,6 +62,14 @@ SYNC=(
   shared/types/private-folders.ts shared/package.json shared/tsconfig.json
   shared/testing/
   .github/scripts/sync-shard.mjs
+  # Not imported by the harness, listed by hand (owner decision 2026-12-23: the one macOS job a pull
+  # request runs must run for every change to how a member's files are written): the app's own ways of
+  # saving, moving, deleting and restoring files (file operations, their guards, backups, history), and
+  # the app's git runner. Path rules (shared/core/paths.ts), sync's git (sync/live-git.ts) and the
+  # dependencies (COMMON, client/package.json) are already above.
+  client/electron/features/fs/ client/electron/file-guards.ts client/electron/verified-files.ts
+  client/electron/company-files/ client/electron/features/backups/ client/electron/features/git-history/
+  client/electron/services/app-git.ts
 )
 # Client node tests on Linux (most of client/tests/*.test.ts and the colocated
 # renderer tests). They import server/src/lib (git-server, push-check rules)
@@ -98,18 +106,20 @@ CLIENT_MAC=(
   client/tests/ipc-harness/ ':(glob)client/tsconfig*.json' client/package.json shared/
   .github/scripts/client-tests.mjs
 )
-# Renderer UI tests (Playwright, Linux): the screens' code (client/src/ and the client/shared/ and
-# shared/ it reads), the UI specs and preview pages, and the Playwright / preview build config.
+# Renderer UI tests (Playwright) and the renderer build's checks, both on Linux: the screens' code
+# (client/src/, the client/shared/ and shared/ it reads: shared parts, the IPC contract under
+# client/shared/ipc*), the UI specs and preview pages, the build and Playwright config, the
+# dependencies, and the preloads the same build emits (check-preloads.mjs: preload.ts and the area
+# files it imports from preload/). The bundle job checks the preloads on a pull request too; its size
+# budget runs on main and nightly only (ci.yml).
 # tests/manual/: the manual's screenshot scenes, type-checked by the UI job (tsc -p tests/ui).
-# The renderer bundle size and the preload check share this area on main and nightly (they do not
-# run on pull requests), so the app's own Vite config, index.html, the preloads and the two check
-# scripts are no longer listed here: on main they run every time.
 UI=(
   client/src/ client/shared/ client/tests/ui/ client/tests/manual/ ':(glob)client/tests/*-ui.*'
-  client/playwright.config.ts client/tailwind.config.js
-  client/postcss.config.js ':(glob)client/tsconfig*.json'
-  client/package.json shared/
+  client/playwright.config.ts client/vite.config.ts client/tailwind.config.js
+  client/postcss.config.js client/index.html ':(glob)client/tsconfig*.json'
+  client/package.json client/scripts/check-bundle-size.mjs shared/
   client/electron/features/plugins/screens.ts
+  client/electron/preload.ts client/electron/preload/ client/scripts/check-preloads.mjs
 )
 # Performance baselines (macOS): what client/tests/perf/*.perf.test.ts load
 # (the watcher, git search, the chat history store, the file tree, the chat
