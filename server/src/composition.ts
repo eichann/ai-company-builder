@@ -1192,7 +1192,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     meetingsRunFor: (companyId, userId, jobId) => !jobStopsFor('meetings')(companyId, userId, jobId),
     tasksStopFor: jobStopsFor('tasks'),
-    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition) },
+    lastSeenAt: (companyId, userId) => repos.clientActivity.forCompany(companyId).get(userId)?.last_seen_at ?? null,
+    timedSteps: {
+      stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition),
+      blockedByCompany: (companyId, definition) => stepJobs.blockedByCompany(companyId, definition),
+    },
   })
 
   // クラウド実行 Level 1: a cloud job's due occurrence handed to its member's own runner (services/jobs/cloud-dispatch.ts).

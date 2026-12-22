@@ -115,6 +115,7 @@ import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, Sk
 import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
 import type { StepDeliverablesView } from './step-deliverables'
+import type { ParagraphRewriteOutcome } from './paragraph-proposals'
 // lane C ▲
 
 // ---------------------------------------------------------------------------
@@ -1187,6 +1188,9 @@ export interface IpcInvokeChannels {
   'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
   /** What a step made for a record (its やること's 確かめる点, files, mail draft) for the record's card. */
   'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+  /** 「段落の書き換え案」's ［この段落を書き換える］ / ［元に戻す］: the card's id only (main holds what it stands for). */
+  'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
+  'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
   // lane C ▲
 }
 
@@ -1785,6 +1789,8 @@ export interface ElectronAPI {
   listPersonSteps: Invoke<'pluginSteps:onRecord'>
   startPersonStep: Invoke<'pluginSteps:start'>
   readStepDeliverables: Invoke<'pluginSteps:deliverables'>
+  rewriteParagraph: Invoke<'documents:rewriteParagraph'>
+  undoParagraph: Invoke<'documents:undoParagraph'>
   readStepContinuation: Invoke<'pluginSteps:continuation'>
   continueStep: Invoke<'pluginSteps:continue'>
   // lane C ▲

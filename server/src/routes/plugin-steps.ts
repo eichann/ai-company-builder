@@ -10,6 +10,8 @@
  *   GET  /me/plugin-step-turns                                      the member's records waiting at a `start: ai_turn` step
  *   GET  /me/plugin-steps/records/:recordId                         the steps at the record's state (its card)
  *   POST /me/plugin-steps/records/:recordId/:pluginId/:step/start   a `start: person` step: pins the work's procedure, answers it
+ *   GET  /me/plugin-steps/records/:recordId/made-files              the files a step's run made for the member on the record
+ *                                                               (any plugin's; their own `.personal/` files they read now)
  *   POST /me/plugin-steps/consultations                         { conversationId, recordId, pluginId, step }: that consultation's
  *                                                               plugin power is the step's, for good (the C4 gate)
  *   GET  /me/plugin-steps/consultations/:conversationId         the step a consultation is bound to + its deliverable folder (or null)
@@ -53,6 +55,11 @@ pluginStepsRoute.get('/me/plugin-step-turns', companyMember, (c) =>
 
 pluginStepsRoute.get('/me/plugin-steps/records/:recordId', companyMember, (c) =>
   answerNoStore(c, pluginSteps.stepsOn(c.var.member, c.req.param('recordId'))))
+
+pluginStepsRoute.get('/me/plugin-steps/records/:recordId/made-files', companyMember, (c) => {
+  const made = pluginSteps.madeFiles(c.var.member, c.req.param('recordId'), null)
+  return answerNoStore(c, { ok: true as const, value: { files: made?.files ?? [] } })
+})
 
 pluginStepsRoute.post('/me/plugin-steps/records/:recordId/:pluginId/:step/start', companyMember, async (c) =>
   answerNoStore(c, await pluginSteps.startPerson(c.var.member, c.req.param('recordId'), c.req.param('pluginId'), c.req.param('step'))))
