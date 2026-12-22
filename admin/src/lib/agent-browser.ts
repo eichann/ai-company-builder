@@ -11,6 +11,7 @@ import {
   type BrowserOperationMode,
   type BrowserOperationSettings,
 } from '../../../shared/core/browser-operation'
+import { BROWSER_SIGN_IN_LIMITS, parseBrowserSignIns, type BrowserSignIns } from '../../../shared/core/browser-sign-ins'
 import { BROWSER_SITE_PARTS_LIMITS, parseBrowserSiteParts, type BrowserSiteParts } from '../../../shared/core/browser-site-parts'
 import { linesOf } from './agent-sandbox'
 
@@ -166,6 +167,66 @@ export function sitePartsChangeLines(host: string, before: BrowserSiteParts | nu
   if (list(before) !== list(after)) lines.push(`${host} の部品の読み込み先: ${list(before)} → ${list(after)}`)
   if (helpers(before) !== helpers(after)) lines.push(`${host} のログインの補助: ${helpers(before)} → ${helpers(after)}`)
   return lines
+}
+
+/**
+ * A saved site's 「ログインの時に移る先」 (shared/core/browser-sign-ins.ts): the company account screens the site's login
+ * moves the window to. Saved on their own (a save of the parts never erases them).
+ */
+export const SIGN_INS_TITLE = 'ログインの時に移る先（会社のアカウントの画面）'
+
+export const SIGN_INS_HELP =
+  'このサイトのログインが、会社のアカウントのログイン画面（別のアドレス）へ移る場合に書きます。書いた先へは、人が自分で操作している間だけ移れます。AI が操作している間は移れず、AI がパスワードや確認コードの画面を見ることもありません。'
+
+export const SIGN_INS_PATHS_HELP = 'ログインに使う道を1行に1つ書きます（例: /login/）。その先の画面がすべてログインのためのものなら / だけにします。'
+
+/** Where that screen's images and programs come from is the parts setting above, not here. */
+export const SIGN_INS_PARTS_NOTE = 'ログイン画面が読み込む画像やプログラムの読み込み先は、上の「画面の部品を読み込む先」に書いてください。'
+
+export const SIGN_INS_LIMIT = BROWSER_SIGN_IN_LIMITS.providers
+
+/** One provider as the form edits it: its paths as one-per-line text. */
+export interface SignInDraft {
+  host: string
+  pathPrefixes: string
+}
+
+export function signInsDraft(saved: BrowserSignIns | undefined): SignInDraft[] {
+  return (saved?.providers ?? []).map((p) => ({ host: p.host, pathPrefixes: p.pathPrefixes.join('\n') }))
+}
+
+/** What the draft would save for `host` (hosts normalized, paths trimmed, empty lines left out). */
+export function signInsBody(host: string, draft: readonly SignInDraft[]): BrowserSignIns {
+  return { host, providers: draft.map((p) => ({ host: hostOf(p.host), pathPrefixes: linesOf(p.pathPrefixes).map((l) => l.trim()) })) }
+}
+
+/**
+ * What is wrong with the draft (empty = fine), in words for the page: the server's own rule (`parseBrowserSignIns`)
+ * against the saved sites' hosts and the hosts this site already uses for its parts and login helpers.
+ */
+export function signInsProblems(body: BrowserSignIns, savedHosts: readonly string[], parts: BrowserSiteParts | undefined): string[] {
+  if (body.providers.some((p) => !p.host)) return ['移る先のアドレスを書いてください']
+  if (body.providers.some((p) => p.pathPrefixes.length === 0)) return ['移る先ごとに、道を1つ以上書いてください（全体なら /）']
+  const taken = parts ? [...parts.assetHosts, ...parts.loginHelpers.map((h) => h.host)] : []
+  const parsed = parseBrowserSignIns(body, savedHosts, taken)
+  if (!('error' in parsed)) return []
+  const at = parsed.at ?? ''
+  switch (parsed.problem) {
+    case 'not-registered': return ['このサイトはまだ保存されていません。先に下の「保存」をしてください']
+    case 'bad-host': return [`使えない書き方があります: ${at}（${BROWSER_HOST_RULE}）`]
+    case 'operated': return [`操作するサイトとして登録したアドレスは、ここには書けません: ${at}`]
+    case 'twice': return [`同じアドレスか道が2回あります。部品の読み込み先やログインの補助に書いたアドレスも、ここには書けません: ${at}`]
+    case 'too-many': return [`移る先は ${BROWSER_SIGN_IN_LIMITS.providers} 個まで、道は1つの先に ${BROWSER_SIGN_IN_LIMITS.pathPrefixes} 個までです`]
+    case 'bad-path': return [`道は / だけか、/ で始まり / で終わる形で書いてください（例: /login/）: ${at}`]
+    default: return ['書き方が正しくありません']
+  }
+}
+
+/** Lines for a domain's 「ログインの時に移る先」 in the history. */
+export function signInsChangeLines(host: string, before: BrowserSignIns | null, after: BrowserSignIns | null): string[] {
+  const list = (s: BrowserSignIns | null) =>
+    (s && s.providers.length ? s.providers.map((p) => `${p.host}（${p.pathPrefixes.join(' ')}）`).join('、') : 'なし')
+  return [`${host} のログインの時に移る先: ${list(before)} → ${list(after)}`]
 }
 
 /**

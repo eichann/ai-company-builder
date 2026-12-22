@@ -61,6 +61,8 @@ const LATER_TABLES = [
   'agent_browser_history',
   // agent-browser.md "A domain's parts and login helpers" (redesign step ②): each registered domain's 詳しい設定.
   'agent_browser_site_parts',
+  // A registered domain's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts).
+  'agent_browser_sign_ins',
   // agent-browser.md "Plans, executions, permits and locks": plans, executions, reports, target locks, type grants.
   'browser_plans',
   'browser_executions',

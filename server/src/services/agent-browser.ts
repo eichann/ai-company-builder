@@ -12,6 +12,9 @@
  *   shared/core/browser-site-parts.ts): owner/admin only, recorded; stored beside the setting (never
  *   inside it: released apps validate its shape) and re-checked against the registered domains on
  *   every read, so a domain registered later can never be another domain's part.
+ * - A registered domain's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts): owner/admin
+ *   only, recorded; stored beside the parts (never inside them: released apps validate that shape, and a save of the
+ *   parts must not erase them), re-checked on every read against the registered domains and the domain's parts.
  */
 import {
   BROWSER_OPERATION_MODES,
@@ -21,6 +24,7 @@ import {
   type BrowserOperationMode,
   type BrowserOperationSettings,
 } from '../../shared/core/browser-operation'
+import { parseBrowserSignIns, validBrowserSignIns, type BrowserSignIns } from '../../shared/core/browser-sign-ins'
 import { parseBrowserSiteParts, validBrowserSiteParts, type BrowserSiteParts } from '../../shared/core/browser-site-parts'
 import type { AgentBrowserChange, AgentBrowserPolicy, AgentBrowserView } from '../../shared/types/agent-browser'
 import type { AccountDirectory } from '../ports/accounts'
@@ -125,11 +129,34 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     return valid
   }
 
+  /** The hosts a domain already uses for something else (its parts hosts and login helpers): never a sign-in page. */
+  const takenBy = (parts: readonly BrowserSiteParts[]) => (host: string): string[] => {
+    const own = parts.find(p => p.host === host)
+    return own ? [...own.assetHosts, ...own.loginHelpers.map(h => h.host)] : []
+  }
+
+  /**
+   * The company's sign-in providers of its registered domains, each valid now. A provider whose host was registered as
+   * a domain since, or is now one of the domain's parts hosts or login helpers, is taken out (logged), the rest kept; a
+   * row that does not read is left out, logged. A removed domain's row is not handed out.
+   */
+  function signInsOf(companyId: string, settings: BrowserOperationSettings, parts: readonly BrowserSiteParts[]): BrowserSignIns[] {
+    const operated = settings.sites.map(s => s.host)
+    const rows = agentBrowser.signIns(companyId).filter(r => operated.includes(r.host)).map(r => {
+      try { return JSON.parse(r.providers) as unknown } catch { return null }
+    })
+    const { valid, dropped, narrowed } = validBrowserSignIns(rows, operated, takenBy(parts))
+    if (narrowed > 0) log.warn('agent-browser', 'sign-in providers named a host now used otherwise; taken out', { count: narrowed, company: logId(companyId) })
+    if (dropped > 0) log.warn('agent-browser', 'stored sign-in providers no longer valid; left out', { count: dropped, company: logId(companyId) })
+    return valid
+  }
+
   function view(companyId: string): AgentBrowserView {
     const { settings, updatedAt, updatedBy } = settingsOf(companyId)
     const joined = new Map(memberships.listByCompany(companyId).map(m => [m.user_id, m.created_at]))
     const overrides = agentBrowser.overrides(companyId).filter(o => applies(o, joined.get(o.userId)))
     const history = agentBrowser.history(companyId, HISTORY_LIMIT)
+    const siteParts = sitePartsOf(companyId, settings)
     const parsedHistory = history.map(h => {
       try { return { row: h, change: JSON.parse(h.change) as AgentBrowserChange['change'] } } catch { return null }
     }).filter((h): h is { row: typeof history[number]; change: AgentBrowserChange['change'] } => h !== null)
@@ -157,7 +184,8 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
         email: people.get(row.changedBy)?.email ?? null,
         change: change.target === 'member' ? { ...change, memberName: people.get(change.userId)?.name ?? null } : change,
       })),
-      siteParts: sitePartsOf(companyId, settings),
+      siteParts,
+      signIns: signInsOf(companyId, settings, siteParts),
     }
   }
 
@@ -275,6 +303,47 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
       const own = overrideOf(member.companyId, member.userId)
       if ((own ?? settings.mode) !== 'on') return []
       return sitePartsOf(member.companyId, settings)
+    },
+
+    /**
+     * PUT …/agent-browser/sign-ins (owner/admin): one registered domain's sign-in providers, whole; with none, they are
+     * removed. Refused: a domain not registered, a registered domain or one of the domain's parts hosts / login helpers
+     * as a provider, a host not in its exact spelling, a path that is neither `/` nor `/whole/segments/`
+     * (shared/core/browser-sign-ins.ts). Recorded when it changes.
+     */
+    setSignIns(member: Member, body: unknown): Outcome<AgentBrowserView> {
+      const allowed = requireFullAccess(member, AGENT_BROWSER_FORBIDDEN)
+      if (!allowed.ok) return allowed
+      const { settings } = settingsOf(member.companyId)
+      const operated = settings.sites.map(s => s.host)
+      const parts = sitePartsOf(member.companyId, settings)
+      const host = body && typeof body === 'object' && !Array.isArray(body) ? (body as { host?: unknown }).host : undefined
+      const parsed = parseBrowserSignIns(body, operated, typeof host === 'string' ? takenBy(parts)(host) : [])
+      if ('error' in parsed) return refuse(parsed.problem === 'not-registered' ? 'not-found' : 'bad-request', parsed.error)
+      const after = parsed.value.providers.length > 0 ? parsed.value : null
+      const before = signInsOf(member.companyId, settings, parts).find(s => s.host === parsed.value.host) ?? null
+      const stale = before === null && agentBrowser.signIns(member.companyId).some(r => r.host === parsed.value.host)
+      if (JSON.stringify(before) !== JSON.stringify(after) || (stale && after === null)) {
+        const at = clock.now()
+        agentBrowser.saveSignIns(
+          member.companyId,
+          parsed.value.host,
+          after ? { host: after.host, providers: JSON.stringify(after), updatedAt: at, updatedBy: member.userId } : null,
+          { id: ids.newId(), changedAt: at, changedBy: member.userId, change: JSON.stringify({ target: 'sign-ins', host: parsed.value.host, before, after }) },
+        )
+      }
+      return ok(view(member.companyId))
+    },
+
+    /**
+     * The sign-in providers the caller's app takes (`/me/agent-policy` `browserSignIns`): the company's valid ones, only
+     * while the member's browser part is on.
+     */
+    signInsFor(member: Pick<Member, 'companyId' | 'userId'>): BrowserSignIns[] {
+      const { settings } = settingsOf(member.companyId)
+      const own = overrideOf(member.companyId, member.userId)
+      if ((own ?? settings.mode) !== 'on') return []
+      return signInsOf(member.companyId, settings, sitePartsOf(member.companyId, settings))
     },
 
     /** The caller's browser policy: the company setting with their own override's mode. */

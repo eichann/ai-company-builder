@@ -131,6 +131,19 @@ export const agentSchema = `
       PRIMARY KEY (company_id, host)
     );
 
+    -- A registered domain's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts):
+    -- providers JSON = BrowserSignIns, re-validated against the registered domains and the domain's parts
+    -- whenever read. No row = none. A table of its own, not inside the parts JSON: released apps validate
+    -- that shape strictly, and an older console's save of the parts must not erase these.
+    CREATE TABLE IF NOT EXISTS agent_browser_sign_ins (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      host TEXT NOT NULL,
+      providers TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
+      PRIMARY KEY (company_id, host)
+    );
+
     -- The emergency stop (monitoring M2, .claude/rules/agent-stop.md): one row per
     -- stop an owner/admin made. user_id NULL = everyone; tool NULL = the whole AI
     -- (else command / write / web / mcp-external). released_at NULL = in force.

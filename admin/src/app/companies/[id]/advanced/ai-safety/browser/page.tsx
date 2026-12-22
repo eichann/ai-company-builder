@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Browsers, CaretRight, ClockCounterClockwise, Desktop, Globe, Key, Plus, SealCheck, ShieldSlash, Trash, UserSwitch, UsersThree, VideoCamera } from '@phosphor-icons/react'
 
@@ -50,6 +50,11 @@ import {
   SITE_PARTS_INTRO,
   SITE_PARTS_POST_LABEL,
   SITE_PARTS_TITLE,
+  SIGN_INS_HELP,
+  SIGN_INS_LIMIT,
+  SIGN_INS_PARTS_NOTE,
+  SIGN_INS_PATHS_HELP,
+  SIGN_INS_TITLE,
   browserChangeLines,
   developerAssetHostsShown,
   draftBrowserSettings,
@@ -60,6 +65,11 @@ import {
   sitePartsDraft,
   sitePartsProblems,
   siteProblems,
+  signInsBody,
+  signInsChangeLines,
+  signInsDraft,
+  signInsProblems,
+  type SignInDraft,
   type SiteDraft,
   type SitePartsDraft,
 } from '@/lib/agent-browser'
@@ -274,7 +284,15 @@ function SettingsForm({ saved, onSaved }: { saved: AgentBrowserView; onSaved: (n
                     savedHosts={savedHosts}
                     view={saved}
                     onSaved={onSaved}
-                  />
+                  >
+                    <SignInsEditor
+                      key={`${site.host}:${JSON.stringify((saved.signIns ?? []).find((s) => s.host === site.host) ?? null)}`}
+                      host={site.host}
+                      savedHosts={savedHosts}
+                      view={saved}
+                      onSaved={onSaved}
+                    />
+                  </SitePartsEditor>
                 )}
                 <Button variant="outline" size="sm" onClick={() => setSites((all) => all.filter((_, j) => j !== i))}>
                   <Trash size={14} />
@@ -337,7 +355,7 @@ function SettingsForm({ saved, onSaved }: { saved: AgentBrowserView; onSaved: (n
  * A saved site's 「詳しい設定」 (agent-browser.md "A domain's parts and login helpers"): where its pages load parts
  * from and what a person's login needs, saved on its own (folded: the FDE fills it after reading a recording).
  */
-function SitePartsEditor({ host, savedHosts, view, onSaved }: { host: string; savedHosts: string[]; view: AgentBrowserView; onSaved: (next: AgentBrowserView) => void }) {
+function SitePartsEditor({ host, savedHosts, view, onSaved, children }: { host: string; savedHosts: string[]; view: AgentBrowserView; onSaved: (next: AgentBrowserView) => void; children?: ReactNode }) {
   const { companyId } = useCompany()
   const stored = (view.siteParts ?? []).find((p) => p.host === host)
   const [draft, setDraft] = useState<SitePartsDraft>(sitePartsDraft(stored))
@@ -460,8 +478,76 @@ function SitePartsEditor({ host, savedHosts, view, onSaved }: { host: string; sa
             </Button>
           )}
         </div>
+        {children}
       </div>
     </details>
+  )
+}
+
+/**
+ * A saved site's 「ログインの時に移る先」 (shared/core/browser-sign-ins.ts): the company account screens its login moves
+ * the window to — only while a person operates the window, never the AI. Saved on its own, inside 「詳しい設定」.
+ */
+function SignInsEditor({ host, savedHosts, view, onSaved }: { host: string; savedHosts: string[]; view: AgentBrowserView; onSaved: (next: AgentBrowserView) => void }) {
+  const { companyId } = useCompany()
+  const stored = (view.signIns ?? []).find((s) => s.host === host)
+  const parts = (view.siteParts ?? []).find((p) => p.host === host)
+  const [draft, setDraft] = useState<SignInDraft[]>(signInsDraft(stored))
+  const [busy, setBusy] = useState(false)
+  const body = signInsBody(host, draft)
+  const problems = signInsProblems(body, savedHosts, parts)
+  const dirty = JSON.stringify(body) !== JSON.stringify(signInsBody(host, signInsDraft(stored)))
+  const edit = (index: number, change: Partial<SignInDraft>) => setDraft((d) => d.map((p, i) => (i === index ? { ...p, ...change } : p)))
+  const save = async () => {
+    if (problems.length > 0 || !dirty) return
+    setBusy(true)
+    try {
+      const next = await agentBrowserApi.setSignIns(companyId, body)
+      toast.success('ログインの時に移る先を保存しました', { description: '各メンバーのアプリには、次にサイトを開くときから反映されます。' })
+      onSaved(next)
+    } catch (err) {
+      toast.error('ログインの時に移る先を保存できませんでした', { description: describeError(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div role="group" aria-label={`${host} の${SIGN_INS_TITLE}`} className="space-y-2 border-t pt-4">
+      <p className="font-medium">{SIGN_INS_TITLE}</p>
+      <p className="text-small text-muted-foreground">{SIGN_INS_HELP}</p>
+      {draft.map((p, i) => {
+        const n = i + 1
+        return (
+          <div key={i} role="group" aria-label={`移る先 ${n}`} className="space-y-2 rounded-control border p-3">
+            <Input aria-label={`移る先 ${n} のアドレス`} className="font-mono" placeholder="login.idp.example" value={p.host} onChange={(e) => edit(i, { host: e.target.value })} />
+            <label className="block space-y-1">
+              <Textarea aria-label={`移る先 ${n} の道`} className="min-h-16 font-mono" placeholder="/login/" value={p.pathPrefixes} onChange={(e) => edit(i, { pathPrefixes: e.target.value })} />
+              <span className="block text-small text-muted-foreground">{SIGN_INS_PATHS_HELP}</span>
+            </label>
+            <Button variant="outline" size="sm" onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>
+              <Trash size={14} />
+              この移る先を外す
+            </Button>
+          </div>
+        )
+      })}
+      <Button variant="outline" size="sm" disabled={draft.length >= SIGN_INS_LIMIT} onClick={() => setDraft((d) => [...d, { host: '', pathPrefixes: '/' }])}>
+        <Plus size={14} />
+        移る先を追加
+      </Button>
+      {draft.length > 0 && <p className="text-small text-muted-foreground">{SIGN_INS_PARTS_NOTE}</p>}
+      {problems.length > 0 && (
+        <ul className="text-body text-destructive" role="alert">
+          {problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
+      <Button size="sm" onClick={() => void save()} disabled={busy || problems.length > 0 || !dirty}>
+        {busy ? '保存しています…' : 'ログインの時に移る先を保存'}
+      </Button>
+    </div>
   )
 }
 
@@ -539,6 +625,7 @@ function describeChange(c: AgentBrowserChange['change']): string[] {
     return [`${who}の動作: ${label(c.before)} → ${label(c.after)}`]
   }
   if (c.target === 'site-parts') return sitePartsChangeLines(c.host, c.before, c.after)
+  if (c.target === 'sign-ins') return signInsChangeLines(c.host, c.before, c.after)
   return browserChangeLines(c.before, c.after)
 }
 

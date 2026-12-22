@@ -490,6 +490,9 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('AgentBrowser', USERS.owner, 'PUT', `${base}/agent-browser/site-parts`, {
       host: 'crm.example.com', assetHosts: ['img.example.net'], scriptHosts: [], loginHelpers: [{ host: 'check.example.org', pathPrefix: '/c/', frame: true, post: false }],
     })
+    await expectShape('AgentBrowser', USERS.owner, 'PUT', `${base}/agent-browser/sign-ins`, {
+      host: 'crm.example.com', providers: [{ host: 'login.idp.example', pathPrefixes: ['/'] }],
+    })
   })
 
   it('「ブラウザ操作に使う PC」 and 「使える人」', async () => {
