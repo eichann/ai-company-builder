@@ -1,0 +1,235 @@
+/**
+ * Screens written with the kit's parts (`@acb/ui`, shadcn's shapes on ACB's tokens) and blocks (`@acb/blocks`, the
+ * ACB ways of showing an AI's proposal, a value edited where it stands…), in React, built into the plain files a
+ * plugin's package carries.
+ *
+ * The source is beside the version folder, never in it (`ui-src/<version folder>/<entry>/page.tsx`); `build-ui` writes
+ * `ui/<entry>.js` and `ui/<entry>.css` (one script per entry: the one-file demo inlines a page's scripts and does not
+ * follow imports) and `ui/acb-ui.json`, what was built from what. The app and the core never know React was there.
+ * `check` never builds: it builds again in memory and says when `ui/` is not what its source makes.
+ *
+ * What a source may do is narrower than a hand-written screen: it imports only React and the kit's parts and blocks,
+ * reaches nothing outside (no fetch, sockets or URLs), and colours, spaces and corners come from the tokens only.
+ * The built files still go through every check a hand-written screen does.
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, openSync, closeSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import * as esbuild from 'esbuild'
+
+const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const REPO = resolve(KIT, '..')
+const UI_KIT = join(KIT, 'ui-kit')
+const require = createRequire(import.meta.url)
+
+/** What a screen's own source may import, besides its own files. */
+export const SOURCE_IMPORTS = ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', '@acb/ui', '@acb/blocks'] as const
+export const MANIFEST = 'acb-ui.json'
+const ENTRY_FILE = 'page.tsx'
+
+export interface UiProblem { where: string; message: string }
+export interface UiManifest {
+  /** The form of this file. */
+  form: 1
+  /** Every file the build wrote, with its sha256: the build owns these and nothing else in `ui/`. */
+  files: Record<string, string>
+  /** What the build used: the kit's parts and blocks, the tokens, the library versions. */
+  from: { parts: string; tokens: string; libraries: Record<string, string> }
+}
+
+export const sourceDirOf = (versionDir: string) => join(dirname(resolve(versionDir)), 'ui-src', basename(resolve(versionDir)))
+const sha = (text: string | Uint8Array) => createHash('sha256').update(text).digest('hex')
+
+function walk(dir: string): string[] {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).sort().flatMap(name => {
+    const p = join(dir, name)
+    return statSync(p).isDirectory() ? walk(p) : [p]
+  })
+}
+
+/** The screens a version's source has: one folder with a page.tsx each. */
+export function entriesOf(versionDir: string): string[] {
+  const src = sourceDirOf(versionDir)
+  if (!existsSync(src)) return []
+  return readdirSync(src).filter(n => existsSync(join(src, n, ENTRY_FILE))).sort()
+}
+
+const NETWORK = /\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|https?:\/\//
+// A colour written out (#abc, rgb(…), hsl(…)) or a Tailwind value outside the scale (p-[13px], bg-[#fff]).
+const RAW_COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/
+const ARBITRARY = /\b[a-z][\w-]*-\[[^\]\s]+\]/
+
+/** What the source itself must not say (found by reading it, before anything is built). */
+export function sourceProblems(versionDir: string): UiProblem[] {
+  const src = sourceDirOf(versionDir)
+  const out: UiProblem[] = []
+  for (const file of walk(src).filter(f => /\.(tsx?|jsx?)$/.test(f))) {
+    const lines = readFileSync(file, 'utf8').split('\n')
+    lines.forEach((line, i) => {
+      const where = `${relative(dirname(dirname(src)), file)}:${i + 1}`
+      const code = line.replace(/(^|\s)\/\/.*$/, '$1') // a comment, not the // of a URL
+      if (NETWORK.test(code)) out.push({ where, message: '画面のソースから外へはつなげません（fetch・WebSocket・URL など）。読み書きは window.acb.call の操作だけで行います' })
+      if (RAW_COLOUR.test(code)) out.push({ where, message: '色を直に書いています。色はトークンの名前（bg-ai-bg・text-muted-foreground など）で書きます' })
+      if (ARBITRARY.test(code)) out.push({ where, message: '決まった段に無い値（[13px] など）を書いています。余白・大きさ・色はトークンの段で書きます' })
+    })
+  }
+  return out
+}
+
+/** Only what a screen's source may import: React, the kit's parts and blocks, and its own files. */
+function importGuard(src: string, refused: UiProblem[]): esbuild.Plugin {
+  const inSource = (p: string) => p.startsWith(src + sep)
+  return {
+    name: 'acb-imports',
+    setup(b) {
+      b.onResolve({ filter: /^@acb\/(ui|blocks)$/ }, a => ({ path: join(UI_KIT, a.path === '@acb/ui' ? 'ui/index.ts' : 'blocks/index.tsx') }))
+      b.onResolve({ filter: /.*/ }, a => {
+        if (a.kind === 'entry-point' || !inSource(a.importer)) return undefined
+        if (a.path.startsWith('.')) {
+          const to = resolve(dirname(a.importer), a.path)
+          if (inSource(to)) return undefined
+          refused.push({ where: relative(dirname(dirname(src)), a.importer), message: `「${a.path}」は、この版の ui-src の外のファイルです。読めるのは自分のファイルとキットの部品だけです` })
+          return { path: a.path, external: true }
+        }
+        if ((SOURCE_IMPORTS as readonly string[]).includes(a.path)) return undefined
+        refused.push({ where: relative(dirname(dirname(src)), a.importer), message: `「${a.path}」は読めません。読めるのは ${SOURCE_IMPORTS.join('・')} と自分のファイルだけです` })
+        return { path: a.path, external: true }
+      })
+    },
+  }
+}
+
+async function css(sources: string[]): Promise<string> {
+  const postcss = require('postcss') as typeof import('postcss').default
+  const tailwind = require('tailwindcss') as (config: object) => import('postcss').AcceptedPlugin
+  const bridge = require(join(REPO, 'shared', 'design-tokens', 'tailwind-bridge.app.cjs'))
+  const config = require(join(UI_KIT, 'tailwind.config.cjs'))
+  const content = [...sources, ...walk(UI_KIT).filter(f => f.endsWith('.tsx') || f.endsWith('.ts'))].map(f => ({ raw: readFileSync(f, 'utf8'), extension: 'tsx' }))
+  const result = await postcss([tailwind({ ...config, presets: [bridge], content })]).process('@tailwind base;\n@tailwind components;\n@tailwind utilities;\n', { from: undefined })
+  return result.css
+}
+
+function libraries(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const name of ['react', 'react-dom', 'tailwindcss', 'esbuild']) out[name] = (require(`${name}/package.json`) as { version: string }).version
+  return out
+}
+
+export interface Built { files: Map<string, string>; manifest: UiManifest; problems: UiProblem[] }
+
+/** Every entry built in memory; nothing is written. Problems (an import that is refused) leave `files` empty. */
+export async function buildUi(versionDir: string): Promise<Built> {
+  const at = sourceDirOf(versionDir)
+  // esbuild names importers by their real path (a temporary folder may be reached through a link).
+  const src = existsSync(at) ? realpathSync(at) : at
+  const files = new Map<string, string>()
+  const problems = sourceProblems(versionDir)
+  const entries = entriesOf(versionDir)
+  const empty: Built = { files, manifest: { form: 1, files: {}, from: { parts: '', tokens: '', libraries: {} } }, problems }
+  if (entries.length === 0 || problems.length) return empty
+  const sources = walk(src).filter(f => /\.(tsx?|jsx?)$/.test(f))
+  for (const entry of entries) {
+    const refused: UiProblem[] = []
+    let out: esbuild.BuildResult
+    try {
+      out = await esbuild.build({
+        entryPoints: [join(src, entry, ENTRY_FILE)], bundle: true, write: false, format: 'iife', minify: true, target: 'es2020',
+        jsx: 'automatic', legalComments: 'none', charset: 'utf8', logLevel: 'silent', nodePaths: [join(KIT, 'node_modules')],
+        define: { 'process.env.NODE_ENV': '"production"' }, plugins: [importGuard(src, refused)],
+      })
+    } catch (err) {
+      const errors = (err as esbuild.BuildFailure).errors ?? []
+      problems.push(...(errors.length ? errors : [{ text: String(err) }]).map(e => ({
+        where: 'location' in e && e.location ? `${relative(dirname(dirname(src)), resolve(e.location.file))}:${e.location.line}` : `ui-src/${basename(src)}/${entry}`,
+        message: `組み立てられません: ${e.text}`,
+      })))
+      continue
+    }
+    problems.push(...refused)
+    files.set(`${entry}.js`, out.outputFiles![0].text)
+  }
+  if (problems.length) return { ...empty, problems }
+  const style = await css(sources)
+  for (const entry of entries) files.set(`${entry}.css`, style)
+  const kitFiles = walk(UI_KIT).filter(f => !f.includes(`${sep}node_modules${sep}`))
+  const manifest: UiManifest = {
+    form: 1,
+    files: Object.fromEntries([...files].map(([name, text]) => [name, sha(text)])),
+    from: {
+      parts: sha(kitFiles.map(f => `${relative(UI_KIT, f)}\n${readFileSync(f, 'utf8')}`).join('\n')),
+      tokens: sha(['primitives.css', 'theme.css', 'tailwind-bridge.app.cjs'].map(f => readFileSync(join(REPO, 'shared', 'design-tokens', f), 'utf8')).join('\n')),
+      libraries: libraries(),
+    },
+  }
+  files.set(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`)
+  return { files, manifest, problems }
+}
+
+const page = (entry: string) => `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>${entry}</title>
+<link rel="stylesheet" href="./acb-tokens.css">
+<link rel="stylesheet" href="./${entry}.css">
+<script src="./acb-bridge.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script src="./${entry}.js"></script>
+</body>
+</html>
+`
+
+/**
+ * `build-ui`: built in a place of its own, then each file put in `ui/` (a build stopped half way leaves the earlier
+ * `ui/` as it was). It writes only the files its manifest names, removes those an earlier build wrote and this one
+ * does not, and writes a page's HTML only when there is none (that file is the writer's). Two builds of one version
+ * at once: the later one is refused.
+ */
+export async function writeUi(versionDir: string): Promise<{ written: string[]; problems: UiProblem[] }> {
+  const ui = join(resolve(versionDir), 'ui')
+  const rel = (p: string) => relative(dirname(resolve(versionDir)), p)
+  const lock = join(sourceDirOf(versionDir), '.building')
+  if (!existsSync(sourceDirOf(versionDir))) return { written: [], problems: [{ where: rel(sourceDirOf(versionDir)), message: '画面のソースのフォルダがありません' }] }
+  let fd: number
+  try { fd = openSync(lock, 'wx') } catch {
+    return { written: [], problems: [{ where: rel(lock), message: 'この版の組み立てが、ほかでも動いています。終わってからもう一度（止まったままなら、このファイルを消します）' }] }
+  }
+  try {
+    const built = await buildUi(versionDir)
+    if (built.problems.length || built.files.size === 0) return { written: [], problems: built.problems.length ? built.problems : [{ where: rel(sourceDirOf(versionDir)), message: `組み立てる画面がありません（<画面の名前>/${ENTRY_FILE} を置きます）` }] }
+    mkdirSync(ui, { recursive: true })
+    const before: UiManifest | null = existsSync(join(ui, MANIFEST)) ? JSON.parse(readFileSync(join(ui, MANIFEST), 'utf8')) : null
+    const temp = mkdtempSync(join(ui, '..', '.acb-ui-'))
+    try {
+      for (const [name, text] of built.files) writeFileSync(join(temp, name), text)
+      for (const name of built.files.keys()) renameSync(join(temp, name), join(ui, name))
+    } finally { rmSync(temp, { recursive: true, force: true }) }
+    for (const name of Object.keys(before?.files ?? {})) if (!built.files.has(name)) rmSync(join(ui, name), { force: true })
+    const written = [...built.files.keys()]
+    for (const entry of entriesOf(versionDir)) {
+      if (!existsSync(join(ui, `${entry}.html`))) { writeFileSync(join(ui, `${entry}.html`), page(entry)); written.push(`${entry}.html`) }
+    }
+    return { written, problems: [] }
+  } finally {
+    closeSync(fd)
+    rmSync(lock, { force: true })
+  }
+}
+
+/** For `check`: what the source says, and whether `ui/` is what the source builds into now. */
+export async function uiBuildFindings(versionDir: string): Promise<UiProblem[]> {
+  if (entriesOf(versionDir).length === 0) return []
+  const built = await buildUi(versionDir)
+  if (built.problems.length) return built.problems
+  const ui = join(resolve(versionDir), 'ui')
+  const where = `${basename(resolve(versionDir))}/ui`
+  const stale = [...built.files.keys()].filter(name => !existsSync(join(ui, name)) || readFileSync(join(ui, name), 'utf8') !== built.files.get(name))
+  return stale.length
+    ? [{ where, message: `${stale.join('・')} が、画面のソース（ui-src）から組み立てた物と違います。手で直さず、acb-kit build-ui で組み立て直してください` }]
+    : []
+}

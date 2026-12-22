@@ -49,7 +49,7 @@ import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'procedure-tool' | 'ui-build' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 

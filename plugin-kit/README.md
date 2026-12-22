@@ -496,6 +496,34 @@ node plugin-kit/bin/acb-kit.mjs sync-parts <版のフォルダ> table
 | ファイルの保存（`<a download>`） | 部品の `copy` でコピーして、表計算に貼って保存する |
 | `navigator.clipboard` | 押した時に、`copy` のイベントで中身を入れて `document.execCommand('copy')` を呼ぶ |
 
+## 画面を部品と塊で書く（build-ui。試し）
+
+素の HTML・JS で書く代わりに、React で、キットの部品（`@acb/ui`。shadcn の形を ACB のトークンで）と意味の塊
+（`@acb/blocks`。AI の案の帯・その場で直す値・前→後・たたむ・貼る文のコピー・待ち/空/失敗の一言…）を import して書けます。
+並べ方・文字の大きさ・押した後のふるまいが、AI が作るたびにぶれません。
+
+```
+ui-src/<版のフォルダ>/<画面の名前>/page.tsx   ← 書くのはここ（版のフォルダの外。包みには入らない）
+<版のフォルダ>/ui/<画面の名前>.js・.css       ← build-ui が書く（入口ごとに1本。React も中に入る）
+<版のフォルダ>/ui/acb-ui.json                 ← 何から組んだか（キットの部品・トークン・ライブラリの版）
+```
+
+```bash
+node ../core/plugin-kit/bin/acb-kit.mjs build-ui <id>@0.1.0
+node ../core/plugin-kit/bin/acb-kit.mjs reference blocks     # 使える部品と塊
+```
+
+- 見本は雛形の `examples/deal-board/page.tsx`（見本の法人営業の「案件」）。写して、型・欄・操作を入れ替えます。
+- `ui/<画面>.html` が無ければ、`build-ui` が1枚書きます。その後は書き手の物で、上書きしません。`plugin.yaml` の `entry` に書きます。
+- **ソースで断る物**: 外へつなぐ（fetch・WebSocket・URL）、色や決まった段に無い値を直に書く（`#fff`・`p-[13px]`）、
+  React とキットの部品・塊と自分のファイル以外の import。組み立てる前に断ります。
+- **check は組み立てません**。ソースから組み直した物と `ui/` を比べ、違えば「組み立て直して」と言います（`ui/` を手で直さない）。
+  組み立てた `ui/` には、素の画面と同じ確かめ（操作・橋の版・外へつながない…）をかけます。
+- キットを上げても、`build-ui` をやり直すまで `ui/` は変わりません（`.acb-core-ref` がキットの版を決めます）。上げた後に check が
+  「組み立て直して」と言ったら、組み直して画面を見直し、プラグインの新しい版にします。
+- 塊は試しです。2つの画面で同じ形と分かるまで、名前と受け取る値が変わることがあります。
+- 画面が大きくなります（React の分。見本で約 190 KB）。包みの上限（1ファイル 2 MB）の手前です。
+
 ## 画面のテスト
 
 `test-ui` はどの画面も開き、橋に断られる呼び出し・外への通信・エラーのほか、画面に「null」「undefined」と

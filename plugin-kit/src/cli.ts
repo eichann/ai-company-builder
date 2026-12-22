@@ -34,7 +34,8 @@
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one (not with --no-demo)
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
- *   acb-kit reference [plugin|type|case|screen|step|sample]
+ *   acb-kit build-ui <version folder>                  screens written in ui-src/<version folder>/<entry>/page.tsx built into ui/
+ *   acb-kit reference [plugin|type|case|screen|step|sample|blocks]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
  *   acb-kit sync-parts <version folder> [part...] [--replace part] [--rest]
  *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
@@ -210,6 +211,8 @@ async function main(): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit check <版のフォルダ> [--data 見本.json]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       const r = checkFolder(pos[0], data)
+      // Screens written with the kit's parts: the source's own rules, and whether ui/ is what it builds into.
+      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: 'ui-build', severity: 'error', where: p.where, message: p.message })
       const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])
       let findings = r.findings
       let waived: Waived[] = []
@@ -297,6 +300,13 @@ async function main(): Promise<number> {
         throw err
       }
       console.log(`デモを書き出しました: ${out}\nブラウザで開くだけで動きます（どこにもつながりません）。台本: ${script}`)
+      return 0
+    }
+    case 'build-ui': {
+      if (!pos[0]) { console.error('使い方: acb-kit build-ui <版のフォルダ>'); return 2 }
+      const r = await (await import('./ui-build')).writeUi(pos[0])
+      if (r.problems.length) { for (const p of r.problems) console.error(`・ ${p.where}\n    ${p.message}`); return 1 }
+      console.log(`画面を組み立てました: ${r.written.join('・')}\n画面のソース（ui-src）と、組み立てた ui/ の両方を残してください（check が、同じかを確かめます）`)
       return 0
     }
     case 'cases': {
@@ -434,7 +444,7 @@ async function main(): Promise<number> {
       return 0
     }
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | build-ui | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
