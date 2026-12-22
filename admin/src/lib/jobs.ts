@@ -9,7 +9,7 @@
  */
 import {
   JOB_CLOUD_SCHEMA, JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_MINUTES_ROUTE, JOB_NAME_MAX, JOB_PROPOSAL_ORIGIN, JOB_PROPOSAL_SCHEMA, JOB_READ_SKILLS_MAX, JOB_SET_CHECK_KIND,
-  JOB_SCHEMAS, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
+  JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
   type JobDefinition, type JobDefinitionResult, type JobDoneMark, type JobGrant, type JobSetTrigger, type JobSkillPin, type JobWeekday,
 } from '../../../shared/core/jobs'
 import { BUILTIN_CONNECTORS, type DeliveryPlaceKind } from '../../../shared/core/builtin-connectors'
@@ -33,14 +33,9 @@ import { DELIVERABLE_FOLDER_MAX } from '../../../shared/core/plugin-step-runs'
  */
 export const ADMIN_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6]
 
-/**
- * A definition this console's form reads: a shape the core knows and this console announces. A set watch (schema 5, 4b-4
- * PR7) is read here by its trigger's kind: the core's `knownJobDefinition` answers time and record triggers only, and the
- * set watch's words are said by `jobSetTriggerText`, which never describes a combination that is not opened as the opened one.
- */
+/** A definition this console's form reads: a shape the core knows (`knownJobDefinition`, a set watch's too) and this console announces. */
 function adminReadsDefinition(d: unknown): JobDefinition | null {
   const known = knownJobDefinition(d)
-    ?? ((JOB_SCHEMAS as readonly number[]).includes(JOB_SET_WATCH_SCHEMA) && d && typeof d === 'object' && (d as { schema?: unknown }).schema === JOB_SET_WATCH_SCHEMA && isSetTrigger((d as { trigger?: unknown }).trigger) ? d as JobDefinition : null)
   return known !== null && ADMIN_JOB_SCHEMAS.includes(known.schema) ? known : null
 }
 
