@@ -3,11 +3,16 @@
 # $GITHUB_OUTPUT (stdout when unset) for: sync, client, clientmac, ui, perf,
 # universal, server, admin, model, kit.
 #
-# Pull requests are filtered by path. A push to main runs the Linux areas
-# (client, ui, server, admin, model, kit) and skips the macOS ones (sync, clientmac, perf,
-# universal): the PR already ran them and macOS runners are scarce. The nightly
-# schedule and a manual run (workflow_dispatch) run everything. Typecheck and
-# lint are not areas: they always run.
+# Owner decision 2026-12-23 (macOS runners and the PR queue were the bottleneck):
+# - Pull requests are filtered by path, and run no macOS job except the sync
+#   harness when sync's inputs change: clientmac, perf and universal are always
+#   false on a pull request. A draft pull request runs nothing (env PR_DRAFT=true):
+#   its checks run once it is marked ready for review.
+# - A push to main, the nightly schedule and a manual run (workflow_dispatch)
+#   run everything, the macOS jobs included: main is where the Mac is checked.
+# - The renderer bundle size (ci.yml) and the Docker images (docker-images.yml)
+#   do not run on pull requests at all; ci.yml gates the bundle on the event.
+# Typecheck and lint are not areas: they run on every non-draft run.
 #
 # The lists follow what each job's tests load. For the areas with test entry
 # points (sync, client, clientmac, perf, ui) that is checked on every run by
@@ -16,7 +21,7 @@
 # silently fall behind the code. For model (the browser plan model), the same
 # script checks that every code file the model cites is in MODEL. Files read at run time (the pre-receive hook
 # template, the push checker the hook runs) are named here by hand. A path in
-# COMMON (dependencies, the workflow itself) runs every job.
+# COMMON (dependencies, the workflow itself) runs every job a pull request may run.
 #
 # Usage: changed-areas.sh <event-name> <base-ref>
 #        changed-areas.sh --files <area>   # tracked files that run <area> (check-areas.mjs)
@@ -93,17 +98,18 @@ CLIENT_MAC=(
   client/tests/ipc-harness/ ':(glob)client/tsconfig*.json' client/package.json shared/
   .github/scripts/client-tests.mjs
 )
-# Renderer UI tests (Playwright) and the renderer bundle size, both on Linux; the bundle job also
-# checks the preloads the same build emits (check-preloads.mjs): preload.ts and the area files it
-# imports from preload/ (the contract, shared/ipc-contract.ts and shared/ipc/, is under client/shared/).
+# Renderer UI tests (Playwright, Linux): the screens' code (client/src/ and the client/shared/ and
+# shared/ it reads), the UI specs and preview pages, and the Playwright / preview build config.
 # tests/manual/: the manual's screenshot scenes, type-checked by the UI job (tsc -p tests/ui).
+# The renderer bundle size and the preload check share this area on main and nightly (they do not
+# run on pull requests), so the app's own Vite config, index.html, the preloads and the two check
+# scripts are no longer listed here: on main they run every time.
 UI=(
   client/src/ client/shared/ client/tests/ui/ client/tests/manual/ ':(glob)client/tests/*-ui.*'
-  client/playwright.config.ts client/vite.config.ts client/tailwind.config.js
-  client/postcss.config.js client/index.html ':(glob)client/tsconfig*.json'
-  client/package.json client/scripts/check-bundle-size.mjs shared/
+  client/playwright.config.ts client/tailwind.config.js
+  client/postcss.config.js ':(glob)client/tsconfig*.json'
+  client/package.json shared/
   client/electron/features/plugins/screens.ts
-  client/electron/preload.ts client/electron/preload/ client/scripts/check-preloads.mjs
 )
 # Performance baselines (macOS): what client/tests/perf/*.perf.test.ts load
 # (the watcher, git search, the chat history store, the file tree, the chat
@@ -197,17 +203,15 @@ emit() {
   if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi
 }
 
-if [ "$event" = "push" ]; then
-  echo "Event push: Linux jobs only (macOS jobs ran on the PR; nightly runs everything)."
-  for a in "${areas[@]}"; do
-    case "$a" in client|ui|server|admin|model|kit) emit "$a" true ;; *) emit "$a" false ;; esac
-  done
+if [ "$event" != "pull_request" ]; then
+  echo "Event $event: running every job (macOS included)."
+  for a in "${areas[@]}"; do emit "$a" true; done
   exit 0
 fi
 
-if [ "$event" != "pull_request" ]; then
-  echo "Event $event: running every job."
-  for a in "${areas[@]}"; do emit "$a" true; done
+if [ "${PR_DRAFT:-false}" = "true" ]; then
+  echo "Draft pull request: no jobs (they run once it is marked ready for review)."
+  for a in "${areas[@]}"; do emit "$a" false; done
   exit 0
 fi
 
@@ -216,6 +220,10 @@ echo "Changes since $base:"
 git -c core.quotePath=false diff --name-only "$base" HEAD | sed 's/^/  /'
 
 for a in "${areas[@]}"; do
+  case "$a" in
+    # macOS jobs that never run on a pull request (main, nightly and manual runs do).
+    clientmac|perf|universal) echo "$a: not on pull requests (main and nightly run it)"; emit "$a" false; continue ;;
+  esac
   specs_of "$a"
   # git diff --quiet exits 1 when something under the pathspecs changed.
   if git diff --quiet "$base" HEAD -- "${COMMON[@]}" "${specs[@]}"; then emit "$a" false; else emit "$a" true; fi

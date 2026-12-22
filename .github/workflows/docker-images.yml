@@ -7,8 +7,12 @@ name: Docker images
 # minutes — longer than the rest of CI — and only these inputs can break it.
 # Both Dockerfiles once went unbuildable on main without anyone noticing
 # (unpinned pnpm, no lockfile) because nothing built them between deploys.
+#
+# Not on pull requests (owner decision 2026-12-23, to keep the PR queue short):
+# on a push to main that changes an input, nightly and by hand. A break shows
+# on main within one merge, before any deploy.
 on:
-  pull_request:
+  push:
     branches: [main]
     paths: &image-inputs
       - 'server/Dockerfile'
@@ -39,9 +43,9 @@ on:
       - 'admin/postcss.config.mjs'
       - 'admin/.dockerignore'
       - '.github/workflows/docker-images.yml'
-  push:
-    branches: [main]
-    paths: *image-inputs
+  schedule:
+    # Nightly (18:47 UTC = 03:47 JST), half an hour after ci.yml's nightly run.
+    - cron: '47 18 * * *'
   workflow_dispatch:
 
 concurrency:

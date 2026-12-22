@@ -1,10 +1,13 @@
 name: CI
 
-# Pull requests run only the jobs their changed paths need (job `changes`,
-# .github/scripts/changed-areas.sh) and a lighter sync soak. A push to main
-# runs only the Linux jobs (the PR already ran the macOS ones; macOS runners are
-# scarce and a full run per merge queued the next PR's checks). The nightly
-# schedule and a manual run run every job with the full soak.
+# Pull requests run only the Linux jobs their changed paths need (job `changes`,
+# .github/scripts/changed-areas.sh). Owner decision 2026-12-23: no macOS job runs
+# on a pull request except the sync harness (with a lighter soak) when sync's
+# inputs change, and the renderer bundle size does not run on pull requests. A
+# draft pull request runs nothing; marking it ready for review runs its checks
+# once. A push to main, the nightly schedule and a manual run run every job, the
+# macOS ones included, with the full soak: the Mac is checked on main, and the
+# nightly run must be green before the app is shipped.
 #
 # macOS runners are the bottleneck, so only what needs a Mac runs on one: the
 # client tests that depend on macOS (client-tests.mjs, list MACOS) and the
@@ -18,6 +21,9 @@ name: CI
 # .claude/rules/deployment.md "Self-hosted Mac runner").
 on:
   pull_request:
+    # ready_for_review: a draft runs no job (job `changes`, PR_DRAFT; typecheck and lint by their
+    # own `if`), so marking it ready is what runs its checks.
+    types: [opened, synchronize, reopened, ready_for_review]
     # next/** are integration branches (e.g. next/sales-meeting): their PRs get the same checks.
     branches: [main, 'next/**']
   push:
@@ -76,10 +82,14 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           THIS_REPO: ${{ github.repository }}
+          # A draft pull request: every area false (its checks run when it is marked ready).
+          PR_DRAFT: ${{ github.event.pull_request.draft == true }}
         run: .github/scripts/changed-areas.sh "$EVENT_NAME" "$BASE_REF"
 
   typecheck:
     name: Typecheck (all packages)
+    # Not on a draft pull request (it runs when the PR is marked ready for review).
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -116,10 +126,9 @@ jobs:
     # platform); recursive fs.watch is FSEvents; the file-system guards assert
     # the case- and normalization-insensitive volume; the 「ブラウザ操作」 window
     # runs in a real Electron (a window needs a display). Plus the AVFoundation
-    # Swift tests. Runs when what those files load changes (area clientmac:
-    # client/electron/, client/shared/, shared/, the Swift sources, ...), not
-    # for renderer-only changes. Part of the required check
-    # "Client tests (macOS)".
+    # Swift tests. Never on a pull request (owner decision 2026-12-23): on
+    # every push to main, nightly and manual runs (area clientmac is false on
+    # pull requests). Part of the check "Client tests (macOS)".
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.clientmac != 'false' }}
     runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
@@ -148,9 +157,11 @@ jobs:
 
   test-client:
     name: Client tests (macOS)
-    # The required status check (the name branch protection knows): green
-    # when both halves passed, or a half was skipped because the PR does not
-    # touch what it tests; red for a failed or cancelled half. Same meaning as
+    # The aggregate check (no longer required for merge since 2026-12-23; kept
+    # so old pull requests and settings that name it still get an answer): green
+    # when both halves passed, or a half was skipped because the run did not ask
+    # for it (on pull requests the macOS half never runs); red for a failed or
+    # cancelled half. Same meaning as
     # before the split: every client node test and the Swift tests pass. On
     # ubuntu so it costs no macOS runner.
     needs: [changes, test-client-linux, test-client-macos]
@@ -225,11 +236,12 @@ jobs:
     # most 50 KB over the base (the base is built here too, so both sizes come
     # from one runner and one toolchain; a committed baseline file would go
     # stale and conflict between parallel PRs). The JS Vite emits does not depend on
-    # the OS, so this left the macOS perf job on 2026-11-02. Same area as the
-    # UI tests (what the renderer bundle is built from). The build's preloads are checked here
-    # too (check-preloads.mjs).
+    # the OS, so this left the macOS perf job on 2026-11-02. The build's preloads are checked here
+    # too (check-preloads.mjs). Not on pull requests (owner decision 2026-12-23): on every push to
+    # main, nightly and manual runs, which check the budget alone (the per-PR growth guard and the
+    # stage branches' exception below only apply if a pull request ever runs it again).
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.ui != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.ui != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -288,8 +300,9 @@ jobs:
     # and NFD scenario (private-folder names, exclusions, conflicts) behaves as
     # on a member's Mac; on Linux's case-sensitive file system those scenarios
     # would pass while guarding something else (folder-exclusions even skips
-    # its case-variant scenario there). Runs only for changes to what sync
-    # loads (area sync), never for renderer-only changes.
+    # its case-variant scenario there). The one macOS job a pull request runs:
+    # only when it changes what sync loads (area sync), never for
+    # renderer-only changes; every push to main, nightly and manual run too.
     #
     # Split over 4 runners by file groups balanced by duration
     # (.github/scripts/sync-shard.mjs; private-folders.test.ts is split over
@@ -323,8 +336,10 @@ jobs:
 
   sync-harness:
     name: Sync harness (macOS)
-    # The required status check: green when every shard passed, or when the
-    # shards were skipped because the PR does not touch sync; red for a failed
+    # The aggregate check (no longer required for merge since 2026-12-23; kept
+    # so old pull requests and settings that name it still get an answer):
+    # green when every shard passed, or when the shards were skipped because
+    # the PR does not touch sync; red for a failed
     # or cancelled shard. On ubuntu so it costs no macOS runner.
     needs: [changes, sync-harness-shard]
     if: ${{ always() }}
@@ -354,8 +369,8 @@ jobs:
     # Separate from test-client so a flaky timing is visible as such. Stays on
     # macOS: recursive fs.watch is FSEvents there, as on members' Macs (one
     # handle for 15k files), and the budgets are Mac numbers. The renderer
-    # bundle size moved to the Linux job bundle-size. Runs only for changes to
-    # what the benchmarks load (area perf).
+    # bundle size moved to the Linux job bundle-size. Never on a pull request
+    # (owner decision 2026-12-23): every push to main, nightly and manual run.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.perf != 'false' }}
     runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
@@ -372,9 +387,8 @@ jobs:
     # The mac app ships dugite's git as a universal binary merged from the
     # arm64 and x64 dugite-native archives (client/scripts/universal-git.mjs,
     # run as electron-builder's beforePack). An arm64-only git made Intel Macs
-    # fall back to Apple Git 2.39, whose push is broken. On pull requests it
-    # runs only when the merge script, the client's package.json, the lockfile
-    # or the workflow changes (job `changes`); the merge itself takes seconds.
+    # fall back to Apple Git 2.39, whose push is broken. Never on a pull request
+    # (owner decision 2026-12-23): every push to main, nightly and manual run.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.universal != 'false' }}
     runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
@@ -526,6 +540,8 @@ jobs:
 
   lint-changed:
     name: Lint (changed files)
+    # Not on a draft pull request (it runs when the PR is marked ready for review).
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
