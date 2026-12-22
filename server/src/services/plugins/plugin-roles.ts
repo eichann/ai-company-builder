@@ -47,6 +47,8 @@ export interface RoleHolders {
   holdsForPlugin(companyId: string, pluginId: string, recordId: string | null, role: string, userId: string): boolean
   /** The role's label as the installed plugin declares it, or null. */
   label(companyId: string, pluginId: string, role: string): string | null
+  /** The role's label as the plugin owning `type` declares it, or null. */
+  labelOnType(companyId: string, type: string, role: string): string | null
 }
 
 export interface PluginRoleDeps {
@@ -107,6 +109,10 @@ export function createPluginRoleService(deps: PluginRoleDeps) {
     label(companyId, pluginId, role) {
       const m = installed(companyId, pluginId)
       return m && Object.prototype.hasOwnProperty.call(m.roles, role) ? m.roles[role].label : null
+    },
+    labelOnType(companyId, type, role) {
+      const pluginId = ownerOfType(companyId, type)
+      return pluginId === null ? null : resolver.label(companyId, pluginId, role)
     },
   }
 

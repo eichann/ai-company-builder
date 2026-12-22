@@ -17,6 +17,7 @@ import {
 } from './jobs'
 import { jobTriggerText } from './job-words'
 import { isValidFolderName, isValidSkillName } from './names'
+import { isObj } from './strict-shape'
 
 /** A candidate (案の候補, before 「管理者に出す」): `jc.` + 32 hex. A proposal (a candidate submitted): `jp.` + 32 hex. */
 export const JOB_CANDIDATE_ID_RE = /^jc\.[0-9a-f]{32}$/
@@ -88,8 +89,6 @@ export interface JobCandidateInput {
   missed: JobMissed
 }
 
-type Obj = Record<string, unknown>
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype
 const SKILL_REF_RE = /^[A-Za-z0-9_-]{1,100}$/
 /**
  * A place a candidate may name: a grant's path (`jobPathProblem`) with no hidden segment (`.claude`, `.acb`…: never listed).

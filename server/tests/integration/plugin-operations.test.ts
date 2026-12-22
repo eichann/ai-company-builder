@@ -1321,6 +1321,21 @@ describe('a write outside that breaks a rule of the record\'s type (shared/core/
     expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
     expect(JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields)).toMatchObject({ confidence: 'a' })
   })
+
+  it('a create is asked the rules of all it writes, the value ACB adds to find it again too', async () => {
+    const saved = await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING.replace('    assignee:', '    purpose:    { from: acb_operation_id, write: false }\n    assignee:'), acknowledgeAuto: ACK })
+    expect(saved.ok, JSON.stringify(saved)).toBe(true)
+    try {
+      rule(`{ when: { purpose: { ne: なし } }, ${NEEDS} }`)
+      const n = fake.requests.filter(r => r.method === 'POST' && /\/deals$/.test(r.path)).length
+      const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '規則の確かめ（例示商事）', fields: { stage: 'proposal' } })
+      expect(prepared.ok, JSON.stringify(prepared)).toBe(true)
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+      expect(fake.requests.filter(r => r.method === 'POST' && /\/deals$/.test(r.path)).length).toBe(n)
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+    }
+  })
 })
 
 describe('the stage moves by itself except to or from a closing stage; the assignee is told (owner 2026-11-06)', () => {

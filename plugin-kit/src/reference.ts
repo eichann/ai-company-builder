@@ -72,7 +72,7 @@ export const EXAMPLE_TYPE: Doc = {
     bundle: { label: 'まとまり', interface: 'bundle', cardinality: 'one' },
     files: { label: '資料', target: 'file', cardinality: 'many' },
   },
-  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本' } },
+  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin' } },
   states: ['open', 'drafting', 'done'], state_labels: { open: '受けた' }, initial: 'open', final: ['done'],
   create_states: ['drafting'], proposal_states: ['drafting'], place_follows: 'customer', auto_match: false,
   actions: {

@@ -87,6 +87,9 @@ export function validatePluginPackage(input: {
           if (roleOfWho(w) !== null && !declaredRole(manifest, w)) errors.push(`型「${tname}」の操作「${aname}」の who「${w}」は、このプラグインの roles にない役割です`)
         }
       }
+      for (const [rname, r] of Object.entries(t.rules ?? {})) {
+        if (r.okBy?.startsWith('role:') && !declaredRole(manifest, r.okBy)) errors.push(`型「${tname}」の決まり「${rname}」の ok_by「${r.okBy}」は、このプラグインの roles にない役割です`)
+      }
     }
     errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned), ...handsProblems(manifest.hands, owned, manifest.uses))
     // The types a 業務の関数 reads are those handed to the screens (every type of the plugin when `hands.bridge` is not written).

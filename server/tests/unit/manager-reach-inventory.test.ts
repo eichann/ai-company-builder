@@ -41,6 +41,7 @@ const REVIEWED: Record<string, string> = {
   'services/record-engine/create.ts': 'a 非公開 案件 only in a private folder placeFolder lets the reader place (unreadable = FOLDER_NOT_PLACEABLE)',
   'services/record-engine/make-private.ts': 'only into a private folder the member just made and reads',
   'services/record-engine/share.ts': 'whether the member manages any department (no place)',
+  'services/record-engine/type-rules.ts': 'ok_by dept_manager: the writer of a record they read now (act and undo read it first; a create places only where placeFolder lets them)',
   'services/plugins/skill-shelf.ts': 'Skill shelf of a company without the shared folder (no private folders there)',
   'services/task-acceptance.ts': 'task asks between people, no place',
   'services/task-settings.ts': 'department settings, no place',
