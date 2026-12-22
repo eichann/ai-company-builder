@@ -123,7 +123,9 @@ test('画面に渡すのは画面向けの種類だけ。メールを読む実�
     { kind: 'deliverable', id: 'd1', form: 'mail_draft', title: '返信案: 本文の一部', preview: { lines: ['本文'] } })
   const open = { version: RUN_EVENTS_VERSION, sealed: false }
   const sealed = { version: RUN_EVENTS_VERSION, sealed: true }
-  assert.equal(runEventForScreen(said, open), said)
+  assert.deepEqual(runEventForScreen(said, open), said)
+  // Whatever else the writer's object carries (a note, what it read) never reaches a screen.
+  assert.deepEqual(runEventForScreen({ ...said, readText: '本文' } as unknown as RunEvent, open), said)
   for (const e of [said, show, ask, answered]) assert.equal(runEventForScreen(e, sealed), null, e.kind)
   assert.deepEqual(runEventForScreen(deliverable, sealed), { kind: 'deliverable', seq: 6, at, runId: 'r', id: 'd1', form: 'mail_draft', title: 'できました（中身は本体の画面で見られます）' })
   assert.deepEqual(runEventForScreen(started, sealed), started)
@@ -252,5 +254,6 @@ test('画面の回の呼び出しは、約束の引数だけを受ける（知�
   assert.deepEqual(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1', choice: 'c1' }), { runId: 'r1', waitId: 'w1', choice: 'c1' })
   assert.equal(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1', choice: 'c1', text: 'これ' }), null)
   assert.equal(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1' }), null)
+  assert.equal(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1', text: '  ' }), null)
   assert.equal(parseRunOpArgs('runs.stop', null), null)
 })

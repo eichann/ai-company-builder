@@ -5,6 +5,8 @@
 // kind, of the envelope or of an op's arguments or answer is gone, retyped, re-enumerated, re-limited or newly
 // required; a new kind does not take a version above every released one or closes a released wait; the version went
 // down; or an op is gone, moved, lost a caller or changed its refusals; a new kind ends a run. Adding an optional field, a kind under a raised version, or an op is fine.
+// A new optional argument of an op is not flagged, but an older app or server refuses unknown keys (parseRunOpArgs): a
+// screen may send one only once a bridge version gates it.
 // (The copy matching the code is plugin-kit/tests/run-events-contract.test.ts.)
 //
 //   node shared/guardrails/run-events-contract.mjs --base <ref>

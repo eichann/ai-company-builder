@@ -189,7 +189,8 @@
         },
         "choice": {
           "type": "string",
-          "max": 64
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
         },
         "text": {
           "type": "string",

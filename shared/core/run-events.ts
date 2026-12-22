@@ -155,7 +155,7 @@ export const RUN_EVENT_KINDS = {
   answered: {
     since: 1, writer: 'server', toScreen: true, closes: 'ask',
     about: 'The answer the server took for an `ask`: the first one (another is refused, RUN_NOT_WAITING). A choice, or words.',
-    fields: { waitId: ID, choice: { type: 'string', max: 64 }, text: { type: 'string', max: 2000 } },
+    fields: { waitId: ID, choice: { type: 'string', max: 64, pattern: ID.pattern }, text: { type: 'string', max: 2000 } },
   },
   deliverable: {
     since: 1, writer: 'server', toScreen: true, sealed: ['id', 'form', 'recordId'], sealedWords: { title: 'できました（中身は本体の画面で見られます）' },
@@ -378,7 +378,12 @@ export function runEventKindsFor(reader: 'screen' | 'core', version: number = RU
 export function runEventForScreen(event: RunEvent, opts: { version: number; sealed: boolean }): RunEvent | null {
   const spec = runEventKindSpec(event.kind)
   if (!spec || !spec.toScreen || spec.since > opts.version) return null
-  if (!opts.sealed) return event
+  if (!opts.sealed) {
+    // Only the declared fields, at every depth: whatever else the writer's object carries never reaches a screen.
+    const body = readFields(spec.fields, event as unknown as Record<string, unknown>, '')
+    if (!body.ok) return null
+    return { kind: event.kind, seq: event.seq, at: event.at, runId: event.runId, ...body.value } as unknown as RunEvent
+  }
   if (!spec.sealed) return null
   const out: Record<string, unknown> = { kind: event.kind, seq: event.seq, at: event.at, runId: event.runId }
   for (const f of spec.sealed) if (own(event, f)) out[f] = (event as unknown as Record<string, unknown>)[f]
@@ -390,7 +395,7 @@ export function runEventForScreen(event: RunEvent, opts: { version: number; seal
 export const mayWrite = (writer: RunEventWriter, kind: string): boolean => runEventKindSpec(kind)?.writer === writer
 
 /**
- * What is wrong with one stream's full record in order — a run's, or one side consult's (never mixed) — as sentences:
+ * What is wrong with one stream's full record in order — a run's, or a side consult's questions in turn (never mixed with a run's) — as sentences:
  * one `runId` throughout, `seq` grows by one from 1, a run starts with `started` once and nothing follows its end,
  * one wait open at a time with each `waitId` used once, the AI says nothing while a wait is open or the run is
  * stopped, an answer is one of the ask's choices or words it took, a confirm's result matches its action, and
@@ -554,6 +559,8 @@ export function parseRunOpArgs(op: RunOp, args: unknown): Record<string, unknown
   const r = readFields(spec, args, '')
   if (!r.ok) return null
   if (op === 'runs.answer' && (r.value.choice === undefined) === (r.value.text === undefined)) return null
+  // Words that say nothing are no answer.
+  if (op === 'runs.answer' && typeof r.value.text === 'string' && r.value.text.trim() === '') return null
   return r.value
 }
 
