@@ -334,6 +334,26 @@ other targets and other accounts (they never meet the ledger's key), the start's
 the card (it only asks the person earlier than the permit's refusal would), more than one write per run and the operator
 (FramesLife), real durations.
 
+## PressLife: a write the person sends (design ahead of code)
+
+A `browser.yaml` write target with `confirm: person` (browser design 12-22 §2) is never sent on the operator's word: the
+window holds the page's write, the app registers it with the server as the run's **confirmation** (its fingerprint — the
+method, address and body the window holds), the person sees it on ACB's card and presses ［申請する］ in their own session,
+and the server permits that very write once against the pressed confirmation, using it up in the same transaction. A held
+write waits for the press at most 10 minutes (owner decision D2). `PressLife.tla` adds only that to FramesLife's frame (one
+unit per press here). The app is not trusted: it may ask for a permit at any moment for any write it holds, and the page may
+make another write after the press (another fingerprint).
+
+Rules: **P1 `P1_NoPermitWithoutPress`**, **P2 `P2_OnePermitPerPress`** (the confirmation is used up by its permit),
+**P3 `P3_NoPermitAfterTenMinutes`**, **P4 `P4_TheWritePressed`** (the permitted write has the pressed fingerprint: a changed
+page asks again), **P5 `P5_OnlyThePersonPresses`** (the AI's pass cannot call the press), **P6 `P6_NothingAfterStop`**, R7.
+Variants, one guard removed each: `BrokenPressNoPressCheck` → P1, `BrokenPressNotUsedUp` → P2, `BrokenPressNoExpiry` → P3,
+`BrokenPressNoFingerprint` → P4, `BrokenPressByAi` → P5, `BrokenPressAfterStop` → P6. 740 states.
+
+Left out (FramesLife's, and the code's tests to come): units beyond one per press, one in flight, unknown and the ledger, the
+run's promise (a confirmation target carries only fields the card explains: `browserConfirmUnexplained`), real durations,
+the dialog (folded into the press).
+
 ## Drift: the model is copied by hand
 
 Nothing compares the model with the code mechanically: change the code and the model stays as it
