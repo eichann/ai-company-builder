@@ -248,7 +248,10 @@ export function createFindings(types: Record<string, TypeDefinition>): Finding[]
     if (t.storage === 'file') continue
     const actions = Object.values(t.actions)
     // Whoever else may do it (`ok_from`, `who_fallback`) counts too.
-    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => [...a.who, ...(a.okFrom ?? []), ...(a.whoFallback ?? [])].every(isChosen))
+    const whoOf = (a: ActionDef) => [...a.who, ...(a.okFrom ?? []), ...(a.whoFallback ?? [])]
+    // `create_who` narrowed to people who may give it later anyway: making the record gives no one anything new.
+    const creatorsMay = (some: ActionDef[]) => t.createWho !== undefined && t.createWho.every(c => some.some(a => whoOf(a).includes(c)))
+    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => whoOf(a).every(isChosen)) && !creatorsMay(some)
     const fields = Object.entries(t.fields).filter(([f, d]) => d.source === 'server' && !d.money && !d.onCreate
       && onlyChosen(actions.filter(a => Object.prototype.hasOwnProperty.call(a.args, f)))).map(([f]) => f)
     if (fields.length > 0) {
