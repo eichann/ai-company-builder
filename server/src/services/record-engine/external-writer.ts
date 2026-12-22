@@ -1,4 +1,4 @@
-import type { ExternalReceipt, LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
+import type { ExternalReceipt, LedgerChange, LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow } from '../../ports/records'
 import { currentTypes } from '../record-index'
@@ -40,7 +40,7 @@ export interface ExternalRecordInput {
    */
   expectedVersion?: number
   /** P6: the member (and kind) on whose behalf the plugin wrote; default: the outside system. */
-  actor?: { id: string; kind: 'human' | 'ai'; source: string | null; conversationId: string | null; proposedBy?: 'ai' | null; runId?: string | null }
+  actor?: { id: string; kind: 'human' | 'ai'; source: string | null; conversationId: string | null; proposedBy?: 'ai' | null; runId?: string | null; via?: LedgerVia | null }
   /** P6: the operation is a decision (`decision: true`): the note is its reason, kept in the entry. */
   decision?: boolean
   /**
@@ -211,6 +211,8 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         isDecision: input.decision === true, typeVersion: row.typeVersion, reversesVersion: null,
           proposedBy: 'proposedBy' in actor && actor.kind === 'human' && actor.proposedBy === 'ai' ? 'ai' : null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
+          // A person's write through a plugin's screen says so, as the engine's actions do (act.ts).
+          ...('via' in actor && actor.kind === 'human' && actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
       }
       const written = deps.transactions.run((): boolean | 'type-retired' | 'duplicate' => {
         if (closedNow()) return 'type-retired'

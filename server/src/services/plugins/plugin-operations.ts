@@ -132,10 +132,12 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
      * { <ACB field>: value }, note? }; `read` (refresh): {}; a create attached
      * to the record (log_meeting): { title, body?, at, outcome?, note? }.
      */
-    async run(member: Member, actor: OperationActor, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<RunAnswer>> {
+    async run(member: Member, actor: OperationActor, pluginId: string, recordId: string, operation: string, body: unknown, only?: 'update'): Promise<Outcome<RunAnswer>> {
       const c = await recordChecks(member, actor, pluginId, recordId, operation)
       if (c.refusal) return c.refusal
       const { plugin, op, link, place } = c
+      // `only`: a caller that may change values and nothing else (a plugin's screen, 「その場で直す」) — not a refresh, not a create.
+      if (only !== undefined && op.kind !== only) return refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' })
 
       if (op.kind === 'read') {
         // The operation's own `who` asked too, before the read leaves and after it (its precheck), not only reading the record.

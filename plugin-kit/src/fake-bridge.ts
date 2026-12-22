@@ -113,6 +113,13 @@ async function confirmAt(ctx: GateContext, computed: unknown): Promise<Refusal |
   }
 }
 
+/** A write's answer to a screen: the one refusal for what is not its; else only the id, the state and the version. */
+function outsideWriteAnswer(_ctx: unknown, r: Outcome<unknown>): Answer {
+  if (!r.ok) return ['NOT_VIA', 'OPERATION_NOT_FOUND', 'OPERATION_RECORD_NOT_FOUND', 'RECORD_NOT_FOUND'].includes(String(r.body.code)) ? refused() : r
+  const v = r.value as { operation: { id: string; state: string; undoable: boolean } | null; record: { id: string; version: number } | null }
+  return { ok: true, value: { status: 200, value: { operation: v.operation && { id: v.operation.id, state: v.operation.state, undoable: v.operation.undoable }, record: v.record && { id: v.record.id, version: v.record.version } } } }
+}
+
 const GATE: Record<PluginBridgeOp, Handler> = {
   'records.query': (ctx, a) => {
     if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => !QUERY_KEYS.has(k))) return refused()
@@ -191,6 +198,24 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     // `hands.bridge` written: the card is the core's to show; the screen gets its id only.
     if (ctx.narrowed) return { ok: true, value: { status: 202, value: { ...made, approval: { id: made.approval.id } } } }
     return { ok: true, value: { status: 202, value: { ...made, approval: card.value.approval } } }
+  },
+  // Bridge 4's 「その場で直す」 and ［元に戻す］: as door.ts answers them (records-tools.ts `outside-write`).
+  'records.correct': async (ctx, a) => {
+    const { recordId, operation, expectedVersion, fields } = a
+    if (typeof operation !== 'string' || !Number.isInteger(expectedVersion) || !isObj(fields) || Object.keys(a).some(k => !['recordId', 'operation', 'expectedVersion', 'fields'].includes(k))) return refused()
+    // The operation's `via` is the core's run to check (NOT_VIA: the one refusal), as door.ts leaves it.
+    const detail = recordOf(ctx, recordId)
+    if (!detail) return refused()
+    const handed = ctx.fieldsOf(detail.record.type)
+    if (handed !== null && !Object.keys(fields).every(f => handed.has(f))) return refused()
+    return outsideWriteAnswer(ctx, await ctx.world.runUpdate(ctx.member, ctx.actor, ctx.pluginId, detail.record.id, operation, { expectedVersion, fields }))
+  },
+  'records.undo': async (ctx, a) => {
+    if (typeof a.operationId !== 'string' || Object.keys(a).some(k => !['recordId', 'operationId'].includes(k))) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const handed = ctx.fieldsOf(detail.record.type)
+    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: f => handed === null || handed.has(f) }))
   },
   // Bridge 2's ops: as door.ts answers them, over the sample.
   'records.count': (ctx, a) => {
