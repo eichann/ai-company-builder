@@ -21,10 +21,10 @@
  * version it does not know). A server answers
  * every version up to this one; an op only to a screen of its version or later. Version 3 adds `compute.run` (a
  * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts). Version 4 adds what a screen reads around a
- * record (`PLUGIN_BRIDGE_V4_OPS`), and later the run's ops in the same app release.
+ * record (`PLUGIN_BRIDGE_V4_OPS`), server ops that need no app release.
  *
  * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
- * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
+ * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (5) in the release that brings
  * them; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
 export const PLUGIN_BRIDGE_VERSION = 4
@@ -38,7 +38,7 @@ export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
 /**
  * Bridge 4's new ops: what is linked to a record (headings), who is looking, how a record's approval requests stand. The
  * app relays a server op unread and shows a screen of any bridge version (client/shared/plugin-bridge-ops.ts,
- * plugin-screens.test.ts), so these need no new app; the run's ops join bridge 4 in the app release that brings them.
+ * plugin-screens.test.ts), so these need no new app; the run's ops take bridge 5.
  */
 export const PLUGIN_BRIDGE_V4_OPS = ['records.linked', 'me.person', 'approvals.status'] as const
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const

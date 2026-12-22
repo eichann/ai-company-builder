@@ -579,7 +579,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /**
-   * Who may approve a pending request now by its rule: a role's holders (for its まとまり), else the person asked — each
+   * Who may approve a pending request now by its rule: the person asked and a role's holders (for its まとまり) — each
    * still a member who reads the request's place and qualifies (the same place check and `standing` as approving), the
    * requester only when the rule is `self`.
    */
@@ -587,7 +587,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     const handle = companyData.forCompany(companyId)
     const role = roleOfSpec(a.rule)
     const assignee = str(a.fields.assignee)
-    const asked = role !== null ? access.roles()?.holders(companyId, a.pluginId, role, a.bundle) ?? [] : assignee ? [assignee] : []
+    // The person asked always (with a role nobody reading the place holds, an owner / admin is asked instead).
+    const asked = [...(role !== null ? access.roles()?.holders(companyId, a.pluginId, role, a.bundle) ?? [] : []), ...(assignee ? [assignee] : [])]
     return [...new Set(asked)].filter(userId => {
       if (userId === a.requestedBy && a.rule !== 'self') return false
       const r = deps.roleOf(companyId, userId)
@@ -908,7 +909,13 @@ export function createApprovalService(deps: ApprovalDeps) {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled || operations.length === 0) return []
       const names = operations.map(o => `${pluginId}.${o}`)
-      const rows = handle.records.candidates({ types: [TYPE], fields: [{ name: 'operation', values: names }] }, SCAN_MAX)
+      const byOperation = { types: [TYPE], fields: [{ name: 'operation', values: names }] }
+      // A まとまり's requests hold it in their `bundle` link: all of them, however many others there are. Any other
+      // record's are found among the newest `SCAN_MAX` of the operations' requests (no index holds the record).
+      const rows = [...new Map([
+        ...handle.records.candidates({ ...byOperation, link: { name: 'bundle', id: recordId } }, SCAN_MAX),
+        ...handle.records.candidates(byOperation, SCAN_MAX),
+      ].map(r => [r.id, r])).values()]
       const lines: RecordApprovalLine[] = []
       for (const r of rows) {
         const a = load(member, r.id, true)

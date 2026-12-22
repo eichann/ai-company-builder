@@ -236,6 +236,11 @@ test('bridge 4: what is linked, who is looking and how a record\'s requests stan
   const status = await real('approvals.status', { recordId: 'deal-000001' })
   assert.ok(status.ok)
   assert.deepEqual((status.value.value as { approvals: Array<{ state: string; input: unknown }> }).approvals.map(a => [a.state, a.input]), [['pending', { fields: { amount: 7 } }]])
+  // Only to the request's people: the department manager asked sees it, a colleague who reads the deal does not.
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
+  await world.requestApproval(world.memberOf('u-tamura')!, { kind: 'human' } as never, world.manifest.id, 'deal-000001', 'update_deal', { expectedVersion: 1, fields: { amount: 7 } })
+  assert.equal(world.approvalsOn(world.memberOf('u-ogawa')!, world.manifest.id, ['update_deal'], 'deal-000001').length, 1)
+  assert.deepEqual(world.approvalsOn(world.memberOf('u-mori')!, world.manifest.id, ['update_deal'], 'deal-000001'), [])
   assert.equal((await realGate(undefined, 3)('me.person', {})).ok, false, 'not to a screen of bridge 3')
 })
 

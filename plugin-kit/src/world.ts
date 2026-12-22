@@ -389,7 +389,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
      * The requests of these operations about one record, newest first (services/approvals.ts `onRecord`). The practice
      * company keeps no mapping: a request waits for the department managers (the core's rule when nothing names one).
      */
-    approvalsOn: (_member: Member, _pluginId: string, operations: readonly string[], recordId: string) => [...approvals.values()]
+    approvalsOn: (member: Member, _pluginId: string, operations: readonly string[], recordId: string) => [...approvals.values()]
       .filter(a => a.recordId === recordId && operations.includes(a.operation))
       .map(a => ({
         id: a.id, operation: a.operation, state: a.state, askedAt: a.requestedAt, requestedBy: a.requestedBy,
@@ -397,6 +397,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
         waitingFor: holdersOf('dept_manager', null, data).filter(id => id !== a.requestedBy).sort(),
         outcome: null as { by: string; at: string; note: string | null } | null,
       }))
+      // Only to the request's people, as the core's card (approval-access.ts `involvedIn`): who asked, who may approve, an owner / admin.
+      .filter(a => a.requestedBy === member.userId || a.waitingFor.includes(member.userId) || member.role === 'owner' || member.role === 'admin')
       .reverse(),
     record: (id: string) => rows.get(id)?.rec ?? null,
     setting: (name: string) => settingValue(data, manifest, name),

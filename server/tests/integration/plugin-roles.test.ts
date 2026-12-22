@@ -252,6 +252,11 @@ describe('how a deal\'s requests stand, for a plugin\'s screen (approvals.status
       // ro-outside holds the role but does not read 営業部; ro-member asked.
       expect(lineOf()).toMatchObject({ state: 'pending', asked: [{ field: 'amount', after: 990000 }], waitingFor: ['ro-lead', 'ro-lead2'], outcome: null })
       expect((await approve('ro-lead2', a, '金額を確かめました')).status).toBe(200)
+      // Nobody holding the role: the owner / admin asked instead is the one waited for (never "nobody").
+      expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: [] } })).status).toBe(200)
+      const b = await aiAsksAmount('1000000002', 991000)
+      const waiting = services.approvals.onRecord(m('ro-member'), 'sample-sales', ['update_deal'], deal).find((l: Json) => l.id === b.id).waitingFor
+      expect([b.approver, waiting]).toEqual(['ro-admin', ['ro-admin']])
       expect(lineOf()).toMatchObject({ state: 'approved', waitingFor: [], outcome: { by: 'ro-lead2', note: '金額を確かめました', at: expect.any(String) } })
     } finally {
       expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
