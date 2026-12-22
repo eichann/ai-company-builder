@@ -17,7 +17,6 @@ import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { OkWaiverRepository, OkWaiverRow } from '../../ports/ok-waivers'
 import type { RecordAccessRow } from '../../ports/records'
 import { memberNow, type Member } from '../access'
-import { readsRecordNow } from '../record-access'
 
 /** A waiver a write goes through, with the company day it counts against (read once, in the write's transaction). */
 export interface WaiverUse { waiver: OkWaiverRow; day: string }
@@ -171,15 +170,18 @@ export function recordWaiverUses(waivers: OkWaiverRepository, w: { type: string;
  * For 「OK を省く」 (services/ok-waivers.ts): whether `member` reads this record and gives a rule's OK on it (`by`) as a
  * person on ACB's own screen, with their role now. Records gone, owner-only or members-only: no.
  */
-export function okGiving(ctx: Pick<EngineContext, 'deps' | 'roles' | 'companyData'>) {
+export function okGiving(ctx: Pick<EngineContext, 'deps' | 'roles' | 'open'>) {
   return {
     givesOkOn(member: Member, recordId: string, by: string): boolean {
-      const handle = ctx.companyData.forCompany(member.companyId)
-      // Records switched off, the record gone or not read by them now (their role read again): no.
-      if (!readsRecordNow(handle, member, recordId, ctx.deps.roleOf, ctx.deps.concerned)) return false
-      const row = handle.records.byIds([recordId])[0]
-      if (!row || row.personalOwner !== null || row.members !== null) return false
-      return writerOk(ctx, member, { kind: 'human' }, null, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' })(by)
+      // Their membership as it is now (none: no longer a member), then the engine's one read (records switched off: null).
+      const now = memberNow(ctx.deps.roleOf, member.companyId, member.userId)
+      const opened = now ? ctx.open(now) : null
+      if (!now || !opened) return false
+      // The record gone or not read by them now: no.
+      const row = opened.records.byIds([recordId])[0]
+      if (!row || row.removedAt !== null || !opened.reader.record(row)) return false
+      if (row.personalOwner !== null || row.members !== null) return false
+      return writerOk(ctx, now, { kind: 'human' }, null, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' })(by)
     },
   }
 }

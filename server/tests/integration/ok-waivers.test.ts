@@ -266,6 +266,9 @@ describe('「OK を省く」: asked after enough OKs, given within authority, ju
     const hidden = makeDeal('見えない所の案件')
     db.prepare("UPDATE records SET folder = '秘密' WHERE company_id = ? AND id = ?").run(CO, hidden)
     expect(await actDiscount(seller, hidden, 16)).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    // Nor is it one of the OKs they are asked about (the proposal counts only records they read and give the OK on now).
+    expect(services.recordEngine.givesOkOn(manager, deal, 'role:sales_manager')).toBe(true)
+    expect(services.recordEngine.givesOkOn(manager, hidden, 'role:sales_manager')).toBe(false)
     expect(waivers.end(manager, 'okw_fit')).toMatchObject({ ok: true })
   })
 
