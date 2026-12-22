@@ -107,6 +107,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
   const FILE_WRITES: Record<string, { path: AiStopPath; writes: number }> = {
     'services/google-drive.ts': { path: 'drive-put', writes: 3 },          // keep the replaced revision, a new revision, a new file (all behind the put's fence)
     'services/google-relay.ts': { path: 'google-relay-write', writes: 1 }, // the relayed call (its method is the script's)
+    'services/google-sheet-cells.ts': { path: 'google-relay-write', writes: 2 }, // a sheet copy's write (and the tab's read, a POST): an AI's copy stops with 書き込み
   }
   const FILE_API = /\bapi\s*:\s*(?:['"`](?:drive|docs|sheets|slides)['"`]|w\.api\b)|\/upload\/drive\/|\/drive\/v\d\/|\/v\d\/spreadsheets|\/v\d\/documents|\/v\d\/presentations/
   const WRITE_METHOD = /\bmethod\s*:\s*(?:['"`](?:POST|PUT|PATCH|DELETE)['"`]|(?!['"`])[\w.$]+)|[{,]\s*method\s*(?=[,}])/g
@@ -152,6 +153,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/ai-runs.ts': 3,              // unattended-run (claim), run-token (token, write fence)
     'services/broker-relay.ts': 4,         // key-broker: person relay hand-over, after the token, before the call, while the host resolves
     'services/google-drive.ts': 6,         // drive-put / drive-read: the wrapper (both), the put before anything and right before each write leaves (its fence), a read, a put's lookup
+    'services/google-sheet-cells.ts': 7,   // google-relay(-write) for an AI's sheet copy: the wrapper (a read's and a write's), before each read, before the write, right before it leaves and its answer
     'services/google-relay.ts': 7,         // google-relay(-write): the wrapper (a read's and a write's), both stops, the owner lookup and the call (before and inside the client)
     'services/plugins/plugin-calls.ts': 8,         // connector-read: the judgement in `aiStop`, asked by each read before every attempt
     'services/plugins/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)

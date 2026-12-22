@@ -79,6 +79,7 @@ const RUN_REFS: Record<string, string> = {
 /** Services that answer about a record after awaiting the outside, and their read after the await. */
 const READ_AFTER_AWAIT: Record<string, string> = {
   'services/record-access.ts': 'readsRecordNow: the role and the record read again, recordReader decides',
+  'services/sheet-copies.ts': 'createSheetCopyReach: the actor and every member asked again right before the write leaves (copyInto holds())',
   'services/plugins/plugin-import.ts': 'refreshRecord: before each request (precheck) and after each await',
   'services/plugins/plugin-operation-records.ts': 'answerFor: every operation answer after its sends; refusalNow: a refusal built from the outside system',
   'services/plugins/plugin-operation-similar.ts': 'similar records found around an outside search: each read again before it is listed',

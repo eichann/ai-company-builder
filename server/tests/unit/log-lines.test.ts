@@ -123,6 +123,8 @@ const REVIEWED: Record<string, string> = {
   'services/mail/outbound-mail.ts: moved.reason ×4': 'a refusal code of the send state\'s move',
   'services/mail/outbound-mail.ts: reason': 'the key of a count of interrupted sends by their code',
   'services/plugins/plugin-calls.ts: d.reason': 'the stage of a failed call (a fixed word)',
+  'services/sheet-copies.ts: f.reason': 'the sheet cells\' failure code (a Google stop reason, an id-shaped Google reason or status-N), through logCode',
+  'services/sheet-copies.ts: reason': 'SheetCopyReason, a fixed code (audience-link, tab-gone, …), through logCode',
   'services/mail/reply-schedules.ts: r.reason': 'a refusal code of the record writer',
   'services/mail/reply-schedules.ts: reason': 'CalendarWriteFailure (a fixed code)',
 }

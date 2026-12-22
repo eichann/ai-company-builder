@@ -1,0 +1,265 @@
+/**
+ * Copying a record into ACB's own tab of a company spreadsheet (表への写し; design 「係数表のセルを書く op」 12/22 §9,
+ * owner decisions 12/23). A person's sheet (係数表) refers to that tab by formula; ACB never writes a person's tab.
+ *
+ * What always holds, and what guards it:
+ * - **A cell holds only the record's current value** of a field the plugin declared (`sheets`): no value is taken from
+ *   any caller — `copyRecord` takes a record id, never cells.
+ * - **Only a record every member of the company reads now** is copied (not owner-only, members-only, in a private
+ *   folder, with an audience or in a folder some cannot read): the file is opened more widely than such a record.
+ *   Asked before anything is read outside and again right before the write leaves.
+ * - **Only into a destination an admin approved**, for this declaration's shape; the file is asked who can open it
+ *   on every copy (fresh): someone outside the company's domain, a link anyone can open, a group the admin did not
+ *   see, or a list that cannot be read ends the approval with its reason (the admin approves again). This lowers the
+ *   chance of a leak; it is no promise — the file's sharing can change after the check.
+ * - **Only ACB's own tab, found by its own id**, whose header row is ACB's; each row found by the record's id (two
+ *   rows of one record → refused). One write per copy, all cells in one call.
+ * - **One open copy per destination and record** (DB index); a write whose answer was lost stays `unknown` and
+ *   blocks the next copy of that record until a person checks — never re-sent blindly. In this process, copies into
+ *   one destination run one at a time.
+ * - **With the actor's own Google permission** (a person, or the owner of an AI's run), through the one Google client;
+ *   an AI's copy stops with its member's emergency stop (the sheet cells ask it, before each call and right before the write).
+ *
+ * The control record (控え) is `sheet_copies`: the cells sent live only there, never in a log.
+ */
+import type { TypeDefinition } from '../../shared/core/record-types'
+import { sheetCell, sheetColumns, sheetShape, type PluginSheet, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
+import type { Clock, IdGenerator } from '../ports/clock'
+import type { CompanyDataSource } from '../ports/company-data'
+import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/sheet-cells'
+import type { SheetCopyRepository, SheetCopyRow, SheetCopyState, SheetDestinationRow } from '../ports/sheet-copies'
+import { logCode, logId, logInfo, logWarn } from '../lib/error-log'
+import type { MembershipRepository } from '../ports/memberships'
+import type { Role } from '../../shared/core/roles'
+import { readsRecordNow, recordReaders } from './record-access'
+
+export interface SheetCopyActor {
+  kind: 'human' | 'ai'
+  /** The person, or the owner of the AI's run: whose Google permission the copy uses. */
+  userId: string
+  runId?: string | null
+}
+
+export interface DeclaredSheet {
+  pluginId: string
+  name: string
+  sheet: PluginSheet
+  def: TypeDefinition
+}
+
+export interface SheetCopyDeps {
+  companyData: CompanyDataSource
+  cells: SheetCells
+  clock: Clock
+  ids: IdGenerator
+  /** The sheets declared for records of `type` by the business plugin that owns it, while it is on (its own package). */
+  sheetsFor(companyId: string, type: string): DeclaredSheet[]
+  /** Every member of the company reads the record now (as their memberships are now). */
+  everyoneReads(companyId: string, recordId: string): boolean
+  /** The actor, as their membership is now, reads the record now. */
+  actorReads(companyId: string, userId: string, recordId: string): boolean
+  /** A live record as it is now (its type, title, server fields and version); null when removed or missing. */
+  recordNow(companyId: string, recordId: string): { type: string; title: string; version: number; fields: Readonly<Record<string, unknown>> } | null
+}
+
+/** Why a copy was not made, or ended an approval: codes for the record's history and the admin's screen. */
+export const SHEET_COPY_REASONS = [
+  'shape-changed', 'narrow-record', 'not-readable', 'waiting-check',
+  'audience-outside', 'audience-link', 'audience-new-group', 'audience-unknown',
+  'tab-gone', 'tab-changed', 'two-rows', 'changed-before-send', 'approval-ended',
+] as const
+export type SheetCopyReason = typeof SHEET_COPY_REASONS[number]
+/** The reasons that end the admin's approval: the file or the tab is no longer what was approved. */
+const ENDS_APPROVAL: readonly string[] = ['audience-outside', 'audience-link', 'audience-new-group', 'audience-unknown', 'tab-gone', 'tab-changed']
+
+export interface SheetCopyResult {
+  pluginId: string
+  sheet: string
+  state: SheetCopyState
+  reason: string | null
+}
+
+/** The admin's approval as stored (`audience`): the groups they saw who can open the file. */
+export function approvedGroupsOf(destination: Pick<SheetDestinationRow, 'audience'>): string[] {
+  try {
+    const v = JSON.parse(destination.audience) as { groups?: unknown }
+    return Array.isArray(v.groups) ? v.groups.filter((g): g is string => typeof g === 'string') : []
+  } catch { return [] }
+}
+
+const sameCell = (have: SheetValue | undefined, want: SheetCell) =>
+  'number' in want ? have === want.number : (have === undefined ? '' : String(have)) === want.text
+const sameRow = (have: readonly SheetValue[] | undefined, want: readonly SheetCell[]) =>
+  !!have && want.every((c, i) => sameCell(have[i], c)) && have.slice(want.length).every(v => v === '' || v === undefined)
+const blankRow = (row: readonly SheetValue[] | undefined) => !row || row.every(v => v === '' || v === undefined)
+
+/**
+ * Who reads a record now, and the record as it is now, for `createSheetCopyService` (read fresh on every call, so the
+ * checks right before a write see the memberships, places and lists of that moment).
+ */
+export function createSheetCopyReach(deps: {
+  companyData: CompanyDataSource
+  memberships: Pick<MembershipRepository, 'listByCompany'>
+  roleOf(companyId: string, userId: string): Role | null
+}): Pick<SheetCopyDeps, 'recordNow' | 'everyoneReads' | 'actorReads'> {
+  return {
+    recordNow(companyId, recordId) {
+      const records = deps.companyData.forCompany(companyId).records
+      const row = records.find(recordId)
+      const state = records.states([recordId])[0]
+      if (!row || row.removedAt !== null || !state) return null
+      let fields: Record<string, unknown> = {}
+      try { fields = JSON.parse(state.fields) as Record<string, unknown> } catch { fields = {} }
+      return { type: row.type, title: row.title, version: state.version, fields }
+    },
+    everyoneReads(companyId, recordId) {
+      const handle = deps.companyData.forCompany(companyId)
+      if (!handle.records.settings().enabled) return false
+      const row = handle.records.byIds([recordId])[0]
+      if (!row || row.removedAt !== null) return false
+      const members = deps.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role }))
+      return members.length > 0 && recordReaders(companyId, row, members, handle.scopes.listWithRules()).length === members.length
+    },
+    actorReads(companyId, userId, recordId) {
+      // The role is read again inside (`roleOf`): the one given here is not used.
+      return readsRecordNow(deps.companyData.forCompany(companyId), { companyId, userId, role: 'member' }, recordId, deps.roleOf)
+    },
+  }
+}
+
+export function createSheetCopyService(deps: SheetCopyDeps) {
+  const { companyData, cells, clock, ids } = deps
+  /** One copy at a time per company and destination (in this process). */
+  const chains = new Map<string, Promise<unknown>>()
+  function serialised<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const before = chains.get(key) ?? Promise.resolve()
+    const next = before.then(run, run)
+    const tail = next.catch(() => undefined)
+    chains.set(key, tail)
+    void tail.then(() => { if (chains.get(key) === tail) chains.delete(key) })
+    return next
+  }
+
+  /** The record's row now: its version and cells (key, title, declared fields), or null when it is gone. */
+  function rowOf(companyId: string, recordId: string, sheet: PluginSheet): { version: number; cells: SheetCell[] } | null {
+    const r = deps.recordNow(companyId, recordId)
+    return r ? { version: r.version, cells: [{ text: recordId }, { text: r.title }, ...sheet.fields.map(f => sheetCell(r.fields[f]))] } : null
+  }
+  const versionNow = (companyId: string, recordId: string) => deps.recordNow(companyId, recordId)?.version ?? null
+
+  async function copyInto(companyId: string, recordId: string, actor: SheetCopyActor, cause: string, d: DeclaredSheet): Promise<SheetCopyResult | null> {
+    const repo: SheetCopyRepository = companyData.forCompany(companyId).sheetCopies
+    const destination = repo.liveDestination(d.pluginId, d.name)
+    if (!destination) return null
+    const out = (state: SheetCopyState, reason: string | null): SheetCopyResult => ({ pluginId: d.pluginId, sheet: d.name, state, reason })
+    const caller: SheetCaller = { companyId, userId: actor.userId, ai: actor.kind === 'ai' }
+    const now = () => clock.now()
+
+    // Take the open copy, or start one. A lost write stays as it is until a person checks it.
+    let copy: SheetCopyRow | null = repo.openCopy(destination.id, recordId)
+    if (copy && copy.state !== 'pending') {
+      if (copy.state === 'sending') repo.moveCopy(copy.id, 'sending', { state: 'unknown', reason: 'interrupted', settledAt: now() })
+      return out('refused', 'waiting-check')
+    }
+    if (!copy) {
+      copy = {
+        id: ids.newId(), destinationId: destination.id, recordId, recordVersion: null, state: 'pending', reason: null, cause,
+        actorKind: actor.kind, actorId: actor.userId, runId: actor.runId ?? null, rowNumber: null, written: null, createdAt: now(), settledAt: null,
+      }
+      if (!repo.insertCopy(copy)) return out('refused', 'waiting-check')
+    }
+    const id = copy.id
+    const refuse = (reason: SheetCopyReason): SheetCopyResult => {
+      repo.moveCopy(id, 'pending', { state: 'refused', reason, settledAt: now() })
+      if (ENDS_APPROVAL.includes(reason) && repo.endDestination(destination.id, 'acb', reason, now())) {
+        logWarn('sheet-copy', 'approval ended', { company: logId(companyId), destination: logId(destination.id), reason: logCode(reason) })
+      }
+      return out('refused', reason)
+    }
+    const failed = (f: SheetCallFailure, from: SheetCopyState = 'pending'): SheetCopyResult => {
+      const state: SheetCopyState = f.kind === 'unknown' ? 'unknown' : f.kind === 'not-sent' ? 'refused' : 'failed'
+      repo.moveCopy(id, from, { state, reason: f.reason.slice(0, 60), settledAt: now() })
+      logInfo('sheet-copy', 'not written', { company: logId(companyId), destination: logId(destination.id), kind: logCode(f.kind), reason: logCode(f.reason.slice(0, 60)) })
+      return out(state, f.reason.slice(0, 60))
+    }
+    /** What must hold for this copy, asked before reading outside and again right before the write leaves. */
+    const holds = (): SheetCopyReason | null => {
+      if (sheetShape(d.sheet, d.def) !== destination.shape) return 'shape-changed'
+      if (!deps.everyoneReads(companyId, recordId)) return 'narrow-record'
+      if (!deps.actorReads(companyId, actor.userId, recordId)) return 'not-readable'
+      return null
+    }
+    const first = holds()
+    if (first) return refuse(first)
+
+    const audience = await cells.audience(caller, destination.spreadsheetId, approvedGroupsOf(destination))
+    if (!audience.ok) return failed(audience)
+    if (audience.verdict !== 'company') return refuse(`audience-${audience.verdict}` as SheetCopyReason)
+
+    const header = sheetColumns(d.sheet, d.def)
+    const tab = await cells.readTab(caller, destination.spreadsheetId, destination.tabId, header.length)
+    if (!tab.ok) return failed(tab)
+    if (tab.rows === null) return refuse('tab-gone')
+    const rows = tab.rows
+    const headerCells: SheetCell[] = header.map(text => ({ text }))
+    const freshTab = blankRow(rows[0]) && rows.length <= 1
+    if (!freshTab && !sameRow(rows[0], headerCells)) return refuse('tab-changed')
+    const at = rows.flatMap((r, i) => (i > 0 && r[0] === recordId ? [i] : []))
+    if (at.length > 1) return refuse('two-rows')
+
+    const again = holds()
+    if (again) return refuse(again)
+    const want = rowOf(companyId, recordId, d.sheet)
+    if (!want) return refuse('not-readable')
+    if (at.length === 1 && sameRow(rows[at[0]], want.cells)) {
+      repo.moveCopy(id, 'pending', { state: 'unchanged', recordVersion: want.version, rowNumber: at[0], settledAt: now() })
+      return out('unchanged', null)
+    }
+    const writes = [
+      ...(freshTab ? [{ at: 0, cells: headerCells }] : []),
+      { at: at.length === 1 ? at[0] : 'append' as const, cells: want.cells },
+    ]
+    if (!repo.moveCopy(id, 'pending', { state: 'sending', recordVersion: want.version, rowNumber: at.length === 1 ? at[0] : null, written: JSON.stringify(want.cells) })) {
+      return out('refused', 'waiting-check')
+    }
+    let lastCheck: SheetCopyReason | null = null
+    const sent = await cells.write(caller, destination.spreadsheetId, destination.tabId, writes, () => {
+      // Right before the call leaves (nothing awaited after this): the approval, the record and the actor as they are now.
+      const live = repo.liveDestination(d.pluginId, d.name)
+      lastCheck = live?.id !== destination.id ? 'approval-ended' : holds() ?? (versionNow(companyId, recordId) !== want.version ? 'changed-before-send' : null)
+      return lastCheck === null
+    })
+    if (!sent.ok) {
+      if (sent.kind === 'not-sent' && lastCheck !== null) {
+        repo.moveCopy(id, 'sending', { state: 'refused', reason: lastCheck, settledAt: now() })
+        return out('refused', lastCheck)
+      }
+      return failed(sent, 'sending')
+    }
+    repo.moveCopy(id, 'sending', { state: 'applied', settledAt: now() })
+    return out('applied', null)
+  }
+
+  return {
+    /**
+     * Copy the record's current values into every approved destination of the sheets declared for its type, as
+     * `actor` (their own Google permission). Never takes a value. Answers each destination's outcome (no values).
+     */
+    async copyRecord(input: { companyId: string; recordId: string; actor: SheetCopyActor; cause: string }): Promise<SheetCopyResult[]> {
+      const { companyId, recordId, actor, cause } = input
+      const row = deps.recordNow(companyId, recordId)
+      if (!row) return []
+      const results: SheetCopyResult[] = []
+      for (const d of deps.sheetsFor(companyId, row.type)) {
+        const destination = companyData.forCompany(companyId).sheetCopies.liveDestination(d.pluginId, d.name)
+        if (!destination) continue
+        const r = await serialised(`${companyId}\n${destination.id}`, () => copyInto(companyId, recordId, actor, cause, d))
+        if (r) results.push(r)
+      }
+      return results
+    },
+  }
+}
+
+export type SheetCopyService = ReturnType<typeof createSheetCopyService>
+

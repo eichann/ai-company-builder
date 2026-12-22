@@ -39,6 +39,8 @@
  * and this module installs, turns on / off, sets the read scope and saves mappings.
  */
 import type { PluginPackage } from '../../../shared/core/plugins'
+import type { PluginSheet } from '../../../shared/core/plugin-sheets-declaration'
+import type { TypeDefinition } from '../../../shared/core/record-types'
 import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../../shared/core/plugin-mapping'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import { stepRunNameProblems } from '../../../shared/core/plugin-run-step-name'
@@ -542,6 +544,24 @@ export function createPluginService(deps: PluginServiceDeps) {
         const manifest = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
         return manifest?.role === 'business' && manifest.types.includes(type)
       })?.pluginId ?? null
+    },
+
+    /**
+     * The sheets (`sheets`, plugin-sheets-declaration.ts) declared for records of `type` by the business plugin that
+     * owns it, while that plugin is on and its package is the one the company chose; [] otherwise.
+     */
+    sheetsFor(companyId: string, type: string): Array<{ pluginId: string; name: string; sheet: PluginSheet; def: TypeDefinition }> {
+      const install = companyData.forCompany(companyId).plugins.installs().find(i => {
+        const manifest = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
+        return manifest?.role === 'business' && manifest.types.includes(type)
+      })
+      if (!install || !install.enabled) return []
+      const found = shelf.find(companyId, install.pluginId, install.version)
+      if (!found || found.fingerprint !== install.fingerprint) return []
+      const def = found.pkg.types[type]
+      if (!def) return []
+      return Object.entries(found.pkg.manifest.sheets ?? {}).filter(([, sheet]) => sheet.type === type)
+        .map(([name, sheet]) => ({ pluginId: install.pluginId, name, sheet, def }))
     },
 
     outsideLabel,

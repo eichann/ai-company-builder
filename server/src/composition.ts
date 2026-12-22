@@ -163,6 +163,8 @@ import { createPluginAudienceService } from './services/plugins'
 import { createPluginUse, createPluginUsersService } from './services/plugins'
 import { createPluginImportService } from './services/plugins'
 import { createPluginOperationService } from './services/plugins'
+import { createSheetCopyReach, createSheetCopyService } from './services/sheet-copies'
+import { createGoogleSheetCells } from './services/google-sheet-cells'
 import { createPluginMappingCheckService } from './services/plugins'
 import { createExternalRecordWriter, createServiceRecordWriter } from './services/record-engine'
 import { createMeetingOutputService } from './services/meeting-outputs'
@@ -901,6 +903,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // The execution run's fence right before a put leaves (google-drive.md; built below, called only after construction).
     runFence: (member, run) => aiRuns.writeFence(member, run),
   })
+
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts), with the actor's own
+  // Google permission through the one Google client. Called after a record changes (not yet: wired with its callers).
+  const sheetCopies = createSheetCopyService({
+    ...shared,
+    cells: createGoogleSheetCells({ google: googleClient, companyData: shared.companyData, aiStops: who => agentStops.policyFor(who) }),
+    sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
+    ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null }),
+  })
+  void sheetCopies
 
   // The core roles (connector-roles.md): Google registers as a built-in core connector; the core
   // services below ask a role (予定を読む, 会議の記録を読む, メールを送る), never Google (composition/connectors.ts).

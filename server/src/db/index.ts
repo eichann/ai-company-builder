@@ -35,6 +35,7 @@ import { holdingSchema, migrateHoldingErased } from './schema/holding'
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { slackSchema } from './schema/slack'
+import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
 import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
@@ -137,6 +138,8 @@ const SCHEMA = [
   workSchema,
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts): new tables only.
+  sheetCopySchema,
   // The Slack connection (slack-connector.md).
   slackSchema,
   // Webhooks (webhooks.md).
@@ -294,6 +297,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateDrivePickTicketPurpose(conn)
   // A put waiting for the member's press also for a new file of any kind (google-drive.md "Asking before a put").
   migrateDrivePutConfirmations(conn)
+  // Copies of records into a spreadsheet: an approval is only ended, a copy stays in its company.
+  migrateSheetCopies(conn)
   // lane A ▲
   // lane B ▼
   // The groups as proposed, so an approval after they changed is reviewed again (identity.md "Approving").

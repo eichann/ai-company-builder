@@ -168,6 +168,9 @@ const LATER_TABLES = [
   'plugin_money_batches',
   // A plugin type's `unique` keys (shared/core/type-create.ts), one per type, key and values.
   'record_unique_keys',
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
+  'sheet_destinations',
+  'sheet_copies',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
