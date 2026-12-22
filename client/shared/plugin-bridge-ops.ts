@@ -29,10 +29,19 @@ export const isRunOp = (op: unknown): boolean => typeof op === 'string' && op.st
  * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
  * which does not know it, and show 「使えません」).
  */
-export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context'] as const
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'documents.read'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
-/** The app's own ops, known or not: a later app's `ui.` op is not the server's to answer. */
-export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op === 'screen.context')
+/** The app's own ops, known or not: a later app's `ui.` or `documents.` op is not the server's to answer. */
+export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op.startsWith('documents.') || op === 'screen.context')
+
+/**
+ * `documents.read` (係 C3): a file the plugin's step made for a record, read on this PC (its content is in the person's
+ * `.personal/`, never on the server). `path` is one the server lists for the record (`records.made_files`); main reads it.
+ */
+export interface BridgeDocumentsReadArgs {
+  recordId: string
+  path: string
+}
 
 /**
  * `screen.context` (run-event contract version 2, #1386): what the screen says it shows now — the record, the names of
@@ -53,12 +62,13 @@ export type BridgeUiOpenArgs =
   | { target: 'file'; path: string }
   | { target: 'consultation'; recordId: string }
 
-/** A call as read: one for the server (its op's name and arguments not looked into), `ui.open`, or `screen.context`. */
+/** A call as read: one for the server (its op's name and arguments not looked into), a run's, `ui.open`, `screen.context`, or a document's (main reads it). */
 export type BridgeCall =
   | { to: 'server'; op: string; args: Record<string, unknown> }
   | { to: 'runs'; op: string; args: Record<string, unknown> }
   | { to: 'app'; op: 'ui.open'; args: BridgeUiOpenArgs }
   | { to: 'app'; op: 'screen.context'; args: BridgeScreenContext }
+  | { to: 'documents'; op: 'documents.read'; args: BridgeDocumentsReadArgs }
 
 /** What a call answers (main → renderer → frame, with the frame's `id` added). */
 export type PluginBridgeAnswer =
@@ -160,6 +170,13 @@ export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> 
   const lost = notCarried(a)
   if (lost) return { ok: false, error: lost }
   if (isRunOp(op)) return { ok: true, value: { to: 'runs', op, args: a } }
+  if (op === 'documents.read') {
+    const extra = extraKeys(a, ['recordId', 'path'])
+    if (extra) return { ok: false, error: extra }
+    if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
+    if (!isCompanyPath(a.path)) return { ok: false, error: 'path' }
+    return { ok: true, value: { to: 'documents', op, args: { recordId: a.recordId, path: a.path } } }
+  }
   if (op === 'screen.context') {
     const sc = parseScreenContext(a)
     return sc.ok ? { ok: true, value: { to: 'app', op, args: sc.value } } : sc

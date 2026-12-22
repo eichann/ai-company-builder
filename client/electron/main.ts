@@ -133,6 +133,7 @@ import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
 import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
 import { createPluginRuns } from './features/plugin-steps/runs'
+import { createPluginDocuments } from './features/plugins/documents'
 import { createPluginFileServer } from './features/plugins/protocol'
 import { registerPluginScreensIpc } from './features/plugins/screens'
 import { servePluginFiles } from './electron-adapter'
@@ -1145,7 +1146,20 @@ const pluginRuns = createPluginRuns({
   answerChoices: (conversationId, answers) => agentInteractions.answerChoices(conversationId, answers),
   account: () => { const userId = session.userId(); return userId ? { userId, generation: session.generation() } : null },
 })
-registerPluginBridgeIpc(ipc, { ...pluginBridgeDeps, runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args) })
+// A screen's `documents.read` (係 C3): the company's own checkout on this PC — the one registered folder whose private
+// scopes' record names the company (exactly one; none, or a working folder without that record: not read).
+const pluginDocuments = createPluginDocuments({
+  door: createPluginBridgeApi(pluginBridgeDeps).relay,
+  rootOf: companyId => {
+    const roots = [...allowedRoots].filter(r => readPrivateScopesCache(r)?.companyId === companyId)
+    return roots.length === 1 ? roots[0] : null
+  },
+})
+registerPluginBridgeIpc(ipc, {
+  ...pluginBridgeDeps,
+  runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args),
+  documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
+})
 // 「ブラウザ操作」 (agent-browser.md "The app's window"): the member opens a site the company allowed in a
 // window of its own and logs in there; the AI is not connected yet. Only a valid policy answer opens anything.
 // Its login lives in memory, or is kept on this PC only next to enclosed AI turns (agent-browser.md "Keeping a login on
