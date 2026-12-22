@@ -992,7 +992,7 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
       expect(again.ok, JSON.stringify(again)).toBe(true)
       arrival.on = () => { arrival.on = null; role('member') }
       const sent = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, again.value.payload, '確認した')
-      expect(sent.ok).toBe(false)
+      expect(sent).toMatchObject({ ok: false, body: { code: 'WRITE_FAILED', reason: 'not-allowed', operation: { state: 'failed' } } })
     } finally {
       arrival.on = null
       role('member')
