@@ -11,7 +11,8 @@
  * - the plugin off or stopped by the operator (read now): not listed, the claim refused, a call and a renew refused, nothing
  *   stored for it, and no occurrence made while it lasts;
  * - only the procedure text the person accepted runs (its fingerprint, live);
- * - a done finish ends the occurrence without a task of its own, even once the step may no longer run.
+ * - a done finish ends the occurrence without a task of its own, even once the step may no longer run;
+ * - 「もう一度」 never sends such an occurrence back (one run of it, one a day).
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync, cpSync, mkdirSync, rmSync } from 'fs'
@@ -203,6 +204,15 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     expect((await call('sr-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
     await services.jobOccurrences.makeOccurrences(CO)
     expect(occurrences(jobId)).toHaveLength(2)
+  })
+
+  it('is never sent back by 「もう一度」: a second run could make again what the first made', async () => {
+    const other = occurrences(jobId).find(o => o.id !== occId)?.id
+    db.prepare("UPDATE ai_job_occurrences SET state = 'expired' WHERE company_id = ? AND id = ?").run(CO, other)
+    const r = await call('sr-owner', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)
+    expect(r.status, JSON.stringify(r.body)).toBe(409)
+    expect(JSON.stringify(r.body)).toContain('NOT_RETRYABLE')
+    db.prepare("UPDATE ai_job_occurrences SET state = 'due' WHERE company_id = ? AND id = ?").run(CO, other)
   })
 
   it('runs only the procedure text the person accepted: another version that changed it stops the accepted one', async () => {
