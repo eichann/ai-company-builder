@@ -381,7 +381,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 「ブラウザ操作」 plans (agent-browser.md "Plans, executions, permits and locks"): the approved
   // combinations from shared/browser-connectors/approved.json; the member's setting and stops now.
   // The PCs used for 「ブラウザ操作」 (agent-browser.md "This PC's registration"): the first check of both paths' gates.
-  const browserDevices = createBrowserDeviceService({ ...shared, tokenDigest: sha256TokenDigest })
+  const browserDevices = createBrowserDeviceService({
+    ...shared, tokenDigest: sha256TokenDigest, memberships: repos.memberships,
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+  })
   // Who may use which registered site, and how (agent-browser.md "Who may use a site"): both paths' gates ask it.
   const browserSiteGrants = createBrowserSiteGrants({
     ...shared, memberships: repos.memberships, browserPolicy: member => agentBrowser.policyFor(member),
@@ -624,7 +627,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     concerned,
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a site's shape.
-    browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey) : browserLines.noticeText(member, dedupeKey)),
+    browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
+      // Each answers only its own key's shape (null otherwise), so the next one is asked.
+      : browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
