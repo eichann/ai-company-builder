@@ -26,7 +26,7 @@
 // the person makes (agent-browser.md "Recording": observe only, the person's requests go out as in `human` mode).
 import net from 'node:net'
 import { BrowserWindow, dialog, nativeImage, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
-import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
+import { normalizeBrowserHost, type BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
@@ -205,6 +205,17 @@ interface SessionState extends BrowserWindowState {
 const REFUSAL_LOG_MS = 10_000
 /** A refused move is told to the person at most once in this long (a page retrying does not pile up notices). */
 const SIGN_IN_NOTICE_MS = 10_000
+
+/** An https page of a host other than the window's site (an error page or an empty document is not). */
+function offSite(state: Pick<BrowserWindowState, 'site'>, url: string): boolean {
+  if (!state.site) return false
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' && normalizeBrowserHost(u.hostname) !== state.site.host
+  } catch {
+    return false
+  }
+}
 
 /** What the window's guards tell about sign-in pages (set by `open`, which owns the recording and the notices). */
 interface SignInHooks {
@@ -743,7 +754,7 @@ export function createBrowserWindowShell(options: {
     const record: BrowserRecordSurface = {
       async start(observer) {
         // Never while the AI operates the window (or is about to): the AI's gate holds the connection.
-        if (contents.isDestroyed() || !state.site || state.mode === 'ai' || recorder || onSignInHost(state.signIns, contents.getURL()) || !owner.claim('recording')) return false
+        if (contents.isDestroyed() || !state.site || state.mode === 'ai' || recorder || offSite(state, contents.getURL()) || !owner.claim('recording')) return false
         try {
           if (!loaded) {
             const ok = await new Promise<boolean>(resolve => {
@@ -893,20 +904,29 @@ export function createBrowserWindowShell(options: {
           return false
         }
       }
-      /** On a sign-in page now, or the main frame still moving to one (a site with sign-in providers only). */
+      /**
+       * Off the site: the main page on (or moving to) an https page of another host — a sign-in page, also one the admin
+       * has since removed —, or a frame of the page on a sign-in page. Never the AI's nor a recording's to see.
+       */
       const signingIn = (): boolean => {
-        if (closed() || contents.isDestroyed() || (state.signIns?.length ?? 0) === 0) return false
-        return onSignInHost(state.signIns, contents.getURL()) || (contents.isLoading() && signIn.mainTarget !== null && onSignInHost(state.signIns, signIn.mainTarget))
+        if (closed() || contents.isDestroyed()) return false
+        if (offSite(state, contents.getURL())) return true
+        if (contents.isLoading() && signIn.mainTarget !== null && offSite(state, signIn.mainTarget)) return true
+        try {
+          const main = contents.mainFrame
+          return main.framesInSubtree.some(f => f !== main && onSignInHost(state.signIns, f.url))
+        } catch {
+          return true
+        }
       }
       /**
-       * Before the AI gets the window: a move in progress settles first (at most `settleMs`), then the window must not be on
-       * a sign-in page nor moving to one. The mode is set right after, with no wait between: a move the person starts
-       * then is the `ai` rule's (refused).
+       * Before the AI gets the window: a move off the site in progress settles first (at most `settleMs`), then the window
+       * must not be off the site. The mode is set right after, with no wait between: a move the person starts then is the
+       * `ai` rule's (refused).
        */
       const offSignIn = async (): Promise<boolean> => {
-        if ((state.signIns?.length ?? 0) === 0) return true
         const until = Date.now() + BROWSER_BROWSE_LIMITS.settleMs
-        while (!closed() && !contents.isDestroyed() && contents.isLoading() && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 100))
+        while (!closed() && signingIn() && contents.isLoading() && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 100))
         return !closed() && !signingIn()
       }
       /** Entered `ai` mode but a move that was already on its way reached a sign-in page: back to the person. */
@@ -1316,6 +1336,11 @@ export function createBrowserWindowShell(options: {
           state.site = site
           state.helpers = helpersOf(site)
           state.signIns = signInsOf(site)
+          // A sign-in page the admin has just removed: no recording goes on there, and the window goes back to the site.
+          if (!contents.isDestroyed() && offSite(state, contents.getURL()) && !onSignInHost(state.signIns, contents.getURL())) {
+            pageDebugger.endForSignIn()
+            void contents.loadURL(`https://${site.host}/`).catch(() => { /* refused or offline: the window says so */ })
+          }
           void routeOnly(ses, site, state).catch(() => {
             log.warn('[browser] the window\'s connections could not be limited to the changed site; closed')
             revoke()

@@ -1124,7 +1124,15 @@ async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   out.recordingActive = win.record.active()
   out.recorded = recorded
   await win.record.stop()
+  // On the sign-in page, the admin removes it: the window goes back to the site; meanwhile neither the AI nor a recording.
+  await page.loadURL('https://op.test/after-login').catch(() => {})
+  await wait(300)
+  await js(`location.href = 'https://idp.test/login/removed'; 1`)
+  await wait(1500)
+  out.onIdpBeforeRemoval = page.getURL()
   win.updateSite(site)
+  await wait(1500)
+  out.afterRemoval = page.getURL()
   await page.loadURL('https://op.test/').catch(() => {})
   await wait(300)
   return out

@@ -724,4 +724,6 @@ test('a sign-in page (「ログインの時に移る先」): the person moves th
   assert.equal(s.recordingActive, false)
   assert.equal(JSON.stringify(s.recorded).includes('idp.test'), false, 'the recording observed nothing of the sign-in page')
   assert.equal(JSON.stringify(s.recorded).includes('secret-pw-9999'), false)
+  assert.equal(s.onIdpBeforeRemoval, 'https://idp.test/login/removed')
+  assert.equal(s.afterRemoval, 'https://op.test/', 'a sign-in page the admin removed: the window goes back to the site')
 })
