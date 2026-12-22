@@ -19,7 +19,7 @@
  *   (notice `job_paused`), in the same transaction as the change.
  */
 import {
-  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
+  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
   parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
 } from '../../shared/core/jobs'
 import type { JobList, JobOccurrenceView, JobState, JobVersionView, JobView, JobWaiting } from '../../shared/types/jobs'
@@ -902,7 +902,9 @@ export function createJobService(deps: JobServiceDeps) {
         if (isRecordTrigger(definition.trigger) && !again) handle.jobs.startEventCursor(jobId, definition.trigger.startRecord, at)
         // A set watch (4b-4 PR2): its cursor at now and its boundary there — only a meeting first read and a record made after
         // this acceptance of a new consent is ever its (the switch boundary, §2-3 / §3 ①).
-        if (isSetTrigger(definition.trigger) && !again) handle.jobs.startSetCursor(jobId, at)
+        // A step started by a meeting's minutes (2c, §15-2): the same cursor and boundary — only a meeting first read after this
+        // acceptance is ever its.
+        if ((isSetTrigger(definition.trigger) || isStepEventTrigger(definition.trigger)) && !again) handle.jobs.startSetCursor(jobId, at)
         return ok(undefined)
       })
       if (!result.ok) return result
@@ -1135,7 +1137,8 @@ export function createJobService(deps: JobServiceDeps) {
       const found = visibleJob(member, jobId)
       if (!found || found.job.approvedVersion === null) return null
       const approved = found.handle.jobs.version(jobId, found.job.approvedVersion)
-      if (!approved || approved.actingUserId !== member.userId || !isSetTrigger(definitionOf(approved)?.trigger)) return null
+      const trigger = approved ? definitionOf(approved)?.trigger : undefined
+      if (!approved || approved.actingUserId !== member.userId || !(isSetTrigger(trigger) || isStepEventTrigger(trigger))) return null
       return { name: nameFor(member, found.handle, found.job) }
     },
 

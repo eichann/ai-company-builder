@@ -79,7 +79,7 @@ export const AREAS = {
   },
   jobs: {
     label: '定期の仕事とAIの実行',
-    files: ['jobs', 'job-events', 'job-occurrences', 'job-proposals', 'job-retry', 'job-runs', 'job-set-watch',
+    files: ['jobs', 'job-events', 'job-occurrences', 'job-proposals', 'job-retry', 'job-runs', 'job-set-watch', 'job-step-events',
       'ai-runs', 'agent-events', 'agent-policy', 'agent-stops', 'agent-sandbox', 'second-opinion-setting'],
   },
   meetings: {

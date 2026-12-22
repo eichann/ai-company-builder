@@ -8,6 +8,7 @@
  */
 import { CLOUD_NIGHT, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER } from './cloud-run-limits'
 import { JOB_MINUTES_ROUTE, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
+import { isStepEventTrigger, type JobStepEvent } from './triggers'
 
 /** A weekday as people say it (also the card's choices, UX 段3 #13). */
 export const JOB_WEEKDAY_WORDS: Record<JobWeekday, string> = { mon: '月曜', tue: '火曜', wed: '水曜', thu: '木曜', fri: '金曜', sat: '土曜', sun: '日曜' }
@@ -60,9 +61,15 @@ export function jobSetTriggerText(trigger: JobSetTrigger): string {
 export const JOB_EVENT_NOTE = '見張るのは選んだやること1つだけです（名前を変えても同じもの）。人（と、その人の相談の中の AI）が変えたときに動きます。定期の仕事や「AI の番」が変えたとき、業務の画面から変えたとき、取り込みで入ったときは動きません。同じやることで動くのは1回だけ、止めている間の出来事は再開しても動きません'
 
 /** 「毎週火曜の1営業日前 09:00」, 「毎営業日 09:00」, 「毎月末日 09:00（休みの日なら前の営業日）」; an event: `jobRecordTriggerText`. */
+/** A step's event as 受け取る and the lists say it (`JobStepEventTrigger`; its record is found by the server at the event). */
+const STEP_EVENT_WORDS: Record<JobStepEvent, string> = {
+  minutes_read: '会議の議事録が読まれたとき（その会議が結びついている記録について）',
+}
+
 export function jobTriggerText(trigger: JobTrigger): string {
   if (isRecordTrigger(trigger)) return jobRecordTriggerText(trigger)
   if (isSetTrigger(trigger)) return jobSetTriggerText(trigger)
+  if (isStepEventTrigger(trigger)) return STEP_EVENT_WORDS[trigger.event]
   if (trigger.every === 'day') return `${trigger.businessDaysOnly ? '毎営業日' : '毎日'} ${trigger.at}`
   if (trigger.every === 'week') {
     const day = JOB_WEEKDAY_WORDS[trigger.weekday]
@@ -80,7 +87,7 @@ export function jobTriggerText(trigger: JobTrigger): string {
  */
 export function jobPausedText(trigger: JobTrigger | null): string {
   if (trigger && isSetTrigger(trigger)) return '止めている間に条件を満たした会議は、再開してもあとから動きません。'
-  if (trigger && isRecordTrigger(trigger)) return '止めている間の出来事は、再開してもあとから動きません。'
+  if (trigger && (isRecordTrigger(trigger) || isStepEventTrigger(trigger))) return '止めている間の出来事は、再開してもあとから動きません。'
   if (trigger) return '止めている間に時刻を迎えた回は、再開してもあとから動きません。'
   return '止めている間の回は、再開してもあとから動きません。'
 }
@@ -276,6 +283,7 @@ const OUTCOME_WORDS: Record<string, string> = {
   SET_WATCH_NOT_OPENED: 'この定期の仕事の条件が、いまのサーバーで使える組み合わせではなくなったため、動かしませんでした',
   SET_WATCH_MEETING_CHANGED: 'きっかけのやることにつながる会議が変わったため、この回は見送りました',
   RECORD_SWITCH_OFF: '責任者が「使う記録」でやることをオフにしていたため見送りました（会社が必須にした仕事はオフでも動きます）',
+  STEP_ABOUT_UNCLEAR: 'この会議が、どの記録のことか1つに決まらなかったため、始めませんでした。必要なら、その会議について AI に相談して進めてください',
 }
 
 /**
