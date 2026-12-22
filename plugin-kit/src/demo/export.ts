@@ -122,6 +122,7 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
   const css = (from: string, body: string) => body.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (_m, _q, ref: string) => `url("${dataUrl(from, ref)}")`)
   let html = text(entry)
   // An inline script runs where it stands: one that was deferred (defer / async) goes to the end of the body instead.
+  // Text goes in through a function, never as a replacement string: a script's `$'` or `$&` would be read as a pattern.
   const deferred: string[] = []
   html = html.replace(/<script\b([^>]*?)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (whole, a: string, ref: string, b: string) => {
     const p = packagePath(entry, ref)
@@ -136,7 +137,7 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
     }
     return `<script${attrs}>${body}</script>`
   })
-  if (deferred.length > 0) html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${deferred.join('')}</body>`) : `${html}${deferred.join('')}`
+  if (deferred.length > 0) html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, () => `${deferred.join('')}</body>`) : `${html}${deferred.join('')}`
   html = html.replace(/<link\b[^>]*>/gi, tag => {
     if (!/\brel\s*=\s*["']?stylesheet/i.test(tag)) return tag
     const ref = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]
@@ -224,7 +225,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     `script-src ${[...new Set([player, ...functionScripts, ...scripts])].map(sha256).join(' ')}`,
     "style-src 'unsafe-inline'", 'img-src data:', 'font-src data:', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
-  for (const entry of Object.keys(frames)) frames[entry] = frames[entry].replace(CSP_SLOT, policy)
+  for (const entry of Object.keys(frames)) frames[entry] = frames[entry].replace(CSP_SLOT, () => policy)
   const { manifest } = loaded.world
   const data: DemoData = {
     title: script.title,
