@@ -101,6 +101,11 @@ export interface ApprovalView {
   outcome: { at: string; by: string; onBehalfOf: string | null; note: string | null; resultOperationId: string | null } | null
   /** 「管理する人に頼む」: the Skill asked to be shared (absent for a plugin's operation and from an older server). */
   skill?: SkillShareView | null
+  /**
+   * An OK asked for an action on a record of an ACB type (its rules with `ok_by`): each rule's own words. Approving runs
+   * the action once, as the one who asked (absent for the other kinds and from an older server).
+   */
+  okRequest?: { says: string[] } | null
 }
 
 /** One existing record that looks like the one a create would make (never one the viewer cannot read). */

@@ -894,6 +894,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return r.ok ? r.plugin : null
     },
     outsideWords: (companyId, pluginId) => plugins.outsideWordsFor(companyId, pluginId),
+    // An OK request's action (a type rule's `ok_by`): the engine's plan, and the approved write — the one place an OK is handed to it.
+    actions: {
+      plan: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
+      act: (m, actor, recordId, action, b, held, approved) => recordEngine.act(m, actor, recordId, action, b, held, approved),
+    },
+    typeOwner: (companyId, type) => plugins.typeOwner(companyId, type),
+    pluginLabel: (companyId, pluginId) => {
+      const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)
+      return install ? pluginShelf.find(companyId, pluginId, install.version)?.pkg.manifest.label ?? null : null
+    },
   })
 
   // 「<the outside system> に聞いて確かめる」 (P8): the outside property list, read through the connector.
@@ -1126,6 +1136,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       runUpdate: (m, actor, pluginId, recordId, operation, b) => pluginOperations.run(m, actor, pluginId, recordId, operation, b, 'update'),
       undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      requestActionApproval: (m, actor, pluginId, recordId, action, b) => approvals.requestAction(m, actor, pluginId, recordId, action, b),
+      planAction: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
       approvalsOn: (m, pluginId, operations, recordId) => approvals.onRecord(m, pluginId, operations, recordId),
       // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
       compute: quickJsSandbox,

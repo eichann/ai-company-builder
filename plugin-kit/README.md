@@ -372,6 +372,21 @@ compute:
 - 承認する・送ることは、どの版でも画面からはできません（ACB の画面で本人が押します）。
 - 型が `state_labels` を書いていない状態は `stateLabel: null` です。
 
+## 上の人の OK をお願いする（橋の4版・ui.bridge: 4）
+
+型の決まりに `ok_by` があり（例：割引を 15% より大きくするには、営業の責任者の OK が要る）、`records.act` が `RULE_NOT_MET` で
+`unmet[].ok` を返した時は、`acb.call('records.request_ok', { recordId, action, input })` で、その同じ操作の OK をお願いできます。
+`input` は `records.act` に渡す物と同じ（`{ expectedVersion, args, note }`）です。
+
+- 書く前に `acb.call('records.ok_needed', { recordId, action, input })` で、その変更にだれの OK が要るかを聞けます（何も書きません）。
+  答えは `{ oks: [{ rule, label, say }], more }` で、`oks` が空なら OK は要りません。割引の何%からといった線は画面に書かず、これで聞いてください（決まりは型の1か所だけにします）。
+  画面に渡していない欄の決まりは名指しせず、`more: true` で「ほかにも要る」とだけ伝えます。
+- お願いできるのは、その型を持つプラグインの画面からだけで、値の変更だけです（つながり・ファイルは付けられません）。持ち主だけ・この人たちだけの記録ではお願いできません。足りない欄が残っている時は、先にそれを埋めるよう同じ形で断られます。OK が要らない変更は断られます（`OK_NOT_NEEDED`）。
+- 記録はまだ変わりません。決まりが名指しする人が ACB の画面で承認した時に、その操作がお願いした人として1回だけ行われます。
+- お願いの後に記録や決まりが変わると、そのお願いは使えなくなります（もう一度お願いします）。
+- `acb.call('records.ok_status', { approvalId })` で、その人がこの画面のプラグインから出したお願いの今の状態（`pending`・`approved` など）だけが分かります。
+- 下見（preview・test-ui・デモ）には承認がないので、どちらもいつも断ります。テスト会社とアプリで確かめてください。
+
 ## 画面から人の手順を始める（橋の4版・ui.bridge: 4 と ui.app: 2）
 
 `acb.call('runs.start', { recordId, step, requestId })` は、そのプラグインの「人が始める手順」（`start: person`）を、渡された記録について
