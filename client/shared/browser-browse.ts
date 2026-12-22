@@ -107,6 +107,17 @@ export interface BrowserOperatorImage {
 }
 
 /** The page as the operator sees it: its address, title, visible text (bounded) and usable elements. */
+/**
+ * Does the page ask for a sign-in? True when it shows a password field. The app then stops the operator **before** the page's
+ * screen is taken (`need-login`): a sign-in or second-step page is never put in front of the operator, and the person
+ * signs in themselves in the window. A machine check, never the operator's word (a page shown without a password field
+ * still relies on the operator's own `need-login`).
+ */
+export const browserPageAsksSignIn = (page: Pick<BrowserPageSnapshot, 'elements'>): boolean => page.elements.some(e => e.role === 'password')
+
+/** Every item number (1-based): what a stop before reading anything leaves unread. */
+export const browserAllUnread = (items: number): number[] => Array.from({ length: items }, (_, i) => i + 1)
+
 export interface BrowserPageSnapshot {
   address: string
   title: string
