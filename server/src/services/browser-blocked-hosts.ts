@@ -30,7 +30,7 @@ import { logError, logId } from '../lib/error-log'
 
 /** The notices ride the admin-only browser kind, as 「Skill の承認」's do (composition.ts hands `browser_parts:` keys here). */
 export const BROWSER_PARTS_NOTICE_KIND = 'browser_shape_changed'
-export const BROWSER_PARTS_NOTICE_PREFIX = 'browser_parts:'
+const BROWSER_PARTS_NOTICE_PREFIX = 'browser_parts:'
 const NOTICE_RE = /^browser_parts:([^:]+):\d{4}-\d{2}-\d{2}$/
 
 export const BROWSER_BLOCKED_WORDS = Object.freeze({
