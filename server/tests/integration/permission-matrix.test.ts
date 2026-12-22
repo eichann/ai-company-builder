@@ -256,6 +256,8 @@ const MATRIX: Row[] = [
   r('DELETE /api/companies/:companyId/members/:userId', w => ({ path: `${C(w)}/members/pm-nobody` }), [200, 200, 403, 403, 403, 401],
     'removing someone who is not a member changes nothing'),
   r('GET /api/companies/:companyId/client-activity', w => ({ path: `${C(w)}/client-activity` }), [200, 200, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/shape', w => ({ path: `${C(w)}/shape` }), [200, 200, 403, 403, 404, 401],
+    'the company\'s shape for an FDE (services/plugins/company-shape.ts): owners and admins only'),
 
   // Departments
   r('GET /api/companies/:companyId/departments', w => ({ path: `${C(w)}/departments` }), MEMBERS),
