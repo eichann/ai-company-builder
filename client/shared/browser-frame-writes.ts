@@ -1278,6 +1278,7 @@ const TRIAL_REFUSED_WHY: Readonly<Record<string, string>> = {
   BROWSER_SKILL_NOT_APPROVED: 'この Skill は、まだ承認されていません。',
   BROWSER_DEVICE_ELSEWHERE: '始めた PC と違う PC から確かめようとしました。',
   BROWSER_DEVICE_NOT_REGISTERED: 'この PC は、ブラウザ操作に使えるようになっていません。',
+  'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました。',
 }
 
 /** Why the run ended before a write fit a frame (the app's stop, or the server's end reason), in the member's words. */

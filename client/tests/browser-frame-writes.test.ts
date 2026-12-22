@@ -554,6 +554,8 @@ interface WorkWorld {
   toolsets: Array<string | null>
   /** The server's answer to a 事前テスト's check (default: would_permit, no card). */
   trialCheck?: () => BrowserLinesAnswer
+  /** Asked as the 事前テスト's check is asked, with the hooks the window was given. */
+  onTrialCheck?: (hooks: Parameters<BrowserBrowseSurface['enter']>[1]) => void
 }
 
 const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
@@ -654,6 +656,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     async frameEnd(_c: string, _r: string, body?: { stop: string }) { w.calls.push(body ? `frameEnd ${body.stop}` : 'frameEnd'); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async frameTrialCheck(_c: string, _r: string, body: { frame: number; request: { path: string }; check?: unknown }) {
       w.calls.push(`frameTrialCheck ${body.frame} ${body.request.path}${body.check ? ' check' : ''}`)
+      w.onTrialCheck?.(hooks)
       return w.trialCheck?.() ?? { kind: 'ok', value: { outcome: 'would_permit', code: null, card: null } } as BrowserLinesAnswer
     },
   }
@@ -2161,4 +2164,18 @@ test('事前テスト: the window given a test\'s hooks has no way to send; a lo
   assert.equal(trialStopOf({ kind: 'end', end: { kind: 'unknown' } }, false), 'window-lost')
   assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'timeout' } }, false), 'time')
   assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'done' } }, false), 'no-write')
+})
+
+test('事前テスト: the window losing its hold while the check is asked is unknown on the card whatever the server judged; another account on the site is refused as a real run would be (Codex review)', async () => {
+  const lost = workWorld({ answers: [CLICK_SAVE], frameStart: () => trialStarted(), onTrialCheck: hooks => hooks?.detached?.(true) })
+  assert.equal(await lost.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.unknown)
+  assert.equal(viewNow(lost)?.card?.headline, TW.headline.unknown)
+  const other = workWorld({
+    answers: [CLICK_SAVE], accounts: ['acct-1', 'acct-2'],
+    frameStart: () => ({ kind: 'ok', value: { ...trialStarted().value, accountMarker: 'site-user' } }),
+  })
+  assert.equal(await other.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.refused)
+  assert.equal(other.w.calls.some(c => c.startsWith('frameTrialCheck')), false)
+  assert.ok((viewNow(other)?.card?.headline ?? '').includes('作業を始めたときと違いました'))
+  assert.deepEqual(other.w.site.requests, [])
 })

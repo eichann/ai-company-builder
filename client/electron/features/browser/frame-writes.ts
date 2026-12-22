@@ -161,9 +161,10 @@ export interface FrameWriterDeps {
   /**
    * A run under test (事前テスト): the first held write that fits a frame is handed here — its frame, its shape and the
    * promise's check (digests) — for the server's judgment, and is **never sent** (no permit, no press, no card question);
-   * the run then sends nothing more. Absent: a real run.
+   * the run then sends nothing more. `local`: the app's own check refused it first (the site's account is not the one the
+   * work began with, as a real run would refuse it), so the server is not asked. Absent: a real run.
    */
-  trial?: (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck }) => Promise<void>
+  trial?: (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => Promise<void>
   now?: () => number
   monoMs?: () => number
 }
@@ -270,6 +271,12 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // ends here (nothing more is held for sending). The promise's check goes with it (an unreadable one: none, so refused).
     if (deps.trial) {
       over = true
+      // The site's account, as a real run asks it right before a permit (Codex review): another one is a refusal of its own.
+      if (deps.sameAccount && !(await deps.sameAccount().catch(() => false))) {
+        await deps.trial({ frame: frame.frame, local: 'other-account' }).catch(() => {})
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+        return fail
+      }
       const promise = deps.promise?.() ?? null
       const c = promise ? promiseCheckOf(frame, shape, promise.digest) : null
       await deps.trial({ frame: frame.frame, request, ...(c ? { check: c } : {}) }).catch(() => {})

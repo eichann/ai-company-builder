@@ -987,12 +987,16 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         press: () => writerPress,
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.
         ...(trial ? {
-          trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck }) => {
-            const a = deps.api.frameTrialCheck
-              ? await deps.api.frameTrialCheck(companyId, run.runId, q).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
-              : { kind: 'no-answer' as const }
-            tried.result = a.kind === 'ok' ? workTrialSeenOf(a.value) : null
-            tried.line = workWriteLine(run.frames[q.frame - 1]?.method ?? q.request.method, run.frames[q.frame - 1]?.path ?? null, run.frames[q.frame - 1]?.query ?? null)
+          trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => {
+            if ('local' in q) tried.result = { outcome: 'refused', code: q.local, card: null }
+            else {
+              const a = deps.api.frameTrialCheck
+                ? await deps.api.frameTrialCheck(companyId, run.runId, q).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+                : { kind: 'no-answer' as const }
+              tried.result = a.kind === 'ok' ? workTrialSeenOf(a.value) : null
+            }
+            const f = run.frames[q.frame - 1]
+            tried.line = workWriteLine(f?.method ?? 'POST', f?.path ?? null, f?.query ?? null)
             tried.reached = true
             // Nothing more of this run is tried: the operator stops here.
             cut.abort()
@@ -1013,8 +1017,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // The test's one result: the server's judgment of the first fitting write, or how the run ended before one.
         const stop: BrowserTrialStop | null = tried.reached ? null : trialStopOf(worked, writer.gaveUp())
         if (stop) trialStop = stop
-        const seen: WorkTrialSeen = tried.result
-          ?? (tried.reached ? { outcome: 'stopped', code: null, card: null } : { outcome: stop === 'window-lost' ? 'unknown' : 'stopped', code: stop, card: null })
+        // The window lost its hold on the page (a write may have left on its own): unknown, whatever the server judged —
+        // the card never says nothing was sent then (Codex review).
+        const seen: WorkTrialSeen = writer.gaveUp() ? { outcome: 'unknown', code: 'window-lost', card: null }
+          : tried.result ?? (tried.reached ? { outcome: 'stopped', code: null, card: null } : { outcome: stop === 'window-lost' ? 'unknown' : 'stopped', code: stop, card: null })
         e.card = workTrialCard(seen, tried.line)
         e.readAt = new Date(now()).toISOString()
         e.phase = 'finished'
