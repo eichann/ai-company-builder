@@ -69,6 +69,16 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     }
   }
   const problems: string[] = []
+  // The browser procedures the steps say they use (`browser_skills`): when a step says any, the Skills given are exactly
+  // those (a version that says none is read as before). A name given twice is two Skills the company cannot tell apart.
+  const usedBy = new Map<string, string[]>()
+  for (const [name, step] of Object.entries(m.steps ?? {})) for (const skill of step.browserSkills ?? []) usedBy.set(skill, [...(usedBy.get(skill) ?? []), step.label || name])
+  const given = skills.map(s => s.name)
+  for (const name of new Set(given.filter((n, i) => given.indexOf(n) !== i))) problems.push(`Skill「${name}」が2つ渡されています。会社の中で同じ名前の Skill は区別できないので、どちらかの名前を変えてください。`)
+  if (usedBy.size > 0) {
+    for (const [name, labels] of usedBy) if (!given.includes(name)) problems.push(`手順「${labels.join('」「')}」が使う Skill「${name}」の browser.yaml も渡してください。`)
+    for (const name of new Set(given)) if (!usedBy.has(name)) problems.push(`Skill「${name}」は、どの手順も使っていません。使う手順の browser_skills に書くか、渡さないでください。`)
+  }
   const hosts = new Map<string, boolean>()
   let sample = false
   const approvals: GoLiveItem[] = []
@@ -80,7 +90,8 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     // A deletion by its method or by a fixed method override (`_method: DELETE`), as the write line says it.
     const deletes = d.declaration.writes.some(w => w.method === 'DELETE' || w.fields._method?.toUpperCase() === 'DELETE')
     hosts.set(host, (hosts.get(host) ?? false) || deletes)
-    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。`, details: d.declaration.writes.map(browserSkillWriteLine) })
+    const steps = usedBy.get(s.name)
+    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。${steps ? `手順「${steps.join('」「')}」で使います。` : ''}`, details: d.declaration.writes.map(browserSkillWriteLine) })
   }
   if (problems.length > 0) return { ok: false, problems }
   if (sample) {

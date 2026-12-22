@@ -14,6 +14,7 @@ import { pluginIcon } from '../features/plugins/pluginIcons'
 import type { DemoStandIns } from '../features/plugins/bridge-host'
 import { LazyPluginPeek as PluginPeek, LazyPluginRecordSections as PluginRecordSections, LazyPluginTabPanel as PluginTabPanel } from '../features/plugins/components/LazyPluginSlots'
 import { companyPathOf } from '../features/tasks/model'
+import { consultationCommand } from '../features/plugins/consultationCommand'
 
 /** A file action the member chose: shown in a dialog with the plugin's frame. */
 export interface FileActionOpen {
@@ -51,10 +52,8 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
       return OK
     }
     if (target.target === 'consultation') {
-      const title = taskItems.find(i => i.id === target.recordId)?.title
-      void (title
-        ? runCommand('chat.consultAbout', { recordId: target.recordId, title })
-        : runCommand('record.open', { recordId: target.recordId })).catch(() => {})
+      const command = consultationCommand(target, taskItems.find(i => i.id === target.recordId)?.title)
+      void runCommand(command.id, command.args).catch(() => {})
       return OK
     }
     if (!rootPath) return refuse('いまは開けません。')

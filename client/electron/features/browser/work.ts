@@ -898,6 +898,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const workLog: BrowserRunLogStep[] = []
       const actions = { n: 0 }
+      // The Skill's account marker: read when the work enters the window, then before each permit; a write is sent only
+      // while it reads the same (a window without the reader, a page without the marker: nothing is sent).
+      const marker = typeof run.accountMarker === 'string' && run.accountMarker !== '' ? run.accountMarker : null
+      const account: { first: string | null | undefined } = { first: undefined }
+      const readAccount = async () => (marker && win.accountMarker ? await win.accountMarker(marker).catch(() => null) : null)
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
@@ -921,6 +926,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        ...(marker ? { sameAccount: async () => { const now = await readAccount(); return now !== null && account.first !== undefined && now === account.first } } : {}),
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
@@ -928,6 +934,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
+        ...(marker ? { onEntered: async () => { if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
       const held = writer.records()
       /**
@@ -1039,6 +1046,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     frameRunId: string | null
     /** Told when the app stops operating this run (its deadline), once it started. */
     onDeadline?: (at: number) => void
+    /** Awaited once the window is entered, before the operator's first look (the work reads the account marker here). */
+    onEntered?: () => Promise<void>
     cut: AbortController
     current: () => boolean
     whyNot: () => WorkStopReason
@@ -1090,6 +1099,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         reason = 'refused'
         return { kind: 'end', reason, end: { kind: 'stopped', why: 'blocked' } }
       }
+      if (o.onEntered) await o.onEntered().catch(() => {})
       const got = await operate({
         phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),
         task: o.task, person: o.person, skill: o.skill, plan: o.plan, items: o.items, steps: o.steps, adhoc: o.adhoc,

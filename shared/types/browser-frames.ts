@@ -126,6 +126,13 @@ export interface BrowserFrameRunStart extends BrowserFrameRunView {
   afterRead?: string[]
   neverRead?: string[]
   /**
+   * A Skill run's account marker (`account_marker.meta` of the approved declaration): the name of the site's
+   * `<meta name="…">` whose content tells which account is signed in. The app reads it when the run's work begins and
+   * again right before each write's permit, and sends nothing when it is missing or changed. Absent: none declared (or an
+   * older server).
+   */
+  accountMarker?: string
+  /**
    * The write ledger (agent-browser.md "The write ledger across requests"): earlier writes of this member on this domain
    * whose result nobody knows (`unknown`, or still `permitted`, and not answered), of any earlier run however old, whose
    * frame may meet one of this run's frames. The app asks the person about each (［済んでいた］／［されていなかった］, the

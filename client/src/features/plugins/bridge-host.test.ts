@@ -4,6 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBridgeHost, type FrameTarget } from './bridge-host'
+import { BRIDGE_LOCAL_OPS } from '../../../shared/plugin-bridge-ops'
 
 const REC = 'program_plan-abc123'
 
@@ -28,7 +29,7 @@ test('the port is handed once, with the hello and nothing else', () => {
   assert.equal(host.handOver(f.target), false)
   assert.equal(host.handOver(frame().target), false)
   assert.equal(f.posts.length, 1)
-  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read'] })
+  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open'] })
   assert.equal(f.posts[0].ports.length, 1)
   f.posts[0].ports[0].close()
   host.close()
@@ -39,7 +40,7 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
     const host = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }), context })
     const f = frame()
     host.handOver(f.target)
-    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read'], context })
+    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open'], context })
     f.posts[0].ports[0].close()
     host.close()
   }
@@ -134,7 +135,7 @@ test('an app op this app does not have (ui.confirm) is refused as unknown and ne
   const g = frame()
   demo.handOver(g.target)
   // The hello says the app has the stand-in's op, as an app that had it would (the screen asks appOps first).
-  assert.deepEqual((g.posts[0].message as { appOps: string[] }).appOps, ['ui.open', 'screen.context', 'consult.events', 'ui.confirm'])
+  assert.deepEqual((g.posts[0].message as { appOps: string[] }).appOps, [...BRIDGE_LOCAL_OPS, 'ui.confirm'])  // the app's own ops first, then the stand-in's
   assert.deepEqual(await ask(g.posts[0].ports[0], { id: 2, op: 'ui.confirm', args: {} }), { id: 2, ok: true, data: { opened: true } })
   // An op this app answers itself is the app's, never the stand-in's: once the app says it can, it is the real one.
   assert.deepEqual(await ask(g.posts[0].ports[0], { id: 3, op: 'screen.context', args: {} }), { id: 3, ok: true, data: { accepted: true } })
