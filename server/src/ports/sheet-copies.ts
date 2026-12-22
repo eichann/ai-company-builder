@@ -50,9 +50,17 @@ export interface SheetCopyRow {
 }
 
 export interface SheetCopyRepository {
-  /** The destination in force for a plugin's sheet, or null. */
   /** Any destination of the company still approved (a cheap check before following a change). */
   anyLive(): boolean
+  /** Every destination of the company still approved. */
+  liveDestinations(): SheetDestinationRow[]
+  /**
+   * The records of a destination whose values may be in its tab now: their latest copy that wrote, or may have
+   * written, a row (applied, unchanged, unknown, sending) did not empty it (reason `cleared`). Least recently
+   * tried first, at most `limit`.
+   */
+  recordsInTab(destinationId: string, limit: number): string[]
+  /** The destination in force for a plugin's sheet, or null. */
   liveDestination(pluginId: string, sheet: string): SheetDestinationRow | null
   destination(id: string): SheetDestinationRow | null
   /** Add an approval; false when one is already in force for the sheet or for the tab (end it first). */
