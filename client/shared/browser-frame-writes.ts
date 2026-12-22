@@ -673,7 +673,7 @@ export const WORK_WRITE_WHY_WORDS = {
   'stopped-before-send': '送る直前の確かめで止めました（送っていません）',
   'outside-promise': 'この作業で約束した値と違う書き込みでした（送っていません）',
   'not-allowed': '約束にない書き込みを、本人が「書かない」と答えました（送っていません）',
-  'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました（送っていません）',
+  'other-account': 'サイトにログインしている人が作業を始めたときと違うか、確かめられませんでした（送っていません）',
 } as const
 export type WorkWriteWhy = keyof typeof WORK_WRITE_WHY_WORDS
 

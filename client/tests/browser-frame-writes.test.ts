@@ -1916,8 +1916,8 @@ test('a question answered just before the send limit: the send after it gets its
 })
 
 test('a Skill\'s account marker: a write is sent only while the site has the account the work began with', async () => {
-  const run = async (accounts: Array<string | null> | undefined) => {
-    const world = workWorld({ answers: [PLAN, CLICK_SAVE, DONE], ...(accounts ? { accounts } : {}), frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true }), accountMarker: 'acct-id' } }) })
+  const run = async (accounts: Array<string | null> | undefined, answers = [PLAN, CLICK_SAVE, DONE]) => {
+    const world = workWorld({ answers, ...(accounts ? { accounts } : {}), frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true }), accountMarker: 'acct-id' } }) })
     const words = world.tool.execute({ site: HOST, task: 'クーポンを作って', items: ['名前', '番号'] })
     for (let i = 0; i < 50 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
     await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
@@ -1926,9 +1926,17 @@ test('a Skill\'s account marker: a write is sent only while the site has the acc
   }
   // The same account at the start and at the write: sent.
   const same = await run(['d-1', 'd-1'])
-  assert.deepEqual(same.calls.filter(c => c.startsWith('account')), ['account acct-id', 'account acct-id'])
+  assert.deepEqual(same.calls.filter(c => c.startsWith('account')), ['account acct-id', 'account acct-id', 'account acct-id'])
   assert.equal(same.calls.includes('framePermit'), true)
   assert.equal(same.site.requests.length, 1)
+  // Another account at the write: refused, and nothing more of the run is sent even when it reads the first account again.
+  const back = await run(['d-1', 'd-2', 'd-1'], [PLAN, CLICK_SAVE, CLICK_SAVE, DONE])
+  assert.equal(back.calls.includes('framePermit'), false)
+  assert.equal(back.site.requests.length, 0)
+  // The same account when the write is held, another one by its permit: not permitted.
+  const late = await run(['d-1', 'd-1', 'd-2'])
+  assert.equal(late.calls.includes('framePermit'), false)
+  assert.equal(late.site.requests.length, 0)
   // Another account by the write, a page without the marker, a window that cannot read it: nothing is asked or sent.
   for (const accounts of [['d-1', 'd-2'], [null, null], undefined]) {
     const w = await run(accounts)

@@ -854,7 +854,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
-        ...(marker ? { onEntered: async () => { if (account.first === undefined) account.first = await readAccount() } } : {}),
+        // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).
+        ...(marker ? { onEntered: async () => { await win.settled?.(cut.signal).catch(() => {}); if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
       const held = writer.records()
       /**

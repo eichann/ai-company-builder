@@ -215,6 +215,14 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const line = workWriteLine(frame.method, frame.path, frame.query)
     h.line = line
     h.frame = frame.frame
+    // The site's account (a Skill's `account_marker`): checked before the person is asked or anything is read for this
+    // write, and again right before the permit. Another account or none readable: nothing more of the run is sent.
+    const sameAccount = async () => !deps.sameAccount || await deps.sameAccount().catch(() => false)
+    if (!(await sameAccount())) {
+      locked = true
+      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+      return fail
+    }
     // The run's promise: the core's rule before any permit (the server asks the same with the check this write carries).
     const promise = deps.promise?.() ?? null
     let check: BrowserPermitCheck | undefined
@@ -266,11 +274,6 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // What the run promised for this frame's bound fields, as this write carries them (the card's read-back compares with it).
     const promised = promise && frame.bind ? Object.fromEntries(Object.keys(frame.bind).map(k => [k, (shape.fields.get(k) ?? [''])[0]])) : null
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
-    if (deps.sameAccount && !(await deps.sameAccount().catch(() => false))) {
-      locked = true
-      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
-      return fail
-    }
     let permit: BrowserFramePermit | null = null
     let askedMono = 0
     let askedWall = 0
@@ -278,6 +281,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       // The permit, after the write session is prepared (its seconds never eat into the permit's 5).
       ready: async () => {
         if (closed || locked || over || !deps.going()) return false
+        if (!(await sameAccount())) { locked = true; return false }
         askedMono = monoMs()
         askedWall = now()
         const a = await deps.api.framePermit(deps.companyId, deps.runId, { frame: frame.frame, request, ...(check ? { check } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
