@@ -21,7 +21,8 @@ import { settingValue, type SampleData, withHeld, type SampleRecord } from './sa
 export interface Member { companyId: string; userId: string; role: string }
 export type Refusal = { ok: false; kind: 'bad-request' | 'forbidden' | 'not-found' | 'conflict' | 'too-large'; body: { error: string; code?: string } & Record<string, unknown> }
 export type Outcome<T> = { ok: true; value: T } | Refusal
-export interface Actor { kind: 'human' | 'ai'; via?: { plugin: string; version: string } }
+/** `consult`: the AI answering in ACB's chat (the core's own place, `via: screen`), not a step's run. */
+export interface Actor { kind: 'human' | 'ai'; via?: { plugin: string; version: string }; consult?: true }
 
 const refuse = (kind: Refusal['kind'], error: string, code?: string, extra: Record<string, unknown> = {}): Refusal =>
   ({ ok: false, kind, body: { error, ...(code ? { code } : {}), ...extra } })
@@ -213,8 +214,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     if (!def) return refuse('conflict', 'この記録の型の定義がありません', 'TYPE_UNKNOWN')
     const action: ActionDef | undefined = own(def.actions, actionName)
     if (!action) return refuse('not-found', 'この操作はありません', 'ACTION_NOT_FOUND')
-    // The kit's AI is a step's run (its world has no consultation): the core's own reading of the call.
-    const call = callOf({ ...actor, runId: actor.kind === 'ai' ? 'kit-run' : null })
+    // The kit's AI is a step's run, unless it answers a consultation: the core's own reading of the call.
+    const call = callOf({ ...actor, runId: actor.kind === 'ai' && !actor.consult ? 'kit-run' : null })
     if (!reaches(action, call) || (call.from === 'plugin' && action.approval === 'prior')) {
       return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
     }

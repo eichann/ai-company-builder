@@ -15,6 +15,7 @@
 import { test as base, expect, type FrameLocator, type Page } from '@playwright/test'
 import { loadPlugin } from '../src/load'
 import { startPreviewServer, type PreviewServer, type Slot } from '../src/preview-server'
+import { demoRunsFor } from '../src/demo/runs-for'
 import type { BridgeLogEntry } from '../src/fake-bridge'
 export { strayEmptyValues } from '../src/screen-text'
 
@@ -84,7 +85,8 @@ export async function watch(page: Page, server: PreviewServer): Promise<Kit> {
 export const test = base.extend<{ kit: Kit; server: PreviewServer }>({
   server: async ({}, use) => {
     const { dir, data } = pluginUnderTest()
-    const server = await startPreviewServer(loadPlugin(dir, data))
+    const loaded = loadPlugin(dir, data)
+    const server = await startPreviewServer(loaded, { runs: demoRunsFor(dir, loaded, process.env.ACB_KIT_DEMO ?? undefined) })
     await use(server)
     await server.close()
   },

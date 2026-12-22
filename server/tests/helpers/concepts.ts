@@ -243,8 +243,8 @@ export const CONCEPTS: readonly Concept[] = [
   // ── 予定（まだ表も操作もない） ──
   {
     id: 'run-events', label: '実行のできごと（画面向け）', area: null, tables: [],
-    definition: '実行の様子を画面へ伝える契約（尋ねる・確かめる・見せる・成果物・終わり、#1368）。runs.* が入る時に持ち主を決める。',
-    differsFrom: { 'ai-runs': 'finished で実行は終わり。ai_run_events の finished とは意味が違う（棚卸し 2-5）。' },
+    definition: '実行の様子を画面へ伝える契約（尋ねる・確かめる・見せる・成果物・終わり、#1368。AIへの相談の道具の結果と、画面がいま見せている物も運ぶ）。runs.* が入る時に持ち主を決める。',
+    differsFrom: { 'ai-runs': '実行の居場所を表す種類（run_started・run_stopped・run_resumed・run_done・run_failed）は、ai_runs の今の状態から作る。ai_run_events の finished からは作らない（棚卸し 2-5）。' },
   },
   {
     id: 'deliverables', label: '成果物', area: null, tables: [],

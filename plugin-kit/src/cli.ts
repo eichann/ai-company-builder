@@ -60,6 +60,7 @@ import { checkFolder, type Finding } from './checker'
 import { goLiveCommand } from './go-live'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
+import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
 import { partNames, syncParts } from './parts'
 import { loadPlugin } from './load'
@@ -246,7 +247,7 @@ async function main(): Promise<number> {
       const loaded = loadPlugin(pos[0], data)
       console.log(renderPreview(loaded.world))
       if (!flags.serve) return 0
-      const s = await startPreviewServer(loaded, { port: typeof flags.port === 'string' ? Number(flags.port) : 4590 })
+      const s = await startPreviewServer(loaded, { port: typeof flags.port === 'string' ? Number(flags.port) : 4590, runs: demoRunsFor(pos[0], loaded) })
       console.log(`\n画面の下見: ${s.url}/  （止めるときは Ctrl+C）`)
       await new Promise<void>(resolve => process.once('SIGINT', () => resolve()))
       await s.close()

@@ -5,7 +5,7 @@ import { PLUGIN_NEEDS_APP_TEXT, PLUGIN_PART_MISSING_TEXT } from '../../../../sha
 import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '../../../../shared/plugin-bridge'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { callPluginBridge, type PluginBridgePort } from '../api'
-import { createBridgeHost, type BridgeHost, type MissingOp } from '../bridge-host'
+import { createBridgeHost, type BridgeHost, type DemoStandIns, type MissingOp } from '../bridge-host'
 import { screenEventsAfter, screenGone, screenSaid } from '../../../shared/lib/screenContext'
 
 interface Props {
@@ -23,6 +23,8 @@ interface Props {
   port?: PluginBridgePort
   /** Preview pages only: where the `acb-plugin://` address is served (Chromium there cannot load the scheme). */
   frameUrl?: (src: string) => string
+  /** The kit's one-file demo only: ops this app does not have yet, answered by the page (bridge-host.ts `demoStandIns`). */
+  demoStandIns?: DemoStandIns
 }
 
 /** A calm line where a plugin's screen cannot be shown (no alarm: the rest of the app works). */
@@ -44,8 +46,9 @@ export function PluginFrame(props: Props) {
   if (props.entry === null) return <div className={props.className}><PluginCalmMessage text={PLUGIN_NEEDS_APP_TEXT} /></div>
   const src = pluginFrameUrl(props.plugin, props.entry)
   if (!src) return <div className={props.className} role="status">この画面は表示できません。</div>
-  // A new place (another record, another file) is a new frame: its hello is handed once.
-  return <PluginFrameView key={`${src}#${JSON.stringify(props.context ?? null)}`} {...props} src={props.frameUrl ? props.frameUrl(src) : src} />
+  // A new place (another record, another file, a preview's new copy of the page) is a new frame: its hello is handed once.
+  const at = props.frameUrl ? props.frameUrl(src) : src
+  return <PluginFrameView key={`${at}#${JSON.stringify(props.context ?? null)}`} {...props} src={at} />
 }
 
 /**
@@ -54,7 +57,7 @@ export function PluginFrame(props: Props) {
  * opaque origin: no storage, cookies or the app's window), no popups, forms,
  * top navigation or downloads; `allow=""` grants no device or feature.
  */
-export function PluginFrameView({ companyId, plugin, title, onOpen, context, className, port, src }: Props & { src: string }) {
+export function PluginFrameView({ companyId, plugin, title, onOpen, context, className, port, src, demoStandIns }: Props & { src: string }) {
   const latest = useLatestRef({ companyId, plugin, onOpen, port, context })
   const host = useRef<BridgeHost | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
@@ -83,6 +86,7 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
         consultEvents: after => screenEventsAfter(sayer, after),
         context: latest.current.context,
         onMissing: where => setMissing(was => was ?? where),
+        ...(demoStandIns ? { demoStandIns } : {}),
       })
       return
     }
@@ -90,7 +94,7 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
     host.current?.close()
     host.current = null
     frame.current = null
-  }, [latest, sayer])
+  }, [latest, sayer, demoStandIns])
 
   // The line comes above the frame; the frame itself stays the same element, so the screen goes on.
   return (
