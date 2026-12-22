@@ -911,6 +911,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     cells: createGoogleSheetCells({ google: googleClient, companyData: shared.companyData, aiStops: who => agentStops.policyFor(who) }),
     sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
     ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null }),
+    runHolds: (companyId, userId, run) => {
+      const member = access.memberOf(companyId, userId)
+      return !!member && aiRuns.writeFence(member, run) === null
+    },
   })
   void sheetCopies
 

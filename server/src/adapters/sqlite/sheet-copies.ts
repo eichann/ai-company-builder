@@ -26,6 +26,14 @@ const toCopy = (r: CRow): SheetCopyRow => ({
 })
 const C_COLUMNS = 'id, destination_id, record_id, record_version, state, reason, cause, actor_kind, actor_id, run_id, row_number, written, created_at, settled_at'
 
+/** An insert that another one beat (a unique index): false. Any other failure (a CHECK, NOT NULL, a trigger) throws. */
+function uniqueOrFalse(insert: () => unknown): boolean {
+  try { insert(); return true } catch (e) {
+    if ((e as { code?: unknown }).code === 'SQLITE_CONSTRAINT_UNIQUE') return false
+    throw e
+  }
+}
+
 export function sqliteSheetCopyRepository(conn: Database.Database, companyId: string): SheetCopyRepository {
   return {
     liveDestination(pluginId, sheet) {
@@ -37,22 +45,20 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
       return r ? toDestination(r) : null
     },
     insertDestination(row) {
-      const r = conn.prepare(
-        `INSERT OR IGNORE INTO sheet_destinations (id, company_id, plugin_id, sheet, spreadsheet_id, tab_id, shape, audience, approved_by, approved_at)
+      return uniqueOrFalse(() => conn.prepare(
+        `INSERT INTO sheet_destinations (id, company_id, plugin_id, sheet, spreadsheet_id, tab_id, shape, audience, approved_by, approved_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(row.id, companyId, row.pluginId, row.sheet, row.spreadsheetId, row.tabId, row.shape, row.audience, row.approvedBy, row.approvedAt)
-      return r.changes === 1
+      ).run(row.id, companyId, row.pluginId, row.sheet, row.spreadsheetId, row.tabId, row.shape, row.audience, row.approvedBy, row.approvedAt))
     },
     endDestination(id, by, reason, at) {
       return conn.prepare('UPDATE sheet_destinations SET ended_at = ?, ended_by = ?, end_reason = ? WHERE company_id = ? AND id = ? AND ended_at IS NULL')
         .run(at, by, reason, companyId, id).changes === 1
     },
     insertCopy(row) {
-      const r = conn.prepare(
-        `INSERT OR IGNORE INTO sheet_copies (${C_COLUMNS}, company_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      return uniqueOrFalse(() => conn.prepare(
+        `INSERT INTO sheet_copies (${C_COLUMNS}, company_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(row.id, row.destinationId, row.recordId, row.recordVersion, row.state, row.reason, row.cause, row.actorKind, row.actorId, row.runId,
-        row.rowNumber, row.written, row.createdAt, row.settledAt, companyId)
-      return r.changes === 1
+        row.rowNumber, row.written, row.createdAt, row.settledAt, companyId))
     },
     openCopy(destinationId, recordId) {
       const r = conn.prepare(

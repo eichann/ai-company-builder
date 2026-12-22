@@ -99,6 +99,8 @@ export function createGoogleSheetCells(deps: { google: GoogleClient; companyData
         beforeSend: () => beforeSend() && !aiStopped(caller, true),
       })
       if (!r.ok && r.kind === 'not-sent' && aiStopped(caller, true)) return stopped
+      // A write answered 5xx may still have been applied: not known, never sent again blindly.
+      if (!r.ok && r.kind === 'server-error') return { ok: false, kind: 'unknown', reason: 'server-error' }
       return r.ok ? { ok: true } : failure(r)
     },
   }

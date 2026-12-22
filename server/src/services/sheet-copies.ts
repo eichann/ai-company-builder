@@ -23,7 +23,7 @@
  * The control record (控え) is `sheet_copies`: the cells sent live only there, never in a log.
  */
 import type { TypeDefinition } from '../../shared/core/record-types'
-import { sheetCell, sheetColumns, sheetShape, type PluginSheet, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
+import { SHEET_TEXT_MAX, sheetCell, sheetColumns, sheetShape, type PluginSheet, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/sheet-cells'
@@ -33,12 +33,10 @@ import type { MembershipRepository } from '../ports/memberships'
 import type { Role } from '../../shared/core/roles'
 import { readsRecordNow, recordReaders } from './record-access'
 
-export interface SheetCopyActor {
-  kind: 'human' | 'ai'
-  /** The person, or the owner of the AI's run: whose Google permission the copy uses. */
-  userId: string
-  runId?: string | null
-}
+/** Who the copy is for: a person's own change, or an AI's run (its owner's permission, while the run still holds). */
+export type SheetCopyActor =
+  | { kind: 'human'; userId: string }
+  | { kind: 'ai'; userId: string; run: { id: string; generation: number } }
 
 export interface DeclaredSheet {
   pluginId: string
@@ -60,17 +58,23 @@ export interface SheetCopyDeps {
   actorReads(companyId: string, userId: string, recordId: string): boolean
   /** A live record as it is now (its type, title, server fields and version); null when removed or missing. */
   recordNow(companyId: string, recordId: string): { type: string; title: string; version: number; fields: Readonly<Record<string, unknown>> } | null
+  /** An AI's run is still the member's and still held (not superseded, re-claimed or stopped): its write fence. */
+  runHolds(companyId: string, userId: string, run: { id: string; generation: number }): boolean
 }
 
 /** Why a copy was not made, or ended an approval: codes for the record's history and the admin's screen. */
 export const SHEET_COPY_REASONS = [
-  'shape-changed', 'narrow-record', 'not-readable', 'waiting-check',
-  'audience-outside', 'audience-link', 'audience-new-group', 'audience-unknown',
+  'shape-changed', 'plugin-off', 'narrow-record', 'not-readable', 'run-ended', 'waiting-check', 'value-too-long',
+  'audience-outside', 'audience-link', 'audience-new-group', 'audience-unknown', 'audience-unreadable',
   'tab-gone', 'tab-changed', 'two-rows', 'changed-before-send', 'approval-ended',
 ] as const
 export type SheetCopyReason = typeof SHEET_COPY_REASONS[number]
-/** The reasons that end the admin's approval: the file or the tab is no longer what was approved. */
-const ENDS_APPROVAL: readonly string[] = ['audience-outside', 'audience-link', 'audience-new-group', 'audience-unknown', 'tab-gone', 'tab-changed']
+/**
+ * The reasons that end the admin's approval: the file, the tab or the declaration is no longer what was approved (the
+ * admin sees why and approves again). A member who cannot read who opens the file (`audience-unreadable`) only stops
+ * their own copy: it says nothing about the file.
+ */
+const ENDS_APPROVAL: readonly string[] = ['shape-changed', 'audience-outside', 'audience-link', 'audience-new-group', 'audience-unknown', 'tab-gone', 'tab-changed']
 
 export interface SheetCopyResult {
   pluginId: string
@@ -117,6 +121,9 @@ export function createSheetCopyReach(deps: {
       if (!handle.records.settings().enabled) return false
       const row = handle.records.byIds([recordId])[0]
       if (!row || row.removedAt !== null) return false
+      // Never a record with a narrower place of its own, whoever is in the company now: owner-only, members-only, an
+      // audience or a private folder (a list that holds everyone today does not hold who joins tomorrow).
+      if (row.personalOwner !== null || row.members != null || row.audience !== null || row.scopeId !== null) return false
       const members = deps.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role }))
       return members.length > 0 && recordReaders(companyId, row, members, handle.scopes.listWithRules()).length === members.length
     },
@@ -129,7 +136,7 @@ export function createSheetCopyReach(deps: {
 
 export function createSheetCopyService(deps: SheetCopyDeps) {
   const { companyData, cells, clock, ids } = deps
-  /** One copy at a time per company and destination (in this process). */
+  /** One copy at a time per company, plugin and sheet (in this process; one live destination per sheet and per tab). */
   const chains = new Map<string, Promise<unknown>>()
   function serialised<T>(key: string, run: () => Promise<T>): Promise<T> {
     const before = chains.get(key) ?? Promise.resolve()
@@ -164,7 +171,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (!copy) {
       copy = {
         id: ids.newId(), destinationId: destination.id, recordId, recordVersion: null, state: 'pending', reason: null, cause,
-        actorKind: actor.kind, actorId: actor.userId, runId: actor.runId ?? null, rowNumber: null, written: null, createdAt: now(), settledAt: null,
+        actorKind: actor.kind, actorId: actor.userId, runId: actor.kind === 'ai' ? actor.run.id : null, rowNumber: null, written: null, createdAt: now(), settledAt: null,
       }
       if (!repo.insertCopy(copy)) return out('refused', 'waiting-check')
     }
@@ -184,17 +191,17 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     }
     /** What must hold for this copy, asked before reading outside and again right before the write leaves. */
     const holds = (): SheetCopyReason | null => {
-      if (sheetShape(d.sheet, d.def) !== destination.shape) return 'shape-changed'
+      // The plugin is still on with this declaration (turned off or changed while the copy waited outside: not sent).
+      const now = deps.sheetsFor(companyId, d.sheet.type).find(x => x.pluginId === d.pluginId && x.name === d.name)
+      if (!now) return 'plugin-off'
+      if (sheetShape(now.sheet, now.def) !== destination.shape || sheetShape(d.sheet, d.def) !== destination.shape) return 'shape-changed'
       if (!deps.everyoneReads(companyId, recordId)) return 'narrow-record'
       if (!deps.actorReads(companyId, actor.userId, recordId)) return 'not-readable'
+      if (actor.kind === 'ai' && !deps.runHolds(companyId, actor.userId, actor.run)) return 'run-ended'
       return null
     }
     const first = holds()
     if (first) return refuse(first)
-
-    const audience = await cells.audience(caller, destination.spreadsheetId, approvedGroupsOf(destination))
-    if (!audience.ok) return failed(audience)
-    if (audience.verdict !== 'company') return refuse(`audience-${audience.verdict}` as SheetCopyReason)
 
     const header = sheetColumns(d.sheet, d.def)
     const tab = await cells.readTab(caller, destination.spreadsheetId, destination.tabId, header.length)
@@ -207,14 +214,21 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const at = rows.flatMap((r, i) => (i > 0 && r[0] === recordId ? [i] : []))
     if (at.length > 1) return refuse('two-rows')
 
-    const again = holds()
-    if (again) return refuse(again)
     const want = rowOf(companyId, recordId, d.sheet)
     if (!want) return refuse('not-readable')
+    if (want.cells.some(c => 'text' in c && c.text.length > SHEET_TEXT_MAX)) return refuse('value-too-long')
     if (at.length === 1 && sameRow(rows[at[0]], want.cells)) {
       repo.moveCopy(id, 'pending', { state: 'unchanged', recordVersion: want.version, rowNumber: at[0], settledAt: now() })
       return out('unchanged', null)
     }
+    // Who can open the file, asked last before the write (the closest to it an outside read can be; sharing changed
+    // after this is not seen — stated, not promised).
+    const audience = await cells.audience(caller, destination.spreadsheetId, approvedGroupsOf(destination))
+    if (!audience.ok) return audience.kind === 'refused' ? refuse('audience-unreadable') : failed(audience)
+    if (audience.verdict !== 'company') return refuse(`audience-${audience.verdict}` as SheetCopyReason)
+    const again = holds()
+    if (again) return refuse(again)
+    if (versionNow(companyId, recordId) !== want.version) return refuse('changed-before-send')
     const writes = [
       ...(freshTab ? [{ at: 0, cells: headerCells }] : []),
       { at: at.length === 1 ? at[0] : 'append' as const, cells: want.cells },
@@ -251,9 +265,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       if (!row) return []
       const results: SheetCopyResult[] = []
       for (const d of deps.sheetsFor(companyId, row.type)) {
-        const destination = companyData.forCompany(companyId).sheetCopies.liveDestination(d.pluginId, d.name)
-        if (!destination) continue
-        const r = await serialised(`${companyId}\n${destination.id}`, () => copyInto(companyId, recordId, actor, cause, d))
+        if (!companyData.forCompany(companyId).sheetCopies.liveDestination(d.pluginId, d.name)) continue
+        const r = await serialised(`${companyId}\n${d.pluginId}\n${d.name}`, () => copyInto(companyId, recordId, actor, cause, d))
         if (r) results.push(r)
       }
       return results

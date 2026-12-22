@@ -85,17 +85,18 @@ export function sheetColumns(sheet: PluginSheet, def: TypeDefinition): string[] 
 }
 
 /**
- * One cell from a record's stored field value: a number stays a number, anything else is text. Cells are sent as
- * typed values (never as something typed in), so a text starting with `=` is never read as a formula. Absent → an
- * empty text (the value was removed).
+ * One cell from a record's stored field value: a number stays a number, anything else is text, whole (never cut: a
+ * cell is the value or is not written). Cells are sent as typed values (never as something typed in), so a text
+ * starting with `=` is never read as a formula. Absent → an empty text (the value was removed).
  */
 export type SheetCell = { number: number } | { text: string }
-export const SHEET_TEXT_MAX = 500
+/** The longest text one cell holds (the spreadsheet's own limit): a longer value is not copied. */
+export const SHEET_TEXT_MAX = 50000
 export function sheetCell(v: unknown): SheetCell {
   if (typeof v === 'number' && Number.isFinite(v)) return { number: v }
   if (v === null || v === undefined || typeof v === 'number') return { text: '' }
   const s = typeof v === 'string' ? v : JSON.stringify(v)
-  return { text: s.slice(0, SHEET_TEXT_MAX) }
+  return { text: s }
 }
 
 /**

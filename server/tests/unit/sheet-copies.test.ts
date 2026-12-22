@@ -12,7 +12,7 @@ import type { SheetCallFailure, SheetCells, SheetValue } from '../../src/ports/s
 import type { FileAudienceVerdict } from '../../../shared/core/google-relay'
 import { sheetColumns, sheetShape, type PluginSheet, type SheetCell } from '../../../shared/core/plugin-sheets-declaration'
 import type { TypeDefinition } from '../../../shared/core/record-types'
-import { createSheetCopyService, type SheetCopyDeps, type SheetCopyService } from '../../src/services/sheet-copies'
+import { createSheetCopyReach, createSheetCopyService, type SheetCopyActor, type SheetCopyDeps, type SheetCopyService } from '../../src/services/sheet-copies'
 
 const TS = '2026-12-23T00:00:00.000Z'
 const CO = 'co-a'
@@ -36,10 +36,14 @@ let calls: { audience: number; read: number; write: number }
 let written: Array<Array<{ at: number | 'append'; cells: readonly SheetCell[] }>>
 let writeAnswer: { ok: true } | SheetCallFailure
 let duringWrite: (() => void) | null
+let duringAudience: (() => void) | null
 let record: { type: string; title: string; version: number; fields: Record<string, unknown> } | null
 let everyone: boolean
 let actorReads: boolean
 let callers: Array<{ userId: string; ai: boolean }>
+let runHolds: boolean
+let pluginOn: boolean
+let audienceAnswer: { ok: false; kind: 'refused'; reason: string } | null
 let seenGroups: Array<readonly string[]>
 let service: SheetCopyService
 
@@ -47,7 +51,11 @@ const value = (c: SheetCell): SheetValue => ('number' in c ? c.number : c.text)
 
 function fakeCells(): SheetCells {
   return {
-    async audience(c, _id, approvedGroups) { calls.audience++; callers.push({ userId: c.userId, ai: c.ai }); seenGroups.push(approvedGroups); return { ok: true, verdict, groups: [] } },
+    async audience(c, _id, approvedGroups) {
+      calls.audience++; callers.push({ userId: c.userId, ai: c.ai }); seenGroups.push(approvedGroups)
+      duringAudience?.()
+      return audienceAnswer ?? { ok: true, verdict, groups: [] }
+    },
     async readTab() { calls.read++; return { ok: true, rows: tab ? tab.rows.map(r => [...r]) : null } },
     async write(_c, _id, tabId, rows, beforeSend) {
       expect(tabId).toBe(TAB)
@@ -77,7 +85,8 @@ function approve(extra: Partial<{ shape: string; groups: string[] }> = {}) {
 }
 
 const HUMAN = { kind: 'human' as const, userId: 'u-sato' }
-const copy = (actor: { kind: 'human' | 'ai'; userId: string } = HUMAN) => service.copyRecord({ companyId: CO, recordId: 'rec-1', actor, cause: 'correct' })
+const AI = { kind: 'ai' as const, userId: 'u-sato', run: { id: 'run-1', generation: 2 } }
+const copy = (actor: SheetCopyActor = HUMAN) => service.copyRecord({ companyId: CO, recordId: 'rec-1', actor, cause: 'correct' })
 
 beforeEach(() => {
   conn = new Database(':memory:')
@@ -90,6 +99,10 @@ beforeEach(() => {
   written = []
   writeAnswer = { ok: true }
   duringWrite = null
+  duringAudience = null
+  runHolds = true
+  pluginOn = true
+  audienceAnswer = null
   record = { type: 'deal', title: '架空商事の研修', version: 3, fields: { confidence: 'B', amount: 1200000 } }
   everyone = true
   actorReads = true
@@ -100,10 +113,11 @@ beforeEach(() => {
     cells: fakeCells(),
     clock: { now: () => TS, nowMs: () => Date.parse(TS) },
     ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID() },
-    sheetsFor: (_co, type) => (type === 'deal' ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] : []),
+    sheetsFor: (_co, type) => (type === 'deal' && pluginOn ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] : []),
     recordNow: () => (record ? { ...record, fields: { ...record.fields } } : null),
     everyoneReads: () => everyone,
     actorReads: () => actorReads,
+    runHolds: () => runHolds,
   }
   service = createSheetCopyService(deps)
 })
@@ -183,18 +197,60 @@ describe('copying a record into ACB\'s own tab', () => {
   it('an AI\'s copy is made as its run\'s owner and says it is an AI\'s (the cells then ask its stop); a refusal there is kept', async () => {
     approve()
     writeAnswer = { ok: false, kind: 'not-sent', reason: 'ai-stopped' }
-    expect((await copy({ kind: 'ai', userId: 'u-sato' }))[0]).toMatchObject({ state: 'refused', reason: 'ai-stopped' })
+    expect((await copy(AI))[0]).toMatchObject({ state: 'refused', reason: 'ai-stopped' })
     expect(callers).toEqual([{ userId: 'u-sato', ai: true }])
-    expect(copies()[0]).toMatchObject({ actorKind: 'ai', state: 'refused' })
+    expect(copies()[0]).toMatchObject({ actorKind: 'ai', runId: 'run-1', state: 'refused' })
     writeAnswer = { ok: true }
     await copy()
     expect(callers[1]).toEqual({ userId: 'u-sato', ai: false })
   })
 
-  it('an approval for another shape of the declaration lapses: refused, nothing read', async () => {
-    approve({ shape: '{"type":"deal","fields":[]}' })
+  it('an approval for another shape of the declaration lapses: refused, nothing read, the approval ends (approve again)', async () => {
+    const d = approve({ shape: '{"type":"deal","fields":[]}' })
     expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'shape-changed' })
-    expect(calls.audience).toBe(0)
+    expect(calls.audience + calls.read).toBe(0)
+    expect(source.forCompany(CO).sheetCopies.destination(d.id)?.endReason).toBe('shape-changed')
+  })
+
+  it('a plugin turned off while the copy waited outside is not written', async () => {
+    approve()
+    duringAudience = () => { pluginOn = false }
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'plugin-off' })
+    expect(calls.write).toBe(0)
+  })
+
+  it('an AI\'s copy goes only while its run holds (asked again right before the write)', async () => {
+    approve()
+    runHolds = false
+    expect((await copy(AI))[0]).toMatchObject({ state: 'refused', reason: 'run-ended' })
+    expect(calls.audience + calls.read).toBe(0)
+    runHolds = true
+    duringWrite = () => { runHolds = false }
+    expect((await copy(AI))[0]).toMatchObject({ state: 'refused', reason: 'run-ended' })
+    expect(calls.write).toBe(0)
+  })
+
+  it('a value longer than a cell holds is not copied (never cut)', async () => {
+    approve()
+    record!.fields = { confidence: 'x'.repeat(50001), amount: 1 }
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'value-too-long' })
+    expect(calls.write).toBe(0)
+  })
+
+  it('a member who may not read who opens the file stops only their own copy (the approval stays)', async () => {
+    const d = approve()
+    audienceAnswer = { ok: false, kind: 'refused', reason: 'insufficientFilePermissions' }
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'audience-unreadable' })
+    expect(calls.write).toBe(0)
+    expect(source.forCompany(CO).sheetCopies.destination(d.id)?.endedAt).toBeNull()
+  })
+
+  it('who opens the file is asked after the tab is read, closest to the write', async () => {
+    approve()
+    const order: string[] = []
+    duringAudience = () => order.push(`audience after ${calls.read} read`)
+    await copy()
+    expect(order).toEqual(['audience after 1 read'])
   })
 
   for (const [v, reason] of [['outside', 'audience-outside'], ['link', 'audience-link'], ['new-group', 'audience-new-group'], ['unknown', 'audience-unknown']] as const) {
@@ -202,7 +258,7 @@ describe('copying a record into ACB\'s own tab', () => {
       const d = approve()
       verdict = v
       expect((await copy())[0]).toMatchObject({ state: 'refused', reason })
-      expect(calls.read + calls.write).toBe(0)
+      expect(calls.write).toBe(0)
       expect(source.forCompany(CO).sheetCopies.destination(d.id)).toMatchObject({ endReason: reason, endedBy: 'acb' })
       expect(source.forCompany(CO).sheetCopies.liveDestination('sales', 'forecast')).toBeNull()
     })
@@ -287,5 +343,60 @@ describe('copying a record into ACB\'s own tab', () => {
       id: 'c-x', destinationId: d.id, recordId: 'rec-1', recordVersion: null, state: 'pending', reason: null, cause: 'correct',
       actorKind: 'human', actorId: 'u-x', runId: null, rowNumber: null, written: null, createdAt: TS, settledAt: null,
     })).toThrow(/its destination's company/)
+  })
+})
+
+describe('the stored approvals and copies', () => {
+  it('one live destination per tab of a file, whichever sheet', () => {
+    approve()
+    expect(source.forCompany(CO).sheetCopies.insertDestination({
+      id: 'dest-other', pluginId: 'sales', sheet: 'other_sheet', spreadsheetId: FILE, tabId: TAB,
+      shape: sheetShape(SHEET, DEF), audience: '{"groups":[]}', approvedBy: 'u-admin', approvedAt: TS,
+    })).toBe(false)
+  })
+
+  it('a copy keeps its destination, record and actor; a bad row throws rather than reading as taken', () => {
+    const d = approve()
+    const repo = source.forCompany(CO).sheetCopies
+    const row = {
+      id: 'c-1', destinationId: d.id, recordId: 'rec-1', recordVersion: null, state: 'pending' as const, reason: null, cause: 'correct',
+      actorKind: 'human' as const, actorId: 'u-sato', runId: null, rowNumber: null, written: null, createdAt: TS, settledAt: null,
+    }
+    expect(repo.insertCopy(row)).toBe(true)
+    expect(repo.insertCopy({ ...row, id: 'c-2' })).toBe(false)
+    expect(() => conn.prepare('UPDATE sheet_copies SET record_id = ? WHERE id = ?').run('rec-2', 'c-1')).toThrow(/keeps its destination/)
+    expect(() => conn.prepare('UPDATE sheet_copies SET destination_id = ? WHERE id = ?').run('dest-x', 'c-1')).toThrow(/keeps its destination/)
+    expect(() => repo.insertCopy({ ...row, id: 'c-3', recordId: 'rec-3', state: 'weird' as never })).toThrow()
+  })
+})
+
+describe('who reads the record (createSheetCopyReach)', () => {
+  const ROW = { id: 'rec-1', type: 'deal', scopeId: null, path: null, folder: null, personalOwner: null, members: null, audience: null, removedAt: null }
+  function reach(row: Record<string, unknown>, members = [{ user_id: 'u-owner', role: 'owner' }], scopes: unknown[] = []) {
+    const handle = {
+      records: { settings: () => ({ enabled: true }), byIds: () => [row], find: () => row, states: () => [] },
+      scopes: { listWithRules: () => scopes },
+    }
+    return createSheetCopyReach({
+      companyData: { forCompany: () => handle } as unknown as CompanyDataSource,
+      memberships: { listByCompany: () => members } as never,
+      roleOf: () => 'owner',
+    })
+  }
+  it('a plain record everyone reads', () => {
+    expect(reach(ROW).everyoneReads(CO, 'rec-1')).toBe(true)
+  })
+  it('never a record with a narrower place of its own, even when today\'s members are all on it', () => {
+    expect(reach({ ...ROW, personalOwner: 'u-owner' }).everyoneReads(CO, 'rec-1')).toBe(false)
+    expect(reach({ ...ROW, members: ['u-owner'] }).everyoneReads(CO, 'rec-1')).toBe(false)
+    expect(reach({ ...ROW, audience: { id: 'a', subjects: [{ type: 'everyone', id: '' }] } }).everyoneReads(CO, 'rec-1')).toBe(false)
+    // A private folder every member reads today (the owner reads every one): still not copied.
+    const priv = { id: 'scope-1', path: '経営', kind: 'folder', departmentId: null, repoId: 'repo-1', rules: [] }
+    const inPrivate = { ...ROW, scopeId: 'scope-1', path: '経営/案件.md' }
+    expect(reach(inPrivate, undefined, [{ id: 'root', path: '', kind: 'company', departmentId: null, repoId: null, rules: [] }, priv]).everyoneReads(CO, 'rec-1')).toBe(false)
+  })
+  it('a removed record, or a company without members, is not read by everyone', () => {
+    expect(reach({ ...ROW, removedAt: TS }).everyoneReads(CO, 'rec-1')).toBe(false)
+    expect(reach(ROW, []).everyoneReads(CO, 'rec-1')).toBe(false)
   })
 })

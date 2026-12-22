@@ -21,7 +21,8 @@ export interface SheetDestinationRow {
   endReason: string | null
 }
 
-export const SHEET_COPY_STATES = ['pending', 'sending', 'applied', 'unchanged', 'failed', 'unknown', 'refused'] as const
+/** `checked`: an `unknown` copy a person looked at and settled (its screen comes later; the state is stored now). */
+export const SHEET_COPY_STATES = ['pending', 'sending', 'applied', 'unchanged', 'failed', 'unknown', 'refused', 'checked'] as const
 export type SheetCopyState = typeof SHEET_COPY_STATES[number]
 /** Open: at most one per destination and record (pending, sending, unknown). */
 export const OPEN_SHEET_COPY_STATES: readonly SheetCopyState[] = ['pending', 'sending', 'unknown']
@@ -52,7 +53,7 @@ export interface SheetCopyRepository {
   /** The destination in force for a plugin's sheet, or null. */
   liveDestination(pluginId: string, sheet: string): SheetDestinationRow | null
   destination(id: string): SheetDestinationRow | null
-  /** Add an approval; false when one is already in force for the sheet (end it first). */
+  /** Add an approval; false when one is already in force for the sheet or for the tab (end it first). */
   insertDestination(row: Omit<SheetDestinationRow, 'endedAt' | 'endedBy' | 'endReason'>): boolean
   /** End the destination in force (once); false when it was not in force. */
   endDestination(id: string, by: string, reason: string, at: string): boolean

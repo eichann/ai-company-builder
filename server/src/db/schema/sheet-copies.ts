@@ -27,11 +27,14 @@ export const sheetCopySchema = `
       CHECK ((ended_at IS NULL) = (end_reason IS NULL))
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_sheet_destinations_live ON sheet_destinations(company_id, plugin_id, sheet) WHERE ended_at IS NULL;
+    -- One live destination per tab of a file, whichever sheet: two declarations never write one tab.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_sheet_destinations_tab ON sheet_destinations(spreadsheet_id, tab_id) WHERE ended_at IS NULL;
 
     -- Each copy of one record into one destination (控え). pending = wanted, not sent yet (a later change only
     -- keeps it pending: the values are read when it is sent); sending = written before the call leaves;
     -- unknown = the answer was lost (never re-sent until a person checks); refused = stopped before anything
-    -- left (reason is a code, never a value). written holds the cells sent — only here, never in a log.
+    -- left (reason is a code, never a value); checked = an unknown copy a person looked at and settled.
+    -- written holds the cells sent — only here, never in a log (a screen showing it asks the record's read check).
     -- At most one open copy (pending, sending, unknown) per destination and record.
     CREATE TABLE IF NOT EXISTS sheet_copies (
       id TEXT PRIMARY KEY,
@@ -39,7 +42,7 @@ export const sheetCopySchema = `
       destination_id TEXT NOT NULL REFERENCES sheet_destinations(id) ON DELETE CASCADE,
       record_id TEXT NOT NULL,
       record_version INTEGER,
-      state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'applied', 'unchanged', 'failed', 'unknown', 'refused')),
+      state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'applied', 'unchanged', 'failed', 'unknown', 'refused', 'checked')),
       reason TEXT,
       cause TEXT NOT NULL,
       actor_kind TEXT NOT NULL CHECK (actor_kind IN ('human', 'ai')),
@@ -63,6 +66,11 @@ export function migrateSheetCopies(conn: Database.Database): void {
       OR NEW.audience IS NOT OLD.audience OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approved_at IS NOT OLD.approved_at
       OR OLD.ended_at IS NOT NULL
     BEGIN SELECT RAISE(ABORT, 'a sheet destination is never rewritten (only ended, once)'); END;
+    CREATE TRIGGER IF NOT EXISTS sheet_copies_fixed BEFORE UPDATE ON sheet_copies
+    WHEN NEW.id IS NOT OLD.id OR NEW.company_id IS NOT OLD.company_id OR NEW.destination_id IS NOT OLD.destination_id
+      OR NEW.record_id IS NOT OLD.record_id OR NEW.cause IS NOT OLD.cause OR NEW.actor_kind IS NOT OLD.actor_kind
+      OR NEW.actor_id IS NOT OLD.actor_id OR NEW.run_id IS NOT OLD.run_id OR NEW.created_at IS NOT OLD.created_at
+    BEGIN SELECT RAISE(ABORT, 'a sheet copy keeps its destination, record and actor'); END;
     CREATE TRIGGER IF NOT EXISTS sheet_copies_company BEFORE INSERT ON sheet_copies
     WHEN NOT EXISTS (SELECT 1 FROM sheet_destinations d WHERE d.id = NEW.destination_id AND d.company_id = NEW.company_id)
     BEGIN SELECT RAISE(ABORT, 'a sheet copy belongs to its destination''s company'); END;

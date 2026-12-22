@@ -171,6 +171,11 @@ describe('the Google cells', () => {
     expect(late.sent).toHaveLength(0)
   })
 
+  it('a write answered 5xx is unknown (it may have been applied), never failed', async () => {
+    const { cells } = world([{ ok: false, kind: 'server-error', reason: 'server-error', status: 503 }])
+    expect(await cells.write(who, FILE, 9, [{ at: 'append', cells: [{ number: 1 }] }], () => true)).toEqual({ ok: false, kind: 'unknown', reason: 'server-error' })
+  })
+
   it('the caller\'s last check saying no sends nothing', async () => {
     const { sent, cells } = world([])
     expect(await cells.write(who, FILE, 9, [{ at: 'append', cells: [{ number: 1 }] }], () => false)).toMatchObject({ ok: false, kind: 'not-sent' })
