@@ -534,6 +534,21 @@ export const RUN_OPS = {
 } as const satisfies Record<string, { about: string; by: readonly string[]; where: 'server' | 'core'; args: Record<string, FieldSpec>; answer: Record<string, FieldSpec>; refusals: readonly string[] }>
 export type RunOp = keyof typeof RUN_OPS
 
+/**
+ * A run op's arguments as the one who answers it takes them (the server's door, the app's bridge, the kit's fake bridge):
+ * exactly the declared keys, each of its declared shape, the required ones present; `runs.answer` with exactly one of
+ * choice / text. Null when they are not (the bridge's one refusal: the screen's call alone shows it).
+ */
+export function parseRunOpArgs(op: RunOp, args: unknown): Record<string, unknown> | null {
+  if (!isObj(args)) return null
+  const spec: Readonly<Record<string, FieldSpec>> = RUN_OPS[op].args
+  if (Object.keys(args).some(k => !own(spec, k))) return null
+  const r = readFields(spec, args, '')
+  if (!r.ok) return null
+  if (op === 'runs.answer' && (r.value.choice === undefined) === (r.value.text === undefined)) return null
+  return r.value
+}
+
 /** The released copy's content (shared/types/run-events-contract.json): the version, the envelope, every kind's spec and the ops. */
 export function runEventsContract() {
   return { version: RUN_EVENTS_VERSION, envelope: RUN_EVENT_ENVELOPE, kinds: RUN_EVENT_KINDS, ops: RUN_OPS }

@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { RUN_EVENTS_VERSION, mayWrite, parseRunEvent, runEventForScreen, runEventKindsFor, runEventsContract, runEventsProblems, type RunEvent } from '../src/contract'
+import { RUN_EVENTS_VERSION, mayWrite, parseRunOpArgs, parseRunEvent, runEventForScreen, runEventKindsFor, runEventsContract, runEventsProblems, type RunEvent } from '../src/contract'
 // @ts-expect-error -- a plain .mjs module (no types): the same check CI runs against the base commit
 import { runEventsBreaks } from '../../shared/guardrails/run-events-contract.mjs'
 
@@ -242,4 +242,15 @@ test('画面向けのできごとは、サーバーの内部の記録（ai_run_e
   assert.deepEqual(kinds.filter(k => internalKinds.includes(k)), [])
   const fromState = kinds.filter(k => ((runEventsContract().kinds as Record<string, { fromRunState?: true }>)[k]).fromRunState)
   assert.deepEqual(fromState.sort(), ['run_done', 'run_failed', 'run_resumed', 'run_started', 'run_stopped'])
+})
+
+test('画面の回の呼び出しは、約束の引数だけを受ける（知らない欄・形の違い・答えの二重は断る）', () => {
+  assert.deepEqual(parseRunOpArgs('runs.start', { recordId: 'deal-000001', step: 'write_proposal', requestId: 'req-00000001' }), { recordId: 'deal-000001', step: 'write_proposal', requestId: 'req-00000001' })
+  assert.equal(parseRunOpArgs('runs.start', { recordId: 'deal-000001', step: 'write_proposal', requestId: 'req-00000001', pluginId: 'other' }), null)
+  assert.equal(parseRunOpArgs('runs.start', { recordId: 'deal-000001', step: 'write_proposal' }), null)
+  assert.equal(parseRunOpArgs('runs.events', { runId: 'r1', after: -1, version: 1 }), null)
+  assert.deepEqual(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1', choice: 'c1' }), { runId: 'r1', waitId: 'w1', choice: 'c1' })
+  assert.equal(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1', choice: 'c1', text: 'これ' }), null)
+  assert.equal(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1' }), null)
+  assert.equal(parseRunOpArgs('runs.stop', null), null)
 })
