@@ -22,6 +22,7 @@ import {
   pcEnableSentence,
   pcHistoryLine,
   pcStopTitle,
+  pcsBatchSentence,
 } from '@/lib/agent-browser-people'
 import { browserPcsApi, companiesApi, type BrowserDevicesList } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
@@ -38,6 +39,7 @@ export default function BrowserPcsPage() {
   const list = useQuery(isAdmin ? `browser-pcs:${companyId}` : null, () => browserPcsApi.list(companyId))
   const members = useQuery(isAdmin ? `members:${companyId}` : null, () => companiesApi.getMembers(companyId))
   const [pending, setPending] = useState<Pending>(null)
+  const [batch, setBatch] = useState<Pc[] | null>(null)
 
   if (role !== null && !isAdmin) {
     return (
@@ -68,6 +70,21 @@ export default function BrowserPcsPage() {
     list.reload()
   }
 
+  // 「まとめて使えるようにする」 (screen words 12-23 §6): two or more waiting — the confirmation lists every one of them, and the
+  // server makes them usable only if every one is still waiting (else nothing changes and the list is read again).
+  const waiting = (list.data?.items ?? []).filter((pc) => pc.state === 'pending')
+  const enableAll = async (pcs: Pc[]) => {
+    try {
+      await browserPcsApi.enableMany(companyId, pcs.map((pc) => pc.id))
+      toast.success(`${pcs.length}台を使えるようにしました`)
+    } catch (err) {
+      toast.error('使えるようにできませんでした', { description: describeError(err) })
+      list.reload()
+      throw err
+    }
+    list.reload()
+  }
+
   return (
     <>
       <AdvancedCrumb aiSafety browser />
@@ -78,6 +95,12 @@ export default function BrowserPcsPage() {
         <ErrorState error={list.error} onRetry={list.reload} />
       ) : list.data ? (
         <div className="space-y-6 pb-4">
+          {waiting.length >= 2 && (
+            <Card className="flex flex-wrap items-center gap-3 px-5 py-4" aria-label="まとめて使えるようにする">
+              <p className="min-w-0 flex-1 text-body">{pcsBatchSentence([...new Set(waiting.map((pc) => nameOf(pc.userId)))], waiting.length)}</p>
+              <Button onClick={() => setBatch(waiting)}>まとめて使えるようにする</Button>
+            </Card>
+          )}
           <Card>
             <CardHeader className="pb-4">
               <CardTitle className="flex items-center gap-2">
@@ -172,6 +195,26 @@ export default function BrowserPcsPage() {
         description={pending ? <p>{pcEnableSentence(nameOf(pending.pc.userId), pending.pc.label)}{PC_ENABLE_HELP}</p> : undefined}
         confirmLabel="使えるようにする"
         onConfirm={() => (pending ? run('enable', pending.pc) : Promise.resolve())}
+      />
+      <ConfirmDialog
+        open={batch !== null}
+        onOpenChange={(o) => !o && setBatch(null)}
+        destructive={false}
+        title={batch ? `この${batch.length}台を使えるようにしますか？` : ''}
+        description={
+          batch ? (
+            <>
+              <ul aria-label="使えるようにする PC" className="list-disc space-y-1 pl-5">
+                {batch.map((pc) => (
+                  <li key={pc.id}>{pcEnableSentence(nameOf(pc.userId), pc.label)}</li>
+                ))}
+              </ul>
+              <p className="mt-2">{PC_ENABLE_HELP}</p>
+            </>
+          ) : undefined
+        }
+        confirmLabel="まとめて使えるようにする"
+        onConfirm={() => (batch ? enableAll(batch) : Promise.resolve())}
       />
       <ConfirmDialog
         open={pending?.kind === 'stop'}

@@ -129,6 +129,32 @@ describe('ブラウザ操作に使う PC', () => {
     expect(writes(calls)[0].body).toBeUndefined()
   })
 
+  it('まとめて使えるようにする: shown for two or more waiting, lists each first, then sends exactly those', async () => {
+    // One waiting: no batch card (the row's own button is enough).
+    stubApi(ownerCapabilities, pcsRoutes)
+    const { unmount } = renderInCompany(<BrowserPcsPage />)
+    await screen.findByRole('cell', { name: '田中の MacBook' })
+    expect(screen.queryByRole('button', { name: 'まとめて使えるようにする' })).toBeNull()
+    unmount()
+
+    const two = { ...devices, items: [...devices.items, pc('bd_pending2', 'u_admin', '鈴木の MacBook Air', 'pending')] }
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/browser-devices`]: { body: ok(two) },
+      [`POST ${base}/browser-devices-enable`]: { body: ok({ devices: [] }) },
+    })
+    renderInCompany(<BrowserPcsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'まとめて使えるようにする' }))
+    const dialog = await screen.findByRole('dialog')
+    const listed = within(dialog).getByRole('list', { name: '使えるようにする PC' })
+    expect(within(listed).getByText(pcEnableSentence('田中 太郎', '田中の MacBook'))).toBeInTheDocument()
+    expect(within(listed).getByText(pcEnableSentence('鈴木 一郎', '鈴木の MacBook Air'))).toBeInTheDocument()
+    expect(within(listed).queryByText(/鈴木の iMac|古い PC/)).toBeNull()
+    expect(writes(calls)).toEqual([])
+    await userEvent.click(within(dialog).getByRole('button', { name: 'まとめて使えるようにする' }))
+    await waitFor(() => expect(writes(calls)).toHaveLength(1))
+    expect(writes(calls)[0]).toMatchObject({ method: 'POST', url: `${base}/browser-devices-enable`, body: { deviceIds: ['bd_pending', 'bd_pending2'] } })
+  })
+
   it('止める says plainly what stops; キャンセル sends nothing, 止める stops exactly that PC', async () => {
     const calls = stubApi(ownerCapabilities, {
       ...pcsRoutes,

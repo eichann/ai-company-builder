@@ -23,6 +23,7 @@ import {
   agentBrowserSchema,
   browserDeviceSchema,
   browserDevicesSchema,
+  browserDevicesEnabledSchema,
   browserSiteGrantsSchema,
   browserRecordingDeletedSchema,
   browserSkillRevokedSchema,
@@ -994,6 +995,9 @@ export const browserPcsApi = {
   /** 使えるようにする: from 確認待ち only. */
   enable: (companyId: string, deviceId: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/enable`, browserDeviceSchema, { method: 'POST' }),
+  /** まとめて使えるようにする: every listed PC still 確認待ち, or none (a changed one: 409, read the list again). */
+  enableMany: (companyId: string, deviceIds: string[]) =>
+    getData(`/api/companies/${enc(companyId)}/browser-devices-enable`, browserDevicesEnabledSchema, { method: 'POST', body: { deviceIds } }),
   /** 止める: final (the member registers again to use the PC again). */
   revoke: (companyId: string, deviceId: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/revoke`, browserDeviceSchema, { method: 'POST' }),
