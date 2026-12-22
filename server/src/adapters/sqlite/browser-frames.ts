@@ -4,7 +4,7 @@
  * compare-and-set; the CHECKs and triggers of db/schema/browser-frames.ts refuse anything else.
  */
 import type Database from 'better-sqlite3'
-import type { BrowserFrameRepository, FrameRow, FrameRunRow, FrameWriteRow } from '../../ports/browser-frames'
+import type { BrowserFrameRepository, FramePressRow, FrameRow, FrameRunRow, FrameWriteRow } from '../../ports/browser-frames'
 
 type RunDb = {
   id: string; user_id: string; host: string; device_id: string | null; conversation_id: string | null; source: string
@@ -40,8 +40,32 @@ const toWrite = (r: WriteDb): FrameWriteRow => ({
   permittedMonoMs: r.permitted_mono_ms, permittedBoot: r.permitted_boot, settledAt: r.settled_at,
 })
 
+type PressDb = {
+  seq: number; frame_idx: number; fingerprint: string; press_token_hash: string; state: string; registered_at: string; expires_at: string
+  registered_mono_ms: number; registered_boot: string; pressed_by: string | null; pressed_at: string | null; used_write: number | null
+}
+const toPress = (r: PressDb): FramePressRow => ({
+  seq: r.seq, frameIdx: r.frame_idx, fingerprint: r.fingerprint, pressTokenHash: r.press_token_hash, state: r.state as FramePressRow['state'],
+  registeredAt: r.registered_at, expiresAt: r.expires_at, registeredMonoMs: r.registered_mono_ms, registeredBoot: r.registered_boot,
+  pressedBy: r.pressed_by, pressedAt: r.pressed_at, usedWrite: r.used_write,
+})
+
 export function sqliteBrowserFrameRepository(conn: Database.Database, companyId: string): BrowserFrameRepository {
   return {
+    presses(runId) {
+      return (conn.prepare(`SELECT seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at, registered_mono_ms, registered_boot,
+        pressed_by, pressed_at, used_write FROM browser_frame_presses WHERE company_id = ? AND run_id = ? ORDER BY seq`).all(companyId, runId) as PressDb[]).map(toPress)
+    },
+    insertPress(runId, p) {
+      conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at,
+        registered_mono_ms, registered_boot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, runId, p.seq, p.frameIdx, p.fingerprint, p.pressTokenHash, p.state, p.registeredAt, p.expiresAt, p.registeredMonoMs, p.registeredBoot)
+    },
+    setPressState(runId, seq, from, to, change = {}) {
+      return conn.prepare(`UPDATE browser_frame_presses SET state = ?, pressed_by = COALESCE(?, pressed_by), pressed_at = COALESCE(?, pressed_at),
+        used_write = COALESCE(?, used_write) WHERE company_id = ? AND run_id = ? AND seq = ? AND state = ?`)
+        .run(to, change.pressedBy ?? null, change.pressedAt ?? null, change.usedWrite ?? null, companyId, runId, seq, from).changes === 1
+    },
     run(runId) {
       const r = conn.prepare(`SELECT ${RUN_COLUMNS} FROM browser_frame_runs WHERE company_id = ? AND id = ?`).get(companyId, runId) as RunDb | undefined
       return r ? toRun(r) : null
@@ -65,11 +89,11 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
         companyId, run.id, run.userId, run.host, run.deviceId, run.conversationId, run.source, run.skill, run.declarationHash, run.files, run.approvalSeq,
         run.planHash, run.approvalTokenHash, run.state, run.approval, run.approvedAt, run.endReason, run.createdAt, run.expiresAt, run.endedAt,
       )
-      const insert = conn.prepare('INSERT INTO browser_frames (company_id, run_id, idx, method, path, query, fields, max, promise) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      for (const f of frames) insert.run(companyId, run.id, f.idx, f.method, f.path, storedFrameQuery(f.query), f.fields, f.max, f.promise)
+      const insert = conn.prepare('INSERT INTO browser_frames (company_id, run_id, idx, method, path, query, fields, max, promise, confirm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      for (const f of frames) insert.run(companyId, run.id, f.idx, f.method, f.path, storedFrameQuery(f.query), f.fields, f.max, f.promise, f.confirm)
     },
     frames(runId) {
-      return (conn.prepare('SELECT idx, method, path, query, fields, max, used, promise FROM browser_frames WHERE company_id = ? AND run_id = ? ORDER BY idx')
+      return (conn.prepare('SELECT idx, method, path, query, fields, max, used, promise, confirm FROM browser_frames WHERE company_id = ? AND run_id = ? ORDER BY idx')
         .all(companyId, runId) as FrameRow[]).map(f => ({ ...f, query: frameQueryFromStored(f.query) }))
     },
     promise(runId) {
