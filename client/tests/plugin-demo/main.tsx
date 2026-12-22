@@ -128,8 +128,20 @@ const demoStandIns = {
     if (!r) return { ok: false, error: { code: 'FAILED', message: 'うまくいきませんでした' } }
     const { id: _id, ...answer } = r
     void _id
-    return answer
+    return heard(op, answer)
   },
+}
+/**
+ * Ops nobody has, seen where the screen cannot go around it: every call that leaves the app's frame host comes
+ * through a stand-in or the server's door (demo/play.ts reads them off the page; FRAME_HELPER's report is a hint).
+ */
+const unknownOps = new Set<string>()
+function heard(op: string, answer: PluginBridgeAnswer): PluginBridgeAnswer {
+  if (!answer.ok && answer.error.code === 'UNKNOWN_OP') {
+    unknownOps.add(op.slice(0, 64))
+    document.documentElement.dataset.acbDemoUnknownOps = [...unknownOps].join(' ')
+  }
+  return answer
 }
 
 /**
@@ -349,7 +361,7 @@ const api: Partial<ElectronAPI> = {
     return { success: true, screens: s ? [s] : [] }
   },
   // The server's ops (the app's ops and stand-ins never come here): the kit's gate, refusing what the server has not.
-  callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => bridge.serverCall(op, (args ?? {}) as Record<string, unknown>),
+  callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>)),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
   getTaskCard: async (_c, recordId) => {
     const base = recordCard(recordId)
@@ -493,8 +505,6 @@ const toFrame = (f: HTMLIFrameElement | null, m: Record<string, unknown>) => f?.
 const ready = new WeakSet<Window>()
 const frameWaiters = new Set<{ resolve: (missing: string[]) => void; id: number }>()
 let checkSeq = 0
-/** Ops a screen called that nobody has (demo/play.ts reads them off the page). */
-const unknownOps = new Set<string>()
 /** The step's own press happened (by the viewer or by ［次へ］): who listens now. */
 let onPressed: (() => void) | null = null
 /** The viewer pressed something the script did not ask for: a step that then finds its button gone lets them go on. */
@@ -509,10 +519,7 @@ window.addEventListener('message', e => {
   if (m.kind === 'ready') ready.add(e.source as Window)
   if (m.kind === 'pressed') onPressed?.()
   if (m.kind === 'strayed') strayed = true
-  if (m.kind === 'unknown-op' && typeof (m as { op?: unknown }).op === 'string') {
-    unknownOps.add((m as { op: string }).op.slice(0, 64))
-    document.documentElement.dataset.acbDemoUnknownOps = [...unknownOps].join(' ')
-  }
+  if (m.kind === 'unknown-op' && typeof (m as { op?: unknown }).op === 'string') heard((m as { op: string }).op, { ok: false, error: { code: 'UNKNOWN_OP', message: '' } })
   if (m.kind === 'checked') for (const w of frameWaiters) if (w.id === m.id) { frameWaiters.delete(w); w.resolve(m.missing ?? []) }
 })
 /** A send / discard in the core's mail card: the sheet step's press (or one made ahead of the script). */

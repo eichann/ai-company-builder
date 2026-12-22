@@ -117,7 +117,7 @@ test('screen.context stays in the app: kept as read, answered { accepted: true }
   }
 })
 
-test('app ops this app does not have (ui.confirm, consult.events) are refused as unknown and never reach main — unless the kit\'s demo page hands its stand-in, which the hello then lists', async () => {
+test('an app op this app does not have (ui.confirm) is refused as unknown and never reaches main — unless the kit\'s demo page hands its stand-in, which the hello then lists', async () => {
   const calls: string[] = []
   const deps = { call: async (op: string) => { calls.push(op); return { ok: true as const, data: null } }, open: () => ({ ok: true as const, data: null }) }
   const plain = createBridgeHost(deps)
