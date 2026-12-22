@@ -322,8 +322,10 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
       if ('error' in parsed) return refuse(parsed.problem === 'not-registered' ? 'not-found' : 'bad-request', parsed.error)
       const after = parsed.value.providers.length > 0 ? parsed.value : null
       const before = signInsOf(member.companyId, settings, parts).find(s => s.host === parsed.value.host) ?? null
-      const stale = before === null && agentBrowser.signIns(member.companyId).some(r => r.host === parsed.value.host)
-      if (JSON.stringify(before) !== JSON.stringify(after) || (stale && after === null)) {
+      // What is stored may hold more than what applies now (a provider taken out on read): a save of what the admin sees
+      // replaces it, so a provider taken out never comes back on its own later.
+      const stored = agentBrowser.signIns(member.companyId).find(r => r.host === parsed.value.host)?.providers ?? null
+      if (JSON.stringify(before) !== JSON.stringify(after) || stored !== (after ? JSON.stringify(after) : null)) {
         const at = clock.now()
         agentBrowser.saveSignIns(
           member.companyId,

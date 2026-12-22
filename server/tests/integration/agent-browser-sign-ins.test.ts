@@ -138,6 +138,26 @@ describe('a registered domain\'s sign-in providers', () => {
     expect((await policyOf('si-member')).browserSignIns).toEqual([idp()])
   })
 
+  it('a save of what applies replaces what was stored: a provider taken out never comes back on its own', async () => {
+    // mfa is taken out (now a parts host); the admin saves what they see (login only).
+    expect((await call('si-owner', 'PUT', `${BASE}/agent-browser/site-parts`, { ...parts(), assetHosts: ['img.example.net', 'mfa.idp.example'] })).status).toBe(200)
+    const onlyLogin = idp({ providers: [idp().providers[0]] })
+    const saved = await put('si-owner', onlyLogin)
+    expect(saved.status).toBe(200)
+    // The parts change back: mfa does not return.
+    expect((await call('si-owner', 'PUT', `${BASE}/agent-browser/site-parts`, parts())).status).toBe(200)
+    expect((await policyOf('si-member')).browserSignIns).toEqual([onlyLogin])
+    // Everything taken out, then saved with none: the stored row goes too, and the change is recorded.
+    expect((await call('si-owner', 'PUT', `${BASE}/agent-browser`, setting([SHOP, DESK, 'login.idp.example']))).status).toBe(200)
+    expect((await policyOf('si-member')).browserSignIns).toBeUndefined()
+    const cleared = await put('si-owner', idp({ providers: [] }))
+    expect(cleared.status).toBe(200)
+    expect(cleared.json.data.history[0].change).toEqual({ target: 'sign-ins', host: SHOP, before: null, after: null })
+    expect((await call('si-owner', 'PUT', `${BASE}/agent-browser`, setting([SHOP, DESK]))).status).toBe(200)
+    expect((await policyOf('si-member')).browserSignIns).toBeUndefined()
+    expect((await put('si-owner', idp())).status).toBe(200)
+  })
+
   it('only while the member\'s browser part is on; another company\'s never reach this company', async () => {
     expect((await call('si-owner', 'PUT', `${BASE}/agent-browser/overrides/si-member`, { mode: 'off' })).status).toBe(200)
     expect((await policyOf('si-member')).browserSignIns).toBeUndefined()

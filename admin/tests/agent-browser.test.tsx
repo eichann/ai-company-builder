@@ -280,6 +280,19 @@ describe('ブラウザ操作', () => {
       }]])
     })
 
+    it('saving the parts keeps an unsaved 「ログインの時に移る先」 draft (its own fold, not redrawn with the parts)', async () => {
+      stubApi(ownerCapabilities, { [`PUT ${base}/agent-browser/site-parts`]: echo }, saved)
+      renderInCompany(<AgentBrowserPage />)
+      const signIns = await screen.findByRole('group', { name: `shop.example.com の${SIGN_INS_TITLE}` })
+      await userEvent.click(within(signIns).getByRole('button', { name: '移る先を追加' }))
+      await userEvent.type(within(signIns).getByRole('textbox', { name: '移る先 1 のアドレス' }), 'login.idp.example')
+      const parts = screen.getByRole('group', { name: 'shop.example.com の詳しい設定' })
+      await userEvent.click(within(parts).getByRole('button', { name: '詳しい設定を保存' }))
+      await screen.findByRole('button', { name: SITE_PARTS_APP_DEFAULT_BUTTON })
+      const after = screen.getByRole('group', { name: `shop.example.com の${SIGN_INS_TITLE}` })
+      expect(within(after).getByRole('textbox', { name: '移る先 1 のアドレス' })).toHaveValue('login.idp.example')
+    })
+
     it('a site not saved yet has none (its setting needs the registered site first)', async () => {
       stubApi(ownerCapabilities, {}, saved)
       renderInCompany(<AgentBrowserPage />)
