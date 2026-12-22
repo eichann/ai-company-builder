@@ -64,6 +64,8 @@ export function EditInPlace({ name, value, shown, long, options, big, empty = '�
   const field = React.useRef<HTMLInputElement & HTMLTextAreaElement>(null)
   React.useEffect(() => { if (editing) field.current?.focus() }, [editing])
   const close = (refocus = true) => { setEditing(false); if (refocus) requestAnimationFrame(() => back.current?.focus()) }
+  // While a save is on its way the editor stays open: a save that came back later must not close a new edit or overwrite it.
+  const cancel = () => { if (!busy) close() }
   const save = async (next: string) => {
     if (busy) return
     if (next === value) return close()
@@ -92,13 +94,13 @@ export function EditInPlace({ name, value, shown, long, options, big, empty = '�
               ref={(k === (value || options[0][0])) ? (field as unknown as React.Ref<HTMLButtonElement>) : undefined} onClick={() => void save(k)}>{label}</Button>
           ))}
         </span>
-        <Button variant="ghost" onClick={() => close()}>やめる</Button>
+        <Button variant="ghost" onClick={cancel} disabled={busy}>やめる</Button>
       </span>
     )
   }
   const keys = (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
-    if (e.key === 'Escape') { e.preventDefault(); close() }
+    if (e.key === 'Escape') { e.preventDefault(); cancel() }
     if (e.key === 'Enter' && (!long || e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(e.currentTarget.value.replace(/\s+$/, '')) }
   }
   return (
@@ -108,7 +110,7 @@ export function EditInPlace({ name, value, shown, long, options, big, empty = '�
         : <Input ref={field} aria-label={name} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={keys} readOnly={busy} aria-busy={busy || undefined} className="flex-1" />}
       <span className="inline-flex gap-1">
         <Button disabled={busy} onClick={() => void save(draft.replace(/\s+$/, ''))}>直す</Button>
-        <Button variant="ghost" onClick={() => close()}>やめる</Button>
+        <Button variant="ghost" onClick={cancel} disabled={busy}>やめる</Button>
       </span>
     </span>
   )
