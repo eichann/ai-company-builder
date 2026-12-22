@@ -11,12 +11,12 @@
  * plugin's operations the step declares, and the connector roles it declares).
  */
 import { AI_TURN_START_LINE } from '../automatic-start'
-import { PLUGIN_ID_RE } from '../../../shared/core/plugin-declaration'
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { ONTOLOGY_NAME_RE as STEP_NAME_RE } from '../../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { automaticStepCeiling, stepRunMayWrite, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { pluginRunStepName } from '../../../shared/core/plugin-run-step-name'
 import { parseProcedurePin } from '../../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugin-declaration'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
@@ -25,12 +25,11 @@ import type { AiTurnCandidate } from './types'
 export { parseProcedurePin }
 export type { PluginStepOnRecord, PluginStepProcedurePin }
 
-/** `<pluginId>__<step>`: a plugin id has no `_`, a step name no `-`; at most 40 characters (the server's run step). */
+/** `<pluginId>__<step>`: a plugin id has no `_`, a step name no `-`; at most `AI_RUN_STEP_MAX` characters (`pluginRunStepName`, the core's one copy). */
 export type PluginRunStep = `${string}__${string}`
 
 export function pluginRunStep(pluginId: string, step: string): PluginRunStep | null {
-  const name = `${pluginId}__${step}`
-  return PLUGIN_ID_RE.test(pluginId) && STEP_NAME_RE.test(step) && name.length <= 40 ? name as PluginRunStep : null
+  return pluginRunStepName(pluginId, step) as PluginRunStep | null
 }
 
 export function isPluginRunStep(value: unknown): value is PluginRunStep {

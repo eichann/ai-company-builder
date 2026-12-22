@@ -1187,6 +1187,8 @@ export interface RecordTools {
    * with the turn's token (the member's permissions). Null: not readable, offline, malformed.
    */
   readDroppedRecord(recordId: string, consultations?: readonly string[]): Promise<string | null>
+  /** A record the plugin screen on view names (screen-context.ts): only the names of the fields the member reads; null: not readable. */
+  readScreenRecord(recordId: string): Promise<{ fields: string[] } | null>
 }
 
 /**
@@ -1352,6 +1354,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     readTask,
     linkNewFile,
     readDroppedRecord,
+    readScreenRecord,
     async execute(name, input) {
       const extra = owner.get(name)
       if (extra) return extra.execute(name, input)
@@ -1550,6 +1553,18 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       const detail = await access.call('GET', `/item/${enc(recordId)}`, undefined, signal) as (RecordDetail & { people?: Record<string, string> }) | undefined
       if (!detail?.record || typeof detail.record.id !== 'string' || !Array.isArray(detail.links)) return null
       return droppedRecordSummary(detail, new Map(types.map(t => [t.name, t])), consultations)
+    } catch {
+      return null
+    }
+  }
+
+  async function readScreenRecord(recordId: string): Promise<{ fields: string[] } | null> {
+    if (!RECORD_ID_RE.test(recordId)) return null
+    try {
+      const detail = await access.call('GET', `/item/${enc(recordId)}`, undefined, signal) as RecordDetail | undefined
+      const fields = detail?.record?.fields
+      if (!detail?.record || detail.record.id !== recordId || !fields || typeof fields !== 'object' || Array.isArray(fields)) return null
+      return { fields: Object.keys(fields) }
     } catch {
       return null
     }

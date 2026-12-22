@@ -1623,11 +1623,20 @@ describe('the run\'s promise (agent-browser.md "The run\'s promise")', () => {
     expect(() => conn.prepare('DELETE FROM browser_frame_promises').run()).toThrow(/kept as made/)
   })
 
-  it('a run without a promise (an older app) is permitted as before; an AI-written plan carries no promise fields', async () => {
+  it('a run of a Skill that declares what a write may carry is never permitted without a promise (an app that sends none is stopped); an AI-written plan carries no promise fields', async () => {
     const run = await openBound('pre_approved', null)
-    expect(value(await frames.permit(alice, run.runId, { frame: 1, request: FITS[1] }, PC)).frame).toBe(1)
-    value(report(run.runId, 1, 'done'))
+    // Nothing is taken: the frame's unit stays, and no write is recorded.
+    expect(code(await frames.permit(alice, run.runId, { frame: 1, request: FITS[1] }, PC))).toBe('BROWSER_PROMISE_REQUIRED')
+    expect(code(await frames.permit(alice, run.runId, { frame: 2, request: NOTE('7').request }, PC))).toBe('BROWSER_PROMISE_REQUIRED')
+    expect(used(run.runId)).toEqual([0, 0])
     value(frames.end(alice, run.runId))
+    // A Skill that declares neither body nor bind has nothing to check: permitted as before.
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1 }\n`)
+    await approveSkill('pre_approved')
+    const plain = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(value(await frames.permit(alice, plain.runId, { frame: 1, request: FITS[1] }, PC)).frame).toBe(1)
+    value(report(plain.runId, 1, 'done'))
+    value(frames.end(alice, plain.runId))
     const plan = { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1, body: ['a'], bind: { a: '名前' } }] }
     const ad = value(await frames.start(alice, { plan }, PC))
     expect(ad.frames[0]).not.toHaveProperty('bind')
@@ -1707,5 +1716,23 @@ describe('sent is not done (agent-browser.md "Sent is not done")', () => {
     value(frames.end(alice, run.runId))
     const next = value(await frames.start(alice, { plan: adhoc }, PC))
     expect(next.doubts).toEqual([])
+  })
+})
+
+describe('a Skill whose write the person sends from ACB (confirm: person, browser design 12-22 §2)', () => {
+  const personYaml = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
+
+  it('may be approved, but never starts a run on this server (closed until the held-write confirmation exists)', async () => {
+    for (const mode of ['per_run', 'pre_approved'] as const) {
+      put(personYaml)
+      await approveSkill(mode)
+      const r = await frames.start(alice, { skill: SKILL }, PC)
+      expect(code(r)).toBe('BROWSER_SKILL_PERSON_PRESS_NOT_YET')
+    }
+  })
+
+  it('an AI-written plan cannot ask for it', async () => {
+    const plan = { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1, body: ['title'], bind: { title: '名前' }, confirm: 'person' }] }
+    expect(code(await frames.start(alice, { plan }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
   })
 })

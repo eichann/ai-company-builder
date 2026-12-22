@@ -13,7 +13,7 @@
  * of a verified package are served (`electron/features/plugins/protocol.ts`).
  */
 import { isPluginPackagePath, PLUGIN_PACKAGE_DIR_RE } from '../../shared/core/plugin-package-paths'
-import { APP_BRIDGE_VERSION, BRIDGE_ERROR, parseBridgeCall, type BridgeCall, type PluginBridgeAnswer } from './plugin-bridge-ops'
+import { APP_BRIDGE_VERSION, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall, type BridgeCall, type PluginBridgeAnswer } from './plugin-bridge-ops'
 
 export const PLUGIN_SCHEME = 'acb-plugin'
 const PREFIX = `${PLUGIN_SCHEME}://`
@@ -112,15 +112,16 @@ export function pluginFrameNavigationAllowed(frameUrl: string | undefined | null
  * else of the core screen reaches the frame.
  */
 export type BridgeFrameContext =
-  | { slot: 'tab' }
+  /** `recordId`: the tab was opened at a record (an inbox notice of the AI's changes); the screen may show it first. */
+  | { slot: 'tab'; recordId?: string }
   | { slot: 'record_section'; recordId: string }
   | { slot: 'file_action'; path: string; isFolder: boolean }
 
 /** The message the core app posts to the frame once, with the port. */
 export const BRIDGE_HELLO_TYPE = 'acb-bridge'
-export interface BridgeHello { type: typeof BRIDGE_HELLO_TYPE; bridge: number; context?: BridgeFrameContext }
+export interface BridgeHello { type: typeof BRIDGE_HELLO_TYPE; bridge: number; appOps: readonly string[]; context?: BridgeFrameContext }
 export const bridgeHello = (context?: BridgeFrameContext): BridgeHello =>
-  ({ type: BRIDGE_HELLO_TYPE, bridge: APP_BRIDGE_VERSION, ...(context ? { context } : {}) })
+  ({ type: BRIDGE_HELLO_TYPE, bridge: APP_BRIDGE_VERSION, appOps: BRIDGE_LOCAL_OPS, ...(context ? { context } : {}) })
 
 /** The caller's id of a call (echoed in the answer). */
 export type BridgeCallId = string | number
