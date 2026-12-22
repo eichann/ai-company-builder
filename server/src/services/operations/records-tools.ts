@@ -11,7 +11,7 @@ import type { PluginManifest } from '../../../shared/core/plugins'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { offeringOnly, shownRulesOnly } from '../../../shared/core/type-rules'
 import { shownUniqueOnly } from '../../../shared/core/type-create'
-import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
+import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
@@ -23,20 +23,20 @@ import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { createRunsTools, type RunsDeps } from './runs-tools'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
 import { refused, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type ToolsOf } from './operation'
+import type { TextSealer } from '../../ports/sealed-text'
 
-/** How many changed records one `records.changes` answer holds. */
+/** About how many changed records one `changes.since` answer holds (a step of the read may add some more). */
 export const CHANGES_PAGE = 200
-const CURSOR_SEP = '~'
-const cursorText = (c: { at: string; id: string }) => `${c.at}${CURSOR_SEP}${c.id}`
-/** A cursor this server gave: an ISO time and a record id (or none, for a first call's). */
-function cursorOf(text: string): { at: string; id: string } | null {
-  const at = text.indexOf(CURSOR_SEP)
-  if (at < 0) return null
-  const c = { at: text.slice(0, at), id: text.slice(at + 1) }
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(c.at) && (c.id === '' || RECORD_ID_RE.test(c.id)) ? c : null
-}
+/** The delivery number inside a cursor this server sealed (decimal digits). */
+const seqOf = (text: string | null): number | null => (text !== null && /^(0|[1-9]\d{0,14})$/.test(text) ? Number(text) : null)
 
 export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
+  /**
+   * Seals `changes.since`'s cursor (ports/sealed-text.ts): the ledger's numbers count every change of the company,
+   * the hidden ones too, so a screen never sees one nor makes one up; and a cursor given to one member, plugin and
+   * type does not open for another.
+   */
+  cursors: TextSealer
   /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
   listedNow: (companyId: string, pluginId: string, version: string, fingerprint: string) => boolean
   records: {
@@ -46,8 +46,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
      * `detailNow`, second authorization review #3): a frame never gets what was read before a revocation.
      */
     get(member: Member, recordId: string): Outcome<RecordDetail>
-    /** Those of them changed (values, state, title, place) at or after `since` (records.ts `changedSince`). */
-    changedSince(member: Member, body: unknown, since: string): Outcome<{ records: RecordSummary[]; complete: boolean }>
+    /** Which records of a type the member reads changed after a delivery number (records.ts `changesAfter`). */
+    changesAfter(member: Member, type: string, afterSeq: number | null, want: number): Outcome<{ records: RecordSummary[]; cursor: number; more: boolean }>
     /** Every record of a query the member reads now, not a page, for a count or a sum (records.ts `queryAll`). */
     all(member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }>
     /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
@@ -253,26 +253,18 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const { companyId, userId } = caller.member
       return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, plugin.id, r, userId)) })
     },
-    // What changed after the cursor, ids and versions only: the screen reads again what it needs (records.get). Ordered by
-    // (time, id) and taken strictly after the cursor's pair, so two changes of one instant across a page's edge are
-    // each told once and none is missed.
+    // What changed after the cursor, ids and versions only: the screen reads again what it needs (records.get). The
+    // cursor is the ledger's delivery number, given in the order changes are written: one written later is never
+    // numbered before one already told, whatever its time.
     changes(body) {
       if (!plugin.types.has(body.type)) return refused()
-      const from = body.cursor === undefined ? { at: deps.now(), id: '' } : cursorOf(body.cursor)
-      if (from === null) return refused()
-      if (body.cursor === undefined) return ok({ changed: [], cursor: cursorText(from), more: false })
-      const r = deps.records.changedSince(caller.member, { type: body.type }, from.at)
+      const context = `${caller.member.companyId}\n${plugin.id}\n${caller.member.userId}\n${body.type}`
+      const after = body.cursor === undefined ? null : seqOf(deps.cursors.open(body.cursor, context))
+      if (body.cursor !== undefined && after === null) return refused()
+      const r = deps.records.changesAfter(caller.member, body.type, after, CHANGES_PAGE)
       if (!r.ok) return r
-      const after = r.value.records
-        .filter(x => x.updatedAt > from.at || (x.updatedAt === from.at && x.id > from.id))
-        .sort((a, b) => (a.updatedAt < b.updatedAt ? -1 : a.updatedAt > b.updatedAt ? 1 : a.id < b.id ? -1 : 1))
-      const page = after.slice(0, CHANGES_PAGE)
-      const last = page.at(-1)
-      return ok({
-        changed: page.map(x => ({ id: x.id, type: x.type, version: x.version })),
-        cursor: cursorText(last ? { at: last.updatedAt, id: last.id } : from),
-        more: after.length > CHANGES_PAGE || !r.value.complete,
-      })
+      const cursor = deps.cursors.seal(String(r.value.cursor), context)
+      return ok({ changed: r.value.records.map(x => ({ id: x.id, type: x.type, version: x.version })), cursor, more: r.value.more })
     },
   }
   const act: DeclaredActionTools = {

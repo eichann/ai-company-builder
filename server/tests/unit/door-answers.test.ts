@@ -70,6 +70,11 @@ function world() {
     // The grant can end right after a check of it (before the next await resolves): only a check with no await
     // between it and the read sees that.
     listedNow: () => { const now = state.listed; if (state.endGrantAfterCheck) queueMicrotask(() => { state.listed = false }); return now },
+    // Sealing as plain text that says to whom it was given (adapters/sealed-text.ts is the real one, tested on its own).
+    cursors: {
+      seal: (plain, context) => `${plain}@${context.split('\n').join('/')}`,
+      open: (sealed, context) => (sealed.endsWith(`@${context.split('\n').join('/')}`) ? sealed.slice(0, sealed.lastIndexOf('@')) : null),
+    },
     shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifest(v) } } : null) } as never,
     records: {
       query: (_m, body) => {
@@ -88,10 +93,11 @@ function world() {
         const rows = [...records.values()].filter(r => r.type === b.type && Object.entries(b.fields ?? {}).every(([f, c]) => !c.in || c.in.includes(String(r.fields[f]))))
         return { ok: true, value: { records: rows, complete: true } }
       },
-      changedSince: (_m, body, since) => {
+      // The ledger's numbers: 7 now; after 3, the two deals (the core's reading of the ledger is tested on the real one).
+      changesAfter: (_m, type, afterSeq) => {
         fresh('changes')
-        const b = body as { type: string }
-        return { ok: true, value: { records: [...records.values()].filter(r => r.type === b.type && r.updatedAt >= since), complete: true } }
+        if (afterSeq === null) return { ok: true, value: { records: [], cursor: 7, more: false } }
+        return { ok: true, value: { records: [...records.values()].filter(r => r.type === type), cursor: 7, more: afterSeq < 3 } }
       },
       typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : null),
     },
@@ -182,10 +188,14 @@ const CALLS: Record<string, Call> = {
   'approval request on the old version (whole card)': { via: 'bridge', version: '0.9.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: {} } },
   'approval request, the member removed meanwhile': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_update', input: {} }, before: s => { s.demoteOnWrite = true } },
   'changes, first call (only where to start)': { via: 'bridge', op: 'changes.since', args: { type: 'deal' } },
-  'changes since a cursor': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: '2026-12-19T00:00:00.000Z~' } },
-  'changes of a type not handed': { via: 'bridge', op: 'changes.since', args: { type: 'memo', cursor: '2026-12-19T00:00:00.000Z~' } },
-  'changes with a cursor not given by the server': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: 'yesterday' } },
-  'changes on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'changes.since', args: { type: 'deal', cursor: '2026-12-19T00:00:00.000Z~' } },
+  'changes since a cursor': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-me/deal' } },
+  'changes, more left': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: '1@co/p/u-me/deal' } },
+  'changes of a type not handed': { via: 'bridge', op: 'changes.since', args: { type: 'memo', cursor: '3@co/p/u-me/memo' } },
+  'changes with a cursor given for another type': { via: 'bridge', op: 'changes.since', args: { type: 'task', cursor: '3@co/p/u-me/deal' } },
+  'changes with a cursor given to another person': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-other/deal' } },
+  'changes with a cursor not sealed': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: '3' } },
+  'changes with a cursor not given by the server': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: '2026-12-19T00:00:00.000Z~' } },
+  'changes on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-me/deal' } },
   'a work through the bridge': { via: 'bridge', op: 'works.list', args: {} },
   'an unknown op': { via: 'bridge', op: 'records.delete', args: { recordId: 'deal-000001' } },
   'the grant ended right after it was checked': { via: 'bridge', op: 'records.get', args: { recordId: 'deal-000001' }, before: s => { s.endGrantAfterCheck = true } },
@@ -255,33 +265,3 @@ describe('決まりの断りは、画面に渡した欄の決まりだけを言�
   })
 })
 
-describe('changes.since: every change after the cursor is told once, none missed', () => {
-  it('changes of one instant split across a page edge, and one written later at that same instant, are each told once', async () => {
-    const w = world()
-    const AT = '2026-12-20T05:00:00.000Z'
-    // Kept in no order (newest id first): the answer orders them itself.
-    for (let i = 249; i >= 0; i--) w.records.set(`deal-1${String(i).padStart(5, '0')}`, { ...rec(`deal-1${String(i).padStart(5, '0')}`, 'deal', { stage: 'a' }), updatedAt: AT })
-    const ask = async (cursor: string) => {
-      const r = await w.door.bridge(w.me, { pluginId: 'p', version: '1.0.0', op: 'changes.since', args: { type: 'deal', cursor } })
-      expect(r.ok, JSON.stringify(r)).toBe(true)
-      return (r as { value: { value: { changed: Array<{ id: string }>; cursor: string; more: boolean } } }).value.value
-    }
-    const told: string[] = []
-    let cursor = '2026-12-20T04:00:00.000Z~'
-    for (let more = true, n = 0; more && n < 10; n++) {
-      const a = await ask(cursor)
-      if (n === 0) expect([a.changed.length, a.more]).toEqual([200, true])
-      told.push(...a.changed.map(c => c.id))
-      cursor = a.cursor
-      more = a.more
-    }
-    // A change at the very instant the last page ended, to a record whose id sorts after the cursor's.
-    w.records.set('deal-199999', { ...rec('deal-199999', 'deal', { stage: 'b' }), updatedAt: AT })
-    const next = await ask(cursor)
-    told.push(...next.changed.map(c => c.id))
-    expect(new Set(told).size).toBe(told.length)
-    expect(told.filter(id => id.startsWith('deal-1')).sort()).toEqual([...w.records.values()].filter(r => r.id.startsWith('deal-1')).map(r => r.id).sort())
-    // Nothing new: the same cursor back, nothing told.
-    expect(await ask(next.cursor)).toEqual({ changed: [], cursor: next.cursor, more: false })
-  })
-})

@@ -234,27 +234,17 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   },
   // A run of a person's step is the person's consultation in the app (the door only lets it start); the kit has none to
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
-  // Ordered by (time, id) and taken strictly after the cursor's pair, as the server does (records-tools.ts `changes`).
+  // The cursor holds the write's number in the order writes were made (the server's ledger delivery numbers). The
+  // server seals it (a screen sees no number and cannot make one up, and one given for another type does not open);
+  // the kit marks it with the type only, so a screen that builds or reuses one is refused here too.
   'changes.since': (ctx, a) => {
     if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => k !== 'type' && k !== 'cursor')) return refused()
-    const parse = (c: unknown): { at: string; id: string } | null => {
-      if (typeof c !== 'string') return null
-      const i = c.indexOf('~')
-      return i > 0 && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(c.slice(0, i)) ? { at: c.slice(0, i), id: c.slice(i + 1) } : null
-    }
-    const from = a.cursor === undefined ? { at: ctx.world.now(), id: '' } : parse(a.cursor)
-    if (from === null) return refused()
-    const text = (c: { at: string; id: string }) => `${c.at}~${c.id}`
-    if (a.cursor === undefined) return { ok: true, value: { status: 200, value: { changed: [], cursor: text(from), more: false } } }
-    const r = ctx.world.all(ctx.member, { type: a.type })
+    const marked = `kit-cursor:${a.type}:`
+    const seq = a.cursor === undefined ? null : typeof a.cursor === 'string' && a.cursor.startsWith(marked) && /^(0|[1-9]\d{0,14})$/.test(a.cursor.slice(marked.length)) ? Number(a.cursor.slice(marked.length)) : undefined
+    if (seq === undefined) return refused()
+    const r = ctx.world.changesAfter(ctx.member, a.type, seq, CHANGES_PAGE)
     if (!r.ok) return r
-    const after = r.value.records.filter(x => x.updatedAt > from.at || (x.updatedAt === from.at && x.id > from.id))
-      .sort((x, y) => (x.updatedAt < y.updatedAt ? -1 : x.updatedAt > y.updatedAt ? 1 : x.id < y.id ? -1 : 1))
-    const page = after.slice(0, CHANGES_PAGE)
-    const last = page.at(-1)
-    return { ok: true, value: { status: 200, value: {
-      changed: page.map(x => ({ id: x.id, type: x.type, version: x.version })), cursor: text(last ? { at: last.updatedAt, id: last.id } : from), more: after.length > CHANGES_PAGE,
-    } } }
+    return { ok: true, value: { status: 200, value: { changed: r.value.records.map(x => ({ id: x.id, type: x.type, version: x.version })), cursor: `${marked}${r.value.cursor}`, more: r.value.more } } }
   },
   'runs.start': () => refused(),
   'runs.list': () => refused(),

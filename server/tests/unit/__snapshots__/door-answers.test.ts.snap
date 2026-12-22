@@ -310,7 +310,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "version": 1,
           },
         ],
-        "cursor": "2026-12-20T00:00:00.000Z~deal-000002",
+        "cursor": "7@co/p/u-me/deal",
         "more": false,
       },
     },
@@ -319,7 +319,49 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
 }
 `;
 
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor given for another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor given to another person 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
 exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor not given by the server 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor not sealed 1`] = `
 {
   "answer": {
     "body": {
@@ -341,8 +383,36 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
       "status": 200,
       "value": {
         "changed": [],
-        "cursor": "2026-12-21T00:00:00.000Z~",
+        "cursor": "7@co/p/u-me/deal",
         "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes, more left 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "changed": [
+          {
+            "id": "deal-000001",
+            "type": "deal",
+            "version": 1,
+          },
+          {
+            "id": "deal-000002",
+            "type": "deal",
+            "version": 1,
+          },
+        ],
+        "cursor": "7@co/p/u-me/deal",
+        "more": true,
       },
     },
   },

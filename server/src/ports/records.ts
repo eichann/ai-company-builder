@@ -136,8 +136,6 @@ export interface RecordCandidateFilter {
   finishedSince?: { since: string; finals: Array<{ type: string; state: string }> }
   /** Its state last changed at or after this instant (`record_state.updated_at`, compared as stored). */
   changedSince?: string
-  /** Anything of it changed at or after this instant: its state row or the record row (title, place, audience). */
-  anyChangeSince?: string
   /** An outgoing record link `name` holds `id`. */
   link?: { name: string; id: string }
   /**
@@ -484,4 +482,9 @@ export interface RecordLedgerReader {
    * `{ seq }` (null when that row has none: written before delivery numbers), or null when there is no such row.
    */
   firstSeq(recordId: string, state: string | null): { seq: number | null } | null
+  /**
+   * Read only: the records of `type` with a row whose delivery number is in (`afterSeq`, `upToSeq`], each with its
+   * newest such number, in delivery order, at most `limit` rows read (a reader's 「前に見たときから変わった物」).
+   */
+  changedOfType(type: string, afterSeq: number, upToSeq: number, limit: number): Array<{ recordId: string; seq: number }>
 }
