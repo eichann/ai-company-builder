@@ -169,7 +169,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | 操作 | 引数 | できること |
 |---|---|---|
 | `screen.context` | `{ recordId?, fields?, selected? }`（欄は名前だけ 40 まで、選んだ記録は 50 まで） | いま見せている記録・見えている欄の名前・選んでいる記録を、横の「AIへの相談」に伝える。値は渡しません（AI が本人の権利で読み直します）。答えはいつも `{ accepted: true }` |
-| `consult.events` | `{ after, version: 2 }` | 横の相談の AI が、この画面に出した印（`consult_show`、形 `acb_marks`：記録・欄の名前・`look` / `check` / `changed`）を、`after` より後の分だけ受け取る。問いと答えの文は来ません。答えは `{ events, retryAfterMs }` |
+| `consult.events` | `{ after, version: 2 }` | 横の相談の AI が、この画面に出した印（`consult_show`、形 `acb_marks`：記録・欄の名前・`look` / `check` / `changed`）と、AI が変えた記録（`consult_changed`、`recordIds`：画面が伝えた記録だけ。読み直す合図）を、`after` より後の分だけ受け取る。問いと答えの文は来ません。答えは `{ events, retryAfterMs }` |
 
 ## 画面に渡す型と欄（hands）
 

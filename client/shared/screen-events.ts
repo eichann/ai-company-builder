@@ -1,6 +1,7 @@
 /**
  * The consultation's AI and the plugin screen on view (係 C2; run-event contract version 2, #1386): the AI puts a mark
- * on the screen's fields (`consult_show` with the core's shape `acb_marks`); the screen reads it with `consult.events`.
+ * on the screen's fields (`consult_show` with the core's shape `acb_marks`), and says which of the records the screen
+ * shows it has just changed (`consult_changed`: read them again); the screen reads both with `consult.events`.
  * Never the question or the answer, never a value, never free text: a mark is a record id, field names and one of three
  * fixed kinds. Pure: main decides a mark (`markFor`), the renderer and the bridge read what travels.
  */
@@ -16,8 +17,12 @@ export type ScreenMarkKind = typeof SCREEN_MARKS[number]
 export const SCREEN_MARK_MAX_FIELDS = 20
 
 export interface ScreenMark { recordId: string; fields: string[]; mark: ScreenMarkKind }
+/** The most records one `consult_changed` names: the screen's own record and its selected ones (screen-context.ts). */
+export const SCREEN_CHANGED_MAX = 11
 /** What travels from main to the renderer, and (with `seq`) to the screen. */
-export interface ScreenEvent { kind: 'consult_show'; consultId: string; shape: typeof MARKS_SHAPE; data: ScreenMark }
+export type ScreenEvent =
+  | { kind: 'consult_show'; consultId: string; shape: typeof MARKS_SHAPE; data: ScreenMark }
+  | { kind: 'consult_changed'; consultId: string; recordIds: string[] }
 
 const CONSULT_ID_RE = /^consult-[a-z0-9-]{8,64}$/
 const isNames = (v: unknown, max: number): v is string[] =>
@@ -32,14 +37,21 @@ export function readMarkInput(v: unknown): ScreenMark | null {
 
 /** A streamed part's data, exactly (the renderer trusts nothing of the stream's shape). */
 export function readScreenEvent(v: unknown): ScreenEvent | null {
-  if (!isObj(v) || v.kind !== 'consult_show' || v.shape !== MARKS_SHAPE || typeof v.consultId !== 'string' || !CONSULT_ID_RE.test(v.consultId)) return null
+  if (!isObj(v) || typeof v.consultId !== 'string' || !CONSULT_ID_RE.test(v.consultId)) return null
+  if (v.kind === 'consult_changed') {
+    if (Object.keys(v).some(k => !['kind', 'consultId', 'recordIds'].includes(k))) return null
+    const ids = v.recordIds
+    return Array.isArray(ids) && ids.length >= 1 && ids.length <= SCREEN_CHANGED_MAX && ids.every(isRecordId)
+      ? { kind: 'consult_changed', consultId: v.consultId, recordIds: [...new Set(ids as string[])] } : null
+  }
+  if (v.kind !== 'consult_show' || v.shape !== MARKS_SHAPE) return null
   if (Object.keys(v).some(k => !['kind', 'consultId', 'shape', 'data'].includes(k))) return null
   const data = readMarkInput(v.data)
   return data ? { kind: 'consult_show', consultId: v.consultId, shape: MARKS_SHAPE, data } : null
 }
 
-/** A record's field names as one reader reads it now; null: not readable. */
-export type FieldsRead = (recordId: string) => Promise<{ fields: readonly string[] } | null>
+/** A record's field names (and its version, when the answer has one) as one reader reads it now; null: not readable. */
+export type FieldsRead = (recordId: string) => Promise<{ fields: readonly string[]; version?: number } | null>
 
 /**
  * A mark the AI asked for, as it may reach the screen; or why not (told to the AI). The record must be one the screen
@@ -66,8 +78,23 @@ export function readConsultEventsArgs(v: unknown): { after: number; version: num
 }
 
 /** The field names of a record answer (`{ record: { id, fields } }`) for this id; null: not that record, or no answer. */
-export function fieldsOfRecordAnswer(answer: unknown, recordId: string): { fields: string[] } | null {
+export function fieldsOfRecordAnswer(answer: unknown, recordId: string): { fields: string[]; version?: number } | null {
   const record = isObj(answer) && isObj(answer.record) ? answer.record : null
   if (!record || record.id !== recordId || !isObj(record.fields)) return null
-  return { fields: Object.keys(record.fields) }
+  return { fields: Object.keys(record.fields), ...(Number.isSafeInteger(record.version) ? { version: record.version as number } : {}) }
+}
+
+/**
+ * Which of the records the screen said a write of the AI changed: those whose version (the plugin's read) is another
+ * after the write than before, and that the member and the plugin both still read. Never a record the screen did not say.
+ */
+export async function changedBy<T>(write: () => Promise<T>, said: { recordId: string | null; selected: readonly string[] }, member: FieldsRead, plugin: FieldsRead): Promise<{ result: T; changed: string[] }> {
+  const ids = [...new Set([...(said.recordId ? [said.recordId] : []), ...said.selected])].slice(0, SCREEN_CHANGED_MAX)
+  const versions = () => Promise.all(ids.map(id => plugin(id).then(r => r?.version, () => undefined)))
+  const before = await versions()
+  const result = await write()
+  const after = await versions()
+  const moved = ids.filter((_, i) => before[i] !== undefined && after[i] !== undefined && before[i] !== after[i])
+  const seen = await Promise.all(moved.map(id => member(id).then(r => r !== null, () => false)))
+  return { result, changed: moved.filter((_, i) => seen[i]) }
 }

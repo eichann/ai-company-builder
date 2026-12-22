@@ -4,7 +4,8 @@
  *   One entry per frame, for that frame's life only; the consultation takes the latest of a frame on view now in the
  *   company it is in (a left tab's frame stays mounted, hidden, after another tab is chosen: `onView`). Names and ids
  *   only: main reads them again with the member's rights before the AI is told (electron/chat-server.ts).
- * - the marks the consultation's AI puts on that screen (`consult.events`, shared/screen-events.ts): kept for the frame
+ * - the marks the consultation's AI puts on that screen, and which of its records the AI changed (`consult.events`,
+ *   shared/screen-events.ts): kept for the frame
  *   the message was sent with, only while it is on view and only for the records it said; gone with the frame.
  */
 import type { BridgeScreenContext } from '../../../shared/plugin-bridge-ops'
@@ -58,7 +59,13 @@ export function screenNow(companyId: string | undefined): ScreenNow | null {
 export function screenEventArrived(frame: symbol | null, companyId: string | undefined, event: ScreenEvent): boolean {
   const e = frame ? said.get(frame) : undefined
   if (!frame || !e || e.companyId !== companyId || !onViewNow(e)) return false
-  if (event.data.recordId !== e.context.recordId && !e.context.selected.includes(event.data.recordId)) return false
+  const says = (id: string) => id === e.context.recordId || e.context.selected.includes(id)
+  if (event.kind === 'consult_show' && !says(event.data.recordId)) return false
+  if (event.kind === 'consult_changed') {
+    const ids = event.recordIds.filter(says)
+    if (ids.length === 0) return false
+    event = { ...event, recordIds: ids }
+  }
   // Numbered per frame: a screen learns nothing from the numbers of another frame's marks.
   const kept = events.get(frame) ?? { next: 0, list: [] }
   kept.next++

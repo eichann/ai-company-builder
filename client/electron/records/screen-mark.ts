@@ -5,7 +5,7 @@
  * transient part of the reply, never stored, never with a value or free text.
  */
 import { z } from 'zod'
-import { SCREEN_MARKS, SCREEN_MARK_MAX_FIELDS, MARKS_SHAPE, markFor, type FieldsRead, type ScreenEvent } from '../../shared/screen-events'
+import { SCREEN_MARKS, SCREEN_MARK_MAX_FIELDS, MARKS_SHAPE, changedBy, markFor, type FieldsRead, type ScreenEvent } from '../../shared/screen-events'
 import { recordToolDisplay } from '../../shared/acb-tool-displays'
 import type { RecordToolDescriptor, RecordTools } from './tools'
 
@@ -24,6 +24,7 @@ const SPEC: RecordToolDescriptor = {
     mark: z.enum(SCREEN_MARKS),
   }),
   readOnly: true,
+  pureRead: true,
   display: recordToolDisplay(SCREEN_MARK_TOOL),
 }
 
@@ -32,7 +33,10 @@ export const isPluginRef = (v: unknown): v is { pluginId: string; version: strin
   && typeof (v as { version?: unknown }).version === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test((v as { version: string }).version)
   && Object.keys(v).length === 2
 
-/** The turn's record tools with the mark tool; the others as they were. */
+/**
+ * The turn's record tools with the mark tool; the others as they were, except that a write tool tells the screen which of
+ * the records it says it shows the write changed (`consult_changed`: the screen reads them again).
+ */
 export function withScreenMarkTool(records: RecordTools, turn: {
   said: { recordId: string | null; selected: readonly string[] }
   member: FieldsRead
@@ -45,7 +49,14 @@ export function withScreenMarkTool(records: RecordTools, turn: {
     ...records,
     specs: [...records.specs, SPEC],
     async execute(name, input) {
-      if (name !== SCREEN_MARK_TOOL) return records.execute(name, input)
+      if (name !== SCREEN_MARK_TOOL) {
+        const spec = records.specs.find(s => s.name === name)
+        // Only a tool that reads and nothing else is passed by (`readOnly` is not enough: a connector's 「取り込む」 writes).
+        if (!spec || spec.pureRead) return records.execute(name, input)
+        const { result, changed } = await changedBy(() => records.execute(name, input), turn.said, turn.member, turn.plugin)
+        if (changed.length > 0) turn.emit({ kind: 'consult_changed', consultId: turn.consultId, recordIds: changed })
+        return result
+      }
       if (marks >= SCREEN_MARKS_PER_TURN) return JSON.stringify({ error: `1回の答えで出せる印は ${SCREEN_MARKS_PER_TURN} つまでです。` })
       const r = await markFor(input, turn.said, turn.member, turn.plugin)
       if (!r.ok) return JSON.stringify({ error: r.why })

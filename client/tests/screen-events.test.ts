@@ -60,6 +60,39 @@ test('the mark tool emits only a decided mark, as a fixed answer; every other to
   assert.ok(tools.specs.find(s => s.name === SCREEN_MARK_TOOL)!.schema instanceof z.ZodObject)
 })
 
+test('a write of the AI tells the screen which of its records changed (consult_changed): only those it said, both still read', async () => {
+  const emitted: ScreenEvent[] = []
+  const version: Record<string, number> = { [DEAL]: 3, [OTHER]: 7, 'deal-hidden1': 1 }
+  const versioned = (who: Record<string, boolean>) => async (id: string) => (who[id] ? { fields: ['amount'], version: version[id] } : null)
+  const spec = (name: string, pureRead?: true) => ({ name, pureRead }) as unknown as RecordTools['specs'][number]
+  const base = {
+    specs: [spec('records_act'), spec('records_query', true)],
+    execute: async (name: string) => { if (name === 'records_act') { version[DEAL]++; version['deal-hidden1']++ } return `ran ${name}` },
+    close: async () => {}, instructions: '',
+  } as unknown as RecordTools
+  const both = { [DEAL]: true, [OTHER]: true, 'deal-hidden1': true }
+  const tools = withScreenMarkTool(base, { said, member: versioned(both), plugin: versioned(both), consultId: 'consult-0123abcd', emit: e => { emitted.push(e) } })
+  assert.equal(await tools.execute('records_act', {}), 'ran records_act')
+  // DEAL moved; OTHER did not; deal-hidden1 moved but the screen never said it.
+  assert.deepEqual(emitted, [{ kind: 'consult_changed', consultId: 'consult-0123abcd', recordIds: [DEAL] }])
+  await tools.execute('records_query', {})
+  assert.equal(emitted.length, 1, 'a pure read tells nothing')
+  // A record the member no longer reads after the write is not named.
+  const gone = withScreenMarkTool(base, { said, member: versioned({ [OTHER]: true }), plugin: versioned(both), consultId: 'consult-0123abcd', emit: e => { emitted.push(e) } })
+  await gone.execute('records_act', {})
+  assert.equal(emitted.length, 1)
+  // What travels is read exactly; the store keeps only the ids the frame said.
+  const changed: ScreenEvent = { kind: 'consult_changed', consultId: 'consult-0123abcd', recordIds: [DEAL] }
+  assert.deepEqual(readScreenEvent(changed), changed)
+  for (const bad of [{ ...changed, recordIds: [] }, { ...changed, recordIds: ['x'] }, { ...changed, note: 'x' }, { ...changed, recordIds: Array(12).fill(DEAL) }]) assert.equal(readScreenEvent(bad), null, JSON.stringify(bad))
+  const f = Symbol('changed')
+  screenSaid(f, { companyId: 'c1', via: { pluginId: 'sales', version: '1.0.0' }, context: { recordId: DEAL, fields: [], selected: [] }, onView: () => true })
+  assert.equal(screenEventArrived(f, 'c1', { ...changed, recordIds: [OTHER] }), false)
+  assert.equal(screenEventArrived(f, 'c1', { ...changed, recordIds: [DEAL, OTHER] }), true)
+  assert.deepEqual(screenEventsAfter(f, 0).map(e => e.kind === 'consult_changed' ? e.recordIds : null), [[DEAL]])
+  screenGone(f)
+})
+
 test('a mark goes back only to the frame the message was sent with, while it is on view, for a record it said; gone with it', () => {
   const via = { pluginId: 'sales', version: '1.0.0' }
   let shown = true
