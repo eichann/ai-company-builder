@@ -18,6 +18,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { syncParts } from './parts'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO = resolve(KIT, '..')
@@ -177,6 +178,8 @@ export async function buildUi(versionDir: string): Promise<Built> {
   return { files, manifest, problems }
 }
 
+/** The kit's files every built page loads (`page`); `writeUi` places them when the package has none. */
+const PAGE_PARTS = ['acb-tokens.css', 'acb-bridge.js']
 const page = (entry: string) => `<!doctype html>
 <html lang="ja">
 <head>
@@ -245,6 +248,13 @@ export async function writeUi(versionDir: string): Promise<{ written: string[]; 
     const written = [...built.files.keys()]
     for (const entry of entriesOf(versionDir)) {
       if (!existsSync(join(ui, `${entry}.html`))) { writeFileSync(join(ui, `${entry}.html`), page(entry)); written.push(`${entry}.html`) }
+    }
+    // The page loads the kit's bridge and tokens: a package made without `create` has none, and the screen would stay blank.
+    if (PAGE_PARTS.some(name => !existsSync(join(ui, name)))) {
+      // `rest`: a part the writer changed stays as it is; the missing ones are added around it.
+      const parts = syncParts(resolve(versionDir), { rest: true })
+      if (parts.problems.length) return { written, problems: parts.problems.map(message => ({ where: rel(ui), message })) }
+      written.push(...parts.written.map(f => f.replace(/^ui\//, '')))
     }
     return { written, problems: [] }
   } finally {

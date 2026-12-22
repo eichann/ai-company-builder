@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { SAMPLE_DIR } from '../src/create'
+import { checkFolder } from '../src/checker'
+import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { MANIFEST, sourceDirOf, uiBuildFindings, writeUi } from '../src/ui-build'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -38,6 +39,18 @@ test('雛形の画面が組み立てられ、組み立てた ui/ はソースか
   const manifest = JSON.parse(readFileSync(join(dir, 'ui', MANIFEST), 'utf8'))
   assert.deepEqual(Object.keys(manifest.files).sort(), ['board.css', 'board.js'])
   assert.deepEqual(await uiBuildFindings(dir), [])
+})
+
+test('部品（橋とトークン）の無い包みでも、組み立てが置く。check も、読む物が無い画面を止める', async () => {
+  const dir = repo()
+  for (const name of ['acb-bridge.js', 'acb-tokens.css']) rmSync(join(dir, 'ui', name), { force: true })
+  const missing = checkFolder(dir, SAMPLE_DATA).findings.filter(f => f.rule === 'ui-file')
+  assert.ok(missing.some(f => f.where.startsWith('ui/index.html') && f.message.includes('./acb-bridge.js')))
+  assert.ok(missing.some(f => f.where.startsWith('ui/index.html') && f.message.includes('./acb-tokens.css')))
+  const r = await writeUi(dir)
+  assert.deepEqual(r.problems, [])
+  assert.ok(r.written.includes('acb-bridge.js') && r.written.includes('acb-tokens.css'))
+  assert.deepEqual(checkFolder(dir, SAMPLE_DATA).findings.filter(f => f.rule === 'ui-file'), [])
 })
 
 test('組み立てた ui/ を手で1文字でも直すと、check が「組み立て直して」と言う', async () => {

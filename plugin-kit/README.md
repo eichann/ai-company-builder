@@ -515,6 +515,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference blocks     # 使える部品�
 
 - 見本は雛形の `examples/deal-board/page.tsx`（見本の法人営業の「案件」）。写して、型・欄・操作を入れ替えます。
 - `ui/<画面>.html` が無ければ、`build-ui` が1枚書きます。その後は書き手の物で、上書きしません。`plugin.yaml` の `entry` に書きます。
+- 画面が読む橋とトークン（`ui/acb-bridge.js`・`ui/acb-tokens.css`）が無ければ、`build-ui` が置きます。画面が読むファイルが包みに無いと、check が `ui-file` で止め、`test-ui` も待たずに止まります。
 - **ソースで断る物**: 外へつなぐ（fetch・WebSocket・URL）、色や決まった段に無い値を直に書く（`#fff`・`p-[13px]`）、
   React とキットの部品・塊と自分のファイル以外の import。組み立てる前に断ります。
 - **check は組み立てません**。ソースから組み直した物と `ui/` を比べ、違えば「組み立て直して」と言います（`ui/` を手で直さない）。

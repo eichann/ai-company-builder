@@ -252,6 +252,9 @@ async function main(): Promise<number> {
       if (found && flags['no-demo']) console.log(`デモの台本は動かしません（--no-demo）: ${found}`)
       const demo = flags['no-demo'] ? null : found
       if (demo) console.log(`デモの台本も画面のテストとして動かします: ${demo}`)
+      // A page whose own files are missing never shows: said now, not after each test waits for it to time out.
+      const missing = checkFolder(pos[0], data).findings.filter(f => f.rule === 'ui-file')
+      if (missing.length) { for (const f of missing) console.error(`・ ${f.where}\n    ${f.message}`); return 1 }
       const cli = createRequire(join(KIT, 'package.json')).resolve('@playwright/test/cli')
       const r = spawnSync(process.execPath, [cli, 'test', '--config', join(KIT, 'ui-test', 'playwright.config.ts')], {
         stdio: 'inherit',
