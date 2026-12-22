@@ -1,5 +1,5 @@
 /**
- * The cells of ACB's own tab (ports/sheet-cells.ts) through the one Google client (google-client.ts), with the
+ * The cells of ACB's own tab (ports/sheet-cells.ts) through the one Google client (services/google-client.ts), with the
  * member's own Google permission — never a stored company key — so every Google switch applies (operator stop,
  * company Google off, the company's スプレッドシート off, the member's grant gone, stopped or turned off).
  *
@@ -19,7 +19,7 @@ import { fileAudience } from '../../shared/core/google-relay'
 import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/sheet-cells'
-import type { GoogleClient, GoogleResult } from './google-client'
+import type { GoogleClient, GoogleResult } from '../services/google-client'
 
 /** Pages of a permission list read at most (100 each): more is not judged (unknown). */
 const PERMISSION_PAGES = 20

@@ -1,7 +1,7 @@
 /**
  * The cells of ACB's own tab in a company spreadsheet, reached with one member's own permission
  * (services/sheet-copies.ts). The core speaks of a file, a tab (by its own id) and rows of cells; how the outside
- * spreadsheet speaks is the implementation's (services/google-sheet-cells.ts).
+ * spreadsheet speaks is the implementation's (adapters/google-sheet-cells.ts).
  */
 import type { FileAudienceVerdict } from '../../shared/core/google-relay'
 import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'

@@ -1,7 +1,7 @@
 /**
  * Unit Test: the rules a sheet copy rests on (design 「係数表のセルを書く op」 12/22 §9, owner decisions 12/23):
  * who may open the file (`fileAudience`, shared drives included), the one Drive call it adds to the client's list
- * (`driveMetadataCallAllowed`), the plugin's `sheets` declaration, and the Google cells (services/google-sheet-cells.ts)
+ * (`driveMetadataCallAllowed`), the plugin's `sheets` declaration, and the Google cells (adapters/google-sheet-cells.ts)
  * against a fake Google answering like a shared drive does.
  */
 import { describe, expect, it } from 'vitest'
@@ -10,7 +10,7 @@ import { DRIVE_OWNER_FIELDS, DRIVE_PERMISSIONS_FIELDS, GOOGLE_SCOPE, driveMetada
 import { parseSheets, sheetCell, sheetsProblems } from '../../../shared/core/plugin-sheets-declaration'
 import { parsePluginManifest } from '../../../shared/core/plugin-manifest'
 import type { TypeDefinition } from '../../../shared/core/record-types'
-import { createGoogleSheetCells } from '../../src/services/google-sheet-cells'
+import { createGoogleSheetCells } from '../../src/adapters/google-sheet-cells'
 import type { GoogleClient, GoogleRequest, GoogleResult } from '../../src/services/google-client'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
