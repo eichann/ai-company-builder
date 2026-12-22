@@ -162,6 +162,7 @@ export const BROWSER_FRAME_WORDS = {
   inDoubt: '前にこの送り先へ送った書き込みの結果が分からないままです。済んでいたかどうかを答えてから、もう一度頼んでください',
   promiseBroken: 'この書き込みは、この作業で約束した値と違うので送りません',
   promiseAsk: 'この書き込みには、この作業の約束にないものがあります。カードで本人に確かめてください',
+  promiseRequired: 'この Skill の書き込みは、作業の約束を先に決めてからでないと許可できません。ACB を新しくしてから、もう一度頼んでください',
   promiseMade: 'この作業の約束は、もう決まっています',
   promiseLate: 'この作業の約束は、最初の書き込みの前にだけ決められます',
   promiseMissing: 'この作業には約束がありません',
@@ -619,8 +620,11 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         }
         // The run's promise (agent-browser.md "The run's promise"): with one, every permit carries its check and the write
         // keeps it — a bound field with another value or missing is never permitted; anything not in it yet is asked of
-        // the person first (the app does it on the card). Nothing is taken either way. A run without one: not checked.
+        // the person first (the app does it on the card). Nothing is taken either way. A run whose frames declare what a write
+        // may carry (`body` / `bind`) is never permitted without one (an app that sends none is stopped, never trusted); a run
+        // whose frames declare nothing of it (an AI-written plan) has nothing to check.
         const promised = promiseOf(member.companyId, run.id)
+        if (!promised && r.frames(run.id).some(f => f.promise !== null)) return refuse('conflict', W.promiseRequired, { code: 'BROWSER_PROMISE_REQUIRED' })
         if (promised) {
           if (!check) return refuse('conflict', W.promiseAsk, { code: 'BROWSER_PROMISE_CHECK_MISSING' })
           const made = new Set(r.made(run.id).map(m => m.made))
