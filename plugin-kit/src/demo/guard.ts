@@ -26,14 +26,11 @@ const RESERVED_DOMAIN_RE = /(?:^|\.)(?:example\.(?:com|net|org)|example|test|inv
 
 /**
  * What only looks like a mail address: a version's file (`sales-closing@0.1.0.demo.html`, `react@18.2.0.min.js`) or a
- * retina picture (`icon@2x.png`). Only the domain side decides, and only by what no mail domain has: a first label that
- * is a version or `2x`, or a last one that is a file's extension and no top-level domain (`.md` is one, so it is not here).
+ * retina picture (`icon@2x.png`). Only the domain side decides, and only by what no mail domain has: a last label that is
+ * a file's extension and no top-level domain (`.md` is one, so it is not here).
  */
 const NOT_A_TLD_RE = /\.(?:html?|json|m?js|css|png|jpe?g|gif|svg|webp|ya?ml|tsx?|txt|pdf|map)$/i
-const notMail = (address: string): boolean => {
-  const domain = address.slice(address.lastIndexOf('@') + 1)
-  return /^\d+(?:x|\.\d+)(?:\.|$)/i.test(domain) || NOT_A_TLD_RE.test(domain)
-}
+const notMail = (address: string): boolean => NOT_A_TLD_RE.test(address.slice(address.lastIndexOf('@') + 1))
 
 export const emailsIn = (text: string): string[] => [...text.matchAll(EMAIL_RE)].map(m => m[0]).filter(e => !notMail(e))
 export const phonesIn = (text: string): string[] => [...text.matchAll(PHONE_RE)].map(m => m[0])
