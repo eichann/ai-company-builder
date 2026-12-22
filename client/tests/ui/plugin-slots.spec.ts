@@ -68,6 +68,19 @@ test('the four slots show the plugin\'s screens where it declared them, and none
   await expect(tabFrame.locator('#answer')).toHaveText('企画 3 件')
   await page.mouse.move(900, 700)
   await shot(page, 'tab')
+  // Opened from an inbox row of the AI's changes: the tab's frame starts afresh, told the record (a later app's field).
+  // One opened in another company (the member switched since) is never told to this company's frame.
+  await page.getByRole('button', { name: 'ファイル' }).click()
+  await page.getByRole('button', { name: '別の会社で記録つきで開いた' }).click()
+  await expect(tabFrame.locator('#context')).toHaveText('{"slot":"tab"}')
+  await page.getByRole('button', { name: 'ファイル' }).click()
+  await page.getByRole('button', { name: '受け箱から記録つきで開く' }).click()
+  await expect(tabFrame.locator('#context')).toHaveText('{"slot":"tab","recordId":"program_plan-abc123"}')
+  // Handed once: the app letting go of the record (the member left the tab) neither restarts the frame nor tells it again.
+  await tabFrame.locator('body').evaluate(b => b.setAttribute('data-kept', 'yes'))
+  await page.getByRole('button', { name: '記録を手放す' }).click()
+  await expect(tabFrame.locator('#context')).toHaveText('{"slot":"tab","recordId":"program_plan-abc123"}')
+  await expect(tabFrame.locator('body')).toHaveAttribute('data-kept', 'yes')
 
   // ④ The file menu: the plugin's item on a PDF, not on a spreadsheet; it opens the frame with the company path.
   await page.getByRole('button', { name: 'ファイル' }).click()
