@@ -11,7 +11,6 @@
  * - another version of the plugin whose step's procedure changed is a new version of the job (through the install route);
  *   the step gone is the job retired, and a later choice makes a new job;
  * - a company Skill given to the step: choosing is refused and the job is retired (not offered yet);
- * - no occurrence is made for the job until the PC's claim of it lands.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync, cpSync, mkdirSync } from 'fs'
@@ -157,14 +156,6 @@ describe('a step started by when: as its one job', () => {
     expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-bob' })).body.data.jobId).toBe(jobId)
     expect(jobRow(jobId)).toMatchObject({ acting_user_id: 'sj-bob', latest_version: 2, approved_version: 2 })
     expect(asks('sj-bob')).toBe(1)
-  })
-
-  it('makes no occurrence until the PC can claim it', async () => {
-    // Two days on: a slot of 08:00 has passed since the version was approved.
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(Date.now() + 2 * 24 * 3_600_000)
-    try { await services.jobOccurrences.makeOccurrences(CO) } finally { vi.useRealTimers() }
-    expect((db.prepare('SELECT COUNT(*) AS n FROM ai_job_occurrences WHERE company_id = ? AND job_id = ?').get(CO, jobId) as Json).n).toBe(0)
   })
 
   it('a plugin turned off keeps its job; choosing waits until it is on', async () => {

@@ -6,7 +6,7 @@
  * plugin-mapping-check.ts and plugin-operation-checks.ts belong to this area but still sit in services/ (they move
  * with the next change to them); their outside uses come through here too.
  */
-export { createPluginRunGate } from './plugin-ai-tools'
+export { createPluginRunGate, type OccurrenceStepOf } from './plugin-ai-tools'
 export { createPluginAudienceService } from './plugin-audience'
 export { createPluginCalls, type CallActAnswer, type CallActor, type PluginCallService, type WorkReadPermit } from './plugin-calls'
 export { createPluginConnector, type PluginConnector } from './plugin-connector'
