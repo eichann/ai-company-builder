@@ -247,6 +247,7 @@ export function pressMoneyText(value: string): string {
  * A value the card could not show as it is sent: a nested JSON value (read as `\u0000`) or a character that is invisible
  * or turns text around (control, zero-width, bidirectional). A line break and a tab are shown as they are.
  */
+// eslint-disable-next-line no-control-regex -- the point is to find control characters
 const PRESS_VALUE_BAD_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
 
 /**
