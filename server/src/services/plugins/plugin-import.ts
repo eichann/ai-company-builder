@@ -19,6 +19,7 @@
  *   Values seen are observations of the outside system: who changed them
  *   there is not known (`receipt.kind: observed`).
  */
+import { createPluginPages } from './plugin-pages'
 import { externalToAcb, type ExternalProperties } from '../../../shared/core/plugins'
 import type { ExternalReceipt, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
@@ -296,7 +297,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
     }
   }
 
+  const pages = createPluginPages({ companyData, plugins })
   return {
+    /** The outside service's own page of a record the plugin brought in (plugin-pages.ts); the caller checks the reading. */
+    outsidePage: pages.outsidePage,
     /** POST /plugins/:pluginId/import — owner/admin: one run for this company. */
     async run(member: Member, pluginId: string): Promise<Outcome<ImportReport>> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', PLUGINS_FORBIDDEN)

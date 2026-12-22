@@ -7,15 +7,18 @@
 import { builtinBrokerService, isValidBrokerServiceName, parseRelayBaseUrl } from './key-broker'
 import { FIELD_NAME_RE, parseConnectorV3 } from './plugin-call-declaration'
 import {
-  CREATE_CONTENT_SLOTS, EXTERNAL_ID_RE, PLUGIN_CONTRACT_V3, PLUGIN_ENDPOINTS, noFlow,
+  CREATE_CONTENT_SLOTS, EXTERNAL_ID_RE, PLUGIN_CONTRACT_V3, PLUGIN_CONTRACT_V4, PLUGIN_ENDPOINTS, noFlow,
   type CommonPart, type CreateContentSlot, type OperationReach, type PluginEndpoint, type PluginEndpointName, type PluginManifest,
   type PluginObject, type PluginOperation, type PluginSearch, type UndoKind,
 } from './plugin-declaration'
 import { checkPluginPathTemplate, EXTERNAL_NAME_RE, isStr, SCOPE_RE, strList, unknownKeys } from './plugin-declaration-rules'
 import { parseNotificationSender } from './notification-senders'
+import { PAGES_KEY, parsePages } from './plugin-pages'
 import { ONTOLOGY_NAME_RE } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
+/** Contract 4's connector keys (refused below it with the reason). */
+export const CONNECTOR_V4_KEYS: readonly string[] = [PAGES_KEY]
 export const CONNECTOR_KEYS: readonly string[] = ['service', 'base_url', 'account_info', 'scopes', 'operation_scopes', 'objects', 'operations', 'notification_senders']
 
 /** At most this many `notification_senders` entries per connector. */
@@ -218,10 +221,13 @@ export function parseConnector(raw: { [k: string]: YamlValue }, err: (m: string)
     } else notificationSenders = [...new Set(parsed as string[])]
   }
 
+  const pages = common.contract >= PLUGIN_CONTRACT_V4 && raw[PAGES_KEY] !== undefined ? parsePages(raw[PAGES_KEY], new Set(Object.keys(objects)), err) : undefined
+
   return {
     ...common, role: 'connector', service: raw.service as string, baseUrl, scopes: scopes ?? [], operationScopes,
     types: [], objects, operations, ...(Object.keys(searches).length > 0 ? { searches } : {}), ...v3, fieldPolicyDefaults: {}, uses: null, accountInfo, ...noFlow(),
     ...(notificationSenders && notificationSenders.length > 0 ? { notificationSenders } : {}),
+    ...(pages ? { pages } : {}),
   }
 }
 

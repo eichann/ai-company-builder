@@ -41,6 +41,8 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
     shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types, functions: FUNCTIONS } } : null) } as never,
     records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), typeOf: (mem, t) => world.typeOf(mem, t) },
     names: (mem, ids) => world.names(mem, ids),
+    // The sample's records come from no connection: the core finds no page for any (plugin-pages.ts).
+    outsidePage: async () => null,
     holdsRole: (companyId, pluginId, role, userId) => world.holdsRole(companyId, pluginId, role, userId),
     checkPlace: async () => ({ ok: true, value: null }),
     create: (mem, actor, body, chosen) => world.create(mem, actor as never, body, chosen),
@@ -277,6 +279,16 @@ test('bridge 3: a 業務の関数 answers as the server gate does, and not to a 
   for (const make of [realGate, kitGate]) {
     const two = await make(undefined, 2, COMPUTE)('compute.run', COMPUTE_CALLS[0])
     assert.equal(two.ok ? null : two.body.code, 'PLUGIN_BRIDGE_REFUSED', make.name)
+  }
+})
+
+test('bridge 4: outside.page is refused for the sample\'s records, as the server gate refuses a record with no page', async () => {
+  const real = realGate(undefined, 4)
+  const kit = kitGate(undefined, 4)
+  for (const args of [{ recordId: 'deal-000001' }, { recordId: 'deal-999999' }, { recordId: 'deal-000001', extra: 1 }]) {
+    const r = shape(await real('outside.page', args))
+    assert.deepEqual(shape(await kit('outside.page', args)), r, JSON.stringify(args))
+    assert.equal(r.ok, false)
   }
 })
 

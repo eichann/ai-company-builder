@@ -177,11 +177,11 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     expect(Object.keys(RIGHTS_ASKED_LATER).filter(f => !using.includes(f))).toEqual([])
   })
 
-  it('the operations door asks the bridge grant again after every write it awaits', () => {
+  it('the operations door asks the bridge grant again after every write it awaits, and after the build of an outside page', () => {
     const bridge = text('services/operations/records-tools.ts')
-    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|checkPlace)\(/g)].length
+    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|checkPlace|outsidePage)\(/g)].length
     expect(awaited).toBeGreaterThan(0)
-    expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write is followed by stillNow').toBe(awaited)
+    expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write (or page) is followed by stillNow').toBe(awaited)
     // A 業務の関数's run in the sandbox is awaited too: the grant and the membership asked again right after it.
     expect(text('services/operations/compute-tools.ts')).toMatch(/await runCompute\([^\n]*\n\s*if \(!\(await scope\.stillNow\(\)\)\) return refused\(\)[\s\S]{0,200}scope\.holdsNow\(\)/)
     expect(bridge).toMatch(/stillNow: \(\) => stillNow\(null\),\n\s*holdsNow: \(\) => holdsNow\(null\)/)

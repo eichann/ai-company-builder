@@ -233,6 +233,9 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
   'runs.start': () => refused(),
   'runs.list': () => refused(),
+  // The kit's records come from no outside connection, so none has an outside page: refused, as the door refuses a
+  // record the plugin did not bring in through its connection.
+  'outside.page': () => refused(),
   'records.create': async (ctx, withComputed) => {
     const { computed, ...a } = withComputed
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()

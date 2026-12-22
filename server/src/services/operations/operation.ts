@@ -64,6 +64,8 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** The outside service's own page of a record the caller reads now, built by the server from the record's link (never a screen's URL). */
+  page(recordId: string): Promise<Outcome<{ url: string }>>
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
