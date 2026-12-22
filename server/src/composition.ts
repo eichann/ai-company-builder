@@ -1136,6 +1136,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       runUpdate: (m, actor, pluginId, recordId, operation, b) => pluginOperations.run(m, actor, pluginId, recordId, operation, b, 'update'),
       undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
+      shownEntries: (m, recordId) => {
+        const h = recordEngine.history(m, recordId)
+        return h.ok ? new Map(h.value.entries.map(e => [e.version, {
+          note: e.note, changes: e.changes,
+          // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
+          from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
+        }])) : null
+      },
       requestActionApproval: (m, actor, pluginId, recordId, action, b) => approvals.requestAction(m, actor, pluginId, recordId, action, b),
       planAction: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
       approvalsOn: (m, pluginId, operations, recordId) => approvals.onRecord(m, pluginId, operations, recordId),
