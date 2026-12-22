@@ -1033,8 +1033,11 @@ export type { BrowserBlockedHostItem, BrowserBlockedHostsView } from '../../../s
  */
 export const browserBlockedHostsApi = {
   list: (companyId: string) => getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts`, browserBlockedHostsSchema),
-  decide: (companyId: string, body: { site: string; host: string; add: boolean }) =>
-    getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts/decide`, browserBlockedHostsSchema, { method: 'POST', body: { site: body.site, host: body.host, add: body.add } }),
+  /** `kind` as the row showed it: a host that became a program meanwhile is refused (its warning was not seen). */
+  decide: (companyId: string, body: { site: string; host: string; kind: 'script' | 'part'; add: boolean }) =>
+    getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts/decide`, browserBlockedHostsSchema, {
+      method: 'POST', body: { site: body.site, host: body.host, kind: body.kind, add: body.add },
+    }),
 }
 
 export const browserPeopleApi = {

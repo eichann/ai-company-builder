@@ -636,7 +636,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     concerned,
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), a refused 「外部の読み込み先」 (`browser_parts:`),
-  // else a site's shape.
+    // else a site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
       : dedupeKey?.startsWith(BROWSER_PARTS_NOTICE_PREFIX) ? browserBlockedHosts.noticeText(member, dedupeKey)
       : browserLines.noticeText(member, dedupeKey)),

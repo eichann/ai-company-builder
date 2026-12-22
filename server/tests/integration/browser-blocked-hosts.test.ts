@@ -66,8 +66,9 @@ const setting = (sites: string[]) => ({ mode: 'on', sites: sites.map(host => ({ 
 const report = (user: string, site: string, found: Array<{ host: string; kind: string }>, base = BASE) =>
   call(user, 'POST', `${base}/agent-browser/blocked-hosts`, { site, found })
 const waiting = async (user = 'bb-admin', base = BASE) => (await call(user, 'GET', `${base}/agent-browser/blocked-hosts`))
-const decide = (user: string, site: string, host: string, add: boolean, base = BASE) =>
-  call(user, 'POST', `${base}/agent-browser/blocked-hosts/decide`, { site, host, add })
+const kindOf = async (site: string, host: string) => ((await waiting()).json.data.items as Json[]).find(i => i.site === site && i.host === host)?.kind ?? 'part'
+const decide = async (user: string, site: string, host: string, add: boolean, base = BASE, kind?: string) =>
+  call(user, 'POST', `${base}/agent-browser/blocked-hosts/decide`, { site, host, kind: kind ?? await kindOf(site, host), add })
 const partsOf = async (site: string) =>
   ((await call('bb-owner', 'GET', `${BASE}/agent-browser`)).json.data.siteParts as Json[]).find(p => p.host === site) ?? null
 const noticeKeys = (userId: string) =>
@@ -98,6 +99,7 @@ describe('reporting refused loads', () => {
     expect(r.status).toBe(200)
     expect(r.json.data.waiting).toBe(2)
     const list = (await waiting()).json.data.items as Json[]
+    expect(list.every(i => i.firstSetting === true)).toBe(true)
     expect(list.map(i => [i.site, i.host, i.kind, i.foundBy])).toEqual([
       [SHOP, 'cdn.example.net', 'script', 'Name bb-member'],
       [SHOP, 'img.example.net', 'part', 'Name bb-member'],
@@ -154,6 +156,16 @@ describe('deciding', () => {
     expect(((await waiting()).json.data.items as Json[]).filter(i => i.site === SHOP)).toEqual([])
     // Decided once: a second press is refused, nothing changes.
     expect((await decide('bb-admin', SHOP, 'cdn.example.net', true)).status).toBe(409)
+  })
+
+  it('a press on a row that became a program meanwhile is refused: nothing is added before its warning is seen', async () => {
+    expect((await report('bb-member', DESK, [{ host: 'swap.example.net', kind: 'part' }])).json.data.waiting).toBe(1)
+    expect((await report('bb-member', DESK, [{ host: 'swap.example.net', kind: 'script' }])).json.data.waiting).toBe(0)
+    expect((await decide('bb-admin', DESK, 'swap.example.net', true, BASE, 'part')).status).toBe(409)
+    expect(await partsOf(DESK)).toBeNull()
+    expect((await decide('bb-admin', DESK, 'swap.example.net', false, BASE, 'script')).status).toBe(200)
+    expect((await call('bb-member', 'POST', `${BASE}/agent-browser/blocked-hosts/decide`, { site: DESK, host: 'x.example.net', add: true })).status).toBe(403)
+    expect((await call('bb-admin', 'POST', `${BASE}/agent-browser/blocked-hosts/decide`, { site: DESK, host: 'x.example.net', add: true })).status).toBe(400)
   })
 
   it('a host already allowed is not reported again; a picture host seen loading a program waits for its own yes', async () => {

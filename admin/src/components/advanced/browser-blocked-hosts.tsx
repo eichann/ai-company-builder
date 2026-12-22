@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { browserBlockedHostsApi, type BrowserBlockedHostItem } from '@/lib/api'
 import {
-  BLOCKED_ADD, BLOCKED_INTRO, BLOCKED_KEEP_OUT, BLOCKED_PROGRAM_NOTE, BLOCKED_TITLE, blockedDoneText, blockedRowText,
+  BLOCKED_ADD, BLOCKED_FIRST_SETTING_NOTE, BLOCKED_INTRO, BLOCKED_KEEP_OUT, BLOCKED_PROGRAM_NOTE, BLOCKED_TITLE, blockedDoneText, blockedRowText,
 } from '@/lib/agent-browser-blocked'
 import { describeError } from '@/lib/errors'
 import { useQuery } from '@/lib/use-query'
@@ -28,7 +28,7 @@ export function BrowserBlockedHosts({ companyId, onChanged }: { companyId: strin
   const decide = async (item: BrowserBlockedHostItem, add: boolean) => {
     setBusy(`${item.site}\0${item.host}`)
     try {
-      const next = await browserBlockedHostsApi.decide(companyId, { site: item.site, host: item.host, add })
+      const next = await browserBlockedHostsApi.decide(companyId, { site: item.site, host: item.host, kind: item.kind, add })
       list.setData(() => next)
       toast.success(blockedDoneText(item.host, add))
       if (add) onChanged()
@@ -56,6 +56,7 @@ export function BrowserBlockedHosts({ companyId, onChanged }: { companyId: strin
             <li key={key} data-blocked-host={item.host} className="space-y-2 px-5 py-4 text-body">
               <p>{blockedRowText(item)}</p>
               {item.kind === 'script' && <p className="text-small text-muted-foreground">{BLOCKED_PROGRAM_NOTE}</p>}
+              {item.firstSetting && <p className="text-small text-muted-foreground">{BLOCKED_FIRST_SETTING_NOTE}</p>}
               <div className="flex gap-2">
                 <Button size="sm" disabled={busy !== null} onClick={() => decide(item, true)}>
                   {BLOCKED_ADD}

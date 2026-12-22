@@ -4,7 +4,7 @@
  *
  *   POST /agent-browser/blocked-hosts          { site, found } (a member who may use the site: their app reports)
  *   GET  /agent-browser/blocked-hosts          what waits (owner/admin)
- *   POST /agent-browser/blocked-hosts/decide   { site, host, add } (owner/admin)
+ *   POST /agent-browser/blocked-hosts/decide   { site, host, kind, add } (owner/admin)
  *
  * Adding changes the domain's 「詳しい設定」, so it is announced like the form's save. Non-members get 404.
  */

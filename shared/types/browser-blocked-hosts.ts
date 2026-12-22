@@ -18,15 +18,24 @@ export interface BrowserBlockedHostItem {
   count: number
   /** The name of the member whose PC found it first (null: no longer a member, or no name). */
   foundBy: string | null
+  /**
+   * The domain has no 「詳しい設定」 of the company yet: adding makes one, which then replaces whatever the app carries for
+   * that domain (the admin page says so). The app never reports such a domain while it runs on a bundled declaration.
+   */
+  firstSetting: boolean
 }
 
 export interface BrowserBlockedHostsView {
   items: BrowserBlockedHostItem[]
 }
 
-/** POST …/agent-browser/blocked-hosts/decide: add the host to the domain's 「詳しい設定」, or keep it out. */
+/**
+ * POST …/agent-browser/blocked-hosts/decide: add the host to the domain's 「詳しい設定」, or keep it out. `kind` is the one
+ * the admin saw: a row that became a program meanwhile is refused (its warning was never shown).
+ */
 export interface BrowserBlockedHostDecision {
   site: string
   host: string
+  kind: BrowserBlockedKind
   add: boolean
 }

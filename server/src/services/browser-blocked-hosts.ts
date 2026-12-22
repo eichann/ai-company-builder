@@ -36,7 +36,7 @@ const NOTICE_RE = /^browser_parts:([^:]+):\d{4}-\d{2}-\d{2}$/
 export const BROWSER_BLOCKED_WORDS = Object.freeze({
   manageForbidden: '外部の読み込み先を決められるのは、オーナーと管理者だけです。',
   notAllowed: 'このサイトは、いまは使えません。会社の設定が変わった可能性があります。',
-  badBody: '頼み方の形が正しくありません。',
+  badBody: 'うまく送れませんでした。画面を読み込み直してから、もう一度お試しください。',
   notWaiting: 'この読み込み先は、もう決まっているか、見ている間に変わりました。画面を読み込み直してください。',
 })
 const W = BROWSER_BLOCKED_WORDS
@@ -96,12 +96,14 @@ export function createBrowserBlockedHostService(deps: BrowserBlockedHostDeps) {
     const allowed = requireFullAccess(member, W.manageForbidden)
     if (!allowed.ok) return allowed
     const rows = waitingNow(member.companyId)
+    const parts = deps.sitePartsOf(member.companyId)
     const members = new Set(deps.memberships.listByCompany(member.companyId).map(m => m.user_id))
     const names = deps.accounts.byIds([...new Set(rows.map(r => r.firstSeenBy))].filter(id => members.has(id)))
     return ok({
       items: rows.map(r => ({
         site: r.site, host: r.host, kind: r.kind, firstSeenAt: r.firstSeenAt, lastSeenAt: r.lastSeenAt, count: r.seenCount,
         foundBy: names.get(r.firstSeenBy)?.name ?? null,
+        firstSetting: !parts.some(p => p.host === r.site),
       })),
     })
   }
@@ -124,18 +126,21 @@ export function createBrowserBlockedHostService(deps: BrowserBlockedHostDeps) {
     list,
 
     /**
-     * POST …/agent-browser/blocked-hosts/decide `{ site, host, add }` (owner/admin). Adding saves the domain's
+     * POST …/agent-browser/blocked-hosts/decide `{ site, host, kind, add }` (owner/admin). Adding saves the domain's
      * 「詳しい設定」 first (its own checks: a full list refuses, nothing decided); then the row is decided.
      */
     decide(member: Member, body: unknown): Outcome<BrowserBlockedHostsView> {
       const allowed = requireFullAccess(member, W.manageForbidden)
       if (!allowed.ok) return allowed
       const b = body as Partial<BrowserBlockedHostDecision> | null
-      if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).length !== 3 || typeof b.add !== 'boolean') return refuse('bad-request', W.badBody)
+      if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).length !== 4 || typeof b.add !== 'boolean' || (b.kind !== 'script' && b.kind !== 'part')) {
+        return refuse('bad-request', W.badBody)
+      }
       const site = exactBrowserHost(b.site)
       const host = exactBrowserHost(b.host)
       if (!site || !host) return refuse('bad-request', W.badBody)
-      const row = waitingNow(member.companyId).find(r => r.site === site && r.host === host)
+      // Only the row as the admin saw it: one that became a program meanwhile waits for a press that saw its warning.
+      const row = waitingNow(member.companyId).find(r => r.site === site && r.host === host && r.kind === b.kind)
       if (!row) return refuse('conflict', W.notWaiting, { code: 'BROWSER_BLOCKED_NOT_WAITING' })
       if (b.add) {
         const now = deps.sitePartsOf(member.companyId).find(p => p.host === site) ?? { host: site, assetHosts: [], scriptHosts: [], loginHelpers: [] }
@@ -162,7 +167,7 @@ export function createBrowserBlockedHostService(deps: BrowserBlockedHostDeps) {
       if (rows.length === 0) return null
       const programs = rows.filter(r => r.kind === 'script').length
       const which = programs > 0 ? `（うち外部プログラム ${programs} 件）` : ''
-      return `ブラウザ操作：「${m[1]}」のページが外部から読み込もうとして、止めた読み込み先が ${rows.length} 件あります${which}。管理画面の「ブラウザ操作」で1件ずつ確かめてください`
+      return `ブラウザ操作：「${m[1]}」のページが外部から読み込もうとして、止めた読み込み先が ${rows.length} 件あります${which}。管理画面の「ブラウザ操作」で1件ずつ確かめてください。`
     },
   }
 }

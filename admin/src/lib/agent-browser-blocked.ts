@@ -13,6 +13,10 @@ export const BLOCKED_INTRO =
 export const BLOCKED_PROGRAM_NOTE =
   'プログラムは、ログインしたままの画面の中で動きます。サイトを作った人や担当の人に、必要なものか確かめてから追加してください。'
 
+/** Shown when the site has no 「詳しい設定」 yet: the first addition makes one (it replaces what the app carries). */
+export const BLOCKED_FIRST_SETTING_NOTE =
+  'このサイトの「詳しい設定」はまだありません。追加すると「詳しい設定」ができ、アプリに入っている決まりの代わりに、こちらを使います。'
+
 export const BLOCKED_ADD = '追加する'
 export const BLOCKED_KEEP_OUT = '追加しない'
 

@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/page'
 import type { AgentBrowserView, BrowserBlockedHostItem, Capabilities } from '@/lib/api'
-import { BLOCKED_PROGRAM_NOTE, BLOCKED_TITLE } from '@/lib/agent-browser-blocked'
+import { BLOCKED_FIRST_SETTING_NOTE, BLOCKED_PROGRAM_NOTE, BLOCKED_TITLE } from '@/lib/agent-browser-blocked'
 import { base, companyRoutes, renderInCompany } from './company-harness'
 import { ok, ownerCapabilities } from './fixtures'
 import type { Call } from './mock-api'
@@ -24,7 +24,7 @@ const view: AgentBrowserView = {
   overrides: [], updatedAt: null, updatedBy: null, history: [], siteParts: [],
 }
 const program: BrowserBlockedHostItem = {
-  site: 'shop.example.test', host: 'cdn.example.net', kind: 'script', firstSeenAt: '2026-12-23T01:00:00.000Z', lastSeenAt: '2026-12-23T02:00:00.000Z', count: 3, foundBy: '佐藤',
+  site: 'shop.example.test', host: 'cdn.example.net', kind: 'script', firstSeenAt: '2026-12-23T01:00:00.000Z', lastSeenAt: '2026-12-23T02:00:00.000Z', count: 3, foundBy: '佐藤', firstSetting: true,
 }
 const picture: BrowserBlockedHostItem = { ...program, host: 'img.example.net', kind: 'part', count: 1, foundBy: null }
 
@@ -65,6 +65,7 @@ describe('止めた外部の読み込み先', () => {
     const pictureRow = list.querySelector('li[data-blocked-host="img.example.net"]') as HTMLElement
     expect(programRow).toHaveTextContent('「shop.example.test」のページが、外部からプログラムを読み込もうとしています（cdn.example.net・佐藤さんの PC で見つけました・3 回）')
     expect(within(programRow).getByText(BLOCKED_PROGRAM_NOTE)).toBeInTheDocument()
+    expect(within(programRow).getByText(BLOCKED_FIRST_SETTING_NOTE)).toBeInTheDocument()
     expect(pictureRow).toHaveTextContent('画像や文字の形などを読み込もうとしています（img.example.net・メンバーの PC で見つけました）')
     expect(within(pictureRow).queryByText(BLOCKED_PROGRAM_NOTE)).not.toBeInTheDocument()
 
@@ -72,11 +73,11 @@ describe('止めた外部の読み込み先', () => {
     const before = settingReads()
     await userEvent.click(within(programRow).getByRole('button', { name: '追加する' }))
     await waitFor(() => expect(settingReads()).toBe(before + 1))
-    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ site: 'shop.example.test', host: 'cdn.example.net', add: true }])
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ site: 'shop.example.test', host: 'cdn.example.net', kind: 'script', add: true }])
 
     await userEvent.click(within(await screen.findByRole('list', { name: BLOCKED_TITLE })).getByRole('button', { name: '追加しない' }))
     await waitFor(() => expect(screen.queryByText(BLOCKED_TITLE)).not.toBeInTheDocument())
-    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)[1]).toEqual({ site: 'shop.example.test', host: 'img.example.net', add: false })
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)[1]).toEqual({ site: 'shop.example.test', host: 'img.example.net', kind: 'part', add: false })
     expect(settingReads()).toBe(before + 1)
   })
 })

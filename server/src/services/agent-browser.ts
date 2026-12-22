@@ -270,16 +270,16 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
      * The 「詳しい設定」 the caller's app takes (`/me/agent-policy` `browserParts`): the company's valid ones,
      * only while the member's browser part is on.
      */
-    /** The company's valid 「詳しい設定」 now, whatever any member's mode (the refused loads' check: browser-blocked-hosts.ts). */
-    companySiteParts(companyId: string): BrowserSiteParts[] {
-      return sitePartsOf(companyId, settingsOf(companyId).settings)
-    },
-
     sitePartsFor(member: Pick<Member, 'companyId' | 'userId'>): BrowserSiteParts[] {
       const { settings } = settingsOf(member.companyId)
       const own = overrideOf(member.companyId, member.userId)
       if ((own ?? settings.mode) !== 'on') return []
       return sitePartsOf(member.companyId, settings)
+    },
+
+    /** The company's valid 「詳しい設定」 now, whatever any member's mode (the refused loads' check: browser-blocked-hosts.ts). */
+    companySiteParts(companyId: string): BrowserSiteParts[] {
+      return sitePartsOf(companyId, settingsOf(companyId).settings)
     },
 
     /** The caller's browser policy: the company setting with their own override's mode. */
