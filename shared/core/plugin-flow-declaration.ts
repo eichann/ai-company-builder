@@ -70,7 +70,7 @@ export const PLUGIN_STEP_TOOLS: readonly string[] = [
   'records', 'plugin_operations', 'approvals', 'outbound_draft', 'web_research', 'files_read', 'files_write',
 ]
 
-/** Bridge versions this build knows (design 節目5 §2-4; 2 and 3: shared/types/plugin-bridge.ts `PLUGIN_BRIDGE_V2_OPS` / `_V3_OPS`). */
+/** Bridge versions this build knows (design 節目5 §2-4; 2–4: shared/types/plugin-bridge.ts `PLUGIN_BRIDGE_V2_OPS` … `_V4_OPS`). */
 export const PLUGIN_BRIDGE_VERSIONS: readonly number[] = [1, 2, 3, 4]
 
 /** What the core's peek can list (design 節目5 §2-1 ②): the member's turn, what they wait on, the AI's turn. */

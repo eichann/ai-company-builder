@@ -4,6 +4,7 @@
  * (no outside address to load, the policy that refuses the network). Played in Chromium by ui-test/demo.spec.ts.
  */
 import { strict as assert } from 'node:assert'
+import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -48,6 +49,23 @@ test('書き出したデモは外のものを何も読み込まず、ネット�
   assert.doesNotMatch(csp, /connect-src|https?:|\*/)
   // No address the page or a screen would load from: every file is inside.
   assert.doesNotMatch(html, /\b(?:src|href)\s*=\s*\\?["'](?!data:)[^"'\\]+\\?["']/)
+})
+
+test('画面のスクリプトに $\' や $& があっても、後回しのスクリプトは書いたとおりに入り、決まりのハッシュと合う', async () => {
+  const dir = join(tmp(), 'sample-corporate-sales@0.1.0')
+  cpSync(SAMPLE_DIR, dir, { recursive: true })
+  // Minified bundles carry these: in a string replacement they mean "the text after / the match".
+  const line = "window.__acbDollar = ['$\\'', '$&', '$`', '$$'].join('|')\n"
+  writeFileSync(join(dir, 'ui', 'index.js'), `${readFileSync(join(dir, 'ui', 'index.js'), 'utf8')}${line}`)
+  const page = join(dir, 'ui', 'index.html')
+  writeFileSync(page, readFileSync(page, 'utf8').replace('<script src="./index.js">', '<script defer src="./index.js">'))
+  const html = await buildDemo({ dir, data: SAMPLE_DATA, script: SCRIPT })
+  const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1])
+  const frame: string = data.frames['ui/index.html']
+  const body = readFileSync(join(dir, 'ui', 'index.js'), 'utf8')
+  assert.ok(frame.includes(`>${body}</script></body>`), 'the deferred script is inlined as written, before </body>')
+  const hash = `'sha256-${createHash('sha256').update(body).digest('base64')}'`
+  assert.ok((/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html)?.[1] ?? '').includes(hash), 'the policy allows that very script')
 })
 
 test('見本データ（*.sample.json）でないものからはデモを書き出さない', async () => {

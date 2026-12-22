@@ -23,8 +23,8 @@
  * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts).
  *
  * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
- * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number in the release that brings
- * them (4 went to `records.made_files`); their run events carry their own `RUN_EVENTS_VERSION`, not this one.
+ * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
+ * them, with `records.made_files` (係 C3); their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
 export const PLUGIN_BRIDGE_VERSION = 4
 
@@ -34,8 +34,23 @@ export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.ac
 export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.names', 'me.roles', 'records.create'] as const
 /** Bridge 3's new op: run one of the plugin's 業務の関数. */
 export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
-/** Bridge 4's new op: what the plugin's own step made for a record (係 C3; the app reads the files on the member's PC). */
-export const PLUGIN_BRIDGE_V4_OPS = ['records.made_files'] as const
+/**
+ * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
+ * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`).
+ */
+const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
+/** Bridge 4: what the plugin's own step made for a record (係 C3; the app reads the files on the member's PC). */
+const BRIDGE_4_MADE = ['records.made_files'] as const
+/** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
+export const PLUGIN_BRIDGE_V4_OPS = [
+  ...BRIDGE_4_RUNS,
+  ...BRIDGE_4_MADE,
+] as const
+/**
+ * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen
+ * itself; an older one would pass the server's answer to the screen as it is (the door refuses runs to such a screen).
+ */
+export const RUNS_NEED_UI_APP = 2
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]
@@ -101,7 +116,6 @@ export interface PluginBridgeRequest {
    * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest open やること of the person's run
    *   of **this plugin's** step on that record links in the person's own `.personal/`; answer `{ files: [{ path }] }`
    *   (none when the person's run of the step has made nothing). Paths only: the app reads the files on the PC.
-   *
    */
   args: Record<string, unknown>
 }
