@@ -345,7 +345,9 @@ export function migrateBrowserFrameWriteRefused(conn: Database.Database): boolea
     after: [BROWSER_FRAME_WRITES_IN_FLIGHT, BROWSER_FRAME_WRITES_MOVES, BROWSER_FRAME_MADE_DONE, BROWSER_WRITE_LEDGER_BESIDE_WRITE, BROWSER_FRAME_REFUSAL_CHECK_BESIDE, BROWSER_FRAME_PROMISES_BEFORE_WRITES],
     drop: ['DROP TRIGGER IF EXISTS browser_frame_writes_moves', 'DROP INDEX IF EXISTS idx_browser_frame_writes_in_flight', 'DROP TRIGGER IF EXISTS browser_frame_made_done',
       'DROP TRIGGER IF EXISTS browser_write_ledger_beside_write', 'DROP TRIGGER IF EXISTS browser_frame_refusal_checks_beside',
-      'DROP TRIGGER IF EXISTS browser_frame_promises_before_writes'],
+      'DROP TRIGGER IF EXISTS browser_frame_promises_before_writes',
+      // 事前テスト's triggers name this table (migrateBrowserFrameTrials makes them again after this, on every start).
+      'DROP TRIGGER IF EXISTS browser_frame_writes_not_in_trial', 'DROP TRIGGER IF EXISTS browser_frame_trials_at_start'],
     columns: ['company_id', 'run_id', 'seq', 'frame_idx', 'state', 'reason', 'permitted_at', 'permitted_mono_ms', 'permitted_boot', 'settled_at'],
   })
 }
@@ -552,8 +554,10 @@ export function migrateBrowserRequests(conn: Database.Database): void {
  * - `browser_frame_trial_results`: one result per run under test, kept as given (never changed; removed only with its
  *   company). It holds codes, numbers and the card's headings: never a value of the page.
  *
- * Names `browser_frame_writes` and `browser_frame_presses`: called after their migrations (a rebuild of either drops these
- * triggers; this call makes them again).
+ * Names `browser_frame_runs`, `browser_frame_writes` and `browser_frame_presses` inside its triggers: called after their
+ * migrations. A rebuild of any of those tables (`rebuildTableFor`) must list in its `drop` the triggers here that name it —
+ * `browser_frame_trials_at_start` names all three — else SQLite points them at the renamed old table and every later
+ * rename fails; this call, run on every start after the rebuilds, makes them again.
  */
 export function migrateBrowserFrameTrials(conn: Database.Database): void {
   conn.exec(`

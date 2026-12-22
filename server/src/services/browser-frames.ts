@@ -105,7 +105,7 @@ export interface BrowserFrameDeps {
   /** The person's own level on the registered site (agent-browser.md "Who may use a site"). */
   siteGrants: Pick<BrowserSiteGrants, 'allows'>
   /** 「Skill の承認」 (services/browser-skills.ts): the frames of an approved declaration, read by the server. */
-  skills: Pick<BrowserSkillService, 'resolve' | 'approvedFrames' | 'stillApproved' | 'runCardShown' | 'stepsSeal'>
+  skills: Pick<BrowserSkillService, 'resolve' | 'readsSkill' | 'approvedFrames' | 'stillApproved' | 'runCardShown' | 'stepsSeal'>
   /**
    * Whether an operator run (services/browser-runs.ts, step ④) holds the domain now: step ⑤b joins the two locks, so a
    * frames run never starts while another run operates the domain. Absent: no operator runs (tests of ⑤a).
@@ -1029,7 +1029,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       return transactions.run((): Outcome<BrowserFrameRunView> => {
         const now = clock.nowMs()
         const run = settle(member.companyId, found, now)
-        if (run.state !== 'ended') endRun(member.companyId, run, stop ?? 'ended', now, stop ? browserTrialStopOutcome(stop) : 'stopped')
+        // How it stopped is a test's word only: a real run's end is just `ended`.
+        const told = stop !== null && repo(member.companyId).isTrial(run.id) ? stop : null
+        if (run.state !== 'ended') endRun(member.companyId, run, told ?? 'ended', now, told ? browserTrialStopOutcome(told) : 'stopped')
         return ok(view(member.companyId, repo(member.companyId).run(run.id) as FrameRunRow))
       })
     },
@@ -1060,8 +1062,12 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         const kept = r.trialResult(found.id)
         if (kept) return ok(kept)
         const run = settle(member.companyId, found, now)
-        // Ended without a result is impossible (endRun keeps one); waiting: the card is not answered yet.
-        if (run.state === 'ended') return ok(r.trialResult(run.id) as BrowserTrialResult)
+        // Ended without a result (an older build ended it while it ran): kept now as stopped, so the answer is never empty.
+        if (run.state === 'ended') {
+          if (!r.trialResult(run.id)) keepTrialResult(member.companyId, run, { outcome: 'stopped', code: 'ended', frame: null, card: null }, now)
+          return ok(r.trialResult(run.id) as BrowserTrialResult)
+        }
+        // Waiting: the card is not answered yet.
         if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
         const frame = r.frames(run.id).find(f => f.idx === frameIdx)
         if (!frame) return bad()
@@ -1084,7 +1090,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           }
           const passed = gate(member, run.host, deviceKey, run)
           const refused = !passed.ok ? passed : sameSkill(member, run, skillNow)
-          if (refused) return { outcome: 'refused', code: String(refused.body.code ?? 'refused') }
+          if (refused) {
+            const c = String(refused.body.code ?? '')
+            return { outcome: 'refused', code: TRIAL_CODE_RE.test(c) ? c : 'refused' }
+          }
           return asks ? { outcome: 'would_ask', code: 'BROWSER_PROMISE_ASK' } : { outcome: 'would_permit', code: null }
         })()
         keepTrialResult(member.companyId, run, { ...verdict, frame: frameIdx, card }, now)
@@ -1101,8 +1110,11 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       if (typeof skill !== 'string' || skill.length === 0 || skill.length > BROWSER_SKILL_REF_MAX) return bad()
       const which = await deps.skills.resolve(member, skill)
       if (!which.ok) return which
+      // A path given outright is only spelled out by `resolve`: the folder is read now, or nothing is said (its name included).
+      const read = deps.skills.readsSkill(member, which.value)
+      if (!read.ok) return read
       const everyone = member.role === 'owner' || member.role === 'admin'
-      return ok({ results: repo(member.companyId).trialResults(which.value, everyone ? null : member.userId, BROWSER_TRIAL_RESULTS_MAX) })
+      return ok({ results: repo(member.companyId).trialResults(read.value, everyone ? null : member.userId, BROWSER_TRIAL_RESULTS_MAX) })
     },
 
     /**

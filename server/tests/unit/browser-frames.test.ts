@@ -139,6 +139,7 @@ function makeFrames(extra: Partial<Parameters<typeof createBrowserFrameService>[
     siteGrants: { allows: (m, host, effect) => host === DOMAIN && (effect === 'read' ? level[m.userId] !== 'none' : level[m.userId] === 'write') },
     skills: {
       resolve: (m, s) => skills.resolve(m, s),
+      readsSkill: (m, s) => skills.readsSkill(m, s),
       approvedFrames: async (m, s) => { const r = await skills.approvedFrames(m, s); betweenReadAndWrite?.(); return r },
       stillApproved: (m, s, h, a) => skills.stillApproved(m, s, h, a),
       runCardShown: (m, s, h, f) => skills.runCardShown(m, s, h, f),
@@ -640,7 +641,7 @@ describe('step ⑤b: what the app is answered, one lock with the operator runs',
       monotonic: { bootId: 'boot-1', monoMs: () => now - monoBase }, browserPolicy: () => policy, aiStops: () => ({ all: false, tools: [] }),
       devices: { check: (_m, key) => ({ ok: true, value: { deviceId: key === undefined ? null : `bd_${key}` } }) },
       siteGrants: { allows: () => true },
-      skills: { resolve: async () => { throw new Error('no skill here') }, approvedFrames: async () => { throw new Error('no skill here') }, stillApproved: () => false, runCardShown: () => {}, stepsSeal: async () => null },
+      skills: { resolve: async () => { throw new Error('no skill here') }, readsSkill: () => { throw new Error('no skill here') }, approvedFrames: async () => { throw new Error('no skill here') }, stillApproved: () => false, runCardShown: () => {}, stepsSeal: async () => null },
       operatorRunOn: () => (operatorRunning ? { until: now + 60_000 } : null),
     })
     expect(code(await withRuns.start(alice, { plan: adhoc }, PC))).toBe('BROWSER_RUN_BUSY')
@@ -1996,6 +1997,37 @@ describe('事前テスト: a run under test writes nothing, and its first fittin
     expect(writeRows().n).toBe(0)
   })
 
+  it('what else a permit would refuse: the Skill changed mid-test, a write in doubt, another PC', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const a = await startTrial()
+    put(yaml, 'v2')
+    expect(value(await trialCheck(a.runId))).toMatchObject({ outcome: 'refused', code: 'BROWSER_SKILL_CHANGED' })
+    await approveSkill('pre_approved')
+    const b = await startTrial()
+    expect(value(await frames.trialCheck(alice, b.runId, { frame: 1, request: FITS[1] }, 'pc-other'))).toMatchObject({ outcome: 'refused', code: 'BROWSER_DEVICE_ELSEWHERE' })
+    // A real write whose result nobody knows (its answer lost): a test of the same target is refused as a permit would be.
+    const real = value(await frames.start(alice, { skill: SKILL }, PC))
+    value(await permit(real.runId, 1))
+    value(frames.report(alice, real.runId, { write: 1, result: 'unknown' }, PC))
+    value(frames.end(alice, real.runId))
+    const c = await startTrial()
+    expect(value(await trialCheck(c.runId))).toMatchObject({ outcome: 'refused', code: 'BROWSER_WRITE_IN_DOUBT' })
+  })
+
+  it('the mark goes only on a Skill run at its start: never an ad-hoc run or an ended one', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const ad = value(await frames.start(alice, { plan: adhoc }, PC))
+    expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, ad.runId, iso(now))).toThrow(/only at its start/)
+    const sk = value(await frames.start(alice, { skill: SKILL }, PC))
+    value(frames.end(alice, sk.runId))
+    expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, sk.runId, iso(now))).toThrow(/only at its start/)
+    // And a press on a run under test is refused by the service itself (no press row can exist for it).
+    const t = await startTrial()
+    expect(code(await frames.press(alice, t.runId, '1', { pressToken: 'a'.repeat(64), fingerprint: sha('held') }, PC))).toBe('BROWSER_RUN_TRIAL')
+  })
+
   it('a run that ends before any fitting write keeps how it stopped; a lost window is unknown, never green', async () => {
     put(yaml)
     await approveSkill('pre_approved')
@@ -2017,6 +2049,7 @@ describe('事前テスト: a run under test writes nothing, and its first fittin
     expect(code(frames.end(alice, real.runId, { stop: 'later' }))).toBe('BROWSER_FRAME_BAD_REQUEST')
     value(frames.end(alice, real.runId, { stop: 'need-login' }))
     expect(results()).toHaveLength(4)
+    expect(value(frames.get(alice, real.runId)).endReason).toBe('ended')
   })
 
   it('a test does not count as the card shown: a changed text still shows the real run its card', async () => {
@@ -2040,9 +2073,15 @@ describe('事前テスト: a run under test writes nothing, and its first fittin
     value(await approve(alice, started))
     expect(code(await frames.registerPress(alice, started.runId, { frame: 1, fingerprint: sha('held') }, PC))).toBe('BROWSER_RUN_TRIAL')
     const result = value(await frames.trialCheck(alice, started.runId, { frame: 1, request: FITS[1], check: { fields: { title: D('冬の回'), price: D('500') }, segments: [null, null, null] } }, PC))
-    expect(result.outcome).toMatch(/^would_(permit|ask)$/)
+    expect(result).toMatchObject({ outcome: 'would_permit', code: null })
     expect(result.card).toEqual(['名前', '単価'])
     expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_frame_presses').get()).toEqual({ n: 0 })
+    // The bound name differs from the one promised: a permit would refuse it, and so does the test.
+    const again = value(await frames.start(alice, { skill: SKILL, press: 1, trial: 1 }, PC))
+    value(frames.promise(alice, again.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    value(await approve(alice, again))
+    const broken = value(await frames.trialCheck(alice, again.runId, { frame: 1, request: FITS[1], check: { fields: { title: D('夏の回'), price: D('500') }, segments: [null, null, null] } }, PC))
+    expect(broken).toMatchObject({ outcome: 'refused', code: 'BROWSER_PROMISE_BROKEN' })
   })
 
   it('results: green only for this Skill version, person and PC; a member reads their own, an owner everyone\'s', async () => {
@@ -2060,5 +2099,17 @@ describe('事前テスト: a run under test writes nothing, and its first fittin
       expect(browserTrialVerified(r, { ...nowFor, ...other })).toBe(false)
     }
     expect(browserTrialVerified({ ...r, outcome: 'would_ask', code: 'BROWSER_PROMISE_ASK' }, nowFor)).toBe(false)
+  })
+
+  it('results of a department Skill are said only to someone who reads its folder now (by path too), as if it were not there', async () => {
+    put(yaml, 'v1', DEPT_P)
+    await approveSkill('pre_approved', DEPT_P)
+    value(await trialCheck(value(await frames.start(alice, { skill: DEPT_P, trial: 1 }, PC)).runId))
+    expect(value(await frames.trialResults(alice, DEPT_P)).results).toHaveLength(1)
+    notReadingSales.add(alice.userId)
+    const hidden = await frames.trialResults(alice, DEPT_P)
+    const missing = await frames.trialResults(alice, `営業/.claude/skills/none`)
+    expect(code(hidden)).toBe('BROWSER_SKILL_NOT_FOUND')
+    expect(JSON.stringify(hidden)).toBe(JSON.stringify(missing))
   })
 })
