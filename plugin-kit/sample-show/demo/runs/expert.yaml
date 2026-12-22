@@ -1,0 +1,53 @@
+# ② 専門家: AI が候補を2人出し、担当が選ぶ。依頼メールは本体の確かめの窓で担当が送る（タップ2）。
+label: 専門家に頼む
+events:
+  - activity: このネタに詳しい人を探しています
+    icon: search
+    pause: 700
+  - activity: 候補の発信と、これまでの出演を読んでいます
+    icon: read
+  - said_ai: 話を聞くなら、この2人がよさそうです。
+  - show: { shape: guest_cards, title: 専門家の候補, data: guest-cards.json }
+  - ask: どなたに依頼しますか？
+    choices: { g1: 見本 一郎さんに頼む, g2: 見本 花子さんに頼む }
+    then:
+      g1:
+        - activity: 見本 一郎さんへの依頼メールを書いています
+          icon: write
+        - deliverable: { form: mail_draft, title: 依頼メールの下書き（見本 一郎さん） }
+        - confirm: { action: send, title: 見本 一郎さんに依頼メールを送る }
+          sheet:
+            to: ichiro@example.com
+            subject: 番組出演のお願い（第12回）
+            body: 見本 一郎様　はじめてご連絡いたします。番組づくり（見本）の星野です。12月第4週の収録で、お話をうかがえないでしょうか。テーマは決めたネタのとおりで、30分ほどの対談を考えています。ご都合のよい日を3つほど教えていただけると助かります。
+          then:
+            sent:
+              - activity: 返信を待っています（デモでは、すぐに届きます）
+                icon: mail
+                pause: 900
+              - milestone: 返信が来ました（中身は本体の画面で見られます）
+              - act: { action: book_guest, args: { guest: 見本 一郎, guest_title: かくう大学 地域経済の研究室, guest_email: ichiro@example.com, record_date: "2026-12-26" } }
+              - run_done: 出演が決まりました。③ 準備に進みます
+            discarded:
+              - said_ai: 送らずに止めました。頼み方を変えるときは、もう一度始めてください。
+              - run_done
+      g2:
+        - activity: 見本 花子さんへの依頼メールを書いています
+          icon: write
+        - deliverable: { form: mail_draft, title: 依頼メールの下書き（見本 花子さん） }
+        - confirm: { action: send, title: 見本 花子さんに依頼メールを送る }
+          sheet:
+            to: hanako@example.com
+            subject: 番組出演のお願い（第12回）
+            body: 見本 花子様　はじめてご連絡いたします。番組づくり（見本）の星野です。12月第4週の収録で、お話をうかがえないでしょうか。30分ほどの対談を考えています。ご都合のよい日を3つほど教えていただけると助かります。
+          then:
+            sent:
+              - activity: 返信を待っています（デモでは、すぐに届きます）
+                icon: mail
+                pause: 900
+              - milestone: 返信が来ました（中身は本体の画面で見られます）
+              - act: { action: book_guest, args: { guest: 見本 花子, guest_title: みほん生活研究所 主任, guest_email: hanako@example.com, record_date: "2026-12-27" } }
+              - run_done: 出演が決まりました。③ 準備に進みます
+            discarded:
+              - said_ai: 送らずに止めました。頼み方を変えるときは、もう一度始めてください。
+              - run_done

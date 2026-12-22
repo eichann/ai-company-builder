@@ -47,8 +47,15 @@ test('書き出したデモは外のものを何も読み込まず、ネット�
   assert.match(csp, /^default-src 'none'; script-src 'sha256-/)
   assert.doesNotMatch(csp, /unsafe-inline'[^;]*;?\s*$|script-src[^;]*unsafe/)
   assert.doesNotMatch(csp, /connect-src|https?:|\*/)
-  // No address the page or a screen would load from: every file is inside.
-  assert.doesNotMatch(html, /\b(?:src|href)\s*=\s*\\?["'](?!data:)[^"'\\]+\\?["']/)
+  // No address the page or a screen would load from: every file is inside (the page's markup, and each screen's).
+  // The app's script is code, not markup: its strings are not loads (and the policy above refuses any load anyway).
+  const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+  assert.doesNotMatch(markup, /\b(?:src|href)\s*=\s*["'](?!data:)[^"']+["']/)
+  const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1].replace(/\\u003c/g, '<'))
+  for (const frame of Object.values(data.frames) as string[]) {
+    const frameMarkup = frame.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    assert.doesNotMatch(frameMarkup, /\b(?:src|href)\s*=\s*["'](?!data:)[^"']+["']/)
+  }
 })
 
 test('画面のスクリプトに $\' や $& があっても、後回しのスクリプトは書いたとおりに入り、決まりのハッシュと合う', async () => {
@@ -112,4 +119,30 @@ test('AI の出力（記録）は、どこで記録したかと、見本にあ�
   assert.match(notAi.join('\n'), /操作「win」は AI ができる操作ではありません/)
   const unknown = await refusal(variant('ai/reflect-meeting.json', t => t.replace('"deal-000001"', '"deal-999999"')))
   assert.match(unknown.join('\n'), /記録「deal-999999」は見本データにありません/)
+})
+
+test('デモの画面が、ACB に無い操作を呼ぶと（「知らない操作」の答え）、デモのページに伝わる（書き出しの試しが止める）', async () => {
+  const { FRAME_HELPER } = await import('../src/demo/export')
+  const told: unknown[] = []
+  const window: Record<string, unknown> = { addEventListener: () => {} }
+  const vm = await import('node:vm')
+  vm.runInNewContext(FRAME_HELPER, { window, parent: { postMessage: (m: unknown) => told.push(m) }, document: { addEventListener: () => {} }, Object, String, Promise })
+  // The bridge script sets window.acb as it does in the screen; its answers are the app's.
+  window.acb = { call: async (op: string) => (op === 'records.get' ? { ok: true, data: {} } : { ok: false, error: { code: op === 'records.act' ? 'PLUGIN_BRIDGE_REFUSED' : 'UNKNOWN_OP', message: '' } }) }
+  const acb = window.acb as { call: (op: string, args?: unknown) => Promise<unknown> }
+  await acb.call('records.get')
+  await acb.call('records.act')
+  await acb.call('records.history', { recordId: 'x' })
+  assert.deepEqual(JSON.parse(JSON.stringify(told)), [{ type: 'acb-demo-frame', kind: 'unknown-op', op: 'records.history' }])
+})
+
+test('台本の形の版（script:）が、このキットの読めない版なら、読み替えずに断る', async () => {
+  for (const [form, ok] of [['1', true], ['2', false]] as const) {
+    const opts = variant('script.yaml', t => `script: ${form}\n${t}`)
+    try { await buildDemo(opts); assert.ok(ok, form) } catch (err) {
+      assert.ok(err instanceof DemoRefused)
+      assert.ok(!ok, `${form}: ${err.problems.join('\n')}`)
+      assert.match(err.problems.join('\n'), /台本の形（script: 2）/)
+    }
+  }
 })

@@ -11,6 +11,7 @@ import type { FileMenuExtraItem } from '../features/files/contextMenuItems'
 import type { PluginScreensState } from '../features/plugins/hooks/usePluginScreens'
 import { fileActionsFor, peekItems, pluginTabId, pluginTabs, recordSectionsFor, type FileActionSlot } from '../features/plugins/model'
 import { pluginIcon } from '../features/plugins/pluginIcons'
+import type { DemoStandIns } from '../features/plugins/bridge-host'
 import { LazyPluginPeek as PluginPeek, LazyPluginRecordSections as PluginRecordSections, LazyPluginTabPanel as PluginTabPanel } from '../features/plugins/components/LazyPluginSlots'
 import { companyPathOf } from '../features/tasks/model'
 
@@ -30,12 +31,14 @@ interface Args {
   onFileAction: (open: FileActionOpen) => void
   /** Preview pages only: where `acb-plugin://` is served (Chromium there cannot load the scheme). */
   frameUrl?: (src: string) => string
+  /** Preview pages only: ops the app does not have yet, answered by the page (bridge-host.ts `demoStandIns`). */
+  demoStandIns?: DemoStandIns
 }
 
 const OK: PluginBridgeAnswer = { ok: true, data: null }
 const refuse = (message: string): PluginBridgeAnswer => ({ ok: false, error: { code: 'NOT_AVAILABLE', message } })
 
-export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl }: Args) {
+export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl, demoStandIns }: Args) {
   // `ui.open` from a frame: the core opens it where it would open it anyway, with the member's own rights.
   const openFromPlugin = (target: BridgeUiOpenArgs): PluginBridgeAnswer => {
     if (target.target === 'record') {
@@ -61,7 +64,7 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
     return leftPanel(destination, {
       className: 'flex',
       badgeCount: peeked && screen.peek?.stateGroup === 'mine' ? peeked.length : null,
-      render: () => <Suspense fallback={null}><PluginTabPanel companyId={companyId} screen={screen} failed={plugins.failed} onOpen={openFromPlugin} frameUrl={frameUrl} /></Suspense>,
+      render: () => <Suspense fallback={null}><PluginTabPanel companyId={companyId} screen={screen} failed={plugins.failed} onOpen={openFromPlugin} frameUrl={frameUrl} demoStandIns={demoStandIns} /></Suspense>,
       peek: peeked ? () => <Suspense fallback={null}><PluginPeek screen={screen} items={peeked} onOpenRecord={recordId => { void runCommand('record.open', { recordId }).catch(() => {}) }} /></Suspense> : undefined,
     })
   })
@@ -69,7 +72,7 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
   const renderSections = (record: { id: string; type: string }): ReactNode => {
     if (!companyId) return null
     const sections = recordSectionsFor(plugins.screens, record.type)
-    return sections.length > 0 ? <Suspense fallback={null}><PluginRecordSections companyId={companyId} recordId={record.id} sections={sections} onOpen={openFromPlugin} frameUrl={frameUrl} /></Suspense> : null
+    return sections.length > 0 ? <Suspense fallback={null}><PluginRecordSections companyId={companyId} recordId={record.id} sections={sections} onOpen={openFromPlugin} frameUrl={frameUrl} demoStandIns={demoStandIns} /></Suspense> : null
   }
 
   const fileMenuItems = (entry: { path: string; isDirectory: boolean; notDownloaded?: boolean }): FileMenuExtraItem[] => {

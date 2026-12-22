@@ -1,0 +1,32 @@
+# ① ネタ: AI がニュースから候補を3つ出し、担当が選ぶ（タップ1）。書いて答えることもできる。
+label: ネタを決める
+events:
+  - activity: 今週のニュースを集めています
+    icon: search
+    pause: 700
+  - activity: 見本ニュース 14 件を読みました
+    icon: read
+    detail: 経済・暮らし・技術
+  - activity: 過去の放送と重ならないか確かめています
+    icon: check
+  - said_ai: 候補を3つに絞りました。どれも「今週動いた話」で、専門家に話を聞ける切り口があります。
+  - show: { shape: topic_cards, title: ネタの候補, data: topic-cards.json }
+  - ask: どの案で行きますか？
+    choices: { t1: 案1で行く, t2: 案2で行く, t3: 案3で行く }
+    freeText: true
+    then:
+      t1:
+        - act: { action: decide_topic, args: { topic: 商店街の空き店舗に「お試し出店」, angle: 借りる側と貸す側の両方から（続いたお店の例を入れる） } }
+        - deliverable: { form: document, title: 企画メモ（商店街のお試し出店）, lines: [テーマ：商店街の空き店舗に「お試し出店」, 切り口：借りる側と貸す側の両方から（続いたお店の例を入れる）, 聞きたいこと：家賃の決め方／続いたお店の共通点] }
+      t2:
+        - act: { action: decide_topic, args: { topic: 中学校の部活が地域へ, angle: 先生の働き方と子どもの選択肢 } }
+        - deliverable: { form: document, title: 企画メモ（部活の地域移行）, lines: [テーマ：中学校の部活が地域へ, 切り口：先生の働き方と子どもの選択肢, 聞きたいこと：お金はだれが出すのか／平日と週末の違い] }
+      t3:
+        - act: { action: decide_topic, args: { topic: 電気代の「時間で変わる料金」, angle: 家計で得をする人・しない人 } }
+        - deliverable: { form: document, title: 企画メモ（時間で変わる電気代）, lines: [テーマ：電気代の「時間で変わる料金」, 切り口：家計で得をする人・しない人, 聞きたいこと：どの家が得をするか／切り替えの手間] }
+      text:
+        - said_ai: 書いてくださった向きで、案1を組み直しました。
+        - act: { action: decide_topic, args: { topic: 商店街の空き店舗に「お試し出店」, angle: 書いてくださった向きで組み直し } }
+        - deliverable: { form: document, title: 企画メモ（組み直し）, lines: [テーマ：商店街の空き店舗に「お試し出店」, 切り口：書いてくださった向きで組み直し] }
+  - milestone: ① ネタが決まりました
+  - run_done: ② 専門家に進みます

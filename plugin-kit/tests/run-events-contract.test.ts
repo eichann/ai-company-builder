@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { RUN_EVENTS_VERSION, mayWrite, parseRunOpArgs, parseRunEvent, runEventForScreen, runEventKindsFor, runEventsContract, runEventsProblems, type RunEvent } from '../src/contract'
+import { RUN_EVENTS_VERSION, RUN_OPS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindsFor, runEventsContract, runEventsProblems, type RunEvent } from '../src/contract'
 // @ts-expect-error -- a plain .mjs module (no types): the same check CI runs against the base commit
 import { runEventsBreaks } from '../../shared/guardrails/run-events-contract.mjs'
 
@@ -116,7 +116,8 @@ test('壊れた封筒・欄は断る: 時刻・番号・JSON にならない値�
 })
 
 test('画面に渡すのは画面向けの種類だけ。メールを読む実行（封をした実行）では、決めた種類の決めた欄だけ', () => {
-  assert.ok(!runEventKindsFor('screen').some(k => k.startsWith('consult_')))
+  // The consult is ACB's own chat: its words never reach a plugin screen, in any version.
+  for (const v of [1, RUN_EVENTS_VERSION]) assert.ok(!runEventKindsFor('screen', v).some(k => k === 'consult_asked' || k === 'consult_answered'))
   assert.ok(runEventKindsFor('core').includes('consult_answered'))
   const [started, said, show, ask, answered, deliverable] = stream('r', STARTED, { kind: 'said_ai', text: '返信の中身の要約' },
     { kind: 'show', shape: 'cards', data: [1] }, ASK, { kind: 'answered', waitId: 'w1', choice: 'a' },
@@ -192,6 +193,8 @@ const ONE_OF_EACH: Record<string, Record<string, unknown>> = {
   run_failed: { kind: 'run_failed', text: '返信の中身に触れた失敗の説明' },
   consult_asked: { kind: 'consult_asked', consultId: 'c1', text: '?' },
   consult_answered: { kind: 'consult_answered', consultId: 'c1', text: '!' },
+  consult_show: { kind: 'consult_show', consultId: 'c1', shape: 'guest_cards', title: '相談から出た候補', data: [{ name: '見本 三郎' }] },
+  consult_changed: { kind: 'consult_changed', consultId: 'c1', recordIds: ['show-000001'] },
 }
 
 test('画面に渡す形（封をした実行でも）は、どの種類も約束どおりに読める', () => {
@@ -202,7 +205,7 @@ test('画面に渡す形（封をした実行でも）は、どの種類も約�
     assert.ok(r.ok, kind)
     for (const sealed of [false, true]) {
       const seen = runEventForScreen(r.event, { version: RUN_EVENTS_VERSION, sealed })
-      if (consult) { assert.equal(seen, null, `${kind} never reaches a screen`); continue }
+      if (kind === 'consult_asked' || kind === 'consult_answered') { assert.equal(seen, null, `${kind} never reaches a screen`); continue }
       if (seen) assert.ok(parseRunEvent(seen).ok, `${kind} (sealed: ${sealed}) as the screen gets it`)
     }
   }
@@ -256,4 +259,29 @@ test('画面の回の呼び出しは、約束の引数だけを受ける（知�
   assert.equal(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1' }), null)
   assert.equal(parseRunOpArgs('runs.answer', { runId: 'r1', waitId: 'w1', text: '  ' }), null)
   assert.equal(parseRunOpArgs('runs.stop', null), null)
+})
+
+test('相談の AI の道具の結果（候補を出す・記録を変えた）だけが、版 2 の画面に届く。版 1 の画面には届かない', () => {
+  assert.equal(RUN_EVENTS_VERSION, 2)
+  const show = parseRunEvent({ seq: 2, at, ...ONE_OF_EACH.consult_show })
+  assert.ok(show.ok)
+  assert.deepEqual(runEventForScreen(show.event, { version: 2, sealed: false }), show.event)
+  assert.equal(runEventForScreen(show.event, { version: 1, sealed: false }), null)
+  assert.deepEqual(parseRunEvent({ seq: 2, at, ...ONE_OF_EACH.consult_show }, 1), { ok: false, notYet: true, kind: 'consult_show' })
+})
+
+test('相談の道具の結果は、その問いに答えている間だけ出る（ほかの問い・答えた後は落ちる）', () => {
+  const asked = { kind: 'consult_asked', consultId: 'c1', text: '?' }
+  const answered = { kind: 'consult_answered', consultId: 'c1', text: '!' }
+  assert.deepEqual(runEventsProblems(stream(undefined, asked, ONE_OF_EACH.consult_show, ONE_OF_EACH.consult_changed, answered)), [])
+  assert.deepEqual(runEventsProblems(stream(undefined, asked, answered, ONE_OF_EACH.consult_show)), ['3 番目（consult_show）: 答えている相談（c1）の道具の結果ではありません'])
+  assert.deepEqual(runEventsProblems(stream(undefined, asked, { ...ONE_OF_EACH.consult_changed, consultId: 'c2' }, answered)), ['2 番目（consult_changed）: 答えている相談（c2）の道具の結果ではありません'])
+})
+
+test('画面が渡す「いま見せている物」は、記録の番号と欄の名前・選んでいる記録だけ（値は ACB が読み直す）', () => {
+  assert.deepEqual(parseRunOpArgs('screen.context', { recordId: 'episode-000001', fields: ['topic', 'guest'], selected: ['episode-000002'] }), { recordId: 'episode-000001', fields: ['topic', 'guest'], selected: ['episode-000002'] })
+  assert.equal(parseRunOpArgs('screen.context', { recordId: 'episode-000001', values: { topic: '本文' } }), null)
+  assert.equal(parseRunOpArgs('screen.context', { fields: ['トピック'] }), null)
+  assert.deepEqual(RUN_OPS['screen.context'].where, 'core')
+  assert.deepEqual(RUN_OPS['consult.events'].where, 'core')
 })

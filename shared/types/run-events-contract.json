@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "envelope": {
     "kind": {
       "type": "string",
@@ -497,6 +497,62 @@
           "max": 4000
         }
       }
+    },
+    "consult_show": {
+      "since": 2,
+      "writer": "core",
+      "toScreen": true,
+      "sideConsult": true,
+      "about": "A tool the consult AI called while answering hands the screen data to draw as it likes (candidate cards), for the screen open now only (design 2-7: never kept in a run). Its words stay in ACB's chat.",
+      "fields": {
+        "consultId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "shape": {
+          "type": "string",
+          "required": true,
+          "max": 40,
+          "pattern": "^[a-z][a-z0-9_]{0,39}$"
+        },
+        "title": {
+          "type": "string",
+          "max": 120
+        },
+        "data": {
+          "type": "json",
+          "required": true,
+          "maxChars": 32000
+        }
+      }
+    },
+    "consult_changed": {
+      "since": 2,
+      "writer": "core",
+      "toScreen": true,
+      "sideConsult": true,
+      "about": "The consult AI changed these records through the plugin's declared operations: the screen reads them again (it gets no values here).",
+      "fields": {
+        "consultId": {
+          "type": "string",
+          "required": true,
+          "max": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "recordIds": {
+          "type": "list",
+          "required": true,
+          "max": 50,
+          "items": {
+            "type": "string",
+            "required": true,
+            "max": 73,
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          }
+        }
+      }
     }
   },
   "ops": {
@@ -708,6 +764,87 @@
         "stopped": {
           "type": "boolean",
           "required": true
+        }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    "screen.context": {
+      "about": "The screen tells ACB's consultation (とまり, the consultation panel) what it shows now: the record, the names of the handed fields on view, the records selected. Never values: the consult AI reads them again with the person's rights. A newer call replaces the older. The app reads its shape (`parseScreenContext`) and keeps only a record the person reads, field names the plugin hands for it and selected records they read, dropping the rest without telling the screen (the answer is the same).",
+      "by": [
+        "screen"
+      ],
+      "where": "core",
+      "args": {
+        "recordId": {
+          "type": "string",
+          "max": 73,
+          "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+        },
+        "fields": {
+          "type": "list",
+          "max": 40,
+          "items": {
+            "type": "string",
+            "required": true,
+            "max": 40,
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          }
+        },
+        "selected": {
+          "type": "list",
+          "max": 50,
+          "items": {
+            "type": "string",
+            "required": true,
+            "max": 73,
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          }
+        }
+      },
+      "answer": {
+        "accepted": {
+          "type": "boolean",
+          "required": true
+        }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    "consult.events": {
+      "about": "The consult AI's tool results for the screen open now (`consult_show`, `consult_changed`; version 2 or later), after `after`. Never the question or the answer: those are ACB's chat.",
+      "by": [
+        "screen"
+      ],
+      "where": "core",
+      "args": {
+        "after": {
+          "type": "integer",
+          "required": true,
+          "min": 0
+        },
+        "version": {
+          "type": "integer",
+          "required": true,
+          "min": 1
+        }
+      },
+      "answer": {
+        "events": {
+          "type": "list",
+          "required": true,
+          "max": 500,
+          "items": {
+            "type": "json",
+            "maxChars": 40000
+          }
+        },
+        "retryAfterMs": {
+          "type": "integer",
+          "required": true,
+          "min": 0
         }
       },
       "refusals": [

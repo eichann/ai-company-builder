@@ -8,6 +8,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract'
 import { packageFunctions } from './compute-engine'
 import { createFakeBridge } from './fake-bridge'
+import { createRunPlayer, type RunScript } from './run-player'
+import { createConsultChannel } from './demo-consult'
 import type { Loaded } from './load'
 import { clockScript } from './sample-clock'
 
@@ -110,9 +112,23 @@ const HOST_JS = `(() => {
 
 export interface PreviewServer { server: Server; url: string; close(): Promise<void>; bridge: ReturnType<typeof createFakeBridge>; slots: Slot[] }
 
-export async function startPreviewServer(loaded: Loaded, opts: { port?: number } = {}): Promise<PreviewServer> {
+export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[] } = {}): Promise<PreviewServer> {
   const { manifest } = loaded.world
-  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions) })
+  const world = loaded.world
+  // The demo script's AI runs, played to the screen as in the demo (no sheet here: a run that waits to send stays waiting).
+  const runs = opts.runs && opts.runs.length > 0 ? createRunPlayer(opts.runs, {
+    now: () => Date.now(),
+    act: async (recordId, act, by) => {
+      const member = world.memberOf(by)
+      const got = member && world.get(member, recordId)
+      if (!member || !got || !got.ok) return `記録「${recordId}」がありません`
+      const r = await world.act(member, { kind: 'ai' }, recordId, act.action, { expectedVersion: got.value.record.version, ...(act.args ? { args: act.args } : {}), ...(act.note ? { note: act.note } : {}) })
+      return r.ok ? null : String(r.body.error)
+    },
+  }) : undefined
+  // ACB's consult as the screen meets it (what it shows, the consult AI's tool results): nothing is asked in the preview.
+  const consult = createConsultChannel({ now: () => Date.now() })
+  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, ...(runs ? { runs } : {}) })
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   /** The sample's 「きょう」, before a screen's own scripts: a file under its folder, the only place its policy lets a script be. */
