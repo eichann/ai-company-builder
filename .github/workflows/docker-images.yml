@@ -7,10 +7,41 @@ name: Docker images
 # minutes — longer than the rest of CI — and only these inputs can break it.
 # Both Dockerfiles once went unbuildable on main without anyone noticing
 # (unpinned pnpm, no lockfile) because nothing built them between deploys.
+#
+# Owner decision 2026-12-23 (keep the PR queue short): a ready (non-draft) pull
+# request runs it only when it changes the server, the admin console, the
+# Dockerfiles / compose files or the dependencies (the lockfile); a push to main
+# that changes any input (shared/ and the manuals too), nightly and by hand run it
+# as before.
 on:
   pull_request:
     branches: [main]
-    paths: &image-inputs
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'server/Dockerfile'
+      - 'admin/Dockerfile'
+      - '.dockerignore'
+      - 'docker-compose.yml'
+      - 'docs/self-hosting/docker-compose.production.yml'
+      - 'deploy/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'patches/**'
+      - 'server/package.json'
+      - 'server/src/**'
+      - 'server/tsconfig.json'
+      - 'admin/package.json'
+      - 'admin/src/**'
+      - 'admin/public/**'
+      - 'admin/next.config.ts'
+      - 'admin/tsconfig.json'
+      - 'admin/postcss.config.mjs'
+      - 'admin/.dockerignore'
+      - '.github/workflows/docker-images.yml'
+  push:
+    branches: [main]
+    paths:
       - 'server/Dockerfile'
       - 'admin/Dockerfile'
       - '.dockerignore'
@@ -39,14 +70,15 @@ on:
       - 'admin/postcss.config.mjs'
       - 'admin/.dockerignore'
       - '.github/workflows/docker-images.yml'
-  push:
-    branches: [main]
-    paths: *image-inputs
+  schedule:
+    # Nightly (18:47 UTC = 03:47 JST), half an hour after ci.yml's nightly run.
+    - cron: '47 18 * * *'
   workflow_dispatch:
 
 concurrency:
-  group: docker-images-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: docker-images-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
+  # A push to main is never cancelled by the next one (as in ci.yml).
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
@@ -54,6 +86,8 @@ permissions:
 jobs:
   build-and-smoke-test:
     name: Build and smoke-test images
+    # Not on a draft pull request (it runs when the PR is marked ready for review).
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

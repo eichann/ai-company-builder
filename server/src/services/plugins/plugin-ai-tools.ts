@@ -33,7 +33,13 @@ import type { PluginShelf } from './plugin-shelf'
  * it through `routes/record-ai-auth.ts` `connectorRoleRefusal` before an AI
  * route uses a role.
  */
-export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf; clock: Clock }) {
+/**
+ * A run of a business plugin's step started by `when:` (a scheduled job's occurrence, services/jobs/step-jobs.ts): its step
+ * now, false when it may not run, null when the run is not one.
+ */
+export type OccurrenceStepOf = (companyId: string, runId: string) => Promise<PluginStep | false | null>
+
+export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf; occurrenceStepOf: OccurrenceStepOf; clock: Clock }) {
   const { companyData, shelf, clock } = deps
 
   /** The step an AI's call is bound to, as it may run now: null = not a business plugin's step; false = it may not run (nothing passes). */
@@ -42,6 +48,11 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
     const run = boundStepOf(handle, member.userId, actor)
     if (run === null) return null
     if (run === 'missing') return false
+    // A timed step's run is its scheduled job's (the job's step name): its step is the job's, read from the occurrence.
+    if (actor.runId) {
+      const timed = await deps.occurrenceStepOf(member.companyId, actor.runId)
+      if (timed !== null) return timed
+    }
     const bound = parsePluginRunStep(run.step)
     if (!bound) return null
     const install = handle.plugins.install(bound.pluginId)
@@ -87,6 +98,8 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
       if (runId === null) return null
       const step = await stepNow(member, { runId, conversationId: null })
       if (step === null) return null
+      // A route that answers for itself (a plugin's create, a Drive put) is never a timed step's: nobody is there to see it.
+      if (write.kind === 'own-gate' && await deps.occurrenceStepOf(member.companyId, runId) !== null) return notInStep('write')
       return step !== false && stepRunMayWrite(step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
     },
   }

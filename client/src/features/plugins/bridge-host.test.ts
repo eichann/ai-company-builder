@@ -28,7 +28,7 @@ test('the port is handed once, with the hello and nothing else', () => {
   assert.equal(host.handOver(f.target), false)
   assert.equal(host.handOver(frame().target), false)
   assert.equal(f.posts.length, 1)
-  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context'] })
+  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events'] })
   assert.equal(f.posts[0].ports.length, 1)
   f.posts[0].ports[0].close()
   host.close()
@@ -39,7 +39,7 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
     const host = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }), context })
     const f = frame()
     host.handOver(f.target)
-    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context'], context })
+    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events'], context })
     f.posts[0].ports[0].close()
     host.close()
   }
@@ -134,7 +134,7 @@ test('an app op this app does not have (ui.confirm) is refused as unknown and ne
   const g = frame()
   demo.handOver(g.target)
   // The hello says the app has the stand-in's op, as an app that had it would (the screen asks appOps first).
-  assert.deepEqual((g.posts[0].message as { appOps: string[] }).appOps, ['ui.open', 'screen.context', 'ui.confirm'])
+  assert.deepEqual((g.posts[0].message as { appOps: string[] }).appOps, ['ui.open', 'screen.context', 'consult.events', 'ui.confirm'])
   assert.deepEqual(await ask(g.posts[0].ports[0], { id: 2, op: 'ui.confirm', args: {} }), { id: 2, ok: true, data: { opened: true } })
   // An op this app answers itself is the app's, never the stand-in's: once the app says it can, it is the real one.
   assert.deepEqual(await ask(g.posts[0].ports[0], { id: 3, op: 'screen.context', args: {} }), { id: 3, ok: true, data: { accepted: true } })
@@ -145,4 +145,25 @@ test('an app op this app does not have (ui.confirm) is refused as unknown and ne
   assert.deepEqual(calls, [])
   g.posts[0].ports[0].close()
   demo.close()
+})
+
+test('consult.events stays in the app: the frame\'s own marks after `after`, with when to ask again; never sent to main', async () => {
+  const sent: string[] = []
+  const asked: number[] = []
+  const host = createBridgeHost({
+    call: async op => { sent.push(op); return { ok: true, data: null } },
+    open: () => ({ ok: true, data: null }),
+    consultEvents: after => { asked.push(after); return [{ seq: after + 1 }] },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'consult.events', args: { after: 3, version: 2 } }), { id: 1, ok: true, data: { events: [{ seq: 4 }], retryAfterMs: 2000 } })
+    assert.equal(((await ask(port, { id: 2, op: 'consult.events', args: { after: -1, version: 2 } })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+    assert.deepEqual([sent, asked], [[], [3]])
+  } finally {
+    port.close()
+    host.close()
+  }
 })
