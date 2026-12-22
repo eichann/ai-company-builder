@@ -419,7 +419,9 @@ export function migrateBrowserFramePresses(conn: Database.Database): void {
  * only (the payload's and each page's part, keyed by the app's run key — never a value), its version (a new version goes
  * back to `drafted` and the press of the old one no longer counts), the person's press (the one-time value's digest, the
  * version it was for, the server's monotonic time and boot id), the one admission (the frames run that sends it), each
- * page's state and the final page's read-back. One per origin (the step run or the consultation) × capability. An
+ * page's state and the final page's read-back. One per origin (the step run or the consultation) × capability × item (the
+ * application's key in that run: several applications of one run are several operations). One press may cover several
+ * operations of the same person in the same run (`press_batch`, owner 12-23: 「1回の押しでまとめて」). An
  * operation outlives a frames run (plan A: contents made in one run, sent in another after the press), so it names its
  * sending run only once admitted. The trigger keeps the fixed columns and lets the state move only forward
  * (`BROWSER_REQUEST_MOVES`; unknown never goes back to sending). Idempotent.
@@ -432,6 +434,7 @@ export function migrateBrowserRequests(conn: Database.Database): void {
       user_id TEXT NOT NULL,
       origin TEXT NOT NULL,
       capability TEXT NOT NULL,
+      item TEXT NOT NULL,
       host TEXT NOT NULL,
       pages INTEGER NOT NULL CHECK (pages BETWEEN 1 AND 8),
       version INTEGER NOT NULL CHECK (version >= 1),
@@ -444,6 +447,7 @@ export function migrateBrowserRequests(conn: Database.Database): void {
       pressed_at TEXT,
       pressed_mono_ms REAL,
       pressed_boot TEXT,
+      press_batch TEXT,
       sending_run_id TEXT,
       admitted_at TEXT,
       page_states TEXT NOT NULL,
@@ -460,7 +464,8 @@ export function migrateBrowserRequests(conn: Database.Database): void {
       CHECK ((state IN ('drafted', 'approved', 'lapsed')) OR (sending_run_id IS NOT NULL AND admitted_at IS NOT NULL)),
       CHECK ((state IN ('done', 'not_sent', 'lapsed')) = (ended_at IS NOT NULL))
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_requests_origin ON browser_requests(company_id, origin, capability);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_requests_origin ON browser_requests(company_id, origin, capability, item);
+    CREATE INDEX IF NOT EXISTS idx_browser_requests_batch ON browser_requests(company_id, press_batch) WHERE press_batch IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_browser_requests_user ON browser_requests(company_id, user_id, state);
     CREATE TRIGGER IF NOT EXISTS browser_requests_born_drafted BEFORE INSERT ON browser_requests
       WHEN NEW.state IS NOT 'drafted' OR NEW.version IS NOT 1 OR NEW.pressed_version IS NOT NULL OR NEW.sending_run_id IS NOT NULL OR NEW.read_back IS NOT 'none'
@@ -469,7 +474,7 @@ export function migrateBrowserRequests(conn: Database.Database): void {
     END;
     CREATE TRIGGER IF NOT EXISTS browser_requests_moves BEFORE UPDATE ON browser_requests
       WHEN NEW.company_id IS NOT OLD.company_id OR NEW.id IS NOT OLD.id OR NEW.user_id IS NOT OLD.user_id OR NEW.origin IS NOT OLD.origin
-        OR NEW.capability IS NOT OLD.capability OR NEW.host IS NOT OLD.host OR NEW.pages IS NOT OLD.pages OR NEW.created_at IS NOT OLD.created_at
+        OR NEW.capability IS NOT OLD.capability OR NEW.item IS NOT OLD.item OR NEW.host IS NOT OLD.host OR NEW.pages IS NOT OLD.pages OR NEW.created_at IS NOT OLD.created_at
         OR NOT (
           (OLD.state = NEW.state AND OLD.state NOT IN ('done', 'not_sent', 'lapsed'))
           OR (OLD.state = 'drafted' AND NEW.state IN ('approved', 'lapsed'))
@@ -483,7 +488,7 @@ export function migrateBrowserRequests(conn: Database.Database): void {
         OR (OLD.state = 'approved' AND NEW.state = 'drafted' AND NEW.version IS OLD.version)
         -- Admitted once: the sending run and its time never change after.
         OR (OLD.sending_run_id IS NOT NULL AND (NEW.sending_run_id IS NOT OLD.sending_run_id OR NEW.admitted_at IS NOT OLD.admitted_at))
-        OR (OLD.state IN ('sending', 'unknown', 'handed') AND (NEW.pressed_version IS NOT OLD.pressed_version OR NEW.pressed_mono_ms IS NOT OLD.pressed_mono_ms OR NEW.pressed_boot IS NOT OLD.pressed_boot))
+        OR (OLD.state IN ('sending', 'unknown', 'handed') AND (NEW.pressed_version IS NOT OLD.pressed_version OR NEW.pressed_mono_ms IS NOT OLD.pressed_mono_ms OR NEW.pressed_boot IS NOT OLD.pressed_boot OR NEW.press_batch IS NOT OLD.press_batch))
     BEGIN
       SELECT RAISE(ABORT, 'an application only moves forward');
     END;

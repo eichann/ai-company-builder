@@ -9,7 +9,7 @@ let conn: Database.Database
 const T = '2026-12-23T00:00:00.000Z'
 const insert = (over: Record<string, unknown> = {}) => {
   const row = {
-    company_id: 'co-1', id: 'br_1', user_id: 'u-1', origin: 'step-run-1', capability: 'submit_request', host: 'forms.example.test', pages: 2, version: 1,
+    company_id: 'co-1', id: 'br_1', user_id: 'u-1', origin: 'step-run-1', capability: 'submit_request', item: 'line-1', host: 'forms.example.test', pages: 2, version: 1,
     payload_digest: 'hmac:p1', parts: '["hmac:a","hmac:b"]', state: 'drafted', page_states: '["none","none"]', created_at: T, ...over,
   }
   const keys = Object.keys(row)
@@ -32,6 +32,8 @@ describe('browser_requests', () => {
     insert()
     expect(() => insert({ id: 'br_2' })).toThrow(/UNIQUE/)
     insert({ id: 'br_2', capability: 'other' })
+    // Several applications of one run: one operation each.
+    insert({ id: 'br_3', item: 'line-2' })
   })
 
   it('moves only forward: pressed, admitted once, a result; unknown never back to sending', () => {
@@ -40,7 +42,9 @@ describe('browser_requests', () => {
     expect(() => set("state = 'approved'")).toThrow(/CHECK/)
     set(press)
     expect(() => set('pressed_version = NULL, pressed_by = NULL, pressed_at = NULL, pressed_mono_ms = NULL, pressed_boot = NULL')).toThrow(/CHECK/)
+    set("press_batch = 'pb_1'")
     set(admit)
+    expect(() => set("press_batch = 'pb_2'")).toThrow(/only moves forward/)
     expect(() => set("sending_run_id = 'bf_2'")).toThrow(/only moves forward/)
     expect(() => set("pressed_version = 2")).toThrow()
     set("state = 'unknown'")
