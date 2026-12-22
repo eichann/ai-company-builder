@@ -61,7 +61,7 @@ export function JobProposals({ jobs, members, onApprove, onChanged, staleAfter }
         </select>
       </div>
       <p className="text-small text-muted-foreground">
-        社員が「AIへの相談」から出した定期の仕事の案です。承認しても、出した人が自分のアプリで「受け取る」を押すまで動きません。
+        社員が「AIへの相談」から出した自動の仕事の案です。承認しても、出した人が自分のアプリで「受け取る」を押すまで動きません。
       </p>
       {proposals.error && !proposals.data ? (
         <p role="alert" className="text-body text-danger-text">{describeJobError(proposals.error)}</p>
@@ -74,7 +74,7 @@ export function JobProposals({ jobs, members, onApprove, onChanged, staleAfter }
           {list.map((p) => {
             const job = jobOf(p.jobId)
             const who = personName(byId.get(p.proposerId))
-            const name = job?.name ?? '定期の仕事'
+            const name = job?.name ?? '自動の仕事'
             return (
               <li key={p.id} aria-label={`${who}さんからの案`} className="space-y-2 py-3">
                 <div className="flex flex-wrap items-start gap-3">
@@ -103,7 +103,7 @@ export function JobProposals({ jobs, members, onApprove, onChanged, staleAfter }
       {returning && (
         <JobReturnDialog
           proposal={returning}
-          jobName={jobOf(returning.jobId)?.name ?? '定期の仕事'}
+          jobName={jobOf(returning.jobId)?.name ?? '自動の仕事'}
           proposerName={personName(byId.get(returning.proposerId))}
           onClose={() => setReturning(null)}
           onReturned={() => { proposals.reload(); onChanged() }}
@@ -183,7 +183,7 @@ export function JobReturnDialog({ proposal, jobName, proposerName, onClose, onRe
         <DialogHeader>
           <DialogTitle>「{jobName}」の案を差し戻しますか？</DialogTitle>
           <DialogDescription>
-            差し戻すと、この案から生まれた定期の仕事は使わなくなります（直したり承認したりできません）。{proposerName}さんには、選んだ理由が知らされます。
+            差し戻すと、この案から生まれた自動の仕事は使わなくなります（直したり承認したりできません）。{proposerName}さんには、選んだ理由が知らされます。
           </DialogDescription>
         </DialogHeader>
         <fieldset className="grid gap-2">

@@ -9,7 +9,7 @@ export type BrowserPlanReads = ElectronPort<'getBrowserPlan' | 'listBrowserPlans
 export type BrowserPlanOutbound = ElectronPort<'runBrowserPlan'>
 /** ［やめる］ and the confirm: change the plan's state on the server only. */
 export type BrowserPlanWrites = ElectronPort<'cancelBrowserPlan' | 'confirmBrowserExecution'>
-/** 「開いてログイン」: the site's window on this computer. */
+/** 「開いてログインする」: the site's window on this computer. */
 export type BrowserSiteWindow = ElectronPort<'openBrowserSite'>
 
 export function getBrowserPlan(companyId: string, planId: string, reads: BrowserPlanReads = window.electronAPI) {
@@ -85,4 +85,15 @@ export function runBrowserWrite(companyId: string, cardId: string, contentHash: 
 
 export function cancelBrowserWrite(companyId: string, cardId: string, outbound: BrowserWriteOutbound = window.electronAPI) {
   return outbound.cancelBrowserWrite(companyId, cardId)
+}
+
+/** The member's write run cards that wait for them now (`browserLines:waiting`) and the signal that the list moved. */
+export type BrowserWaitingReads = ElectronPort<'listWaitingBrowserCards' | 'onWaitingBrowserCardsChanged'>
+
+export function listWaitingBrowserCards(companyId: string, reads: BrowserWaitingReads = window.electronAPI) {
+  return reads.listWaitingBrowserCards(companyId)
+}
+
+export function onWaitingBrowserCardsChanged(listener: (change: { companyId: string }) => void, reads: BrowserWaitingReads = window.electronAPI) {
+  return reads.onWaitingBrowserCardsChanged(listener)
 }

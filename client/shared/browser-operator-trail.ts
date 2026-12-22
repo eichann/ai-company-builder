@@ -271,7 +271,7 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
  *   to the site: the consultation AI asks again, and the new run starts from its own read as every run does.
  * - `question`: the same question after the run already held a write: shown first, without the two answers (they start the
  *   work over as a new run, and the once-rules hold within a run only); the member asks again having seen what was written.
- * - `login`: the site showed its login (`need-login`): ［開いてログインする］, the window's existing 「開いてログイン」. `resume`
+ * - `login`: the site showed its login (`need-login`): ［開いてログインする］, the window's existing 「開いてログインする」. `resume`
  *   (only a run that wrote nothing): after the press, the member coming back to ACB's window sends the consultation fixed words
  *   and the card's id once (`loginResumeMessage`), so the AI asks again and the work goes on — the member's own act, never
  *   a sign from the page (design memo 「ログインで止まったら続きから」 12-23, Codex review 2 and 5).

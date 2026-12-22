@@ -77,7 +77,7 @@ export const pluginStepSchema = `
 
 /**
  * Who closed a step's request without a run (4b-4 PR1, jobs.md "The set watch (schema 5)"): `done_by_job` — the scheduled job
- * whose approval closed it because that job takes over the same Skill (「定期の仕事が受け持つため閉じました」); null for a request
+ * whose approval closed it because that job takes over the same Skill (「自動の仕事が受け持つため閉じました」); null for a request
  * a finished run answered. Additive: an older build neither reads nor writes it (a request such a build opens again keeps the
  * value, which then only says that a job once closed it).
  */

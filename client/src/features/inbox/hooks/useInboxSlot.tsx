@@ -15,6 +15,7 @@ import type { Destination } from '../../../shared/frame/destinations'
 import { NoticeSettingsDialog } from '../components/NoticeSettingsDialog'
 import { hasFullAccessIn, readContact, type ContactReads, type ContactWrites } from '../api'
 import { useInboxBrowserPlans, type InboxBrowserPlanList, type InboxPlanStates } from './useInboxBrowserPlans'
+import type { BrowserWaitingCard } from '../../../../shared/browser-waiting-cards'
 import { useContacts } from './useContacts'
 import { ContactCard } from '../components/ContactCard'
 import { CONTACT_ROW_READS, createContactStore, rowContact } from '../contactStore'
@@ -64,7 +65,11 @@ interface InboxSlotInput {
    * 「ブラウザ操作」's plans, composed by AppShell with a company open; main's list answers empty while the switch is
    * off on this PC (agent-browser.md "This PC's opt-in"). Absent = no plan row and nothing read. A row opens the plan's own card (`browser-plans`); only the card acts.
    */
-  browserPlans?: { list: InboxBrowserPlanList; renderCard: (planId: string, onDone: () => void) => ReactNode; planStates: InboxPlanStates }
+  browserPlans?: {
+    list: InboxBrowserPlanList; renderCard: (planId: string, onDone: () => void) => ReactNode; planStates: InboxPlanStates
+    /** The write run cards on this PC that wait for the member now (main's memory, read live by AppShell): rows that open them. */
+    waiting?: readonly BrowserWaitingCard[]
+  }
   /** The first day (`INBOX_NEWS_SINCE`); only a preview on a fixed clock before it hands another. */
   newsSince?: string
   /** A member's name for 「連絡」1枚's 「田中さんが返します」 (the task list's names, through AppShell); absent = 「ほかの人」. */
@@ -203,6 +208,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   // The plans are read again when the inbox is shown and when a card closes (approved or run there, or elsewhere).
   const [planReadKey, setPlanReadKey] = useState(0)
   const plans = useInboxBrowserPlans(companyId, browserPlans?.list, planReadKey, browserPlans?.planStates)
+  const waitingCards = browserPlans?.waiting
+  const browserInbox = useMemo(() => (waitingCards && waitingCards.length > 0 ? { ...plans.inbox, cards: waitingCards } : plans.inbox), [plans.inbox, waitingCards])
   // 「連絡」1枚: the contacts the notices name, read into one store the rows and the card share (memory only).
   const contactReads = contactPorts?.reads
   // A contact gone (not the member's to read now): the notices on screen were read before that, so main reads them again;
@@ -214,12 +221,12 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   useEventListener(window, 'online', () => setContactsAgain(k => k + 1))
   const contactsShown = useContacts(contacts, companyId, useMemo(() => contactsToRead(notices, CONTACT_ROW_READS), [notices]), contactsAgain)
   // Rebuilt from every answer main hands over (nothing of its own is kept but the contacts' last answers).
-  const fullView = useMemo(() => inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), undefined, noticesLook),
-    [notices, meetings, plans.inbox, newsSince, contactsShown, noticesLook])
+  const fullView = useMemo(() => inboxView(notices, meetings, browserInbox, newsSince, id => rowContact(contactsShown.get(id)), undefined, noticesLook),
+    [notices, meetings, browserInbox, newsSince, contactsShown, noticesLook])
   // What another list on screen shows is left out of the rows and counts only: opening it there still reads its notices
   // (`card.open` and `seeRecord` look in every row).
-  const view = useMemo(() => (shownElsewhere ? inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere, noticesLook) : fullView),
-    [fullView, notices, meetings, plans.inbox, newsSince, contactsShown, shownElsewhere, noticesLook])
+  const view = useMemo(() => (shownElsewhere ? inboxView(notices, meetings, browserInbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere, noticesLook) : fullView),
+    [fullView, notices, meetings, browserInbox, newsSince, contactsShown, shownElsewhere, noticesLook])
 
   // What this look shows: the chip's sections with the opened 新着 kept, narrowed to the kind, the first `limit` rows drawn.
   // 連絡 is the same list narrowed to 連絡・メール (the kind chip of that name stays in the whole inbox).

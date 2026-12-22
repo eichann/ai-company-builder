@@ -20,7 +20,7 @@ const PATH_TEMPLATE_RE = /^[A-Za-z0-9/_.{}-]{1,300}$/
 
 /**
  * Words that name a layer or an origin. A type name made of several words may
- * not use one (nor the plugin's own id): `pack_deal`, `hubspot_deal` are
+ * not use one (nor the plugin's whole id): `pack_deal`, `hubspot_deal` are
  * refused, `deal` and a type simply called `company` are fine (§8-2).
  */
 export const TYPE_LAYER_WORDS: readonly string[] = [
@@ -57,11 +57,22 @@ export function unknownKeys(where: string, obj: { [k: string]: YamlValue }, allo
   }
 }
 
+/**
+ * Whether a type name carries its plugin's whole id, its words in a row (`sample_crm_deal` in `sample-crm`). One word
+ * in common is fine (`supply_request` in `equip-request`, owner decision 2026-12-22): the one judgement the core and
+ * the kit's check apply.
+ */
+export function carriesPluginId(name: string, pluginId: string): boolean {
+  const words = name.split('_').filter(Boolean)
+  const id = pluginId.split('-')
+  for (let i = 0; i + id.length <= words.length; i++) if (id.every((w, j) => words[i + j] === w)) return true
+  return false
+}
+
 /** Why a type name carries its layer, or null when it is fine (§8-2). */
 export function typeNameLayerProblem(name: string, pluginId?: string): string | null {
   const words = name.split('_').filter(Boolean)
-  const own = pluginId ? pluginId.replace(/-/g, '_').split('_') : []
-  if (pluginId && (name === pluginId.replace(/-/g, '_') || (words.length > 1 && own.some(w => words.includes(w))))) {
+  if (pluginId && carriesPluginId(name, pluginId)) {
     return `型の名前「${name}」にプラグインの名前を入れないでください（例：deal）`
   }
   if (words.length > 1 && words.some(w => TYPE_LAYER_WORDS.includes(w))) {

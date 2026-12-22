@@ -127,7 +127,7 @@ export function createCloudHandover(deps: CloudHandoverDeps) {
     /** GET /me/job-occurrences/:occurrenceId/progress — where an `auto` job's occurrence stands, with its one line. */
     progress(member: Member, occurrenceId: string): Outcome<{ confirmed: number; total: number; where: string; line: string }> {
       const p = deps.jobRuns.progress(member, occurrenceId)
-      if (!p) return refuse('not-found', '定期の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
+      if (!p) return refuse('not-found', '自動の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
       const where: ContinueWhere = p.where === 'waiting' ? 'pc' : p.where
       return ok({ ...p, line: continueLine(where, p.confirmed, p.total) })
     },

@@ -1,4 +1,4 @@
-// 「出した案」 in Settings → 「定期の仕事」 (jobs.md "Member proposals" "The app (PR C)"): the proposals the member sent from
+// 「出した案」 in Settings → 「自動の仕事」 (jobs.md "Member proposals" "The app (PR C)"): the proposals the member sent from
 // the AI chat, with what became of each — the server decides everything; 「取り下げる」 only while it waits.
 import { Button, Callout, Card, StatusBadge, SubHeading } from '../../../shared/ui/primitives'
 import type { MyJob } from '../../../../shared/jobs'

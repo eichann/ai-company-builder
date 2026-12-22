@@ -69,7 +69,7 @@ export interface BrowserInspectionView {
   trail?: BrowserOperatorTrail
   /**
    * What a write task's stopped preview asks of the member first (its question with ［そのまま進める］［やめる］, or
-   * ［開いてログイン］); absent: nothing (agent-browser.md "The stopped card asks one thing").
+   * ［開いてログインする］); absent: nothing (agent-browser.md "The stopped card asks one thing").
    */
   next?: BrowserStopNext
   /** The screen when it stopped to ask (beside `next` only; memory only: agent-browser.md "The stopped card shows the screen"). */

@@ -1,5 +1,5 @@
-// 「時刻で動く手順」 (whole check 3 item 大①): an owner / admin picks the one person who runs a business's step started by
-// a time; nobody chosen is said (it never runs); the screen never says it runs (acceptance is on 「定期の仕事」); taking the
+// 「自動の仕事」 (whole check 3 item 大①): an owner / admin picks the one person who runs a business's step started by
+// a time; nobody chosen is said (it never runs); the screen never says it runs (acceptance is on 「自動の仕事」); taking the
 // person off asks first; a refused save keeps who was shown; a failed load is said with a retry, never hidden; a paused
 // job is said; an answer the screen cannot read is refused.
 import { screen, waitFor, within } from '@testing-library/react'
@@ -24,7 +24,7 @@ const job = (over: Partial<StepJobView> = {}): StepJobView => ({ step: 'morning'
 const nameOf = (id: string) => members.find((m) => m.userId === id)?.name ?? id
 const show = () => renderInCompany(<StepJobsSection pluginId="sales" members={members} nameOf={nameOf} />)
 
-describe('時刻で動く手順', () => {
+describe('自動の仕事', () => {
   it('says nobody is chosen; the chosen person is sent; it never says the step runs', async () => {
     const { calls } = mockApi({
       ...companyRoutes(),
@@ -74,13 +74,13 @@ describe('時刻で動く手順', () => {
   it('a failed load is said with a retry; a loaded empty list shows nothing', async () => {
     mockApi({ ...companyRoutes(), [`GET ${URL}`]: { status: 500, body: { success: false, error: 'x' } } })
     const failed = show()
-    expect(await screen.findByRole('alert')).toHaveTextContent('時刻で動く手順を読み込めませんでした')
+    expect(await screen.findByRole('alert')).toHaveTextContent('自動の仕事を読み込めませんでした')
     expect(screen.getByRole('button', { name: 'もう一度読み込む' })).toBeInTheDocument()
     failed.unmount()
     mockApi({ ...companyRoutes(), [`GET ${URL}`]: { body: ok({ steps: [] }) } })
     show()
-    await waitFor(() => expect(screen.queryByRole('region', { name: '時刻で動く手順' })).toBeNull())
-    expect(screen.queryByText('時刻で動く手順')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('region', { name: '自動の仕事' })).toBeNull())
+    expect(screen.queryByText('自動の仕事')).toBeNull()
   })
 
   it('a row the screen cannot read refuses the answer', () => {
