@@ -83,7 +83,7 @@ if (new URLSearchParams(location.search).get('undo') === 'turn') {
 }
 if (new URLSearchParams(location.search).get('stop') === '1') {
   state = { ...state, notices: { ...state.notices, unread: state.notices.unread + 1, items: [
-    { id: 'n-stop', kind: 'job_failed', recordId: '', recordType: '', recordTitle: '', version: 0, text: '定期の仕事「朝の問い合わせまとめ」の今日の回が、うまくできませんでした', createdAt: recent(15), read: false },
+    { id: 'n-stop', kind: 'job_failed', recordId: '', recordType: '', recordTitle: '', version: 0, text: '自動の仕事「朝の問い合わせまとめ」の今日の回が、うまくできませんでした', createdAt: recent(15), read: false },
     ...state.notices.items,
   ] } }
 }

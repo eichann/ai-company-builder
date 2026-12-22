@@ -649,7 +649,7 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   let pending = approvals.map(a => a.id)
   // `&stop=1`: also a scheduled job that stopped (あなた待ち; 決めること never shows it), done by its ［済んだ］.
   const stops = params.get('stop') === '1'
-    ? [{ id: 'n-stop', kind: 'job_failed' as const, recordId: '', recordType: '', recordTitle: '', version: 0, text: '定期の仕事「週報のまとめ」で、やることを作れませんでした', createdAt: new Date().toISOString() }]
+    ? [{ id: 'n-stop', kind: 'job_failed' as const, recordId: '', recordType: '', recordTitle: '', version: 0, text: '自動の仕事「週報のまとめ」で、やることを作れませんでした', createdAt: new Date().toISOString() }]
     : []
   let stopRead = false
   const more = params.get('more') === '1'
@@ -980,7 +980,7 @@ const LIVE_REPLIES: Array<{ when: RegExp; steps: LiveStep[] }> = [
     { chunk: { type: 'tool-input-available', toolCallId: 's1', toolName: 'Skill', dynamic: true, providerExecuted: true, input: { skill: 'weekly-report' }, providerMetadata: line('スキルを使いました', 'スキルを使っています', 'weekly-report') } },
     { chunk: { type: 'tool-output-available', toolCallId: 's1', dynamic: true, providerExecuted: true, output: 'ok' } },
     ...READ('r1', MEMO), ...WRITE('w1', '営業部/週報/週報_1120.md'),
-    ...SAY('t1', '今週の訪問メモから、週報を「営業部/週報/週報_1120.md」にまとめました。\n\nこの仕事は、これまでにも何度か同じように頼まれています。毎週（または毎日・毎月）同じ時間に、定期の仕事としてやりましょうか？'),
+    ...SAY('t1', '今週の訪問メモから、週報を「営業部/週報/週報_1120.md」にまとめました。\n\nこの仕事は、これまでにも何度か同じように頼まれています。毎週（または毎日・毎月）同じ時間に、自動の仕事としてやりましょうか？'),
     { end: true },
   ] },
   // 「はい」 to it (chapter 26): the proposal card (the server's candidate, read by the card itself).

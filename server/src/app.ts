@@ -235,7 +235,7 @@ app.route('/api/companies/:companyId', permissionsRoute)
 app.route('/api/companies/:companyId', permissionRulesRoute)
 app.route('/api/companies/:companyId', skillEditorsRoute)
 app.route('/api/companies/:companyId', groupsRoute)
-// 定期の仕事 (jobs.md): definitions and approval only.
+// 自動の仕事 (jobs.md): definitions and approval only.
 app.route('/api/companies/:companyId', jobsRoute)
 // A member's proposal of a time job (jobs.md "Member proposals"): the session's routes.
 app.route('/api/companies/:companyId', jobProposalsRoute)

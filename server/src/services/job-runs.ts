@@ -1,5 +1,5 @@
 /**
- * A PC job's runs (定期の仕事, placement `a`, B PR 5a, `.claude/rules/jobs.md` "The PC's claim"). The AI runs
+ * A PC job's runs (自動の仕事, placement `a`, B PR 5a, `.claude/rules/jobs.md` "The PC's claim"). The AI runs
  * only on the responsible person's PC; the server lists what is theirs to claim, keeps the run (the same
  * execution-run core as 「AI の番」, `services/ai-runs.ts`, subject kind `occurrence`) and checks the job's
  * grant at every call of the run's token (design memo §4-2).
@@ -118,15 +118,15 @@ export interface JobRunStepView { key: string; note: string }
 /** At most this many meetings a `new_meetings` check hands one run (the oldest first; the next occurrence takes the rest). */
 export const JOB_MEETINGS_PER_RUN = 10
 
-const NOT_FOUND = () => refuse('not-found', '定期の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
+const NOT_FOUND = () => refuse('not-found', '自動の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
 const conflict = (code: string, error: string, extra: Record<string, unknown> = {}) => refuse('conflict', error, { code, ...extra })
 const GONE = () => conflict('JOB_TURN_GONE', 'この回はもう動かせません。')
 const REFUSALS: Record<string, () => Refusal> = {
   EXPIRED: () => conflict('JOB_TURN_EXPIRED', 'この回は期限が過ぎました。'),
-  COMPANY_STOPPED: () => conflict('JOB_STOPPED', '定期の仕事はすべて止められています。'),
-  JOB_PAUSED: () => conflict('JOB_PAUSED', 'この定期の仕事は止まっています。'),
+  COMPANY_STOPPED: () => conflict('JOB_STOPPED', '自動の仕事はすべて止められています。'),
+  JOB_PAUSED: () => conflict('JOB_PAUSED', 'この自動の仕事は止まっています。'),
   JOB_VERSION_CHANGED: () => conflict('JOB_VERSION_CHANGED', '別の版が承認されたため、この回は動かせません。'),
-  NOT_ACCEPTED: () => conflict('JOB_NOT_ACCEPTED', '受け取る前の定期の仕事は動かせません。'),
+  NOT_ACCEPTED: () => conflict('JOB_NOT_ACCEPTED', '受け取る前の自動の仕事は動かせません。'),
   OWNER_RIGHTS_CHANGED: () => conflict('JOB_GRANT_EXCEEDS', '責任者の今の権限では、この仕事の範囲に足りません。範囲か責任者を見直してください。'),
   OWNER_ABSENT: () => conflict('JOB_OWNER_ABSENT', '不在の日のため、この回は見送りました。'),
   RECORD_SWITCH_OFF: () => conflict('JOB_RECORD_SWITCH_OFF', '責任者が「使う記録」でやることをオフにしているため、この回は見送りました。'),
@@ -139,9 +139,9 @@ const REFUSALS: Record<string, () => Refusal> = {
   PLACE_NOT_USABLE: () => conflict('JOB_PLACE_NOT_USABLE', 'できたものを置く先が使えなくなっています（使える期間が過ぎたか、消されました）。責任者が「受け取る」から選び直してください。'),
 }
 /** The claiming app cannot run this occurrence's check (an older app, or one that does not know a newer check). */
-const CHECK_NOT_SUPPORTED = () => conflict('JOB_CHECK_NOT_SUPPORTED', 'このアプリでは、この定期の仕事を動かせません。アプリを新しくしてください。')
+const CHECK_NOT_SUPPORTED = () => conflict('JOB_CHECK_NOT_SUPPORTED', 'このアプリでは、この自動の仕事を動かせません。アプリを新しくしてください。')
 /** The claiming app does not run this occurrence's kind (stage 4-0: an app before event-triggered jobs claims time occurrences only). */
-const KIND_NOT_SUPPORTED = () => conflict('JOB_KIND_NOT_SUPPORTED', 'このアプリでは、この定期の仕事を動かせません。アプリを新しくしてください。')
+const KIND_NOT_SUPPORTED = () => conflict('JOB_KIND_NOT_SUPPORTED', 'このアプリでは、この自動の仕事を動かせません。アプリを新しくしてください。')
 /** How many of a company's waiting occurrences the turn list looks at (at most one `due` per job). */
 const TURN_SCAN_LIMIT = 10_000
 
@@ -373,7 +373,7 @@ export function createJobRuns(deps: JobRunDeps) {
     return {
       type: 'task', id: occurrenceTaskId(f.occ.id), title: result.title, ...(result.summary ? { summary: result.summary.slice(0, JOB_TASK_SUMMARY_MAX) } : {}),
       personalOwner: f.definition.actingUser, fields: { assignee: f.definition.actingUser },
-      actor: { ...JOB_ACTOR, runId }, note: '定期の仕事から作りました',
+      actor: { ...JOB_ACTOR, runId }, note: '自動の仕事から作りました',
       // D9: no notice of its own — the やること in 「あなたの番」 is the notice.
       quiet: true,
     }
@@ -404,7 +404,7 @@ export function createJobRuns(deps: JobRunDeps) {
    * occurrence `done`. Never `nothing`: whether it was needed is the server's to say (`JOB_EVENT_NOTHING_REFUSED`).
    */
   function finishSet(f: Found, runId: string, jobResult: unknown): Refusal | null {
-    if (jobResult === 'nothing') return refuse('bad-request', 'この定期の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
+    if (jobResult === 'nothing') return refuse('bad-request', 'この自動の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
     const report = parseJobSetReport(jobResult, f.definition.decision)
     if (report === null) return refuse('bad-request', '判断の報告の形が正しくありません（理由は決められた種類から選び、文章は送らないでください）。', { code: 'JOB_SET_REPORT_BAD' })
     const code = eventWhy(f, false)
@@ -420,7 +420,7 @@ export function createJobRuns(deps: JobRunDeps) {
       if (written.length > 0) toTell.set(runId, { companyId: f.handle.companyId, userIds: [f.definition.actingUser] })
       return null
     }
-    if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この定期の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
+    if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この自動の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
     const runs = f.handle.aiRuns
     const key = 'create_task'
     if (!runs.operation(runId, key)) {
@@ -481,7 +481,7 @@ export function createJobRuns(deps: JobRunDeps) {
       ...(isAutoJob(d) ? { cloudContinue: true as const } : {}),
       occurrenceId: f.occ.id, jobId: f.job.id, jobVersion: f.occ.jobVersion, fingerprint: f.version.fingerprint,
       // An event occurrence's slot is its event's time in company time, never its delivery number (§11).
-      name: deps.jobs.nameOf(member, f.job.id) ?? '定期の仕事', dueSlot: shownSlot(f.occ), dueAt: f.occ.dueAt, expiresAt: f.occ.expiresAt,
+      name: deps.jobs.nameOf(member, f.job.id) ?? '自動の仕事', dueSlot: shownSlot(f.occ), dueAt: f.occ.dueAt, expiresAt: f.occ.expiresAt,
       // Stage 4b-1: the record the event happened to (the responsible person reads it: else it is not their turn); a set watch's
       // (4b-4 PR2) also names the meeting it was made for — the one meeting whose minutes its run may read.
       ...(f.event ? { kind: 'event' as const, source: { recordId: f.occ.eventRecordId as string, ...(f.occ.eventMeetingId ? { meetingId: f.occ.eventMeetingId } : {}) } } : {}),
@@ -612,7 +612,7 @@ export function createJobRuns(deps: JobRunDeps) {
       if (result === null) return refuse('bad-request', 'jobResult is "nothing" or { title, summary? }', { code: 'JOB_RESULT_REQUIRED' })
       // An event occurrence (stage 4b-1): whether it is still needed is the server's conditions' to say, never the AI's —
       // `nothing` is refused and the whole finish rolls back (the run stays running, as for a missing result).
-      if (f.event && result === 'nothing') return refuse('bad-request', 'この定期の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
+      if (f.event && result === 'nothing') return refuse('bad-request', 'この自動の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
       // Checked again: what changed while it ran makes nothing (the occurrence is held with its reason). An event
       // occurrence's conditions were checked by `beforeFinish` in the same synchronous stretch: a failure here is a race —
       // the whole finish rolls back (nothing made), and the next call, renew or the clock ends it.
@@ -639,7 +639,7 @@ export function createJobRuns(deps: JobRunDeps) {
         if (!f.handle.jobs.moveOccurrence(f.occ.id, ['running'], 'done', { outcomeCode: null }, at)) return GONE()
         return null
       }
-      if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この定期の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
+      if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この自動の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
       // The one やること: its id from the occurrence (one by construction) and the run's key `create_task`.
       const runs = f.handle.aiRuns
       const key = 'create_task'

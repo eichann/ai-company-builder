@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs' wiring (定期の仕事, jobs.md) and the Skill shelf they pin from (plugins.md "The
+ * Scheduled jobs' wiring (自動の仕事, jobs.md) and the Skill shelf they pin from (plugins.md "The
  * Skill shelf"). Part of the composition root; like composition.ts, this module may import
  * adapters. src/composition.ts calls each function once, where its services were built before
  * (the order of construction is the root's):
@@ -72,7 +72,7 @@ export function wireJobs<R extends { memberships: MembershipRepository }>(deps: 
     sha256: sha256Bytes,
     changed: deps.shelfChanged,
   })
-  // 定期の仕事 (jobs.md): definitions and approval (PR 3a); occurrences and the server's operation later (PR 3b).
+  // 自動の仕事 (jobs.md): definitions and approval (PR 3a); occurrences and the server's operation later (PR 3b).
   const jobs = createJobService({
     ...repos, ...shared,
     skillTree: (companyId, name) => (companyFolders.has(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)),
@@ -177,7 +177,7 @@ export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
   const { shared, jobs, serviceRecords, push, taskSettings } = deps
   const repos = { companies: deps.companies }
 
-  // 定期の仕事の回 (jobs.md "The clock" / "The runner"): no AI — occurrences, and the server's operation (a やること).
+  // 自動の仕事の回 (jobs.md "The clock" / "The runner"): no AI — occurrences, and the server's operation (a やること).
   const jobOccurrences = createJobOccurrences({
     ...shared,
     // No per-company zone yet (calendar.md): the one place a setting would replace.

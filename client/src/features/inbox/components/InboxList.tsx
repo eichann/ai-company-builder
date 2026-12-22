@@ -162,7 +162,7 @@ interface LineProps {
 
 /**
  * One notice as one line (the new 受け箱's 「お知らせ」, owner decision 2026-12-02, memo 58): what happened and when; pressing
- * it opens where the thing lives (its card, the record, 定期の仕事). Acting happens there: no ［確認した］, no open button,
+ * it opens where the thing lives (its card, the record, 自動の仕事). Acting happens there: no ［確認した］, no open button,
  * no meeting buttons. Only what exists nowhere else stays beside it: a stop's ［済んだ］ and ［元に戻す］ of what the AI did.
  */
 export function NoticeLine({ item, current, fresh, onOpen, onSeen, onShown, onUndo, undone }: LineProps) {

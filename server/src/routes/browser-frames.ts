@@ -22,7 +22,10 @@
  *                                               checked? }
  *   POST /browser-frame-runs/:runId/confirm     { write, answer: done | not_done }: the person's answer about a write in
  *                                               doubt, from the card (this PC's key; it never moves the write or the run)
- *   POST /browser-frame-runs/:runId/end         the run ends; its unused frames vanish
+ *   POST /browser-frame-runs/:runId/end         { stop? } the run ends; its unused frames vanish (a run under test keeps how it stopped)
+ *   POST /browser-frame-runs/:runId/trial-check { frame, request, check? }: 事前テスト — the first write of a run under test
+ *                                               that fits a frame, judged as a permit would be, never permitted; the run ends
+ *   GET  /browser-trials?skill=                 the latest 事前テスト results for a Skill (own; owners and admins: everyone's)
  */
 import { Hono } from 'hono'
 import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
@@ -91,7 +94,16 @@ browserFramesRoute.post('/browser-frame-runs/:runId/confirm', companyMember, ser
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
-browserFramesRoute.post('/browser-frame-runs/:runId/end', companyMember, (c) => {
-  const r = browserFrames.end(c.var.member, c.req.param('runId'))
+browserFramesRoute.post('/browser-frame-runs/:runId/end', companyMember, serviceBody, (c) => {
+  // No body (an older app) is an end with nothing to say.
+  const r = browserFrames.end(c.var.member, c.req.param('runId'), c.var.body ?? {})
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+browserFramesRoute.post('/browser-frame-runs/:runId/trial-check', companyMember, serviceBody, async (c) => {
+  const r = await browserFrames.trialCheck(c.var.member, c.req.param('runId'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+browserFramesRoute.get('/browser-trials', companyMember, async (c) => {
+  const r = await browserFrames.trialResults(c.var.member, c.req.query('skill'))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })

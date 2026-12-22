@@ -55,11 +55,11 @@ const names = (t: { specs: Array<{ name: string }> }) => t.specs.map(s => s.name
 test('offered only to a consultation the member is in, with an act token not bound to a run', async () => {
   const offered = await turn()
   assert.ok(names(offered.tools).includes(JOB_PROPOSAL_PLACES_TOOL) && names(offered.tools).includes(JOB_PROPOSAL_CREATE_TOOL))
-  assert.match(offered.tools.instructions, /定期の仕事の案/)
+  assert.match(offered.tools.instructions, /自動の仕事の案/)
   for (const [why, opts] of [['the chat server leaves it off', { jobProposals: false }], ['a read token (Codex)', { scope: 'read' as const }], ['a run-bound token', { bound: true }]] as const) {
     const t = await turn(opts)
     assert.ok(!names(t.tools).some(n => n.startsWith('job_proposal')), why)
-    assert.doesNotMatch(t.tools.instructions, /定期の仕事の案/, why)
+    assert.doesNotMatch(t.tools.instructions, /自動の仕事の案/, why)
     assert.match(JSON.parse(await t.tools.execute(JOB_PROPOSAL_CREATE_TOOL, INPUT)).error, /道具はありません/, why)
   }
 })
@@ -112,7 +112,7 @@ test('nothing the AI reaches submits: only the session IPC names the submit rout
   // The submit IPC is registered by that module alone, never by the chat server or the record tools.
   const registering = electron.filter(f => readFileSync(f, 'utf8').includes("'jobProposals:submit'"))
   assert.deepEqual(registering.map(f => path.relative(path.join(here, '..'), f)), ['electron/features/jobs/proposals.ts', 'electron/preload.ts'])
-  // In the renderer only the chat card's data layer and the card call it — and 「定期の仕事」's data layer, for the member's own
+  // In the renderer only the chat card's data layer and the card call it — and 「自動の仕事」's data layer, for the member's own
   // press of 「これで管理者に出す」 on a set watch they chose there (4b-4 PR6b, `SetWatchAdd.tsx`).
   const renderer = filesUnder(path.join(here, '../src')).filter(f => /submitJobProposal\(/.test(readFileSync(f, 'utf8')))
   assert.deepEqual(renderer.map(f => path.relative(path.join(here, '..'), f)).sort(), ['src/features/chat/api.ts', 'src/features/chat/components/JobProposalCard.tsx', 'src/features/jobs/api.ts'])

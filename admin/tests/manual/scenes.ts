@@ -467,14 +467,14 @@ export const scenes: Scene[] = [
     annotations: [{ marker: { target: 'role=table >> nth=0 >> text="書き戻し"', label: '1', at: 'right' } }],
   },
 
-  // ── 12節 定期の仕事 ───────────────────────────────────────────────────────
+  // ── 12節 自動の仕事 ───────────────────────────────────────────────────────
   {
     id: 'jobs-create-pc',
-    about: '「定期の仕事を作る」 with 「Skill を責任者の PC の AI で動かす」: the Skill, what to check first, what it may do, where its files go, the time limit.',
+    about: '「自動の仕事を作る」 with 「Skill を責任者の PC の AI で動かす」: the Skill, what to check first, what it may do, where its files go, the time limit.',
     path: at('/jobs'),
     viewport: { width: 1280, height: 2200 },
     steps: [
-      { click: 'role=button[name="定期の仕事を作る"]' },
+      { click: 'role=button[name="自動の仕事を作る"]' },
       { fill: 'role=dialog >> role=textbox[name="名前"]', text: '週報を作る' },
       { select: 'role=combobox[name="すること"]', value: 'pc' },
       { fill: 'role=textbox[name="Skill"]', text: 'weekly-report' },
@@ -495,7 +495,7 @@ export const scenes: Scene[] = [
   },
   {
     id: 'jobs-list',
-    about: '「定期の仕事」: one runs on 山田さん\'s PC, one waits for the owner\'s own 受け取る, one waits for approval.',
+    about: '「自動の仕事」: one runs on 山田さん\'s PC, one waits for the owner\'s own 受け取る, one waits for approval.',
     path: at('/jobs'),
     api: { [`GET ${API}/jobs`]: ok(jobList) },
     viewport: { width: 1280, height: 1700 },
@@ -530,14 +530,14 @@ export const scenes: Scene[] = [
   // ── 13節 ブラウザ操作 ─────────────────────────────────────────────────────
   {
     id: 'browser-settings',
-    about: '「ブラウザ操作」 with an example site: the company switch, the site list with its level, and the note that the AI\'s part is being prepared.',
+    about: '「ブラウザ操作」 with an example site: the company switch, the site list with its level, and the note saying from which PCs the AI operates.',
     path: at('/advanced/ai-safety/browser'),
     api: { [`GET ${API}/agent-browser`]: ok(browserOn) },
     viewport: { width: 1280, height: 1300 },
     crop: { target: `role=main >> ${CARD} >> nth=0`, to: 'role=button[name="サイトを追加"]', padding: { x: 24, y: 24 } },
     annotations: [
-      { box: 'text=/AI がサイトを操作する機能は準備中です。/' },
-      { marker: { target: 'text=/AI がサイトを操作する機能は準備中です。/', label: '1', at: 'left' } },
+      { box: 'text=/AI がサイトを操作するのは/' },
+      { marker: { target: 'text=/AI がサイトを操作するのは/', label: '1', at: 'left' } },
       { marker: { target: 'role=textbox[name="サイト 1 の操作するサイト"]', label: '2', at: 'left' } },
       { marker: { target: 'text="段階"', label: '3', at: 'right' } },
       { box: 'role=button[name="サイトを追加"]' },
