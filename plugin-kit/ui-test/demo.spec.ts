@@ -212,18 +212,17 @@ test('相談は本物の ACB の「AIへの相談」が受け、台本の答え�
   await expect(page.frameLocator(FRAME).locator('body')).not.toContainText(first!.q)
 })
 
-test('相談の AI の道具の行が本物の相談に出て、その結果はプラグインの画面に届いて描かれる', async ({ page }) => {
-  const item = read.ok ? read.script.consult.find(c => c.does.some(d => d.show?.title)) : undefined
-  test.skip(!item, '台本の consult に、画面に見出しつきの物を出す道具（does の show）がありません')
+test('相談の AI の印は、アプリの相談の道（consult.events）でプラグインの画面に届いて描かれる', async ({ page }) => {
+  // The step whose consult hands the screen a mark: the screen shows that record then, so the app lets the mark through.
+  const at = read.ok ? read.script.steps.findIndex(s => s.consult && read.script.consult.find(c => c.q === s.consult)?.does.some(d => d.show)) : -1
+  test.skip(at < 0, '台本の手順に、画面に印を出す道具（does の show）を使う相談がありません')
+  const item = read.ok ? read.script.consult.find(c => c.q === read.script.steps[at].consult)! : undefined
   await openDemo(page)
-  await stepIs(page, 0)
-  await toScreen(page)
-  await openMore(page)
-  await page.locator('#consult-asks button', { hasText: item!.q }).first().click()
-  // The tool's own line in the real chat, then what it handed the screen.
-  await expect(page.getByText(item!.does.find(d => d.show?.title)!.tool).first()).toBeVisible({ timeout: settleMs })
-  const title = item!.does.find(d => d.show?.title)!.show!.title!
-  await expect(page.frameLocator(FRAME).locator('body')).toContainText(title, { timeout: settleMs })
+  for (let i = 0; i < at; i++) { await stepIs(page, i); await page.locator('#next').click() }
+  // stepIs checks the step's `then` on the screen: what the mark draws there, which only the app's own consult.events
+  // can have handed it (no stand-in answers that op any more).
+  await stepIs(page, at)
+  expect(item!.does.some(d => d.show)).toBe(true)
 })
 
 test('感想は画面ごとに残り、JSON のファイルとして手元に書き出される（どこにも送らない）', async ({ page }) => {

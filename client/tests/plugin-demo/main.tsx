@@ -27,6 +27,7 @@ import { Dialog, DialogCloseButton, DialogTitle } from '../../src/shared/ui/Dial
 import { runCommand } from '../../src/shared/commands/commands'
 import { markAgentLogNoticeSeen } from '../../src/shared/lib/agentLogNotice'
 import { screenNow } from '../../src/shared/lib/screenContext'
+import { SCREEN_EVENT_PART_TYPE } from '../../shared/screen-events'
 import { pluginTabId } from '../../src/features/plugins/model'
 import { screensOfPackage } from '../../electron/features/plugins/screens'
 import { summaryView } from '../../shared/record-views'
@@ -250,6 +251,8 @@ function consultTurn(item: ConsultItem | undefined): Response {
     async start(controller) {
       const send = (chunk: unknown) => controller.enqueue(sse(chunk))
       const consultId = `c${++consultSeq}`
+      /** The consultation's id as main writes it on a screen event (`consult-…`). */
+      const screenConsultId = `consult-demo-${String(consultSeq).padStart(4, '0')}`
       // The person who asked, for the whole turn (the script may move on to another one's eyes meanwhile).
       const by = bridge.viewer
       send({ type: 'start', messageId: `assistant-demo-${consultId}` })
@@ -268,13 +271,16 @@ function consultTurn(item: ConsultItem | undefined): Response {
           const display = { label: d.tool, running: `${d.tool}…`, many: d.tool }
           send({ type: 'tool-input-available', toolCallId, toolName: `mcp__acb__${d.show ? 'show_on_screen' : 'record_action'}`, dynamic: true, providerExecuted: true, input: {}, providerMetadata: { acb: { display } } })
           await sleep(900)
-          if (d.show) channel.emit({ kind: 'consult_show', consultId, ...d.show }, by)
+          // The app answers consult.events itself (#1473): its marks reach the screen the way main sends them, as the
+          // turn's transient part the real chat keeps for the frame the question was asked on (screenContext.ts).
+          const toScreen = (event: object) => send({ type: SCREEN_EVENT_PART_TYPE, data: { ...event, consultId: screenConsultId }, transient: true })
+          if (d.show) { channel.emit({ kind: 'consult_show', consultId, ...d.show }, by); toScreen({ kind: 'consult_show', shape: d.show.shape, data: d.show.data }) }
           let refused: string | null = null
           if (d.act) {
             const member = world.memberOf(by)
             const got = member && world.get(member, d.act.record!)
             const r = member && got && got.ok ? await world.act(member, { kind: 'ai', consult: true }, d.act.record!, d.act.action, { expectedVersion: got.value.record.version, ...(d.act.args ? { args: d.act.args } : {}), ...(d.act.note ? { note: d.act.note } : {}) }) : null
-            if (r && r.ok) channel.emit({ kind: 'consult_changed', consultId, recordIds: [d.act.record!] }, by)
+            if (r && r.ok) { channel.emit({ kind: 'consult_changed', consultId, recordIds: [d.act.record!] }, by); toScreen({ kind: 'consult_changed', recordIds: [d.act.record!] }) }
             else refused = r ? String(r.body.error) : '記録がありません'
           }
           send(refused === null

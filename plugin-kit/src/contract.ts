@@ -50,6 +50,8 @@ export { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/sh
 export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
+// What the app passes from the consultation's AI to a screen: the demo shows only that.
+export { MARKS_SHAPE, readMarkInput } from '../../client/shared/screen-events'
 export { parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess } from '../../client/shared/ai-turn-steps/plugin'
 export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared/ai-turn-steps/plugin'
 export type { PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'

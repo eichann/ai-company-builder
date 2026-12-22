@@ -34,7 +34,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { callOf, reaches, parseRunEvent, parseYamlLite, runEventKindSpec, runEventsProblems, type RunEvent, type TypeDefinition } from '../contract'
+import { MARKS_SHAPE, callOf, reaches, parseRunEvent, readMarkInput, parseYamlLite, runEventKindSpec, runEventsProblems, type RunEvent, type TypeDefinition } from '../contract'
 import type { Loaded } from '../load'
 import type { RunScript, ScriptItem, ScriptedAct, ScriptedEvent, SheetContent } from '../run-player'
 
@@ -262,6 +262,11 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
           const r = v && parseRunEvent({ ...v, kind: 'consult_show', consultId: 'c', seq: 1, at: '2026-01-01T00:00:00Z' })
           if (!r || !r.ok) { problems.push(`${at}: show は { shape: 形の名前, title: 見出し, data: JSON } です${r && !r.ok && !r.notYet ? `（${r.problem}）` : ''}`); return }
           const e = r.event as { shape: string; title?: string; data: unknown }
+          // The app passes the consultation's AI only its marks on the screen's fields (client/shared/screen-events.ts):
+          // a plugin's own shape from the consultation would never reach the screen, so the demo does not show one.
+          const mark = e.shape === MARKS_SHAPE ? readMarkInput(e.data) : null
+          if (!mark) { problems.push(`${at}: 相談の AI が画面に出せるのは、記録の欄への印だけです（show: { shape: ${MARKS_SHAPE}, data: { recordId, fields: [欄], mark: look / check / changed } }）。候補などを足すなら、操作で記録を変えます（act）`); return }
+          if (!loaded.data.records.some(x => x.id === mark.recordId)) { problems.push(`${at}: 印の記録「${mark.recordId}」は見本データにありません`); return }
           does.push({ tool: str(d.tool)!, show: { shape: e.shape, ...(e.title ? { title: e.title } : {}), data: e.data } })
         } else {
           if (!isObj(d.act) || !str(d.act.record)) { problems.push(`${at}: act には、変える記録（record）を書きます（相談は実行の外なので、どの記録かを決めておきます）`); return }

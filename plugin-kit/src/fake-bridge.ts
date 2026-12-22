@@ -468,8 +468,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     const at = new Date().toISOString()
     const msg = isObj(data) ? data : null
     const said = (answer: PluginBridgeAnswer, op: string) => { log.push({ at, op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) }); return answer }
-    // The run's own ops of the core that this app does not read itself (ui.confirm; consult.events until the app has
-    // it): answered by an attached player or channel, as the app will once it has them; else unknown, as the app does.
+    // The run's own ops of the core that this app does not read itself (ui.confirm): answered by an attached player or channel, as the app will once it has them; else unknown, as the app does.
     if (msg && isRunOp(msg.op) && RUN_OPS[msg.op].where === 'core' && opListOf(msg.op) === 'run' && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
       const op = msg.op
       const args = msg.args === undefined ? {} : msg.args
@@ -486,8 +485,9 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     }
     const c = envelope.call
     if (c.to === 'app') {
-      // screen.context: the app keeps it for the consultation (with a channel, as the demo's consult reads it).
-      // screen.context: kept for the consultation (with no one to keep it, unknown — as the app's host says it).
+      // screen.context and consult.events are the app's own now (#1473): kept for the consultation and answered from it
+      // (with a channel); with no one to keep them, unknown — as the app's host says it.
+      if (c.op === 'consult.events') return { id: envelope.id, ...said(opts.consult ? consultCall(opts.consult, 'consult.events', { after: c.args.after, version: c.args.version }) : unknown(), c.op) }
       if (c.op === 'screen.context') return { id: envelope.id, ...said(opts.consult ? consultCall(opts.consult, 'screen.context', { ...(c.args.recordId !== null ? { recordId: c.args.recordId } : {}), ...(c.args.fields.length ? { fields: c.args.fields } : {}), ...(c.args.selected.length ? { selected: c.args.selected } : {}) }) : unknown(), c.op) }
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }

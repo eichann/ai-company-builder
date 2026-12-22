@@ -16,7 +16,7 @@ const FACTS = [['topic', 'ネタ'], ['angle', '切り口'], ['guest', '出演'],
 const ICONS = { search: '🔍', read: '📖', check: '✓', write: '✎', calendar: '📅', mail: '✉', think: '…' }
 
 const app = document.getElementById('app')
-const state = { episodes: [], selected: null, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), consulted: [], busy: false, error: '' }
+const state = { marks: new Map(), episodes: [], selected: null, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), consulted: [], busy: false, error: '' }
 
 const stageOf = s => STAGES.findIndex(x => x.state === s)
 const stepLabel = step => (STAGES.find(s => s.step === step) || {}).label || ''
@@ -96,7 +96,7 @@ async function answer(runId, waitId, a) {
 async function select(id) {
   if (id === state.selected) return
   for (const stop of state.watching.values()) stop()
-  Object.assign(state, { selected: id, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), consulted: [], error: '' })
+  Object.assign(state, { marks: new Map(), selected: id, record: null, runs: [], events: new Map(), watching: new Map(), live: new Set(), consulted: [], error: '' })
   await loadRecord()
   await loadRuns()
   draw()
@@ -125,7 +125,10 @@ function tracker(rec) {
 function facts(rec) {
   const shown = FACTS.filter(([k]) => rec.fields[k] != null && rec.fields[k] !== '')
   if (!shown.length) return null
-  return el('dl', { class: 'show-facts' }, shown.map(([k, label]) => el('div', {}, el('dt', {}, label), el('dd', {}, String(rec.fields[k])))))
+  // A mark the consultation's AI put on a field (acb_marks): said beside its name.
+  const MARK_WORDS = { look: 'AI が見てほしい所', check: '確かめてください', changed: 'AI が直しました' }
+  return el('dl', { class: 'show-facts' }, shown.map(([k, label]) => el('div', { 'data-mark': state.marks.get(k) || null },
+    el('dt', {}, label, state.marks.has(k) ? el('span', { class: 'show-mark' }, MARK_WORDS[state.marks.get(k)]) : null), el('dd', {}, String(rec.fields[k])))))
 }
 
 /** The open wait of a run (the last ask / confirm not closed yet). */
@@ -268,7 +271,9 @@ function tellContext() {
 /** The consult AI's tool results for this screen: cards to show, or records it changed (read again). */
 function followConsult() {
   acb.consult.watch(async e => {
-    if (e.kind === 'consult_show') { state.consulted.push(e); draw() }
+    if (e.kind === 'consult_show' && e.shape === 'acb_marks') {
+      if (state.record && e.data.recordId === state.record.id) { for (const f of e.data.fields) state.marks.set(f, e.data.mark); draw() }
+    } else if (e.kind === 'consult_show') { state.consulted.push(e); draw() }
     if (e.kind === 'consult_changed' && state.record && e.recordIds.includes(state.record.id)) { await loadRecord(); await loadEpisodes(); draw() }
   })
 }

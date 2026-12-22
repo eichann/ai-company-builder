@@ -125,7 +125,10 @@ async function problems(opts: { dir: string; data: string; script: string }) {
 }
 
 test('相談の台本の道具（does）は、約束どおりの show か、AI ができる操作で記録を決めた act だけ', async () => {
-  assert.ok((await problems(variant(t => t.replace('shape: guest_cards, title: ほかの候補', 'shape: Guest-Cards, title: ほかの候補')))).some(p => /show は \{ shape/.test(p)))
+  assert.ok((await problems(variant(t => t.replace('shape: acb_marks, data:', 'shape: Guest-Cards, data:')))).some(p => /show は \{ shape/.test(p)))
+  // The app passes only the marks from a consultation to a screen: a plugin's own shape would never arrive.
+  assert.ok((await problems(variant(t => t.replace('show: { shape: acb_marks, data: { recordId: episode-000001, fields: [topic, angle], mark: check } }', 'show: { shape: guest_cards, title: ほかの候補, data: [] }')))).some(p => /記録の欄への印だけです/.test(p)))
+  assert.ok((await problems(variant(t => t.replace('recordId: episode-000001, fields: [topic, angle]', 'recordId: episode-000099, fields: [topic, angle]')))).some(p => /見本データにありません/.test(p)))
   assert.ok((await problems(variant(t => t.replace('act: { record: episode-000001, action: set_angle', 'act: { action: set_angle')))).some(p => /変える記録（record）を書きます/.test(p)))
   assert.ok((await problems(variant(t => t.replace('action: set_angle, args: { angle: 借りる側と貸す側の両方から（続いたお店の例を入れる） }', 'action: back_to_topic')))).some(p => /AI ができる操作ではありません/.test(p)))
 })
@@ -138,5 +141,5 @@ test('書き出したデモのプラグインの画面には、相談の台本�
   const html = await buildDemo({ dir: DIR, data: DATA, script: demoScriptFor(DIR, existsSync)! })
   const data = JSON.parse(/<script type="application\/json" id="acb-demo-data">([\s\S]*?)<\/script>/.exec(html)![1].replace(/\\u003c/g, '<'))
   for (const frame of Object.values(data.frames) as string[]) for (const c of data.consult) assert.ok(!frame.includes(c.q) && !frame.includes(c.a))
-  assert.equal(data.consult[1].does[0].show.shape, 'guest_cards')
+  assert.equal(data.consult[1].does[0].show.shape, 'acb_marks')
 })

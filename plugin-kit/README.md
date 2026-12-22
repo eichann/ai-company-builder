@@ -590,17 +590,17 @@ AI と話す場所は、いつも ACB の「とまり」と右の「AIへの相�
 | 呼び方 | すること |
 |---|---|
 | `acb.screen.context({ recordId, fields, selected })` | 「いま見せている物」を ACB に伝えます。記録の番号と、見せている欄の**名前**、選んでいる記録だけです（値は渡しません。相談の AI がその人の権限で読み直します）。渡していない欄の名前や、読めない記録は断られます |
-| `acb.consult.watch(出来事ごとの関数)` | 相談の AI が道具で出した物を受け取ります。`consult_show`（候補カードなど。画面が好きに描きます）と `consult_changed`（その記録が変わったので読み直します）。相談の問いと答えの文は画面には来ません |
+| `acb.consult.watch(出来事ごとの関数)` | 相談の AI が道具で出した物を受け取ります。`consult_show`（記録の欄への印 `acb_marks`：`{ recordId, fields, mark: look / check / changed }`。画面が好きに描きます）と `consult_changed`（その記録が変わったので読み直します）。画面が見せている・選んでいる記録の分だけが届きます。相談の問いと答えの文は画面には来ません。答えるのはアプリです（デモも同じ道で届きます） |
 
 台本の `consult:` の `does:` に、相談の AI の道具を書きます。デモでは本物の「AIへの相談」に道具の行が出て、その結果が画面に届きます。
 
 ```yaml
 consult:
   - q: 依頼を断られたら、次はどうする？
-    a: 候補の2人目に同じ形で頼めます。ほかにも1人、画面に出しておきました。
+    a: 候補の2人目に同じ形で頼めます。確かめる欄に印を付けておきました。
     does:
-      - tool: ほかの専門家の候補を出す                              # 相談の欄に出る道具の行
-        show: { shape: guest_cards, title: ほかの候補, data: runs/more-guests.json }
+      - tool: 確かめる欄に印を付ける                                # 相談の欄に出る道具の行
+        show: { shape: acb_marks, data: { recordId: episode-000001, fields: [topic, angle], mark: check } }   # 相談から画面に出せるのは印だけ
       - tool: 収録の「切り口」を直す
         act: { record: episode-000001, action: set_angle, args: { angle: … } }   # AI ができる操作（who に ai、via に screen）で、記録を変える
 ```
