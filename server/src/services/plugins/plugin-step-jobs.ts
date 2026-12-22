@@ -10,8 +10,8 @@
  * - A company Skill used as the step's procedure is not offered yet (its fingerprint is the shared folder's): refused in words.
  */
 import { isTriggeredStep, PLUGIN_CONTRACT_V2, type PluginStep } from '../../../shared/core/plugins'
-import { triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
-import type { JobDefinition } from '../../../shared/core/jobs'
+import { jobStepCeiling, triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
+import { storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
 import type { JobState } from '../../../shared/types/jobs'
 import { inAudience } from '../record-access'
 import { pluginAudience } from './plugin-audience'
@@ -23,7 +23,7 @@ import { sha256Hex } from '../../lib/content-hash'
 
 export interface StepJobDeps {
   companyData: CompanyDataSource
-  shelf: Pick<PluginShelf, 'find'>
+  shelf: Pick<PluginShelf, 'find' | 'stoppedNow' | 'refreshStops'>
   /** The jobs' own writes of a step's job (services/jobs.ts `saveStepJob` / `retireStepJob`): one transaction each. */
   jobs: {
     saveStepJob(companyId: string, by: string, at: { pluginId: string; step: string }, definition: JobDefinition, fits: (person: Member) => boolean): Outcome<{ jobId: string; state: JobState }>
@@ -95,7 +95,55 @@ export function createStepJobs(deps: StepJobDeps) {
   const save = (member: Member, pluginId: string, step: string, def: JobDefinition) =>
     deps.jobs.saveStepJob(member.companyId, member.userId, { pluginId, step }, def, seesRecords(pluginId))
 
+  /**
+   * The step a schema-7 definition runs as now (the C4 gate's ceiling), or null when it may not run now: the plugin not
+   * installed, off or stopped by the operator, the step gone or no longer started by `when`, a company Skill given to it, or
+   * its procedure's text not the one the person accepted (a resync that never ran leaves nothing stale running).
+   * The one check every entrance asks — the clock making an occurrence, the turns, the claim, every call, the renew and the
+   * gate's writes: the operator's stop is the shelf's `stoppedNow`, which needs no read before it (never read or too old
+   * answers stopped), so no caller has an order to keep.
+   */
+  function stepNow(companyId: string, definition: JobDefinition): PluginStep | null {
+    if (definition.run.kind !== 'plugin_step') return null
+    const { plugin, step: stepName, procedure } = definition.run
+    const handle = companyData.forCompany(companyId)
+    const install = handle.plugins.install(plugin)
+    if (!install || !install.enabled || shelf.stoppedNow(plugin, install.version)) return null
+    const inst = installed(companyId, plugin)
+    const step = inst && Object.prototype.hasOwnProperty.call(inst.steps, stepName) ? inst.steps[stepName] : null
+    if (!inst || !step || Object.prototype.hasOwnProperty.call(inst.skills, stepName) || procedure.source !== 'plugin') return null
+    const text = Object.prototype.hasOwnProperty.call(inst.files, step.procedure.default) ? inst.files[step.procedure.default] : null
+    if (text === null || sha256(text) !== procedure.fingerprint) return null
+    return jobStepCeiling(step, definition.run)
+  }
+
   return {
+    stepNow,
+
+    /**
+     * The C4 gate's step for an AI run (services/plugins/plugin-ai-tools.ts): a run of a schema-7 job's occurrence → its
+     * step now, or false (it may not run: nothing passes); null → not such a run (the gate decides as before).
+     */
+    stepOfRun(companyId: string, runId: string): PluginStep | false | null {
+      const handle = companyData.forCompany(companyId)
+      const run = handle.aiRuns.byId(runId)
+      if (!run || run.subject.kind !== 'occurrence') return null
+      const occ = handle.jobs.occurrence(run.subject.id)
+      const version = occ ? handle.jobs.version(occ.jobId, occ.jobVersion) : null
+      // An occurrence's run whose version cannot be read here: refused, never "not a step".
+      if (!occ || !version) return false
+      const definition = storedJobDefinition(version)
+      if (definition === null) return false
+      if (definition.run.kind !== 'plugin_step') return null
+      return stepNow(companyId, definition) ?? false
+    },
+
+    /** `stepOfRun` with the operator's stops read this moment, not within their allowed age: the C4 gate's (every write). */
+    async stepOfRunNow(companyId: string, runId: string): Promise<PluginStep | false | null> {
+      await shelf.refreshStops()
+      return this.stepOfRun(companyId, runId)
+    },
+
     /** `GET /plugins/:pluginId/step-jobs` (owner / admin): the plugin's steps started by `when`, and who runs each. */
     list(member: Member, pluginId: string): Outcome<{ steps: StepJobView[] }> {
       if (!hasFullAccess(member.role)) return FORBIDDEN()

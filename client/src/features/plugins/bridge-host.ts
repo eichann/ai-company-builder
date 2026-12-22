@@ -37,12 +37,17 @@ export interface BridgeHostDeps {
    * whatever is kept (the screen never learns what the person can read: main checks that when it is used).
    */
   screenContext?: (context: BridgeScreenContext) => void
+  /** `consult.events`: this frame's marks from the consultation's AI after `after` (screenContext.ts). */
+  consultEvents?: (after: number) => unknown[]
   /** Where the frame is shown, handed once in the hello (A6). */
   context?: BridgeFrameContext
   /** The screen called an op this app (a `ui.*` one) or the server does not have. */
   onMissing?: (where: MissingOp) => void
   maxInFlight?: number
 }
+
+/** How soon a screen asks `consult.events` again (a screen's watcher follows the answer). */
+export const CONSULT_EVENTS_RETRY_MS = 2000
 
 export function createBridgeHost(deps: BridgeHostDeps) {
   const maxInFlight = deps.maxInFlight ?? 8
@@ -66,6 +71,11 @@ export function createBridgeHost(deps: BridgeHostDeps) {
     return { ok: true, data: { accepted: true } }
   }
 
+  function consultEvents(after: number): PluginBridgeAnswer {
+    if (!deps.consultEvents) return { ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'not on this screen' } }
+    return { ok: true, data: { events: deps.consultEvents(after), retryAfterMs: CONSULT_EVENTS_RETRY_MS } }
+  }
+
   async function onMessage(data: unknown): Promise<void> {
     const envelope = parseBridgeMessage(data)
     if (!envelope.ok) {
@@ -83,7 +93,8 @@ export function createBridgeHost(deps: BridgeHostDeps) {
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
         : call.op === 'ui.open' ? await deps.open(call.args)
-          : screenContext(call.args)
+          : call.op === 'screen.context' ? screenContext(call.args)
+            : consultEvents(call.args.after)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
       reply(envelope.id, answer)
     } catch {

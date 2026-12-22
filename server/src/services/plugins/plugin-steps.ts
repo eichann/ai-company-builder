@@ -81,7 +81,7 @@ export interface PluginStepDeps {
   /** The jobs' writes of a step started by `when:` (services/jobs.ts): the steps' jobs (`plugin-step-jobs.ts`) are kept here. */
   stepJobWrites: StepJobDeps['jobs']
   clock: Clock
-  shelf: Pick<PluginShelf, 'find' | 'isStopped'>
+  shelf: Pick<PluginShelf, 'find' | 'isStopped' | 'stoppedNow' | 'refreshStops'>
   /** The tree id of the company Skill `name` on the shared branch (lib/skill-trees.ts), or null. */
   skillTree: (companyId: string, name: string) => Promise<string | null>
   /** Absentees a member stands in for today (services/absences.ts). */

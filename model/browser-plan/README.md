@@ -6,7 +6,9 @@ confirm — written in TLA+ (`PlanLife.tla`), with the rules it must keep. A sec
 model of the safe pattern. A third, `FramesLife.tla`, is **writes within frames** (redesign step ⑤a, below:
 "FramesLife"): free operation where only an upper bound per write target is known. A fourth, `LedgerLife.tla`, is
 **the write ledger across requests** (below: "LedgerLife"): a write in doubt holds its target for every later run. A fifth,
-`PressLife.tla`, is **a write the person sends** (below: "PressLife"): one press permits that very write once. The checker
+`PressLife.tla`, is **a write the person sends** (below: "PressLife"): one press permits that very write once. A sixth,
+`RequestLife.tla`, is **one application as one operation** (below: "RequestLife"): one press of the approved contents
+admits one sending of all its pages. The checker
 [tla-ts](https://www.npmjs.com/package/tla-ts) explores **every** reachable state and checks the
 rules in each. It catches what example-based tests miss: interleavings of two PCs, late network
 answers, crashes at any step, and clocks.
@@ -60,11 +62,11 @@ reachability rule, not a state formula: `reach.mjs` checks it on the checker's s
 
 ## What `check` verifies (numbers in `expected.txt`)
 
-1. Each real model (`model` lines: PlanLife, StepsLife, FramesLife, LedgerLife, PressLife) keeps every INVARIANT and has no dead
+1. Each real model (`model` lines: PlanLife, StepsLife, FramesLife, LedgerLife, PressLife, RequestLife) keeps every INVARIANT and has no dead
    end; the rules checked are exactly `expected.txt`'s `rule <model>` lines (dropping one fails); a
    `CHECK_DEADLOCK` line is refused.
 2. Its distinct state count equals `states <model>` (today PlanLife **57,618**, StepsLife **28,320**,
-   FramesLife **264,492**, LedgerLife **214,447**, PressLife **3,620**): a guard against a checker that explores less than it should. **A ceiling**: the
+   FramesLife **264,492**, LedgerLife **214,447**, PressLife **3,620**, RequestLife **10,738**): a guard against a checker that explores less than it should. **A ceiling**: the
    checker writes the whole state graph out as one string for `reach.mjs`, and a string cannot pass ~512 MB — about
    1,750 bytes a state, so roughly **290,000 states** (FramesLife's graph is 463 MB). A change that grows a model past
    that fails with `RangeError: Invalid string length`: narrow the model (as FramesLife's `RefusedOrNot`) rather than
@@ -366,6 +368,40 @@ Left out (FramesLife's, and the code's tests to come): the permit's own 5 s and 
 confirmation target carries only fields the card explains: `browserConfirmUnexplained`), the causes only the server sees
 (FramesLife's `closed`), real durations, the dialog (folded into the press).
 
+## RequestLife: one application as one operation (design ahead of code)
+
+Design memo 「申請の1回の土台」 (12-22), with its Codex fixes. The app's main process makes the approved **contents** (one
+version per card; a new card is a new version under the same operation), the responsible person presses ［申請する］ on the
+latest version, and the server **admits** sending once, within 10 minutes of the press. The application's pages go out in
+order, each only with a per-page permit whose part equals the pressed version's, all before the deadline (checked at each
+permit and right before release). Before the final page the app reads the site's draft back; the final page is permitted
+only when it equals the pressed version, otherwise the final press is handed to the person on the site. A write whose
+result is not known makes the operation unknown: nothing more is admitted or permitted until it is reconciled. A person at
+the card and an unattended run (plan A: the page is closed until the press and entered again after the admission) take
+the same path. PressLife stays the model of today's one held write bound to its fingerprint: the case "one page, contents =
+that write".
+
+Rules: **Q1 `Q1_NothingBeforePress`**, **Q2 `Q2_SentIsPressed`**, **Q3 `Q3_EachPageOnce`**, **Q4 `Q4_WithinTenMinutes`**,
+**Q5 `Q5_NothingAfterStop`** (no release after the stop; a request already released is reported, not recalled),
+**Q6 `Q6_FinalOnTheDraftPressed`**, **Q7 `Q7_NothingWhileInDoubt`**, **Q8 `Q8_OnlyTheLatestCard`**, **Q9 `Q9_PagesInOrder`**,
+R7. The page is free: it may hold a write of any page with any part at any time, so the server's checks are what decide.
+Trusted (in the model's header): main's part comparison, its sending the very held request, its deadline and stop check
+right before release, and its own read-back (never through the page or the AI). Variants, one guard removed each:
+`BrokenRequestNoPressCheck` → Q1 (the permit without "admitted"), `BrokenRequestNoPartCheck` → Q2,
+`BrokenRequestNotOnce` → Q3 (the permit without "not yet written"), `BrokenRequestNoDeadline` → Q4 (the check right before
+release; the permit's own deadline check is a second guard), `BrokenRequestAfterStop` → Q5, `BrokenRequestNoReadBack` → Q6,
+`BrokenRequestRetryInDoubt` → Q7 (Q7 rests on the operation's shape — `unknown` has no way back to `sending` — so this
+variant adds that way back and drops `~Doubt`), `BrokenRequestStaleCard` → Q8, `BrokenRequestNoOrder` → Q9
+(both of its guards removed: the permit's page order and the read-back waiting for the draft page). Accepted limits:
+`LimitRequestAppSendsOther` (Q2: the server sees digests only; main sends the held request) and
+`LimitRequestDraftEditedAfterReadBack` (Q6: an edit between the read-back and the submit; closed only where the site offers a
+version check on submit). 10,738 states.
+
+Left out: the per-page permit's own 5 s and units (FramesLife), the ledger across runs (LedgerLife), the per-write
+fingerprint press of today (PressLife), the API path (it takes the same admission), more than two pages or versions, a card
+made again while sending (Q2 still compares with the pressed version), a second PC or window holding the same page (one app
+here; the server's "not yet written" covers it).
+
 ## Drift: the model is copied by hand
 
 Nothing compares the model with the code mechanically: change the code and the model stays as it
@@ -396,6 +432,7 @@ was. What keeps them together:
 | `FramesLife.tla` / `FramesLife.cfg` | Writes within frames (redesign step ⑤a), the same way |
 | `LedgerLife.tla` / `LedgerLife.cfg` | The write ledger across requests, the same way |
 | `PressLife.tla` / `PressLife.cfg` | A write the person sends (`confirm: person`), the same way |
+| `RequestLife.tla` / `RequestLife.cfg` | One application as one operation (the approved contents, one admission, pages in order), the same way |
 | `reach.mjs` | R7 on the state graph |
 | `expected.txt` | Rules, state count, each variant's expected result |
 | `broken/`, `limits/`, `holes/`, `proposals/` | The variants |

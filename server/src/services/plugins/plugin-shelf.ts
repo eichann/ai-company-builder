@@ -58,11 +58,16 @@ export interface PluginShelf {
   /** Stopped for every company by the operator (read on every call). */
   isStopped(pluginId: string, version: string): Promise<boolean>
   /**
-   * The operator's stop as last read by `isStopped` (any plugin's read refreshes it), with no await: for a caller that
-   * awaited `isStopped` (or a listing that did) and checks again in one synchronous stretch before acting (the bridge's
-   * `listedNow`). Never read yet → not stopped by this answer (the awaited read decides first).
+   * The operator's stop with no await, for a check that must stay synchronous (a claim inside its transaction, every call
+   * of a run, its renew, the clock making an occurrence): the newest read of the stop list (`isStopped`, `refreshStops` and
+   * `watchStops` all read it), as long as that read is at most `STOP_LIST_MAX_AGE_MS` old. Never read, or the newest read
+   * older than that: stopped (fail closed), and a read is started — so a caller never has to read first.
    */
   stoppedNow(pluginId: string, version: string): boolean
+  /** Read the operator's stop list now (what `stoppedNow` answers from). */
+  refreshStops(): Promise<void>
+  /** Read the stop list now and then every third of `STOP_LIST_MAX_AGE_MS`, so `stoppedNow` stays fresh; returns the stop. */
+  watchStops(): () => void
   /**
    * The files of one version this company may use, read from disk now (plan
    * C2), with the v2 fingerprint of what was read — the caller compares it
@@ -75,11 +80,45 @@ export interface PluginShelf {
 const stops = (list: readonly string[], pluginId: string, version: string): boolean =>
   list.includes('*') || list.includes(pluginId) || list.includes(`${pluginId}@${version}`)
 
-export function createPluginShelf(source: PluginShelfSource): PluginShelf {
+/**
+ * How old the operator's stop list may be when a synchronous check answers from it (`stoppedNow`): the one place the
+ * stop's delay is decided. Older (or never read): every plugin is answered stopped until a read lands.
+ */
+export const STOP_LIST_MAX_AGE_MS = 15_000
+/** Re-read well within the age above, so a watched shelf never answers from an expired read. */
+const STOP_LIST_REFRESH_MS = STOP_LIST_MAX_AGE_MS / 3
+
+export function createPluginShelf(source: PluginShelfSource, options: { monotonicMs?: () => number } = {}): PluginShelf {
+  // A monotonic clock: a wall clock set back or ahead (or a test's fake date) never makes an old read look new.
+  const nowMs = options.monotonicMs ?? (() => performance.now())
   let packages: ShelfPackage[] = []
-  let lastStopped: readonly string[] = []
+  let lastStopped: readonly string[] | null = null
+  /** When the read `lastStopped` came from started. */
+  let lastStoppedAt = 0
   let stopReads = 0
   let stopSeenAt = 0
+  let reading: Promise<unknown> | null = null
+
+  /** One read of the stop list; a slower read that started earlier never replaces a newer one. */
+  async function readStops(): Promise<readonly string[]> {
+    const asked = ++stopReads
+    const startedAt = nowMs()
+    // A read that never ends is given up after the list's allowed age: the list then expires (stopped), and the next read
+    // can start — never a background read stuck forever.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const gaveUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the stop list read did not end')), STOP_LIST_MAX_AGE_MS)
+      timer.unref?.()
+    })
+    const list = await Promise.race([source.stopped(), gaveUp]).finally(() => clearTimeout(timer))
+    if (asked > stopSeenAt) { stopSeenAt = asked; lastStopped = list; lastStoppedAt = startedAt }
+    return list
+  }
+  /** A read in the background (one at a time); a failed one leaves the last list to expire. */
+  function readSoon(): void {
+    if (reading) return
+    reading = readStops().catch(() => undefined).finally(() => { reading = null })
+  }
 
   /** `available_to` (§8-4). */
   const usableBy = (p: ShelfPackage, companyId: string): boolean => pluginAvailableTo(p.pkg.manifest, companyId)
@@ -120,14 +159,22 @@ export function createPluginShelf(source: PluginShelfSource): PluginShelf {
       return packages.find(p => p.pkg.manifest.id === pluginId && p.pkg.manifest.version === version && usableBy(p, companyId)) ?? null
     },
     async isStopped(pluginId, version) {
-      const asked = ++stopReads
-      const list = await source.stopped()
-      // A slower read that started earlier never replaces a newer one.
-      if (asked > stopSeenAt) { stopSeenAt = asked; lastStopped = list }
-      return stops(list, pluginId, version)
+      return stops(await readStops(), pluginId, version)
     },
     stoppedNow(pluginId, version) {
+      const age = nowMs() - lastStoppedAt
+      if (lastStopped === null || age >= STOP_LIST_REFRESH_MS) readSoon()
+      if (lastStopped === null || age > STOP_LIST_MAX_AGE_MS) return true
       return stops(lastStopped, pluginId, version)
+    },
+    async refreshStops() {
+      await readStops()
+    },
+    watchStops() {
+      readSoon()
+      const every = setInterval(readSoon, STOP_LIST_REFRESH_MS)
+      every.unref?.()
+      return () => clearInterval(every)
     },
     async files(companyId, pluginId, version) {
       const found = packages.find(p => p.pkg.manifest.id === pluginId && p.pkg.manifest.version === version && usableBy(p, companyId))

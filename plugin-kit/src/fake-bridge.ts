@@ -236,6 +236,49 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const roles = Object.keys(ctx.world.manifest.roles).filter(r => ctx.world.holdsRole(ctx.member.companyId, ctx.pluginId, r, ctx.member.userId))
     return { ok: true, value: { status: 200, value: { roles } } }
   },
+  // Bridge 4's ops: as records-tools.ts answers them, over the sample.
+  'records.linked': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const seen = new Set<string>()
+    const items: Array<{ id: string; kind: string; kindLabel: string; title: string; at: string; state: string | null; stateLabel: string | null }> = []
+    for (const l of detail.links) {
+      const r = l.record
+      if (!r || seen.has(r.id) || !ctx.pluginTypes.has(r.type)) continue
+      seen.add(r.id)
+      const def = ctx.world.typeOf(ctx.member, r.type)
+      if (!def) continue
+      items.push({ id: r.id, kind: r.type, kindLabel: def.label, title: r.title, at: r.updatedAt, state: r.state, stateLabel: r.state !== null ? own(def.stateLabels ?? {}, r.state) ?? null : null })
+    }
+    items.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0))
+    return { ok: true, value: { status: 200, value: { items, more: (detail as { linksMore?: true }).linksMore === true } } }
+  },
+  'me.person': (ctx, a) => {
+    if (Object.keys(a).length > 0) return refused()
+    const { userId } = ctx.member
+    return { ok: true, value: { status: 200, value: { id: userId, name: own(ctx.world.names(ctx.member, [userId]), userId) ?? '' } } }
+  },
+  'approvals.status': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const lines = ctx.world.approvalsOn(ctx.member, ctx.pluginId, Object.keys(ctx.world.manifest.uses?.operations ?? {}), detail.record.id)
+    // Each declared role's holders who read the record now (records-tools.ts `approvals`).
+    const holders = Object.fromEntries(Object.keys(ctx.world.manifest.roles).map(role => [role, [...new Set(ctx.world.data.roles?.[role] ?? [])].sort().filter(userId => {
+      const as = ctx.world.memberOf(userId)
+      return !!as && recordOf({ ...ctx, member: as }, detail.record.id) !== null
+    })]))
+    const names = ctx.world.names(ctx.member, [...new Set([...lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]), ...Object.values(holders).flat()])])
+    const named = (ids: readonly string[]) => ids.flatMap(id => (own(names, id) !== undefined ? [names[id]] : []))
+    const approvals = lines.map(l => ({
+      id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
+      input: ctx.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
+      waitingFor: named(l.waitingFor),
+      ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!ctx.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
+    }))
+    return { ok: true, value: { status: 200, value: { approvers: Object.fromEntries(Object.entries(holders).map(([role, ids]) => [role, named(ids)])), approvals } } }
+  },
   // A 業務の関数 on the caller's values (door.ts `compute`): a table answers; a function is not the server's to run yet.
   'compute.run': async (ctx, a) => {
     if (Object.keys(a).some(k => !COMPUTE_KEYS.has(k)) || typeof a.name !== 'string' || (a.input !== undefined && !isObj(a.input))) return refused()
@@ -351,6 +394,11 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
       return envelope.id === null ? null : { id: envelope.id, ok: false, error: { code: envelope.code, message: envelope.message } }
     }
     const c = envelope.call
+    // A document is read on the person's PC (`documents.read`): the preview has none, so it is refused.
+    if (c.to === 'documents') {
+      log.push({ at, op: c.op, ok: false, code: 'NOT_AVAILABLE' })
+      return { id: envelope.id, ok: false, error: { code: 'NOT_AVAILABLE', message: '下見では文書を読めません。アプリで確かめてください。' } }
+    }
     if (c.to === 'app') {
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }

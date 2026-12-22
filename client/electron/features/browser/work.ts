@@ -20,7 +20,7 @@
 // memory, per signed-in member); the consultation AI gets `workWordsForAi`. No Electron.
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
-import { BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browseLogStep, pageWithScreen, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
+import { BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, pageWithScreen, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workRetrySentence, workStopNext,
@@ -350,6 +350,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const shown: BrowserPageSnapshot | null = await o.win.snapshot()
       if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
       if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
+      // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
+      if (browserPageAsksSignIn(shown)) {
+        o.trail.end('stop', null)
+        return { kind: 'answer', answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(o.items.length), question: null }, screen: null }
+      }
       // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
       // goes with the page (a press by position is measured in its pixels).
       const image = (await o.win.screenshot?.(shown)) ?? null

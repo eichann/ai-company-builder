@@ -301,6 +301,15 @@ describe('what a plugin hands to each entrance (hands, design 「業務の操作
     // update_deal (via plugin in this variant) names `assignee` in its who.
     expect(errors({ ...withHands('  bridge:\n    deal: { fields: [stage] }\n'), manifest: withHands('  bridge:\n    deal: { fields: [stage] }\n').manifest.replace('    decision: true\n', '    decision: true\n    via: [screen, plugin]\n') }))
       .toMatch(/承認をお願いする操作「update_deal」の who「assignee」を渡していません/)
+    // Only a type the connector's objects become is written by an operation, so only it must hand the who field:
+    // a type of the plugin's own (reports, notes) with an `assignee` of its own is not asked to.
+    const ownAssignee = FLOW.types.customer.replace('  email:  {', '  assignee: { label: 担当, kind: person, source: server }\n  email:  {')
+    const screenOp = (m: string) => m.replace('    decision: true\n', '    decision: true\n    via: [screen, plugin]\n')
+    const handed = withHands('  bridge:\n    deal: { fields: [stage, assignee] }\n    customer: { fields: [domain] }\n')
+    expect(errors({ ...handed, types: { ...FLOW.types, customer: ownAssignee }, manifest: screenOp(handed.manifest) }))
+      .toMatch(/型「customer」: 画面から承認をお願いする操作「update_deal」の who「assignee」を渡していません/)
+    expect(errors({ ...handed, types: { ...FLOW.types, customer: ownAssignee }, manifest: screenOp(handed.manifest).replace('  company: { record_type: customer }\n', '') }))
+      .not.toMatch(/承認をお願いする操作/)
     // A create may fill nothing but its title, and the round-1 rule on a first state is gone (a type may have none).
     expect(bridgeHands('{ create: { place: folder } }')).toBe('')
     // Contract 1 has no hands (as every flow key).
