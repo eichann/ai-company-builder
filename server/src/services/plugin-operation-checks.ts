@@ -25,6 +25,7 @@ import { pluginAudience } from './plugins/plugin-audience'
 import type { ActivePlugin } from './plugins/plugins'
 import { recordReader } from './record-access'
 import { actorGone, mayAct, NOT_VIA } from './record-engine'
+import { CREATE_NOT_ALLOWED } from '../../shared/core/type-create'
 import { notInStep } from './not-in-step'
 import { RECORDS_DISABLED } from './records'
 
@@ -391,6 +392,11 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const place = plugin.mapping.objects[op.object]?.visibleToFolder ?? ''
     if (!newRecordReadable(member, pluginId, place) || !mayRunAt(member, actor, op.who, {}, place, { pluginId, recordId: null })) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' && !op.who.includes('ai') ? 'この操作は AI からはできません' : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' }) } as const
+    }
+    // The record it makes is held to its type's `create_who` too (type-create.ts), as ACB's own create holds it.
+    const createWho = plugin.types[plugin.manifest.objects[op.object]?.recordType ?? '']?.createWho
+    if (createWho && !mayRunAt(member, actor, createWho, {}, place, { pluginId, recordId: null })) {
+      return { refusal: refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code }) } as const
     }
     return { refusal: null, plugin, op, place } as const
   }

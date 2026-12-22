@@ -52,7 +52,7 @@ import { createPluginRelayScope } from './plugin-relay-scope'
 import { OUTSIDE_FALLBACK, notAConnectorText, outsideName, outsideNameOfService, outsideWords } from '../outside-words'
 import {
   CONNECTOR_PROBLEMS, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
-  TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,
+  TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, refusingUniqueOverlap, storeBusinessTypes, UNIQUE_OVERLAP_REFUSED, type ActivePlugin, type PluginServiceDeps,
 } from './plugin-service-common'
 import { createPluginViews } from './plugin-views'
 
@@ -320,7 +320,8 @@ export function createPluginService(deps: PluginServiceDeps) {
       // one transaction that checks again what can be checked without waiting, and writes only the fields an
       // install owns (version, package, key) as a compare-and-set on `before`: an owner / admin's stop,
       // another version, a new connection, an account bound or a mapping saved meanwhile is never written back.
-      const written = transactions.run((): Outcome<'written' | 'same'> => {
+      // A version whose new `unique` finds records sharing it: nothing of the change is kept (plugin-service-common.ts).
+      const written = refusingUniqueOverlap(() => transactions.run((): Outcome<'written' | 'same'> => {
         if (manifest.role === 'connector' && before && dependentsKey(member.companyId, pluginId) !== dependentsSeen) return pluginChanged()
         if (manifest.role === 'business') {
           // Again here: another business plugin installed during the awaits may own a type this version adds.
@@ -348,7 +349,7 @@ export function createPluginService(deps: PluginServiceDeps) {
         }
         if (row.enabled && manifest.role === 'business') storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
         return ok('written')
-      })
+      }))
       if (!written.ok) return written
       if (written.value === 'same') return ok(await detail(member.companyId, pluginId))
       if (!before && manifest.role === 'business') {
@@ -360,14 +361,16 @@ export function createPluginService(deps: PluginServiceDeps) {
           const p = await packageProblem(member.companyId, { ...seen, enabled: true }, false)
           // Only while the install is still the one just made: an owner / admin who changed it during the
           // check (another version, turned on and off) keeps what they chose; the page shows it.
-          const turnedOn = !p.problem && transactions.run(() => {
+          const turned = p.problem ? false : refusingUniqueOverlap(() => transactions.run(() => {
             if (typeExtensionConflict(member.companyId, found.pkg)) return false
             if (!repo.changeInstall(pluginId, seenOf(seen), { enabled: true }, at, member.userId,
               history(pluginId, 'enable', member.userId, at, { version: seen.version, from: 'install' }))) return false
             storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
             return true
-          })
-          if (turnedOn) deps.recordsOn?.(member)
+          }))
+          if (turned === true) deps.recordsOn?.(member)
+          // Refused because records already share a new `unique` key: kept off, and the page says why (never silently off).
+          else if (turned !== false) repo.addHistory(history(pluginId, UNIQUE_OVERLAP_REFUSED, member.userId, at, { version: seen.version, overlaps: turned.body.overlaps ?? [] }))
         }
         if (manifest.uses) seedStartingValues(member, manifest.uses.connector.id, [pluginId])
       }
@@ -411,7 +414,7 @@ export function createPluginService(deps: PluginServiceDeps) {
       if (isBusinessInstall(member.companyId, install)) {
         const p = await packageProblem(member.companyId, { ...install, enabled: true }, false)
         if (p.problem) return refuse('conflict', 'まだオンにできません', { code: 'PLUGIN_NOT_READY', problem: p.problem })
-        const turned = transactions.run((): Outcome<'on' | 'same'> => {
+        const turned = refusingUniqueOverlap(() => transactions.run((): Outcome<'on' | 'same'> => {
           const conflict = typeExtensionConflict(member.companyId, p.found.pkg)
           if (conflict) return conflict
           const result = turnOn(false)
@@ -419,7 +422,7 @@ export function createPluginService(deps: PluginServiceDeps) {
           // Its types are the company's from now on (owner decision 2026-11-01), import or not.
           if (result === 'on') storeBusinessTypes(companyData, member.companyId, p.found.pkg.types, at, retiredIn(member.companyId))
           return ok(result)
-        })
+        }))
         if (!turned.ok) return turned
         // Its types and operations need the records feature (管理画面の見直し 2-4).
         if (turned.value === 'on') deps.recordsOn?.(member)

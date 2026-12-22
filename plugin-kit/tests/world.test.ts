@@ -95,3 +95,40 @@ test('movedDaysAgo が日数でなければ、見本データの直すところ�
   assert.equal(problems(0).length, 0)
   for (const bad of [-1, 1.5, '30', 1e9]) assert.equal(problems(bad).length, 1, String(bad))
 })
+
+test('create_who と unique は、サーバーと同じに断る（作れる人・AI・同じ物は1つだけ）', async () => {
+  const { check, data, world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const deal = world.types.get('deal')!
+  const w = createWorld({
+    manifest: check.manifest!, data,
+    types: new Map([...world.types, ['deal', { ...deal, createWho: ['role:sales_manager', 'ai'], unique: { one_purpose: { fields: ['purpose', 'next_step'], say: '同じ目的と次の一歩の案件は、もうあります' } } }]]),
+  })
+  const ai: Actor = { kind: 'ai' }
+  let n = 0
+  const make = (who: string, actor: Actor, fields: Record<string, unknown>) => w.create(w.memberOf(who)!, actor, { type: 'deal', title: '新しい案件', fields }, { id: `deal-new-${++n}` })
+  assert.equal(code(make('u-tamura', screen, {})), 'CREATE_NOT_ALLOWED')
+  assert.equal(code(make('u-tamura', ai, {})), 'CREATE_NOT_ALLOWED')
+  assert.equal(code(make('u-ogawa', ai, {})), 'ok')
+  assert.equal(code(make('u-ogawa', screen, { purpose: '受発注の手作業を減らす', next_step: '見積もりを送る' })), 'DUPLICATE_RECORD')
+  assert.equal(code(make('u-ogawa', screen, { purpose: '受発注の手作業を減らす', next_step: '電話する' })), 'ok')
+  // A change into another's values too; a change of the record's own other fields is not.
+  const r = await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_next', { expectedVersion: 1, args: { next_step: '電話する' } })
+  assert.equal(code(r), 'DUPLICATE_RECORD')
+  assert.deepEqual((r as { body: Record<string, unknown> }).body.fields, ['purpose', 'next_step'])
+  assert.equal(code(await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_confidence', { expectedVersion: 1, args: { confidence: 'a' } })), 'ok')
+})
+
+test('記録を作るつなぎ先の操作も、その型の create_who で断る', async () => {
+  const { check, data, world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const deal = world.types.get('deal')!
+  const manifest = {
+    ...check.manifest!,
+    uses: { ...check.manifest!.uses!, operations: { ...check.manifest!.uses!.operations, make_deal: { who: ['anyone'] } } },
+    operations: { make_deal: { kind: 'create', object: 'deal' } },
+    objects: { deal: { recordType: 'deal' } },
+  } as unknown as NonNullable<typeof check.manifest>
+  const w = createWorld({ manifest, data, types: new Map([...world.types, ['deal', { ...deal, createWho: ['role:sales_manager'] }]]) })
+  const ask = (who: string) => w.requestApproval(w.memberOf(who)!, screen, 'sample-corporate-sales', null, 'make_deal', { fields: {} })
+  assert.equal(code(await ask('u-tamura')), 'CREATE_NOT_ALLOWED')
+  assert.equal(code(await ask('u-ogawa')), 'ok')
+})

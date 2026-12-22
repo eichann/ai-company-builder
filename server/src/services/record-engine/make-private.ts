@@ -156,10 +156,12 @@ export function makingPrivate(ctx: EngineContext) {
    * May this member change this やること's place to the まとまり's folder (else the whole move stops)? Only a
    * true narrowing: the member reads it, it is placed by a folder (a members-only list is never turned into a
    * folder), and everyone who will read it there already reads it (`within`: no participant gains a やること
-   * they could not see before — one in another private folder, say).
+   * they could not see before — one in another private folder, say). Never a business plugin's record: it is
+   * never in a private folder (`PRIVATE_NOT_FOR_TYPE`, owner decision 2026-12-22).
    */
-  const narrowable = (reader: RecordReader, t: RecordRow, within: (t: RecordRow) => boolean) =>
+  const narrowable = (reader: RecordReader, t: RecordRow, within: (t: RecordRow) => boolean, records: RecordRepository) =>
     t.path === null && t.members === null && reader.record(t) && within(t)
+    && !records.typeVersions().some(v => v.name === t.type && v.source === 'plugin')
 
   return {
     /**
@@ -202,7 +204,7 @@ export function makingPrivate(ctx: EngineContext) {
       const within = (t: RecordRow) => placeWithin(member.companyId, scopes, roleOf, planned, t)
       const toNarrow = tasks.filter(t => !placeWithin(member.companyId, scopes, roleOf, t, planned))
       const skip = new Set([row.id, ...tasks.map(t => t.id), ...others.map(r => r.id)])
-      const blocked = toNarrow.some(t => !narrowable(reader, t, within))
+      const blocked = toNarrow.some(t => !narrowable(reader, t, within, records))
         || [...others, ...linkedTo(records, toNarrow.map(t => t.id), skip)].some(r => !placeWithin(member.companyId, scopes, roleOf, r, planned))
         || !placeWithin(member.companyId, scopes, roleOf, planned, row)
       const def = currentTypes(records).get(row.type)!.definition
@@ -273,7 +275,7 @@ export function makingPrivate(ctx: EngineContext) {
         return conflict(MAKE_PRIVATE_REFUSALS.linkedRecordsWider.error, MAKE_PRIVATE_REFUSALS.linkedRecordsWider.code)
       }
       const within = (t: RecordRow) => placeWithin(member.companyId, scopes, roleOf, newPlace, t)
-      if (wider.some(t => !narrowable(reader, t, within))) {
+      if (wider.some(t => !narrowable(reader, t, within, records))) {
         return conflict(MAKE_PRIVATE_REFUSALS.linkedNotMovable.error, MAKE_PRIVATE_REFUSALS.linkedNotMovable.code)
       }
       const named = [...namedPeople(records, row), ...wider.flatMap(t => namedPeople(records, t))]

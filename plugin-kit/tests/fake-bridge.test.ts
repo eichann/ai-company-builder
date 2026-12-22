@@ -7,6 +7,8 @@ import { test } from 'node:test'
 import { createFakeBridge, frameAnswer } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { createWorld } from '../src/world'
+import { UNIQUE_NOT_SHOWN } from '../../shared/core/type-create'
 
 const fresh = () => createFakeBridge(loadPlugin(SAMPLE_DIR, SAMPLE_DATA).world)
 
@@ -45,4 +47,25 @@ test('a business refusal keeps the engine code (not a contract error)', async ()
 test('a refusal without a code maps like the app: 404 → NOT_AVAILABLE, else HTTP_<status>', () => {
   assert.deepEqual(frameAnswer({ ok: false, kind: 'not-found', body: { error: 'x' } }), { ok: false, error: { code: 'NOT_AVAILABLE', message: 'x' } })
   assert.deepEqual(frameAnswer({ ok: false, kind: 'conflict', body: { error: 'y' } }), { ok: false, error: { code: 'HTTP_409', message: 'y' } })
+})
+
+test('同じ物がもうある、は画面に渡した欄の分だけ言い、もうある記録の番号は言わない（サーバーと同じ）', async () => {
+  const { check, data, world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const deal = world.types.get('deal')!
+  const unique = { one_purpose: { fields: ['purpose', 'next_step'], say: '同じ目的と次の一歩の案件は、もうあります' } }
+  const bridgeWith = (fields: string[] | null) => {
+    const manifest = { ...check.manifest!, hands: fields === null ? undefined : { bridge: { deal: { fields, create: null } } } }
+    const records = data.records.map(r => (r.id === 'deal-000002' ? { ...r, fields: { ...r.fields, purpose: '受発注の手作業を減らす', next_step: '電話する' } } : r))
+    const w = createWorld({ manifest: manifest as typeof check.manifest & object, data: { ...data, records }, types: new Map([...world.types, ['deal', { ...deal, unique }]]) })
+    return createFakeBridge(w)
+  }
+  const ask = (b: ReturnType<typeof createFakeBridge>) => b.onFrameMessage({ id: 1, op: 'records.act', args: { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '電話する' } } })
+  // deal-000002 holds deal-000001's purpose and the next step deal-000001 is about to take.
+  for (const [fields, says] of [[null, '同じ目的と次の一歩の案件は、もうあります'], [['next_step', 'purpose', 'assignee'], '同じ目的と次の一歩の案件は、もうあります'], [['next_step', 'assignee'], UNIQUE_NOT_SHOWN]] as const) {
+    const b = bridgeWith(fields === null ? null : [...fields])
+    const r = await ask(b)
+    assert.ok(r && !r.ok, JSON.stringify(r))
+    assert.equal(r.error.code, 'DUPLICATE_RECORD')
+    assert.equal(r.error.message, says)
+  }
 })

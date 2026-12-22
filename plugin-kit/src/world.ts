@@ -13,7 +13,7 @@
  */
 import { sampleNow } from './sample-clock'
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, rulesUnmetBy, setsRecordTitle,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
   type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
@@ -164,8 +164,26 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return { ok: true, value: { record: summary(row), links } }
   }
 
-  /** A type's `rules`, as the engine refuses a write that breaks one (server/src/services/record-engine/type-rules.ts). */
-  function brokenRules(def: TypeDefinition, before: Record<string, unknown> | null, after: Record<string, unknown>, gives: (field: string) => boolean, actor: Actor) {
+  /**
+   * A type's `unique` keys (shared/core/type-create.ts), as the server holds them: a write that would newly take values
+   * another record holds is refused, naming it (the sample reads every record).
+   */
+  function duplicateOf(def: TypeDefinition, recordId: string | null, before: Record<string, unknown> | null, after: Record<string, unknown>) {
+    if (!def.unique) return null
+    const had = new Set(uniqueKeysOf(def.unique, before ?? {}).map(k => `${k.name}\u0000${k.value}`))
+    for (const k of uniqueKeysOf(def.unique, after)) {
+      if (had.has(`${k.name}\u0000${k.value}`)) continue
+      const holder = [...rows.values()].find(o => o.rec.id !== recordId && o.rec.type === def.name
+        && uniqueKeysOf(def.unique, o.rec.fields ?? {}).some(h => h.name === k.name && h.value === k.value))
+      if (holder) return refuse('conflict', def.unique[k.name].say ?? UNIQUE_DEFAULT_SAY, DUPLICATE_RECORD, { key: k.name, fields: def.unique[k.name].fields, existing: holder.rec.id })
+    }
+    return null
+  }
+
+  /** A type's `rules`, as the engine refuses a write that breaks one (server/src/services/record-engine/type-rules.ts); its `unique` first. */
+  function brokenRules(def: TypeDefinition, before: Record<string, unknown> | null, after: Record<string, unknown>, gives: (field: string) => boolean, actor: Actor, recordId: string | null) {
+    const duplicate = duplicateOf(def, recordId, before, after)
+    if (duplicate) return duplicate
     const broken = rulesUnmetBy(def, before, after)
     if (broken.length === 0) return null
     const roleLabel = (role: string) => own(manifest.roles, role)?.label ?? null
@@ -239,7 +257,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     }
     // A correction that changes nothing: no entry, no new version (act.ts).
     if (isCorrection(asGiven(action, rawArgs)) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
-    const unmet = brokenRules(def, row.rec.fields ?? {}, fields, f => own(action.args, f) !== undefined, actor)
+    const unmet = brokenRules(def, row.rec.fields ?? {}, fields, f => own(action.args, f) !== undefined, actor, row.rec.id)
     if (unmet) return unmet
     row.rec = { ...row.rec, title, state: toState, fields }
     row.version++
@@ -265,8 +283,12 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     }
     const declared = own(manifest.operations, operation)
     const recordType = types.get(row?.rec.type ?? own(manifest.objects, declared?.object ?? '')?.recordType ?? '')
+    // An operation that makes the record is held to its type's `create_who` too (plugin-operation-checks.ts).
+    if (!row && declared?.kind === 'create' && recordType?.createWho && !mayCreate(recordType.createWho, member, _actor)) {
+      return refuse('forbidden', _actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, CREATE_NOT_ALLOWED.code)
+    }
     if (recordType && typeof input.fields === 'object' && input.fields !== null) {
-      const unmet = brokenRules(recordType, row ? row.rec.fields ?? {} : null, { ...row?.rec.fields, ...input.fields as Record<string, unknown> }, f => own(recordType.fields, f) !== undefined, _actor)
+      const unmet = brokenRules(recordType, row ? row.rec.fields ?? {} : null, { ...row?.rec.fields, ...input.fields as Record<string, unknown> }, f => own(recordType.fields, f) !== undefined, _actor, row?.rec.id ?? null)
       if (unmet) return unmet
     }
     // One pending request per operation, record and input: asking again answers the first (approvals.ts).
@@ -276,6 +298,12 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, state: 'pending' }
     approvals.set(id, a)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
+  }
+  function mayCreate(who: string[], member: Member, actor: Actor): boolean {
+    if (actor.kind === 'ai' && !who.includes('ai')) return false
+    const people = who.filter(w => w !== 'ai')
+    if (people.length === 0) return actor.kind === 'ai'
+    return people.some(w => holdersOf(w, null, data).includes(member.userId))
   }
   /**
    * A record made by a screen's declared create, as the engine's create (record-engine/create.ts) checks what the sample
@@ -290,6 +318,10 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const titled = normalizeRecordTitle(b.title)
     if ('error' in titled) return bad(titled.error)
     if (rows.has(chosen.id)) return bad('This record was already made', 'ID_TAKEN')
+    // `create_who` (type-create.ts), as the engine's `mayAct` on a record not made yet: the AI only when `ai` is listed.
+    if (def.createWho && !mayCreate(def.createWho, member, _actor)) {
+      return refuse('forbidden', _actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, CREATE_NOT_ALLOWED.code)
+    }
     const fields: Record<string, string | number | boolean | null> = {}
     for (const [name, value] of Object.entries((b.fields ?? {}) as Record<string, unknown>)) {
       const f = own(def.fields, name)
@@ -315,7 +347,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       if (!ids.every(id => rows.has(id))) return bad('つなぐ先の記録が見つかりません', 'LINK_TARGET_NOT_FOUND')
       links[name] = Array.isArray(v) ? ids : ids[0]
     }
-    const unmet = brokenRules(def, null, fields, f => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy, _actor)
+    const unmet = brokenRules(def, null, fields, f => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy, _actor, null)
     if (unmet) return unmet
     const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now(), touched: ++touches }
     rows.set(chosen.id, row)

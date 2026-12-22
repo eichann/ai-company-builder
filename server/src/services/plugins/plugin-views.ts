@@ -10,7 +10,7 @@ import { outsideWebhookPossible } from '../../../shared/core/outside-events'
 import type { PluginDetail, PluginFieldPolicyView, PluginInstallView, PluginListItem, PluginPackageView, PluginReadScopeView } from '../../../shared/types/plugins'
 import type { PluginInstallRow, PluginReadScopeEntry } from '../../ports/plugins'
 import type { PluginEvaluation } from './plugin-evaluation'
-import { connectorRequired, type PluginServiceDeps } from './plugin-service-common'
+import { connectorRequired, UNIQUE_OVERLAP_REFUSED, type PluginServiceDeps } from './plugin-service-common'
 import { closesRelay } from './plugin-relay-scope'
 import type { ShelfPackage } from './plugin-shelf'
 
@@ -56,6 +56,10 @@ export function createPluginViews(
   const newest = (companyId: string, id: string): ShelfPackage | null =>
     shelf.packagesFor(companyId).filter(p => p.pkg.manifest.id === id).at(-1) ?? null
 
+  /** The newest of the entries that turn it on or off, or choose another version (a mapping saved meanwhile does not hide why). */
+  const lastSwitch = (companyId: string, pluginId: string): string | null =>
+    companyData.forCompany(companyId).plugins.history(pluginId, 50).find(h => ['enable', 'disable', 'change', UNIQUE_OVERLAP_REFUSED].includes(h.action))?.action ?? null
+
   async function listItem(companyId: string, pluginId: string, install: PluginInstallRow | null): Promise<PluginListItem> {
     const versions: PluginPackageView[] = []
     for (const p of shelf.packagesFor(companyId).filter(p => p.pkg.manifest.id === pluginId)) {
@@ -68,7 +72,9 @@ export function createPluginViews(
       installView = {
         version: install.version, enabled: install.enabled, keyId: install.keyId, mappingVersion: install.mappingVersion,
         connectionId: install.connectionId, accountId: install.accountId, managedSince: install.managedSince,
-        updatedAt: install.updatedAt, updatedBy: install.updatedBy, problem: evaluated.problem,
+        updatedAt: install.updatedAt, updatedBy: install.updatedBy,
+        // Off because its first switch-on found records sharing a `unique` key: said as that, not as plainly off.
+        problem: evaluated.problem === 'off' && lastSwitch(companyId, pluginId) === UNIQUE_OVERLAP_REFUSED ? 'unique-overlap' : evaluated.problem,
       }
     }
     return { id: pluginId, versions, install: installView }

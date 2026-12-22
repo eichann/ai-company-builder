@@ -111,7 +111,7 @@ export function createOperationSending(
       receipt: receiptFor(plugin, op, externalId, wire.updatedAtOf(r.body)),
     })
     // Not copied into ACB's record (the records turned off, the record gone meanwhile): said as it is, never as done.
-    repo.updateOperation(op.id, applied.ok ? { state: 'applied', recordVersion: applied.version, reason: null } : { state: 'external-ok', reason: 'ledger-not-written' }, at())
+    repo.updateOperation(op.id, applied.ok ? { state: 'applied', recordVersion: applied.version, reason: null } : { state: 'external-ok', reason: notCopied(applied.reason) }, at())
     // The record holds what the outside has since this write: an import that read it before is older (`isOlder`).
     const link = applied.ok ? repo.link(op.connectionId, op.accountId, op.object, externalId) : null
     const writtenAt = wire.updatedAtOf(r.body)
@@ -257,9 +257,17 @@ export function createOperationSending(
         : { ok: false, reason: 'not-found' }
     }
     repo.updateOperation(op.id, {
-      state: 'applied', recordVersion: applied.ok ? applied.version : null, reason: applied.ok ? how.reason ?? null : 'ledger-not-written',
+      state: 'applied', recordVersion: applied.ok ? applied.version : null, reason: applied.ok ? how.reason ?? null : notCopied(applied.reason),
     }, clock.now())
     return repo.operation(op.id)!
+  }
+
+  /**
+   * Why what the outside took was not copied into ACB: a record already holding the same values in one of its type's
+   * `unique` keys (made while the outside was asked) is said as such, for the admin to tie the two by hand.
+   */
+  function notCopied(reason: string): string {
+    return reason === 'duplicate' ? 'duplicate-not-copied' : 'ledger-not-written'
   }
 
   /**

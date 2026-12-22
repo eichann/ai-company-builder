@@ -113,7 +113,7 @@ export type MigrationRefusal =
   | 'records-off' | 'run-not-found' | 'run-not-switching' | 'already-switching' | 'type-unknown' | 'not-server-type' | 'same-type'
   | 'old-type-not-read-only' | 'type-not-moving' | 'type-not-in-run' | 'not-in-package' | 'old-record-missing'
   | 'clock-behind' | 'bad-value' | 'bad-link' | 'wider-than-old' | 'wider-than-parent' | 'group-type-differs' | 'destination-differs'
-  | 'service-machine-type'
+  | 'service-machine-type' | 'duplicate'
 
 export type MigrationOutcome<T> = ({ ok: true } & T) | { ok: false; reason: MigrationRefusal; detail?: string }
 
@@ -289,6 +289,9 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
           const parentIds = follow ? links.rows.filter(l => l.name === follow).map(l => l.targetId as string) : []
           const parents = records.byIds(parentIds)
           if (parents.some(p => !withinOld(companyId, place, p))) return refuse('wider-than-parent')
+          // The new type's `unique` (type-create.ts): a second record with the same values is not made; the operator
+          // decides what the old one becomes (leave it, or carry it into the one already made).
+          if (records.uniqueClash(def.name, null, fields)) return refuse('duplicate')
           const changes: LedgerChange[] = [
             { field: 'state', before: null, after: input.state },
             ...Object.entries(fields).filter(([, v]) => v !== null).map(([field, after]) => ({ field, before: null, after })),

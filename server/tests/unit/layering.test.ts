@@ -54,7 +54,9 @@ const PURE_LIB = new Set(['lib/client-version', 'lib/write-loss', 'lib/overview'
   // Not pure (prints to stderr, reads the request id), but the one allowed way to log an error:
   // it never prints the error's text (paths, private-folder names), which a service's own
   // console.error would (.claude/rules/server.md "Request log"). No database, git or files.
-  'lib/error-log', 'lib/mail-message'])
+  'lib/error-log', 'lib/mail-message',
+  // The operator's line about records sharing a unique key (ids and counts only), through lib/error-log alone.
+  'lib/unique-key-overlaps'])
 
 /**
  * Packages a service folder may use, with the reason. services/operations/: each business operation writes its
@@ -330,6 +332,7 @@ const codeOf = (file: string) => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*
  */
 const ADAPTER_TO_ADAPTER: Record<string, string> = {
   'adapters/sqlite/records.ts → adapters/sqlite/record-contents': 'the records area\'s own content store',
+  'adapters/sqlite/records.ts → adapters/sqlite/record-unique-keys': 'the records area\'s own unique keys, written with the values (writeState)',
   'adapters/sqlite/records.ts → adapters/sqlite/record-ledger-write': 'the records area\'s own ledger writer',
   'adapters/sqlite/records.ts → adapters/sqlite/skill-uses': 'the skills a consultation used, stamped on the AI\'s ledger row in the same statement (skillUsesJson)',
   'adapters/sqlite/google-drive.ts → adapters/sqlite/skill-uses': 'the skills a consultation used, stamped on the AI\'s Drive put in the same statement (skillUsesJson)',

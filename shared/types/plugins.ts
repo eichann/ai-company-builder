@@ -37,6 +37,8 @@ export type PluginProblem =
   | 'no-connector'
   /** A connector asked for what only a business plugin has (import, mapping, operations on records). */
   | 'not-a-business'
+  /** A business plugin left off when it was first turned on: records already share a key its version makes only one (`unique`). */
+  | 'unique-overlap'
 
 export interface PluginOperationView {
   name: string

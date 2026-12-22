@@ -203,3 +203,20 @@ test('比べる中身は、記録の欄・見られる人・役割の人が1つ�
     assert.match(said, /u-kitano に見える job: .* → \[\]/)
   } finally { await w.close() }
 })
+
+test('作れる人を絞る・同じ物は1つだけを足す版は、止めずに「わざとか」を言う', () => {
+  const create = (who: string): [string, string] => ['actions:\n', `create_who: ${who}\nactions:\n`]
+  const unique = (fields: string): [string, string] => ['actions:\n', `unique:\n  one_purpose: { fields: ${fields} }\nactions:\n`]
+  const at = (...edits: Array<[string, string]>) => packageOf(nextVersion(SAMPLE_DIR, { 'types/deal.md': edits }))
+  const said = (a: ReturnType<typeof packageOf>, b: ReturnType<typeof packageOf>) => {
+    const c = compareVersions(a, b)
+    assert.deepEqual(c.breaking, [])
+    return c.notes.filter(n => n.includes('作れる人') || n.includes('1つだけ')).join('\n')
+  }
+  assert.match(said(packageOf(SAMPLE_DIR), at(V2, create('[admin, ai]'))), /作れる人を admin、ai だけにします/)
+  assert.match(said(at(create('[admin, ai]')), at(V2, create('[admin]'))), /作れる人から ai が外れます/)
+  assert.equal(said(at(create('[admin]')), at(V2, create('[admin, ai]'))), '')
+  assert.match(said(packageOf(SAMPLE_DIR), at(V2, unique('[purpose, next_step]'))), /「purpose×next_step」が同じ記録は1つだけ（one_purpose）になります/)
+  assert.equal(said(at(unique('[purpose, next_step]')), at(V2, unique('[purpose, next_step]'))), '')
+  assert.match(said(at(unique('[purpose]')), at(V2, unique('[purpose, next_step]'))), /に変わります/)
+})
