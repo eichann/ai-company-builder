@@ -62,6 +62,8 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'records.get': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   // The person's own runs of a record (plugin-runs.test.ts has the rest): the same answer whatever the screen cannot see.
   'runs.list': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // The plugin's writes on a record (operations-history.test.ts and door-answers have the rest).
+  'records.history': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   'records.count': () => [
     { type: 'deal' }, { type: 'deal', by: 'stage' }, { type: 'deal', by: 'assignee', state: ['open'] }, { type: 'deal', fields: { stage: 'proposal' } },
     { type: 'deal', by: 'confidence' }, { type: 'deal', fields: { purpose: 'x' } }, { type: 'customer' },
