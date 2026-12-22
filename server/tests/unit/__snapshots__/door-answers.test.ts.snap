@@ -1518,7 +1518,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     },
   },
   "wrote": [
-    "undoLast {"pluginId":"p","operationId":"op-00000001","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"}}}",
+    "undoLast {"pluginId":"p","operationId":"op-00000001","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"},"via":{"plugin":"p","version":"1.1.0"}}}",
   ],
 }
 `;
@@ -1534,7 +1534,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "undoLast {"pluginId":"p","operationId":"op-moved-on","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"}}}",
+    "undoLast {"pluginId":"p","operationId":"op-moved-on","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"},"via":{"plugin":"p","version":"1.1.0"}}}",
   ],
 }
 `;
@@ -1550,7 +1550,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
     "ok": false,
   },
   "wrote": [
-    "undoLast {"pluginId":"p","operationId":"op-not-here","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"}}}",
+    "undoLast {"pluginId":"p","operationId":"op-not-here","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"},"via":{"plugin":"p","version":"1.1.0"}}}",
   ],
 }
 `;

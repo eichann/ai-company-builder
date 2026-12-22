@@ -332,10 +332,12 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
   /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, and its last. */
-  async function undoLast(_member: Member, _pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string } }): Promise<Outcome<unknown>> {
+  async function undoLast(_member: Member, _pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
     const op = operations.get(operationId)
     const use = op ? own(manifest.uses?.operations, op.operation) : undefined
-    if (!op || op.recordId !== last.recordId || !use || !reaches(use, last.call as never)) return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
+    if (!op || op.recordId !== last.recordId || !use || !reaches(use, last.call as never) || !Object.keys(op.previous).every(f => last.handed(f))) {
+      return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
+    }
     if (op.undone) return refuse('conflict', 'この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
     const row = rows.get(op.recordId)!
     if (row.version !== op.recordVersion) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')

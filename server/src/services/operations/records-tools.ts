@@ -57,7 +57,7 @@ export interface RecordsToolsDeps extends ComputeDeps {
   /** The core's typed operation, updates only (services/plugins/plugin-operations.ts `run` with `only: 'update'`). */
   runUpdate(member: Member, actor: ActorInput, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<OutsideWriteRun>>
   /** The core's undo of one operation, as the record's last change reachable from `call` (plugin-operation-undo.ts). */
-  undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: Call }): Promise<Outcome<OutsideWriteRun>>
+  undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: Call; via: { plugin: string; version: string }; handed: (field: string) => boolean }): Promise<Outcome<OutsideWriteRun>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: ApprovalView }>>
   /** The requests of these operations of the plugin about one record that `member` may read now (services/approvals.ts `onRecord`; no await). */
@@ -468,7 +468,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     async undo(recordId, operationId) {
       const detail = recordOf(recordId)
       if (!detail) return refused()
-      const r = await deps.undoLast(caller.member, plugin.id, operationId, { recordId: detail.record.id, call: callOf(caller.actor) })
+      const handed = fieldsOf(detail.record.type)
+      const r = await deps.undoLast(caller.member, plugin.id, operationId, { recordId: detail.record.id, call: callOf(caller.actor), via: { plugin: plugin.id, version: plugin.version }, handed: f => isHanded(handed, f) })
       if (!(await stillNow(detail.record.id))) return refused()
       return answered(detail.record.id, r)
     },

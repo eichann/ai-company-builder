@@ -10,6 +10,7 @@ import { reaches, type Call } from '../../../shared/core/record-types'
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import type { PluginOperationRow } from '../../ports/plugins'
+import type { LedgerVia } from '../../../shared/core/record-ledger'
 import type { Member } from '../access'
 import { refuse, type Outcome } from '../outcome'
 import { createPolicy, fieldsAuto, notAuto, placeOf, type OperationChecks } from '../plugin-operation-checks'
@@ -22,8 +23,11 @@ import { refusedByRules, type OperationSending } from './plugin-operation-sendin
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 
-/** Undo from a plugin's screen: the operation must be about this record, reachable from `call`, and its last change. */
-export interface LastChangeOnly { recordId: string; call: Call }
+/**
+ * Undo from a plugin's screen: a change made through that plugin's screens (its ledger entry's `via`) to this record,
+ * of fields the screen is handed, by an operation reachable from `call` — and the record's last change.
+ */
+export interface LastChangeOnly { recordId: string; call: Call; via: LedgerVia; handed: (field: string) => boolean }
 /** The record changed after the operation (in ACB or outside, brought in): only the last change is undone from a screen. */
 export const CHANGED_SINCE = { error: 'このあとに変わったため、元に戻せません。今の値を見て直してください', code: 'CHANGED_SINCE' } as const
 
@@ -60,6 +64,11 @@ export function createOperationUndo(
       const declaredNow = (await plugins.active(member.companyId, pluginId))
       const d = declaredNow.ok ? declaredNow.plugin.manifest.operations[op.operation] : undefined
       if (!d || d.kind !== 'update' || !reaches(d, last.call)) return opNotFound()
+      // Every field it wrote is one the screen is handed (else its answers — the value there now — would tell).
+      if (!Object.keys(JSON.parse(op.fields) as Record<string, unknown>).every(f => last.handed(f))) return opNotFound()
+      // Made through this plugin's screens: its ledger entry says so (never another entrance's change).
+      const entry = op.recordVersion === null ? undefined : companyData.forCompany(member.companyId).records.ledger(last.recordId).find(e => e.version === op.recordVersion)
+      if (entry?.via?.plugin !== pluginId) return opNotFound()
     }
     const changedSince = () => last !== undefined && op.recordId !== null && op.recordVersion !== checks.valuesOf(member.companyId, op.recordId).version
     if (changedSince()) return conflict(CHANGED_SINCE.error, CHANGED_SINCE.code)
@@ -82,7 +91,7 @@ export function createOperationUndo(
       return conflict(words(member.companyId, pluginId).changeOfOtherConnectionNoUndo, 'ACCOUNT_CHANGED')
     }
     const declared = plugin.manifest.operations[op.operation]
-    const human: OperationActor = { kind: 'human', conversationId: provenance.conversationId ?? null, proposedBy: provenance.proposedBy ?? null }
+    const human: OperationActor = { kind: 'human', conversationId: provenance.conversationId ?? null, proposedBy: provenance.proposedBy ?? null, ...(last ? { via: last.via } : {}) }
     if (declared?.kind === 'create') return undoCreate(member, human, plugin, op, declared)
     if (!declared || declared.undo !== 'restore_previous') return conflict('この操作は書き戻せません', 'NOT_UNDOABLE')
     const recordId = op.recordId as string
@@ -95,7 +104,9 @@ export function createOperationUndo(
     const writeValues = () => ({ raw: JSON.parse(op.previous) as Record<string, unknown>, current: checks.valuesOf(member.companyId, recordId).fields })
     const policy = notAuto(plugin, op.operation, names, writeValues())
     if (policy.prior.length + policy.off.length > 0) return conflict('いまは自動で書き戻せない欄が含まれています', 'APPROVAL_REQUIRED', { fields: [...policy.prior, ...policy.off] })
-    const precheck = precheckFor(member, human, plugin, declared.who, recordId, place, fieldsAuto(op.operation, names, writeValues))
+    const auto = fieldsAuto(op.operation, names, writeValues)
+    // From a screen, the last change still, right before the send too (the connector's waits come after the checks below).
+    const precheck = precheckFor(member, human, plugin, declared.who, recordId, place, p => auto(p) && !changedSince())
     const externalId = op.externalId as string
 
     return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {

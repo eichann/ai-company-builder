@@ -208,7 +208,8 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (typeof a.operationId !== 'string' || Object.keys(a).some(k => !['recordId', 'operationId'].includes(k))) return refused()
     const detail = recordOf(ctx, a.recordId)
     if (!detail) return refused()
-    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' } }))
+    const handed = ctx.fieldsOf(detail.record.type)
+    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: f => handed === null || handed.has(f) }))
   },
   // Bridge 2's ops: as door.ts answers them, over the sample.
   'records.count': (ctx, a) => {

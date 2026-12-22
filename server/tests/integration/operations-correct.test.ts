@@ -236,4 +236,38 @@ describe('records.undo: ［元に戻す］ the last change only', () => {
     expect(await bridge(member, 'records.undo', { recordId: id, operationId: logged.value.operation.id })).toEqual(REFUSED)
     expect(writes()).toBe(before)
   })
+
+  it('the record moved on after the last check (while the write waits to leave): nothing is sent', async () => {
+    const id = recordOf('1000000001')
+    const made = await correct(member, id, { next_step: '送る直前に' })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const before = writes()
+    // The undo's operation row is written after the last check and before the send: the record moves on right then.
+    db.exec(`CREATE TRIGGER oc_moves_on AFTER INSERT ON plugin_operations WHEN NEW.operation = 'undo' BEGIN
+      UPDATE record_state SET version = version + 1 WHERE company_id = NEW.company_id AND record_id = NEW.record_id; END`)
+    try {
+      const r = await bridge(member, 'records.undo', { recordId: id, operationId: made.value.value.operation.id })
+      expect(r.ok && r.value.value.operation.state).not.toBe('applied')
+    } finally { db.exec('DROP TRIGGER oc_moves_on') }
+    expect(writes()).toBe(before)
+  })
+
+  it('only a change made through the plugin\'s screens, of fields the screen is handed', async () => {
+    const id = recordOf('1000000001')
+    // The same operation from ACB's own screen (no plugin screen): not the screen's to undo.
+    const core = await services.pluginOperations.run(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { next_step: 'ACB の画面から' } })
+    expect(core.ok, JSON.stringify(core)).toBe(true)
+    const before = writes()
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: core.value.operation.id })).toEqual(REFUSED)
+    // A screen's own change of a field it is no longer handed (a later version narrowed `hands`).
+    const mine = await correct(member, id, { next_step: '画面から' })
+    expect(mine.ok, JSON.stringify(mine)).toBe(true)
+    const via = { plugin: 'sample-sales', version: '0.1.0' }
+    expect(await services.pluginOperations.undo(member, 'sample-sales', mine.value.value.operation.id, {}, { recordId: id, call: { from: 'plugin', by: 'person' }, via, handed: (f: string) => f === 'confidence' }))
+      .toMatchObject({ ok: false, body: { code: 'OPERATION_RECORD_NOT_FOUND' } })
+    expect(writes()).toBe(before + 1)
+    // The ledger says the screen's change came through the plugin's screen.
+    const entries = services.recordEngine.history(member, id).value.entries
+    expect(entries[entries.length - 1].via).toEqual(via)
+  })
 })

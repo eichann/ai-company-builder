@@ -107,7 +107,7 @@ export function createOperationSending(
       audience: pluginAudience(companyData.forCompany(member.companyId), plugin.pluginId),
       fields: acbFields as Record<string, LedgerValue>, links: {}, action: ledger.action, source: plugin.pluginId, note: ledger.note, decision: ledger.decision,
       expectedVersion: current.version,
-      actor: { ...actorOf(op, actor.kind === 'human' ? actor.proposedBy ?? null : null), source: actor.kind === 'ai' ? actor.source ?? null : null },
+      actor: { ...actorOf(op, actor.kind === 'human' ? actor.proposedBy ?? null : null), source: actor.kind === 'ai' ? actor.source ?? null : null, via: actor.kind === 'human' ? actor.via ?? null : null },
       receipt: receiptFor(plugin, op, externalId, wire.updatedAtOf(r.body)),
     })
     // Not copied into ACB's record (the records turned off, the record gone meanwhile): said as it is, never as done.
