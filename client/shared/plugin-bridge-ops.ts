@@ -18,7 +18,11 @@ export const APP_BRIDGE_VERSION = 1
 /** The app's own part of a screen (`ui.app`: the `ui.*` ops, the places, the file kinds, the hello) this app has. */
 export const APP_UI_VERSION = 1
 
-/** Handled by the core app's screen; never sent to the server. */
+/**
+ * Handled by the core app's screen; never sent to the server. Told in the hello (`appOps`): a screen calls an app op
+ * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
+ * which does not know it, and show 「使えません」).
+ */
 export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
 /** The app's own ops, known or not: a later app's `ui.` op is not the server's to answer. */

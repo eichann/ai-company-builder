@@ -74,7 +74,11 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
         open: target => latest.current.onOpen(target),
         screenContext: said => {
           const now = latest.current
-          screenSaid(sayer, { companyId: now.companyId, via: { pluginId: now.plugin.id, version: now.plugin.version }, context: said })
+          screenSaid(sayer, {
+            companyId: now.companyId, via: { pluginId: now.plugin.id, version: now.plugin.version }, context: said,
+            // Hidden (a left tab not chosen, display: none above it) or gone: not what the person looks at.
+            onView: () => node.isConnected && node.checkVisibility(),
+          })
         },
         context: latest.current.context,
         onMissing: where => setMissing(was => was ?? where),

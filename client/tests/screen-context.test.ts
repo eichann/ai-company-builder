@@ -92,9 +92,10 @@ test('the record read keeps only the names of the fields the member\'s read has,
 test('the consultation takes the latest say of a frame on view in its own company; a frame gone takes only its own say', () => {
   const a = Symbol('a'), b = Symbol('b'), c = Symbol('c')
   const via = { pluginId: 'sales', version: '1.0.0' }
-  screenSaid(a, { companyId: 'c1', via, context: { recordId: DEAL, fields: [], selected: [] } })
-  screenSaid(b, { companyId: 'c1', via, context: { recordId: OTHER, fields: [], selected: [] } })
-  screenSaid(c, { companyId: 'c2', via, context: { recordId: SECRET, fields: [], selected: [] } })
+  const onView = () => true
+  screenSaid(a, { companyId: 'c1', via, context: { recordId: DEAL, fields: [], selected: [] }, onView })
+  screenSaid(b, { companyId: 'c1', via, context: { recordId: OTHER, fields: [], selected: [] }, onView })
+  screenSaid(c, { companyId: 'c2', via, context: { recordId: SECRET, fields: [], selected: [] }, onView })
   assert.equal(screenNow('c1')?.context.recordId, OTHER)
   assert.equal(screenNow('c2')?.context.recordId, SECRET)
   screenGone(a)
@@ -103,11 +104,22 @@ test('the consultation takes the latest say of a frame on view in its own compan
   assert.equal(screenNow('c1'), null)
   assert.equal(screenNow(undefined), null)
   screenGone(c)
+  // A newer say of a hidden frame (a left tab not chosen) does not take the place of the one on view.
+  let shown = true
+  const d = Symbol('d'), e = Symbol('e')
+  screenSaid(d, { companyId: 'c1', via, context: { recordId: DEAL, fields: [], selected: [] }, onView })
+  screenSaid(e, { companyId: 'c1', via, context: { recordId: OTHER, fields: [], selected: [] }, onView: () => shown })
+  assert.equal(screenNow('c1')?.context.recordId, OTHER)
+  shown = false
+  assert.equal(screenNow('c1')?.context.recordId, DEAL)
+  screenGone(d)
+  assert.equal(screenNow('c1'), null)
+  screenGone(e)
 })
 
 test('the screen\'s say rides on every member\'s message, never on an unattended step\'s turn (main drops it there too)', () => {
   const ref = <T>(current: T) => ({ current })
-  const said = { companyId: 'c', via: { pluginId: 'sales', version: '1.0.0' }, context: { recordId: DEAL, fields: ['amount'], selected: [] } }
+  const said = { companyId: 'c', via: { pluginId: 'sales', version: '1.0.0' }, context: { recordId: DEAL, fields: ['amount'], selected: [] }, onView: () => true }
   const sources: ChatRequestSources = {
     authMode: ref('claude-code'), agentSession: ref(null), workingDirectory: ref('/w'), companyId: ref('c'), companyRootPath: ref('/w'),
     activeDepartment: ref(undefined), modelId: ref(undefined), effort: ref('medium'), promptSuggestions: () => true,

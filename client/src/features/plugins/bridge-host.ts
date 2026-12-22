@@ -58,8 +58,8 @@ export function createBridgeHost(deps: BridgeHostDeps) {
   }
 
   function screenContext(context: BridgeScreenContext): PluginBridgeAnswer {
+    // A hint: with nobody to keep it, the screen is told it is not there, without the 「使えません」 line.
     if (!deps.screenContext) {
-      deps.onMissing?.('app')
       return { ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'not on this screen' } }
     }
     deps.screenContext(context)
