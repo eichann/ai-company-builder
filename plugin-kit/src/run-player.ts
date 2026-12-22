@@ -50,6 +50,8 @@ export interface RunPlayerHost {
   now(): number
   /** Apply an act to the sample company as the AI on `by`'s PC (the run's owner); a sentence when it could not. */
   act(recordId: string, act: ScriptedAct, by: string): Promise<string | null> | string | null
+  /** The time on the events (default: the host's `now`; the demo's own clock tells its story's time). */
+  stamp?(): string
   /** A confirm was put up: the core opens its sheet (auto, design decision #4) or when the screen asks (`ui.confirm`). */
   openSheet?(request: SheetRequest): void
 }
@@ -86,7 +88,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
   /** Every accepted request (person, record, step, request id) → its run, for good. */
   const requests = new Map<string, string>()
   let nextRun = 1
-  const iso = () => new Date(host.now()).toISOString()
+  const iso = () => host.stamp?.() ?? new Date(host.now()).toISOString()
 
   function emit(run: Run, e: ScriptedEvent) {
     const event = { ...e, seq: run.events.length + 1, at: iso(), runId: run.runId }

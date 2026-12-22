@@ -5,14 +5,14 @@
 // ui/ files) in the real frame; the sample company in memory (the kit's world and fake bridge, the same gate the kit
 // tests against the server). No server, no AI, no network: the page's policy refuses it.
 //
-// - AI runs (run-event contract, shared/core/run-events.ts) play from the script through the kit's run player; ops the
-//   app does not have yet reach it through the frame host's stand-in (`demoStandIns`, never passed by the app): the
-//   run-event contract's own ops of the core (`where: 'core'`) the app does not list itself — once the app has one,
-//   the app answers it and the stand-in steps aside (bridge-host.ts `standInNames`).
+// - What the screen calls goes through the kit's fake bridge, which knows the same three lists as ACB (the server's
+//   ops, the app's ops, the run contract's ops): the run contract's core ops this app does not list itself reach it
+//   through the frame host's demo hook (`demoStandIns`, never passed by the app). Any other op is UNKNOWN_OP, as in
+//   ACB; the frame tells the page (FRAME_HELPER), and the export's trial refuses such a demo.
 // - A run that waits to send opens the core's mail card (the real MailDraftCard) in a dialog; sending settles the run.
 // - The consult is the real chat: a question sent there gets the scripted answer as a mocked chat-server turn, with
 //   the real tool rows; each tool's result reaches the screen as the contract's consult events (consult.events).
-// - The guide (left) walks the demo's script: it presses what the script says (on the screen, the mail card, the chat),
+// - The guide (one line above ACB) walks the demo's script: it presses what the script says (on the screen, the mail card, the chat),
 //   checks what the screen shows, and keeps the viewer's notes. It is the only part that is not ACB.
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -26,11 +26,13 @@ import { MailDraftCard } from '../../src/features/chat/components/MailDraftCard'
 import { Dialog, DialogCloseButton, DialogTitle } from '../../src/shared/ui/Dialog'
 import { runCommand } from '../../src/shared/commands/commands'
 import { markAgentLogNoticeSeen } from '../../src/shared/lib/agentLogNotice'
+import { screenNow } from '../../src/shared/lib/screenContext'
 import { pluginTabId } from '../../src/features/plugins/model'
 import { screensOfPackage } from '../../electron/features/plugins/screens'
 import { summaryView } from '../../shared/record-views'
 import { installElectronAPI, type ElectronAPI } from '../ui/fixtures/electron-api'
 import type { ChatSession } from '../../shared/chat-history'
+import type { NoticesState } from '../../shared/notifications-app'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
 import { createWorld } from '../../../plugin-kit/src/world'
@@ -53,7 +55,22 @@ const REF = { id: data.plugin.id, version: data.plugin.version }
 try { for (const k of Object.keys(localStorage)) if (k.includes(`:${COMPANY}`)) localStorage.removeItem(k) } catch { /* a file page may have none */ }
 
 // --- The sample company, the bridge's gate, the runs and the consult (the kit's, in memory) ----------------------
-const newWorld = () => createWorld({ manifest: data.manifest, types: new Map(data.types), data: data.sample })
+/** The story's clock (a step's `at`, Japan): what the sample company writes carries it, not the hour the demo is shown at. */
+const story = { at: data.steps[0]?.at ?? null as string | null }
+const storyNow = () => (story.at ? new Date(`${story.at}:00+09:00`) : new Date()).toISOString()
+/** The app's own clock tells the story's time too (the chat's hours): the step's minute, then up to a minute of it. */
+const RealDate = Date
+let storySince = performance.now()
+const setStory = (at: string) => { story.at = at; storySince = performance.now() }
+if (story.at) {
+  const appNow = () => new RealDate(`${story.at}:00`).getTime() + Math.min(55_000, performance.now() - storySince)
+  window.Date = new Proxy(RealDate, {
+    construct: (D, args: unknown[]) => (args.length === 0 ? new D(appNow()) : Reflect.construct(D, args) as Date),
+    apply: () => new RealDate(appNow()).toString(),
+    get: (D, k) => (k === 'now' ? appNow : Reflect.get(D, k)),
+  })
+}
+const newWorld = () => createWorld({ manifest: data.manifest, types: new Map(data.types), data: data.sample, ...(story.at ? { now: storyNow } : {}) })
 const world = newWorld()
 const sheets = { current: null as SheetRequest | null, listeners: new Set<() => void>() }
 const setSheet = (s: SheetRequest | null) => { sheets.current = s; for (const l of sheets.listeners) l() }
@@ -66,7 +83,8 @@ const nextSheet = () => {
   if (i >= 0) setSheet(waitingSheets.splice(i, 1)[0])
 }
 const newPlayer = () => createRunPlayer(data.runs, {
-  now: () => Date.now(),
+  now: () => performance.now(),
+  stamp: storyNow,
   act: async (recordId, act, by) => {
     const member = world.memberOf(by)
     const got = member && world.get(member, recordId)
@@ -83,10 +101,26 @@ const newPlayer = () => createRunPlayer(data.runs, {
 })
 const player = newPlayer()
 const channel = createConsultChannel({ now: () => Date.now() })
+/**
+ * What the plugin's screen told ACB it shows (`screen.context`) is the app's own: the real frame host keeps it
+ * (src/shared/lib/screenContext.ts) and the real chat sends it with each message, as in ACB. The guide reads it there.
+ */
+const screenContextNow = () => screenNow(COMPANY)?.context ?? null
+/** The guide's line follows it (the keeper has no listeners: it is read when the chat sends). */
+const watchScreenContext = (cb: () => void) => { const t = setInterval(cb, 400); return () => clearInterval(t) }
+/** What the plugin's screen told ACB it shows, in words (the consult AI would read these again with the member's rights). */
+function shownNow(): string {
+  const { recordId, fields = [] } = screenContextNow() ?? {}
+  const member = world.memberOf(bridge.viewer)
+  const got = recordId && member ? world.get(member, recordId) : null
+  if (!member || !got || !got.ok) return ''
+  const type = world.typeOf(member, got.value.record.type)
+  return `${got.value.record.title}（${fields.map(f => type?.fields[f]?.label ?? f).join('・')}）`
+}
 const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
 setInterval(() => { void player.pump() }, 150)
 
-/** The ops the app does not have yet, answered by the kit's bridge (the real frame host hands them here). */
+/** The run contract's core ops (ui.confirm, consult.events…), answered by the kit's bridge where this app has none. */
 const demoStandIns = {
   names: Object.entries(RUN_OPS).filter(([, o]) => o.where === 'core').map(([name]) => name),
   call: async (op: string, args: unknown): Promise<PluginBridgeAnswer> => {
@@ -117,20 +151,25 @@ const openAgain = () => {
   openings.current = { frameUrl: makeOpening(), demoStandIns }; for (const l of openings.listeners) l() }
 
 // --- The core's send confirmation: the real mail card over the draft the run made --------------------------------
+/** What the viewer changed in the card (the draft is the core's own: the plugin's screen does not see it). */
+const sheetEdits = new Map<string, { version: number; subject?: string; body?: string }>()
+const editSheet = (s: SheetRequest, change: { subject?: string; body?: string }) => { const key = `${s.runId}${s.waitId}`; const e = sheetEdits.get(key); sheetEdits.set(key, { ...e, ...change, version: (e?.version ?? 1) + 1 }) }
 const draftOf = (s: SheetRequest, state: OutboundMailView['state'] = 'draft'): OutboundMailView => {
+  const edited = sheetEdits.get(`${s.runId}${s.waitId}`)
   const run = player.all().find(r => r.runId === s.runId)
   const member = world.memberOf(bridge.viewer)
   const got = run && member ? world.get(member, run.recordId) : null
   const fields: Record<string, unknown> = got && got.ok ? got.value.record.fields : {}
   const put = (t: string) => t.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (_m, f: string) => (fields[f] == null ? '' : String(fields[f])))
   const c = s.sheet
-  const to = c ? put(c.to) : ''
+  // `名前 <address>`, or the address alone.
+  const [, toName, to] = /^(?:(.*?)\s*<)?([^<>]*)>?$/.exec(c ? put(c.to) : '') ?? ['', '', '']
   return {
-    id: `outbound_message-demo${`${s.runId}${s.waitId}`.replace(/\W/g, '')}`, state, version: 1, hash: `sha256:${'d'.repeat(64)}`, channel: 'email',
-    interactionId: null, from: 'demo@example.com', to: to ? [{ ref: `r${'1'.repeat(24)}`, email: to, name: to, source: 'thread', firstTime: false }] : [], cc: [],
-    subject: c?.subject ? put(c.subject) : s.title, body: c ? put(c.body) : '', bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null,
-    sentAt: state === 'sent' ? new Date().toISOString() : null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: new Date().toISOString(),
-    ...(c?.attachments?.length ? { attachments: c.attachments.map((name, i) => ({ name, size: 120_000 + i, sha256: `${i}`.repeat(64).slice(0, 64), bytesDeleted: false })) } : {}),
+    id: `outbound_message-demo${`${s.runId}${s.waitId}`.replace(/\W/g, '')}`, state, version: edited?.version ?? 1, hash: `sha256:${'d'.repeat(64)}`, channel: 'email',
+    interactionId: null, from: 'demo@example.com', to: to ? [{ ref: `r${'1'.repeat(24)}`, email: to, name: toName || to, source: 'thread', firstTime: false }] : [], cc: [],
+    subject: edited?.subject ?? (c?.subject ? put(c.subject) : s.title), body: edited?.body ?? (c ? put(c.body) : ''), bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null,
+    sentAt: state === 'sent' ? storyNow() : null, providerMessageId: null, lastChangedBy: edited ? 'human' : 'ai', updatedAt: storyNow(),
+    ...(c?.attachments?.length ? { attachments: c.attachments.map((name, i) => ({ name, size: 120_000 + i, sha256: Array.from(name, ch => ch.charCodeAt(0).toString(16)).join('').padEnd(64, '0').slice(0, 64), bytesDeleted: false })) } : {}),
   } as OutboundMailView
 }
 async function settleSheet(outcome: 'sent' | 'discarded') {
@@ -167,11 +206,31 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 let consultSeq = 0
 /** How many times each question was answered to the end. */
 const consultDone = new Map<string, number>()
+/** The step that asks one of the questions listens for its answer, whoever sent it. */
+let onAnswered: ((q: string) => void) | null = null
 
 function lastUserText(body: unknown): string {
   const messages = (body as { messages?: Array<{ role?: string; parts?: Array<{ type?: string; text?: string }>; content?: string }> })?.messages ?? []
   const last = [...messages].reverse().find(m => m.role === 'user')
   return (last?.parts?.filter(p => p.type === 'text').map(p => p.text ?? '').join('') ?? last?.content ?? '').trim()
+}
+
+/** The scripted answer to a question: the question itself, or one that holds a word another answer also takes. */
+const answerFor = (text: string) => data.consult.find(c => c.q === text) ?? data.consult.find(c => c.also?.some(w => text.includes(w)))
+/** What the real chat sent with the question being answered (chatRequestBody.ts: the screen's say on view). */
+let sentContext: { recordId?: string } | null = null
+/** The open record's title, as the screen told ACB (null: none, or not one the member reads). */
+function openRecord(): { id: string; title: string } | null {
+  const id = sentContext?.recordId
+  const member = world.memberOf(bridge.viewer)
+  const got = id && member ? world.get(member, id) : null
+  return got && got.ok ? { id: got.value.record.id, title: got.value.record.title } : null
+}
+/** Said instead of the script's answer when it would not be true of what is open now. */
+function notAbout(item: ConsultItem): string | null {
+  const open = openRecord()
+  if (!item.about || open?.id === item.about) return null
+  return `${open ? `いま開いているのは「${open.title}」です` : 'いまは、どの案件も開いていません'}。このデモで答えを用意してあるのは「${world.record(item.about)?.title ?? ''}」なので、そちらを開いてから聞いてください。`
 }
 
 function consultTurn(item: ConsultItem | undefined): Response {
@@ -185,12 +244,14 @@ function consultTurn(item: ConsultItem | undefined): Response {
       send({ type: 'start-step' })
       if (!item) {
         send({ type: 'text-start', id: 't0' })
-        send({ type: 'text-delta', id: 't0', delta: 'デモなので、用意した問いにだけ答えます。左の案内の「AI に聞けること」から選んでください。' })
+        send({ type: 'text-delta', id: 't0', delta: 'デモなので、用意した問いにだけ答えます。上の案内の「AI に聞けること」から選んでください。' })
         send({ type: 'text-end', id: 't0' })
       } else {
         channel.emit({ kind: 'consult_asked', consultId, text: item.q }, by)
+        const instead = notAbout(item)
+        const said = instead ?? item.a
         // The AI's tool calls, as the real chat shows them (the line words come with the call, as main adds them).
-        for (const [i, d] of item.does.entries()) {
+        for (const [i, d] of (instead ? [] : item.does).entries()) {
           const toolCallId = `${consultId}-tool${i}`
           const display = { label: d.tool, running: `${d.tool}…`, many: d.tool }
           send({ type: 'tool-input-available', toolCallId, toolName: `mcp__acb__${d.show ? 'show_on_screen' : 'record_action'}`, dynamic: true, providerExecuted: true, input: {}, providerMetadata: { acb: { display } } })
@@ -209,10 +270,11 @@ function consultTurn(item: ConsultItem | undefined): Response {
             : { type: 'tool-output-error', toolCallId, dynamic: true, providerExecuted: true, errorText: refused })
         }
         send({ type: 'text-start', id: 't1' })
-        for (let i = 0; i < item.a.length; i += 12) { send({ type: 'text-delta', id: 't1', delta: item.a.slice(i, i + 12) }); await sleep(30) }
+        for (let i = 0; i < said.length; i += 12) { send({ type: 'text-delta', id: 't1', delta: said.slice(i, i + 12) }); await sleep(30) }
         send({ type: 'text-end', id: 't1' })
-        channel.emit({ kind: 'consult_answered', consultId, text: item.a }, by)
+        channel.emit({ kind: 'consult_answered', consultId, text: said }, by)
         consultDone.set(item.q, (consultDone.get(item.q) ?? 0) + 1)
+        onAnswered?.(item.q)
       }
       send({ type: 'finish-step' })
       send({ type: 'finish', finishReason: 'stop' })
@@ -230,11 +292,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = new URL(url).pathname
   if (path === '/api/rate-limits') return json({ rateLimits: null })
   if (path.startsWith('/api/prompt-suggestion/')) return json({ suggestion: null })
+  if (path === '/api/generate-title') return json({ title: '' })
   if (path === '/api/chat') {
     let body: unknown = null
     try { body = JSON.parse(typeof init?.body === 'string' ? init.body : '') } catch { /* not ours */ }
     const text = lastUserText(body)
-    return consultTurn(data.consult.find(c => c.q === text))
+    const said = (body as { screenContext?: unknown } | null)?.screenContext
+    sentContext = typeof said === 'object' && said !== null ? said as { recordId?: string } : null
+    return consultTurn(answerFor(text))
   }
   return json({})
 }
@@ -247,9 +312,13 @@ const recordCard = (recordId: string) => {
   if (!member || !got || !got.ok) return null
   const def = world.typeOf(member, got.value.record.type)
   const view = summaryView(got.value.record as never, def as never)
-  const fields = Object.entries(got.value.record.fields).filter(([, v]) => v != null && v !== '').map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, value: String(v) }))
+  // A meeting's card shows what the AI read of it.
+  const summary = got.value.record.fields.summary_text
+  if (typeof summary === 'string') view.summary = summary
+  const fields = Object.entries(got.value.record.fields).filter(([k, v]) => k !== 'summary_text' && v != null && v !== '').map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, value: String(v) }))
   return { record: { ...view, typeLabel: def?.label ?? got.value.record.type }, version: got.value.record.version, fields, history: [], links: [] }
 }
+const quietNotices: NoticesState = { available: true, myTurn: { total: 0, items: [], resting: 0 }, notices: { available: true, unread: 0, items: [] } } as NoticesState
 /** とまり's one conversation, kept for this page only. */
 let tomariSession: ChatSession = { id: 'tomari-demo0000000000000000000000', companyId: COMPANY, title: 'とまり', messages: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() } as unknown as ChatSession
 const api: Partial<ElectronAPI> = {
@@ -263,20 +332,62 @@ const api: Partial<ElectronAPI> = {
   getWriteAccess: async () => ({ version: 'v1', role: 'member', all: false, scopes: [] }) as never,
   getMyPrivateFolders: async () => ({ success: true, folders: [] }),
   gitLog: async () => ({ success: true, commits: [] }),
-  getTaskList: async () => ({ success: true, data: { available: true, listDepartmentIds: null, items: [] } }) as never,
-  getNotificationsState: async () => ({ available: true, myTurn: { total: 0, items: [], resting: 0 }, notices: { available: true, unread: 0, items: [] } }) as never,
+  // The sample's own tasks, so やること is a place someone works in.
+  getTaskList: async () => ({ success: true, data: { available: true, listDepartmentIds: null, items: data.sample.records.filter(r => r.type === 'task' && r.fields?.assignee === bridge.viewer).map(r => ({
+    id: r.id, type: 'task', typeLabel: 'やること', title: r.title, state: r.state, stateLabel: 'これから', version: 0, due: r.fields?.due ?? null, tags: [], turn: 'mine', waitingFor: null, personal: false, own: true, actingFor: null, bundle: null, finishedAt: null,
+  })) } }) as never,
+  // ACB's own 受け箱, as a member has it (nothing has come in this story).
+  getNotificationsState: async () => quietNotices,
+  refreshNotifications: async () => quietNotices as never,
+  watchNotifications: async () => {},
+  onNotificationsChanged: (() => noop) as never,
+  markNotificationsRead: async () => ({ success: true }) as never,
+  getDecideState: async () => ({ status: 'ready', checkedAt: storyNow(), answer: { items: [], total: 0 } }) as never,
   // The plugin's screens, read by the app's own reading of its declaration; every bridge call through the kit's gate.
   getPluginScreens: async () => {
     const s = screensOfPackage(REF, data.manifestText, new Set(data.packageFiles))
     return { success: true, screens: s ? [s] : [] }
   },
-  // What main sends on to the server: the server's ops through the kit's gate, `runs.*` through the run player.
+  // The server's ops (the app's ops and stand-ins never come here): the kit's gate, refusing what the server has not.
   callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => bridge.serverCall(op, (args ?? {}) as Record<string, unknown>),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
+  getTaskCard: async (_c, recordId) => {
+    const base = recordCard(recordId)
+    const rec = world.record(recordId)
+    if (!base || !rec) return { success: false, offline: false, error: '（デモ）見本にない記録です' }
+    const f = rec.fields ?? {}
+    const text = (k: string) => (typeof f[k] === 'string' ? f[k] : null)
+    const person = (id: string | null) => data.sample.people.find(p => p.id === id)?.name.replace(/（.*）$/, '') ?? null
+    const bundle = recordCard(String(rec.links?.bundle ?? ''))
+    return { success: true, card: {
+      record: { ...base.record, summary: '', state: rec.state, version: base.version }, due: text('due'), tags: [], purpose: text('purpose'), fields: [],
+      roles: { assignee: true, requester: false, okGiver: false, reviewer: false }, names: { assignee: person(text('assignee')), requester: person(text('requested_by')), reviewer: null },
+      reviewerId: null, assigneeId: text('assignee'), self: { id: bridge.viewer, name: person(bridge.viewer) }, whenDone: null, bundle: bundle?.record ?? null, teamMode: false, canSetBundle: false,
+      origin: null, fromIncoming: false, review: null, actions: [], canSetTags: false, canEdit: { title: false, purpose: false }, okLine: null, prepSummary: null, prepared: [], files: [], localFiles: [], driveFiles: [],
+      links: [], history: [], runs: [], people: [], wait: null, holidays: [],
+    } }
+  },
   listPersonSteps: async () => [],
   // The core's send confirmation answers from the run's draft; sending settles the run (nothing leaves the page).
   getOutboundMail: async () => (sheets.current ? { success: true, draft: draftOf(sheets.current) } : { success: false, offline: false, code: null, error: '（デモ）' }),
-  getOutboundMailRecipients: async () => ({ success: false, offline: false, code: null, error: '（デモ）宛先の候補は読み込みません' }),
+  getOutboundMailRecipients: async () => {
+    if (!sheets.current) return { success: false, offline: false, code: null, error: '（デモ）' }
+    const draft = draftOf(sheets.current)
+    return { success: true, draft, recipients: { recipients: draft.to } } as never
+  },
+  addOutboundMailRecipient: async () => ({ success: false, offline: false, code: null, error: 'デモなので、宛先は足せません。' }),
+  updateOutboundMail: async (_c, _id, edit) => {
+    const s = sheets.current
+    if (!s) return { success: false, offline: false, code: null, error: '（デモ）' }
+    const e = edit as { subject?: string; body?: string; toRefs?: string[] }
+    if (e.toRefs && e.toRefs.length === 0) return { success: false, offline: false, code: null, error: '宛先を1つは選んでください。' }
+    editSheet(s, { ...(e.subject !== undefined ? { subject: e.subject } : {}), ...(e.body !== undefined ? { body: e.body } : {}) })
+    return { success: true, draft: draftOf(s) }
+  },
+  openOutboundMailAttachment: async () => ({ success: false, offline: false, error: 'デモなので、添付のファイルは開けません。中身はプラグインの画面で読めます。' }),
+  removeOutboundMailAttachment: async () => {
+    return { success: false, offline: false, code: null, error: 'デモなので、付いているファイルは外せません。' }
+  },
   sendOutboundMail: async () => {
     const s = sheets.current
     if (!s) return { success: false, offline: false, code: null, error: '（デモ）' }
@@ -305,6 +416,7 @@ const api: Partial<ElectronAPI> = {
   getChatSessionSummaries: async () => [],
   searchChatSessions: async () => [],
   getChatSession: async () => null,
+  patchChatSession: async (_c: string, _id: string, patch: { title?: string }) => ({ title: patch.title ?? '', titleAutoGenerated: true }) as never,
   listBrowserPlans: async () => ({ ok: true, inbox: { plans: [], unsure: [] } }),
   getAgentInteractions: async () => [],
   getHandoff: async () => ({ status: 'waiting', message: '', canUpdate: false, pendingTurns: 0 }) as never,
@@ -336,11 +448,11 @@ function viewAs(userId: string) {
 viewAs(me.id)
 useAppStore.setState({ currentCompany: { id: COMPANY, name: '見本の会社（デモ）', rootPath: ROOT, departments: [], createdAt: new Date() } })
 try {
-  localStorage.setItem(`editor:${COMPANY}`, JSON.stringify({ openFiles: [], activeFilePath: null, leftTab: pluginTabId(REF) }))
+  localStorage.setItem(`editor:${COMPANY}`, JSON.stringify({ openFiles: [], activeFilePath: null, leftTab: data.steps[0]?.app ?? pluginTabId(REF) }))
   // The chat pane a little narrower than the first look, so the plugin's screen has the room (as a member would set it).
   const pane = (id: string) => ({ type: 'pane', id })
   localStorage.setItem(`layout:${COMPANY}`, JSON.stringify({ version: 2, trees: {
-    screen: { type: 'split', id: 'screen', direction: 'row', children: [pane('side'), pane('chat')], sizes: [null, 380] },
+    screen: { type: 'split', id: 'screen', direction: 'row', children: [pane('side'), pane('chat')], sizes: [null, window.innerWidth < 1200 ? 330 : 380] },
     files: { type: 'split', id: 'files', direction: 'row', children: [pane('fileTree'), pane('editor')], sizes: [230, null] },
     middle: { type: 'split', id: 'middle', direction: 'column', children: [pane('tabs'), pane('bottom')], sizes: [null, 260] },
   } }))
@@ -385,6 +497,9 @@ let checkSeq = 0
 const unknownOps = new Set<string>()
 /** The step's own press happened (by the viewer or by ［次へ］): who listens now. */
 let onPressed: (() => void) | null = null
+/** The viewer pressed something the script did not ask for: a step that then finds its button gone lets them go on. */
+let strayed = false
+const GO_ON = 'ここは、もう済んだか、いまは画面にありません。［次へ］で進みます'
 /** Sheet buttons the viewer pressed in a step that did not ask for them: the next sheet step takes them as its own. */
 const ahead: string[] = []
 let sheetStep: string | null = null
@@ -393,31 +508,65 @@ window.addEventListener('message', e => {
   if (!m || m.type !== 'acb-demo-frame' || !e.source) return
   if (m.kind === 'ready') ready.add(e.source as Window)
   if (m.kind === 'pressed') onPressed?.()
-  if (m.kind === 'checked') for (const w of frameWaiters) if (w.id === m.id) { frameWaiters.delete(w); w.resolve(m.missing ?? []) }
-  // A call the app and the server would not know (on none of the three lists): the export's trial refuses the demo.
+  if (m.kind === 'strayed') strayed = true
   if (m.kind === 'unknown-op' && typeof (m as { op?: unknown }).op === 'string') {
     unknownOps.add((m as { op: string }).op.slice(0, 64))
     document.documentElement.dataset.acbDemoUnknownOps = [...unknownOps].join(' ')
   }
+  if (m.kind === 'checked') for (const w of frameWaiters) if (w.id === m.id) { frameWaiters.delete(w); w.resolve(m.missing ?? []) }
 })
 /** A send / discard in the core's mail card: the sheet step's press (or one made ahead of the script). */
 function sheetPressed(label: string) {
   if (sheetStep === label) onPressed?.()
   else ahead.push(label)
 }
-async function until(done: () => boolean, maxMs = 30_000) { const t = Date.now(); while (!done() && Date.now() - t < maxMs) await sleep(60) }
-async function checkIn(step: DemoStep, list: DemoCheck[]): Promise<string[]> {
-  if (list.length === 0) return []
+async function until(done: () => boolean, maxMs = 30_000) { const t = performance.now(); while (!done() && performance.now() - t < maxMs) await sleep(60) }
+const appButton = (name: string) => Array.from(document.querySelectorAll<HTMLElement>('.demo-acb button')).find(b => b.getClientRects().length > 0 && !b.hasAttribute('disabled') && (b.closest('[data-inbox-row]') ?? b).textContent?.includes(name) && b.textContent?.trim())
+/** What is seen in ACB's own place (a step with `app`), outside the plugin's frame. */
+const inApp = (c: DemoCheck) => Array.from(document.querySelectorAll<HTMLElement>('.demo-acb')).some(e => e.innerText.includes(c.text))
+async function checkIn(step: DemoStep, all: DemoCheck[]): Promise<string[]> {
+  if (all.length === 0) return []
+  let given = false
+  // Seen around the screen, or in it (the frame looks for as long as the demo waits), whichever comes first.
+  const around = until(() => given || all.every(inApp), step.app ? 15_000 : data.checkWaitMs).then(() => (all.every(inApp) ? [] : null))
+  const inside = checkFrame(step, all).then(missing => (missing.length && all.every(inApp) ? [] : missing))
+  const first = await Promise.race(step.app ? [inside, around.then(r => r ?? inside)] : [inside])
+  given = true
+  return first
+}
+async function checkFrame(step: DemoStep, list: DemoCheck[]): Promise<string[]> {
+  // An entry of ACB's own opens the screen: its frame may still be on its way.
+  if (step.app) await until(() => !!frameOf(step)?.contentWindow && ready.has(frameOf(step)!.contentWindow!), 15_000)
   const f = frameOf(step)
   if (!f?.contentWindow) return list.map(c => `「${c.text}」`)
   const id = ++checkSeq
   return new Promise(resolve => { frameWaiters.add({ resolve, id }); toFrame(f, { kind: 'check', id, checks: list, wait: data.checkWaitMs }) })
 }
+/** Ask the frame for one thing and wait for its answer ([]: yes / done). */
+function askFrame(step: DemoStep, m: Record<string, unknown>): Promise<string[]> {
+  const f = frameOf(step)
+  if (!f?.contentWindow) return Promise.resolve(['no frame'])
+  const id = ++checkSeq
+  return new Promise(resolve => { frameWaiters.add({ resolve, id }); toFrame(f, { ...m, id }) })
+}
+const goTo = (step: DemoStep) => (step.go ? askFrame(step, { kind: 'go', names: step.go }) : Promise.resolve([]))
+/** The step's button of ACB itself glows; pressing it is the step's press. */
+let markedApp: HTMLElement | null = null
+function markApp(name: string | null) {
+  if (markedApp) { markedApp.removeAttribute('data-acb-demo-target'); markedApp.style.outline = ''; markedApp = null }
+  const b = name ? appButton(name) : null
+  if (!b) return
+  markedApp = b
+  b.setAttribute('data-acb-demo-target', '')
+  Object.assign(b.style, { outline: '3px solid #f5a524', outlineOffset: '-2px' })
+  // A row of お知らせ tells it once its screen is open (above).
+  if (!b.closest('[data-inbox-row]')) b.addEventListener('click', () => { if (markedApp === b) { markApp(null); onPressed?.() } }, { once: true })
+}
 /** Ask the consult a scripted question in the real chat (typed into its input and sent, as a member would). */
 async function askInChat(q: string) {
   await runCommand('chat.insertText', { text: q }).catch(() => {})
   await sleep(300)
-  const input = document.querySelector<HTMLElement>('.cm-content')
+  const input = Array.from(document.querySelectorAll<HTMLElement>('.cm-content')).find(e => e.getClientRects().length > 0)
   input?.focus()
   input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))
 }
@@ -462,6 +611,8 @@ function Guide() {
   const [pressed, setPressed] = useState(false)
   const [notes, setNotes] = useState<Note[]>(keptNotes)
   const [note, setNote] = useState('')
+  const [more, setMore] = useState(false)
+  const context = useSyncExternalStore(watchScreenContext, screenContextNow)
   const step = data.steps[index]
   const press = step.press
   useEffect(() => { try { sessionStorage.setItem(NOTES_KEY, JSON.stringify(notes)) } catch { /* a file page may have none */ } }, [notes])
@@ -478,10 +629,12 @@ function Guide() {
       setState({ tone: 'wait', text: '画面が変わるのを待っています…' })
       const missing = await checkIn(step, step.then)
       if (!live) return
-      setState(missing.length ? { tone: 'ng', text: `台本と画面が合いません（押したあと）: ${missing.join('、')} が見えません` } : { tone: 'ok', text: '台本どおりです。［次へ］で進みます' })
+      setState(missing.length && !strayed ? { tone: 'ng', text: `台本と画面が合いません（押したあと）: ${missing.join('、')} が見えません` } : { tone: 'ok', text: '台本どおりです。［次へ］で進みます' })
     }
     onPressed = () => { void afterPress() }
     sheetStep = press && 'sheet' in press ? press.sheet : null
+    onAnswered = step.consult ? q => { if (q === step.consult) onPressed?.() } : null
+    if (step.at) setStory(step.at)
     setPressed(false)
     void (async () => {
       setState({ tone: 'wait', text: '画面を開いています…' })
@@ -489,6 +642,21 @@ function Guide() {
       const problem = await applyAi(index)
       if (!live) return
       if (problem) { setState({ tone: 'ng', text: `AI の出力（記録）が、いまの見本に当てはまりません: ${problem}` }); return }
+      if (step.app) {
+        document.querySelector<HTMLButtonElement>(`[data-destination="${step.app}"]`)?.click()
+        openedFor = index
+        if (step.open) await runCommand('record.open', { recordId: step.open }).catch(() => {})
+        // Its way in ACB's own place (お知らせ's tab), pressed as the member would.
+        for (const name of step.go ?? []) { await until(() => !!appButton(name), 3000); appButton(name)?.click(); await sleep(300) }
+        const missing = await checkIn(step, step.shows)
+        if (!live || wasPressed) return
+        if (missing.length && !strayed) { setState({ tone: 'ng', text: `台本と画面が合いません（開いたとき）: ${missing.join('、')} が見えません` }); return }
+        await sleep(400)
+        if (!live || wasPressed) return
+        if (press && 'app' in press) markApp(press.app)
+        setState({ tone: 'ok', text: press ? '光っている所を押すか、［次へ］で進みます' : '台本どおりです。［次へ］で進みます' })
+        return
+      }
       if (openedFor !== index && !keepsScreen(index)) openAgain()
       openedFor = index
       await showScreen(step)
@@ -497,15 +665,24 @@ function Guide() {
       // The step's frame, named for the screen test (the page may hold the tab's and a record card's at once).
       for (const f of Array.from(document.querySelectorAll('iframe[data-demo-screen]'))) f.removeAttribute('data-demo-screen')
       frameOf(step)?.setAttribute('data-demo-screen', '')
-      toFrame(frameOf(step), { kind: 'target', press: press && 'button' in press ? press : null })
+      await goTo(step)
+      if (!live) return
+      const onScreen = press && !('sheet' in press) && !('app' in press) ? press : null
+      toFrame(frameOf(step), { kind: 'target', press: onScreen })
+      // The viewer went ahead of the script and did this already: it says so and goes on.
+      if (press && !('sheet' in press) && step.then.length > 0 && (await askFrame(step, { kind: 'done', press: onScreen, checks: step.then })).length === 0) {
+        if (live && !wasPressed) { wasPressed = true; setPressed(true); setState({ tone: 'ok', text: GO_ON }) }
+        return
+      }
       const missing = await checkIn(step, step.shows)
       if (!live || wasPressed) return
+      if (missing.length && strayed) { wasPressed = true; setPressed(true); setState({ tone: 'ok', text: GO_ON }); return }
       if (missing.length) { setState({ tone: 'ng', text: `台本と画面が合いません（開いたとき）: ${missing.join('、')} が見えません` }); return }
       // The viewer pressed this step's sheet button ahead of the script: it is done.
       if (sheetStep && ahead[0] === sheetStep) { ahead.shift(); void afterPress(); return }
-      setState({ tone: 'ok', text: press ? '光っている所を押すか、［次へ］で進みます' : step.consult ? '光っている問いを押すか、［次へ］で進みます' : '台本どおりです。［次へ］で進みます' })
+      setState({ tone: 'ok', text: press ? '光っている所を押すか、［次へ］で進みます' : step.consult ? '光っている問いを押すか、［次へ］で進みます' : index === data.steps.length - 1 ? 'ここまでです。どの画面も、このまま触れます' : '台本どおりです。［次へ］で進みます' })
     })()
-    return () => { live = false; onPressed = null; sheetStep = null }
+    return () => { live = false; markApp(null); onPressed = null; onAnswered = null; sheetStep = null }
   }, [index, step, press])
 
   async function next() {
@@ -513,14 +690,28 @@ function Guide() {
     setBusy(true)
     try {
       if (!pressed && (press || step.consult)) {
-        if (press && 'button' in press) {
+        if (press && 'app' in press) {
+          // Not before its press is listened for (the step may still be opening).
+          await until(() => !!markedApp || pressedRef(), 8000)
+          if (pressedRef()) return
+          await until(() => !!appButton(press.app), 2000)
+          appButton(press.app)?.click()
+          await until(() => pressedRef(), 8000)
+          if (!pressedRef()) { setState({ tone: strayed ? 'ok' : 'ng', text: strayed ? GO_ON : `台本の［${press.app}］が画面にありません` }); if (strayed) setPressed(true); return }
+        } else if (press && !('sheet' in press)) {
+          await goTo(step)
           toFrame(frameOf(step), { kind: 'press' })
           await until(() => pressedRef(), 8000)
-          if (!pressedRef()) { setState({ tone: 'ng', text: `台本のボタン［${press.button}］が画面にありません` }); return }
+          if (!pressedRef() && strayed) { setPressed(true); setState({ tone: 'ok', text: GO_ON }); return }
+          if (!pressedRef()) { setState({ tone: 'ng', text: `台本の［${press.button ?? Object.keys(press.fill ?? {})[0] ?? ''}］が画面にありません` }); return }
         } else if (press && 'sheet' in press) {
-          await until(() => pressedRef() || (!!sheets.current && !!document.querySelector('[role="dialog"]')), data.checkWaitMs)
+          // Closed without an answer: the run still waits, and the core shows its confirmation again.
+          if (!sheets.current) for (const r of player.all()) { const wait = r.events.filter(e => e.kind === 'confirm').pop(); if (r.state === 'waiting' && r.by === bridge.viewer && wait?.kind === 'confirm') player.confirm(r.runId, wait.waitId, r.by) }
+          await until(() => pressedRef() || (!!sheets.current && !!document.querySelector('[role="dialog"]')), strayed ? 1500 : data.checkWaitMs)
+          if (!pressedRef() && !sheets.current && strayed) { setPressed(true); setState({ tone: 'ok', text: GO_ON }); return }
           if (!pressedRef() && !(await pressSheet(press.sheet))) { setState({ tone: 'ng', text: `本体の送る前の確かめに［${press.sheet}］がありません` }); return }
         } else if (step.consult) {
+          await goTo(step)
           await askScripted(step.consult)
         }
       }
@@ -540,7 +731,6 @@ function Guide() {
     await askInChat(q)
     await until(() => (consultDone.get(q) ?? 0) > before, data.checkWaitMs)
     if ((consultDone.get(q) ?? 0) === before) { setState({ tone: 'ng', text: '「AIへの相談」から答えが返りませんでした' }); return }
-    if (step.consult === q) onPressed?.()
   }
 
   function restart() { location.reload() }
@@ -552,43 +742,7 @@ function Guide() {
     document.body.append(a); a.click(); a.remove()
   }
 
-  return (
-    <aside id="demo-guide" data-pressed={pressed ? 'true' : 'false'} aria-label="デモの案内" className="demo-guide flex shrink-0 flex-col gap-3 overflow-y-auto bg-surface-sunken p-3 text-body text-text">
-      <div className="flex items-center gap-2">
-        <span className="shrink-0 whitespace-nowrap rounded-pill bg-text px-2 text-caption font-semibold text-surface">デモ</span>
-        <span className="text-caption text-text-muted">どこにもつながりません。ほかは本物の ACB の画面です</span>
-      </div>
-      <h1 className="text-title font-semibold">{data.title}</h1>
-      <section className="rounded-card border border-border bg-surface-raised p-3" aria-live="polite">
-        <p className="text-caption text-text-muted" id="step-count">{index + 1} / {data.steps.length}</p>
-        <h2 id="step-title" className="text-body font-semibold">{done ? 'おしまい' : step.title}</h2>
-        <p id="step-say" className="mt-1 text-small leading-relaxed">{done ? '見てくださってありがとうございました。' : step.say}</p>
-        <p id="check" data-state={state.tone} className={`mt-2 rounded-control px-2 py-1 text-small ${state.tone === 'ng' ? 'bg-danger-bg text-danger-text' : state.tone === 'ok' ? 'bg-success-bg text-success-text' : 'bg-info-bg text-info-text'}`}>{state.text}</p>
-        <div className="mt-2 flex gap-2">
-          <button type="button" id="restart" className="rounded-control border border-border-control bg-surface px-3 py-1 text-small" onClick={restart}>最初から</button>
-          <button type="button" id="next" disabled={busy || done} className="rounded-control bg-primary px-3 py-1 text-small font-semibold text-on-primary disabled:opacity-disabled" onClick={() => void next()}>{index === data.steps.length - 1 ? 'おしまい' : '次へ'}</button>
-        </div>
-      </section>
-      {step.ai && !done && (
-        <section id="ai" className="rounded-card border border-ai-border bg-ai-bg p-3 text-small">
-          <p className="badge font-semibold text-ai-text">AI の出力（記録）</p>
-          <p className="mt-1 text-caption text-text-muted">{step.ai.recorded.from === '手書き' ? '手で書いた見本' : 'テスト会社で動かした AI の答え'}を、そのまま再生しています（{step.ai.recorded.on}）</p>
-          {step.ai.says && <p className="mt-1 whitespace-pre-wrap">{step.ai.says}</p>}
-          <p className="mt-1 text-caption text-text-muted">「{step.ai.actionLabel}」{step.ai.shown.map(([label, v]) => ` ${label}: ${String(v)}`).join('、')}</p>
-        </section>
-      )}
-      {data.consult.length > 0 && (
-        <section className="rounded-card border border-border bg-surface-raised p-3">
-          <h2 className="text-small font-semibold">AI に聞けること（右の「AIへの相談」に送ります）</h2>
-          <ul id="consult-asks" className="mt-2 grid gap-1">
-            {data.consult.map(c => (
-              <li key={c.q}><button type="button" data-acb-demo-target={step.consult === c.q && !pressed ? '' : undefined}
-                style={step.consult === c.q && !pressed ? { outline: '3px solid #f5a524', outlineOffset: 2 } : undefined}
-                className="w-full rounded-control border border-border px-2 py-1 text-left text-small hover:bg-surface-sunken" onClick={() => void askScripted(c.q)}>{c.q}</button></li>
-            ))}
-          </ul>
-        </section>
-      )}
+  const feedback = (
       <section className="rounded-card border border-border bg-surface-raised p-3">
         <h2 className="text-small font-semibold">ここが分かりにくい</h2>
         <textarea aria-label="ここが分かりにくい" value={note} onChange={e => setNote(e.target.value)} style={{ height: 64 }} className="mt-2 w-full rounded-control border border-border-control bg-surface p-2 text-small" placeholder="例: このボタンを押すと何が起きるのか分からない" />
@@ -598,6 +752,47 @@ function Guide() {
           <button type="button" disabled={notes.length === 0} className="rounded-control border border-border-control bg-surface px-2 py-1 text-small disabled:opacity-disabled" onClick={exportNotes}>ファイルに書き出す</button>
         </div>
       </section>
+  )
+  const glows = (q: string) => step.consult === q && !pressed
+  const askButton = (q: string, look: string) => <button key={q} type="button" data-acb-demo-target={glows(q) ? '' : undefined} style={glows(q) ? { outline: '3px solid #f5a524', outlineOffset: 2 } : undefined} className={look} onClick={() => { setMore(false); void askScripted(q) }}>{q}</button>
+  // The script no longer fits what the viewer did on their own: say so, and let them go on.
+  const skip = state.tone === 'ng' && !busy && index < data.steps.length - 1 && <button type="button" id="skip" className="demo-bar-quiet" onClick={() => setIndex(index + 1)}>とばす</button>
+
+  const at = step.at ? { day: `${Number(step.at.slice(5, 7))}/${Number(step.at.slice(8, 10))}（${'日月火水木金土'[new Date(`${step.at.slice(0, 10)}T00:00:00Z`).getUTCDay()]}）`, time: step.at.slice(11) } : null
+  return (
+    <aside id="demo-guide" data-pressed={pressed ? 'true' : 'false'} aria-label="デモの案内" className="demo-bar">
+      <div className="demo-bar-when"><span className="demo-bar-small">デモ {at?.day}</span>{at && <span className="demo-bar-clock">{at.time}</span>}</div>
+      <div aria-live="polite">
+        <p className="demo-bar-title"><span id="step-count" className="demo-bar-small">{index + 1} / {data.steps.length}</span>{'　'}<span id="step-title">{done ? 'おしまい' : step.title}</span></p>
+        <p id="step-say" className="demo-bar-say">{done ? '見てくださってありがとうございました。どの画面も、このまま触れます。' : step.say}</p>
+        {step.ai && !done && (
+          <div id="ai" className="demo-bar-ai">
+            <b className="badge">AI の出力（記録）</b>
+            <span>{step.ai.recorded.from === '手書き' ? '手で書いた見本' : 'テスト会社で動かした AI の答え'}（{step.ai.recorded.on}）を、そのまま再生しています。「{step.ai.actionLabel}」{step.ai.shown.map(([label, v]) => ` ${label}: ${String(v)}`).join('、')}{step.ai.says ? `。${step.ai.says}` : ''}</span>
+          </div>
+        )}
+        <div className="demo-bar-line">
+          <div id="consult-now">{step.consult && !done && !more && askButton(step.consult, 'demo-bar-ask')}</div>
+          <p id="check" data-state={state.tone} className="demo-bar-check">{state.text}</p>
+          {context?.recordId && <p id="screen-context" hidden={!more} className="demo-bar-check">画面が ACB に伝えている「いま見せている物」: {shownNow()}</p>}
+        </div>
+      </div>
+      <div className="demo-bar-buttons">
+        <button type="button" id="demo-more" aria-expanded={more} className="demo-bar-quiet" onClick={() => setMore(!more)}>AI に聞けること・感想</button>
+        <button type="button" id="restart" className="demo-bar-quiet" onClick={restart}>最初から</button>
+        {skip}
+        <button type="button" id="next" disabled={busy || done} className="demo-bar-next" onClick={() => void next()}>{index === data.steps.length - 1 ? 'おしまい' : '次へ'}</button>
+      </div>
+      {more && (
+        <div className="demo-more">
+          <section className="rounded-card border border-border bg-surface-raised p-3">
+            <h2 className="text-small font-semibold">AI に聞けること（右の「AIへの相談」に送ります）</h2>
+            <div id="consult-asks" className="mt-2 grid gap-1">{data.consult.map(c => askButton(c.q, 'w-full rounded-control border border-border px-2 py-1 text-left text-small hover:bg-surface-sunken'))}</div>
+          </section>
+          {feedback}
+          <p className="text-caption text-text-muted">どこにもつながりません。この帯と、「デモ」と書いた窓のほかは、本物の ACB の画面です。人・会社・金額は、すべて作りものです。</p>
+        </div>
+      )}
     </aside>
   )
 }

@@ -83,29 +83,40 @@ test('画面の写真を残す', async ({ kit, page }) => {
       writeFileSync(file, await buildDemo({ dir, data, script }))
       // The demo's file is opened from this machine; the test of the screens lets out only the preview's address.
       await page.unroute('**/*')
+      // The demo is ACB itself around the screen: pictured whole, as the viewer sees it.
+      await page.setViewportSize({ width: WIDTHS[0], height: 800 })
       await page.goto(pathToFileURL(file).href)
-      await fit(page, WIDTHS[0], 800)
-      await page.locator('#restart').evaluate(b => (b as HTMLButtonElement).click())
       const check = page.locator('#check')
       const said = async (words: RegExp) => {
         await expect(page.locator('#check[data-state=ok], #check[data-state=ng]').filter({ hasText: words })).toBeAttached({ timeout: 30_000 })
         expect(await check.getAttribute('data-state'), await check.innerText()).toBe('ok')
       }
+      const snap = async (row: Row, name: string, caption: string) => {
+        await page.screenshot({ path: join(out, `${name}.png`), animations: 'disabled' })
+        row.shots.push({ file: `${name}.png`, caption, cut: false })
+      }
+      const pressed = page.locator('#demo-guide[data-pressed="true"]')
       const steps = Number((await page.locator('#step-count').innerText()).split('/')[1])
       for (let i = 1; i <= steps; i++) {
         await expect(page.locator('#step-count')).toHaveText(`${i} / ${steps}`, { timeout: 30_000 })
         await said(/./)
         const row: Row = { title: `台本 ${i} / ${steps}「${await page.locator('#step-title').textContent()}」`, note: await page.locator('#step-say').textContent() ?? '', shots: [] }
         rows.push(row)
-        const press = /^光っている［(.+)］を押すか/.exec(await check.textContent() ?? '')?.[1]
-        await add(row, WIDTHS[0], `demo-${i}-before`, press ? `［${press}］を押す前` : '開いたところ')
+        // The step's button on the plugin's screen (a question to the consult or the core's sheet is pressed by ［次へ］).
+        const target = page.frameLocator('iframe[data-demo-screen]').locator('[data-acb-demo-target]')
+        const press = /^光っている所/.test(await check.textContent() ?? '') && await target.count() === 1 ? (await target.textContent())?.trim() : undefined
+        await snap(row, `demo-${i}-before`, press ? `［${press}］を押す前` : '開いたところ')
         if (press) {
-          await page.frameLocator('#frame').locator('[data-acb-demo-target]').click()
+          // Headless Chromium may give the first click to the frame element itself: pressed again until the guide hears it.
+          await expect(async () => {
+            if (await pressed.count()) return
+            await target.click({ timeout: 2000 })
+            await expect(pressed).toHaveCount(1, { timeout: 1500 })
+          }).toPass({ timeout: 30_000 })
           await said(/台本どおりです|見えません/)
-          await add(row, WIDTHS[0], `demo-${i}-after`, `［${press}］を押したあと`)
+          await snap(row, `demo-${i}-after`, `［${press}］を押したあと`)
         }
-        // The frame lies over the page while it is pictured: pressed from inside.
-        await page.locator('#next').evaluate(b => (b as HTMLButtonElement).click())
+        await page.locator('#next').click()
       }
     }
   } finally {

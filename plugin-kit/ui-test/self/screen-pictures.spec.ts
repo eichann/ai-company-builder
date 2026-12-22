@@ -46,7 +46,8 @@ test('画面ごとに2つの幅、台本の手順ごとに押す前と後が並�
       ['台本 4 / 4「反映」', ['開いたところ']],
     ])
     const size = (file: string) => { const png = readFileSync(join(out, file)); return [png.readUInt32BE(16), png.readUInt32BE(20)] }
-    expect(['screen-1-1280.png', 'screen-1-390.png', 'demo-1-before.png'].map(size)).toEqual([[1280, 1500], [390, 800], [1280, 1500]])
+    // A screen alone is as tall as it draws; a demo step is ACB around the screen, as the viewer's window shows it.
+    expect(['screen-1-1280.png', 'screen-1-390.png', 'demo-1-before.png'].map(size)).toEqual([[1280, 1500], [390, 800], [1280, 800]])
     expect(readFileSync(join(out, 'demo-1-before.png')).equals(readFileSync(join(out, 'demo-1-after.png')))).toBe(false)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

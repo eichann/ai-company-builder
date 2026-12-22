@@ -146,3 +146,22 @@ test('台本の形の版（script:）が、このキットの読めない版な�
     }
   }
 })
+
+test('ACB にまだ無い操作を演じる台本（world:）は書き出さない（デモは ACB にある操作だけで作る）', async () => {
+  const problems = await refusal(variant('script.yaml', t => `${t}\nworld: world.json\n`))
+  assert.match(problems.join('\n'), /台本の world（ACB にまだ無い操作を演じる物）は使えません/)
+})
+
+test('手順の時刻・ACB の場所・道・書く物と、相談の答えの記録は、読める形だけを受け取る', async () => {
+  const problems = await refusal(variant('script.yaml', t => t
+    .replace('  - title: 会議が終わる\n', '  - title: 会議が終わる\n    at: 12/21 15:20\n    app: settings\n    go: []\n')
+    .replace('    press: { button: 決める }', '    press: { fill: {} }')
+    .replace('steps:\n', 'consult:\n  - q: 次は何をする？\n    a: 見積もりを送ります\n    about: deal-999999\n    also: 次\nsteps:\n')))
+  const all = problems.join('\n')
+  assert.match(all, /at は 2026-12-21T15:20 の形/)
+  assert.match(all, /app は tasks か inbox/)
+  assert.match(all, /go は押すボタンの文字の並び/)
+  assert.match(all, /press は \{ button: ボタンの文字/)
+  assert.match(all, /about の記録「deal-999999」は見本データにありません/)
+  assert.match(all, /also は言葉の並び/)
+})

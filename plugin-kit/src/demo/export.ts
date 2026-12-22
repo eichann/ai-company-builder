@@ -69,6 +69,7 @@ function packagePath(from: string, ref: string): string | null {
 export const FRAME_HELPER = `(() => {
   const CARD = 'li, tr, article, section, [data-record], .acb-card'
   let target = null, pressed = false, lastFound = -1, observing = false
+  const sleep = ms => new Promise(r => setTimeout(r, ms))
   const say = m => parent.postMessage(Object.assign({ type: 'acb-demo-frame' }, m), '*')
   // Every call the screen makes through acb.call: one the app and the server do not know (UNKNOWN_OP) is told to the
   // page, so the export's trial refuses a demo that shows what ACB cannot do (design 2-2).
@@ -81,18 +82,47 @@ export const FRAME_HELPER = `(() => {
   const textOf = el => { let t = el.innerText || ''; for (const f of el.querySelectorAll('input, textarea, select')) if (f.type !== 'hidden' && f.getClientRects().length > 0) t += '\\n' + (f.value || ''); return norm(t) }
   const cardOf = el => el.closest(CARD) || document.body
   const innermost = text => [...document.querySelectorAll(CARD)].filter(c => textOf(c).includes(text) && ![...c.querySelectorAll(CARD)].some(d => textOf(d).includes(text)))
-  const buttons = t => [...document.querySelectorAll('button, [role=button]')].filter(b => norm(b.textContent) === t.button && !b.disabled && (!t.in || textOf(cardOf(b)).includes(t.in)))
+  const named = (b, name) => norm(b.textContent) === name || b.getAttribute('aria-label') === name
+  const shown = () => [...document.querySelectorAll('button, [role=button]')].filter(b => !b.disabled && b.getClientRects().length > 0)
+  const field = name => [...document.querySelectorAll('input, textarea')].find(f => !f.disabled && f.getClientRects().length > 0 && (f.getAttribute('aria-label') === name || [...(f.labels || [])].some(l => norm(l.textContent) === name))) || null
+  const fields = t => Object.keys(t.fill || {}).map(field)
+  // What the press is on now: its button (or, when it only types, its fields); before those are there, the first button.
+  const buttons = t => {
+    // Another field's editor may be open, with the same button: until the press's own fields are there, it is the first.
+    const last = t.first && !fields(t).every(Boolean) ? [] : t.button ? shown().filter(b => named(b, t.button) && (!t.in || textOf(cardOf(b)).includes(t.in))) : fields(t).filter(Boolean)
+    return last.length || !t.first ? last : shown().filter(b => named(b, t.first) && (!t.in || textOf(cardOf(b)).includes(t.in)))
+  }
+  const final = t => (t.button ? shown().some(b => named(b, t.button)) : true) && fields(t).every(Boolean)
+  const typedAll = t => !!t.fill && Object.entries(t.fill).every(([k, v]) => { const f = field(k); return f && f.value === v })
+  const put = (f, v) => { Object.getOwnPropertyDescriptor(f.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(f, v); f.dispatchEvent(new Event('input', { bubbles: true })) }
+  async function typeIn(t) {
+    for (const [k, v] of Object.entries(t.fill || {})) {
+      const f = field(k)
+      if (!f || f.value === v) continue
+      f.focus()
+      // The value grows a letter at a time, as it does when a person types (the screen may draw the field anew meanwhile).
+      for (let i = 1; i <= v.length; i++) { put(field(k) || f, v.slice(0, i)); await sleep(120) }
+      ;(field(k) || f).dispatchEvent(new Event('change', { bubbles: true }))
+      await sleep(250)
+    }
+  }
   const seen = c => c.in ? innermost(c.in).some(card => textOf(card).includes(c.text)) : textOf(document.body).includes(c.text)
   function mark() {
     for (const e of document.querySelectorAll('[data-acb-demo-target]')) e.removeAttribute('data-acb-demo-target')
     if (!target || pressed) return
     const found = buttons(target)
-    if (found.length === 1) found[0].setAttribute('data-acb-demo-target', '')
+    if (found.length === 1) {
+      found[0].setAttribute('data-acb-demo-target', '')
+      // What to press is on view when the step opens, wherever the screen was left.
+      if (lastFound !== 1) { const r = found[0].getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (!at || !(found[0].contains(at) || at.contains(found[0]))) found[0].scrollIntoView({ block: 'center' }) }
+    }
     if (found.length !== lastFound) { lastFound = found.length; say({ kind: 'target', found: found.length }) }
   }
   document.addEventListener('click', e => {
-    if (target && !pressed && e.target instanceof Element && e.target.closest('[data-acb-demo-target]')) { pressed = true; mark(); say({ kind: 'pressed' }) }
+    if (e.isTrusted && e.target instanceof Element && e.target.closest('button, [role=button]') && !e.target.closest('[data-acb-demo-target]')) say({ kind: 'strayed' })
+    if (target && target.button && !pressed && final(target) && e.target instanceof Element && e.target.closest('[data-acb-demo-target]')) { pressed = true; mark(); say({ kind: 'pressed' }) }
   }, true)
+  document.addEventListener('input', () => { if (target && !target.button && !pressed && typedAll(target)) { pressed = true; mark(); say({ kind: 'pressed' }) } }, true)
   window.addEventListener('load', () => say({ kind: 'ready' }))
   window.addEventListener('message', e => {
     const m = e.data
@@ -100,9 +130,31 @@ export const FRAME_HELPER = `(() => {
     if (m.kind === 'target') { target = m.press; pressed = false; lastFound = -1; mark(); if (!observing) { observing = true; new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true, characterData: true }) } }
     if (m.kind === 'press') {
       const start = Date.now()
-      const tryPress = () => { const b = target && buttons(target); if (b && b.length === 1) { b[0].setAttribute('data-acb-demo-target', ''); b[0].click() } else if (Date.now() - start < 5000) setTimeout(tryPress, 100); else say({ kind: 'press-failed' }) }
+      let first = false
+      const tryPress = async () => {
+        const b = target && buttons(target)
+        if (b && b.length >= 1 && !final(target) && !first) { first = true; b[0].click(); setTimeout(tryPress, 400); return }
+        if (target && target.fill && final(target)) { await typeIn(target); if (!target.button) return }
+        const last = target && buttons(target)
+        if (last && last.length === 1 && final(target)) { last[0].setAttribute('data-acb-demo-target', ''); last[0].click() } else if (Date.now() - start < 5000) setTimeout(tryPress, 100); else say({ kind: 'press-failed' })
+      }
       tryPress()
     }
+    // The way to the step's place: the buttons that lead there, unless the last one says it is there (aria-current).
+    if (m.kind === 'go') void (async () => {
+      const at = name => shown().find(b => named(b, name))
+      // There: the last place and the one it is in both say so (the same tab of another record is not it).
+      const there = () => m.names.slice(-2).every(n => [...document.querySelectorAll('[aria-current]')].some(b => b.getClientRects().length > 0 && named(b, n)))
+      for (const name of m.names) { if (there()) break; for (let i = 0; i < 30 && !at(name); i++) await sleep(100); const b = at(name); if (b) { b.click(); await sleep(350) } }
+      say({ kind: 'checked', id: m.id, missing: [] })
+    })()
+    // Whether the viewer already did what the step asks: its press is not there to make, and what follows it is seen.
+    if (m.kind === 'done') void (async () => {
+      const t = m.press
+      for (let i = 0; i < 12 && !(t && buttons(t).length); i++) await sleep(100)
+      const done = t && t.fill && !t.button ? typedAll(t) : !(t && buttons(t).length)
+      say({ kind: 'checked', id: m.id, missing: done && m.checks.length && m.checks.every(seen) ? [] : ['not yet'] })
+    })()
     if (m.kind === 'check') {
       const start = Date.now()
       const tick = () => {

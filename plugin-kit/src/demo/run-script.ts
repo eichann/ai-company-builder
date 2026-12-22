@@ -50,7 +50,13 @@ const MAX_PATHS = 200
  * answer. `does`: the consult AI's tool calls while it answers, shown as tool lines in ACB's panel, each changing the
  * screen: `show` hands the screen data to draw (consult_show), `act` changes a record by an AI action (consult_changed).
  */
-export interface ConsultItem { q: string; a: string; does: ConsultDoes[] }
+export interface ConsultItem {
+  q: string; a: string; does: ConsultDoes[]
+  /** Another question holding one of these words gets this answer too. */
+  also?: string[]
+  /** The record the answer is about: with another record open, the consult says so instead. */
+  about?: string
+}
 export interface ConsultDoes { tool: string; show?: { shape: string; title?: string; data: unknown }; act?: ScriptedAct }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -236,7 +242,10 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
     else y.consult.forEach((c, i) => {
       const where = `consult の ${i + 1} 番目`
       if (!(isObj(c) && str(c.q) && str(c.a) && str(c.q)!.length <= 2000 && str(c.a)!.length <= 4000)) { problems.push(`${where}: { q: 問い, a: 答え } で書きます（問いは 2000 字、答えは 4000 字まで）`); return }
-      for (const k of Object.keys(c)) if (!['q', 'a', 'does'].includes(k)) problems.push(`${where}: 「${k}」は consult の項目にありません（q・a・does）`)
+      for (const k of Object.keys(c)) if (!['q', 'a', 'does', 'also', 'about'].includes(k)) problems.push(`${where}: 「${k}」は consult の項目にありません（q・a・does・also・about）`)
+      const also = c.also === undefined ? [] : Array.isArray(c.also) && c.also.every(w => str(w)) ? c.also as string[] : null
+      if (!also) problems.push(`${where}: also は言葉の並びです（この言葉が入った問いにも、同じ答えを出します）`)
+      if (c.about !== undefined && !loaded.data.records.some(r => r.id === c.about)) problems.push(`${where}: about の記録「${String(c.about)}」は見本データにありません`)
       if (consult.some(x => x.q === str(c.q))) problems.push(`${where}: 同じ問いが2つあります（問いの文で答えを選ぶので、1つにします）`)
       const does: ConsultDoes[] = []
       const ctx: Ctx = { loaded, dir: dirname(scriptPath), file: 'script.yaml', out: problems, sources, deliverables: 0, drafts: 0, recordType: null }
@@ -258,7 +267,7 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
           if (act) does.push({ tool: str(d.tool)!, act })
         }
       })
-      consult.push({ q: str(c.q)!, a: str(c.a)!, does })
+      consult.push({ q: str(c.q)!, a: str(c.a)!, does, ...(also?.length ? { also } : {}), ...(typeof c.about === 'string' ? { about: c.about } : {}) })
     })
   }
   return { runs, consult, problems }

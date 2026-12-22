@@ -55,6 +55,12 @@ const FRAME = 'iframe[sandbox="allow-scripts"][src^="blob:"][data-demo-screen]'
 const SHEET = '[role="dialog"]'
 const sheetButton = (page: Page, name: string) => page.locator(SHEET).getByRole('button', { name, exact: true })
 
+/** The guide's drawer: the questions the consult answers, and the viewer's notes. */
+const openMore = (page: Page) => page.locator('#demo-more').click()
+/** On from ACB's own places the story starts in, to the first step on the plugin's screen. */
+async function toScreen(page: Page) {
+  for (let i = 0; read.ok && read.script.steps[i].app; i++) { await stepIs(page, i); await page.locator('#next').click(); await stepIs(page, i + 1) }
+}
 const stepIs = async (page: Page, i: number) => {
   await expect(page.locator('#step-count')).toHaveText(`${i + 1} / ${steps}`, { timeout: settleMs })
   await expect(page.locator('#check')).toHaveAttribute('data-state', 'ok', { timeout: settleMs })
@@ -82,7 +88,7 @@ test('デモは本物の ACB の画面: 左に「とまり」、右に「AIへ�
   await expect(page.getByText('会話を読み込めませんでした')).toHaveCount(0)
 })
 
-test('窓を狭くしても（1024・390）、案内は上に移り、ACB の画面が幅いっぱいに見える', async ({ page }) => {
+test('窓を狭くしても（1024・390）、案内は上のまま、ACB の画面が幅いっぱいに見える', async ({ page }) => {
   await openDemo(page)
   await stepIs(page, 0)
   for (const width of [1024, 390]) {
@@ -113,10 +119,25 @@ test('光っているボタンを見る人が自分で押しても、台本ど�
           await sheetButton(page, 'この内容で送る').click()
         }
       } else {
-        const target = step.consult ? page.locator('#consult-asks [data-acb-demo-target]') : frame.locator('[data-acb-demo-target]')
+        const press = step.press && !('sheet' in step.press) ? step.press : null
+        // On the screen, or around it: the guide's question, ACB's own button.
+        const target = step.consult ? page.locator('#demo-guide [data-acb-demo-target]')
+          : press && 'app' in press ? page.locator('.demo-acb [data-acb-demo-target]')
+            : frame.locator('[data-acb-demo-target]')
         await expect(target).toHaveCount(1, { timeout: settleMs })
-        await expect(target).toBeEnabled()
-        await target.click()
+        const fill = press && 'fill' in press ? press.fill : undefined
+        if (press && 'first' in press && press.first) await target.click()
+        for (const [name, value] of Object.entries(fill ?? {})) await frame.getByLabel(name, { exact: true }).fill(value)
+        if (!press || !fill || ('button' in press && press.button)) {
+          await expect(target).toBeEnabled()
+          // Headless Chromium may hand a click to the screen's frame element before the frame takes input (no click
+          // reaches the screen): pressed again until the guide hears it, as a person would press again.
+          await expect(async () => {
+            if (await page.locator('#demo-guide[data-pressed="true"]').count()) return
+            await target.click({ timeout: 2000 })
+            await expect(page.locator('#demo-guide[data-pressed="true"]')).toHaveCount(1, { timeout: 1500 })
+          }).toPass({ timeout: settleMs })
+        }
       }
       await expect(page.locator('#check')).toHaveText(/台本どおりです/, { timeout: settleMs })
     }
@@ -182,6 +203,8 @@ test('相談は本物の ACB の「AIへの相談」が受け、台本の答え�
   test.skip(!read.ok || read.script.consult.length === 0, '台本に consult がありません')
   await openDemo(page)
   const first = read.ok ? read.script.consult[0] : null
+  await toScreen(page)
+  await openMore(page)
   await page.locator('#consult-asks button', { hasText: first!.q }).first().click()
   // The answer is in ACB's own chat (the page), never in the plugin's frame.
   await expect(page.getByText(first!.a.slice(0, 20)).first()).toBeVisible({ timeout: settleMs })
@@ -194,6 +217,8 @@ test('相談の AI の道具の行が本物の相談に出て、その結果は�
   test.skip(!item, '台本の consult に、画面に見出しつきの物を出す道具（does の show）がありません')
   await openDemo(page)
   await stepIs(page, 0)
+  await toScreen(page)
+  await openMore(page)
   await page.locator('#consult-asks button', { hasText: item!.q }).first().click()
   // The tool's own line in the real chat, then what it handed the screen.
   await expect(page.getByText(item!.does.find(d => d.show?.title)!.tool).first()).toBeVisible({ timeout: settleMs })
@@ -204,6 +229,7 @@ test('相談の AI の道具の行が本物の相談に出て、その結果は�
 test('感想は画面ごとに残り、JSON のファイルとして手元に書き出される（どこにも送らない）', async ({ page }) => {
   const { requests } = await openDemo(page)
   await stepIs(page, 0)
+  await openMore(page)
   await page.getByLabel('ここが分かりにくい').fill('このボタンで何が起きるのか分からない')
   await page.getByRole('button', { name: 'この画面の感想を残す' }).click()
   await page.getByRole('button', { name: '次へ' }).click()
@@ -221,6 +247,7 @@ test('感想は画面ごとに残り、JSON のファイルとして手元に書
   // ［最初から］ starts the demo again and keeps what the viewer wrote.
   await page.getByRole('button', { name: '最初から' }).click()
   await stepIs(page, 0)
+  await openMore(page)
   await expect(page.getByText('2 件', { exact: true })).toBeVisible()
   expect(requests).toEqual([])
 })
@@ -237,6 +264,7 @@ test('画面が外へつなごうとしても、デモの決まりが止めて�
   writeFileSync(join(copy, entry), html.replace('</head>', '<script src="./leak.js"></script><script src="https://leak.example/x.js"></script></head>'))
   const { requests, errors } = await openDemo(page, { dir: copy, data: join(work, basename(data)) })
   await stepIs(page, 0)
+  await toScreen(page)
   await page.waitForTimeout(500)
   expect(requests).toEqual([])
   expect(errors.filter(e => /Content Security Policy/i.test(e)).length).toBeGreaterThanOrEqual(3)
