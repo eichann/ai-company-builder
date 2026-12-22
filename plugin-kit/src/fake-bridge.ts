@@ -118,6 +118,9 @@ async function confirmAt(ctx: GateContext, computed: unknown): Promise<Refusal |
   }
 }
 
+/** One `changes.since` answer's most (server: records-tools.ts `CHANGES_PAGE`). */
+const CHANGES_PAGE = 200
+
 /** A write's answer to a screen: the one refusal for what is not its; else only the id, the state and the version. */
 function outsideWriteAnswer(_ctx: unknown, r: Outcome<unknown>): Answer {
   if (!r.ok) return ['NOT_VIA', 'OPERATION_NOT_FOUND', 'OPERATION_RECORD_NOT_FOUND', 'RECORD_NOT_FOUND'].includes(String(r.body.code)) ? refused() : r
@@ -314,6 +317,18 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
   // The practice company has no outside system: nothing was written there (a record the screen may read, else the one refusal).
   'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [], sheets: [] } } } : refused()),
+  // The cursor holds the write's number in the order writes were made (the server's ledger delivery numbers). The
+  // server seals it (a screen sees no number and cannot make one up, and one given for another type does not open);
+  // the kit marks it with the type only, so a screen that builds or reuses one is refused here too.
+  'changes.since': (ctx, a) => {
+    if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => k !== 'type' && k !== 'cursor')) return refused()
+    const marked = `kit-cursor:${a.type}:`
+    const seq = a.cursor === undefined ? null : typeof a.cursor === 'string' && a.cursor.startsWith(marked) && /^(0|[1-9]\d{0,14})$/.test(a.cursor.slice(marked.length)) ? Number(a.cursor.slice(marked.length)) : undefined
+    if (seq === undefined) return refused()
+    const r = ctx.world.changesAfter(ctx.member, a.type, seq, CHANGES_PAGE)
+    if (!r.ok) return r
+    return { ok: true, value: { status: 200, value: { changed: r.value.records.map(x => ({ id: x.id, type: x.type, version: x.version })), cursor: `${marked}${r.value.cursor}`, more: r.value.more } } }
+  },
   'runs.start': () => refused(),
   'runs.list': () => refused(),
   // The preview has no approvals: an OK request and its state are refused (the test company and the app answer them).

@@ -67,6 +67,8 @@ export interface ReadTools {
   roles(): Outcome<{ roles: string[] }>
   /** The plugin's writes to the outside system on a record of the scope: where each went, when, and how it ended. */
   history(recordId: string): Outcome<RecordHistoryAnswer>
+  /** Which records of a handed type the caller reads changed after the cursor: ids and versions only, oldest change first. */
+  changes(body: { type: string; cursor?: string }): Outcome<ChangesAnswer>
   /** The state of a request the caller made from this plugin's screens, alone. */
   approvalState(approvalId: string): Promise<Outcome<{ state: ApprovalView['state'] }>>
   okNeeded(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<{ oks: Array<{ rule: string; label: string; say: string }>; more: boolean }>>
@@ -150,7 +152,15 @@ export interface RecordSheetStatus {
   /** copied: its newest version is there; behind: not yet (an import, or a copy that did not go); on-its-way; unsure: a copy's answer was lost. */
   status: 'copied' | 'behind' | 'on-its-way' | 'unsure'
 }
-export interface RecordHistoryAnswer { entries: RecordHistoryEntry[]; sheets: RecordSheetStatus[] }
+/** `sheets` came after released apps read this answer: optional, so they read it as before (operations contract). */
+export interface RecordHistoryAnswer { entries: RecordHistoryEntry[]; sheets?: RecordSheetStatus[] }
+export interface ChangesAnswer {
+  changed: Array<{ id: string; type: string; version: number }>
+  /** Where the next call starts (opaque: pass it back as given); the same when nothing changed. */
+  cursor: string
+  /** More changed than one answer holds: call again with `cursor`. */
+  more: boolean
+}
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
   act(recordId: string, action: string, body: Record<string, unknown> & { computed?: unknown }): Promise<Outcome<{ record: HandedRecord; entry: LedgerEntry | null }>>

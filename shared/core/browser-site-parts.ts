@@ -68,10 +68,12 @@ export type BrowserSitePartsResult =
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const onlyKeys = (v: Record<string, unknown>, keys: readonly string[], required: readonly string[]) =>
   Object.keys(v).every(k => keys.includes(k)) && required.every(k => k in v)
-const exactHost = (v: unknown): string | undefined => {
+/** A host exactly as `normalizeBrowserHost` spells it (no `*.`, lower case, no trailing dot), else undefined. */
+export function exactBrowserHost(v: unknown): string | undefined {
   const host = normalizeBrowserHost(v)
   return host !== undefined && host === v ? host : undefined
 }
+const exactHost = exactBrowserHost
 const KEYS = ['host', 'assetHosts', 'scriptHosts', 'loginHelpers'] as const
 
 /**

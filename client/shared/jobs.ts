@@ -18,9 +18,11 @@ import type { JobSetReportView, JobWaiting } from '../../shared/types/jobs'
  * "Member proposals" "The app (PR C)"). `5` since 4b-4 PR6b (a set watch: this build runs it — PR5's runner, which names
  * `matched_record` —, shows its 受け取る words — PR6 — and lets the member propose one, jobs.md "A set watch from the app"). `6`
  * since クラウド実行 Level 1 (a job allowed to run in the cloud: this app only shows its 受け取る words, `jobCloudLines` — its runs
- * are its responsible person's cloud runner's, never this app's: the server never lists them among this app's turns).
+ * are its responsible person's cloud runner's, never this app's: the server never lists them among this app's turns). `7`
+ * since the app runs a business plugin's step started by `when:` (its claim names `plugin_step`; the step's text is read from
+ * the package this PC keeps and checked against the fingerprint the person accepted, job-runs.ts).
  */
-export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6]
+export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6, 7]
 
 /**
  * A definition this app shows: a shape the core knows (`knownJobDefinition`, a set watch's too) and this app announces;
@@ -59,7 +61,11 @@ export interface MyJob {
    * yet; `place` — accepted, but the deliverable place they chose can no longer be used (a Drive folder pick
    * past its 90 days): 「受け取る」 again chooses it anew.
    */
-  toAccept: { version: number; fingerprint: string | null; definition: JobDefinition | null; why: 'accept' | 'place' } | null
+  /**
+   * What waits for 「受け取る」. `needsUpdate`: its definition is hidden because this app cannot read its shape (say 「ACB を新しく」,
+   * never a place's reason).
+   */
+  toAccept: { version: number; fingerprint: string | null; definition: JobDefinition | null; why: 'accept' | 'place'; needsUpdate?: boolean } | null
   /**
    * The deliverable place outside (the server's `deliverTo`): its kind's words, whether one was chosen and is
    * usable now; its name and when the pick ends (only the responsible person's own). null: none.
