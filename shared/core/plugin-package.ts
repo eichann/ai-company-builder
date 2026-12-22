@@ -10,6 +10,7 @@ import {
   type SimilarRule,
 } from './plugin-declaration'
 import { computeProblems } from './plugin-compute-declaration'
+import { sheetsProblems } from './plugin-sheets-declaration'
 import { handedTypes, handsProblems } from './plugin-hands-declaration'
 import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
@@ -98,6 +99,7 @@ export function validatePluginPackage(input: {
     // The types a 業務の関数 reads are those handed to the screens (every type of the plugin when `hands.bridge` is not written).
     const bridgeTypes = manifest.hands?.bridge !== undefined ? new Set(handedTypes(manifest, 'bridge').keys()) : null
     errors.push(...computeProblems(manifest.compute, manifest.ui?.bridge ?? null, manifest.types, bridgeTypes, input.functions ?? {}))
+    errors.push(...sheetsProblems(manifest.sheets, owned))
     if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned, ...(Object.keys(input.functions ?? {}).length > 0 ? { functions: { ...input.functions } } : {}) } }

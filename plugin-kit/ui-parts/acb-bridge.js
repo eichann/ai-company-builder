@@ -2,7 +2,7 @@
 // The core app hands the frame one MessagePort with a hello ({ type: 'acb-bridge', bridge: 1, context }).
 // `acb.call(op, args)` → Promise<{ ok: true, data } | { ok: false, error: { code, message } }>.
 // Ops: records.query, records.get, records.act, approvals.request (the server's) and ui.open (the app's).
-// Any other op of the app's own (screen.context, consult.*, a later ui.*) is called only when the hello lists it in
+// Any other op of the app's own (screen.context, consult.*, documents.*, a later ui.*) is called only when the hello lists it in
 // `appOps`: an older app does not, and would pass it on to the server, which does not know it. Not listed, the call
 // is answered here ({ ok: false, error: { code: 'UNKNOWN_OP' } }) and nothing is sent. `acb.can(op)` asks first.
 // No network, no storage: the frame has neither (sandbox + CSP).
@@ -27,7 +27,7 @@ window.acb = (() => {
     })
   })
   /** The app's own ops, ui.open aside: these need the hello's word that this app has them. */
-  const needsHello = op => op !== 'ui.open' && (op.startsWith('ui.') || op === 'screen.context' || op.startsWith('consult.'))
+  const needsHello = op => op !== 'ui.open' && (op.startsWith('ui.') || op === 'screen.context' || op.startsWith('consult.') || op.startsWith('documents.'))
   const can = op => typeof op !== 'string' || !needsHello(op) || appOps.includes(op)
   return {
     /** Resolves with where the screen is shown: { slot: 'tab' } | { slot: 'record_section', recordId } | { slot: 'file_action', path, isFolder }. */

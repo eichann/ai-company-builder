@@ -23,7 +23,7 @@ import { sha256Hex } from '../../lib/content-hash'
 
 export interface StepJobDeps {
   companyData: CompanyDataSource
-  shelf: Pick<PluginShelf, 'find' | 'isStopped' | 'stoppedNow'>
+  shelf: Pick<PluginShelf, 'find' | 'stoppedNow' | 'refreshStops'>
   /** The jobs' own writes of a step's job (services/jobs.ts `saveStepJob` / `retireStepJob`): one transaction each. */
   jobs: {
     saveStepJob(companyId: string, by: string, at: { pluginId: string; step: string }, definition: JobDefinition, fits: (person: Member) => boolean): Outcome<{ jobId: string; state: JobState }>
@@ -32,15 +32,9 @@ export interface StepJobDeps {
 }
 
 /** One triggered step of an installed plugin, as the admin console lists it. */
-export interface StepJobView {
-  step: string
-  label: string
-  /** Its job's responsible person now, or null (nobody chosen yet: it does not run). */
-  responsible: string | null
-  jobId: string | null
-  /** Its job's state (a pause stays until it is resumed), or null. */
-  state: JobState | null
-}
+/** The wire shape the admin console reads (`shared/types/plugins.ts`). */
+export type { StepJobView } from '../../../shared/types/plugins'
+import type { StepJobView } from '../../../shared/types/plugins'
 
 const FORBIDDEN = () => refuse('forbidden', '業務の手順を動かす人は、管理者が決めます。', { code: 'STEP_JOB_FORBIDDEN' })
 const NO_STEP = () => refuse('not-found', 'その手順は、時刻で動く手順として入っていません。', { code: 'STEP_JOB_NOT_FOUND' })
@@ -99,6 +93,9 @@ export function createStepJobs(deps: StepJobDeps) {
    * The step a schema-7 definition runs as now (the C4 gate's ceiling), or null when it may not run now: the plugin not
    * installed, off or stopped by the operator, the step gone or no longer started by `when`, a company Skill given to it, or
    * its procedure's text not the one the person accepted (a resync that never ran leaves nothing stale running).
+   * The one check every entrance asks — the clock making an occurrence, the turns, the claim, every call, the renew and the
+   * gate's writes: the operator's stop is the shelf's `stoppedNow`, which needs no read before it (never read or too old
+   * answers stopped), so no caller has an order to keep.
    */
   function stepNow(companyId: string, definition: JobDefinition): PluginStep | null {
     return stepAt(companyId, definition)?.step ?? null
@@ -119,14 +116,6 @@ export function createStepJobs(deps: StepJobDeps) {
     return { step: jobStepCeiling(step, definition.run), version: install.version, file: step.procedure.default }
   }
 
-  /**
-   * Read the operator's stops now (plugin-shelf.ts: any `isStopped` read refreshes what `stoppedNow` answers, for every
-   * plugin), so a synchronous check that follows — the claim, the turns, `stepOfRun` — does not answer from a stale read.
-   */
-  async function refreshStops(): Promise<void> {
-    await shelf.isStopped('', '')
-  }
-
   return {
     stepNow,
     /** Where a timed step's procedure text is now (its turn names it; the app checks the text against the fingerprint). */
@@ -134,7 +123,6 @@ export function createStepJobs(deps: StepJobDeps) {
       const at = stepAt(companyId, definition)
       return at ? { version: at.version, file: at.file } : null
     },
-    refreshStops,
 
     /**
      * The C4 gate's step for an AI run (services/plugins/plugin-ai-tools.ts): a run of a schema-7 job's occurrence → its
@@ -154,9 +142,9 @@ export function createStepJobs(deps: StepJobDeps) {
       return stepNow(companyId, definition) ?? false
     },
 
-    /** `stepOfRun` with the operator's stops read now: the C4 gate's (every call, every write). */
+    /** `stepOfRun` with the operator's stops read this moment, not within their allowed age: the C4 gate's (every write). */
     async stepOfRunNow(companyId: string, runId: string): Promise<PluginStep | false | null> {
-      await refreshStops()
+      await shelf.refreshStops()
       return this.stepOfRun(companyId, runId)
     },
 
@@ -164,7 +152,8 @@ export function createStepJobs(deps: StepJobDeps) {
     list(member: Member, pluginId: string): Outcome<{ steps: StepJobView[] }> {
       if (!hasFullAccess(member.role)) return FORBIDDEN()
       const inst = installed(member.companyId, pluginId)
-      if (!inst) return NOT_INSTALLED()
+      // Installed but of a kind that has no timed steps (contract 1, a connector): none, not "not installed".
+      if (!inst) return companyData.forCompany(member.companyId).plugins.install(pluginId) ? ok({ steps: [] }) : NOT_INSTALLED()
       return ok({
         steps: Object.entries(inst.steps).map(([step, s]) => {
           const live = liveJob(member.companyId, pluginId, step)
