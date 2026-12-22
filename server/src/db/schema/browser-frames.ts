@@ -454,7 +454,9 @@ export function migrateBrowserRequests(conn: Database.Database): void {
       PRIMARY KEY (company_id, id),
       CHECK ((pressed_version IS NULL) = (pressed_by IS NULL) AND (pressed_by IS NULL) = (pressed_at IS NULL)
         AND (pressed_at IS NULL) = (pressed_mono_ms IS NULL) AND (pressed_mono_ms IS NULL) = (pressed_boot IS NULL)),
-      CHECK (state <> 'approved' OR pressed_version = version),
+      -- Approved: pressed, for its own version (IS NOT NULL: a NULL comparison would pass a CHECK); admitted or later: pressed.
+      CHECK (state <> 'approved' OR (pressed_version IS NOT NULL AND pressed_version = version)),
+      CHECK (state IN ('drafted', 'lapsed') OR pressed_version IS NOT NULL),
       CHECK ((state IN ('drafted', 'approved', 'lapsed')) OR (sending_run_id IS NOT NULL AND admitted_at IS NOT NULL)),
       CHECK ((state IN ('done', 'not_sent', 'lapsed')) = (ended_at IS NOT NULL))
     );

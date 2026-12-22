@@ -36,7 +36,10 @@ describe('browser_requests', () => {
 
   it('moves only forward: pressed, admitted once, a result; unknown never back to sending', () => {
     insert()
+    // Never approved, admitted or later without a press (a NULL comparison would pass a plain CHECK).
+    expect(() => set("state = 'approved'")).toThrow(/CHECK/)
     set(press)
+    expect(() => set('pressed_version = NULL, pressed_by = NULL, pressed_at = NULL, pressed_mono_ms = NULL, pressed_boot = NULL')).toThrow(/CHECK/)
     set(admit)
     expect(() => set("sending_run_id = 'bf_2'")).toThrow(/only moves forward/)
     expect(() => set("pressed_version = 2")).toThrow()
