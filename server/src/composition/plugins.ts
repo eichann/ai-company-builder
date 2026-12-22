@@ -108,6 +108,6 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     [userId, ...deps.actsFor(companyId, userId)].some(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)))
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
-  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, clock: deps.clock })
+  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock })
   return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust }
 }

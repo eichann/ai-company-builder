@@ -24,7 +24,7 @@
  *   POST /jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile { done }   owner/admin: an outside
  *                                     operation of its run whose result was unknown happened or not (PR 5b)
  */
-import type { JobCheck, JobDefinition, JobDeliveryPlace, JobGrant, JobOccurrenceState, JobPauseReason, JobPlacement, JobProcedure, JobRetryBlock, JobState, JobTrigger } from '../core/jobs'
+import type { JobCheck, JobDefinition, JobDeliveryPlace, JobGrant, JobOccurrenceState, JobPauseReason, JobPlacement, JobProcedure, JobRetryBlock, JobState, JobStepRun, JobTrigger } from '../core/jobs'
 import type { AiRunView } from './ai-runs'
 import type { JobProposalState } from '../core/job-proposals'
 
@@ -276,7 +276,14 @@ export interface JobTurnView {
    */
   sinceCommit?: string | null
   checkedCommit?: string | null
-  procedure: JobProcedure
+  /** The procedure the run follows; absent for a business plugin's step started by `when:` (schema 7: `step`). */
+  procedure?: JobProcedure
+  /**
+   * A business plugin's step started by `when:` (schema 7): which step, its procedure pinned by content and what its run may
+   * do — the app reads the step's file from the installed plugin and checks its fingerprint before the AI starts. Only to an
+   * app that names `plugin_step`.
+   */
+  step?: JobStepRun
   grant: JobGrant
   /**
    * The deliverable place outside the responsible person chose (`grant.deliverTo` with its `ref`): the one place

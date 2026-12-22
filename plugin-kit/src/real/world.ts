@@ -465,10 +465,22 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
   const pending = data.records.filter(r => !importedTypes.has(r.type) && r.type !== MEETING_TYPE)
   const toMake = pending.length
   const meetingsOf = (rec: (typeof data.records)[number]) => data.records.filter(r => r.type === MEETING_TYPE && targetsOf(rec).includes(r.id))
+  /**
+   * A type that only some may make (`create_who` without anyone or admin): one of the sample's holders of a role it names,
+   * the record's assignee first — the kit's owner would be refused (CREATE_NOT_ALLOWED). Null: the owner may make it.
+   */
+  const creatorOf = (rec: (typeof data.records)[number]): Req | null => {
+    const who = types.get(rec.type)?.createWho
+    if (!who || who.includes('anyone') || who.includes('admin')) return null
+    const holders = who.flatMap(w => (w.startsWith('role:') ? data.roles?.[w.slice('role:'.length)] ?? [] : []))
+    const person = holders.find(p => p === rec.fields?.assignee) ?? holders[0]
+    if (!person) throw new Error(`${rec.id} の型「${rec.type}」は create_who（${who.join(', ')}）の人しか作れませんが、見本の会社にその役割の人がいません。見本の roles に1人足すか、create_who に admin を足してください`)
+    return client(base, sessions.get(person)!)
+  }
   /** The kit's owner makes a record — or, for one linked to meetings, somebody who attended them all: nobody else sees a meeting. */
   const makerOf = (rec: (typeof data.records)[number]): Req => {
     const meetings = meetingsOf(rec)
-    if (!meetings.length) return owner
+    if (!meetings.length) return creatorOf(rec) ?? owner
     const all = data.people.map(p => p.id).filter(p => meetings.every(m => m.held?.attendees.includes(p)))
     const who = all.find(p => p === rec.fields?.assignee) ?? all[0]
     if (!who) throw new Error(`${rec.id} がつながる会議 ${meetings.map(m => m.id).join(', ')} の全部に出た人がいません。会議を見られる人が作るので、held.attendees に同じ人を1人足してください`)
