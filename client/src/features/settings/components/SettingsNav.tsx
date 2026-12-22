@@ -24,6 +24,7 @@ const ICONS: Record<SettingsSectionId, ReactNode> = {
   gitignore: <FileX size={16} />,
   envkeys: <Key size={16} />,
   aienv: <ShieldCheck size={16} />,
+  browsertools: <Wrench size={16} />,
 }
 
 /** Sections shown one step in under サービスの一覧 (each service's own page). */

@@ -608,6 +608,16 @@ describe('frames: a run of free operation', () => {
 })
 
 describe('step ⑤b: what the app is answered, one lock with the operator runs', () => {
+  it('a Skill run\'s start answers the approved declaration\'s account marker name, which the app checks before each write', async () => {
+    put(`${yaml}account_marker: { meta: current-user }\n`)
+    await approveSkill('pre_approved')
+    const run = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(run.accountMarker).toBe('current-user')
+    value(frames.end(alice, run.runId))
+    const plan = value(await frames.start(alice, { plan: adhoc }, PC))
+    expect(plan.accountMarker).toBeUndefined()
+  })
+
   it('a Skill run\'s start answers the approved declaration\'s after-read and never-read addresses (an ad-hoc plan none)', async () => {
     put(`${yaml}never_read: [ "/api/orders/{n}?copy=1" ]\nafter_read: [ "/api/orders/{created}" ]\n`)
     await approveSkill('pre_approved')

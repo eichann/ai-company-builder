@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs (定期の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): definitions, their
+ * Scheduled jobs (自動の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): definitions, their
  * versions, occurrences (made by the clock and the runner from PR 3b, services/job-occurrences.ts) and the company's stop switch.
  * Part of the one schema run by db/index.ts initDatabase. New tables only (additive): an older build
  * never reads them, and `CREATE … IF NOT EXISTS` makes a second start change nothing.
@@ -44,7 +44,7 @@ export function migrateJobAcceptedPlace(conn: Database.Database): void {
 }
 
 /**
- * Stage 4a, event-triggered jobs (jobs.md "Event-triggered jobs"; owner memo 「出来事で動く定期の仕事」). Additive: a
+ * Stage 4a, event-triggered jobs (jobs.md "Event-triggered jobs"; owner memo 「出来事で動く自動の仕事」). Additive: a
  * build before it (4-0, the oldest one production may go back to) neither reads nor writes any of it.
  *
  * - On an occurrence: the event it was made for — `event_seq` (the ledger's delivery number; one occurrence per job and
@@ -383,7 +383,7 @@ export const jobSchema = `
       FOREIGN KEY (company_id, job_id) REFERENCES ai_jobs(company_id, id) ON DELETE CASCADE
     );
 
-    -- 「定期の仕事をすべて止める」 (owner decision D8: its own switch, apart from the AI's emergency stop).
+    -- 「自動の仕事をすべて止める」 (owner decision D8: its own switch, apart from the AI's emergency stop).
     -- No row = not stopped.
     CREATE TABLE IF NOT EXISTS ai_job_settings (
       company_id TEXT NOT NULL PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,

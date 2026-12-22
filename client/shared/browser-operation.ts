@@ -36,7 +36,7 @@ export type BrowserActionResult = { ok: true } | { ok: false; message: string }
 
 /**
  * The window a run needs (agent-browser.md "The window a run needs"), asked before the run looks for it: `open` (it was),
- * `opened` (opened now through the same path as 「開いてログイン」, the login this app run holds), `none` (nothing to open
+ * `opened` (opened now through the same path as 「開いてログインする」, the login this app run holds), `none` (nothing to open
  * again; `loginRemoved`: the app removed the login kept on this PC for safety, which the run's words then say).
  */
 export type BrowserRunWindow = { kind: 'open' | 'opened' } | { kind: 'none'; loginRemoved: boolean }
@@ -58,7 +58,7 @@ export const BROWSER_WORDS = {
   loginRemoved: 'この PC に覚えていたサイトのログインは、安全のため消しました（会社の「AI の囲い」の設定が変わったか、囲いのない AI がこの PC で動いたため）。',
   /** An AI turn could not start because a kept login could not be removed first. */
   keptNotRemoved: 'この PC に覚えていたサイトのログインを消せなかったため、AI を始めませんでした。もう一度お試しください。',
-  open: '開いてログイン',
+  open: '開いてログインする',
   clearLogin: 'ログインを消す',
   cleared: 'このサイトのログインを消しました。',
   none: 'いま開けるサイトはありません。',

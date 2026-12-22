@@ -19,7 +19,7 @@ export const WORK_PLACES = ['auto', 'pc', 'cloud'] as const
 export type WorkRunPlace = typeof WORK_PLACES[number]
 export const WORK_PLACE_DEFAULT: WorkRunPlace = 'auto'
 export const WORK_PLACE_WORDS: Record<WorkRunPlace, string> = {
-  auto: '自動（いまはクラウド）',
+  auto: 'おまかせ（いまはクラウド）',
   pc: 'このPCのみ',
   cloud: 'クラウド',
 }

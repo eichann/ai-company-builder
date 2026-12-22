@@ -64,6 +64,8 @@ export const COMMANDS = defineCommands([
     id: 'chat.openAbout', title: 'この件の相談を開く', class: 'view',
     args: z.object({
       recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/).describe('The record the consultation is about'),
+      quote: z.object({ source: z.string().min(1).max(300), text: z.string().min(1).max(4000) }).optional()
+        .describe('A paragraph a plugin screen quoted (consult.open): put above the composer\'s text, never replacing it, nothing sent'),
       pane: z.string().optional().describe('The chat pane; the one used last when left out'),
     }),
     target: { arg: 'pane', area: 'chat' },
@@ -166,9 +168,9 @@ export const COMMANDS = defineCommands([
     }),
   },
   {
-    // Shows a 「定期の仕事の案」 (not a record: the candidate the chat's card reads) as a tab in the middle, read with the member's
+    // Shows a 「自動の仕事の案」 (not a record: the candidate the chat's card reads) as a tab in the middle, read with the member's
     // session like the card (jobs.md "Member proposals" "Opened large"). Only a view: every press there is the card's own.
-    id: 'jobProposal.open', title: '定期の仕事の案を大きく開く', class: 'view',
+    id: 'jobProposal.open', title: '自動の仕事の案を大きく開く', class: 'view',
     args: z.object({ companyId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), candidateId: z.string().regex(/^jc\.[0-9a-f]{32}$/) }),
   },
   {

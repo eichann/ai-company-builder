@@ -150,19 +150,19 @@ test('［やめる］ on a stopped preview sends fixed words as the member\'s ow
   expectNoPageErrors(state)
 })
 
-test('a stop without a question: its fixed words first, only the next step\'s button (login: ［開いてログイン］; otherwise none)', async ({ page }) => {
+test('a stop without a question: its fixed words first, only the next step\'s button (login: ［開いてログインする］; otherwise none)', async ({ page }) => {
   let state = await openPreview(page, 'browser-inspection-card', q({ stop: 'login' }))
   let card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.locator('[role="status"]')).toContainText('サイトのログインが必要です')
   await expect(card.locator('[data-stop-ask]')).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
-  await card.getByRole('button', { name: '開いてログイン' }).click()
+  await card.getByRole('button', { name: '開いてログインする' }).click()
   expect(await calls(page)).toEqual(['openBrowserSite shop.example.test'])
   expect(await said(page)).toEqual([])
   expectNoPageErrors(state)
   state = await openPreview(page, 'browser-inspection-card', q({ stop: 'blocked' }))
   card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.locator('[role="status"]')).toContainText('画面が先に進めませんでした')
-  await expect(card.getByRole('button', { name: /そのまま進める|やめる|開いてログイン/ })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: /そのまま進める|やめる|開いてログインする/ })).toHaveCount(0)
   expectNoPageErrors(state)
 })

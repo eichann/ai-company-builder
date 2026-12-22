@@ -36,7 +36,7 @@ test.describe('a press whose answer never came', () => {
   })
 
   for (const which of ['approval', 'job'] as const) {
-    const cardName = which === 'job' ? '定期の仕事の案' : '承認のお願い'
+    const cardName = which === 'job' ? '自動の仕事の案' : '承認のお願い'
     const pressName = which === 'job' ? 'これで管理者に出す' : '承認する'
     const query: Record<string, string> = which === 'job' ? { card: 'job' } : {}
 

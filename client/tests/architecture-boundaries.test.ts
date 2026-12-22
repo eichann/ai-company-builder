@@ -405,7 +405,7 @@ const FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'tasks -> records/components/RecordRows.tsx': 'the task card\'s 「つながっているもの」 follows records and files with the record card\'s own rows (one look, record.open / file.open)',
   'tasks -> records/components/linkRows.tsx': 'the task card\'s 「つながっているもの」 rows are the record card\'s own (a record opens with record.open, a file with file.open; one look)',
   'settings -> absences/components/AbsenceSection.tsx': 'the settings panel shows 「不在と代わりの人」, owned by the absences feature (like the voice settings)',
-  'settings -> jobs/components/JobsSection.tsx': 'the settings panel shows 「定期の仕事」, owned by the jobs feature (like 「不在と代わりの人」)',
+  'settings -> jobs/components/JobsSection.tsx': 'the settings panel shows 「自動の仕事」, owned by the jobs feature (like 「不在と代わりの人」)',
   'tomari -> chat/components/AskProposalCard.tsx': 'the review\'s 「人に見てもらう…」 (とまり design N19, piece U5) draws the same 「頼む案」 card as the chat, carrying the document: one card, one press (records.md "Asking someone else from a card")',
   'chat -> voice/components/VoiceShortcutSettings.tsx': 'the chat\'s agent settings show the voice key with the other input settings',
   'chat -> voice/api.ts': 'the composer\'s microphone button (VoiceInputControl) records and transcribes through the voice ports',
@@ -768,6 +768,7 @@ const MAIN_FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'agent-control -> plugins/fetch.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl fetches their packages with each policy answer (plan C2)',
   'agent-control -> plugins/store.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl keeps their verified packages in step with each policy answer (plan C2)',
   'fs -> backups/keep-current.ts': 'editor:backupBeforeOverwrite keeps the version on disk in .backups/ through the one keep-current helper, owned by backups',
+  'plugins -> backups/keep-current.ts': '［この段落を書き換える］ keeps the made file\'s version in .backups/ first, through the same keep-current helper (paragraph_rewrite)',
   'git-history -> backups/keep-current.ts': 'git:revertFile keeps the current version in .backups/ first, through the same keep-current helper (before_revert)',
   'sync -> git-history/ipc.ts': 'wireSync registers the history views with the same app git and AI commit messages the sync button uses',
 }

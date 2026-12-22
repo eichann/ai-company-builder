@@ -1,4 +1,4 @@
-// 「定期の仕事」: the jobs the member is responsible for, as the server sees them, and their own acts on them.
+// 「自動の仕事」: the jobs the member is responsible for, as the server sees them, and their own acts on them.
 import { useCallback, useRef, useState } from 'react'
 import type { JobActionResult, MyJob } from '../../../../shared/jobs'
 import { acceptJob, getMyJobs, pauseJob, resumeJob, rewatchJob } from '../api'

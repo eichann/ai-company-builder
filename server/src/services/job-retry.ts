@@ -1,5 +1,5 @@
 /**
- * 「もう一度」 of a scheduled job's occurrence (定期の仕事, B PR 5b, `.claude/rules/jobs.md` "「もう一度」"). Owner decisions
+ * 「もう一度」 of a scheduled job's occurrence (自動の仕事, B PR 5b, `.claude/rules/jobs.md` "「もう一度」"). Owner decisions
  * 2026-11-12: only an owner / admin presses it, only on an occurrence that ended `needs_person` or `expired`, and only
  * while the job would run it as pinned. The **same occurrence** goes back to `due` with a new deadline, so the
  * server's runner (placement `e`) or the responsible person's app (placement `a`, `GET /me/job-turns` →
@@ -86,7 +86,7 @@ export interface JobRetryDeps {
   reconcileFor: (companyId: string, runId: string, key: string, done: boolean, byUserId: string) => Outcome<{ run: AiRunView }>
 }
 
-const NOT_FOUND = () => refuse('not-found', '定期の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
+const NOT_FOUND = () => refuse('not-found', '自動の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
 const FORBIDDEN = () => refuse('forbidden', JOBS_FORBIDDEN)
 /** How many pages of a person's event records `GET /me/job-occurrences` reads at most (`EVENT_RECORDS_CHECKED` each). */
 export const MINE_PAGES = 5
@@ -188,6 +188,10 @@ export function createJobRetry(deps: JobRetryDeps) {
     const definition = definitionOf(version)
     // A shape this build does not know: never sent back here (nothing could check or run it).
     if (definition === null) return 'JOB_SCHEMA_UNKNOWN'
+    // A business plugin's step started by `when:` (schema 7) writes records while it runs; a second run of the same
+    // occurrence could make them again (no identity of what it made survives a new run): its next slot runs instead, and a
+    // person finishes this one (design memo 「when 2b」 §12, Codex design review 2). Also bounds its runs to one a day.
+    if (definition.run.kind === 'plugin_step') return 'NOT_RETRYABLE'
     // A later slot has arrived even when the clock has not made its occurrence yet (it will, within minutes).
     const latest = deps.slotsOf?.(handle.companyId, definition).latest ?? null
     if (!event && latest !== null && latest > occ.dueSlot) return 'NOT_LATEST'

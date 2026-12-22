@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
+import { BROWSER_LEVEL_WORDS } from '../../shared/core/browser-operation'
 import { browserSkillWriteLine, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS } from '../../shared/core/browser-skill'
 import { parsePluginManifest } from '../../shared/core/plugin-manifest'
 import { isTriggeredStep } from '../../shared/core/plugin-declaration'
@@ -49,12 +50,12 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     if (!isTriggeredStep(step)) continue
     const label = step.label || name
     items.push({
-      who: 'オーナーか管理者', what: `「プラグイン」の「${m.label}」で、時刻で動く手順「${label}」（${jobTriggerText(step.when.time)}）を動かす人を1人選びます。`,
+      who: 'オーナーか管理者', what: `「プラグイン」の「${m.label}」で、自動の仕事「${label}」（${jobTriggerText(step.when.time)}）を動かす人を1人選びます。`,
       details: ['選べるのは、その記録を見られる人です。選ぶまで、この手順は一度も動きません。'],
     })
     items.push({
-      who: '使う人', what: `選ばれた人が、ACB の「定期の仕事」で手順「${label}」を受け取ります。`,
-      details: ['受け取るまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、時刻で動く手順を受け取れる新しい版にしておきます。'],
+      who: '使う人', what: `選ばれた人が、ACB の「自分の自動の仕事」で手順「${label}」を受け取ります。`,
+      details: ['受け取るまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、自動の仕事を受け取れる新しい版にしておきます。'],
     })
   }
   if (m.uses) {
@@ -69,6 +70,16 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     }
   }
   const problems: string[] = []
+  // The browser procedures the steps say they use (`browser_skills`): when a step says any, the Skills given are exactly
+  // those (a version that says none is read as before). A name given twice is two Skills the company cannot tell apart.
+  const usedBy = new Map<string, string[]>()
+  for (const [name, step] of Object.entries(m.steps ?? {})) for (const skill of step.browserSkills ?? []) usedBy.set(skill, [...(usedBy.get(skill) ?? []), step.label || name])
+  const given = skills.map(s => s.name)
+  for (const name of new Set(given.filter((n, i) => given.indexOf(n) !== i))) problems.push(`Skill「${name}」が2つ渡されています。会社の中で同じ名前の Skill は区別できないので、どちらかの名前を変えてください。`)
+  if (usedBy.size > 0) {
+    for (const [name, labels] of usedBy) if (!given.includes(name)) problems.push(`手順「${labels.join('」「')}」が使う Skill「${name}」の browser.yaml も渡してください。`)
+    for (const name of new Set(given)) if (!usedBy.has(name)) problems.push(`Skill「${name}」は、どの手順も使っていません。使う手順の browser_skills に書くか、渡さないでください。`)
+  }
   const hosts = new Map<string, boolean>()
   let sample = false
   const approvals: GoLiveItem[] = []
@@ -80,7 +91,8 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     // A deletion by its method or by a fixed method override (`_method: DELETE`), as the write line says it.
     const deletes = d.declaration.writes.some(w => w.method === 'DELETE' || w.fields._method?.toUpperCase() === 'DELETE')
     hosts.set(host, (hosts.get(host) ?? false) || deletes)
-    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。`, details: d.declaration.writes.map(browserSkillWriteLine) })
+    const steps = usedBy.get(s.name)
+    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。${steps ? `手順「${steps.join('」「')}」で使います。` : ''}`, details: d.declaration.writes.map(browserSkillWriteLine) })
   }
   if (problems.length > 0) return { ok: false, problems }
   if (sample) {
@@ -95,10 +107,17 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
   if (hosts.size > 0) {
     items.push({
       who: 'オーナーか管理者', what: '「ブラウザ操作」を「使う」にし、次のサイトを登録します。',
-      details: [...hosts].map(([h, del]) => `${h}：${del ? '「消してよい」' : '「変えてよい」'}`),
+      details: [...hosts].map(([h, del]) => `${h}：段階は「${BROWSER_LEVEL_WORDS[del ? 'delete' : 'write']}」`),
     })
     items.push({ who: 'オーナーか管理者', what: '「ブラウザ操作を使える人」で、この手順を使う人に「変えてよい」を付けます。', details: [] })
-    items.push({ who: '使う人', what: 'ACB から、自分の PC をブラウザ操作に使う申し込みをします。', details: ['オーナーか管理者が「ブラウザ操作に使う PC」で使えるようにします。'] })
+    items.push({
+      who: '使う人', what: 'ACB から、自分の PC をブラウザ操作に使う申し込みをします。',
+      details: [
+        'オーナーか管理者が「ブラウザ操作に使う PC」で使えるようにします。',
+        // Login storage (shared/core/browser-operation.ts `browserLoginStorage`): kept on disk only under the sandbox's 囲う.
+        'サイトへのログインは、本人がアプリの「ブラウザ操作」の［開いてログインする］でします。ログイン状態は ACB を閉じると切れます。会社の「AI の囲い」が「囲う」の設定なら残ります。',
+      ],
+    })
     items.push(...approvals)
   }
   return { ok: true, items }

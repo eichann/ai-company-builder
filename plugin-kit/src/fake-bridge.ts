@@ -15,13 +15,13 @@
  * the fake answers it.
  */
 import {
-  offeringOnly,
+  offeringOnly, okByLabel,
   shownRulesOnly,
   shownUniqueOnly,
   BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
-import type { Actor, Member, Outcome, Refusal, World } from './world'
+import type { Actor, ActPlan, Member, Outcome, Refusal, World } from './world'
 
 /** A refusal passed on to a screen as the server passes it (records-tools.ts): rules and duplicates told only of the fields handed. */
 const shownOnly = <B extends { error: string; code?: string } & Record<string, unknown>>(ctx: { world: World }, body: B, type: string | null, shows: ((field: string) => boolean) | null) =>
@@ -314,6 +314,34 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
   'runs.start': () => refused(),
   'runs.list': () => refused(),
+  // The preview has no approvals: an OK request and its state are refused (the test company and the app answer them).
+  // A type rule's OK asked from the screen (#1511, operations/records-ok_needed|request_ok|ok_status): the type must be
+  // one the screen is handed, the caller a person; the rule is named only when every field of its `when` is handed.
+  'records.ok_needed': async (ctx, a) => {
+    const r = await okPlan(ctx, a)
+    if (!r.ok) return r.body.code === 'NOTHING_CHANGES' ? { ok: true, value: { status: 200, value: { oks: [], more: false } } } : refused()
+    const def = ctx.world.typeOf(ctx.member, r.value.type)
+    const fields = ctx.fieldsOf(r.value.type)
+    const roleLabel = (role: string) => own(ctx.world.manifest.roles, role)?.label ?? null
+    const rule = (name: string) => (def?.rules && own(def.rules, name)) || null
+    const shown = r.value.oks.filter(o => { const x = rule(o.rule); return x !== null && (fields === null || [...x.when, ...x.need].every(c => fields.has(c.field))) })
+    const oks = shown.map(o => ({ rule: o.rule, label: okByLabel(o.by, roleLabel), say: rule(o.rule)?.say ?? '' }))
+    return { ok: true, value: { status: 200, value: { oks, more: shown.length < r.value.oks.length } } }
+  },
+  'records.request_ok': async (ctx, a) => {
+    if (Object.keys(a).some(k => !['recordId', 'action', 'input'].includes(k)) || typeof a.action !== 'string' || !isObj(a.input)) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail || !ctx.pluginTypes.has(detail.record.type) || ctx.actor.kind !== 'human') return refused()
+    const r = await ctx.world.requestOk(ctx.member, ctx.actor, detail.record.id, a.action, a.input)
+    if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
+    if (!r.ok) return { ...r, body: shownOnly(ctx, r.body, detail.record.type, showsOf(ctx.fieldsOf(detail.record.type))) }
+    return { ok: true, value: { status: 202, value: r.value } }
+  },
+  'records.ok_status': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'approvalId') || typeof a.approvalId !== 'string') return refused()
+    const r = ctx.world.okStatus(ctx.member, a.approvalId)
+    return r.ok ? { ok: true, value: { status: 200, value: r.value } } : refused()
+  },
   'records.create': async (ctx, withComputed) => {
     const { computed, ...a } = withComputed
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()
@@ -355,6 +383,22 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const fresh = recordOf(ctx, id)
     return fresh ? { ok: true, value: { status: 200, value: { record: handed(fresh.record, ctx.fieldsOf(a.type)) } } } : refused()
   },
+}
+
+/**
+ * What an action would need, for `records.ok_needed` (records-tools.ts `okNeeded`): planned on the record as it is now
+ * (its version, not the caller's), with only fields the screen is handed; any refusal but NOTHING_CHANGES tells nothing.
+ */
+async function okPlan(ctx: GateContext, a: Record<string, unknown>): Promise<Outcome<ActPlan> | Refusal> {
+  if (Object.keys(a).some(k => !['recordId', 'action', 'input'].includes(k)) || typeof a.action !== 'string' || !isObj(a.input)) return refused()
+  const detail = recordOf(ctx, a.recordId)
+  if (!detail || !ctx.pluginTypes.has(detail.record.type)) return refused()
+  const args = a.input.args
+  const fields = ctx.fieldsOf(detail.record.type)
+  if (args !== undefined && (!isObj(args) || (fields !== null && !Object.keys(args).every(f => fields.has(f))))) return refused()
+  const r = await ctx.world.act(ctx.member, ctx.actor, detail.record.id, a.action, { expectedVersion: detail.record.version, args: args ?? {} }, { plan: true })
+  if (!r.ok) return r
+  return { ok: true, value: r.value as ActPlan }
 }
 
 export const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409, 'too-large': 413 }
@@ -437,6 +481,11 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
     call, onFrameMessage, log,
     /** Look through another person's eyes (the preview's 「この人で見る」). */
     viewAs(userId: string) { if (world.memberOf(userId)) viewer = userId },
+    /** The OK the type rule names, pressed (ACB's approval card; the kit has none): the latest waiting one, or this one. */
+    approveOk(approvalId?: string) {
+      const id = approvalId ?? world.okRequests().filter(r => r.state === 'pending').at(-1)?.id
+      return id ? world.approveOk(id) : Promise.resolve({ ok: false, kind: 'conflict', body: { error: 'OK を待っているお願いはありません', code: 'NOT_PENDING' } } as Refusal)
+    },
     get viewer() { return viewer },
   }
 }

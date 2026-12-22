@@ -69,7 +69,7 @@ export type ExternalRecordResult =
  * compare-and-set on the version, tell whom the record names — and nothing
  * else: it sends nothing outside, computes nothing, writes no file.
  */
-export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'typeRetirement'>) {
+export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'typeRetirement'>) {
   /** The values of a write the record would keep, and what is said of the others. */
   function keptValues(companyId: string, def: TypeDefinition, given: Readonly<Record<string, unknown>>): { fields: Record<string, LedgerValue>; problems: string[] } {
     const problems: string[] = []
@@ -139,6 +139,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       })
       const tellAbout = (values: Record<string, LedgerValue>, entry: LedgerEntry) => {
         try { deps.recordChanged?.(companyId, entry.recordId) } catch { /* the app's own check catches up */ }
+        try { deps.recordWritten?.(companyId, { type: def.name, entry, fields: values }) } catch { /* a follower's own failure is its own */ }
         const to = [...new Set([values.assignee, values.next_actor].filter((u): u is string => typeof u === 'string'))]
         if (to.length > 0) { try { deps.notify(companyId, to, { type: def.name, entry, fields: values }) } catch { /* the app's own check catches up */ } }
       }
