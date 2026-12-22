@@ -173,9 +173,9 @@ export function createPluginRuns(deps: PluginRunsDeps) {
   function end(run: Run, kind: 'run_done' | 'run_failed', text: string): void {
     if (run.state === 'ended') return
     const open = run.confirms[0]
-    // Done waits for every confirm; a failure closes an open one with it, but never one not known to have gone out
-    // (the contract: the run goes nowhere until that is known).
-    if (open && (kind === 'run_done' || open.unsure)) {
+    // Every end waits for the open confirm's result from the server (whether it went out may not be known yet: the
+    // contract lets nothing end the run before it is); a failure drops the drafts not yet asked about.
+    if (open) {
       if (run.endAfter?.kind !== 'run_failed') run.endAfter = { kind, text }
       if (kind === 'run_failed') dropQueued(run)
       if (run.state === 'running') run.state = 'waiting'

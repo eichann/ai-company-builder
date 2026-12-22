@@ -514,3 +514,18 @@ test('a draft made while a question is open is asked about once it is answered; 
   assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'ask', 'answered', 'confirm', 'run_stopped', 'confirmed'])
   assert.deepEqual(runEventsProblems(seen.events), [])
 })
+
+test('the consultation closed while a confirm is open: the failure waits for the mail\'s result, never closing it unread', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  w.owners[0].closed()
+  let seen = await eventsOf(w, runId)
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm'])
+  w.mails.set(MAIL1, 'sent')
+  w.tick(10_000)
+  seen = await eventsOf(w, runId)
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm', 'confirmed', 'run_failed'])
+  assert.deepEqual(runEventsProblems(seen.events), [])
+})
