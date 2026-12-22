@@ -451,7 +451,7 @@ export function createJobRuns(deps: JobRunDeps) {
       }
       if (!turn || turn.occurrenceId !== occurrenceId || turn.kind !== listedTurn.kind || turn.set !== listedTurn.set || !turn.step !== !listedTurn.step) return giveUp({ class: 'bad-input', code: 'TURN_NOT_READABLE' })
       // The check, before any AI (D6). A timed plugin step (schema 7) has none here: the server's, at the claim and every call.
-      const found: JobFound | { kind: 'step' } | null | 'not-synced' | 'clock' = turn.step ? { kind: 'step' } : await findings(turn, companyRoot, point, offset)
+      const found: JobFound | { kind: 'step'; step: NonNullable<QueuedJobTurn['step']> } | null | 'not-synced' | 'clock' = turn.step ? { kind: 'step', step: turn.step } : await findings(turn, companyRoot, point, offset)
       if (found === null) return giveUp({ class: 'bad-input', code: 'CHECK_NOT_POSSIBLE' })
       // This PC's clock not known to agree with the server's: tried again later (a person is told if it stays so).
       if (found === 'clock') return giveUp({ class: 'temporary', code: 'CLOCK_NOT_TRUSTED' })
@@ -558,8 +558,7 @@ export function createJobRuns(deps: JobRunDeps) {
           }),
         }
       }
-      if (turn.step) return { claimed: true, version: null, message: jobStepFirstMessage({ name: turn.name, procedure, step: turn.step, deadline: deadlineText }) }
-      if (found.kind === 'step') return giveUp({ class: 'bad-input', code: 'TURN_NOT_READABLE' })
+      if (found.kind === 'step') return { claimed: true, version: null, message: jobStepFirstMessage({ name: turn.name, procedure, step: found.step, deadline: deadlineText }) }
       return {
         claimed: true, version: null,
         message: jobFirstMessage({ name: turn.name, found, procedure, grant: turn.grant, deadline: `${deadline.getHours()}:${String(deadline.getMinutes()).padStart(2, '0')}`, deliverTo: turn.deliverTo, madeBefore: turn.madeBefore, madeBeforeTotal: turn.madeBeforeTotal }),

@@ -29,7 +29,7 @@ const turn = (over: Record<string, unknown> = {}) => ({
   checkSince: '2026-12-23T23:00:00.000Z', step: STEP, grant: EMPTY_GRANT, ...over,
 })
 
-function fakeServer(over: Record<string, unknown> = {}) {
+function fakeServer(over: Record<string, unknown> = {}, claimed: Record<string, unknown> = over) {
   const calls: Array<{ method: string; path: string; query: string; body: Record<string, unknown> }> = []
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -42,7 +42,7 @@ function fakeServer(over: Record<string, unknown> = {}) {
     if (p === '/me/work-switches') return json(404, { code: 'NOT_FOUND' })
     if (p === '/job-run-claims') {
       const now = new Date().toISOString()
-      return json(201, { data: { run: { id: 'run-s1', generation: 1, createdAt: now, updatedAt: now }, turn: turn({ state: 'running', ...over }) } })
+      return json(201, { data: { run: { id: 'run-s1', generation: 1, createdAt: now, updatedAt: now }, turn: turn({ state: 'running', ...claimed }) } })
     }
     if (p === '/ai-runs/run-s1/renew') return json(200, { data: { run: { id: 'run-s1', generation: 1 } } })
     if (p === '/ai-runs/run-s1/finish') return json(200, { data: {} })
@@ -51,14 +51,14 @@ function fakeServer(over: Record<string, unknown> = {}) {
   return { calls, fetch }
 }
 
-function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT) {
+function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT, reads = true) {
   const base = { baseUrl: () => 'https://acb.example', cookies: () => ['s=1'] }
   const runs = createRunRegistry()
   const read: unknown[] = []
   const claims = createAiTurnClaims({
     ...base, records: createRecordsApi({ ...base, fetch: server.fetch, runOf: runs.runOf }), runs, deviceId: 'device-step-1',
     renewEveryMs: 3_600_000, fetch: server.fetch, agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true,
-    log: { warn: () => {} }, readProcedure: async (_c, pin, file) => { read.push({ pin, file }); return text },
+    log: { warn: () => {} }, ...(reads ? { readProcedure: async (_c: string, pin: unknown, file: string) => { read.push({ pin, file }); return text } } : {}),
     jobs: { readShelfSkill: async () => null, fetchMark: async () => 'mark-0', checkPoint: async () => ({ commit: 'c'.repeat(40) }), newFiles: async () => [], stopTurn: () => {} } as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
   })
   return { claims, read }
@@ -105,6 +105,12 @@ test('the list and the claim name plugin_step; the step\'s text runs only when i
   const tools = claims.jobTools('conv-step-0001', 'job-procedure')
   assert.ok(tools?.allowsRecordTool('task__set_due') && !tools.allowsRecordTool('mail_draft_create'))
   assert.deepEqual(claims.jobWriteArea('conv-step-0001'), { nowhere: true, reads: [] })
+  // records_create only of its declared types, checked with each call's input.
+  assert.ok(tools?.allowsRecordCall?.('records_create', { type: 'task' }) && !tools.allowsRecordCall?.('records_create', { type: 'deal' }))
+  // Its job_report is told no やること is made (the runner's, for this consultation).
+  const reporter = claims.jobReporter('conv-step-0001')
+  assert.equal((reporter as { makesTask?: boolean } | null)?.makesTask, false)
+  assert.match(createJobReportTools(reporter!).specs[0].description, /やることは作られない/)
 })
 
 test('another text than the one accepted (or none here) is given back, never run', async () => {
@@ -129,5 +135,25 @@ test('its job_report ends the run and says no やること was made', async () =
   const normal = createJobReportTools(async () => null)
   assert.equal(JSON.parse(await normal.execute('job_report', { title: 'x' }) as string).note, 'やることを作りました。これで終えてください。')
   // The first message says so too.
-  assert.match(jobStepFirstMessage({ name: '朝', procedure: TEXT, step: { creates: [], actions: [] }, deadline: '9:00' }), /やることは新しく作られません/)
+  assert.match(jobStepFirstMessage({ name: '朝', procedure: TEXT, step: { tools: [], creates: [], actions: [] }, deadline: '9:00' }), /やることは新しく作られません/)
+})
+
+test('an app that cannot read step files names no plugin_step and claims no step turn', async () => {
+  const server = fakeServer()
+  const { claims } = claimsFor(server, TEXT, false)
+  await claims.jobTurns(COMPANY)
+  assert.doesNotMatch(server.calls.find(c => c.path === '/me/job-turns')?.query ?? '', /plugin_step/)
+  assert.deepEqual(await claims.claim(COMPANY, OCC, 1, 'conv-step-0003'), { claimed: false, reason: 'not-allowed' })
+  assert.equal(server.calls.some(c => c.path === '/job-run-claims'), false)
+})
+
+test('a claim answering another kind of turn than the one listed (a Skill run for a step) is not run', async () => {
+  const skillTurn = { step: undefined, check: { kind: 'new_files', path: '人事部' }, procedure: { source: 'company_skill', skill: 'x', fingerprint: 'b'.repeat(40) }, grant: { ...EMPTY_GRANT, tools: ['records'], creates: ['task'], limits: { minutes: 30, runsPerDay: 1 } } }
+  const server = fakeServer({}, skillTurn)
+  const { claims } = claimsFor(server)
+  await claims.jobTurns(COMPANY)
+  const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0004')
+  assert.equal(r.claimed, false)
+  assert.equal(claims.jobTools('conv-step-0004', 'job-procedure'), null)
+  assert.match(JSON.stringify(server.calls.find(c => c.path === '/ai-runs/run-s1/finish')?.body), /TURN_NOT_READABLE/)
 })

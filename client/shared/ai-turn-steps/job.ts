@@ -15,6 +15,7 @@ import {
   type JobCheck, type JobDeliveryPlace, type JobGrant, type JobProcedure, type JobStepRun,
 } from '../../../shared/core/jobs'
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
+import { PLUGIN_VERSION_RE } from '../../../shared/core/plugin-declaration'
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../shared/core/outside-text'
@@ -82,7 +83,6 @@ export interface QueuedJobTurn {
 /** A timed plugin step's turn (schema 7): the step as the person accepted it, and where its text is on this PC now. */
 export type QueuedJobStep = JobStepRun & { version: string; file: string }
 
-const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,19}$/
 /** A plugin step's frame (schema 7): only the check, the run and the grant come from the server (the one parser's pairing). */
 const STEP_FRAME = { schema: 7, trigger: { every: 'day', at: '09:00', businessDaysOnly: false } } as const
 
@@ -92,7 +92,7 @@ function parseStepTurn(t: Record<string, unknown>): Pick<QueuedJobTurn, 'check' 
   if ((t.kind !== undefined && t.kind !== 'time') || (t.source !== undefined && t.source !== null) || t.procedure !== undefined) return null
   if (t.deliverTo !== undefined || t.meetings !== undefined || t.cloudContinue !== undefined || t.madeBefore !== undefined) return null
   const s = (typeof t.step === 'object' && t.step !== null ? t.step : null) as Record<string, unknown> | null
-  if (!s || typeof s.version !== 'string' || !VERSION_RE.test(s.version) || typeof s.file !== 'string' || !STEP_FILE_RE.test(s.file)) return null
+  if (!s || typeof s.version !== 'string' || !PLUGIN_VERSION_RE.test(s.version) || typeof s.file !== 'string' || !STEP_FILE_RE.test(s.file)) return null
   const { version, file, ...run } = s
   const parsed = parseJobDefinition({
     ...STEP_FRAME, name: '定期の仕事', actingUser: 'u', check: t.check, run, placement: 'a',
@@ -270,6 +270,8 @@ export interface JobToolAccess {
   allowsRecordTool(name: string): boolean
   /** The types records_create may make (a timed plugin step's: what it declares); absent: as its tools allow. */
   createTypes?: readonly string[]
+  /** Checked at each call with its input (a timed plugin step's records_create: only its declared types). */
+  allowsRecordCall?(name: string, input: unknown): boolean
   builtinTools: string[]
 }
 
@@ -309,7 +311,10 @@ export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | '
     }
   }
   routed.add(JOB_REPORT_TOOL)
-  return { allowsRecordTool: name => routed.has(name), createTypes, builtinTools: [] }
+  const allowsRecordTool = (name: string) => routed.has(name)
+  const allowsRecordCall = (name: string, input: unknown) => allowsRecordTool(name)
+    && (name !== 'records_create' || createTypes.includes((input as { type?: unknown } | null)?.type as string))
+  return { allowsRecordTool, allowsRecordCall, createTypes, builtinTools: [] }
 }
 
 export function jobToolAccess(grant: JobGrant, check: JobCheck, deliverTo?: JobDeliveryPlace, cloudContinue = false): JobToolAccess {
@@ -416,7 +421,7 @@ export function jobFirstMessage(input: { name: string; found: JobFound; procedur
  * what it may write, and how it ends — `job_report` closes the occurrence; it makes no やること of its own (what the step makes
  * is made through its tools, within what it declares).
  */
-export function jobStepFirstMessage(input: { name: string; procedure: string; step: Pick<JobStepRun, 'creates' | 'actions'>; deadline: string }): string {
+export function jobStepFirstMessage(input: { name: string; procedure: string; step: Pick<JobStepRun, 'tools' | 'creates' | 'actions'>; deadline: string }): string {
   const { step } = input
   return [
     JOB_START_LINE,
@@ -433,7 +438,7 @@ export function jobStepFirstMessage(input: { name: string; procedure: string; st
     step.creates.length > 0 ? `- 作ってよい記録の種類は ${step.creates.map(t => `「${t}」`).join('・')} だけです。` : '- この手順では記録を作れません。',
     ...(step.actions.length > 0 ? [`- 進めてよい操作は ${step.actions.map(a => `「${a}」`).join('・')} だけです。`] : []),
     '- この仕事ではファイルを保存できません。',
-    '- 送る・承認するは人がします。メールは下書きまでにしてください。',
+    step.tools.includes('outbound_draft') ? '- 送る・承認するは人がします。メールは下書きまでにしてください。' : '- 送る・承認するは人がします。',
     AUTOMATIC_NO_SHELL_RULE,
     `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,
     '',
