@@ -378,6 +378,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       return r.ok ? { ok: true, value: { records: r.value.records, complete: true } } : r
     },
     typeOf: (_member: Member, type: string): TypeDefinition | null => types.get(type) ?? null,
+    /** The sample's clock (`today`): where a first `changes.since` starts. */
+    now,
     /** The sample's people's names among `ids` (people-names.ts: members only). */
     names: (_member: Member, ids: string[]): Record<string, string> =>
       Object.fromEntries(ids.flatMap(id => { const p = data.people.find(x => x.id === id); return p ? [[id, p.name]] : [] })),

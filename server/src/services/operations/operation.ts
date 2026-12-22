@@ -64,6 +64,15 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** Which records of a handed type the caller reads changed after the cursor: ids and versions only, oldest first. */
+  changes(body: { type: string; cursor?: string }): Outcome<ChangesAnswer>
+}
+export interface ChangesAnswer {
+  changed: Array<{ id: string; type: string; version: number }>
+  /** Where the next call starts (opaque: a server time and an id); the same when nothing changed. */
+  cursor: string
+  /** More changed than one answer holds: call again with `cursor`. */
+  more: boolean
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */

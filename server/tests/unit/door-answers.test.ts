@@ -55,7 +55,7 @@ function world() {
   const links: Record<string, Array<{ name: string; direction: 'out' | 'in'; to: string }>> = { 'deal-000001': [{ name: 'task', direction: 'out', to: 'task-000001' }, { name: 'memo', direction: 'out', to: 'memo-000001' }], 'task-000001': [{ name: 'deal', direction: 'out', to: 'deal-000001' }] }
   const manifest = (version: string) => version === '1.0.0'
     ? {
-        role: 'business', ui: { bridge: 2 }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
+        role: 'business', ui: { bridge: 4 }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
         uses: { operations: { 'svc_update': { via: ['screen', 'plugin'] }, 'svc_gone': { via: ['plugin'] }, 'svc_delete': {} } },
         hands: { bridge: { deal: { fields: ['stage', 'amount', 'score', 'owner'], create: { fields: ['stage'], links: ['task'], state: null, place: 'company' } }, task: { fields: ['note'], create: { fields: ['note'], links: ['deal'], state: 'open', place: 'parent' } } } },
       }
@@ -87,6 +87,11 @@ function world() {
         const b = body as { type: string; fields?: Record<string, { in?: string[] }> }
         const rows = [...records.values()].filter(r => r.type === b.type && Object.entries(b.fields ?? {}).every(([f, c]) => !c.in || c.in.includes(String(r.fields[f]))))
         return { ok: true, value: { records: rows, complete: true } }
+      },
+      changedSince: (_m, body, since) => {
+        fresh('changes')
+        const b = body as { type: string }
+        return { ok: true, value: { records: [...records.values()].filter(r => r.type === b.type && r.updatedAt >= since), complete: true } }
       },
       typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : null),
     },
@@ -131,7 +136,7 @@ function world() {
       stop: (_m, id) => { log.push(`works.stop ${id}`); return { ok: true, value: { id, state: 'stopped' } } },
     },
   }
-  return { door: createOperationsDoor(deps), me, state, log }
+  return { door: createOperationsDoor(deps), me, state, log, records }
 }
 
 type Call = { via: 'bridge'; version?: string; op: string; args: Record<string, unknown>; before?: (s: ReturnType<typeof world>['state']) => void } | { via: 'phone'; op: string; args: unknown; before?: (s: ReturnType<typeof world>['state']) => void }
@@ -176,6 +181,11 @@ const CALLS: Record<string, Call> = {
   'approval request for a gone operation': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_gone', input: {} } },
   'approval request on the old version (whole card)': { via: 'bridge', version: '0.9.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: {} } },
   'approval request, the member removed meanwhile': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_update', input: {} }, before: s => { s.demoteOnWrite = true } },
+  'changes, first call (only where to start)': { via: 'bridge', op: 'changes.since', args: { type: 'deal' } },
+  'changes since a cursor': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: '2026-12-19T00:00:00.000Z~' } },
+  'changes of a type not handed': { via: 'bridge', op: 'changes.since', args: { type: 'memo', cursor: '2026-12-19T00:00:00.000Z~' } },
+  'changes with a cursor not given by the server': { via: 'bridge', op: 'changes.since', args: { type: 'deal', cursor: 'yesterday' } },
+  'changes on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'changes.since', args: { type: 'deal', cursor: '2026-12-19T00:00:00.000Z~' } },
   'a work through the bridge': { via: 'bridge', op: 'works.list', args: {} },
   'an unknown op': { via: 'bridge', op: 'records.delete', args: { recordId: 'deal-000001' } },
   'the grant ended right after it was checked': { via: 'bridge', op: 'records.get', args: { recordId: 'deal-000001' }, before: s => { s.endGrantAfterCheck = true } },
@@ -242,5 +252,36 @@ describe('決まりの断りは、画面に渡した欄の決まりだけを言�
   })
   it('hands のない版の画面（どの欄も渡す）には、エンジンの断りをそのまま渡す', async () => {
     expect(await call('records.act', { recordId: 'deal-000001', action: 'rule', expectedVersion: 1 }, '0.9.0')).toEqual(RULES_BROKEN)
+  })
+})
+
+describe('changes.since: every change after the cursor is told once, none missed', () => {
+  it('changes of one instant split across a page edge, and one written later at that same instant, are each told once', async () => {
+    const w = world()
+    const AT = '2026-12-20T05:00:00.000Z'
+    // Kept in no order (newest id first): the answer orders them itself.
+    for (let i = 249; i >= 0; i--) w.records.set(`deal-1${String(i).padStart(5, '0')}`, { ...rec(`deal-1${String(i).padStart(5, '0')}`, 'deal', { stage: 'a' }), updatedAt: AT })
+    const ask = async (cursor: string) => {
+      const r = await w.door.bridge(w.me, { pluginId: 'p', version: '1.0.0', op: 'changes.since', args: { type: 'deal', cursor } })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      return (r as { value: { value: { changed: Array<{ id: string }>; cursor: string; more: boolean } } }).value.value
+    }
+    const told: string[] = []
+    let cursor = '2026-12-20T04:00:00.000Z~'
+    for (let more = true, n = 0; more && n < 10; n++) {
+      const a = await ask(cursor)
+      if (n === 0) expect([a.changed.length, a.more]).toEqual([200, true])
+      told.push(...a.changed.map(c => c.id))
+      cursor = a.cursor
+      more = a.more
+    }
+    // A change at the very instant the last page ended, to a record whose id sorts after the cursor's.
+    w.records.set('deal-199999', { ...rec('deal-199999', 'deal', { stage: 'b' }), updatedAt: AT })
+    const next = await ask(cursor)
+    told.push(...next.changed.map(c => c.id))
+    expect(new Set(told).size).toBe(told.length)
+    expect(told.filter(id => id.startsWith('deal-1')).sort()).toEqual([...w.records.values()].filter(r => r.id.startsWith('deal-1')).map(r => r.id).sort())
+    // Nothing new: the same cursor back, nothing told.
+    expect(await ask(next.cursor)).toEqual({ changed: [], cursor: next.cursor, more: false })
   })
 })

@@ -1078,7 +1078,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
       listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
       shelf: pluginShelf,
-      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), typeOf: (m, t) => records.typeOf(m, t) },
+      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), changedSince: (m, b, since) => records.changedSince(m, b, since), typeOf: (m, t) => records.typeOf(m, t) },
       names: (m, ids) => peopleNames.namesIn(m, ids),
       // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
       holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),

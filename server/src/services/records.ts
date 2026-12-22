@@ -487,7 +487,7 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
 
   /** A records query as the member reads it now: a page of it, or (`whole`) every record it finds (`queryAll`). */
-  function runQuery(member: Member, body: unknown, whole: boolean): Outcome<RecordQueryResult> {
+  function runQuery(member: Member, body: unknown, whole: boolean, changedSince?: string): Outcome<RecordQueryResult> {
     const records = handleOf(member).records
     if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
     const q = parseRecordQuery(body)
@@ -529,6 +529,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       filter.finishedSince = { since: q.finishedSince, finals }
     }
     if (q.state) filter.states = q.state
+    // Only the caller's own question (never a word of the query body): any change at or after a time this server gave.
+    if (changedSince !== undefined) filter.anyChangeSince = changedSince
     if (q.fields.length > 0) filter.fields = q.fields
     if (q.text) filter.text = q.text
     // Only these records — read access is applied below as for every query, so an id the caller cannot read is simply absent.
@@ -713,6 +715,15 @@ export function createRecordService(deps: RecordServiceDeps) {
      */
     queryAll(member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }> {
       const r = runQuery(member, body, true)
+      return r.ok ? ok({ records: r.value.records, complete: r.value.more !== true }) : r
+    },
+
+    /**
+     * Every record of a query the member reads now that changed at or after `since` — its values or state, or its title,
+     * place or audience (a time this server gave, compared as stored). The query's own words are `queryAll`'s.
+     */
+    changedSince(member: Member, body: unknown, since: string): Outcome<{ records: RecordSummary[]; complete: boolean }> {
+      const r = runQuery(member, body, true, since)
       return r.ok ? ok({ records: r.value.records, complete: r.value.more !== true }) : r
     },
 

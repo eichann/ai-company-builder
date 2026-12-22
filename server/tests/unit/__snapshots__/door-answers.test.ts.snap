@@ -263,6 +263,93 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
 }
 `;
 
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes of a type not handed 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes on a bridge-1 screen 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes since a cursor 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "changed": [
+          {
+            "id": "deal-000001",
+            "type": "deal",
+            "version": 1,
+          },
+          {
+            "id": "deal-000002",
+            "type": "deal",
+            "version": 1,
+          },
+        ],
+        "cursor": "2026-12-20T00:00:00.000Z~deal-000002",
+        "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor not given by the server 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes, first call (only where to start) 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "changed": [],
+        "cursor": "2026-12-21T00:00:00.000Z~",
+        "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
 exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > count by a field not handed 1`] = `
 {
   "answer": {

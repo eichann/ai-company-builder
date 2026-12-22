@@ -136,6 +136,8 @@ export interface RecordCandidateFilter {
   finishedSince?: { since: string; finals: Array<{ type: string; state: string }> }
   /** Its state last changed at or after this instant (`record_state.updated_at`, compared as stored). */
   changedSince?: string
+  /** Anything of it changed at or after this instant: its state row or the record row (title, place, audience). */
+  anyChangeSince?: string
   /** An outgoing record link `name` holds `id`. */
   link?: { name: string; id: string }
   /**

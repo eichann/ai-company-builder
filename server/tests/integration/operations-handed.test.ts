@@ -62,6 +62,8 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'records.get': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   // The person's own runs of a record (plugin-runs.test.ts has the rest): the same answer whatever the screen cannot see.
   'runs.list': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // Which records changed (door-answers has the paging): ids and versions of readable deals only.
+  'changes.since': () => [{ type: 'deal', cursor: '2020-01-01T00:00:00.000Z~' }, { type: 'customer', cursor: '2020-01-01T00:00:00.000Z~' }],
   'records.count': () => [
     { type: 'deal' }, { type: 'deal', by: 'stage' }, { type: 'deal', by: 'assignee', state: ['open'] }, { type: 'deal', fields: { stage: 'proposal' } },
     { type: 'deal', by: 'confidence' }, { type: 'deal', fields: { purpose: 'x' } }, { type: 'customer' },
@@ -275,5 +277,22 @@ describe('作る時に入れられない欄（on_create: refuse）と、プラ�
     expect(await make(2, { stage: 'proposal' })).toMatchObject({ ok: false, body: { code: 'FIELD_NOT_ON_CREATE' } })
     expect(count()).toBe(before)
     expect((await make(3, { next_step: '電話' })).ok).toBe(true)
+  })
+})
+
+describe('記録の「変わった」には、値・状態のほか題名などの書き換えも入り、読めない記録は入らない', () => {
+  it('records.changedSince: a change of the state row or of the record row (a title) at or after the time, of records the member reads', () => {
+    const OLD = '2020-01-01T00:00:00.000Z', T = '2030-01-01T00:00:00.000Z', LATER = '2030-01-01T00:00:01.000Z'
+    for (const id of [...shown, hidden]) {
+      db.prepare('UPDATE record_state SET updated_at = ? WHERE company_id = ? AND record_id = ?').run(OLD, CO, id)
+      db.prepare('UPDATE records SET updated_at = ? WHERE company_id = ? AND id = ?').run(OLD, CO, id)
+    }
+    db.prepare('UPDATE record_state SET updated_at = ? WHERE company_id = ? AND record_id = ?').run(LATER, CO, shown[0])
+    // Only the title's row: the screen shows the title, so this is a change too.
+    db.prepare('UPDATE records SET updated_at = ? WHERE company_id = ? AND id = ?').run(LATER, CO, shown[1])
+    db.prepare('UPDATE record_state SET updated_at = ? WHERE company_id = ? AND record_id = ?').run(LATER, CO, hidden)
+    const ids = (m: Json) => { const r = services.records.changedSince(m, { type: 'deal' }, T); expect(r.ok).toBe(true); return r.value.records.map((x: Json) => x.id).sort() }
+    expect(ids(member)).toEqual([shown[0], shown[1]].sort())
+    expect(ids(colleague)).toEqual([shown[0], shown[1], hidden].sort())
   })
 })
