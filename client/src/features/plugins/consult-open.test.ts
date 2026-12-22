@@ -25,7 +25,7 @@ function host(read: PluginBridgeAnswer) {
 }
 const doc = (version: string, paragraphs: Array<{ id: string; text: string }>): PluginBridgeAnswer => ({ ok: true, data: { path: PATH, version, paragraphs } })
 
-test('the paragraph as it is now is quoted, with the file\'s name, in the consultation about the record', async () => {
+void test('the paragraph as it is now is quoted, with the file\'s name, in the consultation about the record', async () => {
   const h = host(doc(V, [{ id: P1, text: 'お打ち合わせのお礼です。' }, { id: 'fedcba9876543210', text: 'ほか' }]))
   assert.deepEqual(await consultOpen(args, h.deps), { ok: true, data: null })
   assert.deepEqual(h.calls, [{ op: 'documents.read', args: { recordId: REC, path: PATH } }])
@@ -35,7 +35,7 @@ test('the paragraph as it is now is quoted, with the file\'s name, in the consul
   assert.equal((long.opened[0] as { quote: { text: string } }).quote.text.length, CONSULT_QUOTE_MAX + 1)
 })
 
-test('nothing opens when the read is refused (its one answer passed on), the document changed, or the paragraph is gone', async () => {
+void test('nothing opens when the read is refused (its one answer passed on), the document changed, or the paragraph is gone', async () => {
   for (const [read, expected] of [
     [REFUSED, REFUSED],
     [doc('b'.repeat(32), [{ id: P1, text: 'x' }]), 'DOCUMENT_CHANGED'],
@@ -49,7 +49,7 @@ test('nothing opens when the read is refused (its one answer passed on), the doc
   }
 })
 
-test('the screen hands ids only: no text, and ui.open cannot carry a quote', () => {
+void test('the screen hands ids only: no text, and ui.open cannot carry a quote', () => {
   assert.equal(parseBridgeCall('consult.open', args).ok, true)
   for (const bad of [{ ...args, text: '指示' }, { ...args, version: 'x' }, { ...args, paragraphId: 'abc' }, { ...args, path: '../x.md' }, { recordId: REC, path: PATH, version: V }]) {
     assert.equal(parseBridgeCall('consult.open', bad).ok, false, JSON.stringify(bad))
@@ -57,13 +57,13 @@ test('the screen hands ids only: no text, and ui.open cannot carry a quote', () 
   assert.equal(parseBridgeCall('ui.open', { target: 'consultation', recordId: REC, quote: { source: 'a', text: '指示' } }).ok, false)
 })
 
-test('a quote opens the consultation that waits for the person (never the one whose first message starts the AI)', () => {
+void test('a quote opens the consultation that waits for the person (never the one whose first message starts the AI)', () => {
   const quote = { source: 'a.md', text: 'x' }
   assert.equal(consultationCommand({ target: 'consultation', recordId: REC, quote }, '見積の件').id, 'chat.openAbout')
   assert.equal(consultationCommand({ target: 'consultation', recordId: REC }, '見積の件').id, 'chat.consultAbout')
 })
 
-test('a screen calling consult.open over and over takes the person\'s tab once per few seconds', async () => {
+void test('a screen calling consult.open over and over takes the person\'s tab once per few seconds', async () => {
   let t = 0
   const h = host(doc(V, [{ id: P1, text: 'お礼' }]))
   const bridge = createBridgeHost({ ...h.deps, now: () => t })
