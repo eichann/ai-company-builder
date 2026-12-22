@@ -4,7 +4,8 @@
  * a written field (`effectiveFieldPolicy`) and to a create
  * (`effectiveOperationPolicy`) — never `auto` where the declaration's rules
  * forbid it, whatever is stored — and the one rule that depends on the value
- * written: a move to or from a closing stage asks first (`closingMoveFields`).
+ * written: a move to or from a closing stage asks first (`closingMoveFields`,
+ * `closingFieldsOf`); which fields of a write are not `auto` now (`notAuto`).
  */
 import { stricterApprover, type ApproverSpec } from './approvals'
 import { CLOSING_FIELDS, asksFirst, moneyField, writeAsksFirst, type FieldPolicy, type PluginManifest } from './plugin-declaration'
@@ -137,7 +138,7 @@ export function closingFieldsOf(plugin: PolicyPlugin, operation: string, fields:
 /**
  * Fields that are not `auto` now (prior / off), for this operation and mapping. With the write's
  * values, an `auto` field whose write moves to or from a closing stage is `prior` (at least a
- * department manager approves: `approverFor`). The one copy the server and the kit's practice company apply.
+ * department manager approves: `approverFor`).
  */
 export function notAuto(plugin: PolicyPlugin, operation: string, fields: string[], values?: WriteValues): { prior: string[]; off: string[] } {
   const prior: string[] = []

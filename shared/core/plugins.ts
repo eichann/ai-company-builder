@@ -70,7 +70,7 @@
  *   plugin-fingerprint.ts            fingerprint v2 and the signature slot (signature.yaml)
  *   plugin-package.ts                validatePluginPackage, combineUse
  *   plugin-mapping.ts                the mapping: parsePluginMapping, checkMappingAgainstProperties
- *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields, notAuto
+ *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields, closingFieldsOf, notAuto
  *   plugin-values.ts                 externalToAcb, acbToExternal, moneyNotWholeYen, moneyPropertiesNotWholeYen
  */
 export {
