@@ -25,12 +25,15 @@ test('偽の橋が答えるサーバーの操作は、口の約束で画面（br
   for (const o of CONTRACT.operations.filter(op => !op.surfaces.includes('bridge'))) assert.equal(opListOf(o.name), null, `${o.name} is not a screen's`)
 })
 
-test('どの操作も、どの一覧の物か1つに決まる（サーバー・アプリ・回。両方に載る screen.context はアプリの物）', () => {
+test('どの操作も、どの一覧の物か1つに決まる（サーバー・アプリ・回。ACB に入った回の操作は、持ち主の一覧の物）', () => {
   for (const op of PLUGIN_BRIDGE_OPS) assert.equal(opListOf(op), 'server', op)
   for (const op of BRIDGE_LOCAL_OPS) assert.equal(opListOf(op), 'app', op)
   for (const op of Object.keys(RUN_OPS)) assert.ok(opListOf(op) !== null, op)
-  // The only op on two lists: the run contract names what the app already answers.
-  assert.deepEqual(Object.keys(RUN_OPS).filter(op => (PLUGIN_BRIDGE_OPS as readonly string[]).includes(op) || (BRIDGE_LOCAL_OPS as readonly string[]).includes(op)), ['screen.context'])
+  // A run op ACB already has is on its owner's list too: the server's for `where: server`, the app's for `where: core`.
+  for (const [op, o] of Object.entries(RUN_OPS)) {
+    if ((PLUGIN_BRIDGE_OPS as readonly string[]).includes(op)) assert.equal(o.where, 'server', op)
+    if ((BRIDGE_LOCAL_OPS as readonly string[]).includes(op)) assert.equal(o.where, 'core', op)
+  }
   assert.equal(opListOf('records.history'), null)
 })
 

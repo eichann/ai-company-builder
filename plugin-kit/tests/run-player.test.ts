@@ -254,12 +254,12 @@ test('メールを読む実行（封をした実行）の画面には中身が�
   assert.doesNotMatch(JSON.stringify(later), /提案書を送るメール|提案書を送る"|2案/)
 })
 
-test('画面が、まだアプリにない実行の操作（acb.runs）を使うと、check は案内する（誤りにはしない）。アプリにある操作（acb.screen.context）は案内しない', () => {
+test('画面が、まだ ACB にない実行の操作（runs.events）を使うと、check は案内する（誤りにはしない）。ACB にある操作（screen.context・runs.start）は案内しない', () => {
   const { manifest, types, pkg } = checkFolder(SAMPLE_DIR, SAMPLE_DATA)
   assert.ok(manifest)
   const file = { path: 'ui/x.js', bytes: new TextEncoder().encode("acb.screen.context({})\nacb.runs.start(id, 'prepare_proposal')\nacb.call('runs.events', { runId })") }
   const found = uiFindings(manifest, types, { ...pkg, files: [file] }).filter(f => f.where.startsWith('ui/x.js'))
-  assert.deepEqual(found.map(f => [f.severity, f.where]), [['info', 'ui/x.js:2']])
+  assert.deepEqual(found.map(f => [f.severity, f.where]), [['info', 'ui/x.js:3']])
   assert.match(found[0].message, /まだアプリにない操作/)
 })
 
