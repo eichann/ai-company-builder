@@ -71,6 +71,8 @@ export interface JobOccurrenceDeps {
   holidaysOf: (companyId: string) => string[]
   roleOf: (companyId: string, userId: string) => Role | null
   jobs: Pick<JobService, 'runnerRefusal' | 'pauseBySystem'>
+  /** A timed plugin step as it may run now (services/plugins/plugin-step-jobs.ts `stepNow`): null = not now. */
+  timedSteps?: { stepNow(companyId: string, definition: JobDefinition): unknown }
   writer: Pick<ServiceRecordWriter, 'check' | 'create'>
   /** Tell these members their notices changed (push signal; never fails the change). */
   noticesChanged?: (companyId: string, userIds: string[]) => void
@@ -237,9 +239,9 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     // A stored version this build cannot read (fail closed): no occurrence.
     // A cloud job's (schema 6) too: its responsible person's cloud runner claims it (services/jobs/cloud-dispatch.ts).
     if (definition === null || !(JOB_PLACEMENTS as readonly string[]).includes(definition.placement)) return null
-    // A business plugin's step started by `when:` (schema 7): made and accepted now, run once the PC's claim of it lands
-    // (the next step of 「きっかけで動く手順」) — until then no occurrence, so none waits unclaimed and is told as missed.
-    if (definition.run.kind === 'plugin_step') return null
+    // A business plugin's step started by `when:` (schema 7) that may not run now (its plugin off or stopped, its procedure
+    // changed): no occurrence, so none waits to be told as missed. Unwired: none either (fail closed).
+    if (definition.run.kind === 'plugin_step' && !deps.timedSteps?.stepNow(companyId, definition)) return null
     // An event-triggered job has no slots: its occurrences come from the ledger (`events.scan`).
     if (!isTimeTrigger(definition.trigger)) return null
     const zone = deps.timeZoneOf(companyId)

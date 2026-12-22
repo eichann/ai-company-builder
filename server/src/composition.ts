@@ -968,6 +968,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
   const jobRuns = createJobRuns({
     ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
+    // A timed plugin step's job (bound late: the step jobs are built below, asked only per claim and call).
+    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition) },
     // クラウド実行 Level 2–3: a run's confirmed steps, and whether the cloud continues an occurrence (bound late: the dispatch
     // is built below, called only after construction).
     steps: sqliteJobRunSteps(conn),
@@ -1155,6 +1157,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     meetingsRunFor: (companyId, userId, jobId) => !jobStopsFor('meetings')(companyId, userId, jobId),
     tasksStopFor: jobStopsFor('tasks'),
+    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition) },
   })
 
   // クラウド実行 Level 1: a cloud job's due occurrence handed to its member's own runner (services/jobs/cloud-dispatch.ts).

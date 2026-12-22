@@ -107,6 +107,8 @@ const LATER_TABLES = [
   'browser_frame_promises',
   'browser_frame_promise_adds',
   'browser_frame_refusal_checks',
+  // browser design 12-22 §2 (`confirm: person`): a held write registered for the person's press.
+  'browser_frame_presses',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.
