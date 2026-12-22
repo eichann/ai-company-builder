@@ -1,4 +1,5 @@
 import type { PluginPersonStep, PluginRunStep } from '../../../../shared/ai-turn-steps/plugin'
+import { screenNow } from '../../../shared/lib/screenContext'
 import type { JobRunStep } from '../../../../shared/ai-turn-steps/job'
 import type { AiTurnStep } from '../../../../shared/ai-turn-steps/registry'
 import { HandoffControl, type HandoffControlHandle } from './HandoffControl'
@@ -290,6 +291,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     aiTurnStep: aiTurnStepRef,
     pluginStep: pluginStepRef,
     chosenSkill: chosenSkillRef,
+    screenNow: () => screenNow(companyIdRef.current),
   })
 
   // Next-prompt suggestion and messages sent while the AI works. Declared
