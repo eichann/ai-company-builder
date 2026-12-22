@@ -55,7 +55,7 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
 
   /** The card an approval belongs in for this viewer now, or null (approved one by one). */
   function keyOf(member: Member, v: ApprovalView): string | null {
-    if (v.state !== 'pending' || !v.viewerMayApprove || v.create !== null || v.recordId === null || v.skill) return null
+    if (v.state !== 'pending' || !v.viewerMayApprove || v.create !== null || v.recordId === null || v.skill || v.okRequest) return null
     const window = batchOf(v.changes, field => deps.settingOf(member.companyId, v.pluginId, field))
     if (window === null) return null
     const day = companyDayOf(v.createdAt, deps.timeZoneOf(member.companyId))

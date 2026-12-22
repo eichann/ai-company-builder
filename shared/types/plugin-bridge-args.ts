@@ -118,6 +118,10 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   // Bridge 4: a person's step as a run (shared/core/run-events.ts `RUN_OPS`).
   'runs.start': { required: ['recordId', 'step', 'requestId'], checks: { recordId: isRecordId, step: isName, requestId: v => typeof v === 'string' && REQUEST_ID_RE.test(v) } },
   'runs.list': { required: ['recordId'], checks: { recordId: isRecordId } },
+  // An OK for an action (`input`: the action's body `{ expectedVersion, args?, note? }`), and a request's state.
+  'records.ok_needed': { required: ['recordId', 'action', 'input'], checks: { recordId: isRecordId, action: isName, input: isObj } },
+  'records.request_ok': { required: ['recordId', 'action', 'input'], checks: { recordId: isRecordId, action: isName, input: isObj } },
+  'records.ok_status': { required: ['approvalId'], checks: { approvalId: isRecordId } },
 }
 
 /** A server op's argument keys and which are required, compared with the contract's in tests. */

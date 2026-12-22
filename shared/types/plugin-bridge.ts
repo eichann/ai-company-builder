@@ -38,7 +38,12 @@ export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
  * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
  * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`).
  */
-export const PLUGIN_BRIDGE_V4_OPS = ['runs.start', 'runs.list'] as const
+const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
+const BRIDGE_4_OK = ['records.ok_needed', 'records.request_ok', 'records.ok_status'] as const
+export const PLUGIN_BRIDGE_V4_OPS = [
+  ...BRIDGE_4_RUNS,
+  ...BRIDGE_4_OK,
+] as const
 /**
  * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen
  * itself; an older one would pass the server's answer to the screen as it is (the door refuses runs to such a screen).
