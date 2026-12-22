@@ -35,6 +35,7 @@ const REVIEWED: Record<string, string> = {
   'services/absences.ts': 'department people, no place',
   'services/departments.ts': 'owner/admin routes; lists managers of a department',
   'services/plugins/plugins.ts': 'notifies department managers of a plugin, no place',
+  'services/plugins/company-shape.ts': 'owner / admin export only: who manages which department, as placeholders (no name, folder or private folder)',
   'services/plugins/plugin-roles.ts': 'a まとまり the member reads (recordReader) first',
   'services/plugin-operation-checks.ts': 'dept_manager on a record the actor reads',
   'services/record-engine/act.ts': 'dept_manager on a record the actor reads',
