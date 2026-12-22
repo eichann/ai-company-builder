@@ -13,7 +13,7 @@
  */
 import { sampleNow } from './sample-clock'
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, rulesUnmetBy, setsRecordTitle, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
   type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
@@ -283,6 +283,10 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     }
     const declared = own(manifest.operations, operation)
     const recordType = types.get(row?.rec.type ?? own(manifest.objects, declared?.object ?? '')?.recordType ?? '')
+    // An operation that makes the record is held to its type's `create_who` too (plugin-operation-checks.ts).
+    if (!row && declared?.kind === 'create' && recordType?.createWho && !mayCreate(recordType.createWho, member, _actor)) {
+      return refuse('forbidden', _actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, CREATE_NOT_ALLOWED.code)
+    }
     if (recordType && typeof input.fields === 'object' && input.fields !== null) {
       const unmet = brokenRules(recordType, row ? row.rec.fields ?? {} : null, { ...row?.rec.fields, ...input.fields as Record<string, unknown> }, f => own(recordType.fields, f) !== undefined, _actor, row?.rec.id ?? null)
       if (unmet) return unmet
@@ -316,7 +320,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     if (rows.has(chosen.id)) return bad('This record was already made', 'ID_TAKEN')
     // `create_who` (type-create.ts), as the engine's `mayAct` on a record not made yet: the AI only when `ai` is listed.
     if (def.createWho && !mayCreate(def.createWho, member, _actor)) {
-      return refuse('forbidden', _actor.kind === 'ai' ? 'この記録は AI では作れません。作れる人に頼んでください。' : 'この記録を作れるのは決まった人だけです。作れる人に頼んでください。', 'CREATE_NOT_ALLOWED')
+      return refuse('forbidden', _actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, CREATE_NOT_ALLOWED.code)
     }
     const fields: Record<string, string | number | boolean | null> = {}
     for (const [name, value] of Object.entries((b.fields ?? {}) as Record<string, unknown>)) {

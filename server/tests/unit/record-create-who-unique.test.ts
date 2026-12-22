@@ -9,10 +9,10 @@ import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
-import { ensureCoreTypes } from '../../src/services/record-index'
+import { applyRecordChanges, currentTypes, ensureCoreTypes } from '../../src/services/record-index'
 import { createExternalRecordWriter, createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import type { Member } from '../../src/services/access'
-import { refusingUniqueOverlap, storeBusinessTypes, TypeUniqueOverlap } from '../../src/services/plugins/plugin-service-common'
+import { businessTypePlan, refusingUniqueOverlap, storeBusinessTypes, TypeUniqueOverlap } from '../../src/services/plugins/plugin-service-common'
 import { reportUniqueOverlaps } from '../../src/lib/unique-key-overlaps'
 import { parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 import { shownUniqueOnly, UNIQUE_NOT_SHOWN } from '../../../shared/core/type-create'
@@ -140,6 +140,8 @@ describe('unique: one record per deal and month', () => {
     expect(make({ deal: 'A', month: '2027-02' }).ok).toBe(true)
     expect(make({ deal: 'A' }).ok).toBe(true)
     expect(make({ deal: 'A' }).ok).toBe(true)
+    // Spaces around a text, or another Unicode form of it, are the same value.
+    expect(make({ deal: ' A ', month: '2027-01' })).toMatchObject({ ok: false, body: { code: 'DUPLICATE_RECORD' } })
   })
 
   it('a change into another\'s values is refused; a change of other fields, or out of the key, is not', async () => {
@@ -199,6 +201,15 @@ describe('a version that adds `unique`', () => {
     expect(() => store(typeOf(2, UNIQUE))).toThrow(TypeUniqueOverlap)
   })
 
+  it('an overlap left on a key it already had (an older server ran) does not stop a version that keeps or rewords it', () => {
+    store(typeOf(1, UNIQUE))
+    const a = made({ deal: 'A', month: '2027-01' })
+    conn.prepare('UPDATE record_state SET fields = ? WHERE record_id = ?').run(JSON.stringify({ deal: 'A', month: '2027-01' }), made({ deal: 'A', month: '2027-02' }))
+    void a
+    const reworded = UNIQUE.replace('say: この案件のこの月の行は、もうあります', 'say: 同じ月の行があります') + '\n  by_amount: { fields: [amount] }'
+    expect(sqliteTransactions(conn).run(() => store(typeOf(2, reworded)))).toEqual([])
+  })
+
   it('is taken when none share them, and holds from then on for the records already there', () => {
     store(typeOf(1, ''))
     made({ deal: 'A', month: '2027-01' })
@@ -208,7 +219,7 @@ describe('a version that adds `unique`', () => {
 })
 
 describe('after an older server ran (it keeps no keys)', () => {
-  it('the start makes the keys again without stopping: both readable, the newer one changeable, ids and counts said', async () => {
+  it('the start makes the keys again without stopping: both readable and changeable, no third one, ids and counts said', async () => {
     store(typeOf(1, UNIQUE))
     const older = made({ deal: 'A', month: '2027-01' })
     const newer = made({ deal: 'A', month: '2027-02' })
@@ -218,14 +229,18 @@ describe('after an older server ran (it keeps no keys)', () => {
     const overlaps = sqliteTransactions(conn).run(() => records().rebuildUniqueKeys())
     expect(overlaps).toEqual([{ type: 'forecast', key: 'deal_month', recordIds: [older, newer] }])
     expect(JSON.stringify(overlaps)).not.toContain('2027')
-    // The oldest holds the key; both stay readable and changeable (a change that keeps the shared values too).
+    // Both hold it; both stay readable and changeable (a change that keeps the shared values too).
     expect(records().states([older, newer]).length).toBe(2)
     expect((await edit(newer, { amount: 1 })).ok).toBe(true)
     expect((await edit(older, { amount: 2 })).ok).toBe(true)
     // A third is still refused; once the newer moves away it is free of the key, and cannot come back.
     expect(make({ deal: 'A', month: '2027-01' })).toMatchObject({ ok: false, body: { code: 'DUPLICATE_RECORD', existing: older } })
-    expect((await edit(newer, { month: '2027-03' })).ok).toBe(true)
-    expect(await edit(newer, { month: '2027-01' })).toMatchObject({ ok: false, body: { code: 'DUPLICATE_RECORD' } })
+    // While either still holds the values, no third takes them: the older one moving away or removed leaves the newer.
+    expect((await edit(older, { month: '2027-04' })).ok).toBe(true)
+    expect(make({ deal: 'A', month: '2027-01' })).toMatchObject({ ok: false, body: { code: 'DUPLICATE_RECORD', existing: newer } })
+    records().markRemoved(newer, TS)
+    expect(make({ deal: 'A', month: '2027-01' }).ok).toBe(true)
+    expect(await edit(older, { month: '2027-01' })).toMatchObject({ ok: false, body: { code: 'DUPLICATE_RECORD' } })
     // Made again with nothing shared: nothing said.
     expect(sqliteTransactions(conn).run(() => records().rebuildUniqueKeys())).toEqual([])
   })
@@ -246,7 +261,32 @@ describe('a business screen hears a duplicate only of the fields it is handed', 
   it('one not handed: one fixed line, nothing of the key', () => {
     expect(shownUniqueOnly(body, f => f === 'deal')).toEqual({ error: UNIQUE_NOT_SHOWN, code: 'DUPLICATE_RECORD' })
   })
-  it('ACB\'s own screens and the AI: as it is', () => {
-    expect(shownUniqueOnly(body, null)).toBe(body)
+  it('a screen handed every field: the words and the key, never the one already there', () => {
+    expect(shownUniqueOnly(body, null)).toEqual({ error: body.error, code: body.code, key: body.key, fields: body.fields })
+  })
+})
+
+describe('a company\'s own file of the type', () => {
+  const file = (text: string) => sqliteTransactions(conn).run(() => applyRecordChanges(records(), {
+    repoKey: 'company', scopeId: null, prefix: '', full: false, tip: 'a'.repeat(40), at: TS,
+    scopes: source.forCompany(CO).scopes.listWithRules(), changes: [{ path: '.acb/types/forecast.md', text }],
+  }))
+  it('is not taken over who may make one or what is only one, and says why', () => {
+    for (const extra of ['create_who: [admin]', UNIQUE]) {
+      conn.prepare("DELETE FROM record_types WHERE name = 'forecast'").run()
+      conn.prepare('DELETE FROM record_index_problems').run()
+      store(typeOf(1, extra))
+      file(TYPE(2, ''))
+      expect(currentTypes(records()).get('forecast')?.source).toBe('plugin')
+      expect(records().problems(10).map(p => p.kind)).toEqual(['type_has_rules'])
+    }
+  })
+  it('a version bringing them is a conflict where the company already made the type its own', () => {
+    store(typeOf(1, ''))
+    file(TYPE(2, ''))
+    expect(currentTypes(records()).get('forecast')?.source).toBe('file')
+    expect(businessTypePlan(source, CO, { forecast: typeOf(1, '') }).conflicts).toEqual([])
+    expect(businessTypePlan(source, CO, { forecast: typeOf(1, UNIQUE) }).conflicts.join()).toContain('unique')
+    expect(businessTypePlan(source, CO, { forecast: typeOf(1, 'create_who: [admin]') }).conflicts.join()).toContain('create_who')
   })
 })

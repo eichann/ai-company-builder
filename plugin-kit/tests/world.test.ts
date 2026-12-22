@@ -117,3 +117,18 @@ test('create_who と unique は、サーバーと同じに断る（作れる人�
   assert.deepEqual((r as { body: Record<string, unknown> }).body.fields, ['purpose', 'next_step'])
   assert.equal(code(await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_confidence', { expectedVersion: 1, args: { confidence: 'a' } })), 'ok')
 })
+
+test('記録を作るつなぎ先の操作も、その型の create_who で断る', async () => {
+  const { check, data, world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const deal = world.types.get('deal')!
+  const manifest = {
+    ...check.manifest!,
+    uses: { ...check.manifest!.uses!, operations: { ...check.manifest!.uses!.operations, make_deal: { who: ['anyone'] } } },
+    operations: { make_deal: { kind: 'create', object: 'deal' } },
+    objects: { deal: { recordType: 'deal' } },
+  } as unknown as NonNullable<typeof check.manifest>
+  const w = createWorld({ manifest, data, types: new Map([...world.types, ['deal', { ...deal, createWho: ['role:sales_manager'] }]]) })
+  const ask = (who: string) => w.requestApproval(w.memberOf(who)!, screen, 'sample-corporate-sales', null, 'make_deal', { fields: {} })
+  assert.equal(code(await ask('u-tamura')), 'CREATE_NOT_ALLOWED')
+  assert.equal(code(await ask('u-ogawa')), 'ok')
+})

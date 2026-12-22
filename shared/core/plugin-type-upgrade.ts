@@ -33,6 +33,11 @@ export function companyExtensionConflicts(company: TypeDefinition, incoming: Typ
   if (incoming.rules && canonicalTypeJson({ v: incoming.rules } as never) !== canonicalTypeJson({ v: company.rules ?? null } as never)) {
     out.push(`型「${name}」: 会社で広げた定義には、新しい版の決まり（rules）が入らないため、決まりが守られません`)
   }
+  // The same for who may make one and what is only one (shared/core/type-create.ts).
+  const same = (a: unknown, b: unknown) => canonicalTypeJson({ v: a ?? null } as never) === canonicalTypeJson({ v: b ?? null } as never)
+  if ((incoming.createWho || incoming.unique) && (!same(incoming.createWho, company.createWho) || !same(incoming.unique, company.unique))) {
+    out.push(`型「${name}」: 会社で広げた定義には、新しい版の「作れる人」「同じ物は1つだけ」（create_who・unique）が入らないため、守られません`)
+  }
   return out
 }
 

@@ -80,7 +80,8 @@ export function uniqueKeysOf(unique: Readonly<Record<string, UniqueKey>> | undef
   if (!unique) return []
   return Object.entries(unique).flatMap(([name, k]) => {
     const vs = k.fields.map(f => values[f])
-    return vs.some(empty) ? [] : [{ name, value: JSON.stringify(vs) }]
+    // Text as people read it: the same letters with spaces around or another Unicode form are the same thing.
+    return vs.some(empty) ? [] : [{ name, value: JSON.stringify(vs.map(v => (typeof v === 'string' ? v.trim().normalize('NFC') : v))) }]
   })
 }
 
@@ -90,15 +91,23 @@ export const DUPLICATE_RECORD = 'DUPLICATE_RECORD'
 export const UNIQUE_NOT_SHOWN = 'この画面に出ていない欄も合わせて、同じ物がもうあります。ACB で記録を開いて確かめてください。'
 
 /**
- * A duplicate refusal as a business screen may see it (`shows`: the fields handed to it; null: every field, as on ACB's
- * own screens and the AI's). The one already there is never named to a screen; a key with a field the screen is not
- * handed is told by one fixed line, without its name, its fields or its words (which could say what the hidden field holds).
+ * A duplicate refusal as a business screen may see it (`shows`: the fields handed to it; null: every field). The one
+ * already there is never named to a screen (ACB's own screens and the AI are told it when they read it, not through
+ * here); a key with a field the screen is not handed is told by one fixed line, without its name, its fields or its
+ * words (which could say what the hidden field holds).
  */
 export function shownUniqueOnly<B extends Record<string, unknown>>(body: B, shows: ((field: string) => boolean) | null): B | { error: string; code: string } {
-  if (shows === null || body.code !== DUPLICATE_RECORD) return body
+  if (body.code !== DUPLICATE_RECORD) return body
   const fields = Array.isArray(body.fields) ? body.fields as unknown[] : []
-  if (fields.length === 0 || !fields.every(f => typeof f === 'string' && shows(f))) return { error: UNIQUE_NOT_SHOWN, code: DUPLICATE_RECORD }
+  if (fields.length === 0 || !fields.every(f => typeof f === 'string' && (shows === null || shows(f)))) return { error: UNIQUE_NOT_SHOWN, code: DUPLICATE_RECORD }
   const { existing: _existing, ...rest } = body
   void _existing
   return rest as B
 }
+
+/** `create_who`: the one asking is not among who may make a record of the type (a person, or the AI). */
+export const CREATE_NOT_ALLOWED = {
+  code: 'CREATE_NOT_ALLOWED',
+  person: 'この記録を作れるのは決まった人だけです。作れる人に頼んでください。',
+  ai: 'この記録は AI では作れません。作れる人に頼んでください。',
+} as const
