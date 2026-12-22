@@ -209,10 +209,15 @@ describe('a timed step runs on its person\'s PC within its step', () => {
   it('is never sent back by 「もう一度」: a second run could make again what the first made', async () => {
     const other = occurrences(jobId).find(o => o.id !== occId)?.id
     db.prepare("UPDATE ai_job_occurrences SET state = 'expired' WHERE company_id = ? AND id = ?").run(CO, other)
-    const r = await call('sr-owner', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)
-    expect(r.status, JSON.stringify(r.body)).toBe(409)
-    expect(JSON.stringify(r.body)).toContain('NOT_RETRYABLE')
-    db.prepare("UPDATE ai_job_occurrences SET state = 'due' WHERE company_id = ? AND id = ?").run(CO, other)
+    try {
+      const listed = (await call('sr-owner', 'GET', `/jobs/${jobId}/occurrences`)).body.data.occurrences.find((o: Json) => o.id === other)
+      expect(listed.retry).toMatchObject({ allowed: false, why: 'NOT_RETRYABLE' })
+      const r = await call('sr-owner', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)
+      expect(r.status, JSON.stringify(r.body)).toBe(409)
+      expect(r.body.code).toBe('NOT_RETRYABLE')
+    } finally {
+      db.prepare("UPDATE ai_job_occurrences SET state = 'due' WHERE company_id = ? AND id = ?").run(CO, other)
+    }
   })
 
   it('runs only the procedure text the person accepted: another version that changed it stops the accepted one', async () => {
