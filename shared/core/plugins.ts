@@ -70,7 +70,7 @@
  *   plugin-fingerprint.ts            fingerprint v2 and the signature slot (signature.yaml)
  *   plugin-package.ts                validatePluginPackage, combineUse
  *   plugin-mapping.ts                the mapping: parsePluginMapping, checkMappingAgainstProperties
- *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields
+ *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields, closingFieldsOf, notAuto
  *   plugin-values.ts                 externalToAcb, acbToExternal, moneyNotWholeYen, moneyPropertiesNotWholeYen
  */
 export {
@@ -116,7 +116,8 @@ export {
   newMappingProblems, parsePluginMapping,
   type ExternalPropertyInfo, type MappingField, type MappingObject, type PluginMapping,
 } from './plugin-mapping'
-export { approverFor, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy } from './plugin-policies'
+export { approverFor, closingFieldsOf, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, notAuto } from './plugin-policies'
+export type { PolicyPlugin, WriteValues } from './plugin-policies'
 export { acbToExternal, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, type AcbValue, type ExternalProperties } from './plugin-values'
 export { companyExtensionConflicts, withCompanyChoices } from './plugin-type-upgrade'
 export { PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath } from './plugin-package-paths'
