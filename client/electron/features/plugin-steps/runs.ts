@@ -11,6 +11,10 @@
 // screen see the record and lists the run as the person's (asked again before an answer or a stop, and at least every
 // RECHECK_MS while events are read). The AI never answers its own question: an answer reaches it only through the
 // open choice prompt, which a person's press closes (the chat's card, or `runs.answer` from the screen).
+// What the screen reads: the tools' fixed words, never their input or output; the question and its choices are the
+// AI's own words (the contract's `ask`), shown only to the run's person, and a step that reads mail is sealed (its
+// question stays in the chat). An answer from the screen is the plugin's screen's: it reaches the AI as the chat
+// card's would, and the consultation keeps it.
 // Nothing of a call is logged but ids and codes.
 
 import { randomUUID } from 'crypto'
@@ -45,8 +49,11 @@ export const RUN_WORDS = {
 
 /** A question the screen shows: one question of one pick, at most this many choices (the contract's `ask` takes 8). */
 const MAX_SCREEN_CHOICES = 8
-/** A run's events kept (the contract answers up to 500 at once). */
-const MAX_EVENTS = 500
+/** A run's activity lines kept; its question, answer, stop and end are always kept (the contract answers up to 500 at once). */
+const MAX_ACTIVITY = 400
+const MAX_EVENTS_ANSWERED = 500
+/** A turn's end is "done" only after this, so a failure the tab reports just after the turn ends is said instead. */
+export const DONE_GRACE_MS = 3_000
 /** Runs kept on this PC (the oldest ended ones go first). */
 const MAX_RUNS = 30
 /** Events are read every 2–3 s; the door is asked again at most this often for them (always before an answer or a stop). */
@@ -122,7 +129,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
   }
 
   function write(run: Run, event: { kind: RunEvent['kind'] } & Record<string, unknown>): void {
-    if (run.events.length >= MAX_EVENTS) return
+    if (event.kind === 'activity' && run.events.filter(e => e.kind === 'activity').length >= MAX_ACTIVITY) return
     run.events.push({ ...event, seq: run.events.length + 1, at: new Date(now()).toISOString(), runId: run.runId } as RunEvent)
   }
   function end(run: Run, kind: 'run_done' | 'run_failed', text: string): void {
@@ -134,7 +141,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
   function keepFew(): void {
     for (const [id, run] of runs) {
       if (runs.size <= MAX_RUNS) return
-      if (run.state === 'ended') runs.delete(id)
+      if (!going(run)) runs.delete(id)
     }
   }
 
@@ -183,6 +190,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     const text = await deps.readProcedure(companyId, pin, s.procedure).catch(() => null)
     if (text === null) return forget(fail(BRIDGE_ERROR.notAvailable, RUN_WORDS.noProcedure))
     if (!sameAccount(account, deps.account()) || runs.get(run.runId) !== run) return forget(refused())
+    // Stopped from the screen while the door was asked: nothing is opened.
+    if (run.state !== 'running') return answer({ runId: run.runId, reused: false })
     run.sealed = readsMail(s.connectorRoles)
     const message = pluginStepPersonMessage({ label, recordId, procedure: text, source: pin.source, deliverableFolder: stepDeliverableFolder({ step, label, deliverableFolder: s.deliverableFolder }) })
     write(run, { kind: 'run_started', record: { id: recordId }, step: { name: step, label: label.slice(0, 60) } })
@@ -211,7 +220,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     if (run.startId === null) end(run, 'run_failed', RUN_WORDS.notStarted)
     else {
       later(CLAIM_WAIT_MS, () => {
-        if (run.conversationId !== null || run.state === 'ended') return
+        if (run.conversationId !== null || run.state !== 'running') return
         if (run.startId) deps.hidden.cancel(run.startId)
         end(run, 'run_failed', RUN_WORDS.notStarted)
       })
@@ -245,6 +254,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     const out = run.events.filter(e => e.seq > (a.after as number))
       .map(e => runEventForScreen(e, { version, sealed: run.sealed }))
       .filter((e): e is RunEvent => e !== null)
+      .slice(0, MAX_EVENTS_ANSWERED)
     return answer({ events: out, state: run.state, retryAfterMs: RETRY_AFTER_MS })
   }
 
@@ -300,7 +310,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     /** One of the AI's tool calls ended (the action log's event): what it did, in the tool's fixed words, for its run. */
     toolEvent(event: { conversationId?: string; tool: string; decision?: string }): void {
       const run = byConversation(event.conversationId)
-      if (!run || run.state !== 'running' || CHOICE_TOOLS.has(event.tool) || (event.decision !== undefined && event.decision.endsWith('denied'))) return
+      if (!run || run.state !== 'running' || CHOICE_TOOLS.has(event.tool) || (event.decision !== undefined && (event.decision.endsWith('denied') || event.decision === 'stopped'))) return
       write(run, { kind: 'activity', text: toolLineOf(event.tool, {}).label.slice(0, 200) })
     },
 
@@ -342,15 +352,18 @@ export function createPluginRuns(deps: PluginRunsDeps) {
       // Not answered: stopped here, before the AI hears it.
       run.state = 'stopped'
       write(run, { kind: 'run_stopped', text: RUN_WORDS.unanswered })
-      log.info('[plugin-runs] a question went unanswered', { run: logId(run.runId), reason: logCode('cancelled' in response ? response.reason ?? 'cancelled' : 'other') })
-      deps.stopTurn(conversationId)
+      const reason = 'cancelled' in response ? response.reason ?? 'cancelled' : 'other'
+      log.info('[plugin-runs] a question went unanswered', { run: logId(run.runId), reason: logCode(reason) })
+      // Its turn stopped already (from the chat, or quitting): nothing more to stop.
+      if (reason !== 'aborted') deps.stopTurn(conversationId)
       return response
     },
 
-    /** A turn of a consultation ended: a run still going there is done. */
+    /** A turn of a consultation ended: a run still going there is done (unless its tab says it failed just after). */
     turnEnded(conversationId: string): void {
       const run = byConversation(conversationId)
-      if (run && run.state === 'running') end(run, 'run_done', RUN_WORDS.done)
+      if (!run || run.state !== 'running') return
+      later(DONE_GRACE_MS, () => { if (run.state === 'running') end(run, 'run_done', RUN_WORDS.done) })
     },
   }
 }

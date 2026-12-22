@@ -558,6 +558,20 @@ test('a claim that waits holds the start: a second claim meanwhile is refused, a
   assert.equal(await forgotten, null)
 })
 
+test('a tab closed while its claim waits ends the start once the claim is over, and sends nothing', async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  const starts = registerHiddenStarts(ipc as never, { send: () => true, fromMainWindow: () => true, inOwnWindow: () => false, newId: () => 's1' })
+  let release: (v: string | null) => void = () => {}
+  const told: string[] = []
+  const id = starts.start({ companyId: 'co1', title: 't', claim: () => new Promise(r => { release = r }), status: () => {}, closed: () => told.push('closed') })!
+  const claiming = handlers.get('chat:hiddenClaim')!({}, id, 'conv-1')
+  assert.equal(handlers.get('chat:hiddenStatus')!({}, id, 'closed'), true)
+  release('go')
+  assert.equal(await claiming, null)
+  assert.deepEqual(told, ['closed'])
+})
+
 test('only where とまり is shown: otherwise the tool writes and starts nothing', async () => {
   const w = world()
   let shown = false

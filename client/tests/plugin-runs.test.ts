@@ -15,7 +15,7 @@ const DEAL = 'deal-00000001'
 const PIN = { source: 'plugin', pluginId: 'sales-desk', version: '1.0.0', fingerprint: 'a'.repeat(64) }
 const REFUSED = { ok: false, error: { code: 'PLUGIN_BRIDGE_REFUSED', message: 'この画面からはできない操作です' } }
 
-function world(opts: { roles?: string[]; bind?: boolean } = {}) {
+function world(opts: { roles?: string[]; bind?: boolean | (() => Promise<boolean>); door?: () => Promise<void> } = {}) {
   let t = 1_000_000
   let n = 0
   let account: RunAccount | null = { userId: 'u1', generation: 1 }
@@ -31,12 +31,13 @@ function world(opts: { roles?: string[]; bind?: boolean } = {}) {
   const deps: PluginRunsDeps = {
     door: async (_co, _plugin, op, args): Promise<PluginBridgeAnswer> => {
       doorCalls.push(op)
+      if (op === 'runs.start') await opts.door?.()
       if (!doorSees) return REFUSED as PluginBridgeAnswer
       if (op === 'runs.list') return { ok: true, data: { runs: listed } }
       return { ok: true, data: { step: { name: args.step, label: '提案書を作る', procedure: 'steps/proposal.md', connectorRoles: opts.roles ?? ['records.read'] }, pin: PIN } }
     },
     readProcedure: async () => '手順書の本文',
-    bind: async () => opts.bind ?? true,
+    bind: async () => (typeof opts.bind === 'function' ? opts.bind() : opts.bind ?? true),
     hidden: {
       start: owner => { owners.push(owner); return `start-${owners.length}` },
       cancel: id => { cancelled.push(id) },
@@ -59,6 +60,7 @@ function world(opts: { roles?: string[]; bind?: boolean } = {}) {
   const call = (op: string, args: unknown, plugin = PLUGIN, co = CO) => runs.handle(co, plugin, op, args)!
   return {
     runs, call, owners, doorCalls, stopped, cancelled, later,
+    runLater: () => { for (const fn of later.splice(0)) fn() },
     signIn: (a: RunAccount | null) => { account = a },
     tick: (ms: number) => { t += ms },
     list: (l: typeof listed) => { listed = l },
@@ -105,6 +107,7 @@ test('a run from the screen: its tools in fixed words, the question, the person\
   // The AI hears the person's pick, as the chat's card would give it.
   assert.deepEqual(await asked, { choices: [{ selected: ['値引きあり'] }] })
   w.runs.turnEnded('conv-1')
+  w.runLater()
   seen = await eventsOf(w, runId)
   assert.equal(seen.state, 'ended')
   assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'activity', 'ask', 'answered', 'run_done'])
@@ -204,6 +207,9 @@ test('stopped from the screen: before its consultation began nothing is sent; on
   assert.deepEqual(await w.call('runs.stop', { runId }), { ok: true, data: { stopped: true } })
   assert.deepEqual(w.cancelled, ['start-1'])
   assert.equal(await w.owners[0].claim('conv-1'), null)
+  // The wait for its consultation running out later does not turn the stop into a failure.
+  w.runLater()
+  assert.equal((await eventsOf(w, runId)).state, 'stopped')
   const w2 = world()
   const { runId: r2 } = await started(w2, 'conv-9')
   assert.deepEqual(await w2.call('runs.stop', { runId: r2 }), { ok: true, data: { stopped: true } })
@@ -220,4 +226,52 @@ test('a consultation that cannot be bound to its step sends nothing and the run 
   const seen = await eventsOf(w, runId)
   assert.equal(seen.state, 'ended')
   assert.equal(seen.events.at(-1)!.kind, 'run_failed')
+})
+
+test('a turn that ended and failed just after is said as failed, never 「終わりました」', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  w.runs.turnEnded('conv-1')
+  w.owners[0].status({ state: 'failed' })
+  w.runLater()
+  const seen = await eventsOf(w, runId)
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'run_failed'])
+})
+
+test('stopped while the door was asked: no consultation is opened, and it stays stopped (not failed)', async () => {
+  let go: () => void = () => {}
+  const w = world({ door: () => new Promise<void>(r => { go = r }) })
+  const starting = w.call('runs.start', { recordId: DEAL, step: 'prepare_proposal', requestId: 'req-00000001' })
+  await new Promise(r => setImmediate(r))
+  const listed = await w.call('runs.list', { recordId: DEAL })
+  const runId = (listed as { data: { runs: Array<{ runId: string }> } }).data.runs[0].runId
+  assert.deepEqual(await w.call('runs.stop', { runId }), { ok: true, data: { stopped: true } })
+  go()
+  assert.equal((await starting).ok, true)
+  assert.equal(w.owners.length, 0)
+  w.runLater()
+  const seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'stopped')
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_stopped'])
+})
+
+test('signed out while its consultation was bound: nothing is sent', async () => {
+  let bound: (v: boolean) => void = () => {}
+  const w = world({ bind: () => new Promise<boolean>(r => { bound = r }) })
+  await w.call('runs.start', { recordId: DEAL, step: 'prepare_proposal', requestId: 'req-00000001' })
+  const claiming = w.owners[0].claim('conv-1')
+  await new Promise(r => setImmediate(r))
+  w.signIn({ userId: 'u2', generation: 2 })
+  bound(true)
+  assert.equal(await claiming, null)
+})
+
+test("a busy AI's many lines never crowd out its question or the end", async () => {
+  const w = world()
+  const { runId } = await started(w)
+  for (let i = 0; i < 600; i++) w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed' })
+  void w.ask('conv-1', QUESTION)
+  const seen = await eventsOf(w, runId)
+  assert.ok(seen.events.length <= 500)
+  assert.equal(seen.events.at(-1)!.kind, 'ask')
 })
