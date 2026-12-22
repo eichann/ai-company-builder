@@ -89,6 +89,7 @@ const READ_AFTER_AWAIT: Record<string, string> = {
 const RIGHTS_ASKED_LATER: Record<string, string> = {
   'services/plugins/plugin-import.ts': 'recordContacts hands back mayStill (the connector\'s read scope and the record)',
   'services/mail/outbound-mail.ts': 'collect asks every source\'s still after the last await; the calendar\'s is minutes.ts attendsNow',
+  'services/operations/mail-tools.ts': 'messages / thread ask the record\'s counterparts right (still) and the caller (stillNow) after the reader\'s last await, before anything leaves',
 }
 
 /**
