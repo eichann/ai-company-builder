@@ -9,6 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test, expect, type Page } from '@playwright/test'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
+import { APP_UI_VERSION } from '../../shared/plugin-bridge-ops'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'plugins', 'slots-sample')
@@ -99,7 +100,7 @@ test('the four slots show the plugin\'s screens where it declared them, and none
 })
 
 test('a plugin that needs a later app keeps its places, each saying that the app needs an update; no frame runs', async ({ page }) => {
-  await servePackage(page, text => text.replace('bridge: 1', 'bridge: 1\n  app: 2').replace(/( +- \{ type: program_plan, label: )構成(.*)/, '$&\n$1見積$2'))
+  await servePackage(page, text => text.replace('bridge: 1', `bridge: 1\n  app: ${APP_UI_VERSION + 1}`).replace(/( +- \{ type: program_plan, label: )構成(.*)/, '$&\n$1見積$2'))
   const state = await openPreview(page, 'plugin-slots')
   const says = 'この画面を使うには、ACB アプリの更新が要ります。'
   await expect(page.getByRole('region', { name: '構成' })).toContainText(says)
