@@ -46,6 +46,9 @@
 // 2026-12-23: 3.52 → 3.53 MiB (3,701,473 bytes; asked of the owner in PR #1510). main stood at 3,689,750 (1.2 KB under);
 // the inbox's AI-turn row (「始めました」→「Nか所直しました」, opening the plugin's screen at the record) adds ~1.7 KB at
 // start: it is drawn with the inbox's rows, which load at start.
+// Within the same 3.53 MiB: the consultation's marks on a plugin screen (係 C2, +2.1 KB at start: the chat's reading of a
+// mark and the per-frame store; asked in PR #1473). Loading the reading lazily did not help: the same module is already
+// at start through the bridge's argument check (shared/plugin-bridge-ops.ts). The 50 KB growth guard stays.
 //
 // Usage: node scripts/check-bundle-size.mjs [distDir] [--budget-mib N] [--base baseDistDir] [--max-growth-kb N]
 import fs from 'node:fs'

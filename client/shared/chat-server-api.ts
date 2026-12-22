@@ -61,6 +61,8 @@ export interface ChatRequestOptions {
    * Main checks it again and tells the AI only what the member reads now.
    */
   screenContext?: BridgeScreenContext
+  /** The plugin whose screen said it: main asks the server what that plugin reads before a mark goes back (screen-events.ts). */
+  screenVia?: { pluginId: string; version: string }
   /** 「返事の形」 of the consultation (reply-style.ts): only 'rich' is sent; absent = the plain reply. */
   replyStyle?: 'rich'
   modelId?: string
