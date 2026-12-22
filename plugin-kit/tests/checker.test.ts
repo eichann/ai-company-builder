@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { checkFolder, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { APP_UI_VERSION } from '../src/contract'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 
 const roots: string[] = []
@@ -132,11 +133,16 @@ test('ui-op: a screen calling an op the bridge does not have', () => {
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
 })
 
-test('ui-app: a number of the app itself is not written yet (an app in use shows no screen of it)', () => {
+test('ui-app: up to the app\'s own number is told (an older app shows no screen of it), a later one is an error', () => {
   assert.deepEqual(variant({}).findings.filter(f => f.rule === 'ui-app'), [])
-  assert.equal(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app').length, 1)
-  // No app has a later number yet.
-  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 2']] }).findings, 'ui-app').length, 1)
+  for (let n = 1; n <= APP_UI_VERSION; n++) {
+    const r = variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${n}`]] }).findings
+    assert.equal(errors(r, 'ui-app').length, 0, `app: ${n}`)
+    assert.equal(warnings(r, 'ui-app').length, 1, `app: ${n}`)
+  }
+  // 1 is the unwritten default: the way out is to leave it out.
+  assert.match(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app')[0].message, /消してください/)
+  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${APP_UI_VERSION + 1}`]] }).findings, 'ui-app').length, 1)
 })
 
 /** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */

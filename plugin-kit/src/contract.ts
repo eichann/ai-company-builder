@@ -46,7 +46,7 @@ export { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, PLUGIN
 export type { PluginBridgeOp } from '../../shared/types/plugin-bridge'
 export type { RecordSummary, RecordDetail, RecordLinkView, RecordQueryResult } from '../../shared/types/records'
 export { bridgeArgKeys, bridgeArgsProblem, bridgeArgsRefusal } from '../../shared/types/plugin-bridge-args'
-export { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
+export { APP_UI_VERSION, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
 export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'

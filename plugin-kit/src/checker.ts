@@ -20,6 +20,8 @@
  * - `ui-op`             a screen calling an op the bridge does not have, an action of the plugin's types
  *                       that is not `via: [… plugin …]`, or an operation whose use is not `via: plugin`
  *                       (every such call is refused by the server's gate).
+ * - `ui-file`           a page loading a file of its own package (`./acb-bridge.js`, a style) that is not there: the
+ *                       screen would stay blank, without a word.
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
  * - `ui-silent`         what the frame's sandbox ignores without a word to the person: printing, saving a file, the
@@ -37,10 +39,10 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, TYPE_LAYER_WORDS, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  APP_UI_VERSION, BRIDGE_OPS, TYPE_LAYER_WORDS, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
-import { basename } from 'node:path'
+import { basename, posix } from 'node:path'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
@@ -50,7 +52,7 @@ import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -480,8 +482,17 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
+  // The app's own part a screen needs (`ui.app`): up to the app's number (the one copy, client/shared/plugin-bridge-ops.ts),
+  // which the app reads to show the screen (screens.ts) and the server's runs.* ask for (RUNS_NEED_UI_APP). A later number
+  // is shown by no app; any number is not shown by an app from before it, so it is told until every member has a new one.
   if (manifest.ui && manifest.ui.app !== null) {
-    out.push({ rule: 'ui-app', severity: manifest.ui.app > 1 ? 'error' : 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app は、まだ書かないでください。今配られているアプリは、app と書いてある版（1 でも）の画面を出しません' })
+    const app = manifest.ui.app
+    out.push(app > APP_UI_VERSION
+      ? { rule: 'ui-app', severity: 'error', where: 'plugin.yaml: ui.app', message: `ui の app は ${APP_UI_VERSION} までです。${app} の画面を出せるアプリはまだありません` }
+      : app === 1
+        // 1 is what an unwritten app means, but an app from before `ui.app` shows no screen that writes it.
+        ? { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app: 1 は書かないのと同じです。書くと、古いアプリの人には画面が出ません。消してください' }
+        : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください` })
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
@@ -497,6 +508,14 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
       out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `外の場所を読み込もうとしています（${m[0].slice(0, 80)}）。画面は自分の包みのファイルしか読めません` })
     }
     if (isHtml) {
+      for (const m of text.matchAll(/<(?:script|link|img)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"'#?]+)/gi)) {
+        const ref = m[1].trim()
+        if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(ref)) continue
+        const target = posix.normalize(posix.join(posix.dirname(f.path), ref))
+        if (!pkg.files.some(g => g.path === target)) {
+          out.push({ rule: 'ui-file', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `画面が読む「${ref}」が包みにありません。画面は何も出ないまま止まります。部品なら acb-kit sync-parts で置いてください` })
+        }
+      }
       for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
         if (!/\bsrc\s*=/.test(m[1]) && m[2].trim() !== '') out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: 'html の中に直接書いたスクリプトは動きません（画面の決まり）。.js のファイルに分けてください' })
       }
