@@ -348,7 +348,9 @@ export function createOperationSending(
     input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, precheck: Precheck,
     how: { note: string; decision?: boolean; approvedBy: string | null }, expectedAccount?: string,
   ): Promise<Outcome<RunAnswer>> {
-    const unmet = () => deps.unmetRules(member.companyId, plugin, { object: op.object, recordId: null, asked: input.fields, written: input.properties, by: how.approvedBy === null ? actor : { kind: 'human' } })
+    // What is written grows by the correlation property below: the rules are asked again of all of it before sending.
+    let sent: Record<string, string> = input.properties
+    const unmet = () => deps.unmetRules(member.companyId, plugin, { object: op.object, recordId: null, asked: input.fields, written: sent, by: how.approvedBy === null ? actor : { kind: 'human' } })
     const refused = unmet()
     if (refused) return refused
     const account = await importer.verifyAccount(member.companyId, plugin, precheck)
@@ -359,7 +361,8 @@ export function createOperationSending(
       operation, accountId: account.accountId, object: op.object, externalId: null, recordId: null,
       fields: JSON.stringify(input.fields), written: '', previous: '{}', approvedBy: how.approvedBy,
     })
-    row0.written = JSON.stringify({ ...input.properties, [op.correlationProperty as string]: row0.id })
+    sent = { ...input.properties, [op.correlationProperty as string]: row0.id }
+    row0.written = JSON.stringify(sent)
     companyData.forCompany(member.companyId).plugins.insertOperation(row0)
     const settled = await sendCreate(member.companyId, plugin, row0, null, rulesNow(member.companyId, plugin, precheck, unmet), { note: how.note || undefined, decision: how.decision })
     const stopped = refusedByRules(settled, unmet)

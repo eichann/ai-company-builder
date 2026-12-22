@@ -20,7 +20,7 @@ import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
 import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import { placeFromMessageForAi, writtenPlaceOf, type AiPlacementFromMessage } from './ai-placement'
-import { rulesRefusal } from './type-rules'
+import { rulesRefusal, writerOk } from './type-rules'
 import type { ActorInput } from './types'
 import { checkValue, notOnCreate } from '../../../shared/core/record-values'
 import { provenance } from './values'
@@ -619,7 +619,8 @@ export function creating(ctx: EngineContext) {
         // what the caller holds in it.
         const gives = (f: string) => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy
         const refusal = runFenceRefusal(deps, member, actor) ?? held?.check()
-          ?? rulesRefusal(records, { type: def.name, before: null, after: fields, by: actor, gives })
+          ?? rulesRefusal(records, { type: def.name, before: null, after: fields, by: actor, gives, roleLabel: r => ctx.roles()?.labelOnType(member.companyId, def.name, r) ?? null,
+            writerOks: writerOk(ctx, member, actor, null, { type: def.name, id: null, place: folder ?? '' }) })
         if (refusal) return refusal
         records.upsert({
           id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,

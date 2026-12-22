@@ -12,6 +12,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { applyRecordChanges, currentTypes, ensureCoreTypes } from '../../src/services/record-index'
 import { createExternalRecordWriter, createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
+import { writerOk } from '../../src/services/record-engine/type-rules'
 import type { Member } from '../../src/services/access'
 import { storeBusinessTypes, businessTypePlan } from '../../src/services/plugins/plugin-service-common'
 import { parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
@@ -30,7 +31,7 @@ fields:
 states: [open]
 initial: open
 actions:
-  move:  { label: 確度を変える, who: [anyone, ai], args: { probability: choice, next_step: text }, optional: [probability, next_step] }
+  move:  { label: 確度を変える, who: [anyone, ai], via: [screen, plugin], args: { probability: choice, next_step: text }, optional: [probability, next_step] }
   ask:   { label: 予算を聞いた, who: [anyone], args: { budget_known: boolean } }
   write: { label: メモを書く, who: [anyone], args: { memo: text } }
 ${rules}
@@ -176,5 +177,74 @@ describe('the rules in force are the plugin\'s', () => {
     expect(currentTypes(records()).get('deal')?.source).toBe('file')
     expect(businessTypePlan(source, CO, { deal: typeOf(2, '') }).conflicts).toEqual([])
     expect(businessTypePlan(source, CO, { deal: typeOf(2) }).conflicts.join()).toContain('決まり（rules）')
+  })
+})
+
+describe('a write that needs someone\'s OK (ok_by)', () => {
+  const OK = `rules:
+  high_needs_ok:
+    when: { probability: p80 }
+    ok_by: role:sales_manager
+    say: 確度80%には、営業の責任者の OK が要ります`
+  beforeEach(() => {
+    expect(store(typeOf(2, OK))).toEqual([])
+    engine.useRoles({ holdsOnRecord: () => false, labelOnType: (_c, type, role) => (type === 'deal' && role === 'sales_manager' ? '営業の責任者' : null) })
+  })
+
+  it('an action into `when` is refused naming who must say OK, by every entrance alike; nothing is written', async () => {
+    const id = made({ probability: 'p30' })
+    const before = now(id)
+    for (const by of [PERSON, AI]) {
+      expect(await act(id, 'move', { probability: 'p80' }, by)).toMatchObject({ ok: false, body: {
+        code: 'RULE_NOT_MET', unmet: [{ rule: 'high_needs_ok', missing: [], ok: { by: 'role:sales_manager', label: '営業の責任者' } }],
+        error: expect.stringContaining('営業の責任者の OK が要ります'),
+      } })
+    }
+    expect(now(id)).toEqual(before)
+    expect(make({ probability: 'p80' })).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    const outside = createExternalRecordWriter(deps)
+    expect(outside.unmetRules(CO, { type: 'deal', recordId: id, fields: { probability: 'p80' }, by: PERSON, gives: () => true })).toMatchObject({ body: { code: 'RULE_NOT_MET' } })
+  })
+
+  it('the one ok_by names makes the change themselves: their own write is their OK, never their AI\'s nor someone else\'s', async () => {
+    const id = made({ probability: 'p30' })
+    engine.useRoles({ holdsOnRecord: (_c, _t, _r, role, userId) => role === 'sales_manager' && userId === 'u-alice', labelOnType: () => '営業の責任者' })
+    expect(await act(id, 'move', { probability: 'p80' }, AI)).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    // The same person through a business plugin's screen: the screen may write without their press, so it is not their OK.
+    const onScreen = { kind: 'human' as const, via: { plugin: 'sample-sales', version: '0.1.0' } }
+    expect(await engine.act(alice, onScreen, id, 'move', { expectedVersion: now(id).version, args: { probability: 'p80' } })).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    expect((await act(id, 'move', { probability: 'p80' })).ok).toBe(true)
+    engine.useRoles({ holdsOnRecord: () => false, labelOnType: () => '営業の責任者' })
+    expect((await act(id, 'move', { probability: 'p30' })).ok).toBe(true)
+    expect(await act(id, 'move', { probability: 'p80' })).toMatchObject({ ok: false, body: { error: expect.stringContaining('いまはこの画面から頼めないので、営業の責任者の人に直してもらってください') } })
+    const owner: Member = { companyId: CO, userId: 'u-owner', role: 'owner' }
+    expect((await engine.act(owner, PERSON, id, 'move', { expectedVersion: now(id).version, args: { probability: 'p80' } })).ok).toBe(true)
+  })
+
+  it('a record already there may have its other fields changed, and leave `when`', async () => {
+    const id = made({ probability: 'p30' })
+    conn.prepare('UPDATE record_state SET fields = ? WHERE record_id = ?').run(JSON.stringify({ probability: 'p80' }), id)
+    expect((await act(id, 'write', { memo: '見本のメモ' })).ok).toBe(true)
+    expect((await act(id, 'move', { probability: 'p30' })).ok).toBe(true)
+  })
+})
+
+describe('who gives their OK by writing it themselves (writerOk)', () => {
+  const ctx = (manages: string[], holds: boolean) => ({
+    deps: { managedFolders: () => manages } as never,
+    roles: () => ({ holdsOnRecord: () => holds, labelOnType: () => null }),
+  })
+  const bob = { companyId: CO, userId: 'u-bob', role: 'member' }
+  const row = { type: 'deal', id: 'deal-0000000000000001', place: '営業部/案件' }
+  it('a manager of the record\'s department for dept_manager, a holder for the role, an owner or admin for any; a person as themselves only', () => {
+    expect(writerOk(ctx(['営業部'], false), bob, PERSON, null, row)('dept_manager')).toBe(true)
+    expect(writerOk(ctx(['総務部'], false), bob, PERSON, null, row)('dept_manager')).toBe(false)
+    expect(writerOk(ctx([], true), bob, PERSON, null, row)('role:sales_manager')).toBe(true)
+    expect(writerOk(ctx([], true), bob, PERSON, null, { ...row, id: null })('role:sales_manager')).toBe(false)
+    expect(writerOk(ctx([], false), bob, PERSON, null, row)('admin')).toBe(false)
+    expect(writerOk(ctx([], false), { ...bob, role: 'admin' }, PERSON, null, row)('role:sales_manager')).toBe(true)
+    expect(writerOk(ctx(['営業部'], true), { ...bob, role: 'owner' }, AI, null, row)('dept_manager')).toBe(false)
+    expect(writerOk(ctx(['営業部'], true), bob, PERSON, 'u-absent', row)('role:sales_manager')).toBe(false)
+    expect(writerOk(ctx(['営業部'], true), { ...bob, role: 'owner' }, { kind: 'human', via: { plugin: 'sample-sales', version: '0.1.0' } }, null, row)('dept_manager')).toBe(false)
   })
 })
