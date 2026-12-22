@@ -8,6 +8,10 @@
  *     when: { probability: { in: [p70, p80, p90] } }
  *     need: { budget_known: true, next_step: { filled: true } }
  *     say: 70%以上にするには、予算と次の一歩を確かめてください
+ *   high_needs_ok:
+ *     when: { confidence: a }
+ *     ok_by: role:sales_manager
+ *     say: 確度を A にするには、営業の責任者の OK が要ります
  * ```
  *
  * - `when` and `need` compare the record's server fields with values written here (comparisons.ts), all of which must
@@ -15,6 +19,9 @@
  * - An empty field of `when` while another of its fields matches leaves the rule undecided: that counts as not met, and
  *   the empty field is what is missing. With every field of `when` empty, or one that does not match, the rule does not
  *   speak.
+ * - `ok_by` (who must say OK: a role the plugin declares `role:<name>`, `dept_manager` or `admin`): a write that changes
+ *   a field of `when` so that all of `when` holds needs that OK, whatever `need` says (a rule may have `ok_by` without
+ *   `need`). Leaving the values as they were, or changing other fields, needs none.
  * - A write is refused for what it breaks, never for what was already so: a record of before the rule can still have
  *   its other fields changed, and be put right one field at a time. Choosing a value of `when` again, or filling the
  *   last one that kept the rule undecided, is judged whole.
@@ -32,6 +39,8 @@ export interface TypeRule {
   need: RuleNeed[]
   /** What the person reads when the rule is not met: what to do, in the company's words. */
   say: string
+  /** Who must say OK to a write into `when` (`role:<name>`, `dept_manager`, `admin`); absent: no OK. */
+  okBy?: string
 }
 
 export const TYPE_RULES_MAX = 20
@@ -48,7 +57,23 @@ export interface RuleGap {
   /** What the field must meet (for `undecided`: any value; the rule is judged again with it). */
   want: Array<Omit<RuleNeed, 'field'>>
 }
-export interface BrokenRule { rule: string; say: string; missing: RuleGap[] }
+export interface BrokenRule {
+  rule: string
+  say: string
+  missing: RuleGap[]
+  /** The OK this write needs (`ok_by`), not given. */
+  ok?: string
+}
+
+/** What `ok_by` may name: a role the plugin declares, or one of the core's. */
+export const OK_BY_RE = /^(role:[a-z][a-z0-9_]{0,39}|dept_manager|admin)$/
+
+const CORE_OK_LABELS: Record<string, string> = { dept_manager: '部署の管理役', admin: '管理者' }
+/** Who `ok_by` names, as the company reads it: a role by the label its plugin declares (`roleLabel`), else 「担当の役割」. */
+export function okByLabel(by: string, roleLabel: (role: string) => string | null): string {
+  if (own(CORE_OK_LABELS, by)) return CORE_OK_LABELS[by]
+  return (by.startsWith('role:') ? roleLabel(by.slice('role:'.length)) : null) ?? '担当の役割'
+}
 
 type Values = Readonly<Record<string, unknown>>
 type RuledType = { fields: Record<string, FieldDef>; rules?: Record<string, TypeRule> }
@@ -108,15 +133,18 @@ export function parseTypeRules(raw: YamlValue | undefined, fields: Record<string
     const where = `決まり「${name}」`
     if (!RULE_NAME_RE.test(name)) { err(`${where}の名前は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(r)) { err(`${where}は { when, need, say } の形で書いてください`); continue }
-    const keys = ['when', 'need', 'say']
+    const keys = ['when', 'need', 'say', 'ok_by']
     for (const k of Object.keys(r)) if (!keys.includes(k)) err(`${where}に知らない項目「${k}」があります`)
     const when = parseSide(where, 'when', r.when, fields, isDate, err) as RuleWhen[]
-    const need = parseSide(where, 'need', r.need, fields, isDate, err)
+    const okBy = r.ok_by === undefined ? undefined : typeof r.ok_by === 'string' && OK_BY_RE.test(r.ok_by) ? r.ok_by : null
+    if (okBy === null) err(`${where}の ok_by は role:<役割の名前>・dept_manager・admin のどれかで書いてください`)
+    // With `ok_by`, `need` may be left out (an OK alone).
+    const need = okBy && r.need === undefined ? [] : parseSide(where, 'need', r.need, fields, isDate, err)
     const both = unique(need.map(n => n.field)).filter(f => when.some(w => w.field === f))
     if (both.length > 0) err(`${where}: 「${both.join('」「')}」が when と need の両方にあります。どちらか一方に書いてください`)
     const say = typeof r.say === 'string' ? r.say.trim() : ''
     if (say === '' || say.length > RULE_SAY_MAX || !ONE_LINE.test(say)) err(`${where}に say（どうすればよいか。1行、${RULE_SAY_MAX} 文字まで）を書いてください`)
-    out[name] = { when, need, say }
+    out[name] = { when, need, say, ...(okBy ? { okBy } : {}) }
   }
   return out
 }
@@ -171,6 +199,30 @@ export function rulesBrokenBy(type: RuledType, before: Values | null, after: Val
   return unmetRules(type, after).filter(b => before === null || breaks(type, (type.rules as Record<string, TypeRule>)[b.rule], before, after))
 }
 
+/**
+ * The rules whose `ok_by` this write needs: it changes a field of `when` (or makes the record) and every comparison of
+ * `when` holds after it. A field of `when` left empty keeps the rule undecided (`gapsOf` says so), never an OK.
+ */
+export function okNeededBy(type: RuledType, before: Values | null, after: Values): Array<{ rule: string; by: string }> {
+  return Object.entries(type.rules ?? {}).flatMap(([rule, r]) => {
+    if (!r.okBy) return []
+    if (!r.when.every(w => holds(w, valueOf(after, w.field)))) return []
+    if (before !== null && r.when.every(w => valueOf(before, w.field) === valueOf(after, w.field))) return []
+    return [{ rule, by: r.okBy }]
+  })
+}
+
+/** What this write breaks or needs an OK for that it was not given (`okGiven`: the rules whose OK it carries). */
+export function rulesUnmetBy(type: RuledType, before: Values | null, after: Values, okGiven: ReadonlySet<string> = new Set()): BrokenRule[] {
+  const broken = new Map(rulesBrokenBy(type, before, after).map(b => [b.rule, b]))
+  for (const { rule, by } of okNeededBy(type, before, after)) {
+    if (okGiven.has(rule)) continue
+    const r = (type.rules as Record<string, TypeRule>)[rule]
+    broken.set(rule, { ...(broken.get(rule) ?? { rule, say: r.say, missing: [] }), ok: by })
+  }
+  return [...broken.values()]
+}
+
 const asList = (c: Omit<RuleNeed, 'field'>) => (c.op === 'eq' ? [c.value] : c.op === 'in' ? (c.value as Scalar[]) : null)
 /** Whether everything `a` lets through, `b` lets through too (false when it cannot be told). */
 function within(a: RuleNeed, b: RuleNeed): boolean {
@@ -187,7 +239,7 @@ export function loosenedRules(prev: Pick<RuledType, 'rules'>, next: Pick<RuledTy
     const after = own(next.rules ?? {}, rule)
     if (!after) return [{ rule, gone: true }]
     // A field of `when` gone too: empty, it kept the rule undecided, and so refused.
-    const same = before.need.every(n => after.need.some(m => within(m, n))) && after.when.every(w => before.when.some(b => within(b, w)))
+    const same = (before.okBy === undefined || before.okBy === after.okBy) && before.need.every(n => after.need.some(m => within(m, n))) && after.when.every(w => before.when.some(b => within(b, w)))
       && before.when.every(b => after.when.some(w => w.field === b.field))
     return same ? [] : [{ rule, gone: false }]
   })
@@ -215,7 +267,11 @@ export interface UnmetField extends RuleGap {
   /** The type's actions that set it. */
   actions: string[]
 }
-export interface UnmetRule extends Omit<BrokenRule, 'missing'> { missing: UnmetField[] }
+export interface UnmetRule extends Omit<BrokenRule, 'missing' | 'ok'> {
+  missing: UnmetField[]
+  /** The OK still needed: who (`ok_by`) and their name as the company reads it. */
+  ok?: { by: string; label: string }
+}
 export interface RuleRefusal { error: string; code: typeof RULE_NOT_MET; unmet: UnmetRule[] }
 
 /**
@@ -223,14 +279,26 @@ export interface RuleRefusal { error: string; code: typeof RULE_NOT_MET; unmet: 
  * `gives` is what the refused call may carry; to an AI it also says not to make the values up. In the order of the names:
  * a stored type does not keep the file's order.
  */
-export function ruleRefusal(type: RuledType & { actions: Record<string, { args: Record<string, unknown> }> }, broken: BrokenRule[], said: { gives: (field: string) => boolean; ai: boolean }): RuleRefusal {
-  const unmet = broken.map(b => ({
+export function ruleRefusal(
+  type: RuledType & { actions: Record<string, { args: Record<string, unknown> }> }, broken: BrokenRule[],
+  said: { gives: (field: string) => boolean; ai: boolean; okLabel?: (by: string) => string },
+): RuleRefusal {
+  const unmet = broken.map(({ ok, ...b }) => ({
     ...b,
+    ...(ok ? { ok: { by: ok, label: said.okLabel?.(ok) ?? ok } } : {}),
     missing: b.missing.map(m => ({ ...m, here: said.gives(m.field), actions: Object.entries(type.actions).filter(([, a]) => own(a.args, m.field) !== undefined).map(([n]) => n).sort() })),
   })).sort((a, b) => (a.rule < b.rule ? -1 : 1))
-  const words = unmet.map(b => `${b.say}（足りない欄: ${b.missing.map(m => m.label).join('・')}）`)
+  const words = unmet.map(b => `${b.say}（${[
+    ...(b.missing.length > 0 ? [`足りない欄: ${b.missing.map(m => m.label).join('・')}`] : []),
+    // No way to ask for it from here yet: the person it names makes the change themselves (their own write is their OK).
+    ...(b.ok ? [`${b.ok.label}の OK が要ります。いまはこの画面から頼めないので、${b.ok.label}の人に直してもらってください`] : []),
+  ].join('。')}）`)
+  const forAi = said.ai ? [
+    ...(unmet.some(b => b.missing.length > 0) ? ['分からない欄は推測で入れず、本人に確かめてください。'] : []),
+    ...(unmet.some(b => b.ok) ? ['OK は、決められた人が ACB の画面で出します。'] : []),
+  ] : []
   return {
-    error: [...words, ...(said.ai ? ['分からない欄は推測で入れず、本人に確かめてください。'] : [])].join('\n'),
+    error: [...words, ...forAi].join('\n'),
     code: RULE_NOT_MET, unmet,
   }
 }

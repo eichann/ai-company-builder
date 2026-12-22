@@ -3,10 +3,13 @@
  * told it breaks — everything missing at once, with the fields a screen can ask for.
  */
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { validatePluginPackage } from '../../shared/core/plugins'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { compareTypeDefinitions, parseTypeFile, storedTypeDefinition, type TypeDefinition } from '../../shared/core/record-types'
 import { SOURCE_FIELD_NAMES } from '../../src/services/source-fields'
-import { HIDDEN_FROM_SOME, loosenedRules, rulesBrokenBy, unmetRules } from '../../shared/core/type-rules'
+import { HIDDEN_FROM_SOME, loosenedRules, okByLabel, okNeededBy, ruleRefusal, rulesBrokenBy, rulesUnmetBy, unmetRules } from '../../shared/core/type-rules'
 
 const RULES = `rules:
   checked_first:
@@ -84,7 +87,7 @@ describe('how rules are written', () => {
     ['no when', one('{}', '{ budget_known: true }'), /when は「欄の名前: 値」の形で、1つは/],
     ['no need', one('{ probability: p80 }', '{}'), /need は「欄の名前: 値」の形で、1つは/],
     ['no words for the person', one('{ probability: p80 }', '{ budget_known: true }', 'say: ""'), /say（どうすればよいか/],
-    ['a key of another kind of rule', one('{ probability: p80 }', '{ budget_known: true }', 'say: 見本\n    ok_by: role:boss'), /知らない項目「ok_by」/],
+    ['a key of another kind of rule', one('{ probability: p80 }', '{ budget_known: true }', 'say: 見本\n    then: { notify: owner }'), /知らない項目「then」/],
   ])('refuses %s, naming it', (_what, rules, message) => {
     const r = read(rules)
     expect(r.ok ? '' : r.errors.join('\n')).toMatch(message)
@@ -167,10 +170,79 @@ describe('a rule changed by a newer definition', () => {
     expect(next('need: { quote_checked: true }', 'need: { quote_checked: true, seats: 3 }')).toEqual([])
     expect(next('500万円以上は、', '')).toEqual([])
     expect(next('next_step: { filled: true }', 'next_step: 見積もり')).toEqual([])
+    expect(next('need: { quote_checked: true }', 'need: { quote_checked: true }\n    ok_by: admin')).toEqual([])
   })
 
   it('is a change of the definition (a higher version), never a breaking one', () => {
     const c = compareTypeDefinitions(typeOf(''), deal)
     expect([c.breaking, c.changed, c.versionProblem !== null]).toEqual([[], true, true])
+  })
+})
+
+const OK_RULE = `rules:
+  high_needs_ok:
+    when: { probability: p80 }
+    ok_by: role:sales_manager
+    say: 確度80%には、責任者の OK が要ります
+  checked:
+    when: { probability: p70 }
+    need: { next_step: { filled: true } }
+    ok_by: dept_manager
+    say: 70%には次の一歩と、部署の管理役の OK が要ります`
+
+describe('a rule that needs someone\'s OK (ok_by)', () => {
+  it('is written as a role, dept_manager or admin; need may be left out then, and anything else is refused', () => {
+    expect(typeOf(OK_RULE).rules!.high_needs_ok).toMatchObject({ okBy: 'role:sales_manager', need: [] })
+    for (const bad of ['role:Manager', 'manager', 'self', '3']) {
+      expect(read(OK_RULE.replace('role:sales_manager', bad)).ok ? [] : (read(OK_RULE.replace('role:sales_manager', bad)) as { errors: string[] }).errors).toContain(
+        '決まり「high_needs_ok」の ok_by は role:<役割の名前>・dept_manager・admin のどれかで書いてください')
+    }
+    expect(read(OK_RULE.replace('    ok_by: role:sales_manager\n', '')).ok).toBe(false)
+  })
+
+  it('is needed by a write that changes a field of `when` into it; not by one that leaves it, nor by other fields', () => {
+    const t = typeOf(OK_RULE)
+    expect(okNeededBy(t, { probability: 'p10' }, { probability: 'p80' })).toEqual([{ rule: 'high_needs_ok', by: 'role:sales_manager' }])
+    expect(okNeededBy(t, null, { probability: 'p80' })).toEqual([{ rule: 'high_needs_ok', by: 'role:sales_manager' }])
+    expect(okNeededBy(t, { probability: 'p80' }, { probability: 'p80', seats: 3 })).toEqual([])
+    expect(okNeededBy(t, { probability: 'p80' }, { probability: 'p10' })).toEqual([])
+    expect(okNeededBy(t, { probability: null }, { probability: null })).toEqual([])
+  })
+
+  it('is refused with who must say OK by their name, together with what is missing; an OK given counts only for its rule', () => {
+    const t = typeOf(OK_RULE)
+    const labels = (role: string) => (role === 'sales_manager' ? '営業の責任者' : null)
+    const refusal = (okGiven?: Set<string>) => ruleRefusal({ ...t, actions: {} }, rulesUnmetBy(t, { probability: 'p10' }, { probability: 'p70' }, okGiven), {
+      gives: () => true, ai: true, okLabel: by => okByLabel(by, labels),
+    })
+    const r = refusal()
+    expect(r.unmet).toEqual([expect.objectContaining({ rule: 'checked', ok: { by: 'dept_manager', label: '部署の管理役' }, missing: [expect.objectContaining({ field: 'next_step' })] })])
+    expect(r.error).toBe('70%には次の一歩と、部署の管理役の OK が要ります（足りない欄: 次の一歩。部署の管理役の OK が要ります。いまはこの画面から頼めないので、部署の管理役の人に直してもらってください）\n分からない欄は推測で入れず、本人に確かめてください。\nOK は、決められた人が ACB の画面で出します。')
+    expect(refusal(new Set(['checked'])).unmet).toEqual([expect.not.objectContaining({ ok: expect.anything() })])
+    expect(rulesUnmetBy(t, { probability: 'p10' }, { probability: 'p80' }, new Set(['checked']))).toEqual([expect.objectContaining({ rule: 'high_needs_ok', ok: 'role:sales_manager', missing: [] })])
+    expect(rulesUnmetBy(t, { probability: 'p10' }, { probability: 'p80' }, new Set(['high_needs_ok']))).toEqual([])
+    expect(okByLabel('role:sales_manager', labels)).toBe('営業の責任者')
+    expect(okByLabel('role:gone', labels)).toBe('担当の役割')
+  })
+
+  it('taking ok_by away, or naming another, may stop less', () => {
+    expect(loosenedRules(typeOf(OK_RULE), typeOf(OK_RULE.replace('    ok_by: role:sales_manager\n', '    need: { seats: { gte: 1 } }\n')))).toEqual([{ rule: 'high_needs_ok', gone: false }])
+    expect(loosenedRules(typeOf(OK_RULE), typeOf(OK_RULE.replace('role:sales_manager', 'dept_manager')))).toEqual([{ rule: 'high_needs_ok', gone: false }])
+    expect(loosenedRules(typeOf(OK_RULE), typeOf(OK_RULE))).toEqual([])
+  })
+})
+
+describe('a package whose rule names who must say OK', () => {
+  it('names a role the plugin declares', () => {
+    const FLOW = join(__dirname, '../fixtures/plugins/sample-flow')
+    const deal = readFileSync(join(FLOW, 'types/deal.md'), 'utf8').replace(/\nfinal: \[won, lost\]\n---/, '\nfinal: [won, lost]\nrules:\n  big:\n    when: { stage: final }\n    ok_by: role:ROLE\n    say: 最終には責任者の OK が要ります\n---')
+    const pkg = (role: string) => validatePluginPackage({
+      manifest: readFileSync(join(FLOW, 'plugin.yaml'), 'utf8'), typeRules: true,
+      types: { deal: deal.replace('ROLE', role), customer: readFileSync(join(FLOW, 'types/customer.md'), 'utf8') },
+      steps: { 'steps/proposal.md': readFileSync(join(FLOW, 'steps/proposal.md'), 'utf8'), 'steps/read-minutes.md': readFileSync(join(FLOW, 'steps/read-minutes.md'), 'utf8') },
+      ui: ['ui/index.html', 'ui/deal.html'],
+    })
+    expect(pkg('sales_manager').ok).toBe(true)
+    expect(pkg('nobody')).toMatchObject({ ok: false, errors: expect.arrayContaining(['型「deal」の決まり「big」の ok_by「role:nobody」は、このプラグインの roles にない役割です']) })
   })
 })
