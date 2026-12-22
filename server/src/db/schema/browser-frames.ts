@@ -533,6 +533,21 @@ export function migrateBrowserRequests(conn: Database.Database): void {
     BEGIN
       SELECT RAISE(ABORT, 'a page only moves forward');
     END;
+    -- Which application's page a frames write was (one row per write, kept as made): the report of the write moves the page.
+    CREATE TABLE IF NOT EXISTS browser_request_writes (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      request_id TEXT NOT NULL,
+      page INTEGER NOT NULL CHECK (page BETWEEN 1 AND 8),
+      PRIMARY KEY (company_id, run_id, seq),
+      UNIQUE (company_id, request_id, page),
+      FOREIGN KEY (company_id, request_id) REFERENCES browser_requests(company_id, id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_request_writes_fixed BEFORE UPDATE ON browser_request_writes
+    BEGIN
+      SELECT RAISE(ABORT, 'an application page write is kept as made');
+    END;
     CREATE TRIGGER IF NOT EXISTS browser_requests_no_delete BEFORE DELETE ON browser_requests
       WHEN EXISTS (SELECT 1 FROM companies WHERE id = OLD.company_id)
     BEGIN
