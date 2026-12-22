@@ -160,6 +160,8 @@ contract.invoke docView:reload
 contract.invoke docView:review
 contract.invoke docView:setBounds
 contract.invoke docView:setZoom
+contract.invoke documents:rewriteParagraph
+contract.invoke documents:undoParagraph
 contract.invoke editor:backupBeforeOverwrite
 contract.invoke editor:backupEdits
 contract.invoke editor:saveImage
@@ -845,6 +847,7 @@ contract.type ElectronAPI.retryJobOccurrence = retryJobOccurrence: Invoke<'jobs:
 contract.type ElectronAPI.retryTaskRun = retryTaskRun: Invoke<'tasks:retryRun'>
 contract.type ElectronAPI.reviseJobCandidate = reviseJobCandidate: Invoke<'jobProposals:revise'>
 contract.type ElectronAPI.rewatchJob = rewatchJob: Invoke<'jobs:rewatch'>
+contract.type ElectronAPI.rewriteParagraph = rewriteParagraph: Invoke<'documents:rewriteParagraph'>
 contract.type ElectronAPI.runBrowserPlan = runBrowserPlan: Invoke<'browserPlans:run'>
 contract.type ElectronAPI.runBrowserWrite = runBrowserWrite: Invoke<'browserLines:runWrite'>
 contract.type ElectronAPI.sameAsApproval = sameAsApproval: Invoke<'approvals:sameAs'>
@@ -913,6 +916,7 @@ contract.type ElectronAPI.toggleSkillNurturing = toggleSkillNurturing: Invoke<'s
 contract.type ElectronAPI.tomariCardAnswered = tomariCardAnswered: Invoke<'tomari:cardAnswered'>
 contract.type ElectronAPI.tomariClearAsked = tomariClearAsked: Invoke<'tomari:clearAsked'>
 contract.type ElectronAPI.undoContactFinish = undoContactFinish: Invoke<'inbox:undoContact'>
+contract.type ElectronAPI.undoParagraph = undoParagraph: Invoke<'documents:undoParagraph'>
 contract.type ElectronAPI.undoPluginOperation = undoPluginOperation: Invoke<'pluginOperations:undo'>
 contract.type ElectronAPI.undoTaskAction = undoTaskAction: Invoke<'tasks:undo'>
 contract.type ElectronAPI.unlinkFileFromTask = unlinkFileFromTask: Invoke<'tasks:unlinkFile'>
@@ -1201,6 +1205,8 @@ contract.type IpcInvokeChannels.'docView:reload' = 'docView:reload': { args: [vi
 contract.type IpcInvokeChannels.'docView:review' = 'docView:review': { args: [viewId: number, review: DocViewReview | null]; result: void }
 contract.type IpcInvokeChannels.'docView:setBounds' = 'docView:setBounds': { args: [viewId: number, bounds: DocViewBounds | null]; result: void }
 contract.type IpcInvokeChannels.'docView:setZoom' = 'docView:setZoom': { args: [viewId: number, factor: number]; result: void }
+contract.type IpcInvokeChannels.'documents:rewriteParagraph' = 'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
+contract.type IpcInvokeChannels.'documents:undoParagraph' = 'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
 contract.type IpcInvokeChannels.'editor:backupBeforeOverwrite' = 'editor:backupBeforeOverwrite': { args: [rootPath: string, filePath: string]; result: EditorBackupResult }
 contract.type IpcInvokeChannels.'editor:backupEdits' = 'editor:backupEdits': { args: [rootPath: string, filePath: string, content: string, reason?: EditorEditsReason]; result: EditorBackupResult }
 contract.type IpcInvokeChannels.'editor:saveImage' = 'editor:saveImage': { args: [documentPath: string, bytes: ArrayBuffer]; result: DocumentImageResult }
@@ -1660,6 +1666,8 @@ main.handle docView:reload @ features/doc-frames/ipc.ts (viewId)
 main.handle docView:review @ features/doc-frames/ipc.ts (viewId, review)
 main.handle docView:setBounds @ features/doc-frames/ipc.ts (viewId, bounds)
 main.handle docView:setZoom @ features/doc-frames/ipc.ts (viewId, factor)
+main.handle documents:rewriteParagraph @ features/plugins/paragraph-rewrites.ts (companyId, cardId)
+main.handle documents:undoParagraph @ features/plugins/paragraph-rewrites.ts (companyId, cardId)
 main.handle editor:backupBeforeOverwrite @ features/fs/ipc.ts (rootPath: string, filePath: string)
 main.handle editor:backupEdits @ features/fs/ipc.ts (rootPath: string, filePath: string, content: string, reason?: unknown)
 main.handle editor:saveImage @ features/fs/ipc.ts (documentPath: string, bytes: unknown)
@@ -2608,6 +2616,8 @@ preload reviseJobCandidate -> invoke jobProposals:revise($0, $1, $2, $3)
 preload reviseJobCandidate : (companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput) => Promise<JobCandidateReviseResult>
 preload rewatchJob -> invoke jobs:rewatch($0, $1, $2, $3)
 preload rewatchJob : (companyId: string, jobId: string, version: number, recordId: string) => Promise<JobActionResult>
+preload rewriteParagraph -> invoke documents:rewriteParagraph($0, $1)
+preload rewriteParagraph : (companyId: string, cardId: string) => Promise<ParagraphRewriteOutcome>
 preload runBrowserPlan -> invoke browserPlans:run($0, $1, $2)
 preload runBrowserPlan : (companyId: string, planId: string, contentHash: string) => Promise<BrowserPlanRunAnswer>
 preload runBrowserWrite -> invoke browserLines:runWrite($0, $1, $2)
@@ -2744,6 +2754,8 @@ preload tomariClearAsked -> invoke tomari:clearAsked($0, $1)
 preload tomariClearAsked : (companyId: string, requestId: string) => Promise<boolean>
 preload undoContactFinish -> invoke inbox:undoContact($0, $1, $2)
 preload undoContactFinish : (companyId: string, interactionId: string, input: ContactUndoRequest) => Promise<ContactUndoAnswer>
+preload undoParagraph -> invoke documents:undoParagraph($0, $1)
+preload undoParagraph : (companyId: string, cardId: string) => Promise<ParagraphRewriteOutcome>
 preload undoPluginOperation -> invoke pluginOperations:undo($0, $1, $2, $3)
 preload undoPluginOperation : (companyId: string, pluginId: string, operationId: string, conversationId?: string | undefined) => Promise<PluginOperationResult>
 preload undoTaskAction -> invoke tasks:undo($0, $1, $2, $3)

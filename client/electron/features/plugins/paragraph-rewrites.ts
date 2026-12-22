@@ -1,0 +1,217 @@
+// 「段落の書き換え案」 (client/shared/paragraph-proposals.ts), main's part: what each card stands for, and the member's press.
+//
+// The consultation's AI proposes; it never writes. `propose` checks that the file is one a plugin's step made for the record
+// (the server's list, read with the member's session now), reads it the way a plugin screen's `documents.read` does, and binds
+// the card's id to the file, its version, the paragraph and the new words. Only the member's ［この段落を書き換える］
+// (`apply`, the card's id alone) changes the file, and only when, at that moment:
+//   1. the file is still on the record's list and reads as before (the same version: nothing changed since the proposal);
+//   2. its current bytes are kept in the backup history (`paragraph_rewrite`) — not kept, not written;
+//   3. nothing but that paragraph's text changes (the paragraphs are split again and compared), the file read once more right
+//      before it is replaced (a write that came in between: not replaced), then replaced whole (a new file, renamed over it).
+// ［元に戻す］ (`undo`) puts the bytes back the same way, only while the file is exactly what the rewrite left.
+// One press per file at a time; a card is used once. The cards live in memory: after a restart a press answers 'gone'.
+// Nothing of a file's content is logged.
+
+import { randomUUID } from 'node:crypto'
+import { constants as fsc, promises as fsp } from 'node:fs'
+import path from 'node:path'
+import { documentVersion, paragraphSpans, readPersonalDocument, type PersonalDocument } from './documents'
+import { keepGivenVersion } from '../backups/keep-current'
+import type { PathGuard } from '../ports'
+import type { IpcRegistrar } from '../../ipc/registrar'
+import { oneParagraph, PARAGRAPH_BEFORE_MAX, type ParagraphProposalCardRef, type ParagraphRewriteOutcome } from '../../../shared/paragraph-proposals'
+
+export interface ParagraphRewritesDeps {
+  /** The files a plugin's step made for the record, for the signed-in member now (their session); null: not read. */
+  madeFiles: (companyId: string, recordId: string) => Promise<string[] | null>
+  /** This company's folder on this PC, or null. */
+  rootOf: (companyId: string) => string | null
+  paths: PathGuard
+  newId?: () => string
+  now?: () => Date
+}
+
+export interface ParagraphProposalInput {
+  conversationId: string | null
+  recordId: string
+  path: string
+  version: string
+  paragraphId: string
+  text: string
+}
+
+export type ProposeResult =
+  | { ok: true; card: ParagraphProposalCardRef }
+  | { ok: false; code: 'NOT_MADE' | 'NOT_READ' | 'CHANGED' | 'NO_PARAGRAPH' | 'NOT_ONE_PARAGRAPH' | 'SAME' | 'TOO_LONG' | 'CANNOT' }
+
+interface Held {
+  companyId: string
+  recordId: string
+  path: string
+  version: string
+  paragraphId: string
+  before: string
+  after: string
+  state: 'proposed' | 'busy' | 'applied' | 'undone'
+  /** After the press: what the rewrite left (its version) and the bytes it replaced. */
+  done?: { version: string; previous: Buffer }
+}
+
+/** Cards held at most (the oldest forgotten first: its press then answers 'gone'). */
+const KEEP_CARDS = 200
+
+/** The text can be rewritten in place: line feeds only (another line end would be changed by the split's reading). */
+const rewritable = (doc: PersonalDocument): boolean => !doc.text.includes('\r') && Buffer.from(doc.text, 'utf8').equals(doc.bytes)
+
+export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
+  const newId = deps.newId ?? randomUUID
+  const now = deps.now ?? (() => new Date())
+  const held = new Map<string, Held>()
+  /** One press per file at a time (its real place). */
+  const busyFiles = new Set<string>()
+
+  async function listed(companyId: string, recordId: string, rel: string): Promise<boolean> {
+    const files = await deps.madeFiles(companyId, recordId).catch(() => null)
+    return !!files && files.includes(rel)
+  }
+
+  /** Replace the file's bytes with `bytes`, only while it still holds `expected` (read once more first). */
+  async function replace(real: string, expected: Buffer, bytes: Buffer, mode: number): Promise<boolean> {
+    const tmp = path.join(path.dirname(real), `.${path.basename(real)}.${newId()}.acb-tmp`)
+    const handle = await fsp.open(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, mode & 0o777)
+    try {
+      await handle.writeFile(bytes)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    try {
+      // A save that came in since the check: left as it is.
+      const nowBytes = await fsp.readFile(real).catch(() => null)
+      if (!nowBytes || !nowBytes.equals(expected)) { await fsp.rm(tmp, { force: true }); return false }
+      await fsp.rename(tmp, real)
+      return true
+    } catch (error) {
+      await fsp.rm(tmp, { force: true }).catch(() => {})
+      throw error
+    }
+  }
+
+  async function keep(root: string, real: string, bytes: Buffer): Promise<boolean> {
+    const kept = await keepGivenVersion(deps.paths, root, real, bytes, 'paragraph_rewrite', now())
+    return kept.success && typeof kept.backupPath === 'string'
+  }
+
+  /** One press on a card: the card's own state and its file held for its length. */
+  async function press(companyId: string, id: string, from: Held['state'], run: (h: Held, root: string) => Promise<ParagraphRewriteOutcome>): Promise<ParagraphRewriteOutcome> {
+    const h = held.get(id)
+    if (!h || h.companyId !== companyId) return { kind: 'gone' }
+    if (h.state !== from) return h.state === 'busy' ? { kind: 'already' } : { kind: from === 'proposed' ? 'already' : 'gone' }
+    const root = deps.rootOf(companyId)
+    if (!root) return { kind: 'gone' }
+    const key = `${root}\0${h.path}`
+    if (busyFiles.has(key)) return { kind: 'already' }
+    busyFiles.add(key)
+    h.state = 'busy'
+    try {
+      const out = await run(h, root)
+      if (out.kind === 'done') h.state = 'applied'
+      else if (out.kind === 'undone') h.state = 'undone'
+      else h.state = from
+      return out
+    } catch {
+      h.state = from
+      return { kind: 'cannot' }
+    } finally {
+      busyFiles.delete(key)
+    }
+  }
+
+  return {
+    /**
+     * What the AI reads first: the files a step made for the record, or one of them as the screen's `documents.read` answers
+     * (its version and its paragraphs with their ids). Null: none to read.
+     */
+    async read(companyId: string, recordId: string, rel?: string): Promise<{ files: string[] } | { path: string; version: string; paragraphs: Array<{ id: string; text: string }> } | null> {
+      const files = await deps.madeFiles(companyId, recordId).catch(() => null)
+      if (!files) return null
+      if (rel === undefined) return { files }
+      if (!files.includes(rel)) return null
+      const root = deps.rootOf(companyId)
+      const doc = root ? await readPersonalDocument(root, rel) : null
+      if (!doc) return null
+      return { path: rel, version: documentVersion(doc.text), paragraphs: paragraphSpans(doc.text.replace(/\r\n?/g, '\n')).map(({ id, text }) => ({ id, text })) }
+    },
+
+    /** The AI's proposal, checked and bound to a new card (nothing is written). */
+    async propose(companyId: string, input: ParagraphProposalInput): Promise<ProposeResult> {
+      const after = oneParagraph(input.text)
+      if (after === null) return { ok: false, code: 'NOT_ONE_PARAGRAPH' }
+      if (!(await listed(companyId, input.recordId, input.path))) return { ok: false, code: 'NOT_MADE' }
+      const root = deps.rootOf(companyId)
+      const doc = root ? await readPersonalDocument(root, input.path) : null
+      if (!doc) return { ok: false, code: 'NOT_READ' }
+      if (documentVersion(doc.text) !== input.version) return { ok: false, code: 'CHANGED' }
+      if (!rewritable(doc)) return { ok: false, code: 'CANNOT' }
+      const paragraph = paragraphSpans(doc.text).find(p => p.id === input.paragraphId)
+      if (!paragraph) return { ok: false, code: 'NO_PARAGRAPH' }
+      if (paragraph.text.length > PARAGRAPH_BEFORE_MAX) return { ok: false, code: 'TOO_LONG' }
+      if (paragraph.text === after) return { ok: false, code: 'SAME' }
+      const card: ParagraphProposalCardRef = {
+        id: newId(), companyId, conversationId: input.conversationId, fileName: path.posix.basename(input.path),
+        before: paragraph.text, after, at: now().toISOString(),
+      }
+      held.set(card.id, { companyId, recordId: input.recordId, path: input.path, version: input.version, paragraphId: input.paragraphId, before: paragraph.text, after, state: 'proposed' })
+      while (held.size > KEEP_CARDS) held.delete(held.keys().next().value as string)
+      return { ok: true, card }
+    },
+
+    /** ［この段落を書き換える］: the card's id only. */
+    apply(companyId: string, id: string): Promise<ParagraphRewriteOutcome> {
+      return press(companyId, id, 'proposed', async (h, root) => {
+        if (!(await listed(companyId, h.recordId, h.path))) return { kind: 'gone' }
+        const doc = await readPersonalDocument(root, h.path)
+        if (!doc) return { kind: 'gone' }
+        if (documentVersion(doc.text) !== h.version) return { kind: 'changed' }
+        if (!rewritable(doc)) return { kind: 'cannot' }
+        const spans = paragraphSpans(doc.text)
+        const at = spans.findIndex(p => p.id === h.paragraphId)
+        if (at === -1 || spans[at].text !== h.before) return { kind: 'changed' }
+        const text = doc.text.slice(0, spans[at].start) + h.after + doc.text.slice(spans[at].end)
+        // Exactly that paragraph changed: the others the same, in the same order, and it is one paragraph of the new words.
+        const after = paragraphSpans(text)
+        if (after.length !== spans.length || after.some((p, i) => (i === at ? p.text !== h.after : p.text !== spans[i].text))) return { kind: 'cannot' }
+        if (!(await keep(root, doc.real, doc.bytes))) return { kind: 'not-kept' }
+        const bytes = Buffer.from(text, 'utf8')
+        if (!(await replace(doc.real, doc.bytes, bytes, doc.mode))) return { kind: 'changed' }
+        h.done = { version: documentVersion(text), previous: doc.bytes }
+        return { kind: 'done' }
+      })
+    },
+
+    /** ［元に戻す］: only while the file is what the rewrite left. */
+    undo(companyId: string, id: string): Promise<ParagraphRewriteOutcome> {
+      return press(companyId, id, 'applied', async (h, root) => {
+        const done = h.done
+        const doc = await readPersonalDocument(root, h.path)
+        if (!doc || !done) return { kind: 'gone' }
+        if (documentVersion(doc.text) !== done.version || !rewritable(doc)) return { kind: 'changed' }
+        if (!(await keep(root, doc.real, doc.bytes))) return { kind: 'not-kept' }
+        if (!(await replace(doc.real, doc.bytes, done.previous, doc.mode))) return { kind: 'changed' }
+        return { kind: 'undone' }
+      })
+    },
+  }
+}
+
+export type ParagraphRewrites = ReturnType<typeof createParagraphRewrites>
+
+const CARD_ID = /^[A-Za-z0-9_-]{1,200}$/
+
+/** The card's two presses (the renderer sends the card's id; nothing else of the card is trusted). */
+export function registerParagraphRewritesIpc(ipc: IpcRegistrar, rewrites: Pick<ParagraphRewrites, 'apply' | 'undo'>): void {
+  ipc.handle('documents:rewriteParagraph', async (_event, companyId, cardId): Promise<ParagraphRewriteOutcome> =>
+    (typeof companyId === 'string' && typeof cardId === 'string' && CARD_ID.test(cardId) ? rewrites.apply(companyId, cardId) : { kind: 'gone' }))
+  ipc.handle('documents:undoParagraph', async (_event, companyId, cardId): Promise<ParagraphRewriteOutcome> =>
+    (typeof companyId === 'string' && typeof cardId === 'string' && CARD_ID.test(cardId) ? rewrites.undo(companyId, cardId) : { kind: 'gone' }))
+}

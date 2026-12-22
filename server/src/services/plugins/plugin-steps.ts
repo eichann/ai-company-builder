@@ -331,8 +331,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * linked from the newest open やること carrying a preparation that **the member's run of this plugin's step on this
      * record** made (the task's first ledger entry's run, as `continuationOf` reads it) — only links into `.personal/` that the
      * member made (their own, on their PC). Another plugin's, another member's, or a link outside `.personal/`: never.
+     * `pluginId` null: any business plugin's step (the member's own consultation asks, not a plugin's screen).
      */
-    madeFiles(member: Member, recordId: string, pluginId: string): { taskId: string; files: Array<{ path: string }> } | null {
+    madeFiles(member: Member, recordId: string, pluginId: string | null): { taskId: string; files: Array<{ path: string }> } | null {
       if (!RECORD_ID_RE.test(recordId) || !readable(member, recordId)) return null
       const handle = companyData.forCompany(member.companyId)
       const taskIds = [...new Set(handle.records.linksTo([recordId]).filter(l => l.name === 'bundle').map(l => l.sourceId))].slice(0, 200)
@@ -346,7 +347,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const first = handle.records.ledger(taskId)[0]
         const run = first?.runId && first.actorId === member.userId ? handle.aiRuns.byId(first.runId) : null
         const bound = run ? parsePluginRunStep(run.step) : null
-        if (!run || !bound || bound.pluginId !== pluginId || run.subject.kind !== 'record' || run.subject.id !== recordId) continue
+        if (!run || !bound || (pluginId !== null && bound.pluginId !== pluginId) || run.subject.kind !== 'record' || run.subject.id !== recordId) continue
         found.push({ taskId, at: task.row.updatedAt })
       }
       found.sort((a, b) => b.at.localeCompare(a.at))

@@ -768,6 +768,7 @@ const MAIN_FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'agent-control -> plugins/fetch.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl fetches their packages with each policy answer (plan C2)',
   'agent-control -> plugins/store.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl keeps their verified packages in step with each policy answer (plan C2)',
   'fs -> backups/keep-current.ts': 'editor:backupBeforeOverwrite keeps the version on disk in .backups/ through the one keep-current helper, owned by backups',
+  'plugins -> backups/keep-current.ts': '［この段落を書き換える］ keeps the made file\'s version in .backups/ first, through the same keep-current helper (paragraph_rewrite)',
   'git-history -> backups/keep-current.ts': 'git:revertFile keeps the current version in .backups/ first, through the same keep-current helper (before_revert)',
   'sync -> git-history/ipc.ts': 'wireSync registers the history views with the same app git and AI commit messages the sync button uses',
 }
