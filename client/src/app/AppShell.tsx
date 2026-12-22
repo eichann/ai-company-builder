@@ -477,6 +477,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // and a line above each business plugin's screen, so a card made in a consultation behind the screen is not missed.
   const waitingBrowserCards = useWaitingBrowserCards(currentCompany?.id)
   const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt,
+    // Always an element (the strip draws nothing when none waits): the plugin's frame is never mounted again for it.
     above: () => <BrowserWaitingStrip cards={waitingBrowserCards} onOpen={id => { void runCommand('card.open', { kind: 'browser', id }).catch(() => {}) }} /> })
   // Handed once: when the member leaves that tab, the record is let go (its frame stays as the member left it; pressing
   // the tab later never starts it again at that record).

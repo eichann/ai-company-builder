@@ -274,7 +274,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   }
   /** It no longer waits (pressed, answered, its time, the run cut). */
   const waitEnds = (e: Entry) => {
-    if (!e.waits) return
+    // Another wait of the same card still open (a press while an ask is up): it stays listed.
+    if (!e.waits || (e.press && e.answerPress) || (e.ask && e.answerAsk) || e.decide) return
     e.waits = null
     deps.onWaiting?.(e.companyId)
   }
