@@ -41,12 +41,13 @@ import type { Member } from '../access'
 import { ok, type Outcome } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { HandedFields } from './handed'
+import { createComputeLine } from './compute-line'
 import { createRecordsTools, type RecordsToolsDeps } from './records-tools'
 import type { ZodType } from 'zod'
 import { refused, unknownOp, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
-export interface OperationsDoorDeps extends RecordsToolsDeps {
+export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
   /** What the company's apps may keep now (services/plugins/plugin-distribution.ts `pluginsFor`). */
   listed: (companyId: string) => Promise<DistributedPlugin[]>
   shelf: Pick<PluginShelf, 'find'>
@@ -92,6 +93,8 @@ const unreachable = (x: never): never => { throw new Error(`unknown source: ${St
 
 
 export function createOperationsDoor(deps: OperationsDoorDeps) {
+  // One line for the door's 業務の関数 (compute-line.ts): the server builds one door.
+  const withLine: RecordsToolsDeps = { ...deps, line: createComputeLine() }
   /** The listed operation an entrance may call by this name, else null. */
   const listedFor = (surface: Surface, name: string): AnyOperation | null =>
     OPERATIONS.find(o => o.name === name && o.surfaces.includes(surface)) ?? null
@@ -149,7 +152,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
 
   /** The records tools for this caller, with the way to ask the same grant again after an await (records-tools.ts). */
   function recordsTools({ member: asked, who }: Caller, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute'> {
-    return createRecordsTools(deps, { asked, who, member, plugin, grantedAgain: () => granted(asked, plugin.id, plugin.version) })
+    return createRecordsTools(withLine, { asked, who, member, plugin, grantedAgain: () => granted(asked, plugin.id, plugin.version) })
   }
 
   /**

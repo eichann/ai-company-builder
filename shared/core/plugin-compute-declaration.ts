@@ -97,10 +97,24 @@ export const COMPUTE_LIMITS = {
   /** Items in a list of the answer. */
   listItems: 200,
   /** Records of one `reads` type given to a function (more: the call is refused, never a part). */
-  rowsPerType: 1000,
+  rowsPerType: 5000,
+  /** Records of all its `reads` types together. */
+  rowsPerFunction: 10000,
   /** A function's run, in milliseconds (the sandbox stops it). */
   runMs: 1000,
 } as const
+
+/** The refusal of a function that would read more records than it may be given (`COMPUTE_TOO_MANY`). */
+export const COMPUTE_TOO_MANY_TEXT = `読む記録が多すぎます（1つの型につき ${COMPUTE_LIMITS.rowsPerType} 件、読む型を合わせて ${COMPUTE_LIMITS.rowsPerFunction} 件まで）`
+
+/**
+ * Whether a function may be given these reads: each type read whole (`complete`) and within `rowsPerType`, and all of
+ * them together within `rowsPerFunction`. False: the call is refused, never run on a part.
+ */
+export function rowsWithinLimits(reads: ReadonlyArray<{ rows: number; complete: boolean }>): boolean {
+  return reads.every(r => r.complete && r.rows <= COMPUTE_LIMITS.rowsPerType)
+    && reads.reduce((n, r) => n + r.rows, 0) <= COMPUTE_LIMITS.rowsPerFunction
+}
 
 /** `functions/<file>.js`: one level, plain names. */
 export const FUNCTION_FILE_RE = /^functions\/[a-z0-9][a-z0-9_-]{0,63}\.js$/
