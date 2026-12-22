@@ -26,7 +26,7 @@
  * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
  * them; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
-export const PLUGIN_BRIDGE_VERSION = 3
+export const PLUGIN_BRIDGE_VERSION = 4
 
 /** Bridge 1's ops. */
 export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.act', 'approvals.request'] as const
@@ -34,8 +34,16 @@ export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.ac
 export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.names', 'me.roles', 'records.create'] as const
 /** Bridge 3's new op: run one of the plugin's 業務の関数. */
 export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
-/** Bridge 4's new ops: none yet. They are listed here together, with `PLUGIN_BRIDGE_VERSION` raised, in the app release that brings them. */
-export const PLUGIN_BRIDGE_V4_OPS = [] as const
+/**
+ * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
+ * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`).
+ */
+export const PLUGIN_BRIDGE_V4_OPS = ['runs.start', 'runs.list'] as const
+/**
+ * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen
+ * itself; an older one would pass the server's answer to the screen as it is (the door refuses runs to such a screen).
+ */
+export const RUNS_NEED_UI_APP = 2
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]
