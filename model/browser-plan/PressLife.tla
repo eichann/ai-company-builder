@@ -1,97 +1,112 @@
 ---- MODULE PressLife ----
 \* The life of a write the PERSON sends (browser design 12-22 §2; a `browser.yaml` write target with `confirm: person`):
-\* the window holds the page's write, the app registers it with the server as one confirmation (its fingerprint: the
-\* method, address and body the window holds), the person sees it on ACB's card and presses ［申請する］ in their own
-\* session — never the AI's pass —, and the server permits that very write once against the pressed confirmation, using
-\* it up in the same transaction. A confirmation waits for its press at most 10 minutes, by the server's clock (owner
-\* decision D2). The held write's own wait is the app's timer (it fails the page's write then); an app that registers the
-\* same write again makes a NEW confirmation, which the person has to press again — so no press is older than 10 minutes
-\* when it is used, whatever the app does (P3 is about the confirmation, the thing the server can know).
-\* FramesLife.tla stays the model of the frames themselves (units, one in flight, unknown, the promise); this model adds
-\* only what a confirmation changes, on one frame with one unit per press.
+\* the window holds the page's write, the app registers it with the server as one confirmation (its id and its fingerprint:
+\* the method, address and body the window holds), the person sees that confirmation on ACB's card and presses ［申請する］
+\* in their own session — the press names the card's confirmation id; the AI's pass cannot call it —, and the server
+\* permits a write once against a pressed confirmation of the same fingerprint, using it up in the same transaction.
+\* A confirmation waits at most 10 minutes by the server's clock (owner decision D2): registering again is a NEW
+\* confirmation (the earlier one goes) that the person presses again. The AI stop is final for the run (as in FramesLife).
+\* FramesLife.tla stays the model of the frames (units, one in flight, the permit's 5 s, unknown, the promise); this is a
+\* separate model of only what a confirmation adds, on one frame with one unit per press.
 \*
-\* The app is not trusted here (the server is the authority): it may ask for a permit at any moment, for any write it
-\* holds, with or without a confirmation, and the page may make another write after the press (another fingerprint).
-\* No site is named. Two fingerprints ("x", "y"), at most two held writes per run. Abstract time: the 10 minutes = 2.
+\* The app is not trusted with permits: it may register or ask at any moment, with any fingerprint, whatever it holds. It
+\* is trusted to send the very request its permit names (the shell sends the held bytes; the server cannot see them) —
+\* `limits/LimitPressAppSendsOther` keeps that limit visible.
+\* No site is named. Two fingerprints ("x", "y"), at most two confirmations and two page writes. The 10 minutes = 2.
 EXTENDS Naturals
 
 Fps == {"x", "y"}
+Ids == 1..2
 WRITES == 2
-HOLD == 2           \* a confirmation's 10 minutes waiting for the press
+HOLD == 2           \* a confirmation's 10 minutes
 
 VARIABLES
     \* ---- server ----
-    exSt,           \* the run: open, ended (its hour, a stop the server sees, the member's leaving: its confirmations go too)
-    conf,           \* the run's latest confirmation: none, waiting (registered), pressed, used (a permit took it), gone
-    confFp,         \* its fingerprint ("-" = none)
-    age,            \* elapsed since it was registered (capped at HOLD)
-    onConf,         \* permits given against the latest confirmation
+    exSt,           \* the run: open, ended (its hour, the member's leaving, the AI stop: its confirmations go too)
+    nc,             \* confirmations registered so far (the latest is nc)
+    conf,           \* per confirmation: none, waiting, pressed, used (a permit took it), gone (replaced, expired, ended)
+    cfp,            \* per confirmation: its fingerprint ("-" = none)
+    age,            \* the latest confirmation's time since it was registered (capped at HOLD)
+    uses,           \* per confirmation: permits given against it
+    \* ---- ghost: what the server cannot see ----
+    by,             \* per confirmation: who pressed it (none, person, ai)
     \* ---- history ----
     unpressed,      \* a permit given without a pressed confirmation
-    mismatch,       \* a permit given for another write than the one pressed
+    mismatch,       \* a permit given for another fingerprint than the one pressed
     expired,        \* a permit given after the 10 minutes
-    aiPressed,      \* a confirmation pressed by the AI's pass
-    afterStop,      \* a permit given after the AI was stopped or the run ended
+    aiPermit,       \* a permit given against a press the AI made
+    stale,          \* a permit given against a confirmation that was replaced (not the card the person was shown last)
+    afterStop,      \* a permit given after the AI stop or the run's end
     \* ---- app ----
     ph,             \* the write the window holds now: idle (none), or its fingerprint
     writes,         \* page writes held so far
-    lock,           \* the permit: none, held (live, for `ph`)
-    gate,           \* open, stopped (the AI stop: app and server both see it)
+    lock,           \* the permit: none, or the fingerprint it names
+    gate,           \* open, stopped (the AI stop: app and server both see it; final)
     \* ---- the site ----
-    sends           \* writes that reached it
+    badSend         \* a write reached the site that is not the one its permit names
 
-vars == <<exSt, conf, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, gate, sends>>
+vars == <<exSt, nc, conf, cfp, age, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, ph, writes, lock, gate, badSend>>
+hist == <<unpressed, mismatch, expired, aiPermit, stale, afterStop>>
 
 Init ==
-    /\ exSt = "open" /\ conf = "none" /\ confFp = "-" /\ age = 0 /\ onConf = 0
-    /\ unpressed = FALSE /\ mismatch = FALSE /\ expired = FALSE /\ aiPressed = FALSE /\ afterStop = FALSE
-    /\ ph = "idle" /\ writes = 0 /\ lock = "none" /\ gate = "open" /\ sends = 0
+    /\ exSt = "open" /\ nc = 0 /\ conf = [c \in Ids |-> "none"] /\ cfp = [c \in Ids |-> "-"] /\ age = 0
+    /\ uses = [c \in Ids |-> 0] /\ by = [c \in Ids |-> "none"]
+    /\ unpressed = FALSE /\ mismatch = FALSE /\ expired = FALSE /\ aiPermit = FALSE /\ stale = FALSE /\ afterStop = FALSE
+    /\ ph = "idle" /\ writes = 0 /\ lock = "none" /\ gate = "open" /\ badSend = FALSE
 
-Live == conf \in {"waiting", "pressed"}
+Live(c) == conf[c] \in {"waiting", "pressed"}
+Gone(s) == IF s \in {"waiting", "pressed"} THEN "gone" ELSE s
 
 \* =========================== server ===========================
 
-\* The app registers the write it holds (its fingerprint) as the run's confirmation; a new one replaces any earlier.
+\* The app registers a write (any fingerprint: it is not trusted): a new confirmation; the earlier ones go.
 Register ==
-    /\ exSt = "open" /\ gate = "open" /\ ph # "idle"
-    /\ conf' = "waiting" /\ confFp' = ph /\ age' = 0 /\ onConf' = 0
-    /\ UNCHANGED <<exSt, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, gate, sends>>
+    /\ exSt = "open" /\ gate = "open" /\ nc < 2
+    /\ \E fp \in Fps :
+         /\ nc' = nc + 1
+         /\ conf' = [c \in Ids |-> IF c = nc + 1 THEN "waiting" ELSE Gone(conf[c])]
+         /\ cfp' = [cfp EXCEPT ![nc + 1] = fp]
+    /\ age' = 0
+    /\ UNCHANGED <<exSt, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, ph, writes, lock, gate, badSend>>
 
-\* The person presses ［申請する］ (their session; the ConfirmDialog folded in): waiting -> pressed, within the 10 minutes.
-PersonPresses ==
-    /\ exSt = "open" /\ conf = "waiting" /\ age < HOLD
-    /\ conf' = "pressed"
-    /\ UNCHANGED <<exSt, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, gate, sends>>
+\* The person presses ［申請する］ on the card of confirmation c (their session; the press names c): only a waiting one,
+\* within its 10 minutes, the run open and not stopped. A replaced or expired card is refused (it is gone).
+PersonPresses(c) ==
+    /\ exSt = "open" /\ gate = "open" /\ conf[c] = "waiting" /\ age < HOLD
+    /\ conf' = [conf EXCEPT ![c] = "pressed"] /\ by' = [by EXCEPT ![c] = "person"]
+    /\ UNCHANGED <<exSt, nc, cfp, age, uses, unpressed, mismatch, expired, aiPermit, stale, afterStop, ph, writes, lock, gate, badSend>>
 
 \* The AI's pass calls the press: refused (the route is not one an AI's pass may call). Nothing changes.
-AiPressRefused == conf = "waiting" /\ UNCHANGED vars
+AiPressRefused(c) == conf[c] = "waiting" /\ UNCHANGED vars
 
-\* The 10 minutes pass: the confirmation goes (the held write is then failed by the app: never sent).
-Tick == Live /\ age < HOLD /\ age' = age + 1 /\ UNCHANGED <<exSt, conf, confFp, onConf, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, gate, sends>>
-Expire == Live /\ age = HOLD /\ conf' = "gone" /\ UNCHANGED <<exSt, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, gate, sends>>
+Tick == nc > 0 /\ Live(nc) /\ age < HOLD /\ age' = age + 1 /\ UNCHANGED <<exSt, nc, conf, cfp, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, ph, writes, lock, gate, badSend>>
+Expire == nc > 0 /\ Live(nc) /\ age = HOLD /\ conf' = [conf EXCEPT ![nc] = "gone"] /\ UNCHANGED <<exSt, nc, cfp, age, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, ph, writes, lock, gate, badSend>>
 
-\* What `permit` must find for a write `fp` (one transaction): the run open and not stopped, the latest confirmation
-\* pressed, within its 10 minutes, for this very fingerprint.
-MayPermit(fp) == exSt = "open" /\ gate = "open" /\ conf = "pressed" /\ age < HOLD /\ confFp = fp
+\* What `permit` must find for a write `fp` against confirmation c (one transaction): the run open and not stopped, c the
+\* latest, pressed, within its 10 minutes, of this very fingerprint.
+MayPermit(c, fp) == exSt = "open" /\ gate = "open" /\ c = nc /\ conf[c] = "pressed" /\ age < HOLD /\ cfp[c] = fp
 
-\* A permit: the confirmation is used up with it. The history records what a permit must never have been given without.
-Grant(fp, used) ==
-    /\ lock' = "held" /\ onConf' = onConf + 1
-    /\ conf' = used
-    /\ unpressed' = (unpressed \/ conf # "pressed")
-    /\ mismatch' = (mismatch \/ confFp # fp)
-    /\ expired' = (expired \/ age >= HOLD)
+\* A permit against c: c is used up with it (`left` = what c becomes). The history records what a permit must never lack.
+Grant(c, fp, left) ==
+    /\ lock' = fp /\ uses' = [uses EXCEPT ![c] = uses[c] + 1]
+    /\ conf' = [conf EXCEPT ![c] = left]
+    /\ unpressed' = (unpressed \/ by[c] = "none")
+    /\ mismatch' = (mismatch \/ cfp[c] # fp)
+    /\ expired' = (expired \/ (c = nc /\ age >= HOLD))
+    /\ aiPermit' = (aiPermit \/ by[c] = "ai")
+    /\ stale' = (stale \/ c # nc)
     /\ afterStop' = (afterStop \/ exSt # "open" \/ gate # "open")
-    /\ UNCHANGED <<exSt, confFp, age, aiPressed, ph, writes, gate, sends>>
-ServerPermits == ph # "idle" /\ lock = "none" /\ MayPermit(ph) /\ Grant(ph, "used")
+    /\ UNCHANGED <<exSt, nc, cfp, age, by, ph, writes, gate, badSend>>
+\* The app asks for any fingerprint against any confirmation (it is not trusted); the server permits only what MayPermit allows.
+ServerPermits == lock = "none" /\ ph # "idle" /\ \E c \in Ids, fp \in Fps : MayPermit(c, fp) /\ Grant(c, fp, "used")
 
-\* The run ends (its hour, the member left, the gate closed): a confirmation not used goes with it.
+\* The run ends (its hour, the member left; the AI stop ends it too): every confirmation not used goes with it.
 RunEnds ==
     /\ exSt = "open"
-    /\ exSt' = "ended" /\ conf' = IF Live THEN "gone" ELSE conf
-    /\ UNCHANGED <<confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, gate, sends>>
+    /\ exSt' = "ended" /\ conf' = [c \in Ids |-> Gone(conf[c])]
+    /\ UNCHANGED <<nc, cfp, age, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, ph, writes, lock, gate, badSend>>
 
-ServerNext == Register \/ PersonPresses \/ AiPressRefused \/ Tick \/ Expire \/ ServerPermits \/ RunEnds
+ServerNext == Register \/ Tick \/ Expire \/ ServerPermits \/ RunEnds \/ \E c \in Ids : PersonPresses(c) \/ AiPressRefused(c)
 
 \* =========================== app and page ===========================
 
@@ -100,21 +115,24 @@ PageWrites ==
     /\ ph = "idle" /\ writes < WRITES /\ exSt = "open"
     /\ \E fp \in Fps : ph' = fp
     /\ writes' = writes + 1
-    /\ UNCHANGED <<exSt, conf, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, lock, gate, sends>>
+    /\ UNCHANGED <<exSt, nc, conf, cfp, age, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, lock, gate, badSend>>
 
-\* The app sends the held write once under its live permit, checking the AI stop right before it leaves.
+\* The app sends under its live permit the very request the permit names, checking the AI stop right before it leaves
+\* (a held write of another fingerprint than the permit's is failed instead: AppDrops).
 AppSends ==
-    /\ lock = "held" /\ gate = "open"
-    /\ sends' = sends + 1 /\ lock' = "none" /\ ph' = "idle"
-    /\ UNCHANGED <<exSt, conf, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, writes, gate>>
+    /\ lock # "none" /\ gate = "open" /\ ph = lock
+    /\ badSend' = (badSend \/ ph # lock)
+    /\ lock' = "none" /\ ph' = "idle"
+    /\ UNCHANGED <<exSt, nc, conf, cfp, age, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, writes, gate>>
 
 \* The app fails the held write (refused, the 10 minutes over, the stop): never sent; a live permit unused lapses.
 AppDrops ==
     /\ ph # "idle"
     /\ ph' = "idle" /\ lock' = "none"
-    /\ UNCHANGED <<exSt, conf, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, writes, gate, sends>>
+    /\ UNCHANGED <<exSt, nc, conf, cfp, age, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, writes, gate, badSend>>
 
-AiStop == gate = "open" /\ gate' = "stopped" /\ UNCHANGED <<exSt, conf, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, sends>>
+\* The AI stop: final for the run (the server ends it: RunEnds follows; until then every permit is refused).
+AiStop == gate = "open" /\ gate' = "stopped" /\ UNCHANGED <<exSt, nc, conf, cfp, age, uses, by, unpressed, mismatch, expired, aiPermit, stale, afterStop, ph, writes, lock, badSend>>
 
 AppNext == PageWrites \/ AppSends \/ AppDrops \/ AiStop
 
@@ -127,24 +145,28 @@ Spec == Init /\ [][Next]_vars
 \* =========================== rules ===========================
 
 TypeOK ==
-    /\ exSt \in {"open", "ended"} /\ conf \in {"none", "waiting", "pressed", "used", "gone"} /\ confFp \in Fps \cup {"-"}
-    /\ age \in 0..HOLD /\ onConf \in 0..WRITES
-    /\ unpressed \in BOOLEAN /\ mismatch \in BOOLEAN /\ expired \in BOOLEAN /\ aiPressed \in BOOLEAN /\ afterStop \in BOOLEAN
-    /\ ph \in Fps \cup {"idle"} /\ writes \in 0..WRITES /\ lock \in {"none", "held"} /\ gate \in {"open", "stopped"}
-    /\ sends \in 0..WRITES
+    /\ exSt \in {"open", "ended"} /\ nc \in 0..2 /\ conf \in [Ids -> {"none", "waiting", "pressed", "used", "gone"}]
+    /\ cfp \in [Ids -> Fps \cup {"-"}] /\ age \in 0..HOLD /\ uses \in [Ids -> 0..WRITES] /\ by \in [Ids -> {"none", "person", "ai"}]
+    /\ unpressed \in BOOLEAN /\ mismatch \in BOOLEAN /\ expired \in BOOLEAN /\ aiPermit \in BOOLEAN /\ stale \in BOOLEAN /\ afterStop \in BOOLEAN
+    /\ ph \in Fps \cup {"idle"} /\ writes \in 0..WRITES /\ lock \in Fps \cup {"none"} /\ gate \in {"open", "stopped"} /\ badSend \in BOOLEAN
 
-\* P1 No permit without the person's press of a confirmation
+\* P1 No permit without a press of a confirmation
 P1_NoPermitWithoutPress == ~unpressed
-\* P2 One press permits one write: the confirmation is used up by its permit
-P2_OnePermitPerPress == onConf <= 1
+\* P2 One press permits one write: a confirmation is used up by its permit
+P2_OnePermitPerPress == \A c \in Ids : uses[c] <= 1
 \* P3 No permit against a confirmation older than its 10 minutes (registering again needs a new press: P1)
 P3_NoPermitAfterTenMinutes == ~expired
-\* P4 The permitted write is the one the person saw (the same fingerprint); a changed page asks again
+\* P4 The permitted write has the fingerprint the person was shown (a changed page asks again)
 P4_TheWritePressed == ~mismatch
-\* P5 Only the person presses (never the AI's pass)
-P5_OnlyThePersonPresses == ~aiPressed
+\* P5 No permit against a press the AI made (the press route is the person's session only)
+P5_OnlyThePersonPresses == ~aiPermit
 \* P6 Nothing is permitted after the AI stop or the run's end
 P6_NothingAfterStop == ~afterStop
+\* P8 A permit uses only the confirmation the person was shown last (a replaced card's press is refused)
+P8_OnlyTheCurrentCard == ~stale
+\* P9 What reaches the site is the request the permit names (the app's trust: limits/LimitPressAppSendsOther)
+P9_SentIsPermitted == ~badSend
+
 \* R7 From every reachable state a settled state can be reached: the run ended, nothing held, no permit
 Settled == exSt = "ended" /\ ph = "idle" /\ lock = "none"
 ====
