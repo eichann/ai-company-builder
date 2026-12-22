@@ -122,6 +122,8 @@ export interface JobRetryWiringDeps {
   placeUsable: NonNullable<JobOccurrenceDeps['placeUsable']>
   /** An event occurrence run by the PC: its conditions now (the occurrences' service, built later). */
   eventCondition: NonNullable<JobRetryDeps['eventCondition']>
+  /** A business plugin's timed step may run now (the plugins' lane, built later). */
+  stepRunnable: NonNullable<JobRetryDeps['stepRunnable']>
 }
 
 export function wireJobRetry(deps: JobRetryWiringDeps) {
@@ -134,6 +136,7 @@ export function wireJobRetry(deps: JobRetryWiringDeps) {
     aiStops: member => agentStops.policyFor(member),
     placeUsable: deps.placeUsable,
     eventCondition: deps.eventCondition,
+    stepRunnable: deps.stepRunnable,
     reconcileFor: (companyId, runId, key, done, by) => aiRuns.reconcileFor(companyId, runId, key, done, by),
     // The clock's own slots (its zone and days off): the newest at or before now, and the next one.
     slotsOf: (companyId, definition) => {

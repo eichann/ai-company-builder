@@ -13,7 +13,8 @@
  *   every one of those entrances, none of which reads it first;
  * - only the procedure text the person accepted runs (its fingerprint, live);
  * - a done finish ends the occurrence without a task of its own, even once the step may no longer run;
- * - 「もう一度」 never sends such an occurrence back (one run of it, one a day).
+ * - 「もう一度」 never sends back such an occurrence that ran (one run of it, one a day); ［いま動かす］ runs one its PC never took,
+ *   pressed by its person, only while its step may run.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync, cpSync, mkdirSync, rmSync } from 'fs'
@@ -242,17 +243,48 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     expect(occurrences(jobId)).toHaveLength(2)
   })
 
-  it('is never sent back by 「もう一度」: a second run could make again what the first made', async () => {
-    const other = occurrences(jobId).find(o => o.id !== occId)?.id
-    db.prepare("UPDATE ai_job_occurrences SET state = 'expired' WHERE company_id = ? AND id = ?").run(CO, other)
+  it('is never sent back by 「もう一度」 once it ran: a second run could make again what the first made', async () => {
+    // The first occurrence ran (its run made and finished): expired or not, it is never sent back.
+    db.prepare("UPDATE ai_job_occurrences SET state = 'expired' WHERE company_id = ? AND id = ?").run(CO, occId)
     try {
-      const listed = (await call('sr-owner', 'GET', `/jobs/${jobId}/occurrences`)).body.data.occurrences.find((o: Json) => o.id === other)
-      expect(listed.retry).toMatchObject({ allowed: false, why: 'NOT_RETRYABLE' })
-      const r = await call('sr-owner', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)
+      const listed = (await call('sr-owner', 'GET', `/jobs/${jobId}/occurrences`)).body.data.occurrences.find((o: Json) => o.id === occId)
+      expect(listed.retry).toMatchObject({ allowed: false })
+      // (An older one: refused as not the newest too; that a run of it bars it even for an owner is guarded in the next test.)
+      const r = await call('sr-owner', 'POST', `/jobs/${jobId}/occurrences/${occId}/retry`)
       expect(r.status, JSON.stringify(r.body)).toBe(409)
-      expect(r.body.code).toBe('NOT_RETRYABLE')
+      // Its person may not either (theirs is only one that never ran).
+      expect((await call('sr-alice', 'POST', `/jobs/${jobId}/occurrences/${occId}/retry`)).status).toBe(403)
     } finally {
-      db.prepare("UPDATE ai_job_occurrences SET state = 'due' WHERE company_id = ? AND id = ?").run(CO, other)
+      db.prepare("UPDATE ai_job_occurrences SET state = 'done' WHERE company_id = ? AND id = ?").run(CO, occId)
+    }
+  })
+
+  it('［いま動かす］: one its PC never took is run now by one press of its person, while its step may run', async () => {
+    const other = occurrences(jobId).find(o => o.id !== occId)?.id
+    db.prepare("UPDATE ai_job_occurrences SET state = 'expired', outcome_code = 'EXPIRED' WHERE company_id = ? AND id = ?").run(CO, other)
+    try {
+      // Someone else (not its person, not an owner / admin): nothing.
+      expect((await call('sr-bob', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)).status).toBe(403)
+      // The plugin off: refused with why, nothing changes.
+      expect((await call('sr-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: false })).status).toBe(200)
+      const off = await call('sr-alice', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)
+      expect(off.status, JSON.stringify(off.body)).toBe(409)
+      expect(off.body.code).toBe('STEP_UNAVAILABLE')
+      expect(occurrences(jobId).find(o => o.id === other)).toMatchObject({ state: 'expired' })
+      expect((await call('sr-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
+      // Its person presses: due again, and their PC's next turn takes it.
+      const r = await call('sr-alice', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(occurrences(jobId).find(o => o.id === other)).toMatchObject({ state: 'due', outcome_code: null })
+      expect((await turnsNow()).map((t: Json) => t.occurrenceId ?? t.id)).toContain(other)
+      // Once its PC took it, it ran: never again, not even by an owner.
+      const took = await call('sr-alice', 'POST', '/job-run-claims', { occurrenceId: other, deviceId: 'device-sr-0009', conversationId: 'conv-sr-9', checks: ['plugin_step'] })
+      expect(took.status, JSON.stringify(took.body)).toBe(201)
+      db.prepare("UPDATE ai_job_occurrences SET state = 'expired' WHERE company_id = ? AND id = ?").run(CO, other)
+      const again = await call('sr-owner', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)
+      expect(again.body.code).toBe('NOT_RETRYABLE')
+    } finally {
+      db.prepare("UPDATE ai_job_occurrences SET state = 'due', outcome_code = NULL WHERE company_id = ? AND id = ?").run(CO, other)
     }
   })
 

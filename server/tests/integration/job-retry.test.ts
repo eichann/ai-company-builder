@@ -186,18 +186,39 @@ async function restrictHr(aliceReads: boolean, co = CO) {
 }
 
 describe('who presses 「もう一度」', () => {
-  it('an owner or an admin; the responsible person who is a member and another member are refused and nothing changes', async () => {
+  it('an owner or an admin; another member is refused and nothing changes', async () => {
     const job = await approvedJob()
     const occ = occurrence(job, 'expired', { outcome: 'EXPIRED' })
-    for (const user of ['jy-alice', 'jy-bob']) {
-      expect(await retry(user, job, occ)).toMatchObject({ status: 403, body: { error: 'Only owners and admins can manage scheduled jobs' } })
-      expect(await reconcile(user, job, occ, 'k1', { done: true })).toMatchObject({ status: 403 })
-    }
+    expect(await retry('jy-bob', job, occ)).toMatchObject({ status: 403, body: { error: 'Only owners and admins can manage scheduled jobs' } })
+    for (const user of ['jy-alice', 'jy-bob']) expect(await reconcile(user, job, occ, 'k1', { done: true })).toMatchObject({ status: 403 })
     expect(occOf(occ)).toMatchObject({ state: 'expired', retries: 0 })
     expect(await retry('jy-admin', job, occ)).toMatchObject({ status: 200, body: { data: { occurrence: { id: occ, state: 'due', retries: 1, retriedBy: 'jy-admin' } } } })
   })
 
-  it('the view’s 「もう一度」 fields only for owners / admins: the responsible person sees slots and states only', async () => {
+  // ［いま動かす］ (UX review 12/23 D2): what their PC could not start is theirs to start, and nothing more.
+  it('its responsible person presses only on one their PC never took (［いま動かす］); one that ran is still an owner\'s or admin\'s', async () => {
+    const job = await approvedJob()
+    const { occ: ran } = await failedRun(job)
+    expect(await retry('jy-alice', job, ran)).toMatchObject({ status: 403 })
+    db.prepare("UPDATE ai_job_occurrences SET state = 'expired', outcome_code = 'EXPIRED' WHERE company_id = ? AND id = ?").run(CO, ran)
+    expect(await retry('jy-alice', job, ran)).toMatchObject({ status: 403 })
+    expect(occOf(ran)).toMatchObject({ state: 'expired', retries: 0 })
+    const other = await approvedJob()
+    const never = occurrence(other, 'expired', { outcome: 'EXPIRED' })
+    expect((await occurrenceView('jy-alice', other, never)).retry).toMatchObject({ allowed: true })
+    expect(await retry('jy-alice', other, never)).toMatchObject({ status: 200, body: { data: { occurrence: { id: never, state: 'due' } } } })
+    expect(occOf(never)).toMatchObject({ state: 'due', retries: 1, retried_by: 'jy-alice' })
+    // Only what their own PC runs: a job the server runs (its expired occurrences never have a run) stays an owner's or admin's.
+    const made = await services.jobs.create(owner(), { definition: serverJob() })
+    if (!made.ok) throw new Error(JSON.stringify(made.body))
+    expect((await services.jobs.approve(owner(), made.value.id, { version: 1 })).ok).toBe(true)
+    expect((await services.jobs.accept(alice(), made.value.id, { version: 1 }, undefined, true)).ok).toBe(true)
+    const server = occurrence(made.value.id, 'expired', { outcome: 'EXPIRED' })
+    expect(await retry('jy-alice', made.value.id, server)).toMatchObject({ status: 403 })
+    expect(occOf(server)).toMatchObject({ state: 'expired', retries: 0 })
+  })
+
+  it('the view’s 「もう一度」 fields only for owners / admins: the responsible person sees slots and states only (of one that ran)', async () => {
     const job = await approvedJob()
     const occ = occurrence(job, 'needs_person', { outcome: 'RUN_FAILED' })
     expect(await occurrenceView('jy-owner', job, occ)).toMatchObject({ retries: 0, retry: { allowed: true }, unknownOperations: [] })
