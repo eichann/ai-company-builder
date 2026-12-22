@@ -158,6 +158,12 @@ export interface FrameWriterDeps {
   promise?: () => WriterPromise | null
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
   press?: () => WriterPress | null
+  /**
+   * A run under test (事前テスト): the first held write that fits a frame is handed here — its frame, its shape and the
+   * promise's check (digests) — for the server's judgment, and is **never sent** (no permit, no press, no card question);
+   * the run then sends nothing more. Absent: a real run.
+   */
+  trial?: (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck }) => Promise<void>
   now?: () => number
   monoMs?: () => number
 }
@@ -260,6 +266,16 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const line = workWriteLine(frame.method, frame.path, frame.query)
     h.line = line
     h.frame = frame.frame
+    // 事前テスト: this is the write the test runs to. The server judges it as a permit would; it never leaves, and the run
+    // ends here (nothing more is held for sending). The promise's check goes with it (an unreadable one: none, so refused).
+    if (deps.trial) {
+      over = true
+      const promise = deps.promise?.() ?? null
+      const c = promise ? promiseCheckOf(frame, shape, promise.digest) : null
+      await deps.trial({ frame: frame.frame, request, ...(c ? { check: c } : {}) }).catch(() => {})
+      keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'trial' }, 'not-sent')
+      return fail
+    }
     // The run's promise: the core's rule before any permit (the server asks the same with the check this write carries).
     const promise = deps.promise?.() ?? null
     let check: BrowserPermitCheck | undefined

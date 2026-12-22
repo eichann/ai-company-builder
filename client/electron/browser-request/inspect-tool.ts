@@ -90,6 +90,7 @@ export const browserWorkSchema = z.object({
   values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('ユーザー本人が言った値（名前・日付・番号など）。16個まで、label 40字・value 200字まで。The values the user gave.'),
   items: z.array(z.string()).optional().describe('読み取ってほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。'),
   decision: z.string().optional().describe('ユーザーが止まったカードで［そのまま進める］を押したときだけ、そのカードの番号（bo_… / bf_…、ユーザーの返事にある）。同じ頼みの続きになる。The stopped card the user answered, to continue it.'),
+  trial: z.boolean().optional().describe('事前テストのときだけ true（skill が必要）。本物のサイトで送る直前まで通して止め、サイトには何も送らない。Skill を作った・直したあと、本番の前に確かめたいとき。A dry run up to the first write, nothing sent; only with a skill.'),
 })
 
 /** A stopped card's id as `decision` names it: a write run's (`bf_`) or a stopped preview's (`bo_`). */
@@ -102,7 +103,8 @@ export function browserWorkDescription(domains: readonly string[]): string {
     '係の AI が手本にするのは、said（ユーザーがはっきり言った禁止・制約）と values（ユーザーが言った値）、Skill の手順だけ。Skill を使うときは、手順や止まる条件を足さない（task も係の AI には渡らない）。ユーザーが言っていない禁止や確認を said に書かない。' +
     'ユーザーがこのパソコンでそのサイトの窓を開いてログインしていて、そのサイトを「変えてよい」になっている必要がある。結果はカードとして相談に出て、ユーザーだけが見る。' +
     'あなたに返るのは決まった言葉（済みました／止まりました／分からない書き込みがあります／読めなかったもの：見出し）だけ。サイトの内容は見えないので推測して書かない。済んだら、相談や作業の次の段に進む。' +
-    '1回に数分かかる（カードの承認を待つ間も）。\n' +
+    '1回に数分かかる（カードの承認を待つ間も）。' +
+    'Skill を作った・直したあと、本番で動かす前に確かめたいときは trial: true（事前テスト）で頼む。送る直前まで通して止め、サイトには何も送らない。結果（本番なら送れる／本人に聞く／止まる）はカードに出る。\n' +
     'Ask a separate operator AI to do a writing task on a domain the company registered (within a company Skill\'s approved frames, ' +
     'or a plan the member approves on the card). You get fixed words only.\n' +
     `頼めるサイト（Registered domains）:
@@ -111,7 +113,7 @@ ${domains.length > 0 ? domains.map(d => `- ${d}`).join('\n') : BROWSER_CATALOG_N
 
 /** `browser_work`'s tool: checks the input's shape, runs the write task (one per turn), puts the card's reference into the reply. */
 export function createBrowserWorkTool(
-  run: (input: { site: string; task: string; skill: string | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; decision: string | null }) => Promise<{ words: string }>,
+  run: (input: { site: string; task: string; skill: string | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
   domains: readonly string[] = [],
 ): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
@@ -136,9 +138,13 @@ export function createBrowserWorkTool(
       if (!person) return KW.badInput
       // A stopped card's id only (its answer is main's; agent-browser.md "The stopped card's answer").
       if (a.decision !== undefined && (typeof a.decision !== 'string' || !DECISION_RE.test(a.decision))) return KW.badInput
+      // 事前テスト: only `true`, only with a Skill, never continuing a stopped card.
+      if (a.trial !== undefined && typeof a.trial !== 'boolean') return KW.badInput
+      const trial = a.trial === true
+      if (trial && (skill === null || a.decision !== undefined)) return KW.badInput
       calls++
       try {
-        return (await run({ site: a.site, task: a.task, skill, said: person.said, values: person.values, items, decision: (a.decision as string | undefined) ?? null })).words
+        return (await run({ site: a.site, task: a.task, skill, said: person.said, values: person.values, items, decision: (a.decision as string | undefined) ?? null, trial })).words
       } catch {
         return KW.failed
       }
@@ -170,7 +176,7 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
-  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; decision?: string | null; signal: AbortSignal; onCard(runId: string): void }): Promise<{ words: string }>
+  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void }): Promise<{ words: string }>
 }
 
 export const browserBrowseSchema = z.object({
@@ -347,7 +353,7 @@ export function browserInspectForTurn(
   if (works && works.available() && browses) {
     tools.work = createBrowserWorkTool(input => works.work({
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
-      site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, decision: input.decision, onCard: turn.onCard,
+      site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, decision: input.decision, trial: input.trial, onCard: turn.onCard,
     }), browses.domains(turn.companyId))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
     if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId)
