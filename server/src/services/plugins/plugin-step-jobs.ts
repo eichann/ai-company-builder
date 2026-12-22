@@ -13,19 +13,22 @@ import { isTriggeredStep, PLUGIN_CONTRACT_V2, type PluginStep } from '../../../s
 import { triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
 import type { JobDefinition } from '../../../shared/core/jobs'
 import type { JobState } from '../../../shared/types/jobs'
-import type { JobService } from '../jobs'
-import { recordReader } from '../record-access'
-import { pluginAudience } from '../plugins/plugin-audience'
+import { inAudience } from '../record-access'
+import { pluginAudience } from './plugin-audience'
 import type { CompanyDataSource } from '../../ports/company-data'
 import { hasFullAccess, type Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
-import type { PluginShelf } from '../plugins/plugin-shelf'
+import type { PluginShelf } from './plugin-shelf'
 import { sha256Hex } from '../../lib/content-hash'
 
 export interface StepJobDeps {
   companyData: CompanyDataSource
   shelf: Pick<PluginShelf, 'find'>
-  jobs: Pick<JobService, 'saveStepJob' | 'retireStepJob'>
+  /** The jobs' own writes of a step's job (services/jobs.ts `saveStepJob` / `retireStepJob`): one transaction each. */
+  jobs: {
+    saveStepJob(companyId: string, by: string, at: { pluginId: string; step: string }, definition: JobDefinition, fits: (person: Member) => boolean): Outcome<{ jobId: string; state: JobState }>
+    retireStepJob(companyId: string, by: string, at: { pluginId: string; step: string }): boolean
+  }
 }
 
 /** One triggered step of an installed plugin, as the admin console lists it. */
@@ -86,10 +89,8 @@ export function createStepJobs(deps: StepJobDeps) {
   }
 
   /** The step runs as its person and reads the plugin's records: they must be one who sees them (`plugin-audience.ts`). */
-  const seesRecords = (pluginId: string) => (person: Member): boolean => {
-    const handle = companyData.forCompany(person.companyId)
-    return recordReader(person, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder: null, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId) })
-  }
+  const seesRecords = (pluginId: string) => (person: Member): boolean =>
+    inAudience(pluginAudience(companyData.forCompany(person.companyId), pluginId), person)
 
   const save = (member: Member, pluginId: string, step: string, def: JobDefinition) =>
     deps.jobs.saveStepJob(member.companyId, member.userId, { pluginId, step }, def, seesRecords(pluginId))
