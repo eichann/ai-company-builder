@@ -1725,16 +1725,22 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
   const FP = (n: number) => sha(`held-write-${n}`)
   const shaBytes = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 
-  /** A run of the person Skill, opened on the card (the app that knows the press starts with `press: 1`). */
+  /** The app's keyed digest of a value (a stand-in key: the server never computes one). */
+  const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
+  /** A run of the person Skill with its promise (`title` bound to 冬の回), opened on the card (the app that knows the press starts with `press: 1`). */
   async function openPersonRun(max = 1): Promise<BrowserFrameRunView> {
     put(personYaml(max))
     await approveSkill('per_run')
-    return value(await approve(alice, value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))))
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    value(await frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }, { frame: 3, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    return value(await approve(alice, started))
   }
+  /** The register write's check: the promised title (the permit of a Skill with a promise carries one). */
+  const CHECK = { fields: { title: D('冬の回') }, segments: [null, null, null] }
   const register = (runId: string, fp: string, frame = 1, m: Member = alice, key: string | undefined = PC) => frames.registerPress(m, runId, { frame, fingerprint: fp }, key)
   const press = (runId: string, seq: number, token: string, fp: string, m: Member = alice, key: string | undefined = PC) =>
     frames.press(m, runId, String(seq), { pressToken: token, fingerprint: fp }, key)
-  const permitPressed = (runId: string, seq: number, fp: string, frame = 1) => frames.permit(alice, runId, { frame, request: FITS[1], press: { seq, fingerprint: fp } }, PC)
+  const permitPressed = (runId: string, seq: number, fp: string, frame = 1) => frames.permit(alice, runId, { frame, request: FITS[1], check: CHECK, press: { seq, fingerprint: fp } }, PC)
   const pressRows = () => conn.prepare('SELECT seq, state, pressed_by, used_write FROM browser_frame_presses ORDER BY seq').all() as Array<{ seq: number; state: string; pressed_by: string | null; used_write: number | null }>
 
   it('an older app (no `press: 1`) never starts it; an app that knows the press does, and the frame says so', async () => {
@@ -1746,6 +1752,30 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     expect(code(await frames.start(alice, { skill: SKILL, press: 2 }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
     const run = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
     expect(run.frames.map(f => f.confirm)).toEqual(['person', undefined, 'person'])
+  })
+
+  it('the card\'s words come from the run\'s own frames: show, button and money of a confirm: person target, kept with the run', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, price, note], bind: { title: 名前 }, show: { price: 単価, note: 備考 }, money: [price], button: 注文する, confirm: person }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n`)
+    await approveSkill('per_run')
+    const run = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(run.frames.map(f => [f.show ?? null, f.button ?? null, f.money ?? null])).toEqual([[{ price: '単価', note: '備考' }, '注文する', ['price']], [null, null, null]])
+    // The Skill changed afterwards: this run's card still says what it started with (read from the run's rows).
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, price, note], bind: { title: 名前 }, show: { price: 価格, note: 備考 }, button: 送る, confirm: person }\n`)
+    expect(value(frames.get(alice, run.runId)).frames[0]).toMatchObject({ show: { price: '単価', note: '備考' }, button: '注文する', money: ['price'] })
+  })
+
+  it('a field the card cannot explain is refused on a confirm: person target (the server applies the app\'s rule), never asked', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, note], bind: { title: 名前 }, show: { note: 備考 }, confirm: person }\n`)
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    value(await frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    const run = value(await approve(alice, started))
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    const withCc = { frame: 1, request: FITS[1], check: { fields: { title: D('冬の回'), cc: D('x') }, segments: [null, null, null] }, press: { seq: reg.press, fingerprint: FP(1) } }
+    const r = await frames.permit(alice, run.runId, withCc, PC)
+    expect([code(r as never), (r as { body?: { reason?: string } }).body?.reason]).toEqual(['BROWSER_PROMISE_BROKEN', 'unexplained'])
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
   })
 
   it('an AI-written plan cannot ask for it', async () => {
