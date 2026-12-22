@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { browserSkillWriteLine, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS } from '../../shared/core/browser-skill'
 import { parsePluginManifest } from '../../shared/core/plugin-manifest'
+import { isTriggeredStep } from '../../shared/core/plugin-declaration'
+import { jobTriggerText } from '../../shared/core/job-words'
 
 export type GoLiveWho = 'ACB の運用担当者' | 'オーナーか管理者' | '使う人' | 'FDE と業務を知っている人'
 export interface GoLiveItem {
@@ -41,6 +43,20 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       details: ['役割に入る人（初めは部署の責任者）と、記録を見られる人を確かめます。'],
     },
   ]
+  // A step started by a time (`when:`, design memo 「きっかけで動く手順」): it runs only once an owner or an admin names its
+  // one responsible person and that person accepts it in their ACB (the server's step jobs; nobody chosen = never runs).
+  for (const [name, step] of Object.entries(m.steps ?? {})) {
+    if (!isTriggeredStep(step)) continue
+    const label = step.label || name
+    items.push({
+      who: 'オーナーか管理者', what: `「プラグイン」の「${m.label}」で、時刻で動く手順「${label}」（${jobTriggerText(step.when.time)}）を動かす人を1人選びます。`,
+      details: ['選べるのは、その記録を見られる人です。選ぶまで、この手順は一度も動きません。'],
+    })
+    items.push({
+      who: '使う人', what: `選ばれた人が、ACB の「定期の仕事」で手順「${label}」を受け取ります。`,
+      details: ['受け取るまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、時刻で動く手順を受け取れる新しい版にしておきます。'],
+    })
+  }
   if (m.uses) {
     const id = m.uses.connector.id
     if (isSampleConnector(id)) {
