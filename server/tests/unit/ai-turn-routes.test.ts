@@ -5,7 +5,8 @@
  *   route fails here until it is listed (and so decided for each step);
  * - a step's grants: its routes and the turn start's, a condition on an action's record type and
  *   name, nothing else; a step not in the table (a business plugin's) is not scoped (whatever build
- *   the caller says it is: plugin-run-gate.test.ts).
+ *   the caller says it is: plugin-run-gate.test.ts);
+ * - the person's press of a browser write (`confirm: person`) is a member's-session door only, never an AI route.
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -32,6 +33,22 @@ describe('the AI routes', () => {
     expect(served.size).toBeGreaterThan(30)
     expect([...served].filter(r => !(AI_ROUTES as readonly string[]).includes(r))).toEqual([])
     expect(AI_ROUTES.filter(r => !served.has(r))).toEqual([])
+  })
+
+  it("the person's ［申請する］ (a browser write's press) is reached only with the member's session, never with a record token", async () => {
+    (await import('../../src/db')).initDatabase()
+    const { app } = await import('../../src/app')
+    const { guardKind } = await import('../../src/routes/guards')
+    const pressRoutes = app.routes.filter(r => /\/presses(\/|$)/.test(r.path) && r.path.includes('/browser-frame-runs/'))
+    // Both doors (register, press), each behind the company member's guard on every handler layer that has a guard.
+    expect(new Set(pressRoutes.map(r => `${r.method} ${r.path.replace(/^.*\/browser-frame-runs/, '')}`))).toEqual(new Set(['POST /:runId/presses', 'POST /:runId/presses/:press/press']))
+    for (const r of pressRoutes) {
+      const kind = guardKind(r.handler)
+      expect(kind === null || kind === 'company', `${r.path}: ${kind}`).toBe(true)
+      expect(r.path.startsWith('/api/companies/:companyId/'), r.path).toBe(true)
+    }
+    expect(pressRoutes.some(r => guardKind(r.handler) === 'company')).toBe(true)
+    expect(app.routes.filter(r => r.path.startsWith('/api/records-ai/') && /browser-frame|press/.test(r.path)).map(r => r.path)).toEqual([])
   })
 
   it('every built-in step is scoped, and each grant names a listed route', () => {

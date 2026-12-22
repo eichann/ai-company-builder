@@ -131,7 +131,9 @@ import type { ChatTurns } from './chat-turns'
 import { registerSlackIpc } from './features/slack/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
-import { registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
+import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
+import { fieldsOfRecordAnswer } from '../shared/screen-events'
+import { createPluginRuns } from './features/plugin-steps/runs'
 import { createPluginFileServer } from './features/plugins/protocol'
 import { registerPluginScreensIpc } from './features/plugins/screens'
 import { servePluginFiles } from './electron-adapter'
@@ -862,10 +864,6 @@ registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
 const pluginFiles = createPluginFileServer({ packages: { keptPackage: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) } })
 servePluginFiles(pluginFiles, appSessionExitsClosed)
-registerPluginBridgeIpc(ipc, {
-  baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
-  keeps: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
-})
 // The four slots' screens (A6): only verified packages the company lists now.
 registerPluginScreensIpc(ipc, {
   listed: async companyId => (agentControl.policy.get(companyId) ?? await agentControl.policy.refresh(companyId, { timeoutMs: 5_000 }))?.plugins ?? null,
@@ -1128,6 +1126,29 @@ registerPluginStepsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies
 // Where a step's run or consultation may write: its deliverable folder (plugin-steps.md).
 const stepWriteAreas = createStepWriteAreas({ baseUrl: getServerApiUrl, cookies: session.cookies, automatic: conversationId => aiTurnClaims.pluginStepWriteArea(conversationId) })
 const bindPersonStep = createPersonStepBinder({ baseUrl: getServerApiUrl, cookies: session.cookies })
+// A plugin screen's bridge (features/plugins/bridge-ipc.ts), and its runs (features/plugin-steps/runs.ts): the person's
+// step, started from the screen as their own consultation behind the shown one; the screen follows its AI and answers it.
+const pluginBridgeDeps = {
+  baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: (senderId: number) => mainWindowHost.isWindow(senderId),
+  keeps: (id: string, version: string, companyId: string) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
+}
+const pluginRuns = createPluginRuns({
+  door: createPluginBridgeApi(pluginBridgeDeps).relay,
+  // A package's procedure (a company Skill's needs the company folder, which a screen does not hand: not found).
+  readProcedure: (companyId, pin, file) => readPluginProcedure(companyId, pin, file, null),
+  bind: async (companyId, conversationId, step) => {
+    const bound = await bindPersonStep(companyId, conversationId, step)
+    stepWriteAreas.forget(companyId, conversationId)
+    return bound
+  },
+  hidden: hiddenStarts,
+  stopTurn: conversationId => { chatTurns?.abort(info => info.appSessionId === conversationId, 'run-stopped') },
+  answerChoices: (conversationId, answers) => agentInteractions.answerChoices(conversationId, answers),
+  account: () => { const userId = session.userId(); return userId ? { userId, generation: session.generation() } : null },
+})
+registerPluginBridgeIpc(ipc, { ...pluginBridgeDeps, runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args) })
+// The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
+const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutMs: 5_000 })
 // 「ブラウザ操作」 (agent-browser.md "The app's window"): the member opens a site the company allowed in a
 // window of its own and logs in there; the AI is not connected yet. Only a valid policy answer opens anything.
 // Its login lives in memory, or is kept on this PC only next to enclosed AI turns (agent-browser.md "Keeping a login on
@@ -1599,7 +1620,13 @@ app.whenReady().then(async () => {
       jobRepeatAsks,
       toolApprovals,
       cancelChoicePrompts: appSessionId => agentInteractions.cancelConversation(appSessionId),
-      agentEvents: agentControl.events,
+      // A run's AI's tool calls reach its plugin's screen as fixed words too (features/plugin-steps/runs.ts).
+      agentEvents: {
+        record: event => { agentControl.events.record(event); pluginRuns.toolEvent(event) },
+        turnEnded: () => agentControl.events.turnEnded(),
+        recent: () => agentControl.events.recent(),
+        paths: () => agentControl.events.paths(),
+      },
       agentPolicy: agentControl.policy,
       browserPlans,
       browserInspections,
@@ -1622,8 +1649,9 @@ app.whenReady().then(async () => {
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
       companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder),
       generation: () => session.generation(),
-      requestInteraction: (request, appSessionId, signal) =>
-        requestFromOwner(agentInteractions, webContentsForSession(appSessionId), request, appSessionId, signal),
+      // A run's question is shown on its plugin's screen too (features/plugin-steps/runs.ts); the chat's card is the same one.
+      requestInteraction: (request, appSessionId, signal) => pluginRuns.interaction(request, appSessionId, signal,
+        s => requestFromOwner(agentInteractions, webContentsForSession(appSessionId), request, appSessionId, s)),
       runAppCommand: appCommands.run,
       // A scheduled job's run reports its one やること here (jobs.md).
       jobReport: conversationId => aiTurnClaims.jobReporter(conversationId),
@@ -1646,6 +1674,11 @@ app.whenReady().then(async () => {
     // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
     const result = await startChatServer({
       ...serverConfig,
+      // The screen's marks (screen-events.ts): what the screen's plugin reads of a record, asked of the server as that plugin.
+      pluginRecordRead: async (companyId, plugin, recordId) => {
+        const answer = await screenPluginBridge.call(companyId, { id: plugin.pluginId, version: plugin.version }, 'records.get', { recordId })
+        return answer.ok ? fieldsOfRecordAnswer(answer.data, recordId) : null
+      },
       // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
       redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
       pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step)
@@ -1664,6 +1697,7 @@ app.whenReady().then(async () => {
       },
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
       turnEnded: conversationId => {
+        pluginRuns.turnEnded(conversationId)
         const companyId = tomariSession.companyOf(conversationId)
         const handle = companyId ? tomariStore.forSignedIn(companyId) : null
         if (handle) tomariHandoffs.groupsDue(handle)

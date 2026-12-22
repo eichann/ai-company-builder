@@ -5,3 +5,6 @@ playwright-report/
 *.demo.html
 node_modules/
 .DS_Store
+# acb-kit build-ui: its lock and its place of work while it builds
+ui-src/*/.building
+ui-src/*/.acb-ui-*/

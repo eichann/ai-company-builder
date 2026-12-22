@@ -1,0 +1,10 @@
+domain: ringi.acb-twin.test
+writes:
+  - method: POST
+    path: /requests/submit
+    max: 1
+    fields: { kind: ringi }
+    body: [title, amount, route]
+    bind: { title: 件名, amount: 金額 }
+    show: { route: 承認経路 }
+    confirm: person

@@ -349,3 +349,67 @@ export function migrateBrowserFrameWriteRefused(conn: Database.Database): boolea
     columns: ['company_id', 'run_id', 'seq', 'frame_idx', 'state', 'reason', 'permitted_at', 'permitted_mono_ms', 'permitted_boot', 'settled_at'],
   })
 }
+
+/**
+ * A write the person sends from ACB (browser design 12-22 §2; `confirm: person`; `model/browser-plan/PressLife.tla`): one
+ * row per held write the app registered for the person's press — **a new table**, and a nullable `confirm` column on
+ * `browser_frames` (which frame needs the press; old rows: none); nothing else changes. The run's
+ * confirmations by `seq`, the confirm frame, the held write's fingerprint (a sha256: never a value), the sha256 of the
+ * one-time press value answered to the registration only, the state (`waiting` → `pressed` → `used`; `waiting` /
+ * `pressed` → `gone`: replaced, expired, the run over), when (the wall clock for the record; the monotonic clock and the
+ * process's boot id for the 10 minutes), who pressed and when, and the write its permit made. The trigger keeps the fixed
+ * columns and lets the state move only forward; a row is never removed while its run exists (it goes with the run, as
+ * every frames table). Idempotent.
+ */
+export function migrateBrowserFramePresses(conn: Database.Database): void {
+  // Which frame needs the press: a nullable column of `browser_frames` (old rows: none), fixed like the rest of the frame.
+  const cols = new Set((conn.prepare('PRAGMA table_info(browser_frames)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('confirm')) conn.exec(`ALTER TABLE browser_frames ADD COLUMN confirm TEXT CHECK (confirm IS NULL OR confirm = 'person')`)
+  conn.exec(`
+    CREATE TRIGGER IF NOT EXISTS browser_frames_fixed_confirm BEFORE UPDATE ON browser_frames
+      WHEN NEW.confirm IS NOT OLD.confirm
+    BEGIN
+      SELECT RAISE(ABORT, 'a frame''s confirm never changes');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_frame_presses (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      seq INTEGER NOT NULL CHECK (seq >= 1),
+      frame_idx INTEGER NOT NULL CHECK (frame_idx >= 1),
+      fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64 AND fingerprint NOT GLOB '*[^0-9a-f]*'),
+      press_token_hash TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('waiting', 'pressed', 'used', 'gone')),
+      registered_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      registered_mono_ms REAL NOT NULL,
+      registered_boot TEXT NOT NULL,
+      pressed_by TEXT,
+      pressed_at TEXT,
+      used_write INTEGER,
+      PRIMARY KEY (company_id, run_id, seq),
+      FOREIGN KEY (company_id, run_id, frame_idx) REFERENCES browser_frames(company_id, run_id, idx) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_frame_presses_moves BEFORE UPDATE ON browser_frame_presses
+      WHEN NEW.company_id IS NOT OLD.company_id OR NEW.run_id IS NOT OLD.run_id OR NEW.seq IS NOT OLD.seq OR NEW.frame_idx IS NOT OLD.frame_idx
+        OR NEW.fingerprint IS NOT OLD.fingerprint OR NEW.press_token_hash IS NOT OLD.press_token_hash OR NEW.registered_at IS NOT OLD.registered_at
+        OR NEW.expires_at IS NOT OLD.expires_at OR NEW.registered_mono_ms IS NOT OLD.registered_mono_ms OR NEW.registered_boot IS NOT OLD.registered_boot
+        OR NOT ((OLD.state = 'waiting' AND NEW.state IN ('pressed', 'gone')) OR (OLD.state = 'pressed' AND NEW.state IN ('used', 'gone')))
+        OR (NEW.state = 'pressed' AND (NEW.pressed_by IS NULL OR NEW.pressed_at IS NULL))
+        OR (OLD.state = 'pressed' AND (NEW.pressed_by IS NOT OLD.pressed_by OR NEW.pressed_at IS NOT OLD.pressed_at))
+        OR (NEW.state = 'used') IS NOT (NEW.used_write IS NOT NULL)
+    BEGIN
+      SELECT RAISE(ABORT, 'a press only moves forward');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_presses_born_waiting BEFORE INSERT ON browser_frame_presses
+      WHEN NEW.state IS NOT 'waiting' OR NEW.pressed_by IS NOT NULL OR NEW.pressed_at IS NOT NULL OR NEW.used_write IS NOT NULL
+    BEGIN
+      SELECT RAISE(ABORT, 'a press starts waiting');
+    END;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_frame_presses_one_write ON browser_frame_presses(company_id, run_id, used_write) WHERE used_write IS NOT NULL;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_presses_no_delete BEFORE DELETE ON browser_frame_presses
+      WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a press is kept as made');
+    END;
+  `)
+}

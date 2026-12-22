@@ -7,11 +7,11 @@
  */
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
-import { externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import { externalToAcb, notAuto, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
 import { refuse, type Outcome } from '../outcome'
-import { createPolicy, fieldsAuto, notAuto, placeOf, type OperationChecks } from '../plugin-operation-checks'
+import { createPolicy, fieldsAuto, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
   CREATE_UNDO_LABEL, UNDO_LABEL, conflict, notActive, notFound, opNotFound, operationOff, rawOf, same,
   type OperationActor, type PluginOperationDeps, type RunAnswer, type Serialised,

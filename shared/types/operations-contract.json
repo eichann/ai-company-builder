@@ -1454,6 +1454,168 @@
       ]
     },
     {
+      "name": "records.linked",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ items: LinkedHeading[], more }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": { "type": "string" },
+                "id": { "type": "string" },
+                "kind": { "type": "string" },
+                "kindLabel": { "type": "string" },
+                "state": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "stateLabel": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "title": { "type": "string" }
+              },
+              "required": ["at", "id", "kind", "kindLabel", "state", "stateLabel", "title"]
+            }
+          },
+          "more": { "type": "boolean" }
+        },
+        "required": ["items", "more"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "me.person",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ id, name }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" }
+        },
+        "required": ["id", "name"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "approvals.status",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ approvals: ApprovalStatusLine[], approvers: { [role]: name[] } }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "approvals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "askedAt": { "type": "string" },
+                "at": { "type": "string" },
+                "byName": { "type": "string" },
+                "id": { "type": "string" },
+                "input": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fields": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "anyOf": [
+                              { "type": "boolean" },
+                              { "type": "null" },
+                              { "type": "number" },
+                              { "type": "string" }
+                            ]
+                          }
+                        }
+                      },
+                      "required": ["fields"]
+                    }
+                  ]
+                },
+                "note": { "type": "string" },
+                "operation": { "type": "string" },
+                "state": { "type": "string" },
+                "waitingFor": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              },
+              "required": ["askedAt", "id", "input", "operation", "state", "waitingFor"]
+            }
+          },
+          "approvers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        },
+        "required": ["approvals", "approvers"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
       "name": "works.list",
       "kind": "read",
       "surfaces": [
@@ -2690,6 +2852,48 @@
           }
         },
         "required": ["runs"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.made_files",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ files: [{ path }] }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": { "type": "string" }
+              },
+              "required": ["path"]
+            }
+          }
+        },
+        "required": ["files"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
