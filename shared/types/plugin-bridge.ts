@@ -49,9 +49,10 @@ export const RUNS_NEED_UI_APP = 2
  * The app's own part a screen needs for `outside.page`: the app of that part takes the screen's ［外で開く］
  * (`ui.open { target: 'outside' }`), asks the server itself and opens the page, and never relays `outside.page` from a
  * screen — the URL holds the outside id and account, which no screen is handed. An older app would pass the server's
- * answer to the screen as it is, so the door refuses the op to a screen written for one.
+ * answer to the screen as it is, so the door refuses the op to a screen written for one. The same part as runs
+ * (`RUNS_NEED_UI_APP`): no app released so far names 2, and the next app brings both.
  */
-export const OUTSIDE_PAGE_NEEDS_UI_APP = 3
+export const OUTSIDE_PAGE_NEEDS_UI_APP = 2
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]
