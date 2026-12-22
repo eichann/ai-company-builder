@@ -9,6 +9,7 @@
  * not read, a members-only one whose list is wider) stops the whole move — nothing is left seen by
  * people who can no longer see the 案件. Never the reverse here, never undone (`place.*` changes).
  */
+import type { RecordChange } from './types'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { FULL_ACCESS_ROLES, findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
@@ -86,7 +87,7 @@ export interface MakePrivatePlan {
 const departmentOf = (folder: string | null): string | null => (folder === null ? null : folder.split('/')[0])
 
 export function makingPrivate(ctx: EngineContext) {
-  const { deps, companyData, transactions, clock, open, canRead, placeFolder, stateOf, summaryOf, changed } = ctx
+  const { deps, companyData, transactions, clock, open, canRead, placeFolder, stateOf, summaryOf, changed, wrote } = ctx
 
   /** The まとまり as this member may make it private, with its linked やること; else the refusal. */
   function load(member: Member, recordId: string): Outcome<never> | {
@@ -295,6 +296,7 @@ export function makingPrivate(ctx: EngineContext) {
       })
       const entry = entryOf(row, current.version + 1, current.state, row.typeVersion)
       const STOP = new Error('stale')
+      const narrowed: RecordChange[] = []
       try {
         transactions.run(() => {
           if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) throw STOP
@@ -308,6 +310,7 @@ export function makingPrivate(ctx: EngineContext) {
             if (!records.writeState({ recordId: t.id, state: s.state, fields: JSON.stringify(s.fields), version: e.version, updatedAt: at }, s.version)) throw STOP
             records.setPlace(t.id, { folder, personalOwner: null }, at)
             records.appendLedger(e)
+            narrowed.push({ type: t.type, entry: e, fields: s.fields })
           }
         })
       } catch (err) {
@@ -316,6 +319,9 @@ export function makingPrivate(ctx: EngineContext) {
       }
       changed(member.companyId, row.id)
       for (const t of wider) changed(member.companyId, t.id)
+      // Who reads them changed: their followers hear it too (a copy in a company spreadsheet is cleared).
+      wrote(member.companyId, { type: row.type, entry, fields: current.fields })
+      for (const c of narrowed) wrote(member.companyId, c)
       return ok({ record: summaryOf(records, row.id, reader), entry, narrowed: wider.length })
     },
   }

@@ -44,3 +44,11 @@ test('雛形が指すキットのファイルは、どれも実際にある', ()
     for (const m of text.matchAll(/\.\.\/core\/plugin-kit\/([\w./@-]+)/g)) assert.ok([m[1], `${m[1]}.ts`].some(f => existsSync(join(KIT, f))), `${file}: ${m[1]}`)
   }
 })
+
+test('Skill が名指しする雛形のファイル（本体への提案など）は、Skill の横に実際にある', () => {
+  const dir = join(KIT, 'templates', 'plugin-repo', '.claude', 'skills', 'build-business-plugin')
+  const skill = readFileSync(join(dir, 'SKILL.md'), 'utf8')
+  const named = [...skill.matchAll(/`([\w-]+\.md)`/g)].map(m => m[1]).filter(f => f !== 'SKILL.md')
+  assert.ok(named.includes('proposal-template.md'))
+  for (const f of named) assert.ok(existsSync(join(dir, f)), f)
+})
