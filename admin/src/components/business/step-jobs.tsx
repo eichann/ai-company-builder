@@ -14,6 +14,7 @@ import { Callout } from '@/components/ui/callout'
 import { pluginsApi, type Member, type StepJobView } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { describeError } from '@/lib/errors'
+import { APP_MY_JOBS } from '@/lib/jobs'
 import { useQuery } from '@/lib/use-query'
 
 export function StepJobsSection({ pluginId, members, nameOf }: {
@@ -42,7 +43,7 @@ export function StepJobsSection({ pluginId, members, nameOf }: {
       <h3 className="flex items-center gap-2 text-body font-medium"><Clock size={14} />時刻で動く手順</h3>
       <p className="text-small text-muted-foreground">
         決まった時刻に、選んだ人の PC の AI が動かす手順です。手順ごとに1人選びます。選べるのは、この業務の記録を見られる人です。
-        選ばれた人が自分の ACB の「定期の仕事」で受け取るまでは動きません。
+        選ばれた人が自分の ACB の{APP_MY_JOBS}で受け取るまでは動きません。
       </p>
       {steps.map((s) => (
         <StepJob key={`${s.step}:${s.responsible ?? ''}`} pluginId={pluginId} job={s} members={members} nameOf={nameOf}
@@ -96,11 +97,11 @@ function StepJob({ pluginId, job, members, nameOf, onChanged }: {
         ? <p role="status" className="text-small text-warning">まだ誰も選ばれていません。選ぶまで、この手順は動きません。</p>
         : (
           <p className="text-small text-muted-foreground">
-            いま動かす人：{nameOf(job.responsible)}。{nameOf(job.responsible)}さんに、ACB の「定期の仕事」で内容を確かめて受け取ってもらってください。
+            いま動かす人：{nameOf(job.responsible)}。{nameOf(job.responsible)}さんに、ACB の{APP_MY_JOBS}で内容を確かめて受け取ってもらってください。
           </p>
         )}
       {job.state === 'paused' && (
-        <Callout variant="paused" role="status">この手順の定期の仕事は止まっています。「定期の仕事」で理由を確かめて、再開できます。</Callout>
+        <Callout variant="paused" role="status">この手順の自動の仕事は止まっています。管理画面の「自動の仕事」で理由を確かめて、再開できます。</Callout>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={selectId} className="text-small text-muted-foreground">動かす人</label>
@@ -115,7 +116,7 @@ function StepJob({ pluginId, job, members, nameOf, onChanged }: {
         )}
       </div>
       <ConfirmDialog open={confirming} onOpenChange={setConfirming} title={`「${job.label}」を動かす人を外しますか？`}
-        description="外すと、この手順の定期の仕事は使わなくなり、時刻になっても動きません。もう一度動かすには、人を選び直して受け取ってもらいます。"
+        description="外すと、この手順の自動の仕事は使わなくなり、時刻になっても動きません。もう一度動かすには、人を選び直して受け取ってもらいます。"
         confirmLabel="外す" cancelLabel="やめる" onConfirm={clear} />
     </fieldset>
   )

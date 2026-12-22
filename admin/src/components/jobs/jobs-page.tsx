@@ -1,25 +1,25 @@
 'use client'
 
-// 「定期の仕事」 (jobs.md "The screens", PR 4; owners and admins): the company's scheduled jobs — when each
-// runs, whether it would, its next and last occurrence — with 作る・直す・承認・止める and the company-wide
-// stop. The server decides every rule; the words come from shared/core/job-words.ts.
+// 「自動の仕事」 (jobs.md "The screens", PR 4; design memo 12-23 §3-1 PR 10; owners and admins): on top 「今あなたがすること」 —
+// only what the reader can move, each with its one press (`adminJobToDo`) — then the members' proposals, then every job —
+// when it runs, what happens next, its last run — with 作る・直す・止める, and the company-wide stop at the bottom. The server
+// decides every rule; the words come from shared/core/job-words.ts.
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { ClockCounterClockwise, Plus } from '@phosphor-icons/react'
+import { CheckCircle, ClockCounterClockwise, Plus } from '@phosphor-icons/react'
 
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { Badge, type BadgeVariant } from '@/components/ui/badge'
-import { Callout } from '@/components/ui/callout'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { companiesApi, jobsApi, type JobView, type Member } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { useCompany } from '@/lib/company-context'
 import { describeJobError } from '@/lib/errors'
-import { JOB_VERSION_HIDDEN, setWatchTriggerText } from '@/lib/jobs'
+import { APP_MY_JOBS, JOB_VERSION_HIDDEN, adminJobToDo, setWatchTriggerText, type AdminJobToDo } from '@/lib/jobs'
 import { useQuery } from '@/lib/use-query'
-import { JOB_CHAIN_STOPPED_ASK, jobOccurrenceText, jobRunsText, jobSlotText, jobTriggerText } from '../../../../shared/core/job-words'
+import { JOB_CHAIN_STOPPED_ASK, jobOccurrenceText, jobPauseReasonText, jobRunsText, jobSlotText, jobTriggerText } from '../../../../shared/core/job-words'
 import { JOB_NEEDS_NEWER_SCREEN, JOB_SYSTEM_PAUSE_REASONS, isKnownJobTrigger, isRecordTrigger, isSetTrigger } from '../../../../shared/core/jobs'
 import { STOP_LOOK } from '../../../../shared/design-tokens/stop-meaning'
 import { JobAcceptDialog, JobApproveDialog, JobFormDialog } from './job-dialogs'
@@ -28,7 +28,27 @@ import { JobProposals } from './job-proposals'
 import { proposalDecidedElsewhere, proposalStateText } from '@/lib/job-proposals'
 
 export const JOBS_INTRO =
-  '決まった時間か、見張っているやることが終わったときなどに動く仕事です。やることを作るだけの仕事（例：毎週月曜 9:00 に「週の報告を書く」。AI は使いません）と、責任者の PC の AI が会社の Skill で作業して、終わったらやることを作る仕事があります。作ったあと、オーナーか管理者が承認し、責任者が内容を確かめて「受け取る」を押すと動き始めます。'
+  '決まった時刻や、見張っているやることが終わったときに、自動で動く仕事です。オーナーか管理者が承認し、責任者が内容を確かめて受け取ると動き始めます。'
+
+/** The words of one 「今あなたがすること」 row (its button is the page's). */
+export function toDoWords(item: AdminJobToDo): string {
+  switch (item.kind) {
+    case 'company-stopped': return 'いま、この会社の自動の仕事をすべて止めています。止めていた間の仕事は、動かせるようにしても動きません。'
+    case 'server-stopped': return `「${item.job.name}」：${jobPauseReasonText(item.job.pausedReason as JobView['pausedReason'])}。［直す］で責任者や内容を選び直し、［再開する］で戻せます。`
+    case 'chain-stopped': return `「${item.job.name}」：${item.why}。${JOB_CHAIN_STOPPED_ASK}（責任者がアプリで選ぶか、［直す］で選びます）。`
+    case 'approve': return item.job.proposal?.state === 'submitted'
+      ? `社員からの案「${item.job.name}」を確かめて承認してください（差し戻すときは下の「届いた案」から）。`
+      : item.job.approvedVersion === null
+      ? `「${item.job.name}」を確かめて承認してください。`
+      : `「${item.job.name}」の新しい内容を確かめて承認してください。承認するまでは、いまの内容のとおりに動きます。`
+    case 'accept': return `「${item.job.name}」はあなたが責任者です。内容を確かめて受け取ると動きます。`
+    case 'accept-in-app': return item.job.deliverTo
+      ? `「${item.job.name}」はあなたが責任者です。あなたのアプリの${APP_MY_JOBS}で置き先を選んで受け取ると動きます。`
+      : `「${item.job.name}」はあなたが出した案です。あなたのアプリの${APP_MY_JOBS}で受け取ると動きます。`
+  }
+}
+
+const toDoKey = (item: AdminJobToDo) => ('job' in item ? `${item.kind}:${item.job.id}` : item.kind)
 
 const personName = (m: { name: string | null; email: string | null } | undefined) => (m ? m.name || m.email || '名前未設定' : 'もういない人')
 
@@ -68,7 +88,7 @@ export function JobsPage() {
   if (role !== null && !isAdmin) {
     return (
       <div className="mx-auto w-full max-w-4xl">
-        <PageHeader title="定期の仕事" />
+        <PageHeader title="自動の仕事" />
         <p className="text-sm text-muted-foreground">このページはオーナーと管理者だけが使えます。</p>
       </div>
     )
@@ -90,7 +110,7 @@ export function JobsPage() {
     try {
       await jobsApi.setStopped(companyId, stopped)
       jobs.reload()
-      toast.success(stopped ? '定期の仕事をすべて止めました' : '定期の仕事を動かせるようにしました')
+      toast.success(stopped ? '自動の仕事をすべて止めました' : '自動の仕事を動かせるようにしました')
     } catch (err) {
       toast.error('できませんでした', { description: describeJobError(err) })
       throw err
@@ -98,31 +118,62 @@ export function JobsPage() {
   }
 
   const list = jobs.data?.jobs ?? []
+  const toDo = jobs.data ? adminJobToDo(list, jobs.data.stopped, JOB_SYSTEM_PAUSE_REASONS) : []
+  const jobOf = (id: string) => list.find((j) => j.id === id) ?? null
+  /** The one press of a 「今あなたがすること」 row: the same dialogs and calls the rows used, nothing new. */
+  const toDoButton = (item: AdminJobToDo) => {
+    switch (item.kind) {
+      case 'company-stopped':
+        return <Button size="sm" variant="outline" onClick={() => void setStopped(false).catch(() => {})}>動かせるようにする</Button>
+      case 'server-stopped':
+      case 'chain-stopped': {
+        const job = jobOf(item.job.id)
+        return job && <Button size="sm" variant="outline" onClick={() => setEditing({ job })} disabled={!members.data || job.needsUpdate === true}>直す</Button>
+      }
+      case 'approve': {
+        const job = jobOf(item.job.id)
+        return job && <Button size="sm" onClick={() => setApproving(job)}>承認する</Button>
+      }
+      case 'accept': {
+        const job = jobOf(item.job.id)
+        return job && <Button size="sm" onClick={() => setAccepting(job)}>責任者として受け取る</Button>
+      }
+      case 'accept-in-app':
+        return null
+    }
+  }
   return (
     <div className="mx-auto w-full max-w-4xl">
       <PageHeader
-        title="定期の仕事"
+        title="自動の仕事"
         description={JOBS_INTRO}
         actions={
-          <Button onClick={() => setEditing({ job: null })} disabled={!members.data}>
+          <Button variant="outline" onClick={() => setEditing({ job: null })} disabled={!members.data}>
             <Plus />
-            定期の仕事を作る
+            自動の仕事を作る
           </Button>
         }
       />
       {jobs.data && (
-        <Card className="mb-6 flex flex-wrap items-center gap-3 px-5 py-4" aria-label="定期の仕事をすべて止める">
-          <div className="min-w-0 flex-1 text-sm">
-            {jobs.data.stopped ? (
-              <Callout variant="paused" role="status">いま、この会社の定期の仕事はすべて止めています。止めていた間の回は、再開しても動きません。</Callout>
-            ) : (
-              <p className="text-muted-foreground">困ったときは、この会社の定期の仕事をまとめて止められます。止めている間の回は、あとで再開しても動きません。</p>
-            )}
-          </div>
-          {jobs.data.stopped ? (
-            <Button variant="outline" onClick={() => void setStopped(false).catch(() => {})}>動かせるようにする</Button>
+        <Card className="mb-6 px-5 py-4" aria-label="今あなたがすること">
+          <h2 className="mb-2 font-medium">今あなたがすること</h2>
+          {toDo.length === 0 ? (
+            <p className="flex items-center gap-2 text-body text-muted-foreground">
+              <CheckCircle size={16} />
+              いま対応が必要なことはありません。
+            </p>
           ) : (
-            <Button variant="destructive" onClick={() => setConfirmStop(true)}>すべて止める</Button>
+            <ul aria-label="今あなたがすることの一覧" className="divide-y">
+              {toDo.map((item) => {
+                const words = toDoWords(item)
+                return (
+                  <li key={toDoKey(item)} aria-label={words} className="flex flex-wrap items-center gap-3 py-3">
+                    <p className="min-w-0 flex-1 text-body">{words}</p>
+                    {toDoButton(item)}
+                  </li>
+                )
+              })}
+            </ul>
           )}
         </Card>
       )}
@@ -130,15 +181,16 @@ export function JobsPage() {
       {jobs.data && members.data && (
         <JobProposals jobs={list} members={memberList} onApprove={(job) => setApproving(job)} onChanged={() => jobs.reload()} staleAfter={proposalsStale} />
       )}
+      <h2 className="mb-2 font-medium">すべての自動の仕事</h2>
       {jobs.error && !jobs.data ? (
         <ErrorState error={jobs.error} onRetry={jobs.reload} />
       ) : jobs.loading || !jobs.data ? (
         <ListSkeleton rows={3} />
       ) : list.length === 0 ? (
-        <EmptyState icon={ClockCounterClockwise} title="まだ定期の仕事がありません" description="「定期の仕事を作る」から、いつ・だれに・何を作るかを決めてください。" />
+        <EmptyState icon={ClockCounterClockwise} title="まだ自動の仕事がありません" description="［自動の仕事を作る］から、いつ・だれに・何をするかを決めてください。" />
       ) : (
         <Card className="p-0">
-          <ul aria-label="定期の仕事" className="divide-y">
+          <ul aria-label="自動の仕事" className="divide-y">
             {list.map((job) => {
               const badge = jobBadge(job)
               const newerDraft = job.approvedVersion !== null && job.latestVersion > job.approvedVersion
@@ -160,7 +212,7 @@ export function JobsPage() {
                           // やること or a place they cannot read) — said as such, never what it names.
                           : job.trigger === undefined && <>　{JOB_VERSION_HIDDEN}</>}
                       </p>
-                      <p className="text-sm">{jobRunsText(job.waiting, job.pausedReason, job.placement)}</p>
+                      <p className="text-sm">{job.waiting === 'NOT_ACCEPTED' ? (job.you?.mustAccept === true ? 'あなたが受け取ると動きます' : `${personName(byId.get(runsAs))}さんが受け取ると動きます`) : jobRunsText(job.waiting, job.pausedReason, job.placement)}</p>
                       {/* A job from a member's proposal: the stored proposer (never the responsible person read as one) and its state. */}
                       {job.proposal && (
                         <p className="text-small text-muted-foreground" aria-label="案">
@@ -173,15 +225,6 @@ export function JobsPage() {
                           {job.chainStopped.why}。{JOB_CHAIN_STOPPED_ASK}（責任者がアプリで選ぶか、「直す」で見張るやることを選びます）
                         </p>
                       )}
-                      {job.you?.mustAccept === true && (
-                        <p role="status" className="text-sm">
-                          {job.deliverTo
-                            ? 'あなたが責任者です。あなたのアプリの「設定」→「仕事」→「定期の仕事」で置き先を選んで受け取るまで動きません。'
-                            : job.proposal
-                            ? 'あなたが出した案です。あなたのアプリの「設定」→「仕事」→「定期の仕事」で受け取るまで動きません。'
-                            : 'あなたが責任者です。内容を確かめて「責任者として受け取る」を押すまで動きません。'}
-                        </p>
-                      )}
                       {newerDraft && (
                         <p className="text-xs text-muted-foreground">
                           新しい版（第{job.latestVersion}版）が承認待ちです。承認するまでは第{job.approvedVersion}版のとおりに動きます。
@@ -189,26 +232,18 @@ export function JobsPage() {
                         </p>
                       )}
                       <p className="text-xs text-muted-foreground">
-                        次の回：{job.nextSlot ? `${jobSlotText(job.nextSlot)}${job.placement === 'cloud' ? '（クラウドの実行係は、そのあとの夜に動かします）' : ''}` : job.approvedVersion === null ? '承認すると決まります'
+                        次は {job.nextSlot ? `${jobSlotText(job.nextSlot)}${job.placement === 'cloud' ? '（クラウドの実行係は、そのあとの夜に動かします）' : ''}` : job.approvedVersion === null ? '承認すると決まります'
                           : isRecordTrigger(job.trigger) ? '見張っているやることが、きっかけの状態になったとき'
                           // A set watch (4b-4 PR7): every matching record from now on; its occurrences are shown to attendees only.
                           : isSetTrigger(job.trigger) ? '条件に合うものが来たとき（回は、その会議に出た人にだけ見えます）'
                           // A version hidden from this viewer (no trigger, not a shape it cannot show): nothing it names is said.
                           : job.trigger === undefined && !job.needsUpdate ? '表示できません' : 'ありません'}
-                        {'　'}前の回：{job.lastOccurrence && last ? `${jobSlotText(job.lastOccurrence.dueSlot)}　${last.label}`
+                        {'　'}前回 {job.lastOccurrence && last ? `${jobSlotText(job.lastOccurrence.dueSlot)}　${last.label}`
                           // A set watch's occurrences are shown to the meeting's attendees only: none seen is not none made.
                           : isSetTrigger(job.trigger) ? 'あなたに見える回はまだありません' : 'まだありません'}
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-2">
-                      {job.state !== 'retired' && (job.approvedVersion === null || newerDraft) && (
-                        <Button size="sm" onClick={() => setApproving(job)}>承認する</Button>
-                      )}
-                      {/* The viewer is its responsible person and has not accepted it (the server's `you`): their own press. */}
-                      {/* Not for a member's proposal: its proposer accepts in the app (jobs.md "Member proposals"). */}
-                      {job.you?.mustAccept === true && !job.deliverTo && !job.proposal && (
-                        <Button size="sm" variant="secondary" onClick={() => setAccepting(job)}>責任者として受け取る</Button>
-                      )}
                       <Button variant="outline" size="sm" onClick={() => setEditing({ job })} disabled={!members.data || job.state === 'retired' || job.needsUpdate === true}>直す</Button>
                       {job.state === 'paused' ? (
                         <Button variant="outline" size="sm" onClick={() => void act('再開しました', () => jobsApi.resume(companyId, job.id))}>再開する</Button>
@@ -225,6 +260,13 @@ export function JobsPage() {
               )
             })}
           </ul>
+        </Card>
+      )}
+
+      {jobs.data && !jobs.data.stopped && (
+        <Card className="mt-6 flex flex-wrap items-center gap-3 px-5 py-4" aria-label="自動の仕事をすべて止める">
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground">困ったときは、この会社の自動の仕事をまとめて止められます。止めている間の仕事は、あとで動かせるようにしても動きません。</p>
+          <Button variant="destructive" onClick={() => setConfirmStop(true)}>すべて止める</Button>
         </Card>
       )}
 
@@ -259,8 +301,8 @@ export function JobsPage() {
       <ConfirmDialog
         open={confirmStop}
         onOpenChange={setConfirmStop}
-        title="定期の仕事をすべて止めますか？"
-        description="この会社のすべての定期の仕事が動かなくなります。止めている間に来た回は、あとで動かせるようにしても動きません。"
+        title="自動の仕事をすべて止めますか？"
+        description="この会社のすべての自動の仕事が動かなくなります。止めている間の仕事は、あとで動かせるようにしても動きません。"
         confirmLabel="すべて止める"
         onConfirm={() => setStopped(true)}
       />

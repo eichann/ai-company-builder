@@ -98,7 +98,7 @@ export const NAV_ITEMS: NavItem[] = [
   { segment: 'business', label: '業務', icon: Briefcase, visible: (c) => c.isAdmin },
   { segment: 'integrations', label: 'つなぎ先', icon: PlugsConnected, visible: (c) => c.isAdmin },
   // 定期の仕事 (owners and admins; jobs.md "The screens", PR 4): approving and stopping is day-to-day work.
-  { segment: 'jobs', label: '定期の仕事', icon: CalendarCheck, visible: (c) => c.isAdmin },
+  { segment: 'jobs', label: '自動の仕事', icon: CalendarCheck, visible: (c) => c.isAdmin },
 ]
 
 /** 「詳しい設定」: owners and admins (owner decision 2026-11-02: shown to admins, tucked away). */

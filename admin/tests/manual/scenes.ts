@@ -466,14 +466,14 @@ export const scenes: Scene[] = [
     annotations: [{ marker: { target: 'role=table >> nth=0 >> text="書き戻し"', label: '1', at: 'right' } }],
   },
 
-  // ── 12節 定期の仕事 ───────────────────────────────────────────────────────
+  // ── 12節 自動の仕事 ───────────────────────────────────────────────────────
   {
     id: 'jobs-create-pc',
-    about: '「定期の仕事を作る」 with 「Skill を責任者の PC の AI で動かす」: the Skill, what to check first, what it may do, where its files go, the time limit.',
+    about: '「自動の仕事を作る」 with 「Skill を責任者の PC の AI で動かす」: the Skill, what to check first, what it may do, where its files go, the time limit.',
     path: at('/jobs'),
     viewport: { width: 1280, height: 2200 },
     steps: [
-      { click: 'role=button[name="定期の仕事を作る"]' },
+      { click: 'role=button[name="自動の仕事を作る"]' },
       { fill: 'role=dialog >> role=textbox[name="名前"]', text: '週報を作る' },
       { select: 'role=combobox[name="すること"]', value: 'pc' },
       { fill: 'role=textbox[name="Skill"]', text: 'weekly-report' },
@@ -494,11 +494,11 @@ export const scenes: Scene[] = [
   },
   {
     id: 'jobs-list',
-    about: '「定期の仕事」: one runs on 山田さん\'s PC, one waits for the owner\'s own 受け取る, one waits for approval.',
+    about: '「自動の仕事」: 「今あなたがすること」 on top (the owner\'s own 受け取る, an approval), then every job — one runs on 山田さん\'s PC, one waits for approval.',
     path: at('/jobs'),
     api: { [`GET ${API}/jobs`]: ok(jobList) },
     viewport: { width: 1280, height: 1700 },
-    crop: { target: `${CARD}:has-text("週報を作る")`, padding: { x: 40, y: 16 } },
+    crop: { target: 'role=main', padding: { x: 0, y: 0 } },
     annotations: [
       { marker: { target: 'role=main >> text="PC で動きます"', label: '1', at: 'right' } },
       { box: 'role=button[name="責任者として受け取る"]' },
