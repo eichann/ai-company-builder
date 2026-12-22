@@ -48,7 +48,7 @@ import type {
   ApprovalFieldView, ApprovalListItem, ApprovalMaterial, ApprovalPrecedent, ApprovalRequested, ApprovalState, ApprovalView, MySkillAsk, SameAsResult, SimilarRecords, SimilarRequest,
   SkillShareFiles,
 } from '../../shared/types/approvals'
-import { alreadyRequestedText, CONTENT_CHANGED_TEXT, SIMILAR_MAX } from '../../shared/types/approvals'
+import { alreadyRequestedText, CONTENT_CHANGED_TEXT, SIMILAR_MAX, STATE_UNNAMED } from '../../shared/types/approvals'
 import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
@@ -64,7 +64,7 @@ import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
 import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
-import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
+import { actorGone, audienceOfSources, credentialGone, linkTargetsOf, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 import { titleWords } from './plugins'
@@ -75,6 +75,8 @@ import type { Role } from '../../shared/core/roles'
 import { storedWriteOutcome } from '../../shared/core/send-outcome'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { RULE_NOT_MET } from '../../shared/core/type-rules'
+import { approvalGlance, isLinkChange, isStateChange } from '../../shared/core/approval-glance'
+import { RECORD_TITLE_CHANGE } from '../../shared/core/record-ledger'
 
 const TYPE = 'approval'
 export const APPROVAL_NOT_FOUND = { error: '承認のお願いが見つかりません', code: 'APPROVAL_NOT_FOUND' }
@@ -228,6 +230,14 @@ export function shownValue(v: PluginFieldValue | undefined, def?: FieldDef): str
   if (typeof v === 'string' && def?.optionLabels && Object.prototype.hasOwnProperty.call(def.optionLabels, v)) return def.optionLabels[v]
   if (typeof v === 'number') return v.toLocaleString('ja-JP')
   return String(v)
+}
+
+/** Money with a number before and after: the difference as money with its sign (「+150,000円」「−150,000円」), else null. */
+export function moneyDiffShown(before: PluginFieldValue, after: PluginFieldValue, def?: FieldDef): string | null {
+  if (!def?.money) return null
+  const [b, a] = [parseYen(before), parseYen(after)]
+  const diff = b === null || a === null || a === b ? null : parseYen(Math.abs(a - b))
+  return diff === null ? null : `${a! > b! ? '+' : '−'}${yenText(diff)}`
 }
 
 /** The change in percent of two numbers (one decimal), or null. */
@@ -405,6 +415,8 @@ export function createApprovalService(deps: ApprovalDeps) {
       return {
         field: c.field, label: f?.label ?? c.field, before: c.before, after: c.after,
         beforeShown: shownValue(c.before, f), afterShown: shownValue(c.after, f), changePercent: changePercent(c.before, c.after),
+        // On top: money (a connector's operation names no rule, state or link of ACB's).
+        mark: f?.money ? 'money' : null, diffShown: moneyDiffShown(c.before, c.after, f),
       }
     })
   }
@@ -553,11 +565,18 @@ export function createApprovalService(deps: ApprovalDeps) {
     const reads = readsNow(viewer, handle, payload.record.id)
     const { first, last } = requestOrigin(handle, a.row.id)
     const pending = a.state === 'pending'
-    const changes = reads ? payload.changes.filter(c => c.field !== 'state' && !c.field.startsWith('links.')).map(c => {
-      const f = def?.fields[c.field]
-      const [before, after] = [c.before as PluginFieldValue, c.after as PluginFieldValue]
-      return { field: c.field, label: f?.label ?? c.field, before, after, beforeShown: shownValue(before, f), afterShown: shownValue(after, f), changePercent: changePercent(before, after) }
-    }) : []
+    // The rules whose OK is asked, as written when it was asked: one written otherwise since is not told (its words may
+    // no longer be why), and the card says so.
+    const asked = payload.rules.map(r => ({ r, rule: def?.rules?.[r.rule] }))
+    const current = asked.flatMap(({ r, rule }) => (rule && def && ruleHash(def, r.rule) === r.hash ? [rule] : []))
+    const glance = reads ? approvalGlance({
+      changed: payload.changes.map(c => c.field),
+      rules: current.map(rule => ({ say: rule.say, fields: [...rule.when, ...rule.need].map(c => c.field) })),
+      money: field => def?.fields[field]?.money === true,
+    }) : null
+    const byField = new Map(payload.changes.map(c => [c.field, c]))
+    const changes: ApprovalFieldView[] = glance ? glance.order.map(field => ({ ...actionChange(def, byField.get(field)!), mark: glance.marks.get(field) ?? null })) : []
+    const values = glance && pending && glance.steady.length > 0 ? recordValues(handle, payload.record.id) : {}
     return {
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.action,
       operationLabel: def?.actions[payload.action]?.label ?? a.row.title,
@@ -573,9 +592,48 @@ export function createApprovalService(deps: ApprovalDeps) {
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
       viewerMayApprove: pending && qualifies(viewer, a), viewerIsRequester: a.requestedBy === viewer.userId,
       outcome: pending || !last || last.version === 1 ? null : { at: last.at, by: last.actorId, onBehalfOf: last.onBehalfOf ?? null, note: last.note || null, resultOperationId: null },
-      // The rules' own words only while the viewer reads the record (they speak of its values).
-      okRequest: { says: reads ? payload.rules.map(r => def?.rules?.[r.rule]?.say ?? '').filter(x => x !== '') : [] },
+      // The rules' own words only while the viewer reads the record (they speak of its values), and only of the rules as
+      // written when the OK was asked.
+      okRequest: { says: glance?.reasons ?? [] },
+      glance: glance ? {
+        reasons: glance.reasons, rulesChanged: current.length < asked.length,
+        steady: pending ? glance.steady.map(field => ({ field, label: def?.fields[field]?.label ?? field, shown: shownValue((values[field] ?? null) as PluginFieldValue, def?.fields[field]) })) : [],
+      } : { reasons: [], rulesChanged: false, steady: [] },
     }
+  }
+
+  /** A record's server values now (its state row), or none when it cannot be read. */
+  function recordValues(handle: CompanyData, recordId: string): Record<string, LedgerValue> {
+    const s = handle.records.states([recordId])[0]
+    try { return s ? JSON.parse(s.fields) as Record<string, LedgerValue> : {} } catch { return {} }
+  }
+
+  /**
+   * One change of an action as the viewer reads it: a field by its label and shown value; the state by its label; a link
+   * by how many it names (never which); the title as 題名. A link's `before` / `after` carry what is shown, never an id.
+   */
+  function actionChange(def: TypeDefinition | null, c: { field: string; before: LedgerValue; after: LedgerValue }): ApprovalFieldView {
+    const base = (label: string, beforeShown: string, afterShown: string): ApprovalFieldView =>
+      ({ field: c.field, label, before: beforeShown, after: afterShown, beforeShown, afterShown, changePercent: null })
+    if (isStateChange(c.field)) {
+      // The type's own word for the state, else STATE_UNNAMED (the app has the core's words): never the machine name shown.
+      const state = (v: LedgerValue) => (typeof v !== 'string' || v === '' ? '（なし）' : def?.stateLabels && Object.prototype.hasOwnProperty.call(def.stateLabels, v) ? def.stateLabels[v] : STATE_UNNAMED)
+      const raw = (v: LedgerValue) => (typeof v === 'string' ? v : null)
+      return { ...base('状態', state(c.before), state(c.after)), before: raw(c.before), after: raw(c.after) }
+    }
+    if (isLinkChange(c.field)) {
+      // How many it names, never which: a record the viewer cannot read must not be named, and a count says enough here.
+      const link = def?.links[c.field.slice('links.'.length)]
+      const shown = (v: LedgerValue): string => {
+        const targets = link ? linkTargetsOf(link.target, v) : null
+        return targets === null ? '（読めません）' : targets.length === 0 ? '（なし）' : `${targets.length} 件`
+      }
+      return base(link?.label ?? 'つながり', shown(c.before), shown(c.after))
+    }
+    if (c.field === RECORD_TITLE_CHANGE) return base('題名', shownValue(c.before as PluginFieldValue), shownValue(c.after as PluginFieldValue))
+    const f = def?.fields[c.field]
+    const [before, after] = [c.before as PluginFieldValue, c.after as PluginFieldValue]
+    return { field: c.field, label: f?.label ?? c.field, before, after, beforeShown: shownValue(before, f), afterShown: shownValue(after, f), changePercent: changePercent(before, after), diffShown: moneyDiffShown(before, after, f) }
   }
 
   /**

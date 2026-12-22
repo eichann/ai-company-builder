@@ -40,3 +40,21 @@ test('a press finished the request only in the state it meant: a failed or stale
   assert.equal(pressFinished('same-as', 'withdrawn'), true)
   assert.equal(pressFinished('same-as', 'pending'), false)
 })
+
+// What the card puts on top (承認疲れを減らす, owner 2026-12-23): the marked changes in the core's order, the rest folded;
+// nothing folds when nothing is marked (an older server): every change shows as before.
+void test('the marked changes go on top in the core\'s order, the others fold; with none marked nothing folds', async () => {
+  const { glanceSplit, changeShown } = await import('./approvalCard')
+  const row = (field: string, mark?: 'rule' | 'money' | 'state' | 'link' | null) =>
+    ({ field, label: field, before: 1, after: 2, beforeShown: '1', afterShown: '2', changePercent: null, mark })
+  const split = glanceSplit([row('note'), row('links.customer', 'link'), row('state', 'state'), row('amount', 'money'), row('discount', 'rule'), row('memo', null)])
+  assert.deepEqual(split.top.map(c => c.field), ['discount', 'amount', 'state', 'links.customer'])
+  assert.deepEqual(split.rest.map(c => c.field), ['note', 'memo'])
+  const old = glanceSplit([row('b'), row('a')])
+  assert.deepEqual([old.top.map(c => c.field), old.rest], [['b', 'a'], []])
+  // A state the type names nowhere: the app's own word, never its machine name; a named one stays as the server said.
+  const { STATE_UNNAMED } = await import('../../../../shared/types/approvals')
+  const state = { field: 'state', label: '状態', before: 'open', after: 'zz_unknown', beforeShown: STATE_UNNAMED, afterShown: STATE_UNNAMED, changePercent: null, mark: 'state' as const }
+  assert.deepEqual(changeShown(state), { before: '進めている', after: STATE_UNNAMED })
+  assert.deepEqual(changeShown({ ...state, beforeShown: '商談中' }).before, '商談中')
+})

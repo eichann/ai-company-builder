@@ -217,7 +217,8 @@ describe('まとめて承認', () => {
     expect(card.items.map((i: Json) => i.approvalId).sort()).toEqual([a1.id, a2.id].sort())
     expect(card.items.find((i: Json) => i.approvalId === a1.id)).toMatchObject({
       requestedBy: 'mb-member', requestedByAi: true, proposedReason: '先方の人数が増えたため', hash: a1.hash,
-      changes: [{ field: 'amount', before: 800000, after: 850000, beforeShown: '800,000円', afterShown: '850,000円' }],
+      // Money: on top of a card, with its difference as money.
+      changes: [{ field: 'amount', before: 800000, after: 850000, beforeShown: '800,000円', afterShown: '850,000円', mark: 'money', diffShown: '+50,000円' }],
     })
     // The requester has no card (only the approver decides).
     expect(await cards('mb-member')).toEqual([])

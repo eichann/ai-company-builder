@@ -1,6 +1,8 @@
 // The approval card's words and decisions that need no React (approvals.md "The app", owner decision 2026-11-28 12番 案A):
 // what the folded rows say, why the approve button cannot be pressed yet, and when a press finished the request.
-import { APPROVE_HASH_NOTE, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
+import { APPROVE_HASH_NOTE, STATE_UNNAMED, type ApprovalFieldView, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
+import { GLANCE_ORDER } from '../../../../shared/core/approval-glance'
+import { stateWord } from '../../../shared/thing-words'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { companyDateText } from '../../../../shared/core/company-day'
 
@@ -39,4 +41,22 @@ export function answerHint(o: { mustChoose: boolean; reasonEmpty: boolean }): st
   if (o.mustChoose) return '先に「同じかどうか」を選ぶと承認できます'
   if (o.reasonEmpty) return '理由を書くと押せます'
   return APPROVE_HASH_NOTE
+}
+
+/**
+ * What the card puts on top (shared/core/approval-glance.ts) and what folds below: the marked changes in the core's order
+ * (otherwise as the server listed them), then the others. Nothing folds when nothing is marked (a request with no rule,
+ * money, state or link, or an older server): then every change is on top as before.
+ */
+export function glanceSplit(changes: readonly ApprovalFieldView[]): { top: ApprovalFieldView[]; rest: ApprovalFieldView[] } {
+  const rank = (c: ApprovalFieldView) => (c.mark ? GLANCE_ORDER.indexOf(c.mark) : GLANCE_ORDER.length)
+  const sorted = changes.map((c, i) => ({ c, i })).sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i).map(x => x.c)
+  const top = sorted.filter(c => c.mark)
+  return top.length === 0 ? { top: sorted, rest: [] } : { top, rest: sorted.filter(c => !c.mark) }
+}
+
+/** A change's two values as shown: a state the type names nowhere gets the app's own word for it (never its machine name). */
+export function changeShown(c: ApprovalFieldView): { before: string; after: string } {
+  const word = (shown: string, raw: unknown) => (shown === STATE_UNNAMED && typeof raw === 'string' ? stateWord(raw) ?? STATE_UNNAMED : shown)
+  return { before: word(c.beforeShown, c.before), after: word(c.afterShown, c.after) }
 }
