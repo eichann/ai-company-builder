@@ -733,6 +733,8 @@ export function createJobService(deps: JobServiceDeps) {
       // Nor does a server that cannot read it (rolled back after a newer build wrote it), whatever the screen says it reads.
       if (newest && definitionOf(newest) === null) return SCHEMA_UNKNOWN()
       if (newest && !reads.includes(newest.schema)) return NEEDS_NEWER_SCREEN()
+      // A plugin step's job stays the server's, also when a screen would turn it into another shape.
+      if (newest?.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A job from a member's proposal (jobs.md "Member proposals"): never once withdrawn or returned, and only on top of
       // the version the screen showed (`baseVersion`, checked again in the write).
       const proposal = found.handle.jobs.proposalOfJob(jobId)

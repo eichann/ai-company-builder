@@ -321,6 +321,13 @@ describe('a definition goes to a client only in a shape it announced', () => {
     const job = await approvedJob(serverJob())
     expect(await call('js-owner', 'PUT', `/jobs/${job}`, { definition: made.definition }, all)).toMatchObject({ status: 409, body: { code: 'JOB_STEP_SERVER_ONLY' } })
     expect(db.prepare('SELECT latest_version FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, job)).toEqual({ latest_version: 1 })
+    // One the server made is not turned into another shape by a screen either.
+    const text = canonicalJson(made.definition)
+    db.prepare(`INSERT INTO ai_job_versions (company_id, job_id, version, schema, definition, fingerprint, consent_fingerprint, acting_user_id, created_by, created_at)
+      VALUES (?, ?, 2, 7, ?, ?, ?, 'js-alice', 'js-owner', ?)`).run(CO, job, text, hashCanonical(text), hashCanonical(jobConsentCanonical(made.definition)), new Date().toISOString())
+    db.prepare('UPDATE ai_jobs SET latest_version = 2 WHERE company_id = ? AND id = ?').run(CO, job)
+    expect(await call('js-owner', 'PUT', `/jobs/${job}`, { definition: serverJob({ name: '別の形' }) }, all)).toMatchObject({ status: 409, body: { code: 'JOB_STEP_SERVER_ONLY' } })
+    expect(db.prepare('SELECT latest_version FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, job)).toEqual({ latest_version: 2 })
   })
 })
 
