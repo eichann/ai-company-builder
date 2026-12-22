@@ -19,6 +19,7 @@ import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { TokenDigest } from '../ports/key-broker'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
 
 /** What a member reads when an application is refused (plain words; the code says which rule). */
 export const BROWSER_REQUEST_WORDS = {
@@ -333,7 +334,8 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       if (result === 'done') {
         const last = link.page === row.pages
         r.updateRequest(row.id, 'sending', row.version, { pageStates: at('done'), ...(last ? { state: 'done', endedAt: now } : {}) })
-      } else if (result === 'unknown') {
+      } else if (mayHaveLeft(sendOutcomeOf({ ok: false, kind: result === 'not_sent' ? 'not-sent' : result }))) {
+        // The page may have gone (send-outcome.ts judges the words): stopped here until a person settles it.
         r.updateRequest(row.id, 'sending', row.version, { pageStates: at('unknown'), state: 'unknown' })
       } else {
         const anyDone = row.pageStates.some(p => p === 'done')
