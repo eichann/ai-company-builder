@@ -4,7 +4,9 @@
  * job, approved, for that person to accept; the job follows the installed plugin.
  *
  * Guards (each mutation-checked):
- * - choosing makes one approved schema-7 job and asks the person to accept it; a member may not choose;
+ * - choosing makes one approved schema-7 job and asks the person to accept it; a member may not choose; the person is a
+ *   member who sees the plugin's records; a screen may not approve its versions;
+ * - a plugin turned off keeps its job and refuses a choice until it is on;
  * - choosing the same person again adds no version (a run going on is never stopped by it); someone else is a new version;
  * - another version of the plugin whose step's procedure changed is a new version of the job (through the install route);
  *   the step gone is the job retired, and a later choice makes a new job;
@@ -99,8 +101,9 @@ beforeAll(async () => {
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'sj-owner', ts(), ts())
   ensureCompanyScope(db, CO)
   db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
-  for (const [u, r] of [['sj-owner', 'owner'], ['sj-alice', 'member'], ['sj-bob', 'member']]) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, r, ts(), ts())
+  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('sj-other', 'sj-other', 'sj-other', 'sj-outsider', ts(), ts())
+  for (const [u, r, co] of [['sj-owner', 'owner', CO], ['sj-alice', 'member', CO], ['sj-bob', 'member', CO], ['sj-outsider', 'owner', 'sj-other']]) {
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, co, r, ts(), ts())
   }
   expect((await call('sj-owner', 'PUT', '/plugins/sample-sales', { version: '0.1.0', keyId: null })).status).toBe(200)
   expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
@@ -114,7 +117,7 @@ describe('a step started by when: as its one job', () => {
   it('lists the timed steps only; a member may not choose', async () => {
     const listed = await call('sj-owner', 'GET', '/plugins/sample-sales/step-jobs')
     expect(listed.status).toBe(200)
-    expect(listed.body.data.steps).toEqual([{ step: 'morning', label: '朝の確かめ', responsible: null, jobId: null }])
+    expect(listed.body.data.steps).toEqual([{ step: 'morning', label: '朝の確かめ', responsible: null, jobId: null, state: null }])
     expect((await call('sj-alice', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-alice' })).status).toBe(403)
     expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/work', { userId: 'sj-alice' })).status).toBe(404)
   })
@@ -126,6 +129,26 @@ describe('a step started by when: as its one job', () => {
     expect(jobRow(jobId)).toMatchObject({ state: 'active', acting_user_id: 'sj-alice', latest_version: 1, approved_version: 1 })
     expect(versions(jobId)).toEqual([{ schema: 7, acting_user_id: 'sj-alice' }])
     expect(asks('sj-alice')).toBe(1)
+  })
+
+  it('the person must be a member of the company who sees the plugin\'s records', async () => {
+    for (const userId of ['sj-nobody', 'sj-outsider']) {
+      const refused = await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId })
+      expect(refused.body.code).toBe('JOB_OWNER_NOT_MEMBER')
+    }
+    // Only Bob sees its records now: Alice may not be its person.
+    const audience = await call('sj-owner', 'PUT', '/plugins/sample-sales/audience', { subjects: [{ type: 'user', id: 'sj-bob' }], revision: 0 })
+    expect(audience.status, JSON.stringify(audience.body)).toBe(200)
+    const outside = await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-alice' })
+    expect(outside.body.code).toBe('JOB_STEP_PERSON_OUTSIDE')
+    expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/audience', { subjects: [{ type: 'everyone', id: '' }], revision: 1 })).status).toBe(200)
+  })
+
+  it('a screen may not approve a version of it (the server approves when the person is chosen)', async () => {
+    currentUser.id = 'sj-owner'
+    const approved = await services.jobs.approve(owner, jobId, { version: 1 }, [1, 2, 3, 4, 5, 6, 7])
+    expect(approved.ok).toBe(false)
+    expect(approved.body.code).toBe('JOB_STEP_SERVER_ONLY')
   })
 
   it('the same person again adds no version; someone else is a new version of the same job', async () => {
@@ -142,6 +165,14 @@ describe('a step started by when: as its one job', () => {
     vi.setSystemTime(Date.now() + 2 * 24 * 3_600_000)
     try { await services.jobOccurrences.makeOccurrences(CO) } finally { vi.useRealTimers() }
     expect((db.prepare('SELECT COUNT(*) AS n FROM ai_job_occurrences WHERE company_id = ? AND job_id = ?').get(CO, jobId) as Json).n).toBe(0)
+  })
+
+  it('a plugin turned off keeps its job; choosing waits until it is on', async () => {
+    expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: false })).status).toBe(200)
+    expect(jobRow(jobId).state).toBe('active')
+    expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-alice' })).body.code).toBe('PLUGIN_OFF')
+    expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
+    expect(jobRow(jobId)).toMatchObject({ state: 'active', acting_user_id: 'sj-bob' })
   })
 
   it('another version whose procedure changed is a new version; the step gone retires the job', async () => {

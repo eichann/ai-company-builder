@@ -12,6 +12,10 @@
 import { isTriggeredStep, PLUGIN_CONTRACT_V2, type PluginStep } from '../../../shared/core/plugins'
 import { triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
 import type { JobDefinition } from '../../../shared/core/jobs'
+import type { JobState } from '../../../shared/types/jobs'
+import type { JobService } from '../jobs'
+import { recordReader } from '../record-access'
+import { pluginAudience } from '../plugins/plugin-audience'
 import type { CompanyDataSource } from '../../ports/company-data'
 import { hasFullAccess, type Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
@@ -21,10 +25,7 @@ import { sha256Hex } from '../../lib/content-hash'
 export interface StepJobDeps {
   companyData: CompanyDataSource
   shelf: Pick<PluginShelf, 'find'>
-  jobs: {
-    saveServerMade(companyId: string, by: string, jobId: string | null, definition: JobDefinition): Outcome<{ jobId: string; changed: boolean }>
-    retireServerMade(companyId: string, by: string, jobId: string): void
-  }
+  jobs: Pick<JobService, 'saveStepJob' | 'retireStepJob'>
 }
 
 /** One triggered step of an installed plugin, as the admin console lists it. */
@@ -34,12 +35,15 @@ export interface StepJobView {
   /** Its job's responsible person now, or null (nobody chosen yet: it does not run). */
   responsible: string | null
   jobId: string | null
+  /** Its job's state (a pause stays until it is resumed), or null. */
+  state: JobState | null
 }
 
 const FORBIDDEN = () => refuse('forbidden', '業務の手順を動かす人は、管理者が決めます。', { code: 'STEP_JOB_FORBIDDEN' })
 const NO_STEP = () => refuse('not-found', 'その手順は、時刻で動く手順として入っていません。', { code: 'STEP_JOB_NOT_FOUND' })
 const SKILL_NOT_YET = () => refuse('conflict', '会社の Skill に置き換えた手順は、まだ時刻で動かせません。置き換えを外すと動かせます。', { code: 'STEP_JOB_COMPANY_SKILL' })
 const NOT_INSTALLED = () => refuse('not-found', 'その業務プラグインは入っていません。', { code: 'PLUGIN_NOT_INSTALLED' })
+const PLUGIN_OFF = () => refuse('conflict', 'その業務プラグインはいま止めています。動かしてから選んでください。', { code: 'PLUGIN_OFF' })
 const BAD_BODY = () => refuse('bad-request', '{ userId } を送ってください。', { code: 'BAD_BODY' })
 
 /** The procedure's text pinned by content (64 hex): a new text is a new version of the job, for its person to accept. */
@@ -49,15 +53,15 @@ export function createStepJobs(deps: StepJobDeps) {
   const { companyData, shelf } = deps
 
   /** The installed, enabled business plugin's triggered steps with their procedures' text, or null. */
-  function installed(companyId: string, pluginId: string): { steps: Record<string, PluginStep>; files: Record<string, string>; skills: Record<string, string> } | null {
+  function installed(companyId: string, pluginId: string): { enabled: boolean; steps: Record<string, PluginStep>; files: Record<string, string>; skills: Record<string, string> } | null {
     const handle = companyData.forCompany(companyId)
     const install = handle.plugins.install(pluginId)
-    if (!install || !install.enabled) return null
+    if (!install) return null
     const found = shelf.find(companyId, pluginId, install.version)
     const m = found?.pkg.manifest
     if (!found || !m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) return null
     const steps = Object.fromEntries(Object.entries(m.steps).filter(([, s]) => isTriggeredStep(s)))
-    return { steps, files: found.steps, skills: handle.pluginSteps.stepSkills(pluginId) }
+    return { enabled: install.enabled, steps, files: found.steps, skills: handle.pluginSteps.stepSkills(pluginId) }
   }
 
   /** The definition the step makes for `userId`, or why not. */
@@ -65,6 +69,7 @@ export function createStepJobs(deps: StepJobDeps) {
     const inst = installed(companyId, pluginId)
     const step = inst && Object.prototype.hasOwnProperty.call(inst.steps, stepName) ? inst.steps[stepName] : null
     if (!inst || !step) return NO_STEP()
+    if (!inst.enabled) return PLUGIN_OFF()
     if (Object.prototype.hasOwnProperty.call(inst.skills, stepName)) return SKILL_NOT_YET()
     const text = Object.prototype.hasOwnProperty.call(inst.files, step.procedure.default) ? inst.files[step.procedure.default] : null
     if (text === null) return NO_STEP()
@@ -73,12 +78,21 @@ export function createStepJobs(deps: StepJobDeps) {
   }
 
   /** The step's job, unless retired (a retired one is replaced on the next choice). */
-  function liveJob(companyId: string, pluginId: string, stepName: string): { jobId: string; actingUser: string } | null {
+  function liveJob(companyId: string, pluginId: string, stepName: string): { jobId: string; actingUser: string; state: JobState } | null {
     const handle = companyData.forCompany(companyId)
     const jobId = handle.jobs.stepJob(pluginId, stepName)
     const job = jobId ? handle.jobs.find(jobId) : null
-    return job && jobId && job.state !== 'retired' ? { jobId, actingUser: job.actingUserId } : null
+    return job && jobId && job.state !== 'retired' ? { jobId, actingUser: job.actingUserId, state: job.state } : null
   }
+
+  /** The step runs as its person and reads the plugin's records: they must be one who sees them (`plugin-audience.ts`). */
+  const seesRecords = (pluginId: string) => (person: Member): boolean => {
+    const handle = companyData.forCompany(person.companyId)
+    return recordReader(person, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder: null, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId) })
+  }
+
+  const save = (member: Member, pluginId: string, step: string, def: JobDefinition) =>
+    deps.jobs.saveStepJob(member.companyId, member.userId, { pluginId, step }, def, seesRecords(pluginId))
 
   return {
     /** `GET /plugins/:pluginId/step-jobs` (owner / admin): the plugin's steps started by `when`, and who runs each. */
@@ -89,7 +103,7 @@ export function createStepJobs(deps: StepJobDeps) {
       return ok({
         steps: Object.entries(inst.steps).map(([step, s]) => {
           const live = liveJob(member.companyId, pluginId, step)
-          return { step, label: s.label, responsible: live?.actingUser ?? null, jobId: live?.jobId ?? null }
+          return { step, label: s.label, responsible: live?.actingUser ?? null, jobId: live?.jobId ?? null, state: live?.state ?? null }
         }),
       })
     },
@@ -101,19 +115,16 @@ export function createStepJobs(deps: StepJobDeps) {
       if (!b || typeof b !== 'object' || Object.keys(b).some(k => k !== 'userId') || typeof b.userId !== 'string' || b.userId.length === 0) return BAD_BODY()
       const def = definitionFor(member.companyId, pluginId, stepName, b.userId)
       if (!def.ok) return def
-      const saved = deps.jobs.saveServerMade(member.companyId, member.userId, liveJob(member.companyId, pluginId, stepName)?.jobId ?? null, def.value)
+      const saved = save(member, pluginId, stepName, def.value)
       if (!saved.ok) return saved
-      companyData.forCompany(member.companyId).jobs.setStepJob(pluginId, stepName, saved.value.jobId)
-      return ok({ step: stepName, label: installed(member.companyId, pluginId)?.steps[stepName]?.label ?? '', responsible: b.userId, jobId: saved.value.jobId })
+      return ok({ step: stepName, label: def.value.name, responsible: b.userId, jobId: saved.value.jobId, state: saved.value.state })
     },
 
     /** `DELETE /plugins/:pluginId/step-jobs/:step` (owner / admin): nobody runs it any more (its job is retired). */
     clear(member: Member, pluginId: string, stepName: string): Outcome<{ cleared: boolean }> {
       if (!hasFullAccess(member.role)) return FORBIDDEN()
       if (!installed(member.companyId, pluginId)) return NOT_INSTALLED()
-      const live = liveJob(member.companyId, pluginId, stepName)
-      if (live) deps.jobs.retireServerMade(member.companyId, member.userId, live.jobId)
-      return ok({ cleared: live !== null })
+      return ok({ cleared: deps.jobs.retireStepJob(member.companyId, member.userId, { pluginId, step: stepName }) })
     },
 
     /**
@@ -129,9 +140,10 @@ export function createStepJobs(deps: StepJobDeps) {
         const install = handle.plugins.install(pluginId)
         if (install && !install.enabled) continue
         const def = definitionFor(member.companyId, pluginId, step, live.actingUser)
-        if (!def.ok) { deps.jobs.retireServerMade(member.companyId, member.userId, live.jobId); continue }
-        // A refusal (the person no longer a member…) leaves the job as it was: its runs are refused by the job's own checks.
-        deps.jobs.saveServerMade(member.companyId, member.userId, live.jobId, def.value)
+        // The step gone, or not one the job can run any more, or its person no longer one who may run it: stopped for good,
+        // visibly (an owner / admin chooses again), never left running what was approved for another version.
+        const saved = def.ok ? save(member, pluginId, step, def.value) : def
+        if (!saved.ok) deps.jobs.retireStepJob(member.companyId, member.userId, { pluginId, step })
       }
     },
   }

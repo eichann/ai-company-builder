@@ -55,6 +55,7 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
+import { logError } from '../lib/error-log'
 import type { Outcome } from '../services/outcome'
 import { selfReportedProvenance } from '../services/record-engine'
 import { answerNoStore, refusal } from './respond'
@@ -62,6 +63,13 @@ import { companyMember, serviceBody } from './guards'
 
 export const pluginsRoute = new Hono()
 const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers, pluginMoneyBatches, stepJobs } = services
+/**
+ * The jobs of a plugin's steps started by `when:` follow what is installed now (services/jobs/step-jobs.ts). Asked after the
+ * change it follows was saved: a failure here never fails that change (logged; the next change or choice syncs them again).
+ */
+function resyncStepJobs(member: Parameters<typeof stepJobs.refresh>[0]): void {
+  try { stepJobs.refresh(member) } catch (error) { logError('step-jobs', 'syncing the jobs of timed steps failed', error) }
+}
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
 const HUMAN = { kind: 'human' } as const
 
@@ -87,14 +95,14 @@ pluginsRoute.put('/plugins/:pluginId', companyMember, serviceBody, async (c) => 
   const member = c.var.member
   const result = await plugins.install(member, c.req.param('pluginId'), c.var.body)
   // Another version changes what the members' apps keep (their agent policy, plan C2), and the jobs of its timed steps.
-  if (result.ok) { agentPolicy.announce(member.companyId); stepJobs.refresh(member) }
+  if (result.ok) { agentPolicy.announce(member.companyId); resyncStepJobs(member) }
   return answerNoStore(c, result)
 })
 
 pluginsRoute.put('/plugins/:pluginId/enabled', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   const result = await plugins.setEnabled(member, c.req.param('pluginId'), c.var.body)
-  if (result.ok) { agentPolicy.announce(member.companyId); stepJobs.refresh(member) }
+  if (result.ok) { agentPolicy.announce(member.companyId); resyncStepJobs(member) }
   return answerNoStore(c, result)
 })
 
