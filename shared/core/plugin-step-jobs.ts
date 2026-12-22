@@ -8,10 +8,10 @@
  */
 import {
   JOB_NAME_MAX, JOB_PLUGIN_STEP_SCHEMA, JOB_STEP_CHECK_KIND, parseJobDefinition,
-  type JobDefinitionResult, type JobStepProcedure, type JobStepRun,
+  type JobDefinitionResult, type JobStepProcedure, type JobStepRun, type JobTrigger,
 } from './jobs'
 import type { PluginStep } from './plugin-declaration'
-import { STEP_RUNS_PER_DAY_DEFAULT } from './triggers'
+import { STEP_RUNS_PER_DAY_DEFAULT, type PluginStepWhen } from './triggers'
 
 /**
  * The most a run of a triggered step's job may do (the C4 gate's step): the installed step narrowed by what its responsible
@@ -46,6 +46,11 @@ function jobName(label: string): string {
  * pinned by content (`procedure`, read by the server). Read back through `parseJobDefinition`, so what it returns is what a
  * stored version would be — a step that is not a triggered `ai_turn` one, or whose words a job cannot hold, is refused there.
  */
+/** The job trigger a step's `when` is (a time, or since 2c a meeting's minutes about one of the plugin's types). */
+export function stepWhenTrigger(when: PluginStepWhen): JobTrigger {
+  return when.kind === 'time' ? when.time : { kind: 'step_event', event: when.event, about: when.about }
+}
+
 export function triggeredStepJob(input: {
   pluginId: string
   stepName: string
@@ -59,7 +64,7 @@ export function triggeredStepJob(input: {
     schema: JOB_PLUGIN_STEP_SCHEMA,
     name: jobName(step.label),
     actingUser: input.actingUser,
-    trigger: step.when.kind === 'time' ? step.when.time : { kind: 'step_event', event: step.when.event, about: step.when.about },
+    trigger: stepWhenTrigger(step.when),
     check: { kind: JOB_STEP_CHECK_KIND },
     run: {
       kind: 'plugin_step', plugin: input.pluginId, step: input.stepName, procedure: input.procedure,
