@@ -11,7 +11,8 @@ name: CI runner retry
 # jobs through the API and calls the re-run API, so a fork's PR gains nothing.
 on:
   workflow_run:
-    workflows: [CI]
+    # CI (macOS): main's macOS jobs (ci-mac.yml), the ones most often left without a runner.
+    workflows: [CI, 'CI (macOS)']
     types: [completed]
 
 permissions:
