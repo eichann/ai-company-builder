@@ -24,7 +24,7 @@ import { BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAl
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workRetrySentence, workStopNext,
-  workWordsForAi, workWriteLine,
+  workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
   type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason, type WorkWriteSeen,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
@@ -32,7 +32,9 @@ import { browserSkillRef } from '../../../../shared/core/browser-skill'
 import { browserSkillStepsCheck, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserFrameApproveMs, browserRunBudget, type BrowserRunBudget } from '../../../../shared/core/browser-run-budget'
-import type { BrowserFrameRunStart, BrowserFrameView } from '../../../../shared/types/browser-frames'
+import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameView } from '../../../../shared/types/browser-frames'
+import type { BrowserTrialStop } from '../../../../shared/core/browser-trial'
+import type { BrowserPermitCheck } from '../../../../shared/core/browser-run-promise'
 import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
 import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import type { BrowserWriteGetResult, BrowserWriteResultView, BrowserWriteView } from '../../../shared/browser-line-writes'
@@ -116,6 +118,11 @@ export interface BrowserWorkInput {
    */
   decision?: string | null
   items: readonly string[]
+  /**
+   * 事前テスト (design memo 「段14」): run the Skill like the real thing up to the first write that fits a frame, and send
+   * nothing — the server judges that write as a permit would and keeps the result. Only with a Skill.
+   */
+  trial?: boolean
   signal: AbortSignal
   /** Puts the card's reference (the frames run's id) into the reply. */
   onCard(runId: string): void
@@ -234,6 +241,23 @@ const frameStartOf = (v: unknown): BrowserFrameRunStart | null => {
   return r && typeof r.runId === 'string' && /^bf_[0-9a-f]{32}$/.test(r.runId) && Array.isArray(r.frames) && typeof r.planHash === 'string' ? r : null
 }
 const workFrames = (frames: readonly BrowserFrameView[]): WorkFrame[] => frames.map(workFrameOf)
+/**
+ * How a run under test ended before any write fit a frame (the end's `stop`): the window lost its hold on the page (a held
+ * write may have left on its own) or closed → `window-lost` (unknown, never green); the login; the run's time or steps;
+ * the operator's own finish or stop → no fitting write was reached. A run that never got going, or that the member, the AI
+ * stop or the app ended (refused, the network, the stop button, a changed context): null — the server's own `ended`.
+ */
+export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | { kind: 'end'; end: WorkEnd } | { kind: 'answer'; answer: { do: string; why?: unknown } }, gaveUp: boolean): BrowserTrialStop | null {
+  if (gaveUp) return 'window-lost'
+  const why = worked.kind === 'refused' ? worked.why
+    : worked.kind === 'end' ? (worked.end.kind === 'stopped' ? worked.end.why : worked.end.kind === 'unknown' ? 'window-closed' : null)
+      : worked.answer.do === 'stop' ? worked.answer.why : null
+  if (why === 'window-closed') return 'window-lost'
+  if (why === 'need-login') return 'need-login'
+  if (why === 'timeout' || why === 'rounds') return 'time'
+  if (why === 'stop-button' || why === 'ai-stopped' || why === 'context-changed' || why === 'network' || why === 'server-refused') return null
+  return 'no-write'
+}
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
 /** The screen the operator stopped on, as its card keeps it (memory only). */
 const stopScreen = (image: BrowserOperatorImage | null | undefined) => browserStopScreen(image, bytes => Buffer.from(bytes).toString('base64'))
@@ -578,6 +602,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const userId = deps.userId()
     if (!userId || !BROWSER_COMPANY_ID_RE.test(input.companyId)) return said(W.failed)
     if (input.skill !== null && browserSkillRef(input.skill) !== input.skill) return said(W.badInput)
+    const trial = input.trial === true
+    if (trial && input.skill === null) return said(TW.needsSkill)
+    // A test continues no stopped card (its answer belongs to a real request).
+    if (trial && input.decision !== undefined && input.decision !== null) return said(W.badInput)
     const { companyId } = input
     const host = input.site
     if (!deps.registered(companyId, host)) return said(W.notAllowed)
@@ -625,6 +653,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       : !stillCurrent() ? 'context-changed' : win.closed() || deps.window(companyId, host) !== win ? 'window-closed' : 'context-changed')
     let frameRun: BrowserFrameRunStart | null = null
     let entry: Entry | null = null
+    // 事前テスト: what the first fitting write came to (`reached`: one was handed to the server) and how a test ended without one.
+    const tried: { reached: boolean; result: WorkTrialSeen | null; line: string | null } = { reached: false, result: null, line: null }
+    let trialStop: BrowserTrialStop | null = null
     try {
       const resolved = await operator.resolve(deps.cliPath(), deps.parentEnv())
       if (!resolved.ok) return said(W.noOperator)
@@ -680,15 +711,18 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // [a Skill] the server builds the frames from the approved declaration it reads itself, and says which Skill a name
       // means (its path: the company's or a department's; a name two Skills share is refused, never guessed).
       if (input.skill !== null) {
-        let started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation })
+        const asTrial = trial ? { trial: 1 as const } : {}
+        let started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, ...asTrial })
         // A Skill whose write the person sends from ACB: this app knows the press, so it asks again saying so (`press: 1`),
         // only after the server's refusal (an older server refuses the key; an older app never says it).
         if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
-          started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, press: 1 })
+          started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, press: 1, ...asTrial })
         }
         if (started.kind !== 'ok') return said(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
         if (!frameRun || frameRun.host !== host) return said(W.failed)
+        // A test only on a run the server marked under test (it permits nothing there); never the other way round either.
+        if (trial !== (frameRun.trial === true)) return said(W.failed)
       }
       // Checked before anything is asked of the member (an earlier write in doubt), so nobody answers for a run that cannot start.
       // The steps of exactly the Skill the server's frames come from (never the name the AI typed), and only exactly the text
@@ -776,7 +810,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const run = frameRun as BrowserFrameRunStart
       entry = {
         userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [],
-        sentences: workPlanSentences({ summary: plan?.summary ?? input.task, affects: plan?.affects ?? '', frames: workFrames(run.frames) }),
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan?.summary ?? input.task, affects: plan?.affects ?? '', frames: workFrames(run.frames) })],
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
         inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
       }
@@ -970,16 +1004,48 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.
+        ...(trial ? {
+          trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => {
+            if ('local' in q) tried.result = { outcome: 'refused', code: q.local, card: null }
+            else {
+              const a = deps.api.frameTrialCheck
+                ? await deps.api.frameTrialCheck(companyId, run.runId, q).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+                : { kind: 'no-answer' as const }
+              tried.result = a.kind === 'ok' ? workTrialSeenOf(a.value) : null
+            }
+            const f = run.frames[q.frame - 1]
+            tried.line = workWriteLine(f?.method ?? 'POST', f?.path ?? null, f?.query ?? null)
+            tried.reached = true
+            // Nothing more of this run is tried: the operator stops here.
+            cut.abort()
+          },
+        } : {}),
         ...(marker ? { sameAccount: async () => { const now = await readAccount(); return now !== null && account.first !== undefined && now === account.first } } : {}),
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       const worked = await runOperator({
+        trial,
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(marker ? { onEntered: async () => { if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
+      if (trial) {
+        // The test's one result: the server's judgment of the first fitting write, or how the run ended before one.
+        const stop: BrowserTrialStop | null = tried.reached ? null : trialStopOf(worked, writer.gaveUp())
+        if (stop) trialStop = stop
+        // The window lost its hold on the page (a write may have left on its own): unknown, whatever the server judged —
+        // the card never says nothing was sent then (Codex review).
+        const seen: WorkTrialSeen = writer.gaveUp() ? { outcome: 'unknown', code: 'window-lost', card: null }
+          : tried.result ?? (tried.reached ? { outcome: 'stopped', code: 'no-answer', card: null } : { outcome: stop === 'window-lost' ? 'unknown' : 'stopped', code: stop, card: null })
+        e.card = workTrialCard(seen, tried.line)
+        e.readAt = new Date(now()).toISOString()
+        e.phase = 'finished'
+        e.result = { outcome: 'stopped', headline: e.card.headline, done: [], notDone: tried.line ? [tried.line] : [], unknown: [], byHand: [], confirm: null }
+        return said(TW.forAi[seen.outcome])
+      }
       const held = writer.records()
       /**
        * The write ledger's machine check (agent-browser.md "The write ledger across requests"): the write in doubt (the one
@@ -1065,13 +1131,16 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (frameRun) {
         const ending = frameRun
         const until = Date.parse(ending.expiresAt)
-        void sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId))
+        const stopped = trialStop
+        void sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined))
       }
     }
   }
 
   /** One browse run of the task (the server's run and lock, the window in `ai` mode), its log and lock always told. */
   async function runOperator(o: {
+    /** A run under test: the window gets no way to send (`BrowserWorkHooks.trial`). */
+    trial?: boolean
     phase: 'preview' | 'work'
     userId: string
     companyId: string
@@ -1139,6 +1208,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // original may have gone out on its own (not parked yet); otherwise a held write not sent is not sent, one on its
         // way keeps its own result (agent-browser.md "Writes within frames, in the app").
         detached: (originalMayHaveGone: boolean) => { if (originalMayHaveGone) writer?.abandon('detached'); else writer?.close() },
+        ...(o.trial ? { trial: true as const } : {}),
       }
       if (!(await o.win.enter(() => deps.stopped(o.companyId) || !o.current(), hooks))) {
         reason = 'refused'

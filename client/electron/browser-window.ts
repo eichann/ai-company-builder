@@ -46,7 +46,7 @@ import {
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
-import type { BrowserWorkHooks, HeldBody, HeldPageWriteAnswer } from '../shared/browser-frame-writes'
+import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { appLog } from './app-log'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
@@ -1030,7 +1030,8 @@ export function createBrowserWindowShell(options: {
             onPageWrite: () => { pageWrites++ },
             // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
             ...(work ? {
-              hold: { hooks: work, send: sendHeld },
+              // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
+              hold: { hooks: work, send: workWindowSend(work, sendHeld) },
               decideRead: read => { try { const u = new URL(read.url); return !work.neverRead(`${u.pathname}${u.search}`) } catch { return false } },
             } : {}),
           })

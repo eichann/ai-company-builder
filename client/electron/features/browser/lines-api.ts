@@ -25,6 +25,7 @@ import { BROWSER_RUN_ID_RE } from '../../../../shared/core/browser-run-log'
 import type { BrowserRunFinish } from '../../../../shared/types/browser-runs'
 import type { BrowserPermitCheck, BrowserRunPromiseAddition, BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import { BROWSER_PRESS_FINGERPRINT_RE } from '../../../../shared/core/browser-press'
+import { BROWSER_TRIAL_STOPS, type BrowserTrialStop } from '../../../../shared/core/browser-trial'
 
 /** A server answer (the same three kinds as the plans' client; this module never imports the old path's runner). */
 export type BrowserLinesAnswer =
@@ -87,7 +88,7 @@ const refusedLocally: BrowserLinesAnswer = { kind: 'refused', code: null }
  * in the approve body, from main's memory (never an AI tool's answer).
  */
 export interface BrowserFramesApi {
-  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string }): Promise<BrowserLinesAnswer>
+  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1; trial?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string }): Promise<BrowserLinesAnswer>
   frameApprove(companyId: string, runId: string, body: { planHash: string; approvalToken: string }): Promise<BrowserLinesAnswer>
   framePermit(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string } }): Promise<BrowserLinesAnswer>
   /**
@@ -102,7 +103,14 @@ export interface BrowserFramesApi {
   framePromise?(companyId: string, runId: string, body: BrowserRunPromiseInput): Promise<BrowserLinesAnswer>
   /** The person's 「書いてよい」 on the card for one held write (the work wiring's card only; no AI tool reaches it); this PC's key. */
   framePromiseAdd?(companyId: string, runId: string, body: BrowserRunPromiseAddition): Promise<BrowserLinesAnswer>
-  frameEnd(companyId: string, runId: string): Promise<BrowserLinesAnswer>
+  /** `stop`: how a run under test (事前テスト) ended before any write fit a frame (its result keeps it). */
+  frameEnd(companyId: string, runId: string, body?: { stop: BrowserTrialStop }): Promise<BrowserLinesAnswer>
+  /**
+   * 事前テスト: the first write of a run under test that fits a frame, judged by the server as a permit would be and never
+   * permitted (the same request a permit carries: the frame's declared fields as sent, and the check's digests); this PC's
+   * key. Its answer is the run's one result (codes and headings, never a value).
+   */
+  frameTrialCheck?(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck }): Promise<BrowserLinesAnswer>
   /**
    * The person's answer about a write in doubt, from the card's ［済んでいた］／［されていなかった］ only (the work wiring's
    * `confirm`, reached from the main window's card IPC; no AI tool calls it). This PC's key: bound like a sure report.
@@ -178,7 +186,10 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
     // A sure answer (done / not_sent) counts only from the run's own PC: the key goes with every report.
     frameReport: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.write) && body.write >= 1
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/report`, body, { device: true }) : refusedLocally,
-    frameEnd: async (companyId, runId) => frameOk(companyId, runId) ? post(`${company(companyId)}/browser-frame-runs/${runId}/end`, {}) : refusedLocally,
+    frameEnd: async (companyId, runId, body) => frameOk(companyId, runId)
+      ? post(`${company(companyId)}/browser-frame-runs/${runId}/end`, body && (BROWSER_TRIAL_STOPS as readonly string[]).includes(body.stop) ? { stop: body.stop } : {}) : refusedLocally,
+    frameTrialCheck: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.frame) && body.frame >= 1
+      ? post(`${company(companyId)}/browser-frame-runs/${runId}/trial-check`, { frame: body.frame, request: body.request, ...(body.check ? { check: body.check } : {}) }, { device: true }) : refusedLocally,
     frameGet: async (companyId, runId) => frameOk(companyId, runId) ? post(`${company(companyId)}/browser-frame-runs/${runId}`, null, { method: 'GET' }) : refusedLocally,
     frameConfirm: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.write) && body.write >= 1 && (body.answer === 'done' || body.answer === 'not_done')
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/confirm`, { write: body.write, answer: body.answer }, { device: true }) : refusedLocally,
