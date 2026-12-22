@@ -564,6 +564,19 @@ export function parseRunOpArgs(op: RunOp, args: unknown): Record<string, unknown
   return r.value
 }
 
+/**
+ * A run op's arguments as the bridge's argument table holds them (shared/types/plugin-bridge-args.ts `BRIDGE_ARGS`):
+ * the required names and one check per name, each the op's own field spec — so the door, the app and the kit check a
+ * `runs.*` call by this one list (4原則の点検 2回目 #5).
+ */
+export function runOpArgRules(op: RunOp): { required: string[]; checks: Record<string, (v: unknown) => boolean> } {
+  const spec: Readonly<Record<string, FieldSpec>> = RUN_OPS[op].args
+  return {
+    required: Object.keys(spec).filter(k => (spec[k] as { required?: true }).required === true),
+    checks: Object.fromEntries(Object.keys(spec).map(k => [k, (v: unknown) => readFields({ [k]: spec[k] }, { [k]: v }, '').ok])),
+  }
+}
+
 /** The released copy's content (shared/types/run-events-contract.json): the version, the envelope, every kind's spec and the ops. */
 export function runEventsContract() {
   return { version: RUN_EVENTS_VERSION, envelope: RUN_EVENT_ENVELOPE, kinds: RUN_EVENT_KINDS, ops: RUN_OPS }

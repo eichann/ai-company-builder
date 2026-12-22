@@ -7,6 +7,7 @@
  */
 import { RECORD_ID_RE } from '../core/records'
 import { normalizeRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT } from '../core/record-types'
+import { runOpArgRules } from '../core/run-events'
 import type { PluginBridgeOp } from './plugin-bridge'
 
 const NAME_RE = /^[a-z][a-z0-9_]{0,63}$/
@@ -116,8 +117,8 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   // Bridge 3: a 業務の関数 by name, on plain values (each value's kind is the server's to check against the declaration).
   'compute.run': { required: ['name'], checks: { name: isName, input: fieldValues } },
   // Bridge 4: a person's step as a run (shared/core/run-events.ts `RUN_OPS`).
-  'runs.start': { required: ['recordId', 'step', 'requestId'], checks: { recordId: isRecordId, step: isName, requestId: v => typeof v === 'string' && REQUEST_ID_RE.test(v) } },
-  'runs.list': { required: ['recordId'], checks: { recordId: isRecordId } },
+  'runs.start': runOpArgRules('runs.start'),
+  'runs.list': runOpArgRules('runs.list'),
   // Bridge 4: what the plugin's own step made for a record.
   'records.made_files': { required: ['recordId'], checks: { recordId: isRecordId } },
 }
