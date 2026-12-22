@@ -180,7 +180,7 @@ import { createSourceSlots } from './services/source-slots'
 
 import { builtinBrokerService } from '../shared/core/key-broker'
 import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
-import { googleCalendarWritable } from './services/google-calendar'
+import { googleCalendarWritable } from './adapters/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
 import { wireInboxLane } from './composition/inbox'
 import { wirePluginsLane } from './composition/plugins'

@@ -9,7 +9,7 @@
  * permission. Inside = every address of the company's domains (shared/core/intake-settings.ts
  * `companyDomains`: the intake settings' and the members' own, never free mail).
  *
- * Nothing is stored and nothing of a mail is logged (google-mail.ts's action-log lines name the
+ * Nothing is stored and nothing of a mail is logged (adapters/google-mail.ts's action-log lines name the
  * operation only).
  */
 import { normalizeEmail } from '../../shared/core/mail'

@@ -18,7 +18,8 @@
 import { approvedMail } from '../helpers/approved'
 import { describe, expect, it } from 'vitest'
 import { GOOGLE_SCOPE, gmailCallAllowed } from '../../../shared/core/google'
-import { createGoogleMail } from '../../src/services/google-mail'
+import { createGoogleMail } from '../../src/adapters/google-mail'
+import { openMailToSend } from '../../src/services/approved-content'
 import type { GoogleRequest, GoogleResult } from '../../src/services/google-client'
 
 const MODIFY = GOOGLE_SCOPE.gmailModify
@@ -112,7 +113,7 @@ describe('the mailbox permission (gmail.modify) is used for one message\'s INBOX
       return { ok: true, status: 200, json, text: null }
     }
     const companyData = { forCompany: () => ({ connectors: { grant: () => ({ status: 'active', scopes: [GOOGLE_SCOPE.gmailSend], featuresOff: [], accountEmail: 'sato@div.example' }) } }) }
-    const mail = createGoogleMail({ request, companyData: companyData as never })
+    const mail = createGoogleMail({ request, companyData: companyData as never, openMailToSend })
     // Every operation of the role, each called the ways it is used. A new one fails here until it is listed.
     const operations: Record<string, () => Promise<unknown>> = {
       listMessages: async () => {

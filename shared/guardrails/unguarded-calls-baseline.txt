@@ -2,6 +2,7 @@
 # remove a call, then run `node shared/guardrails/unguarded-calls.mjs --update` and commit the lower counts.
 # Never raise a count to get a change through.
 # 理由: calls older than the checked-row, send-outcome, checked-member and company-day gates, being moved behind them 期限: 2027-03-19 承認: 未
+server/src/adapters/google-calendar.ts send-kind-judged=1
 server/src/adapters/sqlite/insights.ts utc-day=1
 server/src/composition.ts utc-day=1
 server/src/composition/connectors.ts member-by-hand=1
@@ -15,7 +16,6 @@ server/src/services/bundle-kinds.ts record-read-boolean=1
 server/src/services/companies.ts member-by-hand=1
 server/src/services/decide-list.ts record-read-boolean=1
 server/src/services/decisions.ts record-read-boolean=4
-server/src/services/google-calendar.ts send-kind-judged=1
 server/src/services/google-connector.ts member-by-hand=1
 server/src/services/google-drive.ts record-read-boolean=1 send-kind-judged=1
 server/src/services/identities.ts record-read-boolean=2

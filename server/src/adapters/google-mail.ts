@@ -21,14 +21,14 @@
  * (`features_off`) — applies from the next call. Only `users/me` is ever
  * asked for: nothing here can name another mailbox.
  */
-import { openMailToSend } from './approved-content'
 import { GMAIL_ARCHIVE_BODY, GMAIL_UNARCHIVE_BODY, GMAIL_UPLOAD_SEND_PATH, googleFeaturesOff, GOOGLE_SCOPE } from '../../shared/core/google'
 import { normalizeEmail } from '../../shared/core/mail'
 import { charsetParam, decodeEncodedWords, decodeMailBytes } from '../lib/mail-charset'
+import type { MailToSend } from '../ports/approved-content'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
 import type { MailAddress, MailAddressFilter, MailArchiver, MailInboxWatcher, MailMessage, MailRead, MailReader, MailReadFailure, MailSender, MailSenderAccount, MailSummary } from '../ports/mail'
-import type { GoogleResult } from './google-client'
+import type { GoogleResult } from '../services/google-client'
 import type { GoogleRequester } from './google-meetings'
 
 /** The longest text handed out for one message (characters); longer is cut with a notice. */
@@ -52,6 +52,11 @@ const BULK_LABELS = ['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_FORUMS'
 export interface GoogleMailDeps {
   request: GoogleRequester
   companyData: CompanyDataSource
+  /**
+   * The bytes of a mail made from approved content (`services/approved-content.ts` `openMailToSend`, handed in by
+   * the composition): it throws for anything else, so only what the member approved can be sent.
+   */
+  openMailToSend(mail: MailToSend, companyId: string): Readonly<{ raw: string; threadId: string | null; upload: boolean }>
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -364,7 +369,7 @@ export function createGoogleMail(deps: GoogleMailDeps): MailReader & MailSender 
 
     send(companyId, userId, mail, options) {
       // Only a mail built from approved content (`approved-content.ts` `mailToSend`): its message, thread and way.
-      const { raw, threadId: thread, upload } = openMailToSend(mail, companyId)
+      const { raw, threadId: thread, upload } = deps.openMailToSend(mail, companyId)
       // With attachments: the message as bytes through the media upload (the one upload call
       // `gmailCallAllowed` lets through). Only new mails carry files, so there is no threadId here.
       if (upload) {

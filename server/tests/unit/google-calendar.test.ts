@@ -1,9 +1,9 @@
 /**
- * Google's event → the neutral 「今日の予定」 shape (`services/google-calendar.ts`,
+ * Google's event → the neutral 「今日の予定」 shape (`adapters/google-calendar.ts`,
  * `.claude/rules/calendar.md`): the cases the fake Google's seed has no example of.
  */
 import { describe, expect, it } from 'vitest'
-import { busyOf, calendarEventOf, createGoogleCalendar } from '../../src/services/google-calendar'
+import { busyOf, calendarEventOf, createGoogleCalendar } from '../../src/adapters/google-calendar'
 
 const FROM = Date.parse('2026-11-05T00:00:00+09:00')
 const TO = Date.parse('2026-11-06T00:00:00+09:00')

@@ -78,7 +78,7 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
   approvals.useMeetingLink((member, meetingId, bundleId) => minutes.linkBundle(member, { kind: 'human', source: null }, meetingId, { bundleId }))
 
   // 「今日の予定」 (stage 2 S7a, calendar.md): the member's own calendar, read now through the role
-  // 予定を読む (Google's specifics stay in google-calendar.ts).
+  // 予定を読む (Google's specifics stay in adapters/google-calendar.ts).
   const calendar = createCalendarService({
     clock: shared.clock,
     reader: deps.roleProviders.calendar,

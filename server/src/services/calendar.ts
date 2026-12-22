@@ -2,7 +2,7 @@
  * The member's own calendar (`.claude/rules/calendar.md`): 「今日の予定」 for the task list
  * (stage 2 S7a), and the next days for とまり's tool (N10). Provider-neutral — the reader
  * behind the `CalendarReader` port is the core role 「予定を読む」, served by Google today
- * (`google-calendar.ts`, `connector-roles.md`).
+ * (`adapters/google-calendar.ts`, `connector-roles.md`).
  *
  * - Only the signed-in member's own calendar: the member comes from the
  *   session, and nothing in the request can name another person.

@@ -4,7 +4,7 @@
  * (`lib/mail-charset.ts`, `google-connector.md` "Gmail"). The texts are made up for the test.
  */
 import { describe, expect, it } from 'vitest'
-import { mailSummaryOf, mailTextOf } from '../../src/services/google-mail'
+import { mailSummaryOf, mailTextOf } from '../../src/adapters/google-mail'
 
 const TEXT = '来週の打ち合わせの件、承知しました。資料は金曜日までにお送りします。'
 /** TEXT in each charset (made with Python's codecs), base64. */

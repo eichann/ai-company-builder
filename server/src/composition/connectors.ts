@@ -30,6 +30,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { InboxSource } from '../ports/inbox'
 import type { NotificationRow } from '../ports/notifications'
 import type { UpstreamClient } from '../ports/upstream'
+import { openMailToSend } from '../services/approved-content'
 import type { BrokerVault } from '../services/broker-vault'
 import type { MemberOAuth } from '../services/member-oauth'
 import { createSlackChat } from '../services/slack-chat'
@@ -51,11 +52,11 @@ import type { ConnectorRoleChoiceRepository } from '../ports/connector-roles'
 import { createConnectorRoles } from '../services/connector-roles'
 import { createRoleProviders } from '../services/connector-role-providers'
 import { createCoreConnectors } from '../services/core-connectors'
-import { createGoogleCalendar, createGoogleCalendarWriter } from '../services/google-calendar'
+import { createGoogleCalendar, createGoogleCalendarWriter } from '../adapters/google-calendar'
 import type { GoogleClient } from '../services/google-client'
 import type { GoogleConnector } from '../services/google-connector'
-import { createGoogleMail, googleMailInboxSource } from '../services/google-mail'
-import { createGoogleMeetings, type GoogleRequester } from '../services/google-meetings'
+import { createGoogleMail, googleMailInboxSource } from '../adapters/google-mail'
+import { createGoogleMeetings, type GoogleRequester } from '../adapters/google-meetings'
 
 /**
  * A reply sent from the card (outbound-mail.md "Replies") as the inbox's message: the company's
@@ -92,10 +93,11 @@ export function wireCoreConnectors(deps: CoreConnectorsWiringDeps) {
   }
   const connectorRoles = createConnectorRoles({ choices, clock })
 
-  // Google: a built-in core connector (its code stays where it is: google-*.ts).
+  // Google: a built-in core connector. Its readers and senders are adapters (adapters/google-*.ts) over the one
+  // Google client, which keeps every switch (stops, grants, scopes) in services/google-client.ts.
   connectorRoles.register({ id: BUILTIN_CONNECTORS.google.id, servings: BUILTIN_CONNECTORS.google.servings, usable: companyId => googleConnector.usable(companyId) })
   const request: GoogleRequester = (companyId, userId, req) => googleClient.request(companyId, userId, req)
-  const googleMail = createGoogleMail({ request, companyData })
+  const googleMail = createGoogleMail({ request, companyData, openMailToSend })
   const roleProviders = createRoleProviders(connectorRoles, {
     google: {
       calendar: createGoogleCalendar({ request, internalDomain: companyId => companyData.forCompany(companyId).connectors.client()?.domain ?? null }),

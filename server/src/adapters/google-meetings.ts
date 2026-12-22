@@ -4,7 +4,7 @@
  * (`ports/meeting-records.ts`, `.claude/rules/connector-roles.md`): the member's calendar events in a window, the
  * Meet conference of an event, its smart notes and transcripts, and a
  * document's text and version. Every call goes through the one Google client
- * (`services/google-client.ts` `request`) with the member's own grant, so
+ * (`services/google-client.ts` `request`, handed in by `composition/connectors.ts`) with the member's own grant, so
  * every switch (operator stop, the company's Google off, the vault, the
  * grant, the scope) is checked from the next call.
  *
@@ -12,9 +12,10 @@
  * the text goes to the one route that hands it to the member's AI.
  */
 import { GOOGLE_SCOPE } from '../../shared/core/google'
+import { cleanExportText } from '../../shared/core/google-drive'
 import { isPrivateEventVisibility, MINUTES_TEXT_MAX } from '../../shared/core/minutes'
 import { MeetingReadFailed as GoogleReadFailed, type MeetArtifactDoc, type MeetEvent, type MeetingAttendee, type MeetingRecordsReader } from '../ports/meeting-records'
-import type { GoogleRequest, GoogleResult } from './google-client'
+import type { GoogleRequest, GoogleResult } from '../services/google-client'
 import { docsBodyText } from './google-docs-text'
 
 export type GoogleRequester = (companyId: string, userId: string, req: GoogleRequest) => Promise<GoogleResult>
@@ -70,11 +71,6 @@ function eventOf(raw: unknown): MeetEvent | null {
     private: isPrivateEventVisibility(raw.visibility),
     series: series && ID_RE.test(series) ? series : null,
   }
-}
-
-/** Docs' plain-text export: no byte-order mark, `\n` line ends, NFC. */
-export function cleanExportText(text: string): string {
-  return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').normalize('NFC')
 }
 
 function cutToMax(text: string, max: number): { text: string; truncated: boolean } {

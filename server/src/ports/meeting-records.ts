@@ -3,7 +3,7 @@
  * as the minutes intake asks it (`services/minutes.ts`, `.claude/rules/minutes.md`):
  * the member's meetings in a window, the record of one, its documents (notes,
  * transcript) and their text and version. Provider-neutral: Google implements it
- * today (`services/google-meetings.ts`); the role resolver picks the provider
+ * today (`adapters/google-meetings.ts`); the role resolver picks the provider
  * per company (`services/connector-role-providers.ts`).
  *
  * Nothing read is stored or logged by the provider: the caller keeps opaque

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { MailListQuery } from '../../src/ports/mail'
-import { createGoogleMail, googleMailInboxSource } from '../../src/services/google-mail'
+import { createGoogleMail, googleMailInboxSource } from '../../src/adapters/google-mail'
 
 /** Gmail that answers an empty list and records every query string it was asked. */
 function gmail() {
   const asked: Array<Record<string, string>> = []
   const mail = createGoogleMail({
     companyData: {} as CompanyDataSource,
+    openMailToSend: () => { throw new Error('not sending here') },
     request: async (_co, _u, req) => {
       asked.push({ ...(req.query as Record<string, string>) })
       return { ok: true, status: 200, json: { messages: [] } } as never

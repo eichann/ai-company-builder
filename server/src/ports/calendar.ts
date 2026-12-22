@@ -1,6 +1,6 @@
 /**
  * Reading a member's own calendar (stage 2 S7a and とまり's N10, `.claude/rules/calendar.md`).
- * Provider-neutral: Google implements it today (`services/google-calendar.ts`);
+ * Provider-neutral: Google implements it today (`adapters/google-calendar.ts`);
  * the core role 「予定を読む」 routes each call to the company's connector
  * (`services/connector-role-providers.ts`) without the service or the route
  * knowing which.

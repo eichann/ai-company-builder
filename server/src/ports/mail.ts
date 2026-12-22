@@ -3,7 +3,7 @@
  * reading a member's received mail (`read`) and sending a mail the member
  * confirmed (`send`), always with that member's own permission at the
  * provider. Provider-neutral: Google implements it today
- * (`services/google-mail.ts`); the role resolver picks the provider per company
+ * (`adapters/google-mail.ts`); the role resolver picks the provider per company
  * (`services/connector-role-providers.ts`).
  *
  * Reading stores nothing and logs no content (no subject, address or body):
@@ -66,7 +66,7 @@ export type MailRead<T> = { ok: true; value: T } | { ok: false; reason: MailRead
 /**
  * Addresses a list is narrowed to: never empty. An empty filter would mean "no address", and a reader
  * that took it as "no filter" would read the whole mailbox (the member's own mail), so the type refuses it
- * and each reader answers an empty list for one that slips past (`google-mail-address-filter.test.ts`).
+ * and each reader answers an empty list for one that slips past (`adapters/google-mail.ts`, `google-mail-address-filter.test.ts`).
  */
 export type MailAddressFilter = readonly [string, ...string[]]
 
