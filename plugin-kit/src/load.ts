@@ -1,5 +1,8 @@
 /** A version folder and its sample company, ready for the preview, the screens and the screen tests. */
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { checkFolder, type CheckResult } from './checker'
+import { combineUse, type PluginManifest } from './contract'
 import { loadSampleData, typesWithCore, type SampleData } from './sample-data'
 import { createWorld, type World } from './world'
 
@@ -17,7 +20,7 @@ export function loadPlugin(dir: string, samplePath: string, now?: () => string):
     throw new Error(['包みか見本データに直すところがあります（acb-kit check で確かめてください）:', ...blocking.map(f => `- ${f.where}: ${f.message}`)].join('\n'))
   }
   const data = loadSampleData(samplePath)
-  const world = createWorld({ manifest: check.manifest, types: typesWithCore(check.types), data, ...(now ? { now } : {}) })
+  const world = createWorld({ manifest: withConnector(check, samplePath), types: typesWithCore(check.types), data, ...(now ? { now } : {}) })
   return { check, data, world }
 }
 
@@ -25,4 +28,25 @@ export function loadPlugin(dir: string, samplePath: string, now?: () => string):
 export function onTheFirstDay(loaded: Loaded): Loaded {
   const data = { ...loaded.data, records: [] }
   return { ...loaded, data, world: createWorld({ manifest: loaded.world.manifest, types: loaded.world.types, data }) }
+}
+
+/**
+ * A business plugin's own manifest has no operations or objects of its own (its use of a connector is `uses`): the
+ * core reads them from the use combined with the connector's declaration (`combineUse`), and so does the sample
+ * company, with the practice connector the sample names (`real.connector`). Without one, the manifest as it is.
+ */
+function withConnector(check: CheckResult, samplePath: string): PluginManifest {
+  const manifest = check.manifest!
+  if (!manifest.uses) return manifest
+  let at: unknown
+  try { at = (JSON.parse(readFileSync(samplePath, 'utf8')) as { real?: { connector?: unknown } }).real?.connector } catch { return manifest }
+  if (typeof at !== 'string') return manifest
+  const dir = resolve(dirname(samplePath), at)
+  if (!existsSync(dir)) return manifest
+  const connector = checkFolder(dir).manifest
+  if (!connector) return manifest
+  const used = combineUse({ manifest, types: check.types }, connector)
+  // As the core: a use that does not fit its connector is not put in at all (said, not run without its operations).
+  if (!used.ok) throw new Error([`見本のつなぎ先（${at}）と、このプラグインの使い方が合いません:`, ...used.errors.map(e => `- ${e}`)].join('\n'))
+  return { ...manifest, objects: used.value.manifest.objects, operations: used.value.manifest.operations }
 }
