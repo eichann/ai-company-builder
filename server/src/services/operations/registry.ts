@@ -5,6 +5,7 @@
 import type { AnyOperation } from './operation'
 import recordsQuery from './records-query'
 import recordsGet from './records-get'
+import recordsMadeFiles from './records-made_files'
 import recordsAct from './records-act'
 import approvalsRequest from './approvals-request'
 import recordsCount from './records-count'
@@ -22,4 +23,4 @@ import worksContinue from './works-continue'
 import mailMessages from './mail-messages'
 import mailThread from './mail-thread'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, recordsMadeFiles]

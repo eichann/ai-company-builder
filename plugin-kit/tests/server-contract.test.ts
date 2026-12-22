@@ -17,7 +17,7 @@ import { createFakeBridge } from '../src/fake-bridge'
 import { packageFunctions, quickJsEngine } from '../src/compute-engine'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import { PLUGIN_BRIDGE_V2_OPS, type PluginBridgeOp, type PluginCompute, type PluginHands } from '../src/contract'
+import { PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_VERSION, type PluginBridgeOp, type PluginCompute, type PluginHands } from '../src/contract'
 
 /** The function files of the compute declared below (the sample has none of its own). */
 const FUNCTIONS: Record<string, string> = {
@@ -196,8 +196,11 @@ test('a screen of bridge 2 is let through as one of bridge 1; an op newer than t
     const one = atBridge(1)(make)
     assert.equal((await two('records.query', { type: 'deal' })).ok, true, make.name)
     assert.equal((await one('records.query', { type: 'deal' })).ok, true, make.name)
-    const four = atBridge(4)(make)
-    assert.equal((await four('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
+    const past = atBridge(PLUGIN_BRIDGE_VERSION + 1)(make)
+    assert.equal((await past('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
+    // Bridge 4's op is not a bridge-3 screen's (係 C3: what a step made).
+    const r4 = await atBridge(3)(make)('records.made_files', { recordId: 'deal-0000000000000001' })
+    assert.equal(r4.ok ? null : r4.body.code, 'PLUGIN_BRIDGE_REFUSED', `${make.name} records.made_files at bridge 3`)
     // Each with arguments a bridge-2 screen may send (the same call passes there).
     for (const op of PLUGIN_BRIDGE_V2_OPS) {
       const args = V2_ARGS[op]

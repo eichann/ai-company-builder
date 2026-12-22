@@ -38,6 +38,8 @@ export interface RecordsToolsDeps extends ComputeDeps {
     /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
     typeOf(member: Member, type: string): TypeDefinition | null
   }
+  /** What a plugin's step made for a record, as the member reads it now (plugins/plugin-steps.ts `madeFiles`). */
+  madeFiles(member: Member, recordId: string, pluginId: string): { taskId: string; files: Array<{ path: string }> } | null
   /** The display names of the company's members among `ids` (services/people-names.ts `namesIn`). */
   names(member: Member, ids: string[]): Record<string, string>
   /** Whether the member holds a role of `pluginId` by the company's assignment (services/plugins/plugin-roles.ts `holders`). */
@@ -237,6 +239,12 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     roles() {
       const { companyId, userId } = caller.member
       return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, plugin.id, r, userId)) })
+    },
+    // Only for a record of the screen's scope the caller reads now, and only what this plugin's own step made.
+    madeFiles(recordId) {
+      if (!recordOf(recordId)) return refused()
+      const made = deps.madeFiles(caller.member, recordId, plugin.id)
+      return ok({ taskId: made?.taskId ?? null, files: made?.files ?? [] })
     },
   }
   const act: DeclaredActionTools = {

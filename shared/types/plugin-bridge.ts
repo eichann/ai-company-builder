@@ -26,7 +26,7 @@
  * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
  * them; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
-export const PLUGIN_BRIDGE_VERSION = 3
+export const PLUGIN_BRIDGE_VERSION = 4
 
 /** Bridge 1's ops. */
 export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.act', 'approvals.request'] as const
@@ -34,8 +34,8 @@ export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.ac
 export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.names', 'me.roles', 'records.create'] as const
 /** Bridge 3's new op: run one of the plugin's 業務の関数. */
 export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
-/** Bridge 4's new ops: none yet. They are listed here together, with `PLUGIN_BRIDGE_VERSION` raised, in the app release that brings them. */
-export const PLUGIN_BRIDGE_V4_OPS = [] as const
+/** Bridge 4's new op: what the plugin's own step made for a record (係 C3; the app reads the files on the member's PC). */
+export const PLUGIN_BRIDGE_V4_OPS = ['records.made_files'] as const
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]
@@ -84,6 +84,11 @@ export interface PluginBridgeRequest {
    *   `hands.bridge.<type>.create` declares (its fields, links, place and first state only), as the person;
    *   `requestId` (8–64 of A–Z a–z 0–9 _ -) makes a second call with the same id answer the first record
    *   (`reused: true`) instead of making another; answer `{ record, reused? }`
+   *
+   * Bridge 4 (a screen declaring `ui.bridge: 4`):
+   * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest open やること of a run
+   *   of **this plugin's** step on that record links in the person's own `.personal/`; answer `{ taskId, files: [{ path }] }`
+   *   (`taskId` null and no files when the step has made nothing). Paths only: the app reads the files on the PC.
    *
    * Bridge 3 (a screen declaring `ui.bridge: 3`):
    * - `compute.run`: `{ name, input? }` — run the plugin's 業務の関数 `name` (`compute` in plugin.yaml) on the values

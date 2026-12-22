@@ -774,7 +774,8 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     const ai = { kind: 'ai' as const, source: 'claude-code', conversationId: run.conversationId, runId: run.id }
     const made = await services.recordEngine.createByAi(member, ai, {
       type: 'task', title: '提案を用意する：B社', folder: '営業部',
-      fields: { assignee: member.userId, prep_summary: '・残り（PDF にすること）は「続きをする」で一緒に仕上げます' }, links: { bundle: deal },
+      fields: { assignee: member.userId, prep_summary: '・残り（PDF にすること）は「続きをする」で一緒に仕上げます' },
+      links: { bundle: deal, files: ['営業部/.personal/提案書/B社/提案書.md', '営業部/共有/B社メモ.md'] },
     })
     expect(made, JSON.stringify(made)).toMatchObject({ ok: true })
     const taskId = made.value.record.id
@@ -782,6 +783,11 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     const want = { recordId: deal, pluginId: 'sample-sales', step: 'propose', label: '提案を用意する', taskId }
     expect(continuationOn(member, deal)).toEqual(want)
     expect(continuationOn(member, taskId)).toEqual(want)
+    // What the step made, for its plugin's screen (係 C3): the run's やること's own .personal file — not the earlier
+    // consultation's, not a file outside .personal, nothing for someone else, nothing for another plugin.
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [{ path: '営業部/.personal/提案書/B社/提案書.md' }] })
+    expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toEqual({ taskId, files: [] })
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-flow')).toBeNull()
     // The continuation is the person's start of the same step: it works on the deal, with the step's folder.
     expect((await services.pluginSteps.startPerson(member, deal, 'sample-sales', 'propose')).value).toMatchObject({ step: 'propose', deliverableFolder: '提案書' })
     // Not at the step's state, or the やること finished: nothing to continue.

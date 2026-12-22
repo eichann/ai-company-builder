@@ -171,6 +171,7 @@ describe('a screen of bridge 1', () => {
     for (const [op, args] of [
       ['records.count', { type: 'deal' }], ['records.sum', { type: 'deal', field: 'amount' }], ['people.names', { ids: [member.userId] }],
       ['me.roles', {}], ['records.create', { type: 'deal', title: '作らない', requestId: 'req-bridge1-0001' }],
+      ['records.made_files', { recordId: deal }],
     ] as const) expect(await bridge(member, op, args), op).toEqual(REFUSED)
     expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n).toBe(before)
   })
@@ -187,6 +188,7 @@ describe("the operation's scope", () => {
     expect(got.ok, JSON.stringify(got)).toBe(true)
     expect(got.value.value.record.id).toBe(deal)
   })
+
 
   it("a record's links reach only records of the plugin's types: a linked record of another type is left out", async () => {
     const linked = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: '案件のやること', fields: { assignee: member.userId }, links: { bundle: [deal] } })
