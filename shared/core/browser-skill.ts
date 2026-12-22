@@ -658,7 +658,7 @@ function writesMayMeet(a: BrowserSkillWrite, b: BrowserSkillWrite): boolean {
 /**
  * Does `after` stop asking the person for a write `before` asked them for? True when a `confirm: person` target of `before`
  * (its method, `_method`, path and query) is not a `confirm: person` target of `after`. Such a change is never approved by
- * an owner's or admin's own edit: someone approves it in 「Skill の承認」 (owner decision pending, safe side meanwhile).
+ * an owner's or admin's own edit: someone approves it in 「Skill の承認」 (owner decision 2026-12-22).
  */
 export function browserConfirmDropped(before: BrowserSkillDeclaration, after: BrowserSkillDeclaration): boolean {
   const key = (w: BrowserSkillWrite) => JSON.stringify([w.method, w.fields._method ?? null, w.path, w.query])
