@@ -4,11 +4,12 @@
  * write it was confirmed for. The door hands in what the call's grant reads and how to ask whether it still holds
  * (`ComputeScope`): nothing here decides who may read what.
  */
-import { COMPUTE_LIMITS, computeInputOf, computeInputProblem, runTable, type ComputeInput, type ComputeRows, type PluginCompute } from '../../../shared/core/plugin-compute-declaration'
+import { COMPUTE_TOO_MANY_TEXT, computeInputOf, computeInputProblem, rowsWithinLimits, runTable, type ComputeInput, type ComputeRows, type PluginCompute } from '../../../shared/core/plugin-compute-declaration'
 import { runCompute } from '../../../shared/core/plugin-compute-run'
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import type { ComputeConfirmation, ComputeConfirmations, ComputeSandbox } from '../../ports/compute'
 import type { HeldInWrite } from '../../ports/transactions'
+import type { ComputeLine } from './compute-line'
 import type { HandedRecord } from './handed'
 import { ok, refuse, refused, type ComputeTools, type Outcome } from './operation'
 
@@ -21,6 +22,8 @@ export interface ComputeDeps {
   compute: ComputeSandbox
   /** A confirmed answer, kept with what it was confirmed for (append-only; never logged). */
   confirmations: ComputeConfirmations
+  /** The line a function that reads records waits in (compute-line.ts): one for the whole server. */
+  line: ComputeLine
   now: () => string
 }
 
@@ -44,6 +47,8 @@ export interface ComputeScope<Member extends Person> {
 export interface Computed { name: string; c: PluginCompute; input: ComputeInput; answer: Record<string, unknown>; rows: string | null }
 
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
+/** Busy (the line is full or the wait too long): nothing was read or run; the same call a little later may go. */
+const BUSY_TEXT = 'いま計算が混み合っています。少し待ってから、もう一度お試しください'
 const changedAnswer = (c: PluginCompute) => refuse('conflict', `「${c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, { code: 'COMPUTE_CHANGED' })
 
 export function createComputeTools<Member extends Person>(deps: ComputeDeps, scope: ComputeScope<Member>) {
@@ -55,12 +60,12 @@ export function createComputeTools<Member extends Person>(deps: ComputeDeps, sco
    */
   function rowsFor(c: PluginCompute, as: Member): Outcome<ComputeRows> {
     const rows: ComputeRows = {}
+    const read: Array<{ rows: number; complete: boolean }> = []
     for (const type of c.reads) {
       const r = scope.rowsOf(type, as)
       if (!r.ok) return refused()
-      if (!r.value.complete || r.value.rows.length > COMPUTE_LIMITS.rowsPerType) {
-        return refuse('conflict', `読む記録が多すぎます（1つの型につき ${COMPUTE_LIMITS.rowsPerType} 件まで）`, { code: 'COMPUTE_TOO_MANY' })
-      }
+      read.push({ rows: r.value.rows.length, complete: r.value.complete })
+      if (!rowsWithinLimits(read)) return refuse('conflict', COMPUTE_TOO_MANY_TEXT, { code: 'COMPUTE_TOO_MANY' })
       rows[type] = r.value.rows.map(x => ({ id: x.id, title: x.title, state: x.state, fields: { ...x.fields } }))
     }
     return ok(rows)
@@ -79,18 +84,30 @@ export function createComputeTools<Member extends Person>(deps: ComputeDeps, sco
     const values = input as Record<string, unknown> | undefined
     const given = computeInputOf(c, values)
     if (c.rule.kind === 'table') return ok({ name: name as string, c, input: given, answer: runTable(c.rule, given), rows: null })
-    const rows = rowsFor(c, member)
-    if (!rows.ok) return rows
-    const ran = await runCompute(c, values, rows.value, own(plugin.functions, c.rule.file) ?? null, deps.compute.run)
-    if (!(await scope.stillNow())) return refused()
-    // The membership as it is now (a demotion meanwhile reads less): the rows read again as that member.
-    const held = scope.holdsNow()
-    if (!held) return refused()
-    const again = rowsFor(c, held.member)
-    if (!again.ok) return again
-    if (canonicalJson(again.value) !== canonicalJson(rows.value)) return refuse('conflict', '計算している間に記録が変わりました。もう一度確かめてください', { code: 'COMPUTE_CHANGED' })
-    if (!ran.ok) return refuse('conflict', ran.message, { code: 'COMPUTE_FAILED' })
-    return ok({ name: name as string, c, input: given, answer: ran.answer, rows: canonicalJson(rows.value) })
+    const turn = await deps.line.enter(member.companyId)
+    if (!turn) return refuse('conflict', BUSY_TEXT, { code: 'COMPUTE_BUSY' })
+    try {
+      // After the wait: the membership as it is now, before anything is read.
+      const first = scope.holdsNow()
+      if (!first) return refused()
+      const rows = rowsFor(c, first.member)
+      if (!rows.ok) return rows
+      const ranOn = canonicalJson(rows.value)
+      const ran = await runCompute(c, values, rows.value, own(plugin.functions, c.rule.file) ?? null, deps.compute.run)
+      if (!(await scope.stillNow())) return refused()
+      // The membership as it is now (a demotion meanwhile reads less): the rows read again as that member.
+      const held = scope.holdsNow()
+      if (!held) return refused()
+      // A turn taken back meanwhile (held too long) is not read on: another run may have it now.
+      if (!turn.holds()) return refuse('conflict', BUSY_TEXT, { code: 'COMPUTE_BUSY' })
+      const again = rowsFor(c, held.member)
+      if (!again.ok) return again
+      if (canonicalJson(again.value) !== ranOn) return refuse('conflict', '計算している間に記録が変わりました。もう一度確かめてください', { code: 'COMPUTE_CHANGED' })
+      if (!ran.ok) return refuse('conflict', ran.message, { code: 'COMPUTE_FAILED' })
+      return ok({ name: name as string, c, input: given, answer: ran.answer, rows: ranOn })
+    } finally {
+      turn.giveBack()
+    }
   }
 
   const run: ComputeTools['run'] = async ({ name, input }) => {
