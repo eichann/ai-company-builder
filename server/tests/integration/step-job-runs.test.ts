@@ -9,7 +9,8 @@
  * - turns and claims of a timed step's occurrence only for an app naming `plugin_step`; the turn names the step;
  * - the run's routes: its tools' only; the gate: creates and actions the intersection, never a connector role or own-gate;
  * - the plugin off or stopped by the operator (read now): not listed, the claim refused, a call and a renew refused, nothing
- *   stored for it, and no occurrence made while it lasts;
+ *   stored for it, and no occurrence made while it lasts; a stop list read too long ago or never (a restart) is a stop at
+ *   every one of those entrances, none of which reads it first;
  * - only the procedure text the person accepted runs (its fingerprint, live);
  * - a done finish ends the occurrence without a task of its own, even once the step may no longer run.
  */
@@ -19,6 +20,7 @@ import { join } from 'path'
 import { Hono } from 'hono'
 import { putSampleHub } from '../helpers/plugin-packages'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { STOP_LIST_MAX_AGE_MS } from '../../src/services/plugins/plugin-shelf'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -177,6 +179,29 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     expect(await services.pluginRunGate.runWriteRefusal(alice, { runId: run.id, conversationId: 'conv-sr-1' }, { kind: 'create', type: 'task' })).toBeNull()
   })
 
+  it('a stop list read too long ago (or never, after a restart) answers stopped at every entrance, with no read asked first', async () => {
+    const definition = JSON.parse((db.prepare('SELECT definition FROM ai_job_versions WHERE company_id = ? AND job_id = ? ORDER BY version DESC LIMIT 1').get(CO, jobId) as Json).definition)
+    expect(services.aiRuns.routeRefusal(alice, run.id, 'POST /query', {})).toBeNull()
+    writeFileSync(join(shelfDir, 'stopped'), 'sample-sales\n')
+    const realNow = performance.now()
+    const aged = vi.spyOn(performance, 'now').mockReturnValue(realNow + STOP_LIST_MAX_AGE_MS + 1_000)
+    try {
+      // The synchronous entrances first, before any await lets a read land: each answers from the aged list alone.
+      // `stepNow` is what the clock asks before it makes an occurrence (job-occurrences.ts `latestSlotOf`).
+      expect(services.stepJobs.stepNow(CO, definition)).toBeNull()
+      expect(services.aiRuns.routeRefusal(alice, run.id, 'POST /query', {})?.body.code).toBe('NOT_IN_STEP')
+      const renewed = services.aiRuns.renew(alice, run.id, { generation: run.generation })
+      expect(renewed.ok ? null : renewed.body.code).toBe('JOB_STEP_UNAVAILABLE')
+      expect(await turnsNow()).toEqual([])
+      expect((await claimAgain()).body.code).toBe('JOB_STEP_UNAVAILABLE')
+    } finally {
+      aged.mockRestore()
+      rmSync(join(shelfDir, 'stopped'))
+      await services.pluginShelf.refreshStops()
+    }
+    expect(services.aiRuns.routeRefusal(alice, run.id, 'POST /query', {})).toBeNull()
+  })
+
   it('stops live when the plugin is turned off: no turn, no claim, no call, no renew, nothing stored of its own', async () => {
     expect((await call('sr-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: false })).status).toBe(200)
     expect(await turnsNow()).toEqual([])
@@ -201,6 +226,17 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     await services.jobOccurrences.makeOccurrences(CO)
     expect(occurrences(jobId)).toHaveLength(1)
     expect((await call('sr-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
+    // On, but stopped by the operator in a list read too long ago (or never): the clock makes none, reading nothing first.
+    writeFileSync(join(shelfDir, 'stopped'), 'sample-sales\n')
+    const aged = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + STOP_LIST_MAX_AGE_MS + 1_000)
+    try {
+      await services.jobOccurrences.makeOccurrences(CO)
+      expect(occurrences(jobId)).toHaveLength(1)
+    } finally {
+      aged.mockRestore()
+      rmSync(join(shelfDir, 'stopped'))
+      await services.pluginShelf.refreshStops()
+    }
     await services.jobOccurrences.makeOccurrences(CO)
     expect(occurrences(jobId)).toHaveLength(2)
   })
