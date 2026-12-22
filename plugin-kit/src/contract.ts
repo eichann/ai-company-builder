@@ -24,7 +24,7 @@ export { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
 export { parseRecordQuery, queryProblem } from '../../shared/core/record-query'
 export { checkValue, notOnCreate, NOTE_MAX } from '../../shared/core/record-values'
-export { computeInputOf, computeInputProblem, computeAnswerProblem, runTable, COMPUTE_LIMITS, FUNCTION_FILE_RE } from '../../shared/core/plugin-compute-declaration'
+export { computeInputOf, computeInputProblem, computeAnswerProblem, runTable, COMPUTE_LIMITS, COMPUTE_TOO_MANY_TEXT, FUNCTION_FILE_RE, rowsWithinLimits } from '../../shared/core/plugin-compute-declaration'
 export type { PluginCompute, ComputeInput, ComputeRows, ComputeRow } from '../../shared/core/plugin-compute-declaration'
 export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../shared/core/plugin-compute-run'
 export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../shared/core/plugin-compute-run'

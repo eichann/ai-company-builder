@@ -17,7 +17,7 @@
 import {
   offeringOnly,
   BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
-  COMPUTE_LIMITS, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
+  COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
 
@@ -82,12 +82,12 @@ async function computeAt(ctx: GateContext, name: unknown, input: unknown): Promi
   if (c.rule.kind === 'table') return { ok: true, value: { c, answer: runTable(c.rule, computeInputOf(c, values)) } }
   if (ctx.runFunction === null) return refused()
   const rows: ComputeRows = {}
+  const read: Array<{ rows: number; complete: boolean }> = []
   for (const type of c.reads) {
     const r = handedRows(ctx, { type }, [])
     if (!r.ok) return refused()
-    if (!r.value.complete || r.value.rows.length > COMPUTE_LIMITS.rowsPerType) {
-      return { ok: false, kind: 'conflict', body: { error: `読む記録が多すぎます（1つの型につき ${COMPUTE_LIMITS.rowsPerType} 件まで）`, code: 'COMPUTE_TOO_MANY' } }
-    }
+    read.push({ rows: r.value.rows.length, complete: r.value.complete })
+    if (!rowsWithinLimits(read)) return { ok: false, kind: 'conflict', body: { error: COMPUTE_TOO_MANY_TEXT, code: 'COMPUTE_TOO_MANY' } }
     rows[type] = r.value.rows.map(x => ({ id: x.id, title: x.title, state: x.state, fields: { ...x.fields } }))
   }
   const ran = await ctx.runFunction(c, values, rows)

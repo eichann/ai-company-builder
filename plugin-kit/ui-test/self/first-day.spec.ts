@@ -33,7 +33,11 @@ for (const [what, code, says] of [
     const r = withEmptyList(code)
     expect(r.status, r.said).toBe(1)
     expect(r.said).toContain(says)
-    expect(r.said).toMatch(/1 failed[\s\S]*4 passed/)
+    // Only the first-day test of a screen fails: however many other screen tests the kit has, they pass.
+    const failed = r.said.split('\n').filter(l => l.includes('✘'))
+    expect(failed.length, r.said).toBeGreaterThan(0)
+    for (const line of failed) expect(line, r.said).toContain('記録がまだ1件もない会社の')
+    expect(r.said).toMatch(new RegExp(`\\n\\s*${failed.length} failed\\n`))
   })
 }
 

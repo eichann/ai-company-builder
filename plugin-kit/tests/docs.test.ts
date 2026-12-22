@@ -34,7 +34,7 @@ test('README と雛形に書いたコマンドは、キットに実際にある'
 })
 
 test('README に書いた業務の関数の上限は、本体の値と同じ', () => {
-  assert.ok(README.includes(`\`reads\` は${COMPUTE_LIMITS.reads}つの型まで、1つの型は ${COMPUTE_LIMITS.rowsPerType} 件まで`))
+  assert.ok(README.includes(`\`reads\` は${COMPUTE_LIMITS.reads}つの型まで、1つの型は ${COMPUTE_LIMITS.rowsPerType} 件・読む型を合わせて ${COMPUTE_LIMITS.rowsPerFunction} 件まで`))
   const { functionBytes, runMs, answerBytes, listItems, textChars } = COMPUTE_LIMITS
   assert.ok(README.includes(`関数のファイルは ${functionBytes / 1024} KB、1回の計算は ${runMs / 1000} 秒、答えは全部で ${answerBytes / 1024} KB・並び1つに ${listItems} 件・文字1つに ${textChars} 字まで`))
 })
