@@ -79,6 +79,7 @@ import type {
 } from '../../shared/types/browser-frames'
 import type { TokenDigest } from '../ports/key-broker'
 import type { BrowserFrameRepository, FramePressRow, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
+import { BROWSER_TRIAL_STOPS, browserTrialStopOutcome, type BrowserTrialResult, type BrowserTrialStop } from '../../shared/core/browser-trial'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
@@ -108,7 +109,7 @@ export interface BrowserFrameDeps {
   /** The person's own level on the registered site (agent-browser.md "Who may use a site"). */
   siteGrants: Pick<BrowserSiteGrants, 'allows'>
   /** 「Skill の承認」 (services/browser-skills.ts): the frames of an approved declaration, read by the server. */
-  skills: Pick<BrowserSkillService, 'resolve' | 'approvedFrames' | 'stillApproved' | 'runCardShown' | 'stepsSeal'>
+  skills: Pick<BrowserSkillService, 'resolve' | 'readsSkill' | 'approvedFrames' | 'stillApproved' | 'runCardShown' | 'stepsSeal'>
   /**
    * Whether an operator run (services/browser-runs.ts, step ④) holds the domain now: step ⑤b joins the two locks, so a
    * frames run never starts while another run operates the domain. Absent: no operator runs (tests of ⑤a).
@@ -181,6 +182,9 @@ export const BROWSER_FRAME_WORDS = {
   promiseLate: 'この作業の約束は、最初の書き込みの前にだけ決められます',
   promiseMissing: 'この作業には約束がありません',
   promiseFull: 'この作業の約束には、これ以上書き足せません',
+  trial: '事前テストでは、書き込みを送りません',
+  notTrial: 'この実行は事前テストではありません',
+  trialPlan: '事前テストは、承認された会社の Skill でだけできます',
 } as const
 const W = BROWSER_FRAME_WORDS
 
@@ -245,6 +249,13 @@ const promiseFrameOf = (f: { path: string; fields: string; promise: string | nul
   }
 }
 const CONFIRM_ANSWERS: readonly BrowserFrameConfirmAnswer[] = ['done', 'not_done']
+/** A stop or refusal kept as a test's result code (the column's CHECK too); anything else is kept as `ended`. */
+const TRIAL_CODE_RE = /^[A-Za-z0-9_-]{1,64}$/
+/** At most this many results answered for one Skill. */
+export const BROWSER_TRIAL_RESULTS_MAX = 20
+/** The headings a `confirm: person` frame's card would show (its bound and shown fields' labels, the frame's own words: never a value). */
+const trialCardOf = (f: { bind?: Readonly<Record<string, string>>; show?: Readonly<Record<string, string>> }): string[] =>
+  [...new Set([...Object.values(f.bind ?? {}), ...Object.values(f.show ?? {})])]
 
 /**
  * The outside account a member's writes go to, as the write ledger keys it (agent-browser.md "The write ledger across
@@ -320,11 +331,21 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     run.state === 'waiting' ? Math.min(ms(run.createdAt) + browserFrameApproveMs(run.source), ms(run.expiresAt)) : ms(run.expiresAt)
 
   /** `RunEnds`: the run ended, its unused frames gone (a permitted write is left to its report or time-out). */
-  function endRun(companyId: string, run: FrameRunRow, reason: string, now: number): void {
+  function endRun(companyId: string, run: FrameRunRow, reason: string, now: number, outcome: 'stopped' | 'unknown' = 'stopped'): void {
     const r = repo(companyId)
     r.setRunState(run.id, run.state, 'ended', { endReason: reason, endedAt: iso(now) })
+    // A run under test that ends with no result (the app's stop, its time, the gate, leaving…) keeps one: how it stopped.
+    if (r.isTrial(run.id) && !r.trialResult(run.id)) keepTrialResult(companyId, run, { outcome, code: TRIAL_CODE_RE.test(reason) ? reason : 'ended', frame: null, card: null }, now)
     // `RunEnds` (PressLife.tla): a confirmation not used yet is gone with its run.
     for (const p of r.presses(run.id)) if (p.state === 'waiting' || p.state === 'pressed') r.setPressState(run.id, p.seq, p.state, 'gone')
+  }
+
+  /** A run under test's one result, from the run's own row (who, which PC, which Skill version): never from the request. */
+  function keepTrialResult(companyId: string, run: FrameRunRow, v: Pick<BrowserTrialResult, 'outcome' | 'code' | 'frame' | 'card'>, now: number): void {
+    repo(companyId).insertTrialResult({
+      runId: run.id, skill: run.skill as string, declarationHash: run.declarationHash as string, files: run.files as string,
+      approvalSeq: run.approvalSeq as number, userId: run.userId, deviceId: run.deviceId, ...v, at: iso(now),
+    })
   }
 
   /**
@@ -391,6 +412,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     const usable = run.state === 'open' || run.state === 'waiting'
     return {
       runId: run.id, state: run.state, endReason: run.endReason, host: run.host, source: run.source, skill: run.skill,
+      ...(r.isTrial(run.id) ? { trial: true as const } : {}),
       planHash: run.planHash, needsApproval: run.state === 'waiting', approval: run.approval,
       createdAt: run.createdAt, expiresAt: run.expiresAt, endedAt: run.endedAt,
       frames: r.frames(run.id).map((f) => {
@@ -626,8 +648,12 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * run: a new start ends the older one (`superseded`; its card can no longer approve).
      */
     async start(member: Member, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFrameRunStart>> {
-      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'conversationId', 'press'])) return bad()
+      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'conversationId', 'press', 'trial'])) return bad()
       if (own(body, 'press') && body.press !== 1) return bad()
+      // 事前テスト: a company Skill's run that writes nothing (never an ad-hoc plan: there is no reviewed version to vouch for).
+      const trial = own(body, 'trial')
+      if (trial && body.trial !== 1) return bad()
+      if (trial && !own(body, 'skill')) return refuse('bad-request', W.trialPlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
       if (body.conversationId !== undefined && (typeof body.conversationId !== 'string' || !CONVERSATION_RE.test(body.conversationId))) return bad()
       const framed = await framesOf(member, body)
       if (!framed.ok) return framed
@@ -669,6 +695,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           endReason: null, createdAt: iso(now), expiresAt: iso(now + BROWSER_FRAME_TIMES.run), endedAt: null,
         }
         r.insertRun(run, f.writes.map((w, i) => ({ idx: i + 1, method: w.method, path: w.path, query: w.query, fields: canonicalJson({ ...w.fields }), max: w.max, promise: framePromiseColumn(w), confirm: w.confirm === 'person' ? 'person' as const : null })))
+        // Under test from its start, in the same transaction (the table refuses it later): it can never be given a permit.
+        if (trial) r.insertTrial(run.id, iso(now))
         // The write ledger: earlier writes in doubt this run's frames may meet — the app asks the person before writing.
         const doubts = doubtsFor(member.companyId, f.host, member.userId, f.writes)
         return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], ...(f.accountMarker ? { accountMarker: f.accountMarker } : {}), doubts, ...(f.steps ? { steps: f.steps } : {}) })
@@ -712,7 +740,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           return refuse('conflict', W.notWaiting, { code: 'BROWSER_RUN_NOT_WAITING' })
         }
         // The card was shown for this version: the files are the ones the server read just now (equal to the run's).
-        if (skillNow && skillNow.ok) deps.skills.runCardShown(member, run.skill as string, skillNow.value.declarationHash, skillNow.value.files)
+        // A run under test does not count as the card shown: the real run still shows it once.
+        if (skillNow && skillNow.ok && !repo(member.companyId).isTrial(run.id)) deps.skills.runCardShown(member, run.skill as string, skillNow.value.declarationHash, skillNow.value.files)
         return ok(view(member.companyId, repo(member.companyId).run(run.id) as FrameRunRow))
       })
     },
@@ -744,6 +773,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         const now = clock.nowMs()
         const r = repo(member.companyId)
         const run = settle(member.companyId, found, now)
+        // A run under test is never given a permit (its table refuses the write row too).
+        if (r.isTrial(run.id)) return refuse('conflict', W.trial, { code: 'BROWSER_RUN_TRIAL' })
         if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
         if (run.state === 'locked') return refuse('conflict', W.afterUnknown, { code: 'BROWSER_RUN_AFTER_UNKNOWN' })
         if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
@@ -822,6 +853,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         const now = clock.nowMs()
         const r = repo(member.companyId)
         const run = settle(member.companyId, found, now)
+        // A run under test has no press (nothing is sent; its table refuses the row too).
+        if (r.isTrial(run.id)) return refuse('conflict', W.trial, { code: 'BROWSER_RUN_TRIAL' })
         if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
         if (run.state === 'locked') return refuse('conflict', W.afterUnknown, { code: 'BROWSER_RUN_AFTER_UNKNOWN' })
         if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
@@ -866,6 +899,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         const now = clock.nowMs()
         const r = repo(member.companyId)
         const run = settle(member.companyId, found, now)
+        if (r.isTrial(run.id)) return refuse('conflict', W.trial, { code: 'BROWSER_RUN_TRIAL' })
         if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
         if (run.state === 'locked') return refuse('conflict', W.afterUnknown, { code: 'BROWSER_RUN_AFTER_UNKNOWN' })
         if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
@@ -1061,15 +1095,102 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     },
 
     /** `RunEnds` — POST /browser-frame-runs/:runId/end: the run ends; its unused frames vanish. */
-    end(member: Member, runId: string): Outcome<BrowserFrameRunView> {
+    end(member: Member, runId: string, body: unknown = {}): Outcome<BrowserFrameRunView> {
       const found = ownRun(member, runId)
       if (!found) return missing()
+      // A run under test may say how it stopped (`stop`, shared/core/browser-trial.ts): its result keeps it.
+      if (!isMap(body) || !keysWithin(body, ['stop'])) return bad()
+      if (own(body, 'stop') && !(BROWSER_TRIAL_STOPS as readonly unknown[]).includes(body.stop)) return bad()
+      const stop = own(body, 'stop') ? body.stop as BrowserTrialStop : null
       return transactions.run((): Outcome<BrowserFrameRunView> => {
         const now = clock.nowMs()
         const run = settle(member.companyId, found, now)
-        if (run.state !== 'ended') endRun(member.companyId, run, 'ended', now)
+        // How it stopped is a test's word only: a real run's end is just `ended`.
+        const told = stop !== null && repo(member.companyId).isTrial(run.id) ? stop : null
+        if (run.state !== 'ended') endRun(member.companyId, run, told ?? 'ended', now, told ? browserTrialStopOutcome(told) : 'stopped')
         return ok(view(member.companyId, repo(member.companyId).run(run.id) as FrameRunRow))
       })
+    },
+
+    /**
+     * 事前テスト — POST /browser-frame-runs/:runId/trial-check { frame, request, check? } with the PC's key header: the
+     * first write of a run under test that fits one of its frames, judged **exactly as a permit would** — the run open, the
+     * frame and its units, the request's shape, the write ledger, the run's promise, the gate and the Skill's approval —
+     * and **never permitted**: no unit is taken, no write or ledger row is made, and the run ends with its one result. A
+     * `confirm: person` frame needs no press here (nothing is sent): its result names the card's headings instead. Asked
+     * again, the result already kept is answered. The app never sends a value: shapes and digests, as for a permit.
+     */
+    async trialCheck(member: Member, runId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserTrialResult>> {
+      const found = ownRun(member, runId)
+      if (!found) return missing()
+      if (!isMap(body) || !keysWithin(body, ['frame', 'request', 'check']) || !own(body, 'request') || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
+      const frameIdx = body.frame as number
+      const request = requestOf(body.request)
+      if (!request) return bad()
+      const requestPath = request.path.split('?')[0]
+      const check = own(body, 'check') ? readBrowserPermitCheck(body.check, browserPathSegments(requestPath).length) : null
+      if (own(body, 'check') && !check) return bad()
+      const skillNow = await deps.skills.approvedFrames(member, found.skill as string)
+      return transactions.run((): Outcome<BrowserTrialResult> => {
+        const now = clock.nowMs()
+        const r = repo(member.companyId)
+        if (!r.isTrial(found.id)) return refuse('conflict', W.notTrial, { code: 'BROWSER_RUN_NOT_TRIAL' })
+        const kept = r.trialResult(found.id)
+        if (kept) return ok(kept)
+        const run = settle(member.companyId, found, now)
+        // Ended without a result (an older build ended it while it ran): kept now as stopped, so the answer is never empty.
+        if (run.state === 'ended') {
+          if (!r.trialResult(run.id)) keepTrialResult(member.companyId, run, { outcome: 'stopped', code: 'ended', frame: null, card: null }, now)
+          return ok(r.trialResult(run.id) as BrowserTrialResult)
+        }
+        // Waiting: the card is not answered yet.
+        if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
+        const frame = r.frames(run.id).find(f => f.idx === frameIdx)
+        if (!frame) return bad()
+        const card = frame.confirm === 'person' ? trialCardOf(promiseFrameOf(frame)) : null
+        const verdict = ((): Pick<BrowserTrialResult, 'outcome' | 'code'> => {
+          if (frame.used >= frame.max) return { outcome: 'refused', code: 'BROWSER_FRAME_USED_UP' }
+          if (browserFrameMismatch({ method: frame.method, path: frame.path, query: frame.query, max: frame.max, fields: JSON.parse(frame.fields) as Record<string, string> }, request, madeIds(r.made(run.id)))) {
+            return { outcome: 'refused', code: 'BROWSER_FRAME_MISMATCH' }
+          }
+          const target = targetOf(request)
+          if (r.ledgerDoubts(run.host, ledgerAccountOf(run.userId), target, run.id).some(d => d.target === target)) return { outcome: 'refused', code: 'BROWSER_WRITE_IN_DOUBT' }
+          const promised = promiseOf(member.companyId, run.id)
+          let asks = false
+          if (!promised && r.frames(run.id).some(f => f.promise !== null)) return { outcome: 'refused', code: 'BROWSER_PROMISE_REQUIRED' }
+          if (promised) {
+            if (!check) return { outcome: 'refused', code: 'BROWSER_PROMISE_CHECK_MISSING' }
+            const v = browserPromiseVerdict({ frameIdx, frame: promiseFrameOf(frame), path: requestPath, check, promise: promised, made: new Set(r.made(run.id).map(m => m.made)) })
+            if (v.kind === 'broken') return { outcome: 'refused', code: 'BROWSER_PROMISE_BROKEN' }
+            asks = v.kind === 'ask'
+          }
+          const passed = gate(member, run.host, deviceKey, run)
+          const refused = !passed.ok ? passed : sameSkill(member, run, skillNow)
+          if (refused) {
+            const c = String(refused.body.code ?? '')
+            return { outcome: 'refused', code: TRIAL_CODE_RE.test(c) ? c : 'refused' }
+          }
+          return asks ? { outcome: 'would_ask', code: 'BROWSER_PROMISE_ASK' } : { outcome: 'would_permit', code: null }
+        })()
+        keepTrialResult(member.companyId, run, { ...verdict, frame: frameIdx, card }, now)
+        r.setRunState(run.id, run.state, 'ended', { endReason: 'trial-checked', endedAt: iso(now) })
+        return ok(r.trialResult(run.id) as BrowserTrialResult)
+      })
+    },
+
+    /**
+     * GET /browser-trials?skill=<path|name>: the latest results of 事前テスト for a Skill the member may use (resolved as a
+     * run's start resolves it), newest first — the member's own; an owner's or an admin's: everyone's in the company.
+     */
+    async trialResults(member: Member, skill: unknown): Promise<Outcome<{ results: BrowserTrialResult[] }>> {
+      if (typeof skill !== 'string' || skill.length === 0 || skill.length > BROWSER_SKILL_REF_MAX) return bad()
+      const which = await deps.skills.resolve(member, skill)
+      if (!which.ok) return which
+      // A path given outright is only spelled out by `resolve`: the folder is read now, or nothing is said (its name included).
+      const read = deps.skills.readsSkill(member, which.value)
+      if (!read.ok) return read
+      const everyone = member.role === 'owner' || member.role === 'admin'
+      return ok({ results: repo(member.companyId).trialResults(read.value, everyone ? null : member.userId, BROWSER_TRIAL_RESULTS_MAX) })
     },
 
     /**

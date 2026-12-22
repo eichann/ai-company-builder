@@ -381,7 +381,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 「ブラウザ操作」 plans (agent-browser.md "Plans, executions, permits and locks"): the approved
   // combinations from shared/browser-connectors/approved.json; the member's setting and stops now.
   // The PCs used for 「ブラウザ操作」 (agent-browser.md "This PC's registration"): the first check of both paths' gates.
-  const browserDevices = createBrowserDeviceService({ ...shared, tokenDigest: sha256TokenDigest })
+  const browserDevices = createBrowserDeviceService({
+    ...shared, tokenDigest: sha256TokenDigest, memberships: repos.memberships,
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+  })
   // Who may use which registered site, and how (agent-browser.md "Who may use a site"): both paths' gates ask it.
   const browserSiteGrants = createBrowserSiteGrants({
     ...shared, memberships: repos.memberships, browserPolicy: member => agentBrowser.policyFor(member),
@@ -636,7 +639,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
       // Each answers only its own key's shape (null otherwise), so the next one is asked.
-      : browserFrames.askNoticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
+      : browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
@@ -1148,6 +1151,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       runUpdate: (m, actor, pluginId, recordId, operation, b) => pluginOperations.run(m, actor, pluginId, recordId, operation, b, 'update'),
       undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
+      shownEntries: (m, recordId) => {
+        const h = recordEngine.history(m, recordId)
+        return h.ok ? new Map(h.value.entries.map(e => [e.version, {
+          note: e.note, changes: e.changes,
+          // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
+          from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
+        }])) : null
+      },
       requestActionApproval: (m, actor, pluginId, recordId, action, b) => approvals.requestAction(m, actor, pluginId, recordId, action, b),
       planAction: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
       approvalsOn: (m, pluginId, operations, recordId) => approvals.onRecord(m, pluginId, operations, recordId),
