@@ -97,12 +97,14 @@ test('the retired automation names (定期の仕事, 時刻で動く手順, 入�
   const { RETIRED_AUTOMATION_NAMES } = await import('../shared/thing-words')
   const root = join(import.meta.dirname, '..', '..')
   const dirs = ['client/src', 'client/shared', 'client/electron', 'admin/src', 'shared', 'server/src', 'plugin-kit/src']
+  // The list itself, and the start line older apps stored in consultations (still recognized as the app's).
+  const KEEPS_OLD = new Set(['client/shared/thing-words.ts', 'client/shared/automatic-start.ts'])
   const found: string[] = []
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name)
       if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== 'dist') walk(p); continue }
-      if (!/\.(ts|tsx|json)$/.test(e.name) || /\.test\.tsx?$/.test(e.name) || p.endsWith('thing-words.ts')) continue
+      if (!/\.(ts|tsx|json)$/.test(e.name) || /\.test\.tsx?$/.test(e.name) || KEEPS_OLD.has(relative(root, p))) continue
       const text = readFileSync(p, 'utf8')
       for (const name of RETIRED_AUTOMATION_NAMES) if (text.includes(name)) found.push(`${relative(root, p)}: ${name}`)
     }
