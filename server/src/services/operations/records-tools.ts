@@ -15,7 +15,7 @@ import { newRecordId } from '../../../shared/core/records'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { storedWriteOutcome, unsettledWrite } from '../../../shared/core/send-outcome'
 import { sha256Hex } from '../../lib/content-hash'
-import type { LedgerEntry } from '../../../shared/core/record-ledger'
+import type { LedgerChange, LedgerEntry } from '../../../shared/core/record-ledger'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { Member } from '../access'
 import type { HeldInWrite } from '../../ports/transactions'
@@ -36,6 +36,9 @@ function namesOf(fields: string): string[] | null {
     return null
   }
 }
+
+/** One version of a record's 経緯 as a reader is shown it: its reason, its changes, the records it named as its source. */
+export interface ShownEntry { note: string; changes: LedgerChange[]; from: readonly string[] }
 
 /** How many of a record's writes a screen is told of (the newest it may see). */
 const HISTORY_SHOWN = 50
@@ -83,8 +86,11 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<{ record: RecordSummary; entry: LedgerEntry | null }>>
   /** A plugin's writes to the outside system on a record the member reads now, and the outside's name (plugin-operations.ts `operationsOn`). */
   operationsOn(member: Member, pluginId: string, recordId: string): Outcome<{ operations: PluginOperationRow[]; outside: string }>
-  /** The versions of the record's ledger the member is shown now (record-engine/history.ts `history`); null: none. */
-  shownVersions(member: Member, recordId: string): ReadonlySet<number> | null
+  /**
+   * The record's 経緯 as the member is shown it now (record-engine/history.ts `history`: links, evidence and source values
+   * by their current read rules), by version; null: none.
+   */
+  shownEntries(member: Member, recordId: string): ReadonlyMap<number, ShownEntry> | null
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
@@ -280,7 +286,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       if (!detail) return refused()
       const id = detail.record.id
       const on = deps.operationsOn(caller.member, plugin.id, id)
-      const shown = deps.shownVersions(caller.member, id)
+      const shown = deps.shownEntries(caller.member, id)
       if (!on.ok || shown === null) return refused()
       const handed = fieldsOf(detail.record.type)
       // Left out first, counted after: what this reader may not see never takes one of the places.
@@ -299,10 +305,15 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       return ok({
         entries: kept.map(({ o, fields }): RecordHistoryEntry => {
           const [outside, acb] = resultsOf(o)
+          const entry = o.recordVersion !== null ? shown.get(o.recordVersion) ?? null : null
           return {
             id: o.id, at: o.createdAt, operation: o.operation, by: o.actorKind === 'ai' ? 'ai' : 'person',
             byName: readers.includes(o.actorId) && Object.prototype.hasOwnProperty.call(names, o.actorId) ? names[o.actorId] : null,
             fields,
+            // Of the handed fields only, both values as the 経緯 shows them to this reader.
+            changes: entry ? entry.changes.filter(c => isHanded(handed, c.field)).map(c => ({ field: c.field, before: c.before, after: c.after })) : [],
+            note: entry ? entry.note : null,
+            from: entry ? [...entry.from] : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
             // Whether the caller may ask for it to be written back (the core's undo decides the rest): their own, or an admin's.
             undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && (o.actorId === caller.member.userId || FULL_ACCESS_ROLES.has(caller.member.role)),

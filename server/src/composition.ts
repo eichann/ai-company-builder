@@ -1097,7 +1097,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
-      shownVersions: (m, recordId) => { const h = recordEngine.history(m, recordId); return h.ok ? new Set(h.value.entries.map(e => e.version)) : null },
+      shownEntries: (m, recordId) => {
+        const h = recordEngine.history(m, recordId)
+        return h.ok ? new Map(h.value.entries.map(e => [e.version, {
+          note: e.note, changes: e.changes,
+          // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
+          from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
+        }])) : null
+      },
       // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
       compute: quickJsSandbox,
       confirmations: sqliteComputeConfirmations(conn),

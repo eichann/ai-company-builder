@@ -560,10 +560,19 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "at": "2026-12-26T00:00:00.000Z",
             "by": "person",
             "byName": null,
+            "changes": [
+              {
+                "after": 3,
+                "before": 1,
+                "field": "score",
+              },
+            ],
             "fields": [
               "score",
             ],
+            "from": [],
             "id": "op6",
+            "note": "",
             "operation": "svc_update",
             "targets": [
               {
@@ -582,10 +591,13 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "at": "2026-12-25T00:00:00.000Z",
             "by": "person",
             "byName": null,
+            "changes": [],
             "fields": [
               "amount",
             ],
+            "from": [],
             "id": "op5",
+            "note": null,
             "operation": "svc_update",
             "targets": [
               {
@@ -604,10 +616,13 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "at": "2026-12-22T00:00:00.000Z",
             "by": "person",
             "byName": null,
+            "changes": [],
             "fields": [
               "stage",
             ],
+            "from": [],
             "id": "op2",
+            "note": null,
             "operation": "svc_update",
             "targets": [
               {
@@ -626,10 +641,21 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "at": "2026-12-21T00:00:00.000Z",
             "by": "ai",
             "byName": "name of u-me",
+            "changes": [
+              {
+                "after": "a",
+                "before": null,
+                "field": "stage",
+              },
+            ],
             "fields": [
               "stage",
             ],
+            "from": [
+              "meeting-000001",
+            ],
             "id": "op1",
+            "note": "会議で決まったため",
             "operation": "svc_update",
             "targets": [
               {

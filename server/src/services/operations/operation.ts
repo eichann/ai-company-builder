@@ -13,6 +13,7 @@
  * operation file never sees the member, the plugin or the services — it imports only this file, zod and shared/
  * (tests/unit/door-paths.test.ts).
  */
+import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { z } from 'zod'
 import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
@@ -80,6 +81,12 @@ export interface RecordHistoryEntry {
   byName: string | null
   /** The handed fields it wrote (names only). */
   fields: string[]
+  /** ACB's record before → after, of the handed fields only, as the record's 経緯 shows them to this reader (empty: not in ACB yet). */
+  changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
+  /** The reason written with the change (its 経緯's note); null when ACB's record has no entry for it. */
+  note: string | null
+  /** The records the change named as its source (its materials), each one this reader reads now. */
+  from: string[]
   /** The outside system first, then ACB's record. */
   targets: [{ place: 'outside'; label: string; result: WriteResult }, { place: 'acb'; result: WriteResult }]
   undoable: boolean

@@ -128,9 +128,11 @@ afterAll(async () => {
 })
 
 describe('records.history: where each write went, when, and how it ended', () => {
-  it('a write made in ACB shows at both places, done, with the fields it wrote and never their values', async () => {
+  it('a write made in ACB shows at both places, done, with the fields it wrote, their values before and after, and its reason', async () => {
     const id = recordOf('1000000001')
-    const run = await services.pluginOperations.run(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { next_step: '見積もりを送る' } })
+    const before = (db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields
+    const was = JSON.parse(before).next_step ?? null
+    const run = await services.pluginOperations.run(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { next_step: '見積もりを送る' }, note: '会議で決まったため' })
     expect(run.ok, JSON.stringify(run)).toBe(true)
     const r = await bridge(member, 'records.history', { recordId: id })
     expect(r.ok, JSON.stringify(r)).toBe(true)
@@ -138,7 +140,9 @@ describe('records.history: where each write went, when, and how it ended', () =>
     expect(entry).toMatchObject({ id: run.value.operation.id, operation: 'update_deal', by: 'person', fields: ['next_step'], undoable: true,
       targets: [{ place: 'outside', label: expect.any(String), result: 'done' }, { place: 'acb', result: 'done' }] })
     expect(entry.targets[0].label.length).toBeGreaterThan(0)
-    expect(JSON.stringify(r.value)).not.toContain('見積もりを送る')
+    expect(entry.changes).toEqual([{ field: 'next_step', before: was, after: '見積もりを送る' }])
+    expect(entry.note).toBe('会議で決まったため')
+    expect(entry.from).toEqual([])
   })
 
   it('someone who does not read the record gets the one refusal, and the core\'s reader refuses them too', async () => {

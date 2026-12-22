@@ -1455,7 +1455,7 @@
       },
       "output": {
         "status": 200,
-        "shape": "{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], targets: [outside, acb], undoable }> }"
+        "shape": "{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], changes: Array<{ field, before, after }>, note: string | null, from: string[], targets: [outside, acb], undoable }> }"
       },
       "answer": {
         "type": "object",
@@ -1473,11 +1473,47 @@
                     { "type": "string" }
                   ]
                 },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "after": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "before": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "field": { "type": "string" }
+                    },
+                    "required": ["after", "before", "field"]
+                  }
+                },
                 "fields": {
                   "type": "array",
                   "items": { "type": "string" }
                 },
+                "from": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
                 "id": { "type": "string" },
+                "note": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
                 "operation": { "type": "string" },
                 "targets": {
                   "type": "array",
@@ -1505,7 +1541,7 @@
                 },
                 "undoable": { "type": "boolean" }
               },
-              "required": ["at", "by", "byName", "fields", "id", "operation", "targets", "undoable"]
+              "required": ["at", "by", "byName", "changes", "fields", "from", "id", "note", "operation", "targets", "undoable"]
             }
           }
         },

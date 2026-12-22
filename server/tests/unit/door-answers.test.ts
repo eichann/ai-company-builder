@@ -142,7 +142,11 @@ function world() {
       ] } } as never
     },
     // Version 3's entry is hidden from this reader (a link into another member's .personal/, say).
-    shownVersions: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Set([1, 2]) : null),
+    // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
+    shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([
+      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }, { field: 'secret', before: null, after: 'ひみつ' }], from: ['meeting-000001'] }],
+      [2, { note: '', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }], from: [] }],
+    ]) : null),
     compute: { run: async () => ({ ok: false, reason: 'error', message: 'not here' }) },
     confirmations: { keep: () => {} },
     now: () => '2026-12-21T00:00:00.000Z',
