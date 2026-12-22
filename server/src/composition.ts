@@ -78,7 +78,7 @@ import { createAgentBrowserService } from './services/agent-browser'
 import { createBrowserPlanService } from './services/browser-plans'
 import { createBrowserLineService } from './services/browser-lines'
 import { createBrowserSiteGrants } from './services/browser-site-grants'
-import { BROWSER_PC_NOTICE_PREFIX, createBrowserDeviceService } from './services/browser-devices'
+import { createBrowserDeviceService } from './services/browser-devices'
 import { createBrowserRecordingService } from './services/browser-recordings'
 import { createBrowserSkillDraftService } from './services/browser-skill-drafts'
 import { BROWSER_SKILL_NOTICE_PREFIX, createBrowserSkillService } from './services/browser-skills'
@@ -628,7 +628,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
-      : dedupeKey?.startsWith(BROWSER_PC_NOTICE_PREFIX) ? browserDevices.noticeText(member, dedupeKey) : browserLines.noticeText(member, dedupeKey)),
+      // Each answers only its own key's shape (null otherwise), so the next one is asked.
+      : browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
