@@ -217,6 +217,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
         const { site, from } = browserWindowSiteFrom(s, {
           company: policy.browserParts?.find(p => p.host === s.host),
           bundled: { assetHosts: deps.assetHostsOf?.(s.host) ?? [], loginHelpers: deps.loginHelpersOf?.(s.host) ?? [] },
+          signIns: policy.browserSignIns?.find(p => p.host === s.host),
         }, deps.developerAssetHosts === true, operated)
         // Which source a domain's parts come from, said once per change (host only): the bundled one is the
         // fallback until step ⑦, so a company still relying on it shows in the log.

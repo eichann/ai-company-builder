@@ -325,6 +325,8 @@ export interface BrowserBrowseSurface {
   settled?(signal: AbortSignal): Promise<void>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
+  /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */
+  signingIn?(): boolean
   closed(): boolean
 }
 
