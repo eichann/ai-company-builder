@@ -48,7 +48,7 @@ export function renderPreview(world: World): string {
       continue
     }
     const here = Object.entries(t.actions).filter(([, a]) => fromStates(t, a.from).includes(rec.state))
-    const steps = Object.values(manifest.steps).filter(s => s.for.type === rec.type && s.for.state === rec.state)
+    const steps = Object.values(manifest.steps).filter(s => s.for?.type === rec.type && s.for.state === rec.state)
     if (aiTurnStates(t).has(rec.state)) {
       const auto = steps.filter(s => s.start === 'ai_turn')
       lines.push(auto.length > 0

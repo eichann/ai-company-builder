@@ -14,6 +14,7 @@ import {
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
@@ -96,7 +97,6 @@ export const fieldsAuto = (operation: string, fields: string[], values?: () => W
  * C5 claims runs under this name). null = not a plugin step (a core step such
  * as minutes reading keeps what it had).
  */
-export const PLUGIN_RUN_STEP_SEPARATOR = '__'
 export function parsePluginRunStep(runStep: string): { pluginId: string; step: string } | null {
   const at = runStep.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
   if (at < 0) return null
@@ -235,15 +235,25 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
   }
 
   /**
+   * A record a create makes (of `object`'s type) is held to its type's `create_who` too (type-create.ts), as ACB's own
+   * create holds it: when it is asked for, when it is approved and right before it is sent.
+   */
+  function createWhoHolds(member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, plugin: ActivePlugin, object: string, place: string): boolean {
+    const createWho = plugin.types[plugin.manifest.objects[object]?.recordType ?? '']?.createWho
+    return !createWho || mayRunAt(member, actor, createWho, {}, place, { pluginId: plugin.pluginId, recordId: null })
+  }
+
+  /**
    * The checks right before a send (the connector repeats them after any
    * wait): the plugin still runs on the same connection, the records switch,
    * the member still belongs (and may still do it), the AI is not stopped,
    * the policy still allows it (`policyOk`), and they still see the record
-   * — or would see the one this makes (`makesRecord`).
+   * — or would see the one this makes (`makesRecord`; `{ creates }`: a create of that outside object, whose type's
+   * `create_who` holds too).
    */
   function precheckFor(
     member: Member, actor: Pick<OperationActor, 'kind' | 'source' | 'held'>, plugin: ActivePlugin, who: string[], recordId: string | null, place: string,
-    policyOk: (now: ActivePlugin) => boolean, makesRecord = false,
+    policyOk: (now: ActivePlugin) => boolean, makesRecord: boolean | { creates: string } = false,
   ) {
     // The plugin as last read (the awaited part); everything else is read again synchronously by `now`, which the
     // connector asks once more right before the request leaves (plugin-connector.ts `Precheck`).
@@ -258,7 +268,8 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       const values = recordId ? valuesOf(member.companyId, recordId).fields : {}
       if (!mayRunAt({ ...member, role }, actor, who, values, place, { pluginId: plugin.pluginId, recordId })) return 'not-allowed'
       const asNow = { ...member, role }
-      if (recordId !== null ? !readable(asNow, recordId) : makesRecord && !newRecordReadable(asNow, plugin.pluginId, place)) return 'not-allowed'
+      if (recordId !== null ? !readable(asNow, recordId) : makesRecord !== false && !newRecordReadable(asNow, plugin.pluginId, place)) return 'not-allowed'
+      if (recordId === null && typeof makesRecord === 'object' && !createWhoHolds(asNow, actor, plugin, makesRecord.creates, place)) return 'not-allowed'
       // The installs read again (no await): the business plugin or its connector turned off or moved to another version,
       // or another mapping (field policies live in the packages and the mapping) since `seen` → not sent (Codex
       // follow-up round 1).
@@ -393,9 +404,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (!newRecordReadable(member, pluginId, place) || !mayRunAt(member, actor, op.who, {}, place, { pluginId, recordId: null })) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' && !op.who.includes('ai') ? 'この操作は AI からはできません' : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' }) } as const
     }
-    // The record it makes is held to its type's `create_who` too (type-create.ts), as ACB's own create holds it.
-    const createWho = plugin.types[plugin.manifest.objects[op.object]?.recordType ?? '']?.createWho
-    if (createWho && !mayRunAt(member, actor, createWho, {}, place, { pluginId, recordId: null })) {
+    if (!createWhoHolds(member, actor, plugin, op.object, place)) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code }) } as const
     }
     return { refusal: null, plugin, op, place } as const
@@ -430,7 +439,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }
 
-  return { readable, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  return { readable, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>

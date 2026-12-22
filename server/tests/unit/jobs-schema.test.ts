@@ -43,6 +43,8 @@ const LATER_TABLES = [
   // 4b-4 PR3: a set watch's judgement (fixed kinds) and the corrections of it.
   'ai_job_set_reports',
   'ai_job_set_feedback',
+  // 「きっかけで動く手順」: a business plugin's step started by when: and the one job the server made for it.
+  'ai_job_plugin_steps',
   // クラウド実行 Level 1: a cloud job's deliveries to its member's own runner, and members waiting for their quota.
   'ai_cloud_deliveries',
   'ai_cloud_quota_waits',
