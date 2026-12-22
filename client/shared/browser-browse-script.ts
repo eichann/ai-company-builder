@@ -515,7 +515,29 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   }
   window.__acbAim = { at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue }
   const text = document.body ? String(document.body.innerText || '') : ''
-  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(0, MAX_TEXT), truncated: text.length >= MAX_TEXT, elements, omitted: pool.length - chosen.length, viewport: [vw, vh] })
+  // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
+  // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
+  const signIn = (() => {
+    const seen = new Set()
+    const roots = [document]
+    let looked = 0
+    while (roots.length > 0 && looked < 50000) {
+      const root = roots.pop()
+      if (!root || seen.has(root)) continue
+      seen.add(root)
+      try { if (root.querySelector('input[type=password i]')) return true } catch (e) { /* a root that cannot be read */ }
+      let all = []
+      try { all = root.querySelectorAll('*') } catch (e) { all = [] }
+      for (const el of all) {
+        if (++looked >= 50000) break
+        if (el.shadowRoot) roots.push(el.shadowRoot)
+        const tag = el.tagName.toLowerCase()
+        if (tag === 'iframe' || tag === 'frame') { try { if (el.contentDocument) roots.push(el.contentDocument) } catch (e) { /* another origin */ } }
+      }
+    }
+    return false
+  })()
+  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(0, MAX_TEXT), truncated: text.length >= MAX_TEXT, elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn })
 })()`
 
 /**

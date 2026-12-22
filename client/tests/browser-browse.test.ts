@@ -23,7 +23,7 @@ import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/br
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseLogStep, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseLogStep, browserPageAsksSignIn, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
@@ -31,7 +31,7 @@ import { browserRunLogProblem } from '../../shared/core/browser-run-log'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { BROWSER_CATALOG_NONE } from '../shared/browser-tool-catalog'
 import { BROWSER_WORDS, type BrowserRunWindow } from '../shared/browser-operation'
-import { BROWSER_OPERATOR_TOOLSETS, pressedField, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
+import { BROWSER_OPERATOR_TOOLSETS, pressedField, readToolsetAnswer, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 
 const HOST = 'shop.example.test'
 const COMPANY = 'company-1'
@@ -722,4 +722,24 @@ test('a sign-in page (a password field) stops the reading before its screen is t
 test('an answer typing into a password field acts on nothing, also behind the sign-in stop (the parser\'s own refusal)', () => {
   const signIn = page(undefined, undefined, true)
   assert.ok('problem' in parseBrowseAnswer('{"do":"type","ref":3,"text":"x"}', { snapshot: signIn, items: 2 }))
+})
+
+test('a password field the elements left out (past the cap, hidden, in a shadow root or a frame of the site) still makes a sign-in page', () => {
+  const read = readBrowserPageSnapshot(JSON.stringify({ address: `https://${HOST}/`, title: '', text: '', elements: [], signIn: true }), HOST)!
+  assert.equal(read.signIn, true)
+  assert.equal(browserPageAsksSignIn(read), true)
+  const none = readBrowserPageSnapshot(JSON.stringify({ address: `https://${HOST}/`, title: '', text: '', elements: [], signIn: 'yes' }), HOST)!
+  assert.equal(browserPageAsksSignIn(none), false)
+})
+
+test('every tool set refuses typing into a password field (the parsers\' own refusal, behind the sign-in stop)', () => {
+  const signIn = page(undefined, undefined, true)
+  const ctx = { page: signIn, history: [], host: HOST }
+  for (const [set, text] of [
+    ['current', '{"do":"type","ref":3,"text":"x"}'], ['compact', '{"do":"set","ref":3,"value":"x"}'], ['playwright', '{"do":"browser_type","target":3,"text":"x"}'],
+  ] as const) {
+    const read = readToolsetAnswer(set, text, ctx)
+    const parsed = 'problem' in read ? read : parseBrowseAnswer(read.text, { snapshot: signIn, items: 2 })
+    assert.ok('problem' in parsed, set)
+  }
 })
