@@ -11,6 +11,7 @@ export default operation({
   name: 'works.continue',
   source: 'works',
   kind: 'declared-action',
+  press: 'person',
   surfaces: ['phone'],
   input: z.object({ workId: z.string().max(40), version: z.number().int().min(1), note: z.string().min(1).max(WORK_FOLLOW_UP_MAX) }).strict(),
   output: { status: 200, shape: 'WorkView' },

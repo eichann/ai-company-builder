@@ -97,7 +97,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
   const withLine: RecordsToolsDeps = { ...deps, line: createComputeLine() }
   /** The listed operation an entrance may call by this name, else null. */
   const listedFor = (surface: Surface, name: string): AnyOperation | null =>
-    OPERATIONS.find(o => o.name === name && o.surfaces.includes(surface)) ?? null
+    OPERATIONS.find(o => o.name === name && (o.surfaces as readonly Surface[]).includes(surface)) ?? null
 
   /**
    * The records a plugin's screen is granted now: the package the frame runs, when the company grants it a bridge now;

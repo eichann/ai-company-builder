@@ -7,6 +7,7 @@ export default operation({
   name: 'works.confirm',
   source: 'works',
   kind: 'declared-action',
+  press: 'person',
   surfaces: ['phone'],
   input: z.object({ workId: z.string().max(40), version: z.number().int().min(1), place: z.enum(WORK_PLACES).optional() }).strict(),
   output: { status: 200, shape: 'WorkView' },

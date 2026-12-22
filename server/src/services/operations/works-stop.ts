@@ -6,6 +6,7 @@ export default operation({
   name: 'works.stop',
   source: 'works',
   kind: 'declared-action',
+  press: 'person',
   surfaces: ['phone'],
   input: z.object({ workId: z.string().max(40) }).strict(),
   output: { status: 200, shape: 'WorkView' },
