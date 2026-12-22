@@ -188,6 +188,10 @@ export function createJobRetry(deps: JobRetryDeps) {
     const definition = definitionOf(version)
     // A shape this build does not know: never sent back here (nothing could check or run it).
     if (definition === null) return 'JOB_SCHEMA_UNKNOWN'
+    // A business plugin's step started by `when:` (schema 7) writes records while it runs; a second run of the same
+    // occurrence could make them again (no identity of what it made survives a new run): its next slot runs instead, and a
+    // person finishes this one (design memo 「when 2b」 §12, Codex design review 2). Also bounds its runs to one a day.
+    if (definition.run.kind === 'plugin_step') return 'NOT_RETRYABLE'
     // A later slot has arrived even when the clock has not made its occurrence yet (it will, within minutes).
     const latest = deps.slotsOf?.(handle.companyId, definition).latest ?? null
     if (!event && latest !== null && latest > occ.dueSlot) return 'NOT_LATEST'
