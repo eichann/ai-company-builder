@@ -40,6 +40,8 @@ export interface RecordsToolsDeps extends ComputeDeps {
   }
   /** The display names of the company's members among `ids` (services/people-names.ts `namesIn`). */
   names(member: Member, ids: string[]): Record<string, string>
+  /** Who holds a role of `pluginId` for a まとまり (its override) or the company (services/plugins/plugin-roles.ts `holders`). */
+  roleHolders(companyId: string, pluginId: string, role: string, bundleId: string | null): string[]
   /** Whether the member holds a role of `pluginId` by the company's assignment (services/plugins/plugin-roles.ts `holders`). */
   holdsRole(companyId: string, pluginId: string, role: string, userId: string): boolean
   /** The core's place check before a create (record-engine/create.ts `checkPlace`: a folder that is there and placeable). */
@@ -277,13 +279,22 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const detail = recordOf(recordId)
       if (!detail) return refused()
       const lines = deps.approvalsOn(caller.member, plugin.id, Object.keys(plugin.manifest.uses?.operations ?? {}), detail.record.id)
-      const names = deps.names(caller.member, [...new Set(lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]))])
+      // Each declared role's holders for this record (a まとまり's own override), only those who read the record now.
+      const { companyId } = caller.member
+      const bundle = deps.records.typeOf(caller.member, detail.record.type)?.implements?.includes('bundle') ? detail.record.id : null
+      const holders = Object.fromEntries(Object.keys(plugin.manifest.roles).map(role => [role, [...new Set(deps.roleHolders(companyId, plugin.id, role, bundle))].sort().filter(userId => {
+        const as = deps.memberNow(companyId, userId)
+        return as !== null && recordOf(detail.record.id, as) !== null
+      })]))
+      const names = deps.names(caller.member, [...new Set([...lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]), ...Object.values(holders).flat()])])
+      const named = (ids: readonly string[]) => ids.flatMap(id => (own(names, id) !== undefined ? [names[id]] : []))
       return ok({
+        approvers: Object.fromEntries(Object.entries(holders).map(([role, ids]) => [role, named(ids)])),
         approvals: lines.map((l): ApprovalStatusLine => ({
           id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
           // The card (values asked, the approver's words) is the core's to show once `hands.bridge` is written.
           input: plugin.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
-          waitingFor: l.waitingFor.flatMap(id => (own(names, id) !== undefined ? [names[id]] : [])),
+          waitingFor: named(l.waitingFor),
           ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!plugin.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
         })),
       })

@@ -1539,7 +1539,7 @@
       },
       "output": {
         "status": 200,
-        "shape": "{ approvals: ApprovalStatusLine[] }"
+        "shape": "{ approvals: ApprovalStatusLine[], approvers: { [role]: name[] } }"
       },
       "answer": {
         "type": "object",
@@ -1585,9 +1585,16 @@
               },
               "required": ["askedAt", "id", "input", "operation", "state", "waitingFor"]
             }
+          },
+          "approvers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
           }
         },
-        "required": ["approvals"]
+        "required": ["approvals", "approvers"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"

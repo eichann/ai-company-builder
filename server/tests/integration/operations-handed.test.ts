@@ -171,7 +171,7 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     expect(value('me.roles {}')).toEqual({ roles: ['sales_manager'] })
     expect(value('me.person {}')).toEqual({ id: member.userId, name: `名前-${member.userId}` })
     expect(value(`records.linked {"recordId":"${shown[0]}"}`)).toEqual({ items: [], more: false })
-    expect(value(`approvals.status {"recordId":"${shown[0]}"}`)).toEqual({ approvals: [] })
+    expect(value(`approvals.status {"recordId":"${shown[0]}"}`)).toEqual({ approvals: [], approvers: { sales_manager: [`名前-${member.userId}`] } })
     for (const op of ['records.linked', 'approvals.status']) expect(first[`${op} {"recordId":"${hidden}"}`], op).toEqual(REFUSED)
     for (const k of ['records.count {"type":"deal","by":"confidence"}', 'records.count {"type":"deal","fields":{"purpose":"x"}}', 'records.count {"type":"customer"}',
       'records.sum {"type":"deal","field":"amount","by":"owner"}', 'records.sum {"type":"deal","field":"stage"}']) expect(first[k], k).toEqual(REFUSED)

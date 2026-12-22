@@ -109,7 +109,7 @@ describe('つながっている物は、本人が今読める物の見出しだ�
     expect(await bridge(member, 'records.linked', { recordId: seen })).toEqual(REFUSED)
     expect(await bridge(member, 'records.linked', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
     expect(await bridge(member, 'approvals.status', { recordId: seen })).toEqual(REFUSED)
-    expect(await bridge(member, 'approvals.status', { recordId: deal })).toEqual({ ok: true, value: { status: 200, value: { approvals: [] } } })
+    expect(await bridge(member, 'approvals.status', { recordId: deal })).toEqual({ ok: true, value: { status: 200, value: { approvals: [], approvers: { sales_manager: [] } } } })
   })
 })
 

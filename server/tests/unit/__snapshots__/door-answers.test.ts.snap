@@ -330,6 +330,13 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             ],
           },
         ],
+        "approvers": {
+          "helper": [],
+          "lead": [
+            "name of u-me",
+            "name of u-other",
+          ],
+        },
       },
     },
   },
@@ -368,6 +375,13 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             ],
           },
         ],
+        "approvers": {
+          "helper": [],
+          "lead": [
+            "name of u-me",
+            "name of u-other",
+          ],
+        },
       },
     },
   },

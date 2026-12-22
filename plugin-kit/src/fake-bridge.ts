@@ -251,14 +251,20 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const detail = recordOf(ctx, a.recordId)
     if (!detail) return refused()
     const lines = ctx.world.approvalsOn(ctx.member, ctx.pluginId, Object.keys(ctx.world.manifest.uses?.operations ?? {}), detail.record.id)
-    const names = ctx.world.names(ctx.member, [...new Set(lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]))])
+    // Each declared role's holders who read the record now (records-tools.ts `approvals`).
+    const holders = Object.fromEntries(Object.keys(ctx.world.manifest.roles).map(role => [role, [...new Set(ctx.world.data.roles?.[role] ?? [])].sort().filter(userId => {
+      const as = ctx.world.memberOf(userId)
+      return !!as && recordOf({ ...ctx, member: as }, detail.record.id) !== null
+    })]))
+    const names = ctx.world.names(ctx.member, [...new Set([...lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]), ...Object.values(holders).flat()])])
+    const named = (ids: readonly string[]) => ids.flatMap(id => (own(names, id) !== undefined ? [names[id]] : []))
     const approvals = lines.map(l => ({
       id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
       input: ctx.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
-      waitingFor: l.waitingFor.flatMap(id => (own(names, id) !== undefined ? [names[id]] : [])),
+      waitingFor: named(l.waitingFor),
       ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!ctx.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
     }))
-    return { ok: true, value: { status: 200, value: { approvals } } }
+    return { ok: true, value: { status: 200, value: { approvers: Object.fromEntries(Object.entries(holders).map(([role, ids]) => [role, named(ids)])), approvals } } }
   },
   // A 業務の関数 on the caller's values (door.ts `compute`): a table answers; a function is not the server's to run yet.
   'compute.run': async (ctx, a) => {

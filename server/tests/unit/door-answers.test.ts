@@ -67,7 +67,7 @@ function world() {
   const me: Member = { companyId: 'co', userId: 'u-me', role: 'member' } as Member
   // A read of the membership turns stale at the next await: a read past it (on what the membership allowed) is logged.
   const fresh = (what: string) => { if (state.stale) log.push(`${what} read after an await since the membership was read`) }
-  const readable = (as: Member, id: string) => { fresh('record'); return as.userId === 'u-me' && records.has(id) }
+  const readable = (as: Member, id: string) => { fresh('record'); return (as.userId === 'u-me' || (as.userId === 'u-other' && id === 'deal-000001')) && records.has(id) }
   const writeDone = () => { if (state.revokeOnWrite) state.listed = false; if (state.demoteOnWrite) state.member = false; if (state.unshelveOnWrite) state.shelved = false }
   const deps: OperationsDoorDeps = {
     listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' },
@@ -97,6 +97,8 @@ function world() {
     },
     names: (_m, ids) => (fresh('names'), Object.fromEntries(ids.filter(i => i.startsWith('u-')).map(i => [i, `name of ${i}`]))),
     holdsRole: (_c, _p, role) => (fresh('roles'), role === 'lead'),
+    // lead: the member and another who reads deal-000001; helper: one who reads nothing, and an id that is no member.
+    roleHolders: (_c, _p, role) => (fresh('roles'), role === 'lead' ? ['u-other', 'u-me'] : ['u-outside', 'x-gone']),
     checkPlace: async (_m, body) => { log.push(`checkPlace ${JSON.stringify(body)}`); writeDone(); return (body as { folder?: string }).folder === 'nope' ? { ok: false, kind: 'invalid', body: { error: 'その場所には置けません', code: 'BAD_PLACE' } } as never : { ok: true, value: null } },
     create: (m, actor, body, chosen) => {
       log.push(`create ${JSON.stringify({ actor, body, id: chosen.id })}`)
@@ -107,7 +109,10 @@ function world() {
       records.set(chosen.id, r)
       return { ok: true, value: { record: r } }
     },
-    memberNow: () => { state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null },
+    memberNow: (_c, userId) => {
+      if (userId !== me.userId) return userId.startsWith('u-') ? { ...me, userId } as Member : null
+      state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null
+    },
     act: async (_m, actor, id, action, body) => {
       log.push(`act ${JSON.stringify({ actor, id, action, body })}`)
       writeDone()

@@ -229,9 +229,15 @@ export function createApprovalService(deps: ApprovalDeps) {
     return hits[0] ? { id: hits[0].id, folder: hits[0].folder } : null
   }
 
-  function canReadPlace(companyId: string, handle: CompanyData, userId: string, row: RecordAccessRow): boolean {
+  /** A company member as their membership says now (their role read again), else null. */
+  function memberAsNow(companyId: string, userId: string): Member | null {
     const role = deps.roleOf(companyId, userId)
-    return role !== null && recordReader({ companyId, userId, role }, handle.scopes.listWithRules(), BY_PLACE).record(row)
+    return role === null ? null : { companyId, userId, role }
+  }
+
+  function canReadPlace(companyId: string, handle: CompanyData, userId: string, row: RecordAccessRow): boolean {
+    const m = memberAsNow(companyId, userId)
+    return m !== null && recordReader(m, handle.scopes.listWithRules(), BY_PLACE).record(row)
   }
 
   /** Whether `member` qualifies to approve this request (themselves or as an absentee's delegate: approval-access.ts). */
@@ -591,8 +597,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     const asked = [...(role !== null ? access.roles()?.holders(companyId, a.pluginId, role, a.bundle) ?? [] : []), ...(assignee ? [assignee] : [])]
     return [...new Set(asked)].filter(userId => {
       if (userId === a.requestedBy && a.rule !== 'self') return false
-      const r = deps.roleOf(companyId, userId)
-      return r !== null && canReadPlace(companyId, handle, userId, a.row) && standing({ companyId, userId, role: r }, a).ok
+      const m = memberAsNow(companyId, userId)
+      return m !== null && canReadPlace(companyId, handle, userId, a.row) && standing(m, a).ok
     }).sort()
   }
 

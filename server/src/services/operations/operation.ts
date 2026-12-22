@@ -74,9 +74,10 @@ export interface ApprovalReadTools {
   /**
    * The approval requests of the plugin's operations about a record of the scope, each one the caller may read (the
    * core's card rule): who it waits for by name, how it ended — and, unless `hands.bridge` is written, the fields and
-   * the values asked (never the values before) and the approver's words.
+   * the values asked (never the values before) and the approver's words. `approvers`: for each role the plugin
+   * declares, the names of its holders (for this record) who read the record now.
    */
-  onRecord(recordId: string): Outcome<{ approvals: ApprovalStatusLine[] }>
+  onRecord(recordId: string): Outcome<{ approvals: ApprovalStatusLine[]; approvers: Record<string, string[]> }>
 }
 // The company's people (the members): only the caller's own.
 export interface PeopleReadTools {
