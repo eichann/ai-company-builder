@@ -31,6 +31,7 @@ import type { Transactions } from '../ports/transactions'
 import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { logId, safeLog, type SafeLog } from '../lib/error-log'
+import { createBrowserBlockedHostService, type BrowserBlockedHostDeps } from './browser-blocked-hosts'
 
 export const AGENT_BROWSER_FORBIDDEN = 'Only owners and admins can manage browser operation'
 const HISTORY_LIMIT = 20
@@ -48,6 +49,11 @@ export interface AgentBrowserDeps {
    * (agent-browser.md "Who may use a site").
    */
   writeNoLongerAllowed?: (companyId: string, hosts: string[]) => void
+  /**
+   * 「外部の読み込み先」 the members' windows refused (browser-blocked-hosts.ts): what they wait for is a place in a
+   * domain's 「詳しい設定」, so they are built here, on this setting's own reads and save.
+   */
+  blockedHosts: Pick<BrowserBlockedHostDeps, 'repo' | 'companyData' | 'mayUse' | 'noticesChanged'>
   log?: Pick<SafeLog, 'warn'>
 }
 
@@ -168,7 +174,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     return applies(own, memberships.joinedAt(companyId, userId)) ? own.mode as BrowserOperationMode : null
   }
 
-  return {
+  const service = {
     /** GET …/agent-browser (owner/admin). */
     get(member: Member): Outcome<AgentBrowserView> {
       const allowed = requireFullAccess(member, AGENT_BROWSER_FORBIDDEN)
@@ -277,6 +283,11 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
       return sitePartsOf(member.companyId, settings)
     },
 
+    /** The company's valid 「詳しい設定」 now, whatever any member's mode (the refused loads' check: browser-blocked-hosts.ts). */
+    companySiteParts(companyId: string): BrowserSiteParts[] {
+      return sitePartsOf(companyId, settingsOf(companyId).settings)
+    },
+
     /** The caller's browser policy: the company setting with their own override's mode. */
     policyFor(member: Pick<Member, 'companyId' | 'userId'>): AgentBrowserPolicy {
       const { settings } = settingsOf(member.companyId)
@@ -284,6 +295,17 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
       if (own) return { ...settings, mode: own, source: 'member' }
       return { ...settings, source: 'company' }
     },
+  }
+
+  return {
+    ...service,
+    /** 「外部の読み込み先」 waiting for an owner / admin: added through `setSiteParts`, like the form's save. */
+    blockedHosts: createBrowserBlockedHostService({
+      ...deps.blockedHosts, memberships, accounts, clock, ids,
+      registeredHosts: companyId => settingsOf(companyId).settings.sites.map(s => s.host),
+      sitePartsOf: service.companySiteParts,
+      saveSiteParts: (member, parts) => service.setSiteParts(member, parts),
+    }),
   }
 }
 
