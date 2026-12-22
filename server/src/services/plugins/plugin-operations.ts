@@ -60,7 +60,7 @@
  * and this module runs, reads, reconciles and recreates.
  */
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
-import { acbToExternal, effectiveFieldPolicy, externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import { acbToExternal, effectiveFieldPolicy, externalToAcb, notAuto, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import { unsettledWrite } from '../../../shared/core/send-outcome'
 import type { SimilarRecords } from '../../../shared/types/approvals'
 import type { PluginOperationRow } from '../../ports/plugins'
@@ -68,7 +68,7 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { createOperationApprovals } from './plugin-operation-approvals'
 import { createOperationSimilar } from './plugin-operation-similar'
-import { createOperationChecks, createPolicy, fieldsAuto, notAuto } from '../plugin-operation-checks'
+import { createOperationChecks, createPolicy, fieldsAuto } from '../plugin-operation-checks'
 import {
   approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,

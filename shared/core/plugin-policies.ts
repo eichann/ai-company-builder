@@ -4,7 +4,8 @@
  * a written field (`effectiveFieldPolicy`) and to a create
  * (`effectiveOperationPolicy`) — never `auto` where the declaration's rules
  * forbid it, whatever is stored — and the one rule that depends on the value
- * written: a move to or from a closing stage asks first (`closingMoveFields`).
+ * written: a move to or from a closing stage asks first (`closingMoveFields`,
+ * `closingFieldsOf`); which fields of a write are not `auto` now (`notAuto`).
  */
 import { stricterApprover, type ApproverSpec } from './approvals'
 import { CLOSING_FIELDS, asksFirst, moneyField, writeAsksFirst, type FieldPolicy, type PluginManifest } from './plugin-declaration'
@@ -112,6 +113,43 @@ export function closingMoveFields(
   }
   const props = closingMoveProperties(mapping, op.object, outside, current)
   return Object.keys(asked).filter(f => rules[f] && props.includes(rules[f].from))
+}
+
+/** A plugin as the policies read it: its declaration, its types and the company's mapping now. */
+export interface PolicyPlugin { manifest: PluginManifest; types: Record<string, TypeDefinition>; mapping: PluginMapping }
+
+/**
+ * What a write would move, for the one value-dependent rule (a move to or from a closing stage asks
+ * first, owner decision 2026-11-06): the ACB values asked (`asked`) or the raw outside values to
+ * write (`raw`, an undo's stored previous values), and the record's values now.
+ */
+export type WriteValues = { asked: Record<string, AcbValue>; current: Record<string, unknown> } | { raw: Record<string, unknown>; current: Record<string, unknown> }
+
+/** The fields of this write that move to or from a closing stage, under the plugin's mapping now. */
+export function closingFieldsOf(plugin: PolicyPlugin, operation: string, fields: string[], values: WriteValues): string[] {
+  if ('asked' in values) return closingMoveFields(plugin, plugin.mapping, operation, values.asked, values.current)
+  const op = plugin.manifest.operations[operation]
+  if (!op || op.kind !== 'update') return []
+  const rules = plugin.mapping.objects[op.object]?.fields ?? {}
+  const props = closingMoveProperties(plugin.mapping, op.object, values.raw, values.current)
+  return fields.filter(f => rules[f] && props.includes(rules[f].from))
+}
+
+/**
+ * Fields that are not `auto` now (prior / off), for this operation and mapping. With the write's
+ * values, an `auto` field whose write moves to or from a closing stage is `prior` (at least a
+ * department manager approves: `approverFor`).
+ */
+export function notAuto(plugin: PolicyPlugin, operation: string, fields: string[], values?: WriteValues): { prior: string[]; off: string[] } {
+  const prior: string[] = []
+  const off: string[] = []
+  const closing = values ? closingFieldsOf(plugin, operation, fields, values) : []
+  for (const f of fields) {
+    const p = effectiveFieldPolicy(plugin, plugin.mapping, operation, f)
+    if (p === 'prior' || (p === 'auto' && closing.includes(f))) prior.push(f)
+    else if (p !== 'auto') off.push(f)
+  }
+  return { prior, off }
 }
 
 const POLICY_STRICTNESS: Record<FieldPolicy, number> = { auto: 0, prior: 1, off: 2 }

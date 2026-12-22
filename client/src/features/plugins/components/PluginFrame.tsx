@@ -6,7 +6,7 @@ import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { callPluginBridge, type PluginBridgePort } from '../api'
 import { createBridgeHost, type BridgeHost, type MissingOp } from '../bridge-host'
-import { screenGone, screenSaid } from '../../../shared/lib/screenContext'
+import { screenEventsAfter, screenGone, screenSaid } from '../../../shared/lib/screenContext'
 import { runCommand } from '../../../shared/commands/commands'
 
 interface Props {
@@ -83,6 +83,7 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
             onView: () => node.isConnected && node.checkVisibility(),
           })
         },
+        consultEvents: after => screenEventsAfter(sayer, after),
         context: latest.current.context,
         onMissing: where => setMissing(was => was ?? where),
       })

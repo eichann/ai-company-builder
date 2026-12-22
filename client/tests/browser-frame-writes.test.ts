@@ -468,12 +468,13 @@ test('why a run stopped: a write refused as outside the frames is said first, ov
 
 // ── The write task wired in main ────────────────────────────────────────────────────────────────────────────────────
 
-function snapshot(extra = ''): BrowserPageSnapshot {
+function snapshot(extra = '', signIn = false): BrowserPageSnapshot {
   return readBrowserPageSnapshot(JSON.stringify({
     address: `https://${HOST}/coupons/new`, title: 'クーポン', text: `会員 88123 のクーポン\n${INJECTION}\n${extra}`, truncated: false,
     elements: [
       { ref: 1, role: 'button', name: '保存', logLabel: '保存' }, { ref: 2, role: 'button', name: '自動保存', logLabel: '' },
       { ref: 3, role: 'textbox', name: '名前', value: '', logLabel: '名前' },
+      ...(signIn ? [{ ref: 4, role: 'password', name: 'パスワード', logLabel: 'パスワード' }] : []),
     ],
   }), HOST)!
 }
@@ -534,6 +535,8 @@ interface WorkWorld {
   /** The bodies sent to the promise routes and each permit's check, in order. */
   promises: unknown[]
   checks: unknown[]
+  /** From this look at the page on (1-based), the page shows a password field (a sign-in page). */
+  signInFrom?: number
   /** This PC's tool set (absent: main hands none, so `current`), and the set each operator step was started with. */
   toolset?: BrowserOperatorToolset
   toolsets: Array<string | null>
@@ -566,10 +569,10 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      return snapshot()
+      return snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom)
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
-    async screenshot() { return { mediaType: 'image/jpeg', data: new TextEncoder().encode(`${SCREEN_MARKER}-${++shots}`) } },
+    async screenshot() { w.calls.push('screenshot'); return { mediaType: 'image/jpeg', data: new TextEncoder().encode(`${SCREEN_MARKER}-${++shots}`) } },
     // Typing without a ref goes into the name field (the window's hit-test, as the real one finds a focused text field).
     async aim() { return { ok: true, role: 'textbox', logLabel: '名前' } },
     async act(action) {
@@ -1902,4 +1905,48 @@ test('a question answered just before the send limit: the send after it gets its
   await words
   assert.deepEqual(world.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport done'])
   assert.equal(world.w.site.requests.length, 1)
+})
+
+test('a sign-in page (a password field) stops the operator before its screen is taken: no image, no step, the person is told to sign in', async () => {
+  // At the preview's first look.
+  const first = workWorld({ answers: [PLAN, CLICK_SAVE, DONE], signInFrom: 1 })
+  const said = await first.tool.execute({ site: HOST, task: 'クーポンを作って', items: ['名前', '番号'] })
+  assert.equal(first.w.calls.includes('screenshot'), false)
+  assert.equal(first.w.calls.some(c => c.startsWith('step')), false)
+  assert.match(JSON.stringify(said), /ログイン/)
+  // In the middle of the work: the steps before it got their screens, the one on the sign-in page none.
+  const later = workWorld({ answers: [PLAN, CLICK_SAVE, DONE], signInFrom: 3 })
+  const words = later.tool.execute({ site: HOST, task: 'クーポンを作って', items: ['名前', '番号'] })
+  for (let i = 0; i < 50 && later.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await later.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await words
+  assert.deepEqual(later.w.images, [`${SCREEN_MARKER}-1`, `${SCREEN_MARKER}-2`])
+  assert.equal(later.w.calls.filter(c => c === 'screenshot').length, 2)
+})
+
+test('a redirect away (to a sign-in page or another host) is unknown, never done: the run sends nothing more; a redirect within the site stays done', async () => {
+  const redirect = (location: string) => () => ({ status: 302, body: '', headers: [['location', location]] as Array<[string, string]> })
+  for (const location of ['/login?next=/coupons', `https://${HOST}/users/sign-in`, '/users/sign_in', '/wp-login.php', '/session/new', '/index.php?page=login', 'https://idp.example.test/saml2', `http://${HOST}/coupons/1`, '//elsewhere.example.test/x']) {
+    const site: Site = { requests: [], answer: redirect(location) }
+    const w = writerWorld([frame({ max: 2, left: 2 })])
+    await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
+    assert.ok(w.calls.includes('report 1 unknown'), location)
+    assert.equal(w.writer.locked(), true, location)
+  }
+  for (const location of ['/coupons/7', '/sessions/12', '/authors/3']) {
+    const site: Site = { requests: [], answer: redirect(location) }
+    const w = writerWorld([frame({ max: 2, left: 2 })])
+    await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
+    assert.ok(w.calls.includes('report 1 done'), location)
+    assert.equal(w.writer.locked(), false, location)
+  }
+})
+
+test('a permit refused because the run has no promise ends the run: the next write is not even asked for', async () => {
+  const site: Site = { requests: [], answer: ok201 }
+  const { writer, calls } = writerWorld([frame({ max: 3, left: 3 })], { permit: async () => ({ kind: 'refused', code: 'BROWSER_PROMISE_REQUIRED', message: 'x' } as BrowserLinesAnswer) })
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))).kind, 'fail')
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=b'))).kind, 'fail')
+  assert.equal(calls.filter(c => c.startsWith('permit')).length, 1)
+  assert.deepEqual(site.requests, [])
 })

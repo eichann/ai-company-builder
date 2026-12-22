@@ -38,7 +38,7 @@ import { companyMember, serviceBody } from './guards'
 import { getUsersByIds } from '../lib/auth'
 
 export const jobsRoute = new Hono()
-const { jobs, jobRuns, jobRetry, aiRuns, cloudHandover, cloudRunnerConnection } = services
+const { jobs, jobRuns, jobRetry, aiRuns, cloudHandover, cloudRunnerConnection, stepJobs } = services
 
 /** The definition schemas the caller reads (jobs.md "Shapes this build does not know"; absent = schema 1). */
 const reads = (c: Context) => parseJobSchemasHeader(c.req.header(JOB_SCHEMAS_HEADER))
@@ -161,6 +161,8 @@ jobsRoute.get('/me/job-turns', companyMember, async (c) => {
   if (kinds === null) return c.json({ error: 'kinds is a list of occurrence kinds', code: 'BAD_REQUEST' }, 400)
   // The checks the app runs (`?checks=matched_record`, 4b-4 PR2): a set watch's turn only for an app that names its check.
   const checks = (c.req.query('checks') ?? '').split(',').map(s => s.trim()).filter(s => /^[a-z_]{1,30}$/.test(s)).slice(0, 10)
+  // A timed plugin step's turn asks the operator's stops: read them now, not from a read before a restart.
+  await stepJobs.refreshStops()
   const result = jobRuns.turns(c.var.member, kinds, checks)
   if (!result.ok) return refusal(c, result)
   return c.json({ success: true, data: result.value })
@@ -168,6 +170,8 @@ jobsRoute.get('/me/job-turns', companyMember, async (c) => {
 
 jobsRoute.post('/job-run-claims', companyMember, serviceBody, async (c) => {
   const m = c.var.member
+  // A timed plugin step's claim asks the operator's stops: read them now (the claim itself is one synchronous stretch).
+  await stepJobs.refreshStops()
   // The app build that claims (the header every app request carries): part of the run's procedure.
   const result = await aiRuns.claimOccurrence(m, c.var.body, c.req.header('X-ACB-Client-Version') ?? null)
   if (!result.ok) return refusal(c, result)

@@ -45,3 +45,15 @@ test('invalid/duplicate questions fail explicitly instead of silently sending em
   assert.throws(() => readQuestions([{ ...questions[0], id: '__proto__' }]))
   assert.throws(() => readQuestions([questions[0], questions[0]]))
 })
+
+test("a run's screen answers a conversation's one open choice prompt as its card would: checked the same, first answer only", async () => {
+  const interactions = new AgentInteractions(() => {})
+  const question = { question: 'どの案？', header: '案', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }
+  const asked = interactions.request(7, 'conv-1', { kind: 'choices', agent: 'claude', questions: [question] }, new AbortController().signal)
+  assert.equal(interactions.answerChoices('conv-2', [{ selected: ['A'] }]), false, 'another conversation')
+  assert.equal(interactions.answerChoices('conv-1', [{ selected: ['C'] }]), false, 'not one of its choices')
+  assert.equal(interactions.answerChoices('conv-1', [{ selected: ['A', 'B'] }]), false, 'one pick only')
+  assert.equal(interactions.answerChoices('conv-1', [{ selected: ['B'] }]), true)
+  assert.deepEqual(await asked, { choices: [{ selected: ['B'] }] })
+  assert.equal(interactions.answerChoices('conv-1', [{ selected: ['A'] }]), false, 'answered already')
+})

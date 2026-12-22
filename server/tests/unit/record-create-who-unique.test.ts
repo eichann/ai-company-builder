@@ -190,6 +190,17 @@ describe('unique: one record per deal and month', () => {
   })
 })
 
+describe('unique is never on a field shown only to who reads where it came from (as a rule is not)', () => {
+  it('basis, similar_to and source_key are refused when the type is read', () => {
+    for (const [field, kind] of [['basis', 'text'], ['similar_to', 'text'], ['source_key', 'text']]) {
+      const text = TYPE(1, `unique:\n  by_source: { fields: [deal, ${field}] }`).replace('  amount:', `  ${field}: { label: 元, kind: ${kind}, source: server }\n  amount:`)
+      const r = parseTypeFile('forecast', text, { rules: true })
+      expect(r.ok, field).toBe(false)
+      expect(r.ok ? [] : r.errors.join('\n'), field).toContain('元の記録を読める人にだけ見せる欄です')
+    }
+  })
+})
+
 describe('a version that adds `unique`', () => {
   it('is not taken while records share the values; nothing of it is stored', () => {
     store(typeOf(1, ''))
