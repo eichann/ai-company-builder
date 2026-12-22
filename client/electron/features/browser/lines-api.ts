@@ -107,7 +107,8 @@ export interface BrowserFramesApi {
   frameEnd(companyId: string, runId: string, body?: { stop: BrowserTrialStop }): Promise<BrowserLinesAnswer>
   /**
    * 事前テスト: the first write of a run under test that fits a frame, judged by the server as a permit would be and never
-   * permitted (the shape and the check's digests only, as for a permit); this PC's key. Its answer is the run's one result.
+   * permitted (the same request a permit carries: the frame's declared fields as sent, and the check's digests); this PC's
+   * key. Its answer is the run's one result (codes and headings, never a value).
    */
   frameTrialCheck?(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck }): Promise<BrowserLinesAnswer>
   /**

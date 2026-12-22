@@ -2179,3 +2179,36 @@ test('事前テスト: the window losing its hold while the check is asked is un
   assert.ok((viewNow(other)?.card?.headline ?? '').includes('作業を始めたときと違いました'))
   assert.deepEqual(other.w.site.requests, [])
 })
+
+test('事前テスト: a second write held while the check is asked is never judged or sent (the run is over at the first); the window\'s wiring hands every write run the send `workWindowSend` chose', async () => {
+  const site: Site = { requests: [], answer: ok201 }
+  const asked: number[] = []
+  let second: Promise<HeldPageWriteAnswer> | null = null
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })],
+    api: { framePermit: async () => ({ kind: 'no-answer' }), frameReport: async () => ({ kind: 'ok', value: {} }) },
+    going: () => true, stepsSoFar: () => 0,
+    trial: async (q) => {
+      asked.push(q.frame)
+      if (asked.length === 1) second = writer.hold(held(site, 'POST', '/coupons', JSON_TYPE, '{"title":"二つ目"}'))
+      await new Promise(r => setTimeout(r, 5))
+    },
+  })
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons', JSON_TYPE, '{"title":"一つ目"}'))).kind, 'fail')
+  assert.equal((await (second as unknown as Promise<HeldPageWriteAnswer>)).kind, 'fail')
+  assert.deepEqual(asked, [1])
+  assert.deepEqual(site.requests, [])
+  assert.deepEqual(writer.records().map(r => r.why), ['trial', 'run-over'])
+  // The shell's own guard is wired: the window's hold takes its send from `workWindowSend`, never `sendHeld` alone.
+  const shell = readFileSync(new URL('../electron/browser-window.ts', import.meta.url), 'utf8')
+  assert.match(shell, /hold: \{ hooks: work, send: workWindowSend\(work, sendHeld\) \}/)
+})
+
+test('事前テスト: how a test that reached no write is told — its own stop for the login, the time and the window; nothing (the server\'s own end) when the member, the AI stop or the app ended it; a check without an answer says so', () => {
+  assert.equal(trialStopOf({ kind: 'refused', why: 'network' }, false), null)
+  assert.equal(trialStopOf({ kind: 'end', end: { kind: 'stopped', why: 'stop-button' } }, false), null)
+  assert.equal(trialStopOf({ kind: 'end', end: { kind: 'stopped', why: 'context-changed' } }, false), null)
+  assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'need-login' } }, false), 'need-login')
+  assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'blocked' } }, false), 'no-write')
+  assert.ok(workTrialCard({ outcome: 'stopped', code: 'no-answer', card: null }, 'POST /coupons').headline.includes('答えを受け取れませんでした'))
+})

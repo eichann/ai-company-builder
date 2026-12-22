@@ -1287,13 +1287,14 @@ const TRIAL_STOPPED_WHY: Readonly<Record<string, string>> = {
   'no-write': '送り先の枠に合う書き込みまで、たどり着きませんでした。',
   time: '時間切れになりました。',
   expired: '時間切れになりました。',
+  'no-answer': '送る直前まで着きましたが、サーバーから確かめの答えを受け取れませんでした。少し待ってから、もう一度試してください。',
 }
 
 export const BROWSER_TRIAL_WORDS = {
   /** The plan card's first sentence of a run under test (before anything happens). */
   planFirst: '事前テストです。送る直前まで通して止め、サイトには何も送りません。',
   /** The result card's title. */
-  title: '事前テスト：送る直前まで通しました',
+  title: '事前テストの結果',
   /** The write row's value: it was never sent. */
   notSent: '送っていません（事前テスト）',
   /** The card's headings a `confirm: person` write would show the person (labels only). */

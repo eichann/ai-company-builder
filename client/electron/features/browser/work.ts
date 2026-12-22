@@ -232,9 +232,10 @@ const workFrames = (frames: readonly BrowserFrameView[]): WorkFrame[] => frames.
 /**
  * How a run under test ended before any write fit a frame (the end's `stop`): the window lost its hold on the page (a held
  * write may have left on its own) or closed → `window-lost` (unknown, never green); the login; the run's time or steps;
- * anything else → no fitting write was reached.
+ * the operator's own finish or stop → no fitting write was reached. A run that never got going, or that the member, the AI
+ * stop or the app ended (refused, the network, the stop button, a changed context): null — the server's own `ended`.
  */
-export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | { kind: 'end'; end: WorkEnd } | { kind: 'answer'; answer: { do: string; why?: unknown } }, gaveUp: boolean): BrowserTrialStop {
+export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | { kind: 'end'; end: WorkEnd } | { kind: 'answer'; answer: { do: string; why?: unknown } }, gaveUp: boolean): BrowserTrialStop | null {
   if (gaveUp) return 'window-lost'
   const why = worked.kind === 'refused' ? worked.why
     : worked.kind === 'end' ? (worked.end.kind === 'stopped' ? worked.end.why : worked.end.kind === 'unknown' ? 'window-closed' : null)
@@ -242,6 +243,7 @@ export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | {
   if (why === 'window-closed') return 'window-lost'
   if (why === 'need-login') return 'need-login'
   if (why === 'timeout' || why === 'rounds') return 'time'
+  if (why === 'stop-button' || why === 'ai-stopped' || why === 'context-changed' || why === 'network' || why === 'server-refused') return null
   return 'no-write'
 }
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
@@ -1020,7 +1022,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // The window lost its hold on the page (a write may have left on its own): unknown, whatever the server judged —
         // the card never says nothing was sent then (Codex review).
         const seen: WorkTrialSeen = writer.gaveUp() ? { outcome: 'unknown', code: 'window-lost', card: null }
-          : tried.result ?? (tried.reached ? { outcome: 'stopped', code: null, card: null } : { outcome: stop === 'window-lost' ? 'unknown' : 'stopped', code: stop, card: null })
+          : tried.result ?? (tried.reached ? { outcome: 'stopped', code: 'no-answer', card: null } : { outcome: stop === 'window-lost' ? 'unknown' : 'stopped', code: stop, card: null })
         e.card = workTrialCard(seen, tried.line)
         e.readAt = new Date(now()).toISOString()
         e.phase = 'finished'
