@@ -232,6 +232,14 @@ describe('決まりの断りは、画面に渡した欄の決まりだけを言�
     const fresh = await call('approvals.request', { recordId: null, operation: 'svc_update', input: { rule: true } })
     expect(fresh).toMatchObject({ unmet: [], error: NOT_SHOWN })
   })
+  it('渡していない欄を変える承認のお願いは、何もせず断る（外で先に変わった時の答えに、その欄の今の値が出るため）', async () => {
+    const w = world()
+    const r = await w.door.bridge(w.me, { pluginId: 'p', version: '1.0.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: { fields: { secret: 'x' } } } })
+    expect(r).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
+    expect(w.log).toEqual([])
+    const handed = await w.door.bridge(w.me, { pluginId: 'p', version: '1.0.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: { fields: { stage: 'b' } } } })
+    expect(handed.ok).toBe(true)
+  })
   it('hands のない版の画面（どの欄も渡す）には、エンジンの断りをそのまま渡す', async () => {
     expect(await call('records.act', { recordId: 'deal-000001', action: 'rule', expectedVersion: 1 }, '0.9.0')).toEqual(RULES_BROKEN)
   })

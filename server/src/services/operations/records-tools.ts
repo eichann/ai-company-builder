@@ -341,6 +341,10 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
         const detail = recordOf(recordId)
         if (!detail) return refused()
         target = detail.record.id
+        // A change of a field the screen is not handed: its answers (the value there now, after a change outside) would tell it.
+        const asked = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as { fields?: unknown }).fields : undefined
+        const fields = fieldsOf(detail.record.type)
+        if (asked !== null && typeof asked === 'object' && !Object.keys(asked).every(f => isHanded(fields, f))) return refused()
       }
       // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
       const r = await deps.requestApproval(caller.member, caller.actor, plugin.id, target, operation, input, confirmed ? compute.heldFor(confirmed.value, 'approval') : undefined)
