@@ -13,6 +13,7 @@
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard } from '../ports'
 import type { RecordDetail, RecordSummary } from '../../../../shared/types/records'
+import { RECORD_ID_RE } from '../../../../shared/core/records'
 import { deliverableTaskOf, stepDeliverablesOf, type StepDeliverablesView } from '../../../shared/step-deliverables'
 import {
   parsePluginStepContinuation, parsePluginStepsOn, parseProcedurePin, pluginStepConsultationTitle, pluginStepContinueMessage, pluginStepPersonMessage,
@@ -60,6 +61,30 @@ export function createPersonStepBinder(deps: Pick<PluginStepsIpcDeps, 'baseUrl' 
       return res.status === 200
     } catch {
       return false
+    }
+  }
+}
+
+/**
+ * The files a plugin's step made for a record, for the signed-in member now (`GET /me/plugin-steps/records/:id/made-files`,
+ * any plugin's): null when not read.
+ */
+export function createMadeFilesReader(deps: Pick<PluginStepsIpcDeps, 'baseUrl' | 'cookies' | 'fetch'>) {
+  const doFetch = deps.fetch ?? fetch
+  return async (companyId: string, recordId: string): Promise<string[] | null> => {
+    const base = deps.baseUrl().replace(/\/+$/, '')
+    const cookies = deps.cookies()
+    if (!base || cookies.length === 0 || !COMPANY.test(companyId) || !RECORD_ID_RE.test(recordId)) return null
+    try {
+      const res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/me/plugin-steps/records/${encodeURIComponent(recordId)}/made-files`, {
+        redirect: 'error', signal: AbortSignal.timeout(20_000), headers: { Cookie: cookies.join('; ') },
+      })
+      if (res.status !== 200) return null
+      const files = ((await res.json().catch(() => null)) as { data?: { files?: unknown } } | null)?.data?.files
+      if (!Array.isArray(files)) return null
+      return files.flatMap(f => (f && typeof (f as { path?: unknown }).path === 'string' ? [(f as { path: string }).path] : []))
+    } catch {
+      return null
     }
   }
 }

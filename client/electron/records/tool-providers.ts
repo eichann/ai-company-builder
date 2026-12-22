@@ -22,6 +22,8 @@ import type { HeldOutsideWork } from '../../shared/ai-turn-steps/outside-work'
 import { askProposalProvider } from './ask-proposal-tool'
 import { handProposalProvider } from './hand-proposal-tool'
 import { workProposalProvider } from './work-proposal-tool'
+import { paragraphProposalProvider } from './paragraph-proposal-tool'
+import type { ParagraphRewrites } from '../features/plugins/paragraph-rewrites'
 
 export interface RecordToolProviderDeps {
   /** Google Drive (google-drive.md): only where the app can show Google Picker. */
@@ -52,6 +54,8 @@ export interface RecordToolProviderDeps {
   writingStyle?: (companyId: string) => ((key: WritingStyleKey | null | undefined) => string | null) | null
   /** A Drive put of a consultation made a new file (`DriveToolsDeps.onPutDone`): とまり records what it made. Absent: nobody. */
   driveMade?: (companyId: string, conversationId: string, put: { fileId: string; putId: string; fromPrivate: boolean }) => void
+  /** 「段落の書き換え案」 (features/plugins/paragraph-rewrites.ts): a step's made file's paragraph, proposed as a card. Absent: none. */
+  paragraphRewrites?: Pick<ParagraphRewrites, 'read' | 'propose'>
 }
 
 /** The turn the tools are for: its company and the consultation's company folder. */
@@ -142,6 +146,8 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // A task cut out of the talk (「任せる案」, shared/core/works.ts): the member's ［任せる］ makes the one 任せた仕事; offered only in a turn
   // the member started (the provider asks).
   if (turn.onAppCard) providers.push(workProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
+  // A paragraph of what a plugin's step made (提案書…): the AI proposes, the member's press on the card rewrites it (段10).
+  if (turn.onAppCard && deps.paragraphRewrites) providers.push(paragraphProposalProvider(turn.companyId, deps.paragraphRewrites, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
   // A scheduled job's run (jobs.md): its one report, only in the consultation main holds the run for.
   const report = turn.conversationId ? deps.jobReport?.(turn.conversationId) ?? null : null
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))
