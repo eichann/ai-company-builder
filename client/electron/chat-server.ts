@@ -858,8 +858,8 @@ export async function startChatServer(config: ChatServerConfig) {
     const topicAtStart = records && !aiTurnStep ? topicOf() : null
     const topicTask = topicAtStart ? await records!.readTask(topicAtStart) : null
     if (topicTask) turnPrompt += taskTopicInstructions(topicTask, todayFolder)
-    else if (records && !aiTurnStep) {
-      // A topic that is not a やること (案件, 会議…), or one the member no longer reads: one line naming it, never its
+    else if (records && !aiTurnStep && !topicAtStart) {
+      // A topic that is not a やること (案件, 会議…; a やること not read now is named nothing): one line naming it, never its
       // contents, and only when the member reads it now (record-drop.ts).
       const topicId = (() => { try { return companyId && appSessionId ? config.consultationTopic?.(companyId, appSessionId)?.topicRecordId : undefined } catch { return undefined } })()
       turnPrompt += await readableTopicInstructions(topicId, async id => (await records.readDroppedRecord(id)) !== null)
