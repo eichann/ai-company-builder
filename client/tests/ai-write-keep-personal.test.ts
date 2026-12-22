@@ -1,0 +1,113 @@
+// A `.personal` file is never synced (git-sync.ts `**/.personal/*`): its only copy is this PC's. So before the AI changes
+// one (Claude Code's file tools and shell redirects through the PreToolUse hook, the API-key chat's writeFile), its
+// current version is kept in the backup history (features/backups/ai-write-keeper.ts); when it cannot be kept, nothing
+// is written. Files outside `.personal` are left to sync's history as before.
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { claudeCode } from 'ai-sdk-provider-claude-code'
+import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { createFileSystemTools } from '../electron/chat-tools'
+import { createAiWriteKeeper, KEEP_AGAIN_MS, MAX_KEEP_BYTES } from '../electron/features/backups/ai-write-keeper'
+import { keepBeforePersonalWrite, personalWriteTargets, type WriteGuard } from '../electron/write-guard'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
+
+const roots: string[] = []
+after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true }) })
+function company() {
+  const root = fs.realpathSync(makeTempDir('acb-keep-personal-'))
+  roots.push(root)
+  fs.mkdirSync(path.join(root, '営業部', '.personal', '提案書'), { recursive: true })
+  const proposal = path.join(root, '営業部', '.personal', '提案書', '架空商事_提案書.md')
+  fs.writeFileSync(proposal, '# 架空商事さま 提案書\n本人が書いた段落\n')
+  return { root, proposal }
+}
+const paths = { validate: (p: string) => p, add: () => {}, rootOf: () => null }
+const kept = (root: string) => {
+  const dir = path.join(root, '.backups')
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter(d => d.endsWith('_before_ai_edit')) : []
+}
+
+function hookWith(guard: WriteGuard) {
+  const config: ClaudeConnectionConfig = {
+    getPermissionMode: () => 'bypassPermissions',
+    isClaudeCodeAuthenticated: () => true,
+    getClaudeCodeCliPath: () => '/test/claude',
+    getShellEnv: () => ({ PATH: '/test' }),
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the factory's options are inspected loosely
+  let options: any
+  const factory = ((_model: string, o: unknown) => { options = o; return {} as ReturnType<typeof claudeCode> }) as typeof claudeCode
+  createClaudeConnection(config, factory).createChatModel({ appSessionId: 'c1', workingDirectory: guard.root, writeGuard: guard })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (input: any) => options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_use_id: 't', cwd: guard.root, ...input })
+}
+const guardOf = (root: string, keepBeforeWrite: (file: string) => Promise<boolean>): WriteGuard => ({ root, getAccess: () => undefined, keepBeforeWrite })
+
+test('the AI\'s edit of a .personal file: its current version is kept in the backup history first, byte for byte', async () => {
+  const { root, proposal } = company()
+  const keep = createAiWriteKeeper({ paths })
+  const hook = hookWith(guardOf(root, file => keep(root, file)))
+  const result = await hook({ tool_name: 'Edit', tool_input: { file_path: proposal, old_string: '本人が書いた段落', new_string: 'AI が直した段落' } })
+  assert.notEqual(result?.hookSpecificOutput?.permissionDecision, 'deny')
+  const [dir] = kept(root)
+  assert.ok(dir, 'a backup was made')
+  assert.equal(fs.readFileSync(path.join(root, '.backups', dir, '営業部', '.personal', '提案書', '架空商事_提案書.md'), 'utf8'), '# 架空商事さま 提案書\n本人が書いた段落\n')
+})
+
+test('when its current version cannot be kept, the AI\'s write is refused — the file tools, a shell redirect, and the API-key chat\'s writeFile', async () => {
+  const { root, proposal } = company()
+  const asked: string[] = []
+  const guard = guardOf(root, async file => { asked.push(file); return false })
+  const hook = hookWith(guard)
+  for (const input of [
+    { tool_name: 'Write', tool_input: { file_path: proposal, content: '全部書き換え' } },
+    { tool_name: 'Edit', tool_input: { file_path: proposal, old_string: 'a', new_string: 'b' } },
+    { tool_name: 'Bash', tool_input: { command: `echo x > '${proposal}'` } },
+  ]) {
+    const result = await hook(input)
+    assert.equal(result.hookSpecificOutput.permissionDecision, 'deny', input.tool_name)
+    assert.match(result.hookSpecificOutput.permissionDecisionReason, /残せなかった/)
+  }
+  const tools = createFileSystemTools(root, undefined, guard)
+  type Exec = (input: { path: string; content: string }, options: { toolCallId: string; messages: [] }) => Promise<string>
+  await assert.rejects((tools.writeFile.execute as unknown as Exec)({ path: proposal, content: '全部書き換え' }, { toolCallId: 't', messages: [] }), /残せなかった/)
+  assert.equal(fs.readFileSync(proposal, 'utf8'), '# 架空商事さま 提案書\n本人が書いた段落\n')
+  assert.equal(asked.length, 4)
+})
+
+test('outside .personal (synced, so sync keeps its history) nothing is kept here; a new file has nothing to keep', async () => {
+  const { root, proposal } = company()
+  const asked: string[] = []
+  const guard = guardOf(root, async file => { asked.push(file); return false })
+  assert.deepEqual(personalWriteTargets(guard, 'Write', { file_path: path.join(root, '営業部', '提案書.md') }), [])
+  assert.deepEqual(await keepBeforePersonalWrite(guard, 'Write', { file_path: path.join(root, '営業部', '提案書.md') }), { deny: false })
+  assert.deepEqual(personalWriteTargets(guard, 'Bash', { command: `cat a >> '${proposal}'` }), [proposal])
+  assert.equal(asked.length, 0)
+  const keep = createAiWriteKeeper({ paths })
+  assert.equal(await keep(root, path.join(root, '営業部', '.personal', '提案書', '新しい.md')), true)
+  assert.deepEqual(kept(root), [])
+})
+
+test('the backups do not swell: one copy per file a minute (the AI\'s own drafts in a row are not each kept), and a file too large is refused rather than copied', async () => {
+  const { root, proposal } = company()
+  let t = 1_000_000
+  const keep = createAiWriteKeeper({ paths, now: () => t, log: { warn: () => {} } })
+  for (let i = 0; i < 10; i++) { assert.equal(await keep(root, proposal), true); t += 1_000 }
+  assert.equal(kept(root).length, 1)
+  t += KEEP_AGAIN_MS
+  assert.equal(await keep(root, proposal), true)
+  assert.equal(kept(root).length, 2)
+  const big = path.join(root, '営業部', '.personal', '提案書', '動画.mov')
+  fs.writeFileSync(big, 'x')
+  fs.truncateSync(big, MAX_KEEP_BYTES + 1)
+  assert.equal(await keep(root, big), false)
+  assert.equal(kept(root).length, 2)
+})
+
+test('a failure to keep is false, never a silent write', async () => {
+  const { root, proposal } = company()
+  const keep = createAiWriteKeeper({ paths, keep: async () => ({ success: false, error: 'disk full' }) })
+  assert.equal(await keep(root, proposal), false)
+})

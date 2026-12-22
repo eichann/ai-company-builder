@@ -120,6 +120,12 @@ export interface WriteGuard {
    */
   writeArea?: WriteArea
   /**
+   * Keep a `.personal` file's current version before the AI changes it (features/backups/ai-write-keeper.ts): such a file
+   * is never synced, so without this an overwrite or an edit gone wrong could not be undone. Resolves true when kept or
+   * there was nothing to keep, false when it could not be kept (the write is then refused). Absent: nothing is kept.
+   */
+  keepBeforeWrite?: (absolutePath: string) => Promise<boolean>
+  /**
    * A scheduled job's run (`jobs.md`): Claude Code's file reads (Read, Glob, Grep) only inside these company
    * paths — its grant's read paths — or its own write area, both as written and where they resolve on disk.
    * Absent: reads are not limited here (an ordinary consultation, a business plugin's step).
@@ -364,6 +370,47 @@ const FILE_TOOLS: Record<string, string> = {
   Edit: 'file_path',
   MultiEdit: 'file_path',
   NotebookEdit: 'notebook_path',
+}
+
+/** Under a `.personal` folder at any depth (company-relative, A–Z case folded as the disk folds it). */
+const inPersonalFolder = (rel: string): boolean => rel.normalize('NFC').split('/').slice(0, -1).some(s => s.toLowerCase() === '.personal')
+
+/**
+ * The `.personal` files this call would change, absolute: a file tool's target (Write, Edit, MultiEdit, NotebookEdit),
+ * or a shell redirect's (best effort, as the rest of this guard). Other shell writes (rm, mv, sed -i…) are not seen.
+ */
+export function personalWriteTargets(guard: Pick<WriteGuard, 'root'>, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): string[] {
+  const key = FILE_TOOLS[toolName]
+  const command = toolInput?.command
+  const targets: unknown[] = key ? [toolInput?.[key]] : toolName === 'Bash' && typeof command === 'string' ? bashWriteTargets(command) : []
+  const out: string[] = []
+  for (const target of targets) {
+    if (typeof target !== 'string' || target === '') continue
+    const rel = repoRelativePath(guard.root, target, cwd)
+    if (rel === null || !inPersonalFolder(rel)) continue
+    const file = path.join(guard.root, ...rel.split('/'))
+    if (!out.includes(file)) out.push(file)
+  }
+  return out
+}
+
+export function notKeptMessage(rel: string): string {
+  return `このファイル（${rel}）の今の内容を残せなかったため、書き換えていません。個人用フォルダ（.personal）のファイルはほかに写しがないので、今の内容を残してから書き換えます。PC の空き容量を確かめてから、もう一度ためしてください。`
+}
+
+/**
+ * Before a call changes a `.personal` file: its current version kept (backup history, 「AI が書き換える前の内容」), or the
+ * call refused. Run after every other refusal (a refused call keeps nothing), before the tool runs.
+ */
+export async function keepBeforePersonalWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): Promise<GuardDecision> {
+  if (!guard?.keepBeforeWrite) return { deny: false }
+  for (const file of personalWriteTargets(guard, toolName, toolInput, cwd)) {
+    const kept = await guard.keepBeforeWrite(file).catch(() => false)
+    if (kept) continue
+    const rel = path.relative(guard.root, file).split(path.sep).join('/')
+    return { deny: true, path: rel, folder: rel.split('/').slice(0, -1).join('/'), message: notKeptMessage(rel), code: 'not-kept' }
+  }
+  return { deny: false }
 }
 
 /**

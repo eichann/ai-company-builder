@@ -4,7 +4,7 @@ import * as fs from 'fs/promises'
 import * as path from 'path'
 import { exec } from 'child_process'
 import crypto from 'crypto'
-import { checkWritePath, decideGitDirWrite, decideRecordEdit, decideReservedWrite, decideToolWrite, type WriteGuard } from './write-guard'
+import { checkWritePath, decideGitDirWrite, decideRecordEdit, decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, type WriteGuard } from './write-guard'
 import { agentEnv } from './agents/agent-env'
 import { withoutBrokerEnv } from '../shared/broker-env'
 import { categorizeTool, type GuardReason, type ToolDecision, type ToolEventTracker } from '../shared/agent-events'
@@ -186,6 +186,9 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
           // Stopped while the member was deciding.
           log.refuseIfStopped()
         }
+        // A `.personal` file (never synced): its current version kept first, or nothing is written.
+        const kept = await keepBeforePersonalWrite(writeGuard, 'Write', { file_path: absolute }, workingDirectory)
+        if (kept.deny) { log.decide('guard-denied', kept.code); throw new Error(kept.message) }
         return log.run(async () => {
           const absPath = validatePath(filePath, workingDirectory)
           // Again: the member's approval may have taken minutes.
@@ -237,6 +240,9 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
           if (!result.approved) throw new Error('ユーザーにより拒否されました')
           log.refuseIfStopped()
         }
+        // A redirect into a `.personal` file (never synced): its current version kept first, or nothing runs.
+        const kept = await keepBeforePersonalWrite(writeGuard, 'Bash', { command }, workingDirectory)
+        if (kept.deny) { log.decide('guard-denied', kept.code); throw new Error(kept.message) }
 
         // Block dangerous command patterns
         const DANGEROUS_PATTERNS = [

@@ -25,7 +25,7 @@ import type { AgentConnection, AgentEvent, AgentHostConfig } from './connection'
 import { fromClaudeRateLimitInfo } from '../../shared/rate-limits'
 import { agentProgressFromSdkMessage } from '../../shared/agent-progress'
 import type { PermissionMode } from '../../shared/permission-mode'
-import { decideReservedWrite, decideToolWrite, realPathOf } from '../write-guard'
+import { decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, realPathOf } from '../write-guard'
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import nodePath from 'node:path'
 
@@ -460,6 +460,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             recordPrivateConsent(privateReads.state, decision.kind)
             confirmedPrivate = true
           }
+        }
+        // A `.personal` file (never synced): its current version is kept before the AI changes it, or the call is refused.
+        const kept = await keepBeforePersonalWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
+        if (kept.deny) {
+          logInfo('hooks', 'refused a write whose current version could not be kept', { tool: logCode(String(input.tool_name)) })
+          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: kept.message } }, 'guard-denied', kept.code)
         }
         if (input.tool_name === 'Bash') {
           const cmd = String(input.tool_input?.command || '')
