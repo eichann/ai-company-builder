@@ -194,6 +194,16 @@ describe('deciding', () => {
     expect(((await waiting()).json.data.items as Json[]).some(i => i.host === 'track.example.net')).toBe(false)
   })
 
+  it('a waiting host the form allowed meanwhile no longer takes a place in the cap', async () => {
+    const quiet = () => ((db.prepare("SELECT COUNT(*) AS n FROM browser_blocked_hosts WHERE company_id = ? AND site = ? AND decision IS NULL").get(CO, QUIET)) as { n: number }).n
+    expect(quiet()).toBe(BROWSER_BLOCKED_LIMITS.undecidedPerSite)
+    expect((await call('bb-owner', 'PUT', `${BASE}/agent-browser/site-parts`, { host: QUIET, assetHosts: ['q1.example.net'], scriptHosts: [], loginHelpers: [] })).status).toBe(200)
+    expect((await report('bb-member', QUIET, [{ host: 'late.example.net', kind: 'part' }])).json.data.waiting).toBe(1)
+    expect(quiet()).toBe(BROWSER_BLOCKED_LIMITS.undecidedPerSite)
+    expect(((await waiting()).json.data.items as Json[]).some(i => i.host === 'late.example.net')).toBe(true)
+    expect((await call('bb-owner', 'PUT', `${BASE}/agent-browser/site-parts`, { host: QUIET, useAppDefault: true })).status).toBe(200)
+  })
+
   it('a full 「詳しい設定」 refuses the addition, and the row stays waiting', async () => {
     const full = Array.from({ length: BROWSER_SITE_PARTS_LIMITS.assetHosts }, (_, i) => `f${i}.example.org`)
     expect((await call('bb-owner', 'PUT', `${BASE}/agent-browser/site-parts`, { host: QUIET, assetHosts: full, scriptHosts: [], loginHelpers: [] })).status).toBe(200)

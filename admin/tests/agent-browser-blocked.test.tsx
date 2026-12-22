@@ -29,7 +29,7 @@ const program: BrowserBlockedHostItem = {
 const picture: BrowserBlockedHostItem = { ...program, host: 'img.example.net', kind: 'part', count: 1, foundBy: null }
 
 type Reply = { status?: number; body: unknown }
-function stubApi(caps: Capabilities, items: BrowserBlockedHostItem[]) {
+function stubApi(caps: Capabilities, items: BrowserBlockedHostItem[] | 'fails') {
   let waiting = items
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -38,9 +38,9 @@ function stubApi(caps: Capabilities, items: BrowserBlockedHostItem[]) {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     calls.push({ method, url, headers: {}, body })
     let reply: Reply | undefined = ({ ...companyRoutes(caps), [`GET ${base}/agent-browser`]: { body: ok(view) } } as Record<string, Reply>)[`${method} ${url}`]
-    if (`${method} ${url}` === `GET ${base}/agent-browser/blocked-hosts`) reply = { body: ok({ items: waiting }) }
+    if (`${method} ${url}` === `GET ${base}/agent-browser/blocked-hosts`) reply = waiting === 'fails' ? { status: 500, body: { error: 'down' } } : { body: ok({ items: waiting }) }
     if (`${method} ${url}` === `POST ${base}/agent-browser/blocked-hosts/decide`) {
-      waiting = waiting.filter((i) => i.host !== body.host)
+      waiting = waiting === 'fails' ? waiting : waiting.filter((i) => i.host !== body.host)
       reply = { body: ok({ items: waiting }) }
     }
     reply ??= { status: 404, body: { error: `no fixture for ${method} ${url}` } }
@@ -55,6 +55,12 @@ describe('止めた外部の読み込み先', () => {
     renderInCompany(<AgentBrowserPage />)
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/agent-browser/blocked-hosts'))).toBe(true))
     expect(screen.queryByText(BLOCKED_TITLE)).not.toBeInTheDocument()
+  })
+
+  it('a list that did not load is said with a retry, never shown as empty', async () => {
+    stubApi(ownerCapabilities, 'fails')
+    renderInCompany(<AgentBrowserPage />)
+    expect(await screen.findByRole('button', { name: /再読み込み/ })).toBeInTheDocument()
   })
 
   it('one row per host, a program with its warning; each press sends that row, and adding reloads the setting', async () => {

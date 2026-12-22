@@ -40,6 +40,8 @@ export const BROWSER_BLOCKED_WORDS = Object.freeze({
   notWaiting: 'この読み込み先は、もう決まっているか、見ている間に変わりました。画面を読み込み直してください。',
 })
 const W = BROWSER_BLOCKED_WORDS
+/** `decided_by` of a waiting row settled because the site's 「詳しい設定」 already allows it (no one pressed on this row). */
+const SETTLED_BY_FORM = 'site-parts-form'
 
 export interface BrowserBlockedHostDeps {
   repo: BrowserBlockedHostRepository
@@ -116,6 +118,11 @@ export function createBrowserBlockedHostService(deps: BrowserBlockedHostDeps) {
       const parsed = parseBrowserBlockedReport(body, deps.registeredHosts(member.companyId))
       if ('error' in parsed) return refuse('bad-request', W.badBody)
       const parts = deps.sitePartsOf(member.companyId).find(p => p.host === site)
+      // A waiting host an admin allowed through the form meanwhile is settled first: it no longer takes a place in the cap.
+      const at = deps.clock.now()
+      for (const r of repo.waiting(member.companyId)) {
+        if (r.site === site && allowedAlready(parts, r)) repo.decide(member.companyId, site, r.host, r.kind, 'added', SETTLED_BY_FORM, at)
+      }
       const found = parsed.value.found.filter(f => !allowedAlready(parts, f))
       const asked = found.length > 0 ? repo.seen(member.companyId, site, found, member.userId, deps.clock.now(), BROWSER_BLOCKED_LIMITS.undecidedPerSite) : []
       if (asked.length > 0) tell(member.companyId, site, member.userId)

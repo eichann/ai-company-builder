@@ -10,6 +10,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { ShieldWarning } from '@phosphor-icons/react'
 
+import { ErrorState } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { browserBlockedHostsApi, type BrowserBlockedHostItem } from '@/lib/api'
@@ -23,6 +24,8 @@ export function BrowserBlockedHosts({ companyId, onChanged }: { companyId: strin
   const list = useQuery(`agent-browser-blocked:${companyId}`, () => browserBlockedHostsApi.list(companyId))
   const [busy, setBusy] = useState<string | null>(null)
   const items = (list.data?.items ?? []) as BrowserBlockedHostItem[]
+  // A failed load is said (a notice may have brought the admin here), never shown as an empty list.
+  if (list.error && !list.data) return <ErrorState error={list.error} onRetry={list.reload} />
   if (items.length === 0) return null
 
   const decide = async (item: BrowserBlockedHostItem, add: boolean) => {
