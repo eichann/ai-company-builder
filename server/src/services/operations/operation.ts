@@ -22,12 +22,13 @@ import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { WorkInput } from '../../../shared/core/works'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
+import type { ConnectorRole } from '../../../shared/core/connector-roles'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
  * which entrance a call came through is the door's, never the operation's (tests/unit/door-paths.test.ts).
  */
-export const SURFACES = ['bridge', 'phone'] as const
+export const SURFACES = ['bridge', 'phone', 'ai'] as const
 export type Surface = typeof SURFACES[number]
 /**
  * The entrances where a call is a person's own press on ACB's own screen, with their session: the phone page. Not a
@@ -136,6 +137,12 @@ export type Operation<S extends OperationSource, K extends KindOf<S>, I extends 
   /** What it reads or writes (出どころ). */
   source: S
   kind: K
+  /**
+   * The connector role it reads with (`mail.read`…, shared/core/connector-roles.ts). The door asks it of the member's AI:
+   * inside a run of a business plugin's step only when the step declares the role (the C4 gate). An operation open to
+   * the AI (`ai`) names one, and is a read: the door refuses any other there (design 「共通の口」 12/22 §3).
+   */
+  role?: `${ConnectorRole}.read`
   /** Its arguments (an unknown key or a wrong shape is the door's one refusal). */
   input: I
   /**

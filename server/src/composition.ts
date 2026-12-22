@@ -1078,6 +1078,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       checkPlace: (m, b) => recordEngine.checkPlace(m, b),
       create: (m, actor, b, chosen, held) => recordEngine.create(m, actor, b, chosen, held),
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
+      // Lane C's step gate (built below; called only after construction): the C4 gate of a plugin step's run.
+      runAllowsRole: (member, runId, role, conversationId) => pluginsLane.pluginRunGate.allowsConnectorRole(member, runId, role, conversationId),
       act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
       requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
