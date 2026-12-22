@@ -29,11 +29,13 @@ function world(listed: string[] = [DOC], viaLink = false) {
   let n = 0
   let member: string | null = 'u-sato'
   let onId: (() => void) | null = null
+  let onAside: (() => void) | null = null
   const rewrites = createParagraphRewrites({
     madeFiles: async (companyId, recordId) => (companyId === 'c1' && recordId === REC ? files : null),
     rootOf: companyId => (companyId === 'c1' ? root : null),
     paths: { validate: (p: string) => { if (!p.startsWith(real)) throw new Error('outside'); return p }, add: () => {}, rootOf: () => root },
     memberId: () => member,
+    onMovedAside: () => onAside?.(),
     newId: () => { onId?.(); return `card-${++n}` },
   })
   const kept = () => {
@@ -44,7 +46,7 @@ function world(listed: string[] = [DOC], viaLink = false) {
   const propose = (i: number, text: string) => rewrites.propose('c1', { conversationId: 'conv-1', recordId: REC, path: DOC, version: documentVersion(fs.readFileSync(file, 'utf8')), paragraphId: para(i).id, text })
   return {
     root, file, rewrites, kept, para, propose, list: (ps: string[] | null) => { files = ps }, as: (m: string | null) => { member = m },
-    whileNaming: (f: (() => void) | null) => { onId = f }, done: () => fs.rmSync(real, { recursive: true, force: true }),
+    whileNaming: (f: (() => void) | null) => { onId = f }, afterAside: (f: (() => void) | null) => { onAside = f }, done: () => fs.rmSync(real, { recursive: true, force: true }),
   }
 }
 
@@ -183,4 +185,15 @@ test('the made files are read with the member\'s session; any other answer is no
   assert.deepEqual(await read(answer(200, { success: true, data: { files: [{ path: DOC }, { nope: 1 }] } })), [DOC])
   assert.equal(await read(answer(404, { success: false })), null)
   assert.equal(await read(answer(200, { success: true, data: {} })), null)
+})
+
+test('an editor that had the file open and writes to it during the swap: what it wrote is kept in the backup history', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const fd = fs.openSync(w.file, 'r+')
+  t.after(() => fs.closeSync(fd))
+  w.afterAside(() => { fs.writeSync(fd, Buffer.from(TEXT + '開いたままのエディタの保存\n'), 0, undefined, 0) })
+  assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'done' })
+  assert.deepEqual([...w.kept()].sort(), [TEXT, TEXT + '開いたままのエディタの保存\n'].sort(), 'the late write is in the backup history')
+  assert.deepEqual(fs.readdirSync(path.dirname(w.file)), ['提案書.md'])
 })

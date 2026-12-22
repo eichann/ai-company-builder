@@ -31,6 +31,8 @@ export interface ParagraphRewritesDeps {
   paths: PathGuard
   /** The signed-in member (a card is pressed only by the member it was made for); null: none. */
   memberId: () => string | null
+  /** Tests only: the moment the file has been moved aside and checked, before the new one is put in its place. */
+  onMovedAside?: () => void
   newId?: () => string
   now?: () => Date
 }
@@ -121,18 +123,29 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
         await fsp.rm(aside, { force: true })
         return false
       }
+      deps.onMovedAside?.()
       try {
         await fsp.link(tmp, real)
       } catch {
-        // A file at the name again (a save right now): it stays; what was moved aside is the version already kept.
-        await fsp.rm(aside, { force: true })
+        // A file at the name again (a save right now): it stays.
+        await dropAside(root, real, aside, expected)
         return false
       }
-      await fsp.rm(aside, { force: true })
+      await dropAside(root, real, aside, expected)
       return true
     } finally {
       await fsp.rm(tmp, { force: true }).catch(() => {})
     }
+  }
+
+  /**
+   * The file moved aside goes only once nothing of it is lost: an editor that had it open may have written to it after the
+   * look (it is the same file); what differs from the version already kept is kept too, and when that fails it stays.
+   */
+  async function dropAside(root: string, real: string, aside: string, expected: Buffer): Promise<void> {
+    const last = await fsp.readFile(aside).catch(() => null)
+    if (last && !last.equals(expected) && !(await keep(root, real, last))) return
+    await fsp.rm(aside, { force: true })
   }
 
   async function keep(root: string, real: string, bytes: Buffer): Promise<boolean> {
