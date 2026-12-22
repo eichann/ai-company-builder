@@ -42,18 +42,17 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
     liveDestinations() {
       return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
     },
-    recordsInTab(destinationId, limit) {
+    recordsInTab(destinationId, after, limit) {
+      // "May have written": settled as written, or its cells were set to leave (whatever it ended as: a lost answer, a
+      // copy settled later by someone, a refusal after sending started). A copy that never got that far changes nothing.
       return (conn.prepare(`
         WITH wrote AS (
           SELECT record_id, reason, ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY created_at DESC, rowid DESC) AS n
-          FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND state IN ('applied', 'unchanged', 'unknown', 'sending')
-        ), tried AS (
-          SELECT record_id, MAX(created_at) AS at FROM sheet_copies WHERE company_id = ? AND destination_id = ? GROUP BY record_id
+          FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id > ?
+            AND (state IN ('applied', 'unchanged', 'checked') OR written IS NOT NULL)
         )
-        SELECT wrote.record_id AS record_id FROM wrote JOIN tried ON tried.record_id = wrote.record_id
-        WHERE wrote.n = 1 AND (wrote.reason IS NULL OR wrote.reason <> 'cleared')
-        ORDER BY tried.at ASC, wrote.record_id ASC LIMIT ?`)
-        .all(companyId, destinationId, companyId, destinationId, limit) as Array<{ record_id: string }>).map(r => r.record_id)
+        SELECT record_id FROM wrote WHERE n = 1 AND (reason IS NULL OR reason <> 'cleared') ORDER BY record_id LIMIT ?`)
+        .all(companyId, destinationId, after, limit) as Array<{ record_id: string }>).map(r => r.record_id)
     },
     liveDestination(pluginId, sheet) {
       const r = conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND plugin_id = ? AND sheet = ? AND ended_at IS NULL`).get(companyId, pluginId, sheet) as DRow | undefined

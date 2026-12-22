@@ -103,8 +103,8 @@ export interface SheetCopyDeps {
   keepsSheets(companyId: string, userId: string): boolean
 }
 
-/** Rows looked at per destination and sweep, and rows emptied at most (the rest the next time). */
-export const SHEET_SWEEP_LIMITS = { looked: 5000, emptied: 50 } as const
+/** Records looked at per destination and sweep (from where the last sweep stopped), and rows emptied at most (the rest the next time). */
+export const SHEET_SWEEP_LIMITS = { looked: 2000, page: 200, emptied: 50 } as const
 
 /** The header of ACB's tab from the shape the admin approved (`sheetShape`), whatever the plugin declares now. */
 function headerOfShape(shape: string): string[] | null {
@@ -451,15 +451,35 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
    * not read by every member). Run by the server clock and right after a change of who reads what. Answers how many
    * rows were emptied.
    */
+  // Where each destination's sweep stopped (record id): the next one goes on from there and wraps around, so every row is
+  // looked at however large the tab. Kept in memory: after a restart the sweeps start from the beginning again.
+  const sweptTo = new Map<string, string>()
   async function sweep(companyId: string): Promise<number> {
     const repo = companyData.forCompany(companyId).sheetCopies
     if (!repo.anyLive()) return 0
     let emptied = 0
     for (const destination of repo.liveDestinations()) {
-      const leaving = repo.recordsInTab(destination.id, SHEET_SWEEP_LIMITS.looked).filter(r => mustLeave(companyId, r)).slice(0, SHEET_SWEEP_LIMITS.emptied)
-      for (const recordId of leaving) {
-        const r = await serialised(`${companyId}\n${destination.pluginId}\n${destination.sheet}`, () => emptyRows(companyId, destination, recordId))
-        if (r === 'applied') emptied++
+      try {
+        let after = sweptTo.get(destination.id) ?? ''
+        let looked = 0
+        const leaving: string[] = []
+        while (looked < SHEET_SWEEP_LIMITS.looked && leaving.length < SHEET_SWEEP_LIMITS.emptied) {
+          const page = repo.recordsInTab(destination.id, after, SHEET_SWEEP_LIMITS.page)
+          for (const r of page) if (mustLeave(companyId, r)) leaving.push(r)
+          looked += page.length
+          if (page.length < SHEET_SWEEP_LIMITS.page) { after = ''; break }
+          after = page[page.length - 1]!
+          await new Promise<void>(resolve => setImmediate(resolve))
+        }
+        sweptTo.set(destination.id, after)
+        // Every one found is emptied (the last page may take it a little past `emptied`): none is skipped past the stop.
+        for (const recordId of leaving) {
+          const r = await serialised(`${companyId}\n${destination.pluginId}\n${destination.sheet}`, () => emptyRows(companyId, destination, recordId))
+          if (r === 'applied') emptied++
+        }
+      } catch (error) {
+        // One destination's failure never holds up the others; the next sweep tries again.
+        logWarn('sheet-copy', 'a destination could not be swept', { company: logId(companyId), destination: logId(destination.id), error: logCode(error instanceof Error ? error.name : 'error') })
       }
     }
     return emptied

@@ -55,11 +55,11 @@ export interface SheetCopyRepository {
   /** Every destination of the company still approved. */
   liveDestinations(): SheetDestinationRow[]
   /**
-   * The records of a destination whose values may be in its tab now: their latest copy that wrote, or may have
-   * written, a row (applied, unchanged, unknown, sending) did not empty it (reason `cleared`). Least recently
-   * tried first, at most `limit`.
+   * The records of a destination whose values may be in its tab now: their latest copy that wrote or may have written
+   * a row (applied, unchanged, checked, or any copy whose cells were about to leave) did not empty it (reason
+   * `cleared`). By record id after `after`, at most `limit` (a sweep pages through all of them).
    */
-  recordsInTab(destinationId: string, limit: number): string[]
+  recordsInTab(destinationId: string, after: string, limit: number): string[]
   /** The destination in force for a plugin's sheet, or null. */
   liveDestination(pluginId: string, sheet: string): SheetDestinationRow | null
   destination(id: string): SheetDestinationRow | null

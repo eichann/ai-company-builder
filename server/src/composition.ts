@@ -91,7 +91,7 @@ import { createTaskSettingsService } from './services/task-settings'
 import { createFeatureService } from './services/features'
 import { noticeTurnedOff } from '../shared/core/features'
 import { replyTarget } from '../shared/core/task-settings'
-import { resolveAccess } from '../shared/core/permissions'
+import { FULL_ACCESS_ROLES, resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
@@ -942,7 +942,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
     ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
     runNow: (companyId, runId) => shared.companyData.forCompany(companyId).aiRuns.byId(runId) ?? null,
-    keepsSheets: (companyId, userId) => ['owner', 'admin'].includes(access.memberOf(companyId, userId)?.role ?? ''),
+    keepsSheets: (companyId, userId) => FULL_ACCESS_ROLES.has(access.memberOf(companyId, userId)?.role ?? ''),
   })
   followSheets = (companyId, entry) => sheetCopies.follow(companyId, entry)
   sweepSheets = companyId => sheetCopies.sweep(companyId)

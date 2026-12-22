@@ -561,6 +561,39 @@ describe('emptying the rows of records that no longer go to everyone (sweep)', (
     expect(copies()[1]).toMatchObject({ state: 'refused', reason: 'superseded' })
   })
 
+  it('a copy whose answer was lost keeps the record looked at, even after a sweep that could not empty it', async () => {
+    approve()
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    expect((await copy())[0]).toMatchObject({ state: 'unknown' })
+    // The lost answer had in fact landed.
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    writeAnswer = { ok: true }
+    everyone = false; keeper = false
+    expect(await service.sweep(CO)).toBe(0)
+    readAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    keeper = true
+    expect(await service.sweep(CO)).toBe(0)
+    readAnswer = null
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('every row is reached however many there are: a sweep goes on from where the last one stopped', async () => {
+    const d = approve()
+    const repo = source.forCompany(CO).sheetCopies
+    // 2500 records copied before (more than one sweep looks at); the narrowed one sorts last.
+    for (let i = 0; i < 2500; i++) {
+      const recordId = i === 2499 ? 'rec-1' : `rec-0${String(i).padStart(5, '0')}`
+      repo.insertCopy({ id: `c-${i}`, destinationId: d.id, recordId, recordVersion: 3, state: 'applied', reason: null, cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: i + 1, written: '[]', createdAt: TS, settledAt: TS })
+    }
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    const reads = depsNow.everyoneReads
+    depsNow.everyoneReads = (co, id) => (id === 'rec-1' ? false : reads(co, id))
+    expect(await service.sweep(CO)).toBe(0)
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+  })
+
   it('a record read by everyone again before the send is not emptied', async () => {
     await copiedThenNarrowed()
     everyone = false
