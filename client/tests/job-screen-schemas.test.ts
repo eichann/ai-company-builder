@@ -116,7 +116,7 @@ test('a definition of a shape this app does not announce is shown as one it cann
 test('every job call announces exactly this app’s shapes (whatever the shared parser reads)', async () => {
   const headers: Array<Record<string, string>> = []
   await api(null, headers).mine('c1')
-  assert.ok(headers.length > 0 && headers.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6'))
+  assert.ok(headers.length > 0 && headers.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6,7'))
   // Taken from this app's own list, not the core's: a schema added to the list (as a later app will) is what is sent.
   const list = APP_JOB_SCHEMAS as number[]
   list.push(9)

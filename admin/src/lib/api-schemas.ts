@@ -28,7 +28,7 @@ import type { BrowserDeviceView, BrowserDevicesList } from '../../../shared/type
 import type { BrowserSiteGrantsView } from '../../../shared/types/browser-site-grants'
 import type { BrowserRecordingDetail, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
 import type { BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
-import type { RecordQueryResult } from '../../../shared/types/records'
+import type { RecordQueryResult, RecordTypeView } from '../../../shared/types/records'
 import type { AgentStopView } from '../../../shared/types/agent-stop'
 import type { FeaturesView } from '../../../shared/types/features'
 import type { CoreConnectorsView } from '../../../shared/types/core-connectors'
@@ -474,6 +474,8 @@ export const jobListSchema = topLevel<JobList>({ stopped: z.boolean(), canManage
 export const jobOccurrencesSchema = topLevel<{ occurrences: JobOccurrenceView[] }>({ occurrences: z.array(z.unknown()) })
 export const jobsStopSchema = topLevel<{ stopped: boolean }>({ stopped: z.boolean() })
 // An event-triggered job's start record (jobs.md "Event-triggered jobs"): the records the admin reads, from the query.
+// Schema 7 (きっかけ ③a): the record types in force, for the kinds a job may make (the form keeps a business plugin's).
+export const jobRecordTypesSchema = topLevel<{ types: RecordTypeView[] }>({ types: list })
 export const jobStartChoicesSchema = topLevel<RecordQueryResult>({ total: z.number(), records: z.array(z.unknown()), more: z.optional(z.literal(true)) })
 // 「もう一度」 (jobs.md, B PR 5b)
 export const jobRetrySchema = topLevel<JobRetryResult>({ occurrence: obj })

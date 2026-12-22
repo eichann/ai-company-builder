@@ -8,7 +8,7 @@
  * parser check the rest.
  */
 import {
-  JOB_CLOUD_SCHEMA, JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_MINUTES_ROUTE, JOB_NAME_MAX, JOB_PROPOSAL_ORIGIN, JOB_PROPOSAL_SCHEMA, JOB_READ_SKILLS_MAX, JOB_SET_CHECK_KIND,
+  JOB_CLOUD_SCHEMA, JOB_CREATE_RECORD_SCHEMA, JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_MINUTES_ROUTE, JOB_NAME_MAX, JOB_PROPOSAL_ORIGIN, JOB_PROPOSAL_SCHEMA, JOB_READ_SKILLS_MAX, JOB_SET_CHECK_KIND,
   JOB_SCHEMAS, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
   type JobDefinition, type JobDefinitionResult, type JobDoneMark, type JobGrant, type JobSetTrigger, type JobSkillPin, type JobWeekday,
 } from '../../../shared/core/jobs'
@@ -31,7 +31,7 @@ import { DELIVERABLE_FOLDER_MAX } from '../../../shared/core/plugin-step-runs'
  * to run in the cloud, クラウド実行 Level 1): a time PC job of a shelf Skill checking new meetings, with 「クラウドで動かす」 chosen
  * (`cloudFromForm`); its approval shows where, whose subscription, what it reads, its limits and how it stops (`jobCloudLines`).
  */
-export const ADMIN_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6]
+export const ADMIN_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6, 7]
 
 /**
  * A definition this console's form reads: a shape the core knows and this console announces. A set watch (schema 5, 4b-4
@@ -53,8 +53,15 @@ export interface JobForm {
    * responsible person nor 「いつ動くか」 / 「すること」, and `definitionFromForm` keeps the shape whatever they hold.
    */
   proposal: boolean
-  /** `task`: the server makes a やること (no AI). `pc`: a Skill runs on the responsible person's PC. */
-  kind: 'task' | 'pc'
+  /**
+   * `task`: the server makes a やること (no AI). `pc`: a Skill runs on the responsible person's PC. `record` (schema 7, a time
+   * job only): the server makes one record of a business plugin's type, the responsible person its assignee (no AI).
+   */
+  kind: 'task' | 'pc' | 'record'
+  /** `record`: the business plugin's type it makes. */
+  recordType: string
+  /** `record`: the department folder it is made in. */
+  recordFolder: string
   /**
    * When it runs: at a time (`time`, schema 1), or when the one watched やること of the responsible person reaches a state
    * (`event`): with `task` the server's operation (stage 4a, schema 2), with `pc` the responsible person's PC AI (stage 4b-3,
@@ -174,7 +181,7 @@ const RECORD_READ_ROUTES = ['GET /my-turn', 'POST /query', 'GET /item/:recordId'
 export function emptyJobForm(actingUser: string): JobForm {
   return {
     name: '', actingUser, proposal: false, kind: 'task', when: 'time', setCombo: 0, skillPlace: '', readSkills: '', eventTo: 'done', eventFrom: '', startRecord: '', followMadeTask: true, every: 'week', hour: '09', minute: '00', businessDaysOnly: true, weekday: 'mon', businessDaysBefore: 0,
-    monthDay: 1, ifHoliday: 'before', taskTitle: '', dueBusinessDays: 1, missedPolicy: 'latest_only', expiresAfterMinutes: 720,
+    monthDay: 1, ifHoliday: 'before', recordType: '', recordFolder: '', taskTitle: '', dueBusinessDays: 1, missedPolicy: 'latest_only', expiresAfterMinutes: 720,
     limits: NEW_JOB_LIMITS,
     skillName: '', shelfItem: '', cloud: false, checkKind: 'new_files', checkPath: '', titleWords: '', doneMark: 'none', readPaths: '', readsOrder: [], readRecords: true, mailDrafts: false, writePlace: '', writeFolder: '',
     deliverTo: '',
@@ -225,6 +232,8 @@ export function switchJobForm(prev: JobForm, change: Partial<Pick<JobForm, 'when
   if (next.kind !== 'pc' || next.when !== 'time') next.cloud = false
   // A set watch is always a department Skill on the responsible person's PC (schema 5): 「すること」 is not offered.
   if (next.when === 'set') next.kind = 'pc'
+  // A business plugin's record is made at a time only (schema 7): an event job makes a やること instead.
+  if (next.when === 'event' && next.kind === 'record') next.kind = 'task'
   if (next.kind === 'pc' && prev.kind !== 'pc') next.limits = { ...prev.limits, minutes: Math.max(prev.limits.minutes, 15) }
   const eventPc = (f: JobForm) => f.when === 'event' && f.kind === 'pc'
   if (newJob && eventPc(next) && !eventPc(prev)) next.expiresAfterMinutes = JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES
@@ -332,6 +341,9 @@ export function formFromDefinition(d: JobDefinition): JobForm {
     monthDay: t.every === 'month' ? t.day : base.monthDay,
     ifHoliday: t.every === 'month' ? t.ifHoliday : base.ifHoliday,
     missedPolicy: d.missed.policy, expiresAfterMinutes: d.missed.expiresAfterMinutes, limits: d.grant.limits,
+  }
+  if (d.run.kind === 'operation' && d.run.operation === 'create_record') {
+    return { ...common, kind: 'record', recordType: d.run.type, recordFolder: d.run.folder, taskTitle: d.run.title, dueBusinessDays: d.run.dueBusinessDays }
   }
   if (d.run.kind === 'operation') return { ...common, kind: 'task', taskTitle: d.run.title, dueBusinessDays: d.run.dueBusinessDays }
   const checkPath = d.check.kind === 'new_files' ? d.check.path : ''
@@ -455,6 +467,19 @@ export function definitionFromForm(form: JobForm, shelfSkillName?: string): JobD
     missed: { policy: f.missedPolicy, expiresAfterMinutes: f.expiresAfterMinutes },
   }
   if (f.cloud && f.kind === 'pc' && !f.proposal) return cloudFromForm(f, common, shelfSkillName)
+  if (f.kind === 'record') {
+    // Schema 7 (きっかけ ③a): the server makes the record as the responsible person, its one type the grant's only one.
+    return parseJobDefinition({
+      ...common, schema: JOB_CREATE_RECORD_SCHEMA,
+      check: { kind: 'none' },
+      run: {
+        kind: 'operation', operation: 'create_record', type: f.recordType, folder: f.recordFolder.normalize('NFC').trim(),
+        title: f.taskTitle.normalize('NFC').trim(), dueBusinessDays: f.dueBusinessDays,
+      },
+      placement: 'e',
+      grant: { tools: [], creates: [f.recordType], routes: [], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: f.limits },
+    })
+  }
   if (f.kind === 'task') {
     return parseJobDefinition({
       ...common,

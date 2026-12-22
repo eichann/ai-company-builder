@@ -152,6 +152,8 @@ export function jobGrantLines(grant: JobGrant, trigger?: JobTrigger): string[] {
   // The exact place outside is the responsible person's choice when accepting: the line names its kind only.
   if (grant.deliverTo) lines.push(`できたものを置く先：${jobDeliveryLabel(grant.deliverTo) ?? 'つなぎ先'}（責任者が受け取るときに選ぶ1か所だけ。社外の人も見られる場所には置きません）`)
   if (grant.creates.includes('task')) lines.push('作れるもの：やること')
+  // Schema 7 (きっかけ ③a): its one type, the record 「すること」 says.
+  if (grant.creates.some(t => t !== 'task')) lines.push('作れるもの：「すること」の記録1件だけ（責任者が作れる場所と種類のときだけ）')
   if (grant.routes.includes(JOB_MINUTES_ROUTE)) lines.push('議事録：確かめで見つかった、責任者が出た会議のものだけ読む')
   if (grant.routes.length > 0) lines.push(`使える操作：${grant.routes.length}種類`)
   lines.push(grant.outbound === 'draft_only' ? '外に送るもの：下書きまで（送るのは人）' : '外に送るもの：なし')

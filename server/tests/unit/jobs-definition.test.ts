@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   JOB_GRANT_TOOLS, OCCURRENCE_ID_RE, isOccurrenceId, jobRunRouteAllowed, jobDefinitionPaths, jobConsentCanonical, jobDefinitionCanonical, jobDeliveryTools, newJobId, newOccurrenceId,
-  ledgerRowIsEvent, parseJobAcceptedPlace, parseJobDefinition, triggerMatches, type JobDefinition, type JobRecordTrigger,
+  jobRecordTypeProblem, ledgerRowIsEvent, parseJobAcceptedPlace, parseJobDefinition, triggerMatches, type JobDefinition, type JobRecordTrigger,
 } from '../../shared/core/jobs'
 import { RECORD_ID_RE, newRecordId } from '../../shared/core/records'
 
@@ -451,5 +451,64 @@ describe('the deliverable folder\'s name (owner decision 2026-11-23: the departm
 
   it('the consent changes with the folder: a version naming another folder asks the responsible person again', () => {
     expect(jobConsentCanonical(parsed(withFolder(pcJob(), '面談報告書')))).not.toBe(jobConsentCanonical(parsed(pcJob())))
+  })
+})
+
+describe('a job that makes a business plugin\'s record (schema 7, きっかけ ③a)', () => {
+  const recordJob = (run: Record<string, unknown> = {}, rest: Record<string, unknown> = {}): Record<string, unknown> => ({
+    schema: 7, name: '週次の報告の枠', actingUser: 'u-sales',
+    trigger: { every: 'week', weekday: 'mon', at: '09:00', businessDaysBefore: 0 },
+    check: { kind: 'none' },
+    run: { kind: 'operation', operation: 'create_record', type: 'weekly_report', folder: '営業部/週報', title: '週次の報告', dueBusinessDays: 2, ...run },
+    placement: 'e',
+    missed: { policy: 'latest_only', expiresAfterMinutes: 1440 },
+    grant: { tools: [], creates: ['weekly_report'], routes: [], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 5, runsPerDay: 1 } },
+    ...rest,
+  })
+  const problems = (d: Record<string, unknown>) => { const r = parseJobDefinition(d); return r.ok ? [] : r.problems }
+
+  it('parses: a time job on the server, its one type the grant\'s only creation, its folder a place the responsible person must read', () => {
+    const r = parseJobDefinition(recordJob())
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(jobDefinitionPaths(r.definition)).toContain('営業部/週報')
+  })
+
+  it('makes no やること, and nothing but its own type', () => {
+    expect(problems(recordJob({ type: 'task' }))).toContain('run.type.BAD')
+    expect(problems(recordJob({}, { grant: { ...(recordJob().grant as object), creates: ['task'] } }))).not.toEqual([])
+    expect(problems(recordJob({}, { grant: { ...(recordJob().grant as object), creates: ['weekly_report', 'task'] } }))).not.toEqual([])
+    expect(problems(recordJob({ type: 'other_kind' }))).not.toEqual([])
+  })
+
+  it('at a time only, on the server, with no AI power and nowhere outside', () => {
+    expect(problems(recordJob({}, { trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', assignee: 'responsible', startRecord: 'task-0123456789abcdef', followMadeTask: false } }))).not.toEqual([])
+    expect(problems(recordJob({}, { placement: 'a' }))).not.toEqual([])
+    expect(problems(recordJob({}, { grant: { ...(recordJob().grant as object), tools: ['records'] } }))).not.toEqual([])
+  })
+
+  it('its folder is a department\'s folder or one inside it, never .personal, the root or outside', () => {
+    for (const folder of ['', '/', '営業部/.personal/x', '../外', '.backups', 'a\\b']) expect(problems(recordJob({ folder }))).toContain('run.folder.BAD')
+    expect(problems(recordJob({ folder: '営業部' }))).toEqual([])
+  })
+
+  it('its type must take the responsible person as assignee (and a due when one is set), as a person would set them', () => {
+    const person = { label: '担当', kind: 'person', source: 'server' } as const
+    const date = { label: '期限', kind: 'date', source: 'server' } as const
+    const fields = (f: Record<string, unknown>) => ({ fields: f }) as unknown as Parameters<typeof jobRecordTypeProblem>[0]
+    expect(jobRecordTypeProblem(fields({ assignee: person, due: date }), { dueBusinessDays: 2 })).toBeNull()
+    expect(jobRecordTypeProblem(fields({ assignee: person }), { dueBusinessDays: null })).toBeNull()
+    expect(jobRecordTypeProblem(fields({ assignee: person }), { dueBusinessDays: 0 })).toBe('run.type.NO_DUE')
+    expect(jobRecordTypeProblem(fields({}), { dueBusinessDays: null })).toBe('run.type.NO_ASSIGNEE')
+    for (const odd of [{ ...person, kind: 'text' }, { ...person, source: 'file' }, { ...person, onCreate: true }]) {
+      expect(jobRecordTypeProblem(fields({ assignee: odd, due: date }), { dueBusinessDays: null })).toBe('run.type.NO_ASSIGNEE')
+    }
+    expect(jobRecordTypeProblem(fields({ assignee: person, due: { ...date, kind: 'text' } }), { dueBusinessDays: 1 })).toBe('run.type.NO_DUE')
+    // Inherited names never count.
+    expect(jobRecordTypeProblem(fields(Object.create({ assignee: person })), { dueBusinessDays: null })).toBe('run.type.NO_ASSIGNEE')
+  })
+
+  it('a create_task job stays as it was in every earlier schema, and a schema-7 run is no create_task', () => {
+    expect(problems(recordJob({ operation: 'create_task' }))).not.toEqual([])
+    expect(problems({ ...recordJob(), schema: 1 })).not.toEqual([])
   })
 })

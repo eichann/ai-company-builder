@@ -514,9 +514,10 @@ export function createPluginService(deps: PluginServiceDeps) {
      * being there says nothing.
      */
     typeRunning(companyId: string, type: string): boolean {
-      const pluginId = this.typeOwner(companyId, type)
-      const install = pluginId === null ? null : companyData.forCompany(companyId).plugins.install(pluginId)
-      if (!install?.enabled || !isBusinessInstall(companyId, install)) return false
+      // The installed one on that package declaring it (`typeOwner` would also name one whose other version declares it).
+      const install = companyData.forCompany(companyId).plugins.installs().find(i => i.enabled
+        && shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest.types.includes(type) === true)
+      if (!install || !isBusinessInstall(companyId, install)) return false
       const found = shelf.find(companyId, install.pluginId, install.version)
       if (!found || found.fingerprint !== install.fingerprint || !found.pkg.manifest.types.includes(type)) return false
       return !shelf.stoppedNow(install.pluginId, install.version)

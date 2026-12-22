@@ -24,7 +24,7 @@ import {
   JOB_FORM_CANNOT_EDIT, jobEditForm, needsNewerScreen, setWatchTriggerText, setWatchOverlaps, setWatchSkillNames, switchJobForm, type JobForm,
 } from '@/lib/jobs'
 import { useQuery } from '@/lib/use-query'
-import { JOB_NEEDS_NEWER_SCREEN, isRecordTrigger, isSetTrigger, type JobDefinition, type JobWeekday } from '../../../../shared/core/jobs'
+import { JOB_NEEDS_NEWER_SCREEN, isRecordTrigger, isSetTrigger, jobRecordTypeProblem, type JobDefinition, type JobWeekday } from '../../../../shared/core/jobs'
 import {
   JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, SET_WATCH_SEEN_NOTE, jobCheckText, jobCloudGrantLines, jobCloudLines, jobEventStateText, jobGrantLines, jobMissedText, jobPlacementText, jobRecordTriggerText,
   jobRunText, jobRunsText, jobTriggerText, setWatchConditionLines, setWatchGrantLines, setWatchSummaryLines, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels,
@@ -139,6 +139,11 @@ export function JobFormFields({ initial, baseVersion, fromProposal = false, newJ
   const shelf = useQuery(!hasCompanyFolder ? `skill-shelf:${companyId}` : null, () => skillShelfApi.list(companyId))
   const shelfSkills = (shelf.data?.items ?? []).filter((i) => i.kind === 'skill' && i.version !== null)
   const [f, setF] = useState<JobForm>(initial)
+  // Schema 7 (きっかけ ③a): a business plugin's types that can carry the responsible person as assignee (and a due when one is
+  // chosen). Whether its plugin runs now the server checks when the version is approved and at every run.
+  const types = useQuery(f.when === 'time' ? `job-record-types:${companyId}` : null, () => jobsApi.recordTypes(companyId))
+  const recordTypes = (types.data?.types ?? []).filter((t) => t.source === 'plugin'
+    && jobRecordTypeProblem(t.definition, { dueBusinessDays: f.dueBusinessDays }) === null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const set = <K extends keyof JobForm>(k: K, v: JobForm[K]) => setF((prev) => ({ ...prev, [k]: v }))
@@ -303,11 +308,29 @@ export function JobFormFields({ initial, baseVersion, fromProposal = false, newJ
         <select aria-label="すること" className={SELECT} value={f.kind}
           onChange={(e) => setF((prev) => switchJobForm(prev, { kind: e.target.value as JobForm['kind'] }, newJob))}>
           <option value="task">やることを作る（サーバーで。AI は使いません）</option>
+          {/* A business plugin's record, at a time only (schema 7). */}
+          {(f.when === 'time' || f.kind === 'record') && <option value="record">業務プラグインの記録を作る（サーバーで。AI は使いません）</option>}
           <option value="pc">Skill を AI で動かす</option>
         </select>
       </Row>
       )}
-      {f.when === 'set' ? null : f.kind === 'task' ? (
+      {f.when === 'set' ? null : f.kind === 'record' ? (
+        <Row label="作る記録（責任者が担当になります）">
+          <select aria-label="記録の種類" className={SELECT} value={f.recordType} onChange={(e) => set('recordType', e.target.value)}>
+            <option value="">種類を選ぶ</option>
+            {f.recordType && !recordTypes.some((t) => t.definition.name === f.recordType) && <option value={f.recordType}>いまは選べない種類</option>}
+            {recordTypes.map((t) => <option key={t.definition.name} value={t.definition.name}>{t.definition.label}</option>)}
+          </select>
+          <Input aria-label="作る部署のフォルダ" value={f.recordFolder} onChange={(e) => set('recordFolder', e.target.value)} placeholder="例：営業部" />
+          <Input aria-label="記録の名前" value={f.taskTitle} onChange={(e) => set('taskTitle', e.target.value)} placeholder="例：週次の報告" />
+          <select aria-label="期限" className={SELECT} value={f.dueBusinessDays === null ? 'none' : String(f.dueBusinessDays)}
+            onChange={(e) => set('dueBusinessDays', e.target.value === 'none' ? null : Number(e.target.value))}>
+            <option value="none">期限なし</option>
+            <option value="0">期限はその日</option>
+            {[1, 2, 3, 5, 10, 20].map((n) => <option key={n} value={n}>期限は{n}営業日後</option>)}
+          </select>
+        </Row>
+      ) : f.kind === 'task' ? (
         <Row label="作るやること">
           <Input aria-label="作るやること" value={f.taskTitle} onChange={(e) => set('taskTitle', e.target.value)} placeholder="例：週の報告を書く" />
           <select aria-label="期限" className={SELECT} value={f.dueBusinessDays === null ? 'none' : String(f.dueBusinessDays)}

@@ -119,6 +119,7 @@ import {
   jobListSchema,
   jobOccurrencesSchema,
   jobStartChoicesSchema,
+  jobRecordTypesSchema,
   jobSchema,
   jobsStopSchema,
   jobRetrySchema,
@@ -1888,6 +1889,8 @@ export const jobsApi = {
       method: 'POST',
       body: { type: 'task', state: [...JOB_START_STATES], fields: { assignee }, limit: JOB_START_PAGE, offset, ...(text.trim() ? { text: text.trim() } : {}) },
     }),
+  /** Schema 7 (きっかけ ③a): the record types in force; the form offers a business plugin's that can carry its assignee. */
+  recordTypes: (companyId: string) => getData(`/api/companies/${enc(companyId)}/records/types`, jobRecordTypesSchema),
   /** 「もう一度」: the occurrence back to its turn with a new deadline (the server checks everything again). */
   retryOccurrence: (companyId: string, jobId: string, occurrenceId: string) =>
     getData(`/api/companies/${enc(companyId)}/jobs/${enc(jobId)}/occurrences/${enc(occurrenceId)}/retry`, jobRetrySchema, { method: 'POST' }),

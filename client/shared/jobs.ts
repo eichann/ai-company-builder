@@ -18,9 +18,10 @@ import type { JobSetReportView, JobWaiting } from '../../shared/types/jobs'
  * "Member proposals" "The app (PR C)"). `5` since 4b-4 PR6b (a set watch: this build runs it — PR5's runner, which names
  * `matched_record` —, shows its 受け取る words — PR6 — and lets the member propose one, jobs.md "A set watch from the app"). `6`
  * since クラウド実行 Level 1 (a job allowed to run in the cloud: this app only shows its 受け取る words, `jobCloudLines` — its runs
- * are its responsible person's cloud runner's, never this app's: the server never lists them among this app's turns).
+ * are its responsible person's cloud runner's, never this app's: the server never lists them among this app's turns). `7` since
+ * きっかけ ③a (a business plugin's record made at a time by the server: this app only shows its 受け取る words, `jobRunText`).
  */
-export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6]
+export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6, 7]
 
 /**
  * A definition this app shows: a shape the core knows and this app announces; anything else is shown as hidden. A set watch

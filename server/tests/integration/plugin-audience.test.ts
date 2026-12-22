@@ -496,6 +496,28 @@ describe('a record of its types made in ACB, not brought in', () => {
     db.prepare("DELETE FROM plugin_external_links WHERE plugin_id = 'other-plugin'").run()
   })
 
+  it('a scheduled job may make its type only while it runs: on, the chosen package, not stopped (きっかけ ③a)', async () => {
+    expect(services.plugins.typeRunning(CO, 'deal')).toBe(true)
+    expect(services.plugins.typeRunning(CO, 'task')).toBe(false)
+    const stoppedNow = services.pluginShelf.stoppedNow
+    const find = services.pluginShelf.find
+    try {
+      services.pluginShelf.stoppedNow = (plugin: string, v: string) => plugin === P || stoppedNow(plugin, v)
+      expect(services.plugins.typeRunning(CO, 'deal')).toBe(false)
+      services.pluginShelf.stoppedNow = stoppedNow
+      services.pluginShelf.find = (co: string, plugin: string, v: string) => (plugin === P ? null : find(co, plugin, v))
+      expect(services.plugins.typeRunning(CO, 'deal')).toBe(false)
+      services.pluginShelf.find = find
+      expect((await services.plugins.setEnabled(owner, P, { enabled: false })).ok).toBe(true)
+      expect(services.plugins.typeRunning(CO, 'deal')).toBe(false)
+    } finally {
+      services.pluginShelf.stoppedNow = stoppedNow
+      services.pluginShelf.find = find
+      expect((await services.plugins.setEnabled(owner, P, { enabled: true })).ok).toBe(true)
+    }
+    expect(services.plugins.typeRunning(CO, 'deal')).toBe(true)
+  })
+
   it('the plugin off, and its package off the shelf: the choice still holds', async () => {
     expect(save(people('pa-member')).ok).toBe(true)
     expect((await services.plugins.setEnabled(owner, P, { enabled: false })).ok).toBe(true)

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { JOB_OCCURRENCE_STATES, JOB_OUTCOME_CODES, JOB_PAUSE_REASONS, JOB_RETRY_BLOCKS, type JobTrigger } from '../../shared/core/jobs'
-import { jobOccurrenceText, jobPausedText, jobPauseReasonText, jobRetryBlockText, jobTriggerText } from '../../shared/core/job-words'
+import { jobGrantLines, jobOccurrenceText, jobPausedText, jobRunText, jobPauseReasonText, jobRetryBlockText, jobTriggerText } from '../../shared/core/job-words'
 
 describe('job words', () => {
   it('every occurrence state and outcome code has words, never the code itself', () => {
@@ -37,5 +37,19 @@ describe('job words', () => {
     for (const t of [set, record, time, null]) expect(jobPausedText(t)).toContain('再開してもあとから動きません')
     expect(jobPausedText(set)).toContain('条件を満たした会議')
     expect(jobPausedText(time)).toContain('時刻を迎えた回')
+  })
+})
+
+describe('a job that makes a business plugin\'s record (schema 7): what the responsible person accepts', () => {
+  it('says where, whose, which kind and that no AI is used; the grant says the one record', () => {
+    const run = { kind: 'operation', operation: 'create_record', type: 'weekly_report', folder: '営業部', title: '週次の報告', dueBusinessDays: 2 } as const
+    const text = jobRunText(run, 'e', '週次の報告')
+    expect(text).toContain('「営業部」')
+    expect(text).toContain('責任者が担当の週次の報告「週次の報告」')
+    expect(text).toContain('AI は使いません')
+    expect(jobRunText(run, 'e')).toContain('担当の記録「週次の報告」')
+    const lines = jobGrantLines({ tools: [], creates: ['weekly_report'], routes: [], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 5, runsPerDay: 1 } })
+    expect(lines.some(l => l.startsWith('作れるもの：「すること」の記録1件だけ'))).toBe(true)
+    expect(lines).not.toContain('作れるもの：やること')
   })
 })

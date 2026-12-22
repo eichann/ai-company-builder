@@ -486,7 +486,7 @@ describe('a definition of a shape this console does not read', () => {
     renderInCompany(<JobsRoute />)
     await screen.findByRole('listitem', { name: '週の報告' })
     const job = calls.find((c) => c.url.endsWith('/jobs'))!
-    expect(job.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
+    expect(job.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6,7')
   })
 
   it('the list says 「画面を新しくしてください」 instead of a time, offers no edit, and a trigger of an unknown shape never crashes it', async () => {
@@ -596,8 +596,45 @@ describe('an event job', () => {
     const query = calls.find((c) => c.url.endsWith('/records/query'))!
     expect(query.body).toMatchObject({ type: 'task', fields: { assignee: 'u_member' }, offset: 0 })
     const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/jobs'))!
-    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
+    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6,7')
     expect((post.body as { definition: JobDefinition }).definition).toMatchObject({ schema: 2, trigger: { startRecord: START, to: 'done', followMadeTask: true } })
+  })
+
+  it('creating a business plugin\'s record (schema 7): only a plugin\'s type that can carry its assignee is offered, and that one is sent', async () => {
+    const typeView = (name: string, label: string, source: string, fields: Record<string, unknown>) => ({
+      source, versions: [1], definition: { name, label, version: 1, storage: 'server', fields, states: ['open'], initial: 'open', actions: {} },
+    })
+    const person = { label: '担当', kind: 'person', source: 'server' }
+    const { calls } = mockApi({
+      ...companyRoutes(),
+      [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [] }) },
+      [`GET ${base}/records/types`]: { body: ok({ features: {}, meetingFindings: true, types: [
+        typeView('weekly_report', '週次の報告', 'plugin', { assignee: person, due: { label: '期限', kind: 'date', source: 'server' } }),
+        typeView('memo_note', 'メモ', 'file', { assignee: person }),
+        typeView('no_owner', '担当のない記録', 'plugin', { memo: { label: 'メモ', kind: 'text', source: 'server' } }),
+      ] }) },
+      [`POST ${base}/jobs`]: { status: 201, body: ok(jobView({ approvedVersion: null, state: 'draft', waiting: 'NOT_APPROVED' })) },
+    })
+    renderInCompany(<JobsRoute />)
+    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '名前' }), '週次の報告の枠')
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'すること' }), 'record')
+    const kinds = await within(dialog).findByRole('combobox', { name: '記録の種類' })
+    await within(dialog).findByRole('option', { name: '週次の報告' })
+    expect(within(kinds).queryByRole('option', { name: 'メモ' })).toBeNull()
+    expect(within(kinds).queryByRole('option', { name: '担当のない記録' })).toBeNull()
+    await userEvent.selectOptions(kinds, 'weekly_report')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '作る部署のフォルダ' }), '営業部')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: '記録の名前' }), '週次の報告')
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/jobs'))).toHaveLength(1))
+    const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/jobs'))!
+    expect((post.body as { definition: JobDefinition }).definition).toMatchObject({
+      schema: 7, placement: 'e', check: { kind: 'none' },
+      run: { kind: 'operation', operation: 'create_record', type: 'weekly_report', folder: '営業部', title: '週次の報告', dueBusinessDays: 1 },
+      grant: { tools: [], creates: ['weekly_report'], routes: [] },
+    })
   })
 
   it('the start list is searched by name and paged (never only the first 50)', async () => {
@@ -777,7 +814,7 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/jobs'))).toHaveLength(1))
     const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/jobs'))!
-    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
+    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6,7')
     expect((post.body as { definition: JobDefinition }).definition).toMatchObject({
       schema: 3, placement: 'a', trigger: { startRecord: START, to: 'done' }, check: { kind: 'source_record', doneMark: 'file_linked' },
       missed: { expiresAfterMinutes: 1440 }, grant: { creates: ['task'] },
@@ -1040,7 +1077,7 @@ describe('a set watch — 「これから来る、条件に合うもの全部」
     await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/jobs'))).toHaveLength(1))
     const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/jobs'))!
-    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
+    expect(post.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6,7')
     expect((post.body as { definition: JobDefinition }).definition).toMatchObject({
       schema: 5, trigger: OPENED(), check: { kind: 'matched_record' },
       run: { procedure: { source: 'department_skill', place: '営業部', skill: 'proposal-auto' } },

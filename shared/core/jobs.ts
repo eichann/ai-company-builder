@@ -733,7 +733,8 @@ function parseRun(v: unknown, schema: unknown, problems: string[]): JobRun | nul
     if (!keysExactly(v, ['kind', 'operation', 'type', 'folder', 'title', 'dueBusinessDays'], 'run', problems)) return null
     const start = problems.length
     if (typeof v.type !== 'string' || !ONTOLOGY_NAME_RE.test(v.type) || v.type === 'task') problems.push('run.type.BAD')
-    if (jobPathProblem(v.folder) !== null || !isValidFolderName(v.folder as string)) problems.push('run.folder.BAD')
+    // A department folder or one inside it: each step a folder name the company may have.
+    if (jobPathProblem(v.folder) !== null || !(v.folder as string).split('/').every(isValidFolderName)) problems.push('run.folder.BAD')
     const title = typeof v.title === 'string' ? v.title.normalize('NFC').trim() : ''
     // eslint-disable-next-line no-control-regex
     if (title.length === 0 || title.length > JOB_TASK_TITLE_MAX || /[\u0000-\u001f\u007f]/.test(title) || title !== v.title) problems.push('run.title.BAD')
