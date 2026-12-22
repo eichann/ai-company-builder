@@ -76,6 +76,11 @@ test('the four slots show the plugin\'s screens where it declared them, and none
   await page.getByRole('button', { name: 'ファイル' }).click()
   await page.getByRole('button', { name: '受け箱から記録つきで開く' }).click()
   await expect(tabFrame.locator('#context')).toHaveText('{"slot":"tab","recordId":"program_plan-abc123"}')
+  // Handed once: the app letting go of the record (the member left the tab) neither restarts the frame nor tells it again.
+  await tabFrame.locator('body').evaluate(b => b.setAttribute('data-kept', 'yes'))
+  await page.getByRole('button', { name: '記録を手放す' }).click()
+  await expect(tabFrame.locator('#context')).toHaveText('{"slot":"tab","recordId":"program_plan-abc123"}')
+  await expect(tabFrame.locator('body')).toHaveAttribute('data-kept', 'yes')
 
   // ④ The file menu: the plugin's item on a PDF, not on a spreadsheet; it opens the frame with the company path.
   await page.getByRole('button', { name: 'ファイル' }).click()

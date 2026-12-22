@@ -351,7 +351,7 @@ test('as お知らせ, a notice the server settled leaves 新着 (and a stop あ
   assert.equal(off.news.find(i => i.key === 'record:task-over')?.badge.word, '片付きました')
 })
 
-test('v3: one deal row moves on from 「AI が始めました」 to 「Nか所直しました（where）」 and opens the plugin’s screen at the deal', () => {
+test('one deal row moves on from 「AI が始めました」 to 「Nか所直しました（where）」 and opens the plugin’s screen at the deal', () => {
   const T1 = '2026-11-26T01:00:00Z', T2 = '2026-11-26T01:04:00Z', T3 = '2026-11-26T01:05:00Z'
   const started = notice('ai_started', 'deal-1', T1, false, { text: 'AI が「deal-1」の「商談のあとを反映する」を始めました' })
   const first = inboxView(state([], [started])).news
@@ -364,6 +364,11 @@ test('v3: one deal row moves on from 「AI が始めました」 to 「Nか所�
   assert.equal(rows[0].line, '3か所直しました（顧客の台帳・係数表）')
   assert.deepEqual(rows[0].action, { kind: 'openPluginScreen', pluginId: 'corporate-sales', recordId: 'deal-1', title: '「deal-1」' })
   assert.equal(rows[0].unreadNoticeIds.length, 3)
+  // ［元に戻す］ here would write back only the newest change: the summed-up row offers none (the screen does, per change).
+  assert.equal(rows[0].undo, undefined)
+  // A row waiting for the member keeps what it asks for.
+  const waiting = inboxView(state([turn('deal-1', 'approval', 'pending')], [hs])).waiting
+  assert.equal(waiting[0].action.kind, 'openApprovalCard')
 })
 
 test('the AI-change summary steps aside: a newer other notice, a change written back, or a server that names no fields keep the notice’s own line', () => {

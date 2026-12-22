@@ -415,10 +415,12 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     if (contactPlace(view) === 'seen') row.section = 'seen'
   }
 
-  // The AI's changes on one record, summed up on its row (v3 of the corporate-sales demo: the row that said 「AI が…を始め
-  // ました」 moves on to 「3か所直しました（顧客の台帳・係数表）」) while its newest unread notice is one of them.
+  // The AI's changes on one record, summed up on its row (the row that said 「AI が…を始めました」 moves on to
+  // 「3か所直しました（顧客の台帳・係数表）」) while its newest unread notice is one of them. Never a row of あなた待ち.
+  // ［元に戻す］ would write back only the newest of several changes: the summed-up row opens the screen instead, where
+  // each change is written back on its own.
   for (const row of rows.values()) {
-    if (!row.key.startsWith('record:') || row.stop || row.meetingId) continue
+    if (!row.key.startsWith('record:') || row.stop || row.meetingId || row.section === 'waiting') continue
     const id = row.key.slice('record:'.length)
     const unread = notices.filter(n => !n.read && n.recordId === id)
     const summary = aiChangesSummary(unread)
@@ -426,6 +428,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     row.line = summary.line
     row.action = { kind: 'openPluginScreen', pluginId: summary.pluginId, recordId: id, title: row.title }
     row.actionLabel = '開く'
+    delete row.undo
   }
 
   // A meeting's place: its unread notice since the first day, or a finished reading not yet looked at here, is 新着; the AI

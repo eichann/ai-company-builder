@@ -159,6 +159,7 @@ function Preview() {
         <RecordCard companyId={COMPANY} rootPath={ROOT} recordId={MANUAL ? DEAL : 'program_plan-abc123'} renderSections={plugins.renderSections} />
         <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => openAt('program_plan-abc123')}>受け箱から記録つきで開く</button>
         <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => openAt('program_plan-other999', 'co-other')}>別の会社で記録つきで開いた</button>
+        <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => setAt(null)}>記録を手放す</button>
         <ul aria-label="本体が受け取ったもの" className="p-4 text-xs">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
       </div>
       {menu && (

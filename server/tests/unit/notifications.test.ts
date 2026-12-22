@@ -761,7 +761,7 @@ describe('a colleague’s nudge', () => {
   })
 })
 
-// v3 of the corporate-sales demo: the assignee sees one row move on from 「AI が読み始めました」 to what it changed.
+// The assignee sees one row move on from 「AI が読み始めました」 to what the AI changed.
 describe('an AI starting its own turn on a record tells its assignee (ai_started)', () => {
   const AI_ACTOR = { kind: 'ai' as const, source: 'claude-code' }
   const DEAL = `---
@@ -827,6 +827,7 @@ initial: open
 actions:
   meeting_held: { label: 商談のあとを反映する, from: [open], to: after_meeting, who: [assignee, ai] }
   finish: { label: 反映を終える, from: [after_meeting], to: open, who: [ai] }
+  set_amount: { label: 金額を直す, from: [after_meeting], who: [ai], args: { amount: number } }
 ---
 `
   it('reads 「読みました。直す所はありませんでした」 once the turn is over, sent as read and not counted; while it runs it is the start', async () => {
@@ -846,6 +847,15 @@ actions:
     const second = ofKind('u-alice', 'ai_started').find(n => n.version === 4)!
     conn.prepare("INSERT INTO notifications (company_id, id, user_id, kind, record_id, record_version, action, dedupe_key, created_at) VALUES ('a', 'n-change', 'u-alice', 'ai_changed', ?, 5, 'update_deal', 'ai_changed:op-x', ?)").run(d.id, TS)
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 4 }))
-    expect(ofKind('u-alice', 'ai_started').find(n => n.id === second.id)).toMatchObject({ read: false })
+    // That turn is over too: settled (its changes have their own rows), not 「直す所はありませんでした」.
+    expect(ofKind('u-alice', 'ai_started').find(n => n.id === second.id)).toMatchObject({ read: false, settled: true, text: 'AI が「みなと商事」の「商談のあとを反映する」を始めました' })
+    // A turn in which the AI changed a field without writing outside (no ai_changed): settled, never 「直す所はありませんでした」.
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 5 }))
+    const third = ofKind('u-alice', 'ai_started').find(n => n.version === 6)!
+    expect(third).toMatchObject({ read: false })
+    expect(third.settled).toBeUndefined()
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'set_amount', { expectedVersion: 6, args: { amount: 1800000 } }))
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 7 }))
+    expect(ofKind('u-alice', 'ai_started').find(n => n.id === third.id)).toMatchObject({ read: false, settled: true })
   })
 })

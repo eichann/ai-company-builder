@@ -470,6 +470,9 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   // A plugin's tab opened at a record (an inbox row of the AI's changes): its frame starts afresh, told the record.
   const [pluginAt, setPluginAt] = useState<PluginTabAt | null>(null)
   const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt })
+  // Handed once: when the member leaves that tab, the record is let go (its frame stays as the member left it; pressing
+  // the tab later never starts it again at that record).
+  if (pluginAt && leftTab !== plugins.tabIdOf(pluginAt.pluginId)) setPluginAt(null)
   const openPluginScreen = (pluginId: string, recordId: string): boolean => {
     const tab = plugins.tabIdOf(pluginId)
     const companyId = currentCompany?.id

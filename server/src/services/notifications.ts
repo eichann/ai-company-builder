@@ -428,8 +428,8 @@ export function aiChangedOf(userId: string, change: RecordChange): string | null
 }
 
 /**
- * Whether this entry is an AI starting its work on a record `userId` is the assignee of (`ai_started`, v3 of the
- * corporate-sales demo 「AI が読み始めました」): an AI moved it into a state where only the AI acts (its 「AI の番」 —
+ * Whether this entry is an AI starting its work on a record `userId` is the assignee of (`ai_started`,
+ * 「AI が読み始めました」): an AI moved it into a state where only the AI acts (its 「AI の番」 —
  * 「商談のあと」 of a deal after the minutes were read). Told although the AI was their own (nobody asked it there and
  * then); a person moving it there did that themselves (others hear of it as before). What the AI then changes comes on
  * the same row (`ai_changed`). Once per entry (dedupe key `ai_started:<record>:<version>`).
@@ -441,22 +441,22 @@ export function aiStartedOf(userId: string, change: RecordChange, def: TypeDefin
 
 /**
  * The member's unread `ai_started` notices whose AI turn is over (a later entry of the record left that state — the
- * run's end) with no `ai_changed` of the record for them in between: nothing to look at. One ledger read per such record.
+ * turn's end): `nothing` when no entry in that turn changed a field and no `ai_changed` of it came for them (read as
+ * 「読みました。直す所はありませんでした」), else `ended` (settled: what it changed has its own rows or was not told).
+ * Reads each record's ledger once, through `ledgerOf` (shared by one list).
  */
-export function aiStartsWithNothingChanged(handle: CompanyData, rows: readonly NotificationRow[]): Set<string> {
-  const over = new Set<string>()
-  const starts = rows.filter(r => r.kind === 'ai_started' && r.readAt === null)
-  if (starts.length === 0) return over
-  const ledgers = new Map<string, LedgerEntry[]>()
-  for (const r of starts) {
-    const ledger = ledgers.get(r.recordId) ?? handle.records.ledger(r.recordId)
-    ledgers.set(r.recordId, ledger)
+export function aiStartsOver(rows: readonly NotificationRow[], ledgerOf: (recordId: string) => LedgerEntry[]): Map<string, 'nothing' | 'ended'> {
+  const over = new Map<string, 'nothing' | 'ended'>()
+  for (const r of rows) {
+    if (r.kind !== 'ai_started' || r.readAt !== null) continue
+    const ledger = ledgerOf(r.recordId)
     const start = ledger.find(e => e.version === r.recordVersion)
     if (!start || start.toState === null) continue
     const end = ledger.find(e => e.version > r.recordVersion && e.fromState === start.toState && e.toState !== start.toState)
     if (!end) continue
-    const changed = rows.some(c => c.kind === 'ai_changed' && c.recordId === r.recordId && c.recordVersion > r.recordVersion && c.recordVersion <= end.version)
-    if (!changed) over.add(r.id)
+    const fieldsChanged = ledger.some(e => e.version > r.recordVersion && e.version <= end.version && e.changes.some(c => c.field !== 'state'))
+    const told = rows.some(c => c.kind === 'ai_changed' && c.recordId === r.recordId && c.recordVersion > r.recordVersion && c.recordVersion <= end.version)
+    over.set(r.id, fieldsChanged || told ? 'ended' : 'nothing')
   }
   return over
 }
@@ -1132,7 +1132,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       }
       // 「AI が…を始めました」 whose turn is over with nothing changed (no `ai_changed` of it for this member since): read
       // as 「読みました。直す所はありませんでした」 and looked at — built when read, nothing stored, not counted as unread.
-      const aiStartsOver = aiStartsWithNothingChanged(handle, rows)
+      // One list reads a record's ledger and a plugin's outside name once, however many notices name them.
+      const ledgers = new Map<string, LedgerEntry[]>()
+      const ledgerOf = (recordId: string) => { let l = ledgers.get(recordId); if (!l) { l = handle.records.ledger(recordId); ledgers.set(recordId, l) } return l }
+      const places = new Map<string, string | null>()
+      const placeOf = (pluginId: string) => { if (!places.has(pluginId)) places.set(pluginId, deps.outsideLabelOf?.(member.companyId, pluginId) ?? null); return places.get(pluginId) ?? null }
+      const turnsOver = aiStartsOver(rows, ledgerOf)
       const visible = rows.filter(r => {
         if (r.kind === 'job_set_declined') return r.recordId === '' && setDeclined(r) !== null
         if (r.kind === 'job_chain_stopped') return r.recordId === '' && chainStopped(r) !== null
@@ -1273,7 +1278,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           }
         }
         // The AI's automatic change: the operation for ［元に戻す］, and whether it was written back already.
-        if (r.kind === 'ai_started' && aiStartsOver.has(r.id)) {
+        if (r.kind === 'ai_started' && turnsOver.get(r.id) === 'nothing') {
           return {
             id: r.id, kind: r.kind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title, version: r.recordVersion,
             text: `AI が「${rec.title}」を読みました。直す所はありませんでした`, createdAt: r.createdAt, read: true, aiTurnOver: true,
@@ -1284,9 +1289,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           const op = handle.plugins.operation(r.dedupeKey?.slice('ai_changed:'.length) ?? '')
           if (op && op.recordId === rec.id) {
             // What it changed (the type's labels) and where it wrote: the inbox sums a row's changes up 「3か所直しました（顧客の台帳）」.
-            const changed = (handle.records.ledger(rec.id).find(e => e.version === r.recordVersion)?.changes ?? [])
+            const changed = (ledgerOf(rec.id).find(e => e.version === r.recordVersion)?.changes ?? [])
               .filter(c => c.field !== 'state').map(c => def?.fields[c.field]?.label ?? c.field)
-            const place = deps.outsideLabelOf?.(member.companyId, op.pluginId) ?? null
+            const place = placeOf(op.pluginId)
             aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}) }
             if (aiChange.undone) text = `${text}（元に戻しました）`
           }
@@ -1294,10 +1299,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return {
           id: r.id, kind: r.kind as NotificationKind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title,
           version: r.recordVersion, text, createdAt: r.createdAt, read, ...(r.forUserId ? { forUserId: r.forUserId } : {}), ...(desktop ? { desktop } : {}),
-          ...(aiChange ? { aiChange } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final) }),
+          ...(aiChange ? { aiChange } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnsOver.has(r.id) : null }),
         }
       })
-      return ok({ available: true, unread: visible.filter(r => r.readAt === null && !aiStartsOver.has(r.id)).length, items })
+      return ok({ available: true, unread: visible.filter(r => r.readAt === null && turnsOver.get(r.id) !== 'nothing').length, items })
     },
 
     /**
