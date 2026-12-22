@@ -91,9 +91,9 @@ export function createOperationRecords(deps: Pick<PluginOperationDeps, 'companyD
       return effect ? { ...refused, effect } : refused
     }
     const record = op.recordId ? { id: op.recordId, version: deps.valuesOf(member.companyId, op.recordId).version } : null
-    if (op.state === 'failed' && op.reason === 'other-value-observed') {
-      // Closed because the outside holds another value: it may have been there for a moment, so a run's key keeps it as unknown.
-      const effect = WriteEffect.ofSend(storedWriteOutcome('plugin-write', 'sent-unknown'), { kind: 'plugin-operation', id: op.id })
+    if (op.reason === 'other-value-observed') {
+      // Unknown, the outside holding another value: said as a change made there first; a run's key keeps it as unknown.
+      const effect = WriteEffect.ofSend(storedWriteOutcome('plugin-write', op.state), { kind: 'plugin-operation', id: op.id })
       return { ...refuse('conflict', plugins.outsideWordsFor(member.companyId, op.pluginId).changedFirst, { code: 'WRITE_FAILED', reason: op.reason, operation: view(member.companyId, op) }), ...(effect ? { effect } : {}) }
     }
     if (op.state === 'failed') {

@@ -441,9 +441,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
-      - run: pnpm test
-        working-directory: plugin-kit
+      # Chromium first: the node tests try a browser step on a sample page (src/browser/try.ts) too.
       - run: npx playwright install --with-deps chromium
+        working-directory: plugin-kit
+      - run: pnpm test
         working-directory: plugin-kit
       - run: pnpm test:ui
         working-directory: plugin-kit

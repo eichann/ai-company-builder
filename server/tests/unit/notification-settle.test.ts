@@ -6,7 +6,8 @@
  * `jobs.noticeJob` / `jobs.occurrenceNotice` answer).
  *
  * Guards (each fails when its check is removed):
- * - only the clear kinds settle (the four of D4 and, since 2026-12-02, a due of something finished), each by its own
+ * - only the clear kinds settle (the four of D4, since 2026-12-02 a due of something finished, and an AI turn told of
+ *   with `ai_started` that is over), each by its own
  *   condition; an unknown kind and an unknown state never do;
  * - a settled notice is not read and nothing is written: the unread count and the stored rows stay as they were;
  * - a read notice is never marked.
@@ -91,14 +92,15 @@ const stored = () => conn.prepare('SELECT id, kind, read_at, dedupe_key, action,
 
 describe('the table (shared/core/notification-settle.ts)', () => {
   it('only the clear kinds settle; every other kind of today never does, whatever is known', () => {
-    expect(Object.keys(NOTICE_SETTLE_RULES).sort()).toEqual(['due_tomorrow', 'job_expired', 'job_failed', 'job_paused', 'minutes_arrived', 'overdue'])
-    const everything = { meetingState: 'read', occurrenceState: 'done', jobState: 'active', recordFinal: true }
+    expect(Object.keys(NOTICE_SETTLE_RULES).sort()).toEqual(['ai_started', 'due_tomorrow', 'job_expired', 'job_failed', 'job_paused', 'minutes_arrived', 'overdue'])
+    const everything = { meetingState: 'read', occurrenceState: 'done', jobState: 'active', recordFinal: true, aiTurnEnded: true }
     for (const kind of [...NOTIFICATION_KINDS, 'a_kind_of_a_later_build']) {
       expect(noticeSettled(kind, everything)).toBe(kind in NOTICE_SETTLE_RULES)
     }
   })
 
   it('each kind by its own condition, and an unknown state never settles', () => {
+    for (const ended of [false, null, undefined]) expect(noticeSettled('ai_started', { aiTurnEnded: ended })).toBe(false)
     expect(noticeSettled('minutes_arrived', { meetingState: 'arrived' })).toBe(false)
     for (const s of ['received', 'reading', 'read', 'skipped']) expect(noticeSettled('minutes_arrived', { meetingState: s })).toBe(true)
     // A failed reading waits for a person again; a state of a later build is not known.
