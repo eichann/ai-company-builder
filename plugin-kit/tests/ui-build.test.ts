@@ -53,6 +53,18 @@ test('部品（橋とトークン）の無い包みでも、組み立てが置�
   assert.deepEqual(checkFolder(dir, SAMPLE_DATA).findings.filter(f => f.rule === 'ui-file'), [])
 })
 
+test('塊に無い部品は、ui-src の自分の .tsx に @acb/ui とトークンのクラスで作れる（そのクラスも CSS に入る）', async () => {
+  const dir = repo({ board: "import { createRoot } from 'react-dom/client'\nimport { Stat } from '../parts/stat'\ncreateRoot(document.getElementById('root')!).render(<Stat label=\"今月\" value=\"12件\" />)\n" })
+  mkdirSync(join(sourceDirOf(dir), 'parts'), { recursive: true })
+  writeFileSync(join(sourceDirOf(dir), 'parts', 'stat.tsx'), "import { Card, cn } from '@acb/ui'\nexport const Stat = ({ label, value }: { label: string; value: string }) => (\n  <Card className={cn('grid gap-1 bg-ai-bg')}><span className=\"text-muted-foreground\">{label}</span><strong>{value}</strong></Card>\n)\n")
+  const r = await writeUi(dir)
+  assert.deepEqual(r.problems, [])
+  assert.ok(!r.written.includes('parts.js'), 'a folder without page.tsx is not a screen')
+  const style = readFileSync(join(dir, 'ui', 'board.css'), 'utf8')
+  assert.match(style, /\.bg-ai-bg\b/)
+  assert.match(readFileSync(join(dir, 'ui', 'board.js'), 'utf8'), /12件/)
+})
+
 test('組み立てた ui/ を手で1文字でも直すと、check が「組み立て直して」と言う', async () => {
   const dir = repo()
   await writeUi(dir)
