@@ -141,13 +141,14 @@ describe('a timed step runs on its person\'s PC within its step', () => {
 
   it('is listed and claimed only by an app that names plugin_step; its turn names the step', async () => {
     expect((await call('sr-alice', 'GET', '/me/job-turns?checks=new_files,new_meetings')).body.data.turns).toEqual([])
-    const listed = (await call('sr-alice', 'GET', '/me/job-turns?checks=plugin_step')).body.data.turns
+    // As the app of 0.9.0 asks (client job-runs.ts: its kinds, the set watch's check and lock, and plugin_step).
+    const listed = (await call('sr-alice', 'GET', '/me/job-turns?kinds=time,event&checks=matched_record,set_first_read,plugin_step')).body.data.turns
     expect(listed.map((t: Json) => t.occurrenceId)).toEqual([occId])
     expect(listed[0].step).toMatchObject({ kind: 'plugin_step', plugin: 'sample-sales', step: 'morning', creates: ['task'], version: '0.1.0', file: 'steps/morning.md' })
     expect(listed[0].procedure).toBeUndefined()
     const old = await call('sr-alice', 'POST', '/job-run-claims', { occurrenceId: occId, deviceId: 'device-sr-0001', conversationId: 'conv-sr-1', checks: ['new_files', 'new_meetings'] })
     expect(old.body.code).toBe('JOB_CHECK_NOT_SUPPORTED')
-    const claimed = await call('sr-alice', 'POST', '/job-run-claims', { occurrenceId: occId, deviceId: 'device-sr-0001', conversationId: 'conv-sr-1', checks: ['plugin_step'] })
+    const claimed = await call('sr-alice', 'POST', '/job-run-claims', { occurrenceId: occId, deviceId: 'device-sr-0001', conversationId: 'conv-sr-1', checks: ['new_files', 'new_meetings', 'plugin_step'] })
     expect(claimed.status, JSON.stringify(claimed.body)).toBe(201)
     run = claimed.body.data.run
   })

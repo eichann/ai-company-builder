@@ -7,7 +7,7 @@
  * (server/tests/unit/core-purity.test.ts).
  */
 import { CLOUD_NIGHT, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER } from './cloud-run-limits'
-import { JOB_MINUTES_ROUTE, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobStopCause, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
+import { JOB_MINUTES_ROUTE, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobStopCause, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobStepRun, type JobTrigger, type JobWeekday } from './jobs'
 
 /** A weekday as people say it (also the card's choices, UX 段3 #13). */
 export const JOB_WEEKDAY_WORDS: Record<JobWeekday, string> = { mon: '月曜', tue: '火曜', wed: '水曜', thu: '木曜', fri: '金曜', sat: '土曜', sun: '日曜' }
@@ -163,6 +163,26 @@ export function jobGrantLines(grant: JobGrant, trigger?: JobTrigger): string[] {
   lines.push(trigger && isRecordTrigger(trigger)
     ? (grant.tools.length > 0 ? `上限：1回 ${jobMinutesText(grant.limits.minutes)}・${dayLimit}` : `上限：${dayLimit}`)
     : `上限：1回 ${jobMinutesText(grant.limits.minutes)}・1日 ${grant.limits.runsPerDay}回`)
+  return lines
+}
+
+const STEP_TOOL_WORDS: Record<string, string> = {
+  records: 'やること・記録を読む',
+  approvals: '承認のお願いを読む',
+  outbound_draft: 'メールの下書きを作る（送るのは人）',
+}
+
+/**
+ * What a business plugin's step started by `when:` (schema 7) lets its run do, line by line, in place of the grant's lines
+ * (its grant is empty: what it may do is the step's, `run`): its tools, how many kinds of records it may make and of steps it
+ * may take (kinds by count: their names are the plugin's), what leaves, and its limit — one run a day, never sent back.
+ */
+export function jobStepLines(run: Pick<JobStepRun, 'tools' | 'creates' | 'actions'>, limits: JobGrant['limits']): string[] {
+  const lines = run.tools.filter(t => STEP_TOOL_WORDS[t]).map(t => `道具：${STEP_TOOL_WORDS[t]}`)
+  lines.push(run.creates.length > 0 ? `作れる記録：${run.creates.length}種類（手順が決めたものだけ）` : '作れる記録：なし')
+  if (run.actions.length > 0) lines.push(`進められる操作：${run.actions.length}種類（手順が決めたものだけ）`)
+  lines.push(run.tools.includes('outbound_draft') ? '外に送るもの：下書きまで（送るのは人）' : '外に送るもの：なし')
+  lines.push(`上限：1つの仕事は ${jobMinutesText(limits.minutes)}まで（途中で止まった仕事はやり直せません。次の時刻の仕事で動きます）`)
   return lines
 }
 
