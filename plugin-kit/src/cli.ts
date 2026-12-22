@@ -36,6 +36,8 @@
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit reference [plugin|type|case|screen|step|sample]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
+ *   acb-kit go-live <version folder> [browser.yaml...]  what is done, and by whom, before the plugin is used for real
+ *                                                    (src/go-live.ts; a list only)
  *   acb-kit sync-parts <version folder> [part...] [--replace part] [--rest]
  *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
  *                                                    a part you changed is never written over unless named (src/parts.ts)
@@ -47,6 +49,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkFolder, type Finding } from './checker'
+import { goLiveCommand } from './go-live'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
@@ -419,6 +422,8 @@ async function main(): Promise<number> {
       console.log(parts.map(renderReference).join('\n\n\n'))
       return 0
     }
+    case 'go-live':
+      return goLiveCommand(pos)
     case 'sync-parts': {
       if (!pos[0] || flags.replace === true) { console.error(`使い方: acb-kit sync-parts <版のフォルダ> [足す部品（${partNames().join(' / ')}）] [--replace 部品] [--rest]`); return 2 }
       const r = syncParts(pos[0], { add: pos.slice(1), replace: typeof flags.replace === 'string' ? flags.replace.split(',') : [], rest: flags.rest === true })
