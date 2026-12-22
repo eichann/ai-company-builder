@@ -56,8 +56,20 @@ function resultsOf(o: PluginOperationRow): [WriteResult, WriteResult] {
   const acb: WriteResult = open !== null ? 'waiting' : o.recordVersion !== null ? 'done' : 'unknown'
   return [outside === 'sent' ? 'done' : 'unknown', acb]
 }
+import type { TextSealer } from '../../ports/sealed-text'
+
+/** About how many changed records one `changes.since` answer holds (a step of the read may add some more). */
+export const CHANGES_PAGE = 200
+/** The delivery number inside a cursor this server sealed (decimal digits). */
+const seqOf = (text: string | null): number | null => (text !== null && /^(0|[1-9]\d{0,14})$/.test(text) ? Number(text) : null)
 
 export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
+  /**
+   * Seals `changes.since`'s cursor (ports/sealed-text.ts): the ledger's numbers count every change of the company,
+   * the hidden ones too, so a screen never sees one nor makes one up; and a cursor given to one member, plugin and
+   * type does not open for another.
+   */
+  cursors: TextSealer
   /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
   listedNow: (companyId: string, pluginId: string, version: string, fingerprint: string) => boolean
   records: {
@@ -67,6 +79,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
      * `detailNow`, second authorization review #3): a frame never gets what was read before a revocation.
      */
     get(member: Member, recordId: string): Outcome<RecordDetail>
+    /** Which records of a type the member reads changed after a delivery number (records.ts `changesAfter`). */
+    changesAfter(member: Member, type: string, afterSeq: number | null, want: number): Outcome<{ records: RecordSummary[]; cursor: number; more: boolean }>
     /** Every record of a query the member reads now, not a page, for a count or a sum (records.ts `queryAll`). */
     all(member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }>
     /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
@@ -355,6 +369,19 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
           }
         }),
       })
+    },
+    // What changed after the cursor, ids and versions only: the screen reads again what it needs (records.get). The
+    // cursor is the ledger's delivery number, given in the order changes are written: one written later is never
+    // numbered before one already told, whatever its time.
+    changes(body) {
+      if (!plugin.types.has(body.type)) return refused()
+      const context = `${caller.member.companyId}\n${plugin.id}\n${caller.member.userId}\n${body.type}`
+      const after = body.cursor === undefined ? null : seqOf(deps.cursors.open(body.cursor, context))
+      if (body.cursor !== undefined && after === null) return refused()
+      const r = deps.records.changesAfter(caller.member, body.type, after, CHANGES_PAGE)
+      if (!r.ok) return r
+      const cursor = deps.cursors.seal(String(r.value.cursor), context)
+      return ok({ changed: r.value.records.map(x => ({ id: x.id, type: x.type, version: x.version })), cursor, more: r.value.more })
     },
     // The OKs an action would need, from the type's rules as the write would meet them; only rules the screen may see.
     async okNeeded(recordId, action, input) {
