@@ -14,6 +14,7 @@ import {
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
@@ -62,7 +63,6 @@ export const fieldsAuto = (operation: string, fields: string[], values?: () => W
  * C5 claims runs under this name). null = not a plugin step (a core step such
  * as minutes reading keeps what it had).
  */
-export const PLUGIN_RUN_STEP_SEPARATOR = '__'
 export function parsePluginRunStep(runStep: string): { pluginId: string; step: string } | null {
   const at = runStep.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
   if (at < 0) return null

@@ -28,7 +28,7 @@
  */
 import {
   BROWSER_SKILL_PATH_MAX, BROWSER_SKILL_PROBLEM_WORDS, browserSkillDomainProblem, browserSkillFrames, browserSkillPathOf, browserSkillPlaceWords, browserSkillWriteLine,
-  parseBrowserSkillDeclaration, parseBrowserSkillPath,
+  browserConfirmDropped, parseBrowserSkillDeclaration, parseBrowserSkillPath,
   type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem,
 } from '../../shared/core/browser-skill'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
@@ -45,6 +45,12 @@ import type { MembershipRepository } from '../ports/memberships'
 import { logError, logId, type Fixed } from '../lib/error-log'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+
+/** True when the declaration before (text) had a write the person sends that `after` no longer asks them for; unreadable before: false. */
+const confirmDroppedBy = (before: string, after: BrowserSkillDeclaration): boolean => {
+  const b = parseBrowserSkillDeclaration(before)
+  return b.ok && browserConfirmDropped(b.declaration, after)
+}
 
 export interface BrowserSkillDeps {
   companyData: CompanyDataSource
@@ -247,6 +253,11 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     const onApproved = before === null
       ? latest === null && newPathApprovable(r, j.hash, content.sameElsewhere)
       : before !== 'too-large' && latest !== null && latest.revokedAt === null && latest.declarationHash === `sha256:${deps.sha256(before)}`
+    // A change that stops asking the person before a write is sent (`confirm: person` removed) waits for 「Skill の承認」
+    // like anyone else's change: never approved by the editor's own push. Every owner / admin is told, the editor too (a
+    // sole owner approves it there, as a separate press).
+    const dropsPerson = before !== null && before !== 'too-large' && confirmDroppedBy(before, j.declaration)
+    if (dropsPerson) { noticeWaiting(companyId, j, null); return }
     if (hasFullAccess(by.role) && onApproved) {
       r.insert({
         skillPath: path, declarationHash: j.hash, mode: latest?.mode ?? 'per_run', how: 'edited',
