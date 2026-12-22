@@ -59,8 +59,7 @@ import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
 import { REPLY_PAGE_FOLDER, replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
-import { droppedRecordIdsOf, droppedRecordsContext, recordTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
-import { TOPIC_RECORD_RE } from '../shared/task-consult'
+import { droppedRecordIdsOf, droppedRecordsContext, readableTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
 import { isTodayFolderPath } from '../shared/today-folder'
 import { linkOnTheWay } from './file-guards'
 import { skillLoadedBy, type AgentToolEvent, type SkillUseSighting } from '../shared/agent-events'
@@ -860,9 +859,10 @@ export async function startChatServer(config: ChatServerConfig) {
     const topicTask = topicAtStart ? await records!.readTask(topicAtStart) : null
     if (topicTask) turnPrompt += taskTopicInstructions(topicTask, todayFolder)
     else if (records && !aiTurnStep) {
-      // A topic that is not a やること (案件, 会議…): one line naming it, never its contents (record-drop.ts).
+      // A topic that is not a やること (案件, 会議…), or one the member no longer reads: one line naming it, never its
+      // contents, and only when the member reads it now (record-drop.ts).
       const topicId = (() => { try { return companyId && appSessionId ? config.consultationTopic?.(companyId, appSessionId)?.topicRecordId : undefined } catch { return undefined } })()
-      if (topicId && TOPIC_RECORD_RE.test(topicId)) turnPrompt += recordTopicInstructions(topicId)
+      turnPrompt += await readableTopicInstructions(topicId, async id => (await records.readDroppedRecord(id)) !== null)
     }
     // Records dropped on the input (record-drop.ts): read now, once, with the member's token; the summary goes
     // with this message only (it stays in the agent's own session; later turns are told to use records_get).
