@@ -222,6 +222,14 @@ export const CONCEPTS: readonly Concept[] = [
     definition: '業務の操作の一覧と、その入口（プラグインの橋・スマホ）。操作の中身は持ち主の区画の道具。',
   },
   {
+    id: 'door-mail', label: 'メールを読む（口）', area: 'operations', ops: ['mail'], tables: [],
+    definition: '記録の相手とのメールを、本人の許可で今読む（受信と送信・見出しとスレッド）。何も残さない。',
+    differsFrom: {
+      inbox: '来た連絡は受信箱から取り込んで記録にする。こちらは取り込まず、AI が頼まれた時に相手とのやりとりだけを読む。',
+      'outbound-mail': '送るメールは下書き・承認・送信。こちらは読むだけ。',
+    },
+  },
+  {
     id: 'compute', label: '業務の関数', area: 'operations', ops: ['compute'], tables: ['compute_confirmations'],
     definition: 'プラグインが宣言した表・関数で、渡した値から答えを出す。確定の時は計算し直し、同じ答えを記録の書き込みと同じまとまりで残す。',
     differsFrom: { 'approved-content': '「計算の答えが同じ」ことを守る。承認した中身が変わっていないことは fixed_payloads。' },
@@ -241,7 +249,7 @@ export const CONCEPTS: readonly Concept[] = [
 ]
 
 /** Where an operation's tools come from (its `source`) → the area that provides them. */
-export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', runs: 'plugins' }
+export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', mail: 'operations', runs: 'plugins' }
 
 /**
  * Files that write tables whose area is not the area of a service with the same name. Every other writer is an
