@@ -578,6 +578,21 @@ describe('emptying the rows of records that no longer go to everyone (sweep)', (
     expect(row1()).toEqual(['rec-1', '', '', ''])
   })
 
+  it('a value write whose answer was lost and that lands after its row was emptied is emptied again', async () => {
+    approve()
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    expect((await copy())[0]).toMatchObject({ state: 'unknown' })
+    writeAnswer = { ok: true }
+    everyone = false
+    // The row is not there yet: settled as emptied without a write.
+    expect(await service.sweep(CO)).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'unchanged', reason: 'cleared' })
+    // Then the lost write lands.
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+  })
+
   it('every row is reached however many there are: a sweep goes on from where the last one stopped', async () => {
     const d = approve()
     const repo = source.forCompany(CO).sheetCopies

@@ -42,7 +42,7 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
     liveDestinations() {
       return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
     },
-    recordsInTab(destinationId, after, limit) {
+    recordsInTab(destinationId, after, limit, uncertainSince) {
       // "May have written": settled as written, or its cells were set to leave (whatever it ended as: a lost answer, a
       // copy settled later by someone, a refusal after sending started). A copy that never got that far changes nothing.
       return (conn.prepare(`
@@ -51,8 +51,12 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
           FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id > ?
             AND (state IN ('applied', 'unchanged', 'checked') OR written IS NOT NULL)
         )
-        SELECT record_id FROM wrote WHERE n = 1 AND (reason IS NULL OR reason <> 'cleared') ORDER BY record_id LIMIT ?`)
-        .all(companyId, destinationId, after, limit) as Array<{ record_id: string }>).map(r => r.record_id)
+        SELECT record_id FROM wrote WHERE n = 1 AND (reason IS NULL OR reason <> 'cleared')
+        UNION
+        SELECT DISTINCT record_id FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id > ?
+          AND written IS NOT NULL AND state NOT IN ('applied', 'unchanged', 'checked') AND created_at >= ?
+        ORDER BY record_id LIMIT ?`)
+        .all(companyId, destinationId, after, companyId, destinationId, after, uncertainSince, limit) as Array<{ record_id: string }>).map(r => r.record_id)
     },
     liveDestination(pluginId, sheet) {
       const r = conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND plugin_id = ? AND sheet = ? AND ended_at IS NULL`).get(companyId, pluginId, sheet) as DRow | undefined

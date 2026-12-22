@@ -105,6 +105,8 @@ export interface SheetCopyDeps {
 
 /** Records looked at per destination and sweep (from where the last sweep stopped), and rows emptied at most (the rest the next time). */
 export const SHEET_SWEEP_LIMITS = { looked: 2000, page: 200, emptied: 50 } as const
+/** How long a copy that left without a sure answer keeps its record looked at after its row was emptied (it may land late). */
+export const SHEET_UNCERTAIN_WATCH_MS = 24 * 60 * 60_000
 
 /** The header of ACB's tab from the shape the admin approved (`sheetShape`), whatever the plugin declares now. */
 function headerOfShape(shape: string): string[] | null {
@@ -458,13 +460,14 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const repo = companyData.forCompany(companyId).sheetCopies
     if (!repo.anyLive()) return 0
     let emptied = 0
+    const uncertainSince = new Date(clock.nowMs() - SHEET_UNCERTAIN_WATCH_MS).toISOString()
     for (const destination of repo.liveDestinations()) {
       try {
         let after = sweptTo.get(destination.id) ?? ''
         let looked = 0
         const leaving: string[] = []
         while (looked < SHEET_SWEEP_LIMITS.looked && leaving.length < SHEET_SWEEP_LIMITS.emptied) {
-          const page = repo.recordsInTab(destination.id, after, SHEET_SWEEP_LIMITS.page)
+          const page = repo.recordsInTab(destination.id, after, SHEET_SWEEP_LIMITS.page, uncertainSince)
           for (const r of page) if (mustLeave(companyId, r)) leaving.push(r)
           looked += page.length
           if (page.length < SHEET_SWEEP_LIMITS.page) { after = ''; break }
