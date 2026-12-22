@@ -24,8 +24,9 @@ import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
 
 /**
- * Undo from a plugin's screen: a change made through that plugin's screens (its ledger entry's `via`) to this record,
- * of fields the screen is handed, by an operation reachable from `call` — and the record's last change.
+ * Undo from a plugin's screen: a change made through that plugin's screens (its ledger entry's `via`) — or, on a
+ * person's press, the AI's automatic change (nobody approved it) — to this record, of fields the screen is handed, by
+ * an operation reachable from `call`, and the record's last change.
  */
 export interface LastChangeOnly { recordId: string; call: Call; via: LedgerVia; handed: (field: string) => boolean }
 /** The record changed after the operation (in ACB or outside, brought in): only the last change is undone from a screen. */
@@ -66,9 +67,11 @@ export function createOperationUndo(
       if (!d || d.kind !== 'update' || !reaches(d, last.call)) return opNotFound()
       // Every field it wrote is one the screen is handed (else its answers — the value there now — would tell).
       if (!Object.keys(JSON.parse(op.fields) as Record<string, unknown>).every(f => last.handed(f))) return opNotFound()
-      // Made through this plugin's screens: its ledger entry says so (never another entrance's change).
+      // Made through this plugin's screens: its ledger entry says so (never another entrance's change). Or the AI's
+      // automatic change of this plugin's fields (nobody approved it; 「AI が変えました」), which a person's press undoes.
       const entry = op.recordVersion === null ? undefined : companyData.forCompany(member.companyId).records.ledger(last.recordId).find(e => e.version === op.recordVersion)
-      if (entry?.via?.plugin !== pluginId) return opNotFound()
+      const aiAutomatic = last.call.by === 'person' && op.actorKind === 'ai' && !op.approvedBy && entry?.actorKind === 'ai'
+      if (entry?.via?.plugin !== pluginId && !aiAutomatic) return opNotFound()
     }
     const changedSince = () => last !== undefined && op.recordId !== null && op.recordVersion !== checks.valuesOf(member.companyId, op.recordId).version
     if (changedSince()) return conflict(CHANGED_SINCE.error, CHANGED_SINCE.code)

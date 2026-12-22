@@ -252,6 +252,30 @@ describe('records.undo: ［元に戻す］ the last change only', () => {
     expect(writes()).toBe(before)
   })
 
+  it('the AI\'s automatic change (「AI が変えました」) a person undoes from the screen; one a person approved, not', async () => {
+    const id = recordOf('1000000002')
+    const was = fake.deal('1000000002')?.properties.hs_next_step
+    const byAi = await services.pluginOperations.run(member, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { next_step: 'AI が自動で' }, note: '議事録で次の段取りが決まったため' })
+    expect(byAi.ok, JSON.stringify(byAi)).toBe(true)
+    // An approved one is the approver's decision, not the AI's automatic change: not the screen's to undo.
+    db.prepare('UPDATE plugin_operations SET approved_by = ? WHERE company_id = ? AND id = ?').run('oc-owner', CO, byAi.value.operation.id)
+    const before = writes()
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: byAi.value.operation.id })).toEqual(REFUSED)
+    expect(writes()).toBe(before)
+    db.prepare('UPDATE plugin_operations SET approved_by = NULL WHERE company_id = ? AND id = ?').run(CO, byAi.value.operation.id)
+    // Asked by an AI (not a person's press) from a place the update lets the AI reach: refused, every field handed.
+    const asAi = await services.pluginOperations.undo(member, 'sample-sales', byAi.value.operation.id, {}, { recordId: id, call: { from: 'core', by: 'ai' }, via: { plugin: 'sample-sales', version: '0.1.0' }, handed: () => true })
+    expect(asAi).toMatchObject({ ok: false, body: { code: 'OPERATION_RECORD_NOT_FOUND' } })
+    expect(writes()).toBe(before)
+    const r = await bridge(member, 'records.undo', { recordId: id, operationId: byAi.value.operation.id })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.value.operation.state).toBe('applied')
+    expect(fake.deal('1000000002')?.properties.hs_next_step ?? null).toBe(was ?? null)
+    // The undo is the person's, through the screen.
+    const entries = services.recordEngine.history(member, id).value.entries
+    expect(entries[entries.length - 1]).toMatchObject({ actorKind: 'human', via: { plugin: 'sample-sales' } })
+  })
+
   it('only a change made through the plugin\'s screens, of fields the screen is handed', async () => {
     const id = recordOf('1000000001')
     // The same operation from ACB's own screen (no plugin screen): not the screen's to undo.
