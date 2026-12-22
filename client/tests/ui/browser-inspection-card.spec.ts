@@ -174,17 +174,17 @@ test('a login stop of a run that wrote nothing: ［開いてログインする�
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume' }))
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.getByText('ログインしたら ACB の画面に戻ってください。続きから再開します。')).toBeVisible()
-  // Focus without having left first: nothing (the press itself is not the return).
   await card.getByRole('button', { name: '開いてログインする' }).click()
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  // The wait is kept in main before the window opens; nothing is sent until the member comes back.
+  await expect.poll(() => calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} login`, 'openBrowserSite shop.example.test'])
   expect(await said(page)).toEqual([])
-  await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')) })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(card.getByRole('status').filter({ hasText: '続きから再開しています。' })).toBeVisible()
   const id = `bo_${'5d'.repeat(16)}`
   expect(await said(page)).toEqual([`ブラウザ操作のカード（${id}）の［開いてログインする］から ACB に戻りました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`])
   // Once: leaving and coming back again sends nothing more.
   await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')) })
   expect(await said(page)).toHaveLength(1)
-  expect(await calls(page)).toEqual(['openBrowserSite shop.example.test', `decideBrowserStop ${id} login`, `decideBrowserStop ${id} returned`])
+  expect(await calls(page)).toEqual([`decideBrowserStop ${id} login`, 'openBrowserSite shop.example.test', `decideBrowserStop ${id} returned`])
   expectNoPageErrors(state)
 })

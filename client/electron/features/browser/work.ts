@@ -198,6 +198,8 @@ interface Decidable {
    * `used` when the new run starts. It never carries a decision: the next run gets no 「そのまま進める」 (Codex review 1).
    */
   login?: 'shown' | 'waiting' | 'returned'
+  /** When the card was kept (a login card's whole life is bounded by it). */
+  shownAt: number
 }
 
 /** A server refusal → the consultation AI's fixed words (busy: with roughly when the domain frees up, when the server said). */
@@ -285,10 +287,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
 
   /** Stopped cards that ask the member to decide, and their answers (main's memory, per member; agent-browser.md "The stopped card's answer"). */
   const decidables = new Map<string, Decidable>()
-  const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used' | 'login'> & { login?: 'shown' }) => {
+  const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used' | 'login' | 'shownAt'> & { login?: 'shown' }) => {
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
-    decidables.set(k, { ...d, choice: null, at: now(), used: false })
+    decidables.set(k, { ...d, choice: null, at: now(), shownAt: now(), used: false })
     while (decidables.size > KEPT_CARDS) decidables.delete(decidables.keys().next().value as string)
   }
 
@@ -1358,7 +1360,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (d.login !== undefined) {
         if (d.used) return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
         if (choice === 'login') {
-          if (d.login === 'returned') return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
+          // Pressed again restarts the wait, never past the card's own time (Codex review: no reviving an old card).
+          if (d.login === 'returned' || now() - d.shownAt > DECISION_MS) return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
           d.login = 'waiting'
           d.at = now()
           return { ok: true }

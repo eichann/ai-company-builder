@@ -1938,12 +1938,18 @@ test('a login card waits for the member ten minutes after the press; past that, 
   assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
   t += 10 * 60_000 + 1
   assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned')?.ok, false)
+  // Pressing again restarts the wait, but never past the card's own time (no reviving an old card).
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  t += 30 * 60_000
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login')?.ok, false)
 })
 
 test('a login stop after a write was held never goes on by itself: the card offers the window only, and the AI is told to ask again', () => {
   assert.deepEqual(workStopNext({ kind: 'stopped', why: 'need-login' }, null, 1), { kind: 'login' })
   assert.deepEqual(workStopNext({ kind: 'stopped', why: 'need-login' }, null, 0), { kind: 'login', resume: true })
-  assert.equal(workWordsForAi({ kind: 'stopped', why: 'need-login' }, [], [], [], false).includes(W.loginFooter), false)
+  const again = workWordsForAi({ kind: 'stopped', why: 'need-login' }, [], [], [], false)
+  assert.equal(again.includes(W.loginFooter), false)
+  assert.ok(again.includes(W.loginAgainFooter))
 })
 
 test('sent is not done: a refused write is compared with its address as it read right before that very write, not the run\'s first look (Codex review)', async () => {

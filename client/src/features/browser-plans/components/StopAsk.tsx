@@ -79,26 +79,25 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
   const [state, setState] = useState<'idle' | 'waiting' | 'sent' | 'gone'>('idle')
   const [gone, setGone] = useState<string | null>(null)
   const goesOn = resume && !!cardId && !!say
-  // Left (the site's window took the focus) and came back: the member's own act, answered by main once.
-  const left = useRef(false)
+  // Came back (ACB's window takes the focus again — it can only after losing it): the member's own act, answered by main once.
+  const asked = useRef(false)
   const waiting = state === 'waiting' && !!cardId && !!say
-  useEventListener(window, 'blur', () => { left.current = true }, { enabled: waiting })
   useEventListener(window, 'focus', () => {
-    if (!left.current || !cardId || !say) return
-    left.current = false
+    if (asked.current || !cardId || !say) return
+    asked.current = true
     void decideLogin(companyId, cardId, 'returned', decisions).then((r) => {
       if (r.ok) { setState('sent'); say(loginResumeMessage(cardId)); return }
       setGone(r.message)
       setState('gone')
     })
   }, { enabled: waiting })
+  // The wait is kept in main before the site's window opens, so coming back is never missed (Codex, independent review).
   const open = () => {
-    void openBrowserSite(companyId, host)
-    if (!goesOn || state !== 'idle') return
+    if (!goesOn || state === 'gone') { void openBrowserSite(companyId, host); return }
     void decideLogin(companyId, cardId as string, 'login', decisions).then((r) => {
-      if (r.ok) { setState('waiting'); return }
-      setGone(r.message)
-      setState('gone')
+      if (r.ok) setState('waiting')
+      else { setGone(r.message); setState('gone') }
+      void openBrowserSite(companyId, host)
     })
   }
   return (
