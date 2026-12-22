@@ -21,7 +21,7 @@ import { ok, type Outcome, type Refusal } from '../outcome'
 import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
-import { refused, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type ToolsOf } from './operation'
+import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type ReadTools, type ToolsOf } from './operation'
 
 export interface RecordsToolsDeps extends ComputeDeps {
   /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
@@ -54,6 +54,19 @@ export interface RecordsToolsDeps extends ComputeDeps {
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: ApprovalView }>>
+  /** The requests of these operations of the plugin about one record that `member` may read now (services/approvals.ts `onRecord`; no await). */
+  approvalsOn(member: Member, pluginId: string, operations: readonly string[], recordId: string): ApprovalOnRecord[]
+}
+
+/** One approval request about a record as the approvals service tells it (member ids; the door names them). */
+export interface ApprovalOnRecord {
+  id: string
+  operation: string
+  state: string
+  askedAt: string
+  asked: ReadonlyArray<{ field: string; after: string | number | boolean | null }>
+  waitingFor: readonly string[]
+  outcome: { by: string; at: string; note: string | null } | null
 }
 
 /** What a plugin is granted: its package's declarations, and the types and fields it hands this entrance. */
@@ -93,7 +106,7 @@ const NAMES_PER_QUERY = 50
  * by leaving a check out), and after any await asks the grant, the membership and the record again (`stillNow` /
  * `holdsNow`). `asked`: who the entrance said came; `member`: that membership as the scope read it.
  */
-export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member, plugin, grantedAgain }: RecordsScope): Pick<ToolsOf, 'records' | 'compute'> {
+export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member, plugin, grantedAgain }: RecordsScope): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> {
   const caller: { member: Member; actor: ActorInput } = { member, actor: { kind: who.kind, via: { plugin: plugin.id, version: plugin.version } } }
   /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
   const recordOf = (recordId: unknown, as: Member = caller.member) => {
@@ -238,6 +251,43 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const { companyId, userId } = caller.member
       return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, plugin.id, r, userId)) })
     },
+    // Headings only, of records the caller reads now as the core shows them (records.ts `detailNow`): no field, no file.
+    linked(recordId) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const seen = new Set<string>()
+      const items: LinkedHeading[] = []
+      for (const l of detail.links) {
+        const r = l.record
+        // With `hands.bridge` written, the screen is held to its handed types here too.
+        if (!r || seen.has(r.id) || (plugin.narrowed && !plugin.types.has(r.type))) continue
+        seen.add(r.id)
+        const def = deps.records.typeOf(caller.member, r.type)
+        if (!def) continue
+        items.push({ id: r.id, kind: r.type, kindLabel: def.label, title: r.title, at: r.updatedAt, state: r.state, stateLabel: r.state !== null ? own(def.stateLabels ?? {}, r.state) ?? null : null })
+      }
+      items.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0))
+      return ok({ items, more: detail.linksMore === true })
+    },
+  }
+  // The plugin's own operations only, each request one the caller may read (the core's card rule); a name for each
+  // person, never their id.
+  const approvals: ApprovalReadTools = {
+    onRecord(recordId) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const lines = deps.approvalsOn(caller.member, plugin.id, Object.keys(plugin.manifest.uses?.operations ?? {}), detail.record.id)
+      const names = deps.names(caller.member, [...new Set(lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]))])
+      return ok({
+        approvals: lines.map((l): ApprovalStatusLine => ({
+          id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
+          // The card (values asked, the approver's words) is the core's to show once `hands.bridge` is written.
+          input: plugin.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
+          waitingFor: l.waitingFor.flatMap(id => (own(names, id) !== undefined ? [names[id]] : [])),
+          ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!plugin.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
+        })),
+      })
+    },
   }
   const act: DeclaredActionTools = {
     async act(recordId, action, withComputed) {
@@ -370,5 +420,5 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       return ok({ ...made, approval: card.value.approval })
     },
   }
-  return { records: { read, 'declared-action': act, 'approval-request': ask }, compute: { compute } }
+  return { records: { read, 'declared-action': act, 'approval-request': ask }, compute: { compute }, approvals: { read: approvals } }
 }

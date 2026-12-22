@@ -50,6 +50,9 @@ const TABLE: Record<PluginBridgeOp, { required: string[]; good: Record<string, u
     },
   },
   'compute.run': { required: ['name'], good: { name: 'f', input: { a: 1 } }, bad: { name: NOT_NAMES, input: NOT_VALUES } },
+  'records.linked': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'me.person': { required: [], good: {}, bad: {} },
+  'approvals.status': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
 }
 
 function untouched() {

@@ -20,13 +20,14 @@
  * adds the ops of `PLUGIN_BRIDGE_V2_OPS`; the app relays a call without looking at this number (an app from before that shows no screen of a
  * version it does not know). A server answers
  * every version up to this one; an op only to a screen of its version or later. Version 3 adds `compute.run` (a
- * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts).
+ * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts). Version 4 adds what a screen reads around a
+ * record (`PLUGIN_BRIDGE_V4_OPS`), and later the run's ops in the same app release.
  *
  * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
  * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
  * them; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
-export const PLUGIN_BRIDGE_VERSION = 3
+export const PLUGIN_BRIDGE_VERSION = 4
 
 /** Bridge 1's ops. */
 export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.act', 'approvals.request'] as const
@@ -34,8 +35,12 @@ export const PLUGIN_BRIDGE_V1_OPS = ['records.query', 'records.get', 'records.ac
 export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.names', 'me.roles', 'records.create'] as const
 /** Bridge 3's new op: run one of the plugin's 業務の関数. */
 export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
-/** Bridge 4's new ops: none yet. They are listed here together, with `PLUGIN_BRIDGE_VERSION` raised, in the app release that brings them. */
-export const PLUGIN_BRIDGE_V4_OPS = [] as const
+/**
+ * Bridge 4's new ops: what is linked to a record (headings), who is looking, how a record's approval requests stand. The
+ * app relays a server op unread and shows a screen of any bridge version (client/shared/plugin-bridge-ops.ts,
+ * plugin-screens.test.ts), so these need no new app; the run's ops join bridge 4 in the app release that brings them.
+ */
+export const PLUGIN_BRIDGE_V4_OPS = ['records.linked', 'me.person', 'approvals.status'] as const
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]

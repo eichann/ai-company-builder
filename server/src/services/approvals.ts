@@ -91,6 +91,27 @@ const SCAN_MAX = 2000
 const DESTINATION_PAGE = 200
 
 /** The approval cards the caller's app shows (`APPROVAL_KINDS_HEADER`): none named = an app from before them. */
+/**
+ * One approval request about a record, as a plugin's screen may be told of it (`approvals.status`, through the door):
+ * what was asked (the fields and the values asked, never the values before), who it waits for, how it ended.
+ * The member ids are names to the door, never shown as ids.
+ */
+export interface RecordApprovalLine {
+  id: string
+  /** The plugin's operation, without the plugin's id. */
+  operation: string
+  state: ApprovalState
+  askedAt: string
+  requestedBy: string
+  /** The fields asked and the value asked for each (a create of a record has none: it is not about one). */
+  asked: Array<{ field: string; after: string | number | boolean | null }>
+  /** While pending: who may approve it now by its rule (a role's holders, else the person asked). Empty otherwise. */
+  waitingFor: string[]
+  outcome: { by: string; at: string; note: string | null } | null
+}
+/** At most this many requests about one record are told. */
+const RECORD_APPROVALS_MAX = 50
+
 export interface ApprovalKinds { skillShare: boolean }
 const NO_KINDS: ApprovalKinds = { skillShare: false }
 
@@ -557,6 +578,23 @@ export function createApprovalService(deps: ApprovalDeps) {
     return [...deps.admins(member.companyId)].sort().find(reads) ?? null
   }
 
+  /**
+   * Who may approve a pending request now by its rule: a role's holders (for its まとまり), else the person asked — each
+   * still a member who reads the request's place and qualifies (the same place check and `standing` as approving), the
+   * requester only when the rule is `self`.
+   */
+  function waitingFor(companyId: string, a: Loaded): string[] {
+    const handle = companyData.forCompany(companyId)
+    const role = roleOfSpec(a.rule)
+    const assignee = str(a.fields.assignee)
+    const asked = role !== null ? access.roles()?.holders(companyId, a.pluginId, role, a.bundle) ?? [] : assignee ? [assignee] : []
+    return [...new Set(asked)].filter(userId => {
+      if (userId === a.requestedBy && a.rule !== 'self') return false
+      const r = deps.roleOf(companyId, userId)
+      return r !== null && canReadPlace(companyId, handle, userId, a.row) && standing({ companyId, userId, role: r }, a).ok
+    }).sort()
+  }
+
   function writeFailure(r: ServiceWriteFailed): Refusal {
     if (r.reason === 'assignee-cannot-read') return refuse('bad-request', APPROVER_CANNOT_READ.error, { code: APPROVER_CANNOT_READ.code })
     if (r.reason === 'stale') return refuse('conflict', 'ほかの人が先に変えました。もう一度開いてください', { code: 'VERSION_CONFLICT' })
@@ -860,6 +898,34 @@ export function createApprovalService(deps: ApprovalDeps) {
       if (!t.ok) return writeFailure(t)
       const again = load(member, a.row.id)
       return ok({ approval: again ? skillView(member, again, { ...fp, payload: fp.payload }) : null, already: false })
+    },
+
+    /**
+     * The requests of the plugin's operations about one record, each only when `member` may read it (the one rule of
+     * every card: `load` with reading), newest first. No await: the door answers in the same stretch as its read check.
+     */
+    onRecord(member: Member, pluginId: string, operations: readonly string[], recordId: string): RecordApprovalLine[] {
+      const handle = companyData.forCompany(member.companyId)
+      if (!handle.records.settings().enabled || operations.length === 0) return []
+      const names = operations.map(o => `${pluginId}.${o}`)
+      const rows = handle.records.candidates({ types: [TYPE], fields: [{ name: 'operation', values: names }] }, SCAN_MAX)
+      const lines: RecordApprovalLine[] = []
+      for (const r of rows) {
+        const a = load(member, r.id, true)
+        const fp = a && a.about === recordId && a.pluginId === pluginId ? pluginPayloadOf(member.companyId, r.id) : null
+        if (!a || !fp) continue
+        const op = str(a.fields.operation) ?? ''
+        const pending = a.state === 'pending'
+        const { last } = requestOrigin(handle, r.id)
+        lines.push({
+          id: r.id, operation: op.slice(pluginId.length + 1), state: a.state, askedAt: a.row.createdAt, requestedBy: a.requestedBy,
+          asked: fp.payload.changes.map(c => ({ field: c.field, after: c.after })),
+          waitingFor: pending ? waitingFor(member.companyId, a) : [],
+          outcome: pending || !last || last.version === 1 ? null : { by: last.actorId, at: last.at, note: last.note || null },
+        })
+      }
+      lines.sort((x, y) => (x.askedAt < y.askedAt ? 1 : x.askedAt > y.askedAt ? -1 : 0))
+      return lines.slice(0, RECORD_APPROVALS_MAX)
     },
 
     /** The member's own 「管理する人に頼む」, the newest per place and name (the Skill screen's state line). */

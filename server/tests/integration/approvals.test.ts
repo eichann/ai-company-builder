@@ -1212,3 +1212,30 @@ describe('外への書き込みが終わっていない・写せていない時�
     }
   })
 })
+
+describe('how a record\'s requests stand, for a plugin\'s screen (approvals.status)', () => {
+  const as = (userId: string, role = 'member') => ({ companyId: CO, userId, role })
+  const on = (userId: string, recordId: string, plugin = 'sample-sales', ops = ['update_deal'], role = 'member') => services.approvals.onRecord(as(userId, role), plugin, ops, recordId)
+
+  it('only to whom the core shows the request: what was asked, who it waits for; never another record\'s, plugin\'s or operation\'s', async () => {
+    const { deal, approval } = await aiAsksAmount('1000000002', 2100000)
+    // Newest first (this deal was asked about before).
+    expect(on('ap-member', deal)[0]).toEqual({
+      id: approval.id, operation: 'update_deal', state: 'pending', askedAt: expect.any(String), requestedBy: 'ap-member',
+      asked: [{ field: 'amount', after: 2100000 }], waitingFor: ['ap-boss'], outcome: null,
+    })
+    expect(on('ap-boss', deal).map((l: Json) => l.id)).toContain(approval.id)
+    expect(on('ap-owner', deal, 'sample-sales', ['update_deal'], 'owner').map((l: Json) => l.id)).toContain(approval.id)
+    // The manager of another department reads the deal but is not among the request's people; a member who reads
+    // neither sees nothing.
+    expect(on('ap-boss2', deal)).toEqual([])
+    expect(on('ap-reader', deal)).toEqual([])
+    expect(on('ap-member', recordOf('1000000001')).map((l: Json) => l.id)).not.toContain(approval.id)
+    expect(on('ap-member', deal, 'sample-hub')).toEqual([])
+    expect(on('ap-member', deal, 'sample-sales', ['create_deal'])).toEqual([])
+    expect(on('ap-member', deal, 'sample-sales', [])).toEqual([])
+    // Sent back: how it ended, and nobody waited for.
+    expect((await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '根拠の資料を添えてください' })).status).toBe(200)
+    expect(on('ap-member', deal)[0]).toEqual(expect.objectContaining({ id: approval.id, state: 'sent_back', waitingFor: [], outcome: { by: 'ap-boss', at: expect.any(String), note: '根拠の資料を添えてください' } }))
+  })
+})

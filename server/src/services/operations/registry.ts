@@ -19,5 +19,8 @@ import worksDrop from './works-drop'
 import worksStop from './works-stop'
 import computeRun from './compute-run'
 import worksContinue from './works-continue'
+import recordsLinked from './records-linked'
+import mePerson from './me-person'
+import approvalsStatus from './approvals-status'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, recordsLinked, mePerson, approvalsStatus, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue]

@@ -176,8 +176,20 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
   }
 
   /** The records tools for this caller, with the way to ask the same grant again after an await (records-tools.ts). */
-  function recordsTools({ member: asked, who }: Extract<Caller, { surface: 'bridge' }>, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute'> {
+  function recordsTools({ member: asked, who }: Extract<Caller, { surface: 'bridge' }>, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> {
     return createRecordsTools(withLine, { asked, who, member, plugin, grantedAgain: () => granted(asked, plugin.id, plugin.version) })
+  }
+
+  /** The people tools: the caller's own id and name, nobody else's. */
+  function peopleTools(member: Member): ToolsOf['people'] {
+    return {
+      read: {
+        me() {
+          const names = deps.names(member, [member.userId])
+          return ok({ id: member.userId, name: Object.prototype.hasOwnProperty.call(names, member.userId) ? names[member.userId] : '' })
+        },
+      },
+    }
   }
 
   /**
@@ -208,6 +220,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
       case 'records': if (tools.records === null) return refused(); ran = runWith(op, tools.records, input); break
       case 'compute': if (tools.compute === null) return refused(); ran = runWith(op, tools.compute, input); break
       case 'works': if (tools.works === null) return refused(); ran = runWith(op, tools.works, input); break
+      case 'approvals': if (tools.approvals === null) return refused(); ran = runWith(op, tools.approvals, input); break
+      case 'people': if (tools.people === null) return refused(); ran = runWith(op, tools.people, input); break
       default: return unreachable(op)
     }
     const r = ran instanceof Promise ? await ran : ran
@@ -274,8 +288,9 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     if (!scope) return refused()
     return run(op, parsed.data, {
       // Only a plugin's screen holds a grant of records (the AI's are its operations' own sources).
-      ...(scope.records && caller.surface === 'bridge' ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null }),
+      ...(scope.records && caller.surface === 'bridge' ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null, approvals: null }),
       works: worksTools(scope.member, scope.workSource),
+      people: peopleTools(scope.member),
     })
   }
 

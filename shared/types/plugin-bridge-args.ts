@@ -115,6 +115,10 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   },
   // Bridge 3: a 業務の関数 by name, on plain values (each value's kind is the server's to check against the declaration).
   'compute.run': { required: ['name'], checks: { name: isName, input: fieldValues } },
+  // Bridge 4: what a screen reads around a record.
+  'records.linked': { required: ['recordId'], checks: { recordId: isRecordId } },
+  'me.person': { required: [], checks: {} },
+  'approvals.status': { required: ['recordId'], checks: { recordId: isRecordId } },
 }
 
 /** A server op's argument keys and which are required, compared with the contract's in tests. */
