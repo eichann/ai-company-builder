@@ -40,7 +40,7 @@ export { validateTypeDefinition, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfa
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE } from '../../shared/core/records'
 export { parseYamlLite } from '../../shared/core/yaml-lite'
-export { TYPE_LAYER_WORDS } from '../../shared/core/plugin-declaration-rules'
+export { TYPE_LAYER_WORDS, carriesPluginId } from '../../shared/core/plugin-declaration-rules'
 export { canonicalJson } from '../../shared/core/fixed-content'
 export { pluginFingerprintV2, PLUGIN_SIGNATURE_FILE } from '../../shared/core/plugin-fingerprint'
 export { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS, bridgeSpeaks, bridgeVersionOf } from '../../shared/types/plugin-bridge'
