@@ -9,7 +9,7 @@ import AiSafetyPage from '@/app/companies/[id]/advanced/ai-safety/page'
 import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/page'
 import {
   BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_NOT_YET_NOTE, BROWSER_PARTS_NOTE,
-  SIGN_INS_HELP, SIGN_INS_TITLE, SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO, SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING,
+  SIGN_INS_APP_NOTE, SIGN_INS_HELP, SIGN_INS_TITLE, SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO, SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING,
 } from '@/lib/agent-browser'
 import type { AgentBrowserView, Capabilities } from '@/lib/api'
 import { base, companyRoutes, renderInCompany } from './company-harness'
@@ -255,6 +255,8 @@ describe('ブラウザ操作', () => {
       renderInCompany(<AgentBrowserPage />)
       const group = await screen.findByRole('group', { name: `shop.example.com の${SIGN_INS_TITLE}` })
       expect(within(group).getByText(SIGN_INS_HELP)).toBeInTheDocument()
+      // Released apps ignore it: the console says so rather than promise the move on every app.
+      expect(within(group).getByText(SIGN_INS_APP_NOTE)).toBeInTheDocument()
       expect(within(group).getByRole('button', { name: 'ログインの時に移る先を保存' })).toBeDisabled()
       await userEvent.click(within(group).getByRole('button', { name: '移る先を追加' }))
       const address = within(group).getByRole('textbox', { name: '移る先 1 のアドレス' })

@@ -50,6 +50,7 @@ import {
   SITE_PARTS_INTRO,
   SITE_PARTS_POST_LABEL,
   SITE_PARTS_TITLE,
+  SIGN_INS_APP_NOTE,
   SIGN_INS_HELP,
   SIGN_INS_LIMIT,
   SIGN_INS_PARTS_NOTE,
@@ -503,7 +504,7 @@ function SignInsEditor({ host, savedHosts, view, onSaved }: { host: string; save
     setBusy(true)
     try {
       const next = await agentBrowserApi.setSignIns(companyId, body)
-      toast.success('ログインの時に移る先を保存しました', { description: '各メンバーのアプリには、次にサイトを開くときから反映されます。' })
+      toast.success('ログインの時に移る先を保存しました', { description: SIGN_INS_APP_NOTE })
       onSaved(next)
     } catch (err) {
       toast.error('ログインの時に移る先を保存できませんでした', { description: describeError(err) })
@@ -516,6 +517,7 @@ function SignInsEditor({ host, savedHosts, view, onSaved }: { host: string; save
     <div role="group" aria-label={`${host} の${SIGN_INS_TITLE}`} className="space-y-2 border-t pt-4">
       <p className="font-medium">{SIGN_INS_TITLE}</p>
       <p className="text-small text-muted-foreground">{SIGN_INS_HELP}</p>
+      <p className="text-small text-muted-foreground">{SIGN_INS_APP_NOTE}</p>
       {draft.map((p, i) => {
         const n = i + 1
         return (

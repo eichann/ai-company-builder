@@ -183,6 +183,9 @@ export const SIGN_INS_PATHS_HELP = 'ログインに使う道を1行に1つ書き
 /** Where that screen's images and programs come from is the parts setting above, not here. */
 export const SIGN_INS_PARTS_NOTE = 'ログイン画面が読み込む画像やプログラムの読み込み先は、上の「画面の部品を読み込む先」に書いてください。'
 
+/** Released apps ignore this setting (their windows keep refusing the move): said where it is edited and saved. */
+export const SIGN_INS_APP_NOTE = '新しい版のアプリから使えます。古いアプリでは、これまでどおりログインの画面へは移れません（危なくはなりません）。'
+
 export const SIGN_INS_LIMIT = BROWSER_SIGN_IN_LIMITS.providers
 
 /** One provider as the form edits it: its paths as one-per-line text. */
