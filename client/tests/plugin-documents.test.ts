@@ -3,7 +3,7 @@
 // link, a text file of at most 1 MB. Every refusal is one answer (the screen learns no name and no "is there").
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
+import fs, { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createPluginDocuments, paragraphsOf, DOCUMENT_MAX_BYTES } from '../electron/features/plugins/documents'
@@ -81,10 +81,51 @@ test('a link on the way is never followed: a file or a folder that points elsewh
   assert.deepEqual(await w.read('営業部/.personal/外/秘密.md'), REFUSED)
 })
 
+test('a folder on the way swapped for a link between the check and the open: nothing of the other file is read', async t => {
+  const rel = '営業部/.personal/作業/お礼.md'
+  const w = world([rel]); t.after(w.done)
+  w.write(rel, '本人の文書')
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acb-docs-swap-')))
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(outside, 'お礼.md'), 'ほかの文書')
+  const realOpen = fsp.open.bind(fsp)
+  t.mock.method(fsp, 'open', async (...args: Parameters<typeof fsp.open>) => {
+    // Right before the open: the folder is moved away and a link to another folder put in its place.
+    const dir = path.join(w.root, '営業部/.personal/作業')
+    if (!fs.lstatSync(dir).isSymbolicLink()) { fs.renameSync(dir, `${dir}-moved`); fs.symlinkSync(outside, dir) }
+    return realOpen(...args)
+  })
+  const r = await w.read(rel)
+  assert.deepEqual(r, REFUSED)
+  assert.ok(!JSON.stringify(r).includes('ほかの文書'))
+})
+
+test('a file put back after the open (the folder swapped and swapped back) or another name of some other file: not read', async t => {
+  const rel = '営業部/.personal/作業/お礼.md'
+  const w = world([rel, '営業部/.personal/別名.md']); t.after(w.done)
+  w.write(rel, '本人の文書')
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acb-docs-back-')))
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(outside, 'お礼.md'), 'ほかの文書')
+  const dir = path.join(w.root, '営業部/.personal/作業')
+  const realOpen = fsp.open.bind(fsp)
+  const mocked = t.mock.method(fsp, 'open', async (...args: Parameters<typeof fsp.open>) => {
+    fs.renameSync(dir, `${dir}-moved`); fs.symlinkSync(outside, dir)
+    try { return await realOpen(...args) } finally { fs.unlinkSync(dir); fs.renameSync(`${dir}-moved`, dir) }
+  })
+  assert.deepEqual(await w.read(rel), REFUSED)
+  mocked.mock.restore()
+  // A hard link to a file elsewhere: the same file by its numbers, another file by what it is.
+  fs.linkSync(path.join(outside, 'お礼.md'), path.join(w.root, '営業部/.personal/別名.md'))
+  assert.deepEqual(await w.read('営業部/.personal/別名.md'), REFUSED)
+})
+
 test('paragraphs: split at blank lines (spaces between count as blank), CRLF read as LF, empty ones dropped; ids from content', () => {
   const ps = paragraphsOf('一\r\n\r\n二\n  \n三\n\n\n')
   assert.deepEqual(ps.map(p => p.text), ['一', '二', '三'])
   assert.equal(paragraphsOf('二')[0].id, ps[1].id)
+  const twice = paragraphsOf('同じ\n\n同じ')
+  assert.equal(new Set(twice.map(p => p.id)).size, 2)
 })
 
 test('documents.read is the app\'s: told in the hello, read exactly, and never sent to the server as an operation', async () => {

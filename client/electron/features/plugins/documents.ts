@@ -34,10 +34,19 @@ export interface PluginDocumentsDeps {
 const notRead = (): PluginBridgeAnswer => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: NOT_READ_TEXT } })
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
-/** Paragraphs: the text between blank lines, trimmed of the line ends around it; empty ones dropped. */
+/**
+ * Paragraphs: the text between blank lines, trimmed of the line ends around it; empty ones dropped. An id comes from the
+ * paragraph's content (so a changed one gets another); the same paragraph again gets its count after it, so ids are unique.
+ */
 export function paragraphsOf(text: string): DocumentParagraph[] {
+  const seen = new Map<string, number>()
   return text.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n+/).map(p => p.replace(/^\n+|\s+$/g, '')).filter(p => p.trim() !== '')
-    .map(p => ({ id: hash(p).slice(0, 16), text: p }))
+    .map(p => {
+      const base = hash(p).slice(0, 16)
+      const n = (seen.get(base) ?? 0) + 1
+      seen.set(base, n)
+      return { id: n === 1 ? base : `${base}-${n}`, text: p }
+    })
 }
 
 /** The files the door lists for the record (as this plugin, now), or null. */
@@ -75,7 +84,13 @@ export function createPluginDocuments(deps: PluginDocumentsDeps) {
         const handle = await fsp.open(real, fsc.O_RDONLY | fsc.O_NOFOLLOW)
         try {
           const stat = await handle.stat()
-          if (!stat.isFile() || stat.size > DOCUMENT_MAX_BYTES) return notRead()
+          // A hard link is another name of some other file (made there by anything on this PC): not read either.
+          if (!stat.isFile() || stat.nlink !== 1 || stat.size > DOCUMENT_MAX_BYTES) return notRead()
+          // A folder on the way swapped for a link between the check and the open: the file opened is not the one at the
+          // path asked (its real path checked again, and the same file there), or nothing is read.
+          if (await placeOf(root, args.path) !== real) return notRead()
+          const there = await fsp.stat(real).catch(() => null)
+          if (!there || there.dev !== stat.dev || there.ino !== stat.ino) return notRead()
           const bytes = Buffer.alloc(stat.size)
           const { bytesRead } = await handle.read(bytes, 0, stat.size, 0)
           content = bytes.subarray(0, bytesRead).toString('utf8')
