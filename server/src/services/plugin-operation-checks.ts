@@ -11,10 +11,9 @@ import {
   PLUGIN_ID_RE, asksFirst, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb,
   type AcbValue, type FieldPolicy, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
-import type { DecisionMaterial, LedgerValue } from '../../shared/core/record-ledger'
+import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
-import { MEETING_TYPE } from '../../shared/core/minutes'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
@@ -27,7 +26,6 @@ import { pluginAudience } from './plugins/plugin-audience'
 import type { ActivePlugin } from './plugins/plugins'
 import { recordReader } from './record-access'
 import { actorGone, mayAct, NOT_VIA } from './record-engine'
-import { evidenceToWrite } from './record-engine/evidence'
 import { CREATE_NOT_ALLOWED } from '../../shared/core/type-create'
 import { notInStep } from './not-in-step'
 import { RECORDS_DISABLED } from './records'
@@ -206,22 +204,13 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
   }
 
   /**
-   * The meeting a change on `recordId` rests on (「元の会議」, `basis.meetingId` as an approval request names it), as
-   * the ledger keeps it (a decision's material, at its version now) — only a meeting the member may name as evidence of
-   * that record now (the one rule, record-engine/evidence.ts `evidenceToWrite`: they read it, and the record may reach
-   * it), else null. Asked again right before the entry is written.
+   * The meeting a change rests on (「元の会議」, `basis.meetingId` as an approval request names it), with the member as
+   * their membership says now (removed or demoted while the write was awaited: by what they hold now); null: no longer
+   * a member. Whether they may name it is the writer's (record-engine/evidence.ts `meetingMaterial`), right before it writes.
    */
-  function sourceOf(member: Member, recordId: string, sourceId: string): DecisionMaterial | null {
-    // The membership as it is now (removed or demoted while the write was awaited: by what they hold now).
-    const asNow = memberNow(deps.roleOf, member.companyId, member.userId)
-    const handle = companyData.forCompany(member.companyId)
-    const row = handle.records.byIds([recordId])[0]
-    if (asNow === null || !row) return null
-    const scopes = handle.scopes.listWithRules()
-    const source = handle.records.byIds([sourceId])[0]
-    if (!source || source.removedAt !== null || source.type !== MEETING_TYPE || !evidenceToWrite(recordReader(asNow, scopes), scopes, handle.records, row).record(sourceId)) return null
-    const version = companyData.forCompany(member.companyId).records.states([source.id])[0]?.version
-    return version ? { kind: 'record', id: source.id, version } : null
+  function basisOf(member: Member, meetingId: string): { actor: Member; meetingId: string } | null {
+    const actor = memberNow(deps.roleOf, member.companyId, member.userId)
+    return actor === null ? null : { actor, meetingId }
   }
 
   /** Would the member see a record the plugin made in `folder` now? Its folder **and** the plugin's audience. */
@@ -460,7 +449,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }
 
-  return { readable, sourceOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  return { readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>

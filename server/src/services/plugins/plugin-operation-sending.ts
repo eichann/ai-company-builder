@@ -10,7 +10,7 @@
  */
 import { mayHaveLeft, sendOutcomeOf, unsettledWrite } from '../../../shared/core/send-outcome'
 import { externalToAcb, moneyPropertiesNotWholeYen, type AcbValue, type ExternalProperties, type PluginOperation } from '../../../shared/core/plugins'
-import type { DecisionMaterial, LedgerValue } from '../../../shared/core/record-ledger'
+import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
 import type { Outcome, Refusal } from '../outcome'
@@ -80,7 +80,7 @@ export function createOperationSending(
    */
   async function sendAndSettle(
     member: Member, actor: OperationActor, plugin: ActivePlugin, op: PluginOperationRow, acbFields: Record<string, AcbValue>,
-    precheck: Precheck, unmet: () => Refusal | null, ledger: { action: string; note: string; decision: boolean; sources?: () => DecisionMaterial[] },
+    precheck: Precheck, unmet: () => Refusal | null, ledger: { action: string; note: string; decision: boolean; basis?: () => { actor: Member; meetingId: string } | null },
   ): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(member.companyId).plugins
     const written = JSON.parse(op.written) as Record<string, string>
@@ -106,8 +106,8 @@ export function createOperationSending(
       recordId, type: plugin.manifest.objects[op.object].recordType as string, folder: null, title: null,
       audience: pluginAudience(companyData.forCompany(member.companyId), plugin.pluginId),
       fields: acbFields as Record<string, LedgerValue>, links: {}, action: ledger.action, source: plugin.pluginId, note: ledger.note, decision: ledger.decision,
-      // The record it rests on, asked again now (the write was awaited): one no longer allowed is left out.
-      ...(ledger.decision && ledger.sources ? { materials: ledger.sources() } : {}),
+      // The meeting it rests on, with the member as they are now (the write was awaited); the writer judges it.
+      ...(ledger.decision && ledger.basis ? { basis: ledger.basis() ?? undefined } : {}),
       expectedVersion: current.version,
       actor: { ...actorOf(op, actor.kind === 'human' ? actor.proposedBy ?? null : null), source: actor.kind === 'ai' ? actor.source ?? null : null },
       receipt: receiptFor(plugin, op, externalId, wire.updatedAtOf(r.body)),

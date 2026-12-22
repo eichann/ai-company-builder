@@ -75,7 +75,7 @@ export function newRecordWrite(plugin: ActivePlugin, op: PluginOperation, input:
 /**
  * The meeting a change rests on (「元の会議」): `basis.meetingId`, the word an approval request and the AI's tool already
  * use (bodies have carried it, unused, before it was kept: never refused for it). Anything but a record id: none. The
- * caller keeps it only where the actor may name it (`sourceOf`).
+ * writer keeps it only where the actor may name it (record-engine/evidence.ts `meetingMaterial`).
  */
 export function basisOf(b: Record<string, unknown>): string | null {
   const id = isObj(b.basis) ? b.basis.meetingId : undefined
