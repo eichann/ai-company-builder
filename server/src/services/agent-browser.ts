@@ -151,6 +151,30 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     return valid
   }
 
+  /**
+   * After the registered domains or a domain's parts changed: a stored provider now taken out (a registered domain, a
+   * parts host or login helper) is removed from storage, recorded, so it never comes back on its own when that changes
+   * again. A removed domain's rows are left as they are (like its parts).
+   */
+  function pruneSignIns(companyId: string, by: string) {
+    const { settings } = settingsOf(companyId)
+    const parts = sitePartsOf(companyId, settings)
+    const applies = signInsOf(companyId, settings, parts)
+    const operated = settings.sites.map(s => s.host)
+    for (const row of agentBrowser.signIns(companyId).filter(r => operated.includes(r.host))) {
+      const now = applies.find(s => s.host === row.host) ?? null
+      if (row.providers === (now ? JSON.stringify(now) : null)) continue
+      let before: unknown = null
+      try { before = JSON.parse(row.providers) } catch { before = null }
+      const at = clock.now()
+      agentBrowser.saveSignIns(
+        companyId, row.host,
+        now ? { host: now.host, providers: JSON.stringify(now), updatedAt: at, updatedBy: by } : null,
+        { id: ids.newId(), changedAt: at, changedBy: by, change: JSON.stringify({ target: 'sign-ins', host: row.host, before, after: now }) },
+      )
+    }
+  }
+
   function view(companyId: string): AgentBrowserView {
     const { settings, updatedAt, updatedBy } = settingsOf(companyId)
     const joined = new Map(memberships.listByCompany(companyId).map(m => [m.user_id, m.created_at]))
@@ -223,6 +247,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
           const narrowed = hostsNoLongerWritable(before, after)
           if (narrowed.length > 0) deps.writeNoLongerAllowed?.(member.companyId, narrowed)
         })
+        pruneSignIns(member.companyId, member.userId)
       }
       return ok(view(member.companyId))
     },
@@ -290,6 +315,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
           after ? { host: after.host, parts: JSON.stringify(after), updatedAt: at, updatedBy: member.userId } : null,
           { id: ids.newId(), changedAt: at, changedBy: member.userId, change: JSON.stringify({ target: 'site-parts', host, before, after }) },
         )
+        pruneSignIns(member.companyId, member.userId)
       }
       return ok(view(member.companyId))
     },
