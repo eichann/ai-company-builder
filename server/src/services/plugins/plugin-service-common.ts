@@ -155,6 +155,9 @@ export class TypeUniqueOverlap extends Error {
   constructor(readonly overlaps: Array<{ type: string; key: string; count: number }>) { super('unique keys overlap') }
 }
 
+/** The history entry of a first switch-on refused by `TypeUniqueOverlap`: the page says it while the plugin stays off. */
+export const UNIQUE_OVERLAP_REFUSED = 'enable-refused'
+
 export const TYPE_UNIQUE_OVERLAP = {
   error: 'この版では「同じ物は1つだけ」の決まりが増えますが、いまの記録に同じ物が重なっているため、変えていません。重なっている記録を直してから、もう一度お試しください',
   code: 'TYPE_UNIQUE_OVERLAP',

@@ -25,6 +25,7 @@ export const PROBLEM_TEXT: Record<PluginProblem, string> = {
   'connector-mismatch': 'つなぎ先の版が古いか、この業務が使う操作がありません（つなぎ先の版を選び直してください）',
   'no-connector': '外のサービスにはつながないため、取り込みや書き戻しはありません',
   'not-a-business': 'つなぎ先だけでは記録を扱いません（記録はつなぎ先を使う業務のほうで扱います）',
+  'unique-overlap': 'オンにできませんでした。この版の「同じ物は1つだけ」の決まりに、いまの記録が重なっています（運用担当者が重なっている記録を確かめられます）',
 }
 
 /**
@@ -55,6 +56,7 @@ export const PROBLEM_STOP: Record<PluginProblem, StopMeaning | 'off'> = {
   'auto-not-acknowledged': 'needsAction',
   'no-connector': 'needsAction',
   'not-a-business': 'needsAction',
+  'unique-overlap': 'failed',
 }
 
 export type ProblemBadge = { label: string; variant: 'outline' | StopVariant }
@@ -116,6 +118,7 @@ export const HISTORY_LABELS: Record<string, string> = {
   import: '取り込んだ',
   'read-scope': '読める人を変えた',
   audience: '見られる人を変えた',
+  'enable-refused': 'オンにできなかった（「同じ物は1つだけ」の決まりに、いまの記録が重なっている）',
 }
 
 /**

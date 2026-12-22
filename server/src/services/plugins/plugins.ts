@@ -52,7 +52,7 @@ import { createPluginRelayScope } from './plugin-relay-scope'
 import { OUTSIDE_FALLBACK, notAConnectorText, outsideName, outsideNameOfService, outsideWords } from '../outside-words'
 import {
   CONNECTOR_PROBLEMS, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
-  TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, refusingUniqueOverlap, storeBusinessTypes, type ActivePlugin, type PluginServiceDeps,
+  TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, refusingUniqueOverlap, storeBusinessTypes, UNIQUE_OVERLAP_REFUSED, type ActivePlugin, type PluginServiceDeps,
 } from './plugin-service-common'
 import { createPluginViews } from './plugin-views'
 
@@ -361,14 +361,16 @@ export function createPluginService(deps: PluginServiceDeps) {
           const p = await packageProblem(member.companyId, { ...seen, enabled: true }, false)
           // Only while the install is still the one just made: an owner / admin who changed it during the
           // check (another version, turned on and off) keeps what they chose; the page shows it.
-          const turnedOn = !p.problem && refusingUniqueOverlap(() => transactions.run(() => {
+          const turned = p.problem ? false : refusingUniqueOverlap(() => transactions.run(() => {
             if (typeExtensionConflict(member.companyId, found.pkg)) return false
             if (!repo.changeInstall(pluginId, seenOf(seen), { enabled: true }, at, member.userId,
               history(pluginId, 'enable', member.userId, at, { version: seen.version, from: 'install' }))) return false
             storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
             return true
-          })) === true
-          if (turnedOn) deps.recordsOn?.(member)
+          }))
+          if (turned === true) deps.recordsOn?.(member)
+          // Refused because records already share a new `unique` key: kept off, and the page says why (never silently off).
+          else if (turned !== false) repo.addHistory(history(pluginId, UNIQUE_OVERLAP_REFUSED, member.userId, at, { version: seen.version, overlaps: turned.body.overlaps ?? [] }))
         }
         if (manifest.uses) seedStartingValues(member, manifest.uses.connector.id, [pluginId])
       }
