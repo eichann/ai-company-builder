@@ -59,6 +59,7 @@ import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
 import { REPLY_PAGE_FOLDER, replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
+import { screenContextText } from '../shared/screen-context'
 import { droppedRecordIdsOf, droppedRecordsContext, readableTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
 import { isTodayFolderPath } from '../shared/today-folder'
 import { linkOnTheWay } from './file-guards'
@@ -516,6 +517,7 @@ export async function startChatServer(config: ChatServerConfig) {
       skillDepartments: requestedSkillDepartments,
       skill: requestedSkill,
       droppedRecordIds: requestedDroppedRecords,
+      screenContext: requestedScreen,
       replyStyle,
       ownWordsMarks,
     }: ChatRequestOptions & {
@@ -874,6 +876,9 @@ export async function startChatServer(config: ChatServerConfig) {
         return records!.readDroppedRecord(id, about)
       })))
       : null
+    // What the plugin screen on view says it shows (screen-context.ts): ids and field names the member reads now, a
+    // member's message only (never an unattended step's turn, whatever the request says).
+    const screenText = records && !aiTurnStep ? await screenContextText(requestedScreen, id => records.readScreenRecord(id)) : null
     const onFileCreated = (records || config.fileCreated) && !aiTurnStep && companyId && appSessionId
       ? (companyPath: string) => {
         try { config.fileCreated?.(companyId, appSessionId, companyPath) } catch { /* who made a file is a nicety */ }
@@ -1044,6 +1049,7 @@ export async function startChatServer(config: ChatServerConfig) {
 
     // The dropped records' summary goes in the latest user message, before the member's words.
     if (droppedContext) finalMessages = withTextBeforeLatestUserMessage(finalMessages, droppedContext)
+    if (screenText) finalMessages = withTextBeforeLatestUserMessage(finalMessages, screenText)
 
     // Inject images into the last user message (sent via transport body)
     if (images && images.length > 0) {

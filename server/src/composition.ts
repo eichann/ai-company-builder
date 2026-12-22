@@ -7,6 +7,7 @@
  * which tests point at a temporary DATA_DIR. Repositories prepare their
  * statements per call, so building them before initDatabase() is safe.
  */
+import { randomInt } from 'crypto'
 import type Database from 'better-sqlite3'
 import { db } from './db'
 import { sqliteCompanyRepository } from './adapters/sqlite/companies'
@@ -764,6 +765,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     relayReadOnly: (member, service) => { keyBroker.setReadOnly(member, service, { readOnly: true }) },
+    shapeReads: {
+      members: companyId => repos.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role })),
+      featuresOf: companyId => features.of(companyId),
+      randomInt: max => randomInt(max),
+    },
     // A business plugin starting turns the records feature on (bound to `records`, made below).
     recordsOn: member => {
       const now = records.settings(member)
@@ -1094,6 +1100,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       compute: quickJsSandbox,
       confirmations: sqliteComputeConfirmations(conn),
       now: () => shared.clock.now(),
+      // A plugin's person steps as runs its screen starts (lane C's steps, built below; called only after construction).
+      steps: {
+        start: (m, recordId, pluginId, step) => pluginsLane.pluginSteps.startPerson(m, recordId, pluginId, step),
+        runsOn: (m, recordId, pluginId, limit) => pluginsLane.pluginSteps.personRunsOn(m, recordId, pluginId, limit),
+      },
       // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
       works: {
         list: (m, view) => works.list(m, view),
