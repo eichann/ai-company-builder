@@ -32,6 +32,7 @@
  * Read by the server, never taken from the app. Pins of open work keep their
  * versions listed for the apps (`pinnedVersions` → C2's distribution).
  */
+import { createStepJobs, type StepJobDeps } from './plugin-step-jobs'
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
@@ -77,6 +78,8 @@ const CLOSED_TASK_STATES: readonly string[] = ['done', 'cancelled', 'dismissed']
 
 export interface PluginStepDeps {
   companyData: CompanyDataSource
+  /** The jobs' writes of a step started by `when:` (services/jobs.ts): the steps' jobs (`plugin-step-jobs.ts`) are kept here. */
+  stepJobWrites: StepJobDeps['jobs']
   clock: Clock
   shelf: Pick<PluginShelf, 'find' | 'isStopped'>
   /** The tree id of the company Skill `name` on the shared branch (lib/skill-trees.ts), or null. */
@@ -134,6 +137,8 @@ const parseFields = (raw: string | undefined): Record<string, unknown> => {
 
 export function createPluginStepService(deps: PluginStepDeps) {
   const { companyData, clock, shelf } = deps
+  /** A step started by `when:` as its one scheduled job: its person, its sync with what is installed (plugin-step-jobs.ts). */
+  const stepJobs = createStepJobs({ companyData, shelf, jobs: deps.stepJobWrites })
   const repo = (companyId: string) => companyData.forCompany(companyId).pluginSteps
 
   /** The installed, switched-on contract-2 business plugin's step, or null. */
@@ -319,6 +324,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
   return {
     stepSkills,
+    stepJobs,
 
     /**
      * The states of `type` where a business plugin's step runs as 「AI の番」 now — an `ai_turn` step, or a `start: person`
