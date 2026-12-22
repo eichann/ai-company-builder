@@ -102,7 +102,7 @@ const NOT_IN_STEP: Record<string, string> = {
   schedule: BY_WHEN, cron: BY_WHEN, trigger: BY_WHEN, every: BY_WHEN, at: BY_WHEN,
   model: 'AI の種類は会社とメンバーの設定で決まります',
   instructions: '手順書は procedure の default に書きます',
-  skill: '会社のスキルを使うかどうかは会社の設定です。宣言には overridable だけを書きます',
+  skill: '手順書を会社の Skill に置き換えるかどうかは会社の設定です。宣言には procedure の overridable だけを書きます（使うブラウザの手順は browser_skills に書きます）',
 }
 
 /** An action as a step names it: `<type>.<action>`. */
@@ -193,6 +193,31 @@ const WHEN_STEP_TOOLS_REFUSED: Record<string, string> = {
   files_write: '人がいない回はファイルを保存しません。記録に残します',
 }
 
+/** Most browser procedures one step may name (a step is one piece of work; more is a sign it is several). */
+export const MAX_STEP_BROWSER_SKILLS = 5
+
+/**
+ * A step's `browser_skills` (design memo 「自動化の使い心地を作り直す」 §4-2, step 13): the company Skills with a browser
+ * declaration (`browser.yaml`) the step uses, by name. The Skill's own declaration says the site and what may be written:
+ * this names it only, so the site is never said twice. A name, never a path: the plugin is the company's, and a department's
+ * folder name has no place in it (two Skills of one name are refused where they are resolved, and the company renames one).
+ * Only on a step a person starts: a run with no person there does not drive the browser yet, so naming one there would
+ * pass the check and then do nothing.
+ *
+ * What it is, so far: the step's list of what it depends on, read where readiness is said (`acb-kit go-live` now; the
+ * server's readiness later). It grants nothing: it neither loads the Skill into the step's consultation nor widens any
+ * tool, and a person's step run by itself (`autoStart`) keeps its automatic ceiling.
+ */
+function parseBrowserSkills(where: string, v: YamlValue | undefined, byPerson: boolean, err: (m: string) => void): string[] | undefined {
+  if (v === undefined) return undefined
+  const list = strList(v)
+  if (!list || list.length === 0 || !list.every(isValidSkillName)) { err(`${where}の browser_skills は、ブラウザの手順（会社の Skill）の名前の並びです（例：[ringi-apply]）。使わないときは書きません`); return undefined }
+  if (new Set(list).size !== list.length) err(`${where}の browser_skills に同じ Skill が2回書かれています`)
+  if (list.length > MAX_STEP_BROWSER_SKILLS) err(`${where}の browser_skills は ${MAX_STEP_BROWSER_SKILLS} つまでです`)
+  if (!byPerson) err(`${where}の browser_skills は、start: person の手順だけに書けます（人がいない回はブラウザを動かしません。申請の中身を作る手順と、人が始めて申請する手順に分けてください）`)
+  return list
+}
+
 function parseRoles(v: YamlValue | undefined, err: (m: string) => void): Record<string, PluginRoleDeclaration> {
   const roles: Record<string, PluginRoleDeclaration> = {}
   if (v === undefined) return roles
@@ -218,7 +243,7 @@ function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'browser_skills'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -266,10 +291,11 @@ function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<
       // It has no record of its own type to fall back on: what it may change and make is said, `[]` for nothing.
       if (tools?.includes('records') && (s.actions === undefined || s.creates === undefined)) err(`${where}は when の手順なので、AI が押してよい操作（actions）と作ってよい型（creates）を書いてください（無ければ []）`)
     }
+    const browserSkills = parseBrowserSkills(where, s.browser_skills, s.start === 'person', err)
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
-      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}),
+      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(browserSkills ? { browserSkills } : {}),
     }
     if (!procedure) continue
     if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }

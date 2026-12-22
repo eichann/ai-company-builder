@@ -265,6 +265,8 @@ interface StartFrames {
   /** The approved declaration's addresses (a Skill run; an ad-hoc plan has none), answered by the start only. */
   afterRead: readonly string[]
   neverRead: readonly string[]
+  /** The approved declaration's account marker name (a Skill run), or null. */
+  accountMarker: string | null
   /** The run may open at once (a pre-approved Skill version whose text nobody changed since). */
   preApproved: boolean
   /** A Skill's steps sealed at the folder version the frames come from (answered by the start only); null for an ad-hoc plan. */
@@ -496,7 +498,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       if (!steps) return refuse('conflict', W.skillChanged, { code: 'BROWSER_SKILL_CHANGED' })
       return ok({
         host: a.frames.domain, source: 'skill', skill: a.skill, declarationHash: a.declarationHash, files: a.files, writes: a.frames.writes,
-        afterRead: a.frames.afterRead, neverRead: a.frames.neverRead,
+        afterRead: a.frames.afterRead, neverRead: a.frames.neverRead, accountMarker: a.frames.accountMarker?.meta ?? null,
         preApproved: a.mode === 'pre_approved' && !a.needsRunCard, approval: a.approval, steps,
       })
     }
@@ -515,7 +517,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     return ok({
       host: parsed.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null,
       writes: parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, query: w.query, max: w.max, fields: w.fields })),
-      afterRead: [], neverRead: [], preApproved: false, approval: null, steps: null,
+      afterRead: [], neverRead: [], accountMarker: null, preApproved: false, approval: null, steps: null,
     })
   }
 
@@ -593,7 +595,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         r.insertRun(run, f.writes.map((w, i) => ({ idx: i + 1, method: w.method, path: w.path, query: w.query, fields: canonicalJson({ ...w.fields }), max: w.max, promise: framePromiseColumn(w), confirm: w.confirm === 'person' ? 'person' as const : null })))
         // The write ledger: earlier writes in doubt this run's frames may meet — the app asks the person before writing.
         const doubts = doubtsFor(member.companyId, f.host, member.userId, f.writes)
-        return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], doubts, ...(f.steps ? { steps: f.steps } : {}) })
+        return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], ...(f.accountMarker ? { accountMarker: f.accountMarker } : {}), doubts, ...(f.steps ? { steps: f.steps } : {}) })
       })
     },
 

@@ -81,6 +81,10 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'me.person': () => [{}],
   'approvals.status': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   'records.made_files': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // Only the state of a request the person made from this plugin: none here, so the one refusal whatever the unseen.
+  // The OKs a change would need: the same answer whatever the screen cannot see (rules there are named only as `more`).
+  'records.ok_needed': () => [...shown, hidden].map(recordId => ({ recordId, action: 'set_next', input: { args: { next_step: '電話する' } } })),
+  'records.ok_status': () => [{ approvalId: 'approval-0123456789abcdef' }, { approvalId: shown[0] }],
 }
 
 /** Change what the screen may not see: hidden fields of the deals the person reads, everything of the one they cannot. */

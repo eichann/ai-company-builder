@@ -60,6 +60,14 @@ export interface RecordEngineDeps {
    */
   recordChanged?: (companyId: string, recordId: string) => void
   /**
+   * A ledger entry was written (after its transaction): the record's followers that act on a change (a copy into a
+   * company spreadsheet, services/sheet-copies.ts `follow`). Every writer of a state or field change (act, undo, create,
+   * the service and outside writers) and of who reads it (share, invite, remove members, make private) calls it once per
+   * entry; a link change does not. It never throws
+   * into the engine and is not awaited.
+   */
+  recordWritten?: (companyId: string, change: RecordChange) => void
+  /**
    * Is this (NFC) path a folder of the company repository's shared branch? null when that cannot
    * be told (no repository yet, git failed). Used by `checkPlace` before a create / share names a
    * folder (audit B-M1: a missing folder answers like a private one). Absent → not checked.
