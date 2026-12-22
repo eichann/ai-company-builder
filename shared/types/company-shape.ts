@@ -8,8 +8,9 @@
  * company, no outside id, no key, no label. People, departments and groups are placeholders (`p-<word>-01`), drawn
  * anew for every export and in a shuffled order, so one export cannot be matched with another. The only names kept are
  * those of the plugins' own declarations (the package on the shelf the install's fingerprint names) and the core's
- * fixed words (roles, features). The server checks every key and value of the answer before it leaves
- * (services/plugins/company-shape.ts).
+ * fixed words (roles, features). Those are the plugin author's words, not the company's records: a plugin made for one
+ * company carries whatever its author wrote in its id, roles, types and fields. The server checks the whole answer
+ * against this form, each value in its own place, before it leaves (services/plugins/company-shape.ts).
  */
 import type { FeatureId } from '../core/features'
 import type { Role } from '../core/roles'

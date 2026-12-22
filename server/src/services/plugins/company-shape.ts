@@ -8,15 +8,16 @@
  *    become placeholders drawn anew for every export (a random word, a shuffled order).
  * 2. A name is kept only when it is a declared name of the plugin package the install's fingerprint names (its id,
  *    roles, types, fields, objects) or one of the core's fixed words; a package that cannot be read names nothing.
- * 3. Before the answer leaves, every key and every value of it is checked (`shapeLeak`): each must be a kept name, a
- *    placeholder of this export, or a fixed form (a version, a fingerprint, a time). One that is not stops the export:
- *    nothing is answered, and nothing of it is logged.
+ * 3. Before the answer leaves, the whole of it is checked against the form (`shapeLeak`): exactly the form's keys, and
+ *    in each place only what belongs there — a placeholder of this export of the right sort, a declared name where a
+ *    declared name belongs, a version, a fingerprint, the time, a small count, a fixed word. Anything else stops the
+ *    export: nothing is answered, nothing is recorded, nothing of it is logged.
  *
  * Everything is read in one transaction, and the export is recorded (who, when, never what) in the same one: an
  * export that cannot be recorded is not answered.
  */
 import { FEATURE_IDS, type CompanyFeatures } from '../../../shared/core/features'
-import type { PluginPackage } from '../../../shared/core/plugins'
+import { PLUGIN_VERSION_RE, type PluginPackage } from '../../../shared/core/plugins'
 import { ROLES, type Role } from '../../../shared/core/roles'
 import {
   COMPANY_SHAPE_OMITTED, COMPANY_SHAPE_VERSION,
@@ -29,12 +30,13 @@ import type { AudienceSubjectRef } from '../../ports/records'
 import type { Transactions } from '../../ports/transactions'
 import { requireFullAccess, type Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
+import { logCode, logErrorName, logId, safeLog } from '../../lib/error-log'
 import type { PluginShelf } from './plugin-shelf'
 
 /** Only owners and admins export a shape (members, department managers and Skill editors are refused). */
 export const SHAPE_FORBIDDEN = '会社の形を書き出せるのは、オーナーと管理者だけです'
 /** The export stopped itself (`shapeLeak` found something) or could not be recorded. */
-export const SHAPE_NOT_SAFE = { error: '会社の形を書き出せませんでした。管理者に相談してください', code: 'SHAPE_NOT_SAFE' } as const
+export const SHAPE_NOT_SAFE = { error: '会社の形を書き出せませんでした。もう一度ためしても同じ時は、ACB の運用担当に相談してください', code: 'SHAPE_NOT_SAFE' } as const
 
 export interface CompanyShapeDeps {
   companyData: CompanyDataSource
@@ -54,38 +56,61 @@ export interface CompanyShapeDeps {
   randomInt: (max: number) => number
 }
 
-/** The keys and words of the shape's own form (shared/types/company-shape.ts): never a company's. */
-const FORM_WORDS: readonly string[] = [
-  'shapeVersion', 'takenAt', 'people', 'departments', 'features', 'plugins', 'notOnShelf', 'omitted',
-  'id', 'role', 'manages', 'version', 'fingerprint', 'kind', 'enabled', 'onShelf', 'pinned', 'works', 'roles', 'holders',
-  'notMembers', 'bundleOverrides', 'audience', 'users', 'readScope', 'writeBack', 'type',
-  'business', 'connector', 'everyone', 'department', 'group', 'user', 'mapping-unreadable',
-  ...ROLES, ...FEATURE_IDS, ...COMPANY_SHAPE_OMITTED,
-]
-const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/
+const VERSION_RE = PLUGIN_VERSION_RE
 const FINGERPRINT_RE = /^[0-9a-f]{64}$/
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/
 const WORD_CHARS = 'abcdefghijkmnpqrstuvwxyz23456789'
+/** The most anything is counted: a larger number could carry an outside id. */
+const COUNT_MAX = 100_000
+
+type Check = (v: unknown) => boolean
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** Exactly these keys, each value passing its own check. */
+const exactly = (form: Record<string, Check>): Check => v => isObj(v)
+  && Object.keys(v).length === Object.keys(form).length && Object.entries(form).every(([k, c]) => Object.prototype.hasOwnProperty.call(v, k) && c(v[k]))
+const listOf = (c: Check): Check => v => Array.isArray(v) && v.every(c)
+/** A map whose keys pass `key` and whose values pass `value`. */
+const mapOf = (key: (k: string) => boolean, value: Check): Check => v => isObj(v) && Object.entries(v).every(([k, x]) => key(k) && value(x))
+const oneOf = (words: readonly unknown[]): Check => v => words.includes(v)
+const orNull = (c: Check): Check => v => v === null || c(v)
+const bool: Check = v => typeof v === 'boolean'
+const count: Check = v => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= COUNT_MAX
+const text = (re: RegExp): Check => v => typeof v === 'string' && re.test(v)
 
 /**
- * The first key or value of `shape` that is none of: a form word, a declared name in `names`, a placeholder of this
- * export (`<p|d|g>-<word>-<n>`), a version, a fingerprint, a time; or a number that is not a small whole number.
- * Returns its position in the walk (a count, never the text), or null when every one is allowed.
+ * Whether `shape` is exactly the shape's form (shared/types/company-shape.ts), every value in its own place's kind:
+ * a placeholder of this export of the right sort, a declared name in `names` only where a declared name belongs, a
+ * version, a fingerprint, the time, a count, a fixed word. Returns the first part that is not (a form word, never the
+ * text), or null when it all is.
  */
-export function shapeLeak(shape: unknown, names: ReadonlySet<string>, word: string): number | null {
-  const placeholder = new RegExp(`^[pdg]-${word}-\\d{2,4}$`)
-  const allowed = (s: string) => FORM_WORDS.includes(s) || names.has(s) || placeholder.test(s) || VERSION_RE.test(s) || FINGERPRINT_RE.test(s) || TIME_RE.test(s)
-  let at = 0
-  const walk = (v: unknown): boolean => {
-    at++
-    if (v === null || typeof v === 'boolean') return true
-    if (typeof v === 'number') return Number.isInteger(v) && v >= 0 && v <= 1_000_000
-    if (typeof v === 'string') return allowed(v)
-    if (Array.isArray(v)) return v.every(walk)
-    if (typeof v === 'object') return Object.entries(v as Record<string, unknown>).every(([k, x]) => { at++; return allowed(k) && walk(x) })
-    return false
+export function shapeLeak(shape: unknown, names: ReadonlySet<string>, word: string): string | null {
+  const ph = (sort: 'p' | 'd' | 'g'): Check => text(new RegExp(`^${sort}-${word}-\\d{2,4}$`))
+  const declared = (k: unknown) => typeof k === 'string' && names.has(k)
+  const sortOf = { department: 'd', group: 'g', user: 'p' } as const
+  const subject: Check = v => isObj(v) && (v.type === 'everyone'
+    ? exactly({ type: oneOf(['everyone']) })(v)
+    : (v.type === 'department' || v.type === 'group' || v.type === 'user') && exactly({ type: oneOf([v.type]), id: ph(sortOf[v.type]) })(v))
+  const role = exactly({ holders: listOf(ph('p')), notMembers: count, bundleOverrides: count })
+  const plugin = exactly({
+    id: declared, version: text(VERSION_RE), fingerprint: text(FINGERPRINT_RE), kind: oneOf(['business', 'connector']), enabled: bool, onShelf: bool,
+    pinned: listOf(exactly({ version: text(VERSION_RE), fingerprint: text(FINGERPRINT_RE), works: count })),
+    roles: orNull(mapOf(declared, role)),
+    audience: orNull(listOf(subject)), users: orNull(listOf(subject)), readScope: orNull(listOf(subject)),
+    writeBack: v => v === null || v === 'mapping-unreadable' || mapOf(declared, mapOf(declared, bool))(v),
+  })
+  const parts: Record<string, Check> = {
+    shapeVersion: oneOf([COMPANY_SHAPE_VERSION]),
+    takenAt: text(TIME_RE),
+    people: listOf(exactly({ id: ph('p'), role: oneOf(ROLES), departments: listOf(ph('d')), manages: listOf(ph('d')) })),
+    departments: listOf(ph('d')),
+    features: v => exactly(Object.fromEntries(FEATURE_IDS.map(f => [f, bool])))(v),
+    plugins: listOf(plugin),
+    notOnShelf: count,
+    omitted: v => Array.isArray(v) && v.length === COMPANY_SHAPE_OMITTED.length && v.every((x, i) => x === COMPANY_SHAPE_OMITTED[i]),
   }
-  return walk(shape) ? null : at
+  if (!isObj(shape) || Object.keys(shape).length !== Object.keys(parts).length) return 'shape'
+  for (const [part, check] of Object.entries(parts)) if (!Object.prototype.hasOwnProperty.call(shape, part) || !check(shape[part])) return part
+  return null
 }
 
 /** The names a package declares: its id, roles, types and their fields, the objects it binds. */
@@ -94,6 +119,8 @@ function declaredNames(pkg: PluginPackage): string[] {
   return [
     m.id, ...Object.keys(m.roles), ...Object.keys(m.objects), ...Object.keys(m.uses?.objects ?? {}),
     ...Object.entries(pkg.types).flatMap(([name, t]) => [name, ...Object.keys(t.fields)]),
+    // Every record's own fields a mapping may also name (shared/core/plugin-mapping.ts): the core's words.
+    'title', 'summary',
   ]
 }
 
@@ -122,11 +149,8 @@ export function createCompanyShape(deps: CompanyShapeDeps) {
     const person = new Map(members.map((m, i) => [m.userId, `p-${word}-${pad(i + 1)}`]))
     const departments = shuffled(handle.departments.list().map(d => d.id))
     const department = new Map(departments.map((id, i) => [id, `d-${word}-${pad(i + 1)}`]))
-    const group = new Map<string, string>()
-    const groupOf = (id: string) => {
-      if (!group.has(id)) group.set(id, `g-${word}-${pad(group.size + 1)}`)
-      return group.get(id) as string
-    }
+    // Groups are not listed: only those a choice names get a placeholder, numbered in a shuffled order of them all.
+    const group = new Map(shuffled(handle.groups.list().map(g => g.id)).map((id, i) => [id, `g-${word}-${pad(i + 1)}`]))
 
     const people: CompanyShapePerson[] = members.map(m => ({ id: person.get(m.userId) as string, role: m.role, departments: [], manages: [] }))
     const personRow = new Map(people.map(p => [p.id, p]))
@@ -136,11 +160,10 @@ export function createCompanyShape(deps: CompanyShapeDeps) {
     }
     for (const p of people) { p.departments.sort(); p.manages.sort() }
 
-    /** A subject of a choice; null when it names nobody of this company any more (left out). */
+    /** A subject of a choice; null when it names nobody of this company any more (left out, like a deleted department). */
     const subject = (s: AudienceSubjectRef): CompanyShapeSubject | null => {
       if (s.type === 'everyone') return { type: 'everyone' }
-      if (s.type === 'group') return { type: 'group', id: groupOf(s.id) }
-      const id = (s.type === 'department' ? department : person).get(s.id)
+      const id = (s.type === 'department' ? department : s.type === 'group' ? group : person).get(s.id)
       return id ? { type: s.type, id } : null
     }
     const subjects = (list: readonly AudienceSubjectRef[]) => list.map(subject).filter((s): s is CompanyShapeSubject => s !== null)
@@ -157,11 +180,14 @@ export function createCompanyShape(deps: CompanyShapeDeps) {
       if (pkg) for (const n of declaredNames(pkg)) names.add(n)
       // Which of the two it is does not change between versions: another version on the shelf says it.
       const isConnector = (pkg ?? sameId[sameId.length - 1].pkg).manifest.role === 'connector'
+      // The connector's declared names too (the mapping's objects are named by both), only from the package its
+      // install chose: without it the mapping is not read here at all.
+      let connectorRead = true
       if (pkg?.manifest.uses) {
-        // The connector's declared names too: the mapping's objects are named by both.
         const c = handle.plugins.install(pkg.manifest.uses.connector.id)
         const cf = c ? shelf.find(companyId, c.pluginId, c.version) : null
-        if (cf && c && cf.fingerprint === c.fingerprint) for (const n of declaredNames(cf.pkg)) names.add(n)
+        connectorRead = cf !== null && c !== null && cf.fingerprint === c.fingerprint
+        if (connectorRead && cf) for (const n of declaredNames(cf.pkg)) names.add(n)
       }
 
       let roles: Record<string, CompanyShapeRole> | null = null
@@ -191,7 +217,7 @@ export function createCompanyShape(deps: CompanyShapeDeps) {
       const chosen = handle.plugins.audience(install.pluginId)
       const audience = chosen ? subjects(handle.records.audience(chosen.audienceId)?.subjects ?? []) : null
       const users = handle.plugins.users(install.pluginId)?.subjects ?? null
-      const writeBack = !isConnector && pkg ? deps.writeBackOf(companyId, install) : null
+      const writeBack = isConnector || !pkg ? null : connectorRead ? deps.writeBackOf(companyId, install) : 'unreadable'
 
       plugins.push({
         id: install.pluginId, version: install.version, fingerprint: install.fingerprint,
@@ -226,13 +252,19 @@ export function createCompanyShape(deps: CompanyShapeDeps) {
       try {
         return transactions.run(() => {
           const { shape, names } = build(member.companyId, word)
-          if (shapeLeak(shape, names, word) !== null) return refuse('unavailable', SHAPE_NOT_SAFE.error, { code: SHAPE_NOT_SAFE.code })
+          const leak = shapeLeak(shape, names, word)
+          if (leak !== null) {
+            // The part's form word only (never a value): an operator can tell a stop from a failure.
+            safeLog.warn('company-shape', 'an export stopped: a part was not in its form', { company: logId(member.companyId), part: logCode(leak) })
+            return refuse('unavailable', SHAPE_NOT_SAFE.error, { code: SHAPE_NOT_SAFE.code })
+          }
           companyData.forCompany(member.companyId).permissionHistory.append({
             action: 'company-shape-export', detail: { plugins: shape.plugins.length, people: shape.people.length }, at: shape.takenAt, byUser: member.userId,
           })
           return ok(shape)
         })
-      } catch {
+      } catch (e) {
+        safeLog.warn('company-shape', 'an export failed', { company: logId(member.companyId), error: logErrorName(e) })
         return refuse('unavailable', SHAPE_NOT_SAFE.error, { code: SHAPE_NOT_SAFE.code })
       }
     },

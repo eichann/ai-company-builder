@@ -11,6 +11,9 @@
  * - placeholders are drawn anew for each export, and one export's placeholders agree with each other;
  * - a holder who is no longer a member is counted, never dropped silently;
  * - a mapping that does not read is `mapping-unreadable`, never its reason;
+ * - a package's names are trusted only when its fingerprint is the install's (the connector's too); a plugin on no
+ *   shelf is counted, not named;
+ * - the same shape whether a private folder exists or not;
  * - every export is recorded (counts only).
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -209,6 +212,49 @@ describe('the shape holds nothing the company wrote', () => {
       for (const never of NEVER) expect(text, String(never)).not.toMatch(never)
     } finally {
       db.prepare(`UPDATE plugin_installs SET mapping_version = ? WHERE company_id = ? AND plugin_id = 'sample-sales'`).run(version, CO)
+    }
+  })
+
+  it('does not tell whether a private folder exists: the same shape with it and without it', async () => {
+    // Placeholders and the time differ per export: compare with them blanked and every list in one order.
+    const blank = (v: Json): Json => typeof v === 'string' ? v.replace(/^([pdg])-[a-z0-9]{4}-\d+$/, '$1').replace(/^\d{4}-\d{2}-\d{2}T.*Z$/, 'time')
+      : Array.isArray(v) ? v.map(blank).map(x => JSON.stringify(x)).sort()
+        : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, blank(x)])) : v
+    const withIt = blank((await shapeOf()).shape)
+    const repo = db.prepare(`SELECT * FROM scope_repos WHERE id = 'canary-secret-repo'`).get() as Json
+    const scope = db.prepare(`SELECT * FROM scopes WHERE id = 's-canary-secret'`).get() as Json
+    db.prepare(`DELETE FROM scope_repos WHERE id = 'canary-secret-repo'`).run()
+    db.prepare(`DELETE FROM scopes WHERE id = 's-canary-secret'`).run()
+    try {
+      expect(blank((await shapeOf()).shape)).toEqual(withIt)
+    } finally {
+      db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES (?, ?, ?, ?, ?)`).run(scope.id, scope.company_id, scope.path, scope.kind, scope.created_at)
+      db.prepare(`INSERT INTO scope_repos (id, company_id, scope_id, created_at) VALUES (?, ?, ?, ?)`).run(repo.id, repo.company_id, repo.scope_id, repo.created_at)
+    }
+  })
+
+  it('trusts a package\'s names only when its fingerprint is the install\'s; a plugin on no shelf is counted, not named', async () => {
+    const fp = (id: string) => (db.prepare(`SELECT fingerprint AS f FROM plugin_installs WHERE company_id = ? AND plugin_id = ?`).get(CO, id) as Json).f as string
+    const setFp = (id: string, f: string) => db.prepare(`UPDATE plugin_installs SET fingerprint = ? WHERE company_id = ? AND plugin_id = ?`).run(f, CO, id)
+    const sales = fp('sample-sales'), hub = fp('sample-hub')
+    const row = db.prepare(`SELECT * FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-hub'`).get(CO) as Json
+    db.prepare(`INSERT INTO plugin_installs (company_id, plugin_id, version, fingerprint, service, connection_id, enabled, mapping_version, updated_at, updated_by)
+      VALUES (?, 'canary-own-plugin', '0.1.0', ?, '', 'canary-conn', 0, 0, ?, 'canary-owner')`).run(CO, row.fingerprint, ts())
+    try {
+      setFp('sample-hub', 'e'.repeat(64))
+      const drifted = (await shapeOf()).shape
+      // The connector's package is not the one chosen: its names are not trusted, so the mapping is not read here.
+      expect(drifted.plugins.find((p: Json) => p.id === 'sample-sales').writeBack).toBe('mapping-unreadable')
+      expect(drifted.plugins.find((p: Json) => p.id === 'sample-hub')).toMatchObject({ onShelf: false, roles: null })
+      setFp('sample-sales', 'd'.repeat(64))
+      const { text, shape } = await shapeOf()
+      expect(shape.plugins.find((p: Json) => p.id === 'sample-sales')).toMatchObject({ onShelf: false, roles: null, writeBack: null })
+      expect(shape.notOnShelf).toBe(1)
+      for (const never of NEVER) expect(text, String(never)).not.toMatch(never)
+    } finally {
+      setFp('sample-sales', sales)
+      setFp('sample-hub', hub)
+      db.prepare(`DELETE FROM plugin_installs WHERE company_id = ? AND plugin_id = 'canary-own-plugin'`).run(CO)
     }
   })
 
