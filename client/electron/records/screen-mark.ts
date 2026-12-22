@@ -58,9 +58,10 @@ export function withScreenMarkTool(records: RecordTools, turn: {
         return result
       }
       if (marks >= SCREEN_MARKS_PER_TURN) return JSON.stringify({ error: `1回の答えで出せる印は ${SCREEN_MARKS_PER_TURN} つまでです。` })
-      const r = await markFor(input, turn.said, turn.member, turn.plugin)
-      if (!r.ok) return JSON.stringify({ error: r.why })
+      // The slot is taken before the reads are awaited (calls made at the same time count too) and given back on a refusal.
       marks++
+      const r = await markFor(input, turn.said, turn.member, turn.plugin)
+      if (!r.ok) { marks--; return JSON.stringify({ error: r.why }) }
       turn.emit({ kind: 'consult_show', consultId: turn.consultId, shape: MARKS_SHAPE, data: r.mark })
       return '画面に印を出しました。'
     },

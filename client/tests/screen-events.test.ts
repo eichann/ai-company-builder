@@ -57,6 +57,11 @@ test('the mark tool emits only a decided mark, as a fixed answer; every other to
   assert.deepEqual(emitted, [event()])
   for (let i = 0; i < SCREEN_MARKS_PER_TURN + 2; i++) await tools.execute(SCREEN_MARK_TOOL, { recordId: DEAL, fields: ['amount'], mark: 'look' })
   assert.equal(emitted.length, SCREEN_MARKS_PER_TURN)
+  // Calls made at the same time count against the same limit (Codex review).
+  const together: ScreenEvent[] = []
+  const at = withScreenMarkTool(base, { said, member: reads({ [DEAL]: ['amount'] }), plugin: reads({ [DEAL]: ['amount'] }), consultId: 'consult-0123abcd', emit: e => { together.push(e) } })
+  await Promise.all(Array.from({ length: SCREEN_MARKS_PER_TURN + 3 }, () => at.execute(SCREEN_MARK_TOOL, { recordId: DEAL, fields: ['amount'], mark: 'look' })))
+  assert.equal(together.length, SCREEN_MARKS_PER_TURN)
   assert.ok(tools.specs.find(s => s.name === SCREEN_MARK_TOOL)!.schema instanceof z.ZodObject)
 })
 
