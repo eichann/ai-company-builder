@@ -99,7 +99,7 @@ export {
 export { SETTING_DURATION_RE, settingDurationMinutes, settingValueProblem } from './plugin-settings'
 export { BUSINESS_V3_KEYS, CONNECTOR_V3_KEYS } from './plugin-call-declaration'
 export { CALL_CURSOR_RE, CALL_OUTSIDE_FOOTER, CALL_OUTSIDE_HEADER, CALL_TEXT_MAX, citeLink, keepDeclared, LOGGED_POINTERS_MAX, pointersOf, type KeptEntry, type KeptValue } from './plugin-call-answer'
-export { TYPE_LAYER_WORDS, checkPluginPathTemplate, typeNameLayerProblem } from './plugin-declaration-rules'
+export { TYPE_LAYER_WORDS, carriesPluginId, checkPluginPathTemplate, typeNameLayerProblem } from './plugin-declaration-rules'
 export { parsePluginManifest } from './plugin-manifest'
 export {
   BROWSER_BODY_ENCODINGS, BROWSER_CHECKER_RE, BROWSER_DECLARATION_LIMITS, BROWSER_DELIVERS, BROWSER_EFFECTS, BROWSER_FIELD_KINDS, BROWSER_WRITE_METHODS,

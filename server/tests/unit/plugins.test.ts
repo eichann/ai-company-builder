@@ -192,10 +192,19 @@ describe('operations that reach people outside the company are never automatic',
 
 describe('types (§8-2, §8-3)', () => {
   it('a type name does not carry its layer or the plugin name', () => {
-    for (const bad of ['pack_deal', 'core_deal', 'company_deal', 'deal_custom', 'industry_deal', 'sample_crm_deal', 'crm_deal']) {
+    for (const bad of ['pack_deal', 'core_deal', 'company_deal', 'deal_custom', 'industry_deal', 'sample_crm_deal', 'sample_crm']) {
       expect(typeNameLayerProblem(bad, 'sample-crm'), bad).not.toBeNull()
     }
+    // The plugin's whole id is what is refused: `crm_deal` in a plugin called `crm` stays refused.
+    expect(typeNameLayerProblem('crm_deal', 'crm')).not.toBeNull()
     for (const ok of ['deal', 'company', 'sales_deal', 'customer']) expect(typeNameLayerProblem(ok, 'sample-crm'), ok).toBeNull()
+  })
+
+  it('one word in common with the plugin id is fine; only the whole id in the name is refused (owner decision 2026-12-22)', () => {
+    expect(typeNameLayerProblem('supply_request', 'equip-request')).toBeNull()
+    expect(typeNameLayerProblem('crm_deal', 'sample-crm')).toBeNull()
+    expect(typeNameLayerProblem('request_equip', 'equip-request')).toBeNull()
+    expect(typeNameLayerProblem('equip_request_line', 'equip-request')).not.toBeNull()
     expect(manifestErrors(SALES.manifest.replace('types: [deal, customer]', 'types: [pack_deal]')).join()).toContain('置き場所')
   })
 
