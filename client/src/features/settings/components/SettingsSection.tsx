@@ -25,6 +25,7 @@ import { RecordSwitchesSection } from './RecordSwitchesSection'
 import type { CompanyFeatures } from '../../../../../shared/core/features'
 import { JobRepeatAskSetting } from './JobRepeatAskSetting'
 import { BrowserSection } from './BrowserSection'
+import { BrowserToolsetSection } from './BrowserToolsetSection'
 import { EnvKeysSection } from './EnvKeysSection'
 import { GitignoreSection } from './GitignoreSection'
 
@@ -117,6 +118,13 @@ export function SettingsSection(props: SettingsSectionProps) {
         <div className={PAGE}>
           <SectionHeader title="AIに渡す環境変数" description="このPCの環境変数のうち、AIと、AIが実行するコマンドから見えるものの設定です。" />
           <Card className="p-5"><AgentEnvSettings unsavedRef={ref} /></Card>
+        </div>
+      )
+    case 'browsertools':
+      return (
+        <div className={PAGE}>
+          <SectionHeader title="ブラウザ操作の道具（開発者向け）" description="AI にブラウザの道具をどう説明するかを、この PC だけで試すための設定です。ふだんは変える必要はありません。" />
+          <BrowserToolsetSection />
         </div>
       )
   }

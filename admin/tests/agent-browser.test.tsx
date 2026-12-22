@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import AiSafetyPage from '@/app/companies/[id]/advanced/ai-safety/page'
 import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/page'
 import {
-  BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_NOT_YET_NOTE, BROWSER_PARTS_NOTE,
+  BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_PARTS_NOTE, BROWSER_WHERE_AI_RUNS_NOTE,
   SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO, SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING,
 } from '@/lib/agent-browser'
 import type { AgentBrowserView, Capabilities } from '@/lib/api'
@@ -69,8 +69,9 @@ describe('ブラウザ操作', () => {
     renderInCompany(<AgentBrowserPage />)
     expect(await screen.findByText(BROWSER_INTRO)).toBeInTheDocument()
     expect(await screen.findByText(BROWSER_LOGIN_NOTE)).toBeInTheDocument()
-    // The app does nothing with it yet: said next to the choice.
-    expect(screen.getByText(BROWSER_NOT_YET_NOTE)).toBeInTheDocument()
+    // Where the AI's part runs (registered PCs, per-person levels): said next to the choice, never 「準備中」.
+    expect(screen.getByText(BROWSER_WHERE_AI_RUNS_NOTE)).toBeInTheDocument()
+    expect(screen.queryByText(/準備中/)).toBeNull()
     expect(screen.getByRole('radio', { name: new RegExp(`^${BROWSER_MODE_LABELS.off}`) })).toBeChecked()
     expect(screen.getByText('まだサイトはありません。')).toBeInTheDocument()
   })
@@ -146,7 +147,7 @@ describe('ブラウザ操作', () => {
     await userEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: BROWSER_LEVEL_LABELS.write }))
     await userEvent.type(screen.getByRole('textbox', { name: 'サイト 1 の画面の部品を取る先' }), 'cdn.example.net\nCDN.example.net\nfonts.example.org')
     expect(screen.getByText('動作: 使わない → 使う')).toBeInTheDocument()
-    expect(screen.getByText('サイトを追加: crm.example.com（入力・保存まで）')).toBeInTheDocument()
+    expect(screen.getByText('サイトを追加: crm.example.com（変えてよい）')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({

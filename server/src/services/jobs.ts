@@ -1,10 +1,10 @@
 /**
- * Scheduled jobs (定期の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): definitions and
+ * Scheduled jobs (自動の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): definitions and
  * approval (PR 3a). The occurrences and the server's operation are services/job-occurrences.ts (PR 3b); a PC job's claim and the grant at every call are services/job-runs.ts (PR 5a).
  *
  * Who (owner decisions 2026-11-10, D3 / D4 / D5 / D8 / D10):
  * - owner / admin create, edit (a new version: the approved one stays as it was), approve, pause,
- *   resume and stop all jobs of the company (「定期の仕事をすべて止める」).
+ *   resume and stop all jobs of the company (「自動の仕事をすべて止める」).
  * - The responsible person (責任者, `actingUser`: whom it runs as) sees only their own jobs, accepts a
  *   version in their own name, and may pause their own job and resume a pause they made. No delegate
  *   acts for them (D5). Anyone else: a job they are not responsible for does not exist (404).
@@ -47,11 +47,11 @@ import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 
 export const JOBS_FORBIDDEN = 'Only owners and admins can manage scheduled jobs'
 /** A job's name for a responsible person who cannot read every place its newest version names. */
-export const HIDDEN_JOB_NAME = '定期の仕事'
+export const HIDDEN_JOB_NAME = '自動の仕事'
 /** How many occurrences `GET /jobs/:jobId/occurrences` answers (newest first). */
 export const OCCURRENCES_LISTED = 100
-const NOT_FOUND = () => refuse('not-found', '定期の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
-const BAD_DEFINITION = (problems: string[]) => refuse('bad-request', '定期の仕事の内容に正しくないところがあります。', { code: 'BAD_JOB_DEFINITION', problems })
+const NOT_FOUND = () => refuse('not-found', '自動の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
+const BAD_DEFINITION = (problems: string[]) => refuse('bad-request', '自動の仕事の内容に正しくないところがあります。', { code: 'BAD_JOB_DEFINITION', problems })
 const BAD_BODY = (what: string) => refuse('bad-request', `Body must be ${what}`, { code: 'BAD_REQUEST' })
 const VERSION_NOT_FOUND = () => refuse('not-found', 'その版はありません。', { code: 'JOB_VERSION_NOT_FOUND' })
 const FINGERPRINT_CHANGED = () => refuse('conflict', '画面に出ていた内容と違います。読み直してから、もう一度ためしてください。', { code: 'JOB_VERSION_FINGERPRINT' })
@@ -62,22 +62,22 @@ const SKILL_NOT_HERE = () => refuse('conflict', 'この会社は全社フォル�
 const SHELF_NOT_HERE = () => refuse('conflict', 'この会社は全社フォルダを使っているため、手順には全社フォルダの .claude/skills/ にある Skill を選んでください。', { code: 'JOB_SKILL_NOT_HERE' })
 const SHELF_SKILL_MISSING = () => refuse('conflict', '手順の Skill が「会社の Skill」に見つかりません。公開されているか確かめてから、もう一度ためしてください。', { code: 'JOB_SKILL_MISSING' })
 const SKILL_CHANGED = () => refuse('conflict', '手順のスキルが、この版を作ったあとに変わりました。新しい版を作ってから承認してください。', { code: 'JOB_SKILL_CHANGED' })
-const NOT_RESPONSIBLE = () => refuse('forbidden', 'この定期の仕事を止められるのは、承認された版の責任者か管理者だけです。', { code: 'JOB_NOT_RESPONSIBLE' })
-const PAUSED_BY_OTHER = () => refuse('forbidden', '止めた本人か管理者だけが、この定期の仕事を再開できます。', { code: 'JOB_PAUSED_BY_OTHER' })
+const NOT_RESPONSIBLE = () => refuse('forbidden', 'この自動の仕事を止められるのは、承認された版の責任者か管理者だけです。', { code: 'JOB_NOT_RESPONSIBLE' })
+const PAUSED_BY_OTHER = () => refuse('forbidden', '止めた本人か管理者だけが、この自動の仕事を再開できます。', { code: 'JOB_PAUSED_BY_OTHER' })
 /** A resume whose pause changed while it checked the Skill (another stop, another approved version): nothing written. */
-const PAUSE_CHANGED = () => refuse('conflict', '再開の確認をしている間に、この定期の仕事がほかの理由で止められたか、内容が変わりました。画面を読み直して確かめてから、もう一度押してください。', { code: 'JOB_PAUSE_CHANGED' })
+const PAUSE_CHANGED = () => refuse('conflict', '再開の確認をしている間に、この自動の仕事がほかの理由で止められたか、内容が変わりました。画面を読み直して確かめてから、もう一度押してください。', { code: 'JOB_PAUSE_CHANGED' })
 const samePause = (job: JobRow, from: JobPauseSnapshot) => job.pausedReason === from.pausedReason && job.pausedBy === from.pausedBy
   && job.pausedAt === from.pausedAt && job.approvedVersion === from.approvedVersion
 const STEP_PERSON_OUTSIDE = () => refuse('conflict', 'この人は、この業務の記録を見られないため、手順を任せられません。見られる人を確かめてください。', { code: 'JOB_STEP_PERSON_OUTSIDE' })
-const RETIRED = () => refuse('conflict', 'この定期の仕事はもう使われていません。', { code: 'JOB_RETIRED' })
-const PLACE_NEEDED = () => refuse('conflict', 'この定期の仕事は、できたものを置く先を責任者が受け取るときに選びます。アプリを新しくしてから、「設定」→「仕事」→「定期の仕事」の「置き先を選んで受け取る」で選んでください。', { code: 'JOB_PLACE_NEEDED' })
+const RETIRED = () => refuse('conflict', 'この自動の仕事はもう使われていません。', { code: 'JOB_RETIRED' })
+const PLACE_NEEDED = () => refuse('conflict', 'この自動の仕事は、できたものを置く先を責任者が受け取るときに選びます。アプリを新しくしてから、「設定」→「仕事」→「自分の自動の仕事」の「置き先を選んで受け取る」で選んでください。', { code: 'JOB_PLACE_NEEDED' })
 const PLACE_NOT_USABLE = () => refuse('conflict', '選んだ置き先を使えません（選んでから時間がたったか、消されました）。もう一度選んでください。', { code: 'JOB_PLACE_NOT_USABLE' })
 /** A version of a shape this server build does not know (a newer build wrote it): never approved, accepted or resumed here. */
-const SCHEMA_UNKNOWN = () => refuse('conflict', 'この定期の仕事は新しい版のサーバーで作られたため、このサーバーでは扱えません。', { code: 'JOB_SCHEMA_UNKNOWN' })
+const SCHEMA_UNKNOWN = () => refuse('conflict', 'この自動の仕事は新しい版のサーバーで作られたため、このサーバーでは扱えません。', { code: 'JOB_SCHEMA_UNKNOWN' })
 /** A version of a shape the calling screen did not say it can read (`JOB_SCHEMAS_HEADER`): never approved, accepted or edited from it. */
 const NEEDS_NEWER_SCREEN = () => refuse('conflict', `${JOB_NEEDS_NEWER_SCREEN}。`, { code: 'JOB_NEEDS_NEWER_SCREEN' })
 /** An event trigger without its narrowing (owner decision 2026-11-18): refused in plain words. */
-const NEEDS_NARROWING = () => refuse('bad-request', '出来事で動く定期の仕事には、見張るやること（1件）を選んでください。すべてのやることを見張ることはできません。', { code: 'BAD_JOB_DEFINITION', problems: ['trigger.startRecord.REQUIRED'] })
+const NEEDS_NARROWING = () => refuse('bad-request', '出来事で動く自動の仕事には、見張るやること（1件）を選んでください。すべてのやることを見張ることはできません。', { code: 'BAD_JOB_DEFINITION', problems: ['trigger.startRecord.REQUIRED'] })
 /** A record trigger the company's types, its business plugins or the start record do not allow (stage 4a); codes only, never a name. */
 const TRIGGER_NOT_ALLOWED = (problems: string[]) => refuse('conflict', 'きっかけにした出来事は、いまの会社の設定では使えません（「AI の番」の状態か、最初のやることが見つからないなど）。選び直してください。', { code: 'JOB_TRIGGER_NOT_ALLOWED', problems })
 const NOT_RESPONSIBLE_TO_REWATCH = () => refuse('forbidden', '見張るやることを選び直せるのは、この仕事の責任者だけです。', { code: 'JOB_NOT_RESPONSIBLE' })
@@ -93,22 +93,22 @@ const ACCEPT_SEPARATELY = () => refuse('conflict', `${JOB_ACCEPT_SEPARATELY}。`
  * version of it stays schema 4 and no other job takes schema 4; once withdrawn or returned it is never edited or approved;
  * an edit names the version it was made from and an approval the newest version with its fingerprint.
  */
-const PROPOSAL_ONLY = () => refuse('conflict', '社員の案から生まれる形の定期の仕事は、社員が「AIへの相談」から出した案からだけ作られます。', { code: 'JOB_PROPOSAL_ONLY' })
+const PROPOSAL_ONLY = () => refuse('conflict', '社員の案から生まれる形の自動の仕事は、社員が「AIへの相談」から出した案からだけ作られます。', { code: 'JOB_PROPOSAL_ONLY' })
 /** Schema 7 (a business plugin's step started by `when:`) is made by the server from the installed plugin, never written by a screen. */
 const STEP_SERVER_ONLY = () => refuse('conflict', '業務の手順を時刻で動かす仕事は、業務の手順から作られます。この画面では作ったり直したりできません。', { code: 'JOB_STEP_SERVER_ONLY' })
-const PROPOSAL_SCHEMA = () => refuse('conflict', '社員の案から生まれた定期の仕事は、案の形のまま直してください（画面を新しくしてください）。', { code: 'JOB_PROPOSAL_SCHEMA' })
+const PROPOSAL_SCHEMA = () => refuse('conflict', '社員の案から生まれた自動の仕事は、案の形のまま直してください（画面を新しくしてください）。', { code: 'JOB_PROPOSAL_SCHEMA' })
 const PROPOSAL_CLOSED = () => refuse('conflict', 'この案は取り下げられたか差し戻されたため、直したり承認したりできません。', { code: 'JOB_PROPOSAL_CLOSED' })
-const RESPONSIBLE_FIXED = () => refuse('conflict', '社員の案から生まれた定期の仕事は、責任者を変えられません（案を出した人のままです）。ほかの人に任せるときは、新しく定期の仕事を作ってください。', { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED' })
+const RESPONSIBLE_FIXED = () => refuse('conflict', '社員の案から生まれた自動の仕事は、責任者を変えられません（案を出した人のままです）。ほかの人に任せるときは、新しく自動の仕事を作ってください。', { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED' })
 const NOT_LATEST = () => refuse('conflict', 'この仕事は、画面を開いたあとにほかの人が直しました。読み直してから、もう一度ためしてください。', { code: 'JOB_VERSION_NOT_LATEST' })
 const isClosed = (p: JobProposalRow | null) => p !== null && (p.state === 'withdrawn' || p.state === 'returned')
-const NOT_EVENT_JOB = () => refuse('conflict', 'この定期の仕事は、出来事で動く仕事ではありません。', { code: 'JOB_NOT_EVENT' })
+const NOT_EVENT_JOB = () => refuse('conflict', 'この自動の仕事は、出来事で動く仕事ではありません。', { code: 'JOB_NOT_EVENT' })
 /**
  * The set watch (schema 5, 4b-4 PR1, jobs.md "The set watch (schema 5)"). A stored version whose combination is not opened
  * (any more) in `JOB_SET_WATCH_OPENED` is never approved, accepted or resumed; one per responsible person; never beside a
  * business plugin step set to run the same Skill (§3 ④); a department Skill must exist and declare its reasons.
  */
-const SET_WATCH_NOT_OPENED = () => refuse('conflict', 'この定期の仕事の条件は、いまのサーバーで使える組み合わせではないため、承認・受け取り・再開できません。', { code: 'JOB_SET_WATCH_NOT_OPENED' })
-const SET_WATCH_ONE_PER_PERSON = () => refuse('conflict', 'この責任者には、同じ形（これから来る、条件に合うもの全部）の定期の仕事がもう動いています。1人に1つだけです。先にそちらを止めてください。', { code: 'JOB_SET_WATCH_ONE_PER_PERSON' })
+const SET_WATCH_NOT_OPENED = () => refuse('conflict', 'この自動の仕事の条件は、いまのサーバーで使える組み合わせではないため、承認・受け取り・再開できません。', { code: 'JOB_SET_WATCH_NOT_OPENED' })
+const SET_WATCH_ONE_PER_PERSON = () => refuse('conflict', 'この責任者には、同じ形（これから来る、条件に合うもの全部）の自動の仕事がもう動いています。1人に1つだけです。先にそちらを止めてください。', { code: 'JOB_SET_WATCH_ONE_PER_PERSON' })
 const SET_WATCH_STEP_SKILL = () => refuse('conflict', '業務プラグインの手順が、この仕事と同じ Skill を使う設定になっています。手順の Skill の設定を外してから、もう一度ためしてください。', { code: 'JOB_SET_WATCH_STEP_SKILL' })
 const DEPARTMENT_SKILL_MISSING = () => refuse('conflict', '部署の Skill が見つかりません。部署のフォルダの .claude/skills/ に置いて同期してから、もう一度ためしてください。', { code: 'JOB_SKILL_MISSING' })
 const DECISION_MISSING = () => refuse('conflict', '手順の Skill に、判断の理由の一覧（decision.json）が無いか、書き方が正しくありません。Skill を直して同期してから、もう一度ためしてください。', { code: 'JOB_SKILL_DECISION_MISSING' })
@@ -482,7 +482,7 @@ export function createJobService(deps: JobServiceDeps) {
     }
   }
 
-  /** The job's name for the member: the newest version's, or 「定期の仕事」 for a non-admin who cannot read every place it names. */
+  /** The job's name for the member: the newest version's, or 「自動の仕事」 for a non-admin who cannot read every place it names. */
   function nameFor(member: Member, handle: CompanyData, job: JobRow): string {
     if (hasFullAccess(member.role)) return job.name
     const latest = handle.jobs.version(job.id, job.latestVersion)
@@ -492,7 +492,7 @@ export function createJobService(deps: JobServiceDeps) {
   function view(member: Member, handle: CompanyData, job: JobRow, withVersions: boolean, reads: readonly number[] = SCHEMA_1_ONLY, reader: RecordReader = readerOf(member, handle)): JobView {
     // The name shown is the newest version's (`ai_jobs.name`). A responsible person who is not owner/admin
     // gets it only while they read every place that version names — an admin may have named the job after
-    // a place (「経理部の月次報告」) they cannot read; otherwise the neutral 「定期の仕事」.
+    // a place (「経理部の月次報告」) they cannot read; otherwise the neutral 「自動の仕事」.
     const out: JobView = {
       id: job.id, name: nameFor(member, handle, job), state: job.state, actingUserId: job.actingUserId, latestVersion: job.latestVersion,
       approvedVersion: job.approvedVersion, accepted: consentAccepted(handle, job), pausedReason: job.pausedReason,
@@ -905,7 +905,7 @@ export function createJobService(deps: JobServiceDeps) {
       const { handle, job } = found
       const v = handle.jobs.version(jobId, b.version)
       if (!v) return VERSION_NOT_FOUND()
-      if (v.actingUserId !== member.userId) return refuse('forbidden', 'この定期の仕事の責任者だけが受け取れます。', { code: 'JOB_NOT_RESPONSIBLE' })
+      if (v.actingUserId !== member.userId) return refuse('forbidden', 'この自動の仕事の責任者だけが受け取れます。', { code: 'JOB_NOT_RESPONSIBLE' })
       // A shape this server does not know first, and a fingerprint compared only where the view shows it (no oracle).
       const definition = definitionOf(v)
       if (definition === null) return SCHEMA_UNKNOWN()
@@ -1023,7 +1023,7 @@ export function createJobService(deps: JobServiceDeps) {
       return ok(view(result.value, handle, handle.jobs.find(jobId) as JobRow, true, reads))
     },
 
-    /** `PUT /jobs-stop { stopped }` (owner/admin): 「定期の仕事をすべて止める」 (owner decision D8). */
+    /** `PUT /jobs-stop { stopped }` (owner/admin): 「自動の仕事をすべて止める」 (owner decision D8). */
     setStopped(member: Member, body: unknown): Outcome<{ stopped: boolean }> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', JOBS_FORBIDDEN)
       if (!isObject(body) || Object.keys(body).length !== 1 || typeof body.stopped !== 'boolean') return BAD_BODY('{ stopped: boolean }')
@@ -1125,7 +1125,7 @@ export function createJobService(deps: JobServiceDeps) {
       return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member, definition)) ? definition.name : HIDDEN_JOB_NAME
     },
 
-    /** The job's name for the member (`nameFor`: 「定期の仕事」 unless they read every place the newest version names), or null when they may not see the job. */
+    /** The job's name for the member (`nameFor`: 「自動の仕事」 unless they read every place the newest version names), or null when they may not see the job. */
     nameOf(member: Member, jobId: string): string | null {
       const found = visibleJob(member, jobId)
       return found ? nameFor(member, found.handle, found.job) : null
@@ -1141,12 +1141,14 @@ export function createJobService(deps: JobServiceDeps) {
      * An occurrence notice's words for the member now, or null when they may not see the job (owner/admin, or its responsible
      * person); with the occurrence's state now (whether the notice is settled: notifications.md "Settled notices").
      */
-    occurrenceNotice(member: Member, jobId: string, occurrenceId: string): { name: string; dueSlot: string; outcomeCode: string | null; state: JobOccurrenceRow['state'] } | null {
+    occurrenceNotice(member: Member, jobId: string, occurrenceId: string): { name: string; dueSlot: string; outcomeCode: string | null; state: JobOccurrenceRow['state']; actingUserId: string | null } | null {
       const found = visibleJob(member, jobId)
       if (!found) return null
       const occ = found.handle.jobs.occurrence(occurrenceId)
       if (!occ || occ.jobId !== jobId || !eventShown(found.handle, member, occ)) return null
-      return { name: nameFor(member, found.handle, found.job), dueSlot: shownSlot(occ), outcomeCode: occ.outcomeCode, state: occ.state }
+      // Whose ACB a stop's cause speaks of: the occurrence's own version's responsible person.
+      const actingUserId = found.handle.jobs.version(jobId, occ.jobVersion)?.actingUserId ?? null
+      return { name: nameFor(member, found.handle, found.job), dueSlot: shownSlot(occ), outcomeCode: occ.outcomeCode, state: occ.state, actingUserId }
     },
 
     /** Whether the member may see this occurrence of a job they see (⑥: an event one only while they read its record). */

@@ -33,7 +33,8 @@ import type { HiddenFrom } from './record-switch-notices'
 import { isNotificationKind, JOB_OCCURRENCE_NOTIFICATION_KINDS, NOTIFICATION_DEFAULTS, NOTIFICATION_KINDS, NOTIFICATION_LIST_MAX, NUDGE_REFUSALS, RECORDLESS_NOTIFICATION_KINDS } from '../../shared/types/notifications'
 import type { NotificationItem, NotificationKind, NotificationList, NotificationSettings, NudgeResult } from '../../shared/types/notifications'
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
-import { jobOutcomeWords } from '../../shared/core/job-words'
+import { jobOutcomeWords, jobStopCauseText } from '../../shared/core/job-words'
+import { isJobStopCause } from '../../shared/core/jobs'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import { addDays, isBusinessDay, nextBusinessDay } from '../../shared/core/business-days'
@@ -84,11 +85,11 @@ export interface NotificationServiceDeps {
   jobNoticeOf?: (member: Member, jobId: string) => { name: string; state?: string } | null
   /**
    * An occurrence's notice (`job_expired` / `job_skipped` / `job_failed`, jobs.md "Notices"): the job's
-   * name as the member may see it (owner / admin, or its responsible person: 「定期の仕事」 when a place it
+   * name as the member may see it (owner / admin, or its responsible person: 「自動の仕事」 when a place it
    * names is not theirs to read), the occurrence's slot and code — null when the member may not see the
    * job now. Absent → never shown. `state`: the occurrence's now (settled once it ran afterwards; absent → never settled).
    */
-  jobOccurrenceNoticeOf?: (member: Member, jobId: string, occurrenceId: string) => { name: string; dueSlot: string; outcomeCode: string | null; state?: string } | null
+  jobOccurrenceNoticeOf?: (member: Member, jobId: string, occurrenceId: string) => { name: string; dueSlot: string; outcomeCode: string | null; state?: string; actingUserId?: string | null } | null
   /** 「止まっています」 (`job_chain_stopped`, stage 4a ①): the job's name and the cause as the member may read it, while that stop stands; else null — also for anyone but the responsible person who does not read the stop's record now (D7 = A). */
   jobChainStoppedOf?: (member: Member, jobId: string, at: string) => { name: string; why: string } | null
   /** 「1日の上限を超えた」 (`job_day_limit`, 4b-4 PR2): the set watch's name while the member is its approved version's responsible person; else null. */
@@ -104,12 +105,12 @@ export interface NotificationServiceDeps {
    */
   jobAcceptNoticeOf?: (member: Member, jobId: string, version: number) => { name: string; contentChanged: boolean; choosesPlace?: boolean } | null
   /**
-   * 「定期の仕事の案が届いています」 (`job_proposal`, jobs.md "Member proposals"): the proposed job's name while the proposal
+   * 「自動の仕事の案が届いています」 (`job_proposal`, jobs.md "Member proposals"): the proposed job's name while the proposal
    * still waits and the reader is an owner / admin, else null. Absent → never shown.
    */
   jobProposalNoticeOf?: (member: Member, proposalId: string) => { name: string } | null
   /**
-   * 「定期の仕事の案が差し戻されました」 (`job_proposal_returned`): the job's name (as the proposer may read it) and the fixed reason's
+   * 「自動の仕事の案が差し戻されました」 (`job_proposal_returned`): the job's name (as the proposer may read it) and the fixed reason's
    * words, while the reader is the proposer and it is returned, else null. Absent → never shown.
    */
   jobProposalReturnedOf?: (member: Member, proposalId: string) => { name: string; reason: string } | null
@@ -275,13 +276,13 @@ const TASK_CODES = new Set(['RECORDS_OFF', 'TASK_NOT_CREATED'])
 /** An occurrence's notice (jobs.md "Notices"), built when read: the job's name, the slot and why. */
 export function jobOccurrenceText(kind: string, occ: { name: string; dueSlot: string; outcomeCode: string | null }): string {
   const at = dueText(occ.dueSlot)
-  if (kind === 'job_expired') return `定期の仕事「${occ.name}」の${at}の回は、期限までに動かなかったため見送りました`
-  if (kind === 'job_skipped') return `定期の仕事「${occ.name}」の${at}の回は、責任者が不在のため見送りました（代わりの人は動かしません）`
+  if (kind === 'job_expired') return `自動の仕事「${occ.name}」の${at}の回は、期限までに動かなかったため見送りました`
+  if (kind === 'job_skipped') return `自動の仕事「${occ.name}」の${at}の回は、責任者が不在のため見送りました（代わりの人は動かしません）`
   // A failure the run reached (RUN_FAILED, TIME_LIMIT, …) is said in its own words; a missing or unknown code keeps the old sentence.
   const reason = occ.outcomeCode && !TASK_CODES.has(occ.outcomeCode) ? jobOutcomeWords(occ.outcomeCode) : null
-  if (reason) return `定期の仕事「${occ.name}」の${at}の回：${reason}`
+  if (reason) return `自動の仕事「${occ.name}」の${at}の回：${reason}`
   const why = occ.outcomeCode === 'RECORDS_OFF' ? '記録の機能がオフのため、やることを作れませんでした' : 'やることを作れませんでした'
-  return `定期の仕事「${occ.name}」の${at}の回：${why}。管理者に確かめてください`
+  return `自動の仕事「${occ.name}」の${at}の回：${why}。管理者に確かめてください`
 }
 
 /** `2026-11-05` → 11月5日, `2026-11-05T15:00` → 11月5日 15:00. */
@@ -482,7 +483,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const read = r.readAt !== null
     return {
       id: r.id, kind: 'company_restored', recordId: '', recordType: '', recordTitle: '', version: 0, text: companyRestoredText(deps.connectorNamesOf?.(companyId) ?? []), createdAt: r.createdAt, read,
-      ...(read ? {} : { desktop: { title: '会社のデータをバックアップから戻しました', body: '定期の仕事と AI を止めています。確かめてから元に戻してください' } }),
+      ...(read ? {} : { desktop: { title: '会社のデータをバックアップから戻しました', body: '自動の仕事と AI を止めています。確かめてから元に戻してください' } }),
     }
   }
 
@@ -1195,7 +1196,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'job_paused') {
           const job = jobNotice(r) as { name: string; reason: string; state: string | null }
           const why = job.reason === 'OWNER_LEFT' ? '責任者が会社を離れました。新しい責任者を決めてください' : '責任者の権限が変わり、仕事の範囲に足りなくなりました'
-          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: `定期の仕事「${job.name}」を止めました：${why}`, createdAt: r.createdAt, read, ...settledMark(r, { jobState: job.state }) }
+          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: `自動の仕事「${job.name}」を止めました：${why}`, createdAt: r.createdAt, read, ...settledMark(r, { jobState: job.state }) }
         }
         if (r.kind === 'company_restored') return restoredItem(r, member.companyId)
         if (r.kind === 'push_refused') return pushRefusedItem(r, personText(r.actorId, names))
@@ -1204,8 +1205,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           // Brought back once because it stayed stopped: since when (the stop's day, from its key), in company time.
           const since = r.action === CHAIN_STOP_REMINDED ? stopDay(r) : null
           const text = since
-            ? `定期の仕事「${job.name}」は${since}から止まったままです（${job.why}）。次に見張るやることを選び直してください`
-            : `定期の仕事「${job.name}」が止まっています（${job.why}）。次に見張るやることを選び直してください`
+            ? `自動の仕事「${job.name}」は${since}から止まったままです（${job.why}）。次に見張るやることを選び直してください`
+            : `自動の仕事「${job.name}」が止まっています（${job.why}）。次に見張るやることを選び直してください`
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
         }
         if (r.kind === 'job_day_limit') {
@@ -1213,7 +1214,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           const job = dayLimit(r) as { name: string }
           // The day it happened (company time, from its key), never 「今日」: it may be read days later.
           const day = /^\d{4}-\d{2}-\d{2}$/.test((r.dedupeKey ?? '').split(':')[2] ?? '') ? dueText((r.dedupeKey as string).split(':')[2]) : null
-          const text = `定期の仕事「${job.name}」は${day ? `${day}、` : ''}1日の上限を超えたため、動かなかった会議があります。必要なら、その会議について AI に相談して作ってください`
+          const text = `自動の仕事「${job.name}」は${day ? `${day}、` : ''}1日の上限を超えたため、動かなかった会議があります。必要なら、その会議について AI に相談して作ってください`
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
         }
         if (r.kind === 'job_set_declined') {
@@ -1225,8 +1226,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'job_accept_needed') {
           const job = acceptNotice(r) as { name: string; contentChanged: boolean; choosesPlace?: boolean }
           const base = job.contentChanged
-            ? `あなたが責任者の定期の仕事「${job.name}」の内容が変わりました。確かめて「受け取る」を押してください（受け取るまで動きません）`
-            : `定期の仕事「${job.name}」の責任者になりました。内容を確かめて「受け取る」を押してください（受け取るまで動きません）`
+            ? `あなたが責任者の自動の仕事「${job.name}」の内容が変わりました。確かめて「受け取る」を押してください（受け取るまで動きません）`
+            : `自動の仕事「${job.name}」の責任者になりました。内容を確かめて「受け取る」を押してください（受け取るまで動きません）`
           // Choosing the place outside needs an app that can (an older one shows no such button).
           const text = job.choosesPlace ? `${base}。できたものを置く先もそこで選びます（新しいアプリが必要です）` : base
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
@@ -1234,7 +1235,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'job_proposal') {
           // Built now, with no free text: the proposer (the notice's actor) and the job's name the server made.
           const job = proposalNotice(r) as { name: string }
-          const text = `${personText(r.actorId, names)}から定期の仕事の案「${job.name}」が届いています。管理画面の「定期の仕事」で確かめてください`
+          const text = `${personText(r.actorId, names)}から自動の仕事の案「${job.name}」が届いています。管理画面の「自動の仕事」で確かめてください`
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
         }
         if (r.kind === 'browser_shape_changed') {
@@ -1242,16 +1243,23 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         }
         if (r.kind === 'job_proposal_returned') {
           const p = returnedNotice(r) as { name: string; reason: string }
-          const text = `出した定期の仕事の案「${p.name}」は差し戻されました（理由：${p.reason}）。必要なら、AI にもう一度頼んでください`
+          const text = `出した自動の仕事の案「${p.name}」は差し戻されました（理由：${p.reason}）。必要なら、AI にもう一度頼んでください`
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
         }
         if (jobOccurrenceKinds.has(r.kind)) {
-          const occ = occurrenceNotice(r) as { name: string; dueSlot: string; outcomeCode: string | null; state?: string }
-          // The reason it was written with (key `<kind>:<job>:<occurrence>:<retries>:<code>`, B PR 5b): a later
+          const occ = occurrenceNotice(r) as { name: string; dueSlot: string; outcomeCode: string | null; state?: string; actingUserId?: string | null }
+          // The reason it was written with (key `<kind>:<job>:<occurrence>:<retries>:<code>[:<cause>]`, B PR 5b): a later
           // 「もう一度」 clears the occurrence's own code. A key without one (written before) reads the occurrence's.
-          const written = (r.dedupeKey ?? '').split(':')[4]
+          const parts = (r.dedupeKey ?? '').split(':')
+          const written = parts[4]
           const outcomeCode = written && /^[A-Z_]{1,40}$/.test(written) ? written : occ.outcomeCode
-          return { id: r.id, kind: r.kind as NotificationKind, recordId: '', recordType: '', recordTitle: '', version: 0, text: jobOccurrenceText(r.kind, { ...occ, outcomeCode }), createdAt: r.createdAt, read, ...settledMark(r, { occurrenceState: occ.state ?? null }) }
+          // Why, as known when it was written (UX review 12/23): whose ACB, named to anyone else, 「あなたの」 to that person.
+          const cause = isJobStopCause(parts[5]) ? parts[5] : null
+          const acting = occ.actingUserId ?? null
+          const named = acting !== null && acting !== member.userId ? deps.accounts.byIds([acting]).get(acting) : undefined
+          const whose = acting === null ? null : acting === member.userId ? 'あなたの' : named ? `${named.name || named.email}さんの` : '責任者の'
+          const text = jobOccurrenceText(r.kind, { ...occ, outcomeCode }) + (cause && whose ? `。${jobStopCauseText(cause, whose)}` : '')
+          return { id: r.id, kind: r.kind as NotificationKind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read, ...settledMark(r, { occurrenceState: occ.state ?? null }) }
         }
         const rec = recs.get(r.recordId) as RecordRow
         const def = types.get(rec.type)?.definition

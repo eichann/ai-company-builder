@@ -53,11 +53,11 @@ test('a clock step names the step started at that time; its recorded output is r
 
 test('the time must be one a timed step starts at; several at once need run, and run must start then', () => {
   assert.match(problems(read(MORNING, '    clock: "8:00"\n    ai: ai/reflect-meeting.json\n')), /時:分/)
-  assert.match(problems(read(MORNING, '    clock: "09:00"\n    ai: ai/reflect-meeting.json\n')), /09:00 に動く手順がありません（時刻で動く手順：morning_check（08:00））/)
+  assert.match(problems(read(MORNING, '    clock: "09:00"\n    ai: ai/reflect-meeting.json\n')), /09:00 に動く手順がありません（自動の仕事：morning_check（08:00））/)
   const two = MORNING + timedStep('second', '08:00', '[deal.finish_after_meeting]')
   assert.match(problems(read(two, '    clock: "08:00"\n    ai: ai/reflect-meeting.json\n')), /2 つあります。run で/)
   assert.ok(read(two, '    clock: "08:00"\n    run: second\n    ai: ai/reflect-meeting.json\n').ok)
-  assert.match(problems(read(MORNING, '    clock: "08:00"\n    run: nope\n    ai: ai/reflect-meeting.json\n')), /run「nope」は時刻で動く手順にありません/)
+  assert.match(problems(read(MORNING, '    clock: "08:00"\n    run: nope\n    ai: ai/reflect-meeting.json\n')), /run「nope」は自動の仕事にありません/)
   assert.match(problems(read(MORNING + timedStep('evening', '18:00', '[]'), '    clock: "08:00"\n    run: evening\n    ai: ai/reflect-meeting.json\n')), /動くのは 18:00 です/)
   assert.match(problems(read(MORNING, '    run: morning_check\n    ai: ai/reflect-meeting.json\n')), /run は clock といっしょに/)
 })

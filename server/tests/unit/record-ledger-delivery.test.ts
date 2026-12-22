@@ -1,6 +1,6 @@
 /**
  * The ledger's delivery order (records.md "Delivery order", stage 4-0 of event-triggered jobs; owner memo
- * 「出来事で動く定期の仕事」 §3-1, §10-3). Event-triggered jobs (4a) read the ledger "after number N"; a row
+ * 「出来事で動く自動の仕事」 §3-1, §10-3). Event-triggered jobs (4a) read the ledger "after number N"; a row
  * without a number would be missed for ever, a number given twice would run twice.
  *
  * Guards (each mutation-checked):

@@ -389,7 +389,7 @@ describe('the proposer’s 受け取る is in the app', () => {
     mockApi(routes(mine, [version(1, proposalDef({ actingUser: 'u_owner' }))], []))
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: NAME })
-    expect(within(row).getByRole('status')).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「定期の仕事」で受け取るまで動きません')
+    expect(within(row).getByRole('status')).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取るまで動きません')
     expect(within(row).queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
   })
 
@@ -401,7 +401,7 @@ describe('the proposer’s 受け取る is in the app', () => {
     renderInCompany(<JobsRoute />)
     await userEvent.click(within(await screen.findByRole('listitem', { name: NAME })).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByRole('note')).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「定期の仕事」で受け取ってください')
+    expect(await within(dialog).findByRole('note')).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取ってください')
     await userEvent.click(within(dialog).getByRole('button', { name: '承認する' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(base, ''))).toEqual([`/jobs/${JOB_ID}/approve`]))
   })

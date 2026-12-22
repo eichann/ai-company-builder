@@ -227,6 +227,24 @@ describe('company handle: connector plugins', () => {
     expect(a.operation('op-1')).toMatchObject({ state: 'applied', previous: '{"x":"0"}' })
   })
 
+  it('a record\'s operations are read for one plugin and one record, narrowed before they are counted, newest first', () => {
+    for (const id of ['deal-a00011', 'deal-a00012']) conn.prepare(`INSERT INTO records (company_id, id, type, title, created_at, updated_at) VALUES ('a', ?, 'deal', 'A', ?, ?)`).run(id, TS, TS)
+    const a = source.forCompany('a').plugins
+    const op = (id: string, pluginId: string, recordId: string, at: string) => ({
+      id, pluginId, operation: 'update_deal', pluginVersion: '0.1.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: '1',
+      object: 'deal', externalId: null, recordId, actorId: 'u', actorKind: 'human' as const, actorSource: null, conversationId: null, state: 'applied' as const,
+      fields: '{}', written: '{}', previous: '{}', reason: null, undoOf: null, undoneBy: null, recordVersion: null, createdAt: at, updatedAt: at,
+    })
+    a.insertOperation(op('mine-1', 'p', 'deal-a00011', '2026-01-01T00:00:00.000Z'))
+    a.insertOperation(op('mine-2', 'p', 'deal-a00011', '2026-01-02T00:00:00.000Z'))
+    // Newer: another plugin's on the same record, and the plugin's own on another record.
+    for (let i = 0; i < 3; i++) a.insertOperation(op(`other-${i}`, 'q', 'deal-a00011', `2026-02-0${i + 1}T00:00:00.000Z`))
+    a.insertOperation(op('elsewhere', 'p', 'deal-a00012', '2026-03-01T00:00:00.000Z'))
+    expect(a.operationsOn('p', 'deal-a00011', 2).map(o => o.id)).toEqual(['mine-2', 'mine-1'])
+    expect(a.operationsOn('p', 'deal-a00011', 1).map(o => o.id)).toEqual(['mine-2'])
+    expect(source.forCompany('b').plugins.operationsOn('p', 'deal-a00011', 5)).toEqual([])
+  })
+
   it('an outside object links only to a record of its own company, and links are found per company, connection and account', () => {
     conn.prepare(`INSERT INTO records (company_id, id, type, title, created_at, updated_at) VALUES ('b', 'deal-b00001', 'deal', 'B', ?, ?)`).run(TS, TS)
     conn.prepare(`INSERT INTO records (company_id, id, type, title, created_at, updated_at) VALUES ('a', 'deal-a00001', 'deal', 'A', ?, ?)`).run(TS, TS)

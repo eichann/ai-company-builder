@@ -1,4 +1,4 @@
-// 「会議のあとの見張りを足す」 in Settings → 「定期の仕事」 (4b-4 PR6b, jobs.md "Member proposals" "A set watch from the app"): the
+// 「会議のあとの見張りを足す」 in Settings → 「自動の仕事」 (4b-4 PR6b, jobs.md "Member proposals" "A set watch from the app"): the
 // member chooses an opened combination, the Skill it runs and the Skills it reads; the server builds the candidate, which is
 // shown in the 受け取る words and sent to an owner / admin only by the member's own press. Nothing runs before their approval
 // and the member's 受け取る.

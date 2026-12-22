@@ -83,6 +83,10 @@ export const BROWSER_DEVICE_WORDS = {
   notFound: 'PC の登録が見つかりません',
   stateChanged: '状態が変わりました。画面を開き直してください',
   manageForbidden: 'ブラウザ操作に使う PC を確かめられるのは、オーナーと管理者だけです',
+  /** An owner / admin's inbox, while a registration waits (services/browser-devices.ts `noticeText`). */
+  waitingNotice: (name: string, label: string) => `ブラウザ操作：${name}さんが、PC「${label}」をブラウザ操作に使う PC として登録しました。管理画面の「ブラウザ操作に使う PC」で確かめて、使えるようにしてください`,
+  /** A member whose account has no name (the notice's who). */
+  someone: 'メンバー',
 } as const
 
 /**

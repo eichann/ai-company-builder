@@ -1,8 +1,8 @@
 'use client'
 
-// 「時刻で動く手順」 of one business (design memo 「きっかけで動く手順」, whole check 3 item 大①): for each step the business
+// 「自動の仕事」 of one business (design memo 「きっかけで動く手順」, whole check 3 item 大①): for each step the business
 // starts at a time of day (`when:`), the one person whose PC runs it. Nobody chosen = it never runs; the chosen person
-// accepts it on 「定期の仕事」 in their ACB before it runs (the view does not say whether they did, so this screen never
+// accepts it on 「自動の仕事」 in their ACB before it runs (the view does not say whether they did, so this screen never
 // says it runs). The server decides every rule (owner / admin only, a person who can see the business's records only).
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -26,9 +26,9 @@ export function StepJobsSection({ pluginId, members, nameOf }: {
   // Only a list that loaded and is empty hides the section: a failure is said, never hidden.
   if (jobs.error && !jobs.data) {
     return (
-      <section className="space-y-2" aria-label="時刻で動く手順">
+      <section className="space-y-2" aria-label="自動の仕事">
         <Callout variant="danger" role="alert">
-          時刻で動く手順を読み込めませんでした：{describeError(jobs.error)}
+          自動の仕事を読み込めませんでした：{describeError(jobs.error)}
         </Callout>
         <Button size="sm" variant="outline" onClick={jobs.reload}>もう一度読み込む</Button>
       </section>
@@ -38,11 +38,11 @@ export function StepJobsSection({ pluginId, members, nameOf }: {
   if (steps.length === 0) return null
   const replace = (next: StepJobView) => jobs.setData((prev) => ({ steps: (prev?.steps ?? []).map((s) => (s.step === next.step ? next : s)) }))
   return (
-    <section className="space-y-3" aria-label="時刻で動く手順">
-      <h3 className="flex items-center gap-2 text-body font-medium"><Clock size={14} />時刻で動く手順</h3>
+    <section className="space-y-3" aria-label="自動の仕事">
+      <h3 className="flex items-center gap-2 text-body font-medium"><Clock size={14} />自動の仕事</h3>
       <p className="text-small text-muted-foreground">
         決まった時刻に、選んだ人の PC の AI が動かす手順です。手順ごとに1人選びます。選べるのは、この業務の記録を見られる人です。
-        選ばれた人が自分の ACB の「定期の仕事」で受け取るまでは動きません。
+        選ばれた人が自分の ACB の「自分の自動の仕事」で受け取るまでは動きません。
       </p>
       {steps.map((s) => (
         <StepJob key={`${s.step}:${s.responsible ?? ''}`} pluginId={pluginId} job={s} members={members} nameOf={nameOf}
@@ -96,11 +96,11 @@ function StepJob({ pluginId, job, members, nameOf, onChanged }: {
         ? <p role="status" className="text-small text-warning">まだ誰も選ばれていません。選ぶまで、この手順は動きません。</p>
         : (
           <p className="text-small text-muted-foreground">
-            いま動かす人：{nameOf(job.responsible)}。{nameOf(job.responsible)}さんに、ACB の「定期の仕事」で内容を確かめて受け取ってもらってください。
+            いま動かす人：{nameOf(job.responsible)}。{nameOf(job.responsible)}さんに、ACB の「自分の自動の仕事」で内容を確かめて受け取ってもらってください。
           </p>
         )}
       {job.state === 'paused' && (
-        <Callout variant="paused" role="status">この手順の定期の仕事は止まっています。「定期の仕事」で理由を確かめて、再開できます。</Callout>
+        <Callout variant="paused" role="status">この手順の自動の仕事は止まっています。「自動の仕事」で理由を確かめて、再開できます。</Callout>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={selectId} className="text-small text-muted-foreground">動かす人</label>
@@ -115,7 +115,7 @@ function StepJob({ pluginId, job, members, nameOf, onChanged }: {
         )}
       </div>
       <ConfirmDialog open={confirming} onOpenChange={setConfirming} title={`「${job.label}」を動かす人を外しますか？`}
-        description="外すと、この手順の定期の仕事は使わなくなり、時刻になっても動きません。もう一度動かすには、人を選び直して受け取ってもらいます。"
+        description="外すと、この手順の自動の仕事は使わなくなり、時刻になっても動きません。もう一度動かすには、人を選び直して受け取ってもらいます。"
         confirmLabel="外す" cancelLabel="やめる" onConfirm={clear} />
     </fieldset>
   )
