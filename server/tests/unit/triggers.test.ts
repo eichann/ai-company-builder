@@ -5,7 +5,8 @@
  */
 import { createHash } from 'crypto'
 import { describe, expect, it } from 'vitest'
-import { jobConsentCanonical, jobDefinitionCanonical, parseJobDefinition } from '../../shared/core/jobs'
+import { jobConsentCanonical, jobDefinitionCanonical, knownJobDefinition, parseJobDefinition } from '../../shared/core/jobs'
+import { parseTimeTrigger } from '../../shared/core/triggers'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16)
 const GRANT = {
@@ -65,3 +66,22 @@ const PINNED: Record<string, [string, string]> = {
   record: ['bdc26c00a26b4f8e', '26e2d26af06c0136'],
   set: ['cdcc90f61379f8d5', '68115aa1c563c9c7'],
 }
+
+describe('reading a trigger counts its own problems only', () => {
+  it('a good time of day reads also into a list that holds another part\'s problems', () => {
+    for (const t of [{ every: 'day', at: '08:30', businessDaysOnly: true }, { every: 'week', weekday: 'tue', at: '09:00', businessDaysBefore: 1 }, { every: 'month', day: 'last', at: '17:00', ifHoliday: 'before' }]) {
+      const problems = ['name.BAD']
+      expect(parseTimeTrigger(t, problems)).toEqual(t)
+      expect(problems).toEqual(['name.BAD'])
+    }
+  })
+})
+
+describe('the app and the admin console read every kind of stored definition through one answer', () => {
+  it('knownJobDefinition: each kind of this build, a set watch only when it reads whole', () => {
+    for (const [kind, d] of Object.entries(DEFINITIONS)) expect(knownJobDefinition(d), kind).toBe(d)
+    const set = DEFINITIONS.set as { trigger: Record<string, unknown> }
+    // Words a set watch may use, in a combination the core never opened: not read as one.
+    expect(knownJobDefinition({ ...set, trigger: { ...set.trigger, event: 'first_done' } })).toBeNull()
+  })
+})
