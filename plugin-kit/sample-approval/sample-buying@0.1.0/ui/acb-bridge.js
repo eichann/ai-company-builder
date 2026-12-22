@@ -1,12 +1,16 @@
-/* acb-kit part: acb-bridge.js sha256:f51aae0f9d5dbfecc8bc9a4984cf85a5a4245ad2ffef5314c95f9babd881e6d4 */
+/* acb-kit part: acb-bridge.js sha256:ba3aff0ce1f8e079f01a0851663ab4a503e15b2a33fba81866bd33e426c6e913 */
 // The screen's end of the bridge (copied into a plugin's ui/ by `acb-kit create`; do not edit there).
 // The core app hands the frame one MessagePort with a hello ({ type: 'acb-bridge', bridge: 1, context }).
 // `acb.call(op, args)` → Promise<{ ok: true, data } | { ok: false, error: { code, message } }>.
 // Ops: records.query, records.get, records.act, approvals.request (the server's) and ui.open (the app's).
+// Any other op of the app's own (screen.context, consult.*, a later ui.*) is called only when the hello lists it in
+// `appOps`: an older app does not, and would pass it on to the server, which does not know it. Not listed, the call
+// is answered here ({ ok: false, error: { code: 'UNKNOWN_OP' } }) and nothing is sent. `acb.can(op)` asks first.
 // No network, no storage: the frame has neither (sandbox + CSP).
 window.acb = (() => {
   let port = null
   let context = {}
+  let appOps = []
   let next = 1
   const pending = new Map()
   const ready = new Promise(resolve => {
@@ -14,6 +18,7 @@ window.acb = (() => {
       if (port || !event.ports[0] || !event.data || event.data.type !== 'acb-bridge') return
       port = event.ports[0]
       context = event.data.context || {}
+      appOps = Array.isArray(event.data.appOps) ? event.data.appOps.filter(op => typeof op === 'string') : []
       port.onmessage = e => {
         const m = e.data
         const done = m && pending.get(m.id)
@@ -22,16 +27,23 @@ window.acb = (() => {
       resolve(context)
     })
   })
+  /** The app's own ops, ui.open aside: these need the hello's word that this app has them. */
+  const needsHello = op => op !== 'ui.open' && (op.startsWith('ui.') || op === 'screen.context' || op.startsWith('consult.'))
+  const can = op => typeof op !== 'string' || !needsHello(op) || appOps.includes(op)
   return {
     /** Resolves with where the screen is shown: { slot: 'tab' } | { slot: 'record_section', recordId } | { slot: 'file_action', path, isFolder }. */
     ready,
     get context() { return context },
+    /** Whether this app handles `op` (after `ready`; an op of the server's is always passed on). */
+    can,
     call(op, args) {
-      return ready.then(() => new Promise(resolve => {
-        const id = next++
-        pending.set(id, resolve)
-        port.postMessage({ id, op, args: args || {} })
-      }))
+      return ready.then(() => !can(op)
+        ? { ok: false, error: { code: 'UNKNOWN_OP', message: 'この画面の操作は、この ACB ではまだ使えません' } }
+        : new Promise(resolve => {
+          const id = next++
+          pending.set(id, resolve)
+          port.postMessage({ id, op, args: args || {} })
+        }))
     },
   }
 })()

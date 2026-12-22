@@ -38,12 +38,14 @@ import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hand
 import type { WorkSource } from '../../../shared/core/works'
 import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 import type { Member } from '../access'
-import { ok, type Outcome } from '../outcome'
+import { ok, type Outcome, type Refusal } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { HandedFields } from './handed'
 import { createComputeLine } from './compute-line'
 import { createRecordsTools, type RecordsToolsDeps } from './records-tools'
+import { createMailTools, type MailToolsDeps } from './mail-tools'
 import type { ZodType } from 'zod'
+import { logCode, logId, safeLog, type SafeLog } from '../../lib/error-log'
 import { refused, unknownOp, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
@@ -60,13 +62,23 @@ export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
     stop(member: Member, workId: string): Outcome<WorkView>
     followUp(member: Member, workId: string, body: unknown): Promise<Outcome<WorkView>>
   }
+  /**
+   * The C4 gate (services/plugins/plugin-ai-tools.ts `allowsConnectorRole`): null when the member's AI may read with `role`
+   * now — always outside a run of a business plugin's step, inside one only when the step declares it; else the gate's
+   * own refusal (`NOT_IN_STEP`).
+   */
+  runRoleRefusal(member: Member, runId: string | null, role: string, conversationId: string | null): Promise<Refusal | null>
+  /** メールを読む for the member's AI (mail-tools.ts): the reader, a record's counterparts, the server's clock. */
+  mail: MailToolsDeps<Member>
+  /** Where the trace of the AI's calls goes (the server's log by default; never an argument or an answer). */
+  log?: SafeLog
 }
 
 /**
  * Where a 任せた仕事 asked through each entrance was asked from (shared/core/works.ts `WORK_SOURCES`): the door's to set,
  * never the operation's. null: that entrance makes no draft (its source is not one a work can keep yet).
  */
-const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge: null, phone: 'phone' }
+const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge: null, phone: 'phone', ai: null }
 
 /**
  * Who is acting: the person themself. An AI acting for them (the consultation AI, the AI of a plugin's step, the
@@ -76,12 +88,23 @@ const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge:
 type Who = { kind: 'human' }
 const HUMAN: Who = { kind: 'human' }
 /**
+ * The member's AI, as its record token says (routes/record-ai-auth.ts): which agent, in which conversation, bound to
+ * which run (null: a consultation's turn). The token, never the request body, is where these come from.
+ */
+export interface AiWho { kind: 'ai'; agent: string; conversationId: string | null; runId: string | null }
+/**
  * Who came, through which entrance, as what: all an entrance hands the door. One call is one request and one answer:
  * a run that streams progress or waits for a person's press sits beside the door, never inside it.
  */
 type Caller =
   | { surface: 'bridge'; member: Member; who: Who; plugin: { id: string; version: string } }
   | { surface: 'phone'; member: Member; who: Who }
+  /**
+   * The member's AI. `now`: its entrance's own reading of the token as it is now (revoked, its run fenced or stopped, the
+   * member removed → null; demoted → the member with the role they have now), asked after the door's last await and
+   * again right before the answer leaves.
+   */
+  | { surface: 'ai'; member: Member; who: AiWho; now: () => Member | null }
 /** Each source's tools for one call; null: the caller has no scope in that source (the one refusal). */
 type SourceTools = { [S in keyof ToolsOf]: ToolsOf[S] | null }
 
@@ -89,15 +112,19 @@ type SourceTools = { [S in keyof ToolsOf]: ToolsOf[S] | null }
 function runWith<S extends OperationSource, K extends KindOf<S>>(op: Operation<S, K, ZodType>, tools: ToolsOf[S], input: unknown) {
   return op.run(tools[op.kind], input)
 }
+/** The same person of the same company (the role may have changed meanwhile). */
+const sameMember = (asked: Member, now: Member | null): now is Member => now !== null && now.companyId === asked.companyId && now.userId === asked.userId
 const unreachable = (x: never): never => { throw new Error(`unknown source: ${String((x as { source?: unknown }).source)}`) }
 
 
-export function createOperationsDoor(deps: OperationsDoorDeps) {
+export function createOperationsDoor(deps: OperationsDoorDeps, operations: readonly AnyOperation[] = OPERATIONS) {
+  // Asked only on the AI's calls (an entrance that is refused asks nothing of the deps).
+  const log = (): SafeLog => deps.log ?? safeLog
   // One line for the door's 業務の関数 (compute-line.ts): the server builds one door.
   const withLine: RecordsToolsDeps = { ...deps, line: createComputeLine() }
   /** The listed operation an entrance may call by this name, else null. */
   const listedFor = (surface: Surface, name: string): AnyOperation | null =>
-    OPERATIONS.find(o => o.name === name && (o.surfaces as readonly Surface[]).includes(surface)) ?? null
+    operations.find(o => o.name === name && (o.surfaces as readonly Surface[]).includes(surface)) ?? null
 
   /**
    * The records a plugin's screen is granted now: the package the frame runs, when the company grants it a bridge now;
@@ -145,13 +172,14 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
   function scopeOf(caller: Caller, grant: { records: Grant | null }, op: AnyOperation): Scope | null {
     const g = grant.records
     if (g !== null && (!g.speaks(op) || !deps.listedNow(caller.member.companyId, g.id, g.version, g.fingerprint))) return null
-    const member = deps.memberNow(caller.member.companyId, caller.member.userId)
-    if (!member) return null
+    // The AI's entrance reads its token again (a member gone, a token revoked, a run fenced or stopped); the others, the membership.
+    const member = caller.surface === 'ai' ? caller.now() : deps.memberNow(caller.member.companyId, caller.member.userId)
+    if (!member || !sameMember(caller.member, member)) return null
     return { member, records: grant.records, workSource: WORK_SOURCE_OF[caller.surface] }
   }
 
   /** The records tools for this caller, with the way to ask the same grant again after an await (records-tools.ts). */
-  function recordsTools({ member: asked, who }: Caller, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute'> {
+  function recordsTools({ member: asked, who }: Extract<Caller, { surface: 'bridge' }>, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute'> & { runs: ToolsOf['runs'] | null } {
     return createRecordsTools(withLine, { asked, who, member, plugin, grantedAgain: () => granted(asked, plugin.id, plugin.version) })
   }
 
@@ -183,6 +211,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       case 'records': if (tools.records === null) return refused(); ran = runWith(op, tools.records, input); break
       case 'compute': if (tools.compute === null) return refused(); ran = runWith(op, tools.compute, input); break
       case 'works': if (tools.works === null) return refused(); ran = runWith(op, tools.works, input); break
+      case 'runs': if (tools.runs === null) return refused(); ran = runWith(op, tools.runs, input); break
+      case 'mail': if (tools.mail === null) return refused(); ran = runWith(op, tools.mail, input); break
       default: return unreachable(op)
     }
     const r = ran instanceof Promise ? await ran : ran
@@ -195,7 +225,41 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
    * synchronous stretch as its read check (no await in between: records.ts `detailNow`); a write's tool asks
    * everything again after its last await.
    */
+  /**
+   * What the member's AI may call, before anything is read: a read that names its connector role, and that role allowed
+   * now by the step gate (awaited). Anything else open to `ai` is refused — a write waits until the gate can judge it.
+   */
+  async function aiMay(caller: Extract<Caller, { surface: 'ai' }>, op: AnyOperation): Promise<Outcome<true>> {
+    if (op.kind !== 'read' || !op.role) return refused()
+    return (await deps.runRoleRefusal(caller.member, caller.who.runId, op.role, caller.who.conversationId)) ?? ok(true)
+  }
+
+  /** The AI's call, traced once whatever its outcome: who, which AI and run, which operation — never its arguments or answer. */
+  async function callAi(caller: Extract<Caller, { surface: 'ai' }>, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+    // The operation's name only when it is one of the list: the name comes from the AI, which outside text may steer.
+    const fields = {
+      op: logCode(listedFor('ai', name)?.name ?? 'unlisted'), company: logId(caller.member.companyId), user: logId(caller.member.userId),
+      agent: logCode(caller.who.agent), conversation: logId(caller.who.conversationId), run: logId(caller.who.runId),
+    }
+    let outcome: Outcome<{ status: 200 | 202; value: unknown }>
+    try {
+      outcome = await callOnce(caller, name, args)
+      // Right before the answer leaves: the token as it is now, for the same member (taken away meanwhile → nothing leaves).
+      if (outcome.ok && !sameMember(caller.member, caller.now())) outcome = refused()
+    } catch (err) {
+      log().warn('door', 'ai call failed', fields)
+      throw err
+    }
+    const code = outcome.ok ? 'ok' : (outcome.body as { code?: unknown } | undefined)?.code
+    log().info('door', 'ai call', { ...fields, outcome: logCode(typeof code === 'string' ? code : 'refused') })
+    return outcome
+  }
+
   async function call(caller: Caller, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+    return caller.surface === 'ai' ? callAi(caller, name, args) : callOnce(caller, name, args)
+  }
+
+  async function callOnce(caller: Caller, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
     const op = listedFor(caller.surface, name)
     if (caller.surface === 'bridge') {
       // Told apart, for a screen's author: only what the call itself shows, before the grant or a record is looked at.
@@ -205,13 +269,20 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     }
     const parsed = op?.input.safeParse(args)
     if (!op || !parsed?.success) return refused()
+    if (caller.surface === 'ai') {
+      const may = await aiMay(caller, op)
+      if (!may.ok) return may
+    }
     const grant = await grantOf(caller)
     // From here to the operation's first read, nothing is awaited (`run` calls it before its own first await).
     const scope = grant && scopeOf(caller, grant, op)
     if (!scope) return refused()
     return run(op, parsed.data, {
-      ...(scope.records ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null }),
+      // Only a plugin's screen holds a grant of records (the AI's are its operations' own sources).
+      ...(scope.records && caller.surface === 'bridge' ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null, runs: null }),
       works: worksTools(scope.member, scope.workSource),
+      // The member's own mail, for their AI only (a screen gets it when a plugin can declare it: design §4-1).
+      mail: caller.surface === 'ai' ? { read: createMailTools(deps.mail, scope.member) } : null,
     })
   }
 
@@ -228,6 +299,13 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
      */
     phone(asked: Member, req: { op: string; args: unknown }) {
       return call({ surface: 'phone', member: asked, who: HUMAN }, req.op, req.args ?? {})
+    },
+    /**
+     * The member's AI (its record token: routes/record-ai-auth.ts): `who` and `now` from the token, never the body. No
+     * grant gives it a plugin's records; what it reads is its operations' own sources, as the member.
+     */
+    ai(asked: Member, req: { who: AiWho; now: () => Member | null; op: string; args?: unknown }) {
+      return call({ surface: 'ai', member: asked, who: req.who, now: req.now }, req.op, req.args ?? {})
     },
   }
 }

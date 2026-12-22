@@ -61,10 +61,17 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
     return readableRows(recordReader(member, handle.scopes.listWithRules()), member, handle.records, rows)[0]?.type ?? null
   }
 
+  async function roleAllowed(member: Member, runId: string | null, role: string, conversationId: string | null = null): Promise<boolean> {
+    const step = await stepNow(member, { runId, conversationId })
+    return step === null || (step !== false && stepAllowsConnectorRole(step, role))
+  }
+
   return {
-    async allowsConnectorRole(member: Member, runId: string | null, role: string, conversationId: string | null = null): Promise<boolean> {
-      const step = await stepNow(member, { runId, conversationId })
-      return step === null || (step !== false && stepAllowsConnectorRole(step, role))
+    allowsConnectorRole: roleAllowed,
+
+    /** The same, as the gate's one answer (`NOT_IN_STEP`) or null: for a caller that hands the refusal on (the operations' door). */
+    async connectorRoleRefusal(member: Member, runId: string | null, role: string, conversationId: string | null = null): Promise<Refusal | null> {
+      return (await roleAllowed(member, runId, role, conversationId)) ? null : notInStep()
     },
 
     /**

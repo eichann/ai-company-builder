@@ -118,6 +118,16 @@ export function droppedRecordsContext(summaries: ReadonlyArray<string | null>): 
   ].join('\n')
 }
 
+/**
+ * The topic's line of a turn, only for a record the member reads now (`readable`, with the turn's token): a topic whose
+ * record was taken from them since the consultation began (or a やること they no longer read) is not named to the AI.
+ */
+export async function readableTopicInstructions(recordId: string | undefined, readable: (id: string) => Promise<boolean>): Promise<string> {
+  if (!recordId || !TOPIC_RECORD_RE.test(recordId)) return ''
+  const reads = await readable(recordId).catch(() => false)
+  return reads ? recordTopicInstructions(recordId) : ''
+}
+
 /** What the AI is told each turn in a consultation about a record that is not a やること (a task's own line is taskTopicInstructions). */
 export function recordTopicInstructions(recordId: string): string {
   return `\n\n【この相談の主題】この相談は記録 ${recordId} についての相談です。中身や最新の状態が要るときは records_get で読んでください。`

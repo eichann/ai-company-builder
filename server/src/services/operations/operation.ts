@@ -22,12 +22,15 @@ import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { WorkInput } from '../../../shared/core/works'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
+import type { PluginStepProcedurePin } from '../../../shared/core/plugins'
+import type { ConnectorRole } from '../../../shared/core/connector-roles'
+import type { DoorMailMessages, DoorMailThread } from '../../../shared/types/door-mail'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
  * which entrance a call came through is the door's, never the operation's (tests/unit/door-paths.test.ts).
  */
-export const SURFACES = ['bridge', 'phone'] as const
+export const SURFACES = ['bridge', 'phone', 'ai'] as const
 export type Surface = typeof SURFACES[number]
 /**
  * The entrances where a call is a person's own press on ACB's own screen, with their session: the phone page. Not a
@@ -100,6 +103,34 @@ export interface WorkActionTools {
   followUp(workId: string, body: { version: number; note: string }): Promise<Outcome<WorkView>>
 }
 
+// A business plugin's `start: person` steps (services/plugins/plugin-steps.ts) as runs its screen starts and follows (runs-tools.ts):
+// only the screen's own plugin's steps, on a record of the scope the person reads now. The run itself is the person's
+// consultation on their PC (their app holds it); the door decides only that it may start, and whose runs a screen sees.
+export interface RunStartTools {
+  /** Start (pin) the screen's own plugin's `start: person` step on a record of the scope, as the person: what the app needs to open the consultation. */
+  start(recordId: string, step: string): Promise<Outcome<RunStartAnswer>>
+}
+export interface RunReadTools {
+  /** The person's own consultations of the screen's own plugin's steps on a record of the scope, newest first. */
+  list(recordId: string): Outcome<{ runs: Array<{ conversationId: string; step: string }> }>
+}
+/** What a run's start answers the app with (never a screen: the app turns it into the run contract's `{ runId, reused }`). */
+export interface RunStartAnswer {
+  step: { name: string; label: string; procedure: string; connectorRoles: string[]; deliverableFolder?: string }
+  pin: PluginStepProcedurePin
+}
+
+/**
+ * The member's own mail with the counterparts of one record they read now (design 「共通の口」 12/22 §4-2), with their
+ * own permission at the mail connector. Never the whole mailbox: no counterpart address, nothing is read.
+ */
+export interface MailReadTools {
+  /** Received and sent messages with the record's counterparts in the last `days` days, header facts only. */
+  messages(body: { recordId: string; days: number; cursor?: string }): Promise<Outcome<DoorMailMessages>>
+  /** One conversation's messages with the record's counterparts in From, To or Cc, with their text. */
+  thread(body: { recordId: string; threadId: string }): Promise<Outcome<DoorMailThread>>
+}
+
 /**
  * Each source's tools, by kind — the registry the door dispatches on (by source, then kind; nothing else). A source
  * without a kind's tools has no operation of that kind. A new source (the company folder's files, a connected
@@ -110,6 +141,9 @@ export interface ToolsOf {
   /** The plugin's 業務の関数, the door's own (it computes; it changes nothing of the records it reads). */
   compute: { compute: ComputeTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
+  /** A business plugin's person steps as runs (runs-tools.ts), on the records grant. */
+  runs: { read: RunReadTools; 'declared-action': RunStartTools }
+  mail: { read: MailReadTools }
 }
 export type OperationSource = keyof ToolsOf
 export type KindOf<S extends OperationSource> = keyof ToolsOf[S] & OperationKind
@@ -123,12 +157,18 @@ export type UnlistedKinds = OnlyNever<Exclude<KindsWithTools, OperationKind>>
 export type KindsWithoutTools = OnlyNever<Exclude<OperationKind, KindsWithTools>>
 
 /**
+ * `role`: the connector role an operation reads with (`mail.read`…, shared/core/connector-roles.ts). The door asks it of
+ * the member's AI: inside a run of a business plugin's step only when the step declares the role (the C4 gate). An
+ * operation open to the AI (`ai`) must name one, and be a read: the door refuses any other there (design 「共通の口」 12/22 §3).
+ *
  * The entrances that may call an operation. One that counts as the person's own press says so (`press: 'person'`) and is
  * open to the press entrances alone (PRESS_SURFACES); any other may be open to any entrance.
  */
 export type OperationSurfaces =
-  | { press?: undefined; surfaces: readonly Surface[] }
-  | { press: 'person'; surfaces: readonly PressSurface[] }
+  | { press?: undefined; surfaces: readonly Exclude<Surface, 'ai'>[]; role?: `${ConnectorRole}.read` }
+  /** Open to the member's AI: it names the connector role it reads with (the door also refuses any kind but a read there). */
+  | { press?: undefined; surfaces: readonly Surface[]; role: `${ConnectorRole}.read` }
+  | { press: 'person'; surfaces: readonly PressSurface[]; role?: never }
 
 export type Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType, A = unknown> = OperationSurfaces & {
   /** The contract's name: once released, never removed and never given another meaning. */
