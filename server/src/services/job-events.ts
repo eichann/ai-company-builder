@@ -1,6 +1,6 @@
 /**
- * Event-triggered jobs (出来事で動く定期の仕事, stage 4a, `.claude/rules/jobs.md` "Event-triggered jobs"; owner memo
- * 「出来事で動く定期の仕事」 §3 / §10 / §11 / §12). **No AI here**: an event makes an occurrence, and the server's runner
+ * Event-triggered jobs (出来事で動く自動の仕事, stage 4a, `.claude/rules/jobs.md` "Event-triggered jobs"; owner memo
+ * 「出来事で動く自動の仕事」 §3 / §10 / §11 / §12). **No AI here**: an event makes an occurrence, and the server's runner
  * makes its やること (services/job-occurrences.ts) as for a time slot.
  *
  * - **The scan** (`scan`, run by the clock inside `makeOccurrences`): each approved, active, accepted event job reads,
@@ -54,7 +54,7 @@ const DROPPED_ROWS_CHECKED = 5000
 /**
  * How long a chain stays stopped before its one reminder (jobs.md "A stopped chain"): 3 days. A stop on a Friday evening
  * comes back on Monday evening — after a weekend nobody reads the bell, not before — and a daily chain has not been
- * silently off for a whole week. One reminder only: after it the stop stays shown in 「定期の仕事」 as before.
+ * silently off for a whole week. One reminder only: after it the stop stays shown in 「自動の仕事」 as before.
  */
 export const CHAIN_STOP_REMIND_AFTER_MS = 3 * 24 * 60 * 60_000
 
@@ -312,7 +312,7 @@ export function createJobEvents(deps: JobEventDeps) {
 
   /**
    * The clock's part for one company (`makeOccurrences`): the event occurrences of every event job, bounded per tick.
-   * `stopped`: the company's 「定期の仕事をすべて止める」. The number made; `told` gets who was told.
+   * `stopped`: the company's 「自動の仕事をすべて止める」. The number made; `told` gets who was told.
    */
   function scan(handle: CompanyData, stopped: boolean, told: Set<string>): number {
     const companyId = handle.companyId

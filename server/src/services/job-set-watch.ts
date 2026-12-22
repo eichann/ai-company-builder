@@ -379,7 +379,7 @@ export function setWatchTaskInput(handle: CompanyData, definition: JobDefinition
     ...(summary ? { summary } : {}),
     personalOwner: definition.actingUser, fields: { assignee: definition.actingUser, due: companyNow(Date.parse(madeAt), occ.timeZone).slice(0, 10) },
     links: { meeting: [meetingId] },
-    actor: { ...JOB_ACTOR, runId }, note: '定期の仕事から作りました', quiet: true,
+    actor: { ...JOB_ACTOR, runId }, note: '自動の仕事から作りました', quiet: true,
   }
 }
 

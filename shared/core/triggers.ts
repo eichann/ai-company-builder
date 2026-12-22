@@ -32,7 +32,7 @@ export type JobTimeTrigger =
   | { every: 'month'; day: number | 'last'; at: string; ifHoliday: 'as_is' | 'before' | 'after' }
 
 /**
- * Schema 2 (stage 4a of event-triggered jobs, owner memo 「出来事で動く定期の仕事」 §3-11 / §10-9): **one watched record**
+ * Schema 2 (stage 4a of event-triggered jobs, owner memo 「出来事で動く自動の仕事」 §3-11 / §10-9): **one watched record**
  * entered state `to` (from `from` when given; only a real change: the state before and after differ).
  *
  * - **What is watched** (owner decision 2026-11-18, after a Codex review — else 「自分が担当のやることが完了したら」 fires on

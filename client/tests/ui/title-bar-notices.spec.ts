@@ -79,7 +79,7 @@ test('a stopped job waits until it is done: opening it is not enough, ［済ん�
   await openInbox(page)
   const row = waiting(page).locator('[data-inbox-row="notice:n-stop"]')
   await expect(row).toContainText('うまくできませんでした')
-  await row.getByRole('button', { name: /定期の仕事/ }).click()
+  await row.getByRole('button', { name: /自動の仕事/ }).click()
   await expect(page.locator('#read')).toHaveText('')
   await expect(button(page)).toHaveAccessibleName('受け箱：新着 1 件・あなた待ち 2 件 (⌘J)')
   // 「すべて確認した」 never takes it.

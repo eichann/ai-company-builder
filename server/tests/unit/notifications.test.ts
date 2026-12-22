@@ -597,12 +597,12 @@ describe('a task the member\'s reply finished (owner FB #19)', () => {
 describe('a job_failed notice says why the run came back', () => {
   const occ = (outcomeCode: string | null) => ({ name: '週の報告', dueSlot: '2026-11-16T09:00', outcomeCode })
   it('names the reason the run reached; the task refusals and an unknown code keep today’s sentence', () => {
-    expect(jobOccurrenceText('job_failed', occ('RUN_FAILED'))).toBe('定期の仕事「週の報告」の11月16日 09:00の回：AI がこの回を終えられなかったため、人が確かめる必要があります')
+    expect(jobOccurrenceText('job_failed', occ('RUN_FAILED'))).toBe('自動の仕事「週の報告」の11月16日 09:00の回：AI がこの回を終えられなかったため、人が確かめる必要があります')
     expect(jobOccurrenceText('job_failed', occ('TIME_LIMIT'))).toContain('承認された時間を過ぎたため AI を止めました')
     expect(jobOccurrenceText('job_failed', occ('PLACE_NOT_USABLE'))).toContain('置き先が使えなくなっていました')
-    expect(jobOccurrenceText('job_failed', occ('RECORDS_OFF'))).toBe('定期の仕事「週の報告」の11月16日 09:00の回：記録の機能がオフのため、やることを作れませんでした。管理者に確かめてください')
+    expect(jobOccurrenceText('job_failed', occ('RECORDS_OFF'))).toBe('自動の仕事「週の報告」の11月16日 09:00の回：記録の機能がオフのため、やることを作れませんでした。管理者に確かめてください')
     for (const code of ['TASK_NOT_CREATED', 'SOMETHING_LATER', 'toString', null]) {
-      expect(jobOccurrenceText('job_failed', occ(code))).toBe('定期の仕事「週の報告」の11月16日 09:00の回：やることを作れませんでした。管理者に確かめてください')
+      expect(jobOccurrenceText('job_failed', occ(code))).toBe('自動の仕事「週の報告」の11月16日 09:00の回：やることを作れませんでした。管理者に確かめてください')
     }
   })
 })

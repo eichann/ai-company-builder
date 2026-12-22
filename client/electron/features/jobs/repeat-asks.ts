@@ -1,6 +1,6 @@
 // 「毎週同じ時間にやりましょうか？」 (jobs.md "Member proposals" "Asking after repeats (PR D)"): this PC's count of the
 // company Skills the member's AI loaded, per member and company, and the one-time question the chat server adds to a turn.
-//   jobRepeatAsks:get   whether 「AI から定期の仕事を提案してもらう」 is on for the signed-in member in this company
+//   jobRepeatAsks:get   whether 「AI から自動の仕事を提案してもらう」 is on for the signed-in member in this company
 //   jobRepeatAsks:set   turn it on / off (off: nothing is counted or asked)
 //
 // Kept only here, in <userData>/job-repeat-asks.json (owner-only, atomic): Skill folder names and local dates — never a
