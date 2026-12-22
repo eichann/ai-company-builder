@@ -43,6 +43,7 @@ import type { PluginShelf } from '../plugins'
 import type { HandedFields } from './handed'
 import { createComputeLine } from './compute-line'
 import { createRecordsTools, type RecordsToolsDeps } from './records-tools'
+import { createMailTools, type MailToolsDeps } from './mail-tools'
 import type { ZodType } from 'zod'
 import { logCode, logId, safeLog, type SafeLog } from '../../lib/error-log'
 import { refused, unknownOp, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
@@ -67,6 +68,8 @@ export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
    * own refusal (`NOT_IN_STEP`).
    */
   runRoleRefusal(member: Member, runId: string | null, role: string, conversationId: string | null): Promise<Refusal | null>
+  /** メールを読む for the member's AI (mail-tools.ts): the reader, a record's counterparts, the server's clock. */
+  mail: MailToolsDeps<Member>
   /** Where the trace of the AI's calls goes (the server's log by default; never an argument or an answer). */
   log?: SafeLog
 }
@@ -208,6 +211,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
       case 'records': if (tools.records === null) return refused(); ran = runWith(op, tools.records, input); break
       case 'compute': if (tools.compute === null) return refused(); ran = runWith(op, tools.compute, input); break
       case 'works': if (tools.works === null) return refused(); ran = runWith(op, tools.works, input); break
+      case 'mail': if (tools.mail === null) return refused(); ran = runWith(op, tools.mail, input); break
       default: return unreachable(op)
     }
     const r = ran instanceof Promise ? await ran : ran
@@ -276,6 +280,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
       // Only a plugin's screen holds a grant of records (the AI's are its operations' own sources).
       ...(scope.records && caller.surface === 'bridge' ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null }),
       works: worksTools(scope.member, scope.workSource),
+      // The member's own mail, for their AI only (a screen gets it when a plugin can declare it: design §4-1).
+      mail: caller.surface === 'ai' ? { read: createMailTools(deps.mail, scope.member) } : null,
     })
   }
 

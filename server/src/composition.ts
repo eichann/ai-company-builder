@@ -1081,6 +1081,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       // Lane C's step gate (built below; called only after construction): the C4 gate of a plugin step's run.
       runRoleRefusal: (member, runId, role, conversationId) => pluginsLane.pluginRunGate.connectorRoleRefusal(member, runId, role, conversationId),
+      // メールを読む for the member's AI (services/operations/mail-tools.ts): a record's counterparts as outbound mail reads them.
+      mail: {
+        reader: coreConnectors.roleProviders.mailReader,
+        contactsOf: (member, recordId) => pluginImport.recordContacts(member, recordId),
+        nowMs: () => shared.clock.nowMs(),
+      },
       act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
       requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
