@@ -30,7 +30,7 @@ export const CommandEmpty = React.forwardRef<React.ElementRef<typeof CommandPrim
 CommandEmpty.displayName = 'CommandEmpty'
 
 export const CommandGroup = React.forwardRef<React.ElementRef<typeof CommandPrimitive.Group>, React.ComponentPropsWithoutRef<typeof CommandPrimitive.Group>>(
-  ({ className, ...props }, ref) => <CommandPrimitive.Group ref={ref} className={cn('grid gap-1 text-foreground', className)} {...props} />,
+  ({ className, ...props }, ref) => <CommandPrimitive.Group ref={ref} className={cn('text-foreground', className)} {...props} />,
 )
 CommandGroup.displayName = 'CommandGroup'
 
