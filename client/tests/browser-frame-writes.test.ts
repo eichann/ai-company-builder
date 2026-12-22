@@ -538,6 +538,8 @@ interface WorkWorld {
   checks: unknown[]
   /** The server takes the person's press (`confirm: person`); absent: an app world without it. */
   press?: boolean
+  /** How many of the press's answers are lost before one arrives. */
+  pressLost?: number
   /** From this look at the page on (1-based), the page shows a password field (a sign-in page). */
   signInFrom?: number
   /** This PC's tool set (absent: main hands none, so `current`), and the set each operator step was started with. */
@@ -618,7 +620,12 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     } : {}),
     ...(w.press ? {
       async framePressRegister(_c: string, _r: string, body: { frame: number; fingerprint: string }) { w.calls.push(`framePressRegister ${body.frame}`); return { kind: 'ok', value: { press: 3, pressToken: PRESS_TOKEN, expiresAt: new Date(Date.now() + 600_000).toISOString() } } as BrowserLinesAnswer },
-      async framePress(_c: string, _r: string, press: number, body: { pressToken: string; fingerprint: string }) { w.calls.push(`framePress ${press} ${body.pressToken === PRESS_TOKEN}`); return { kind: 'ok', value: { press, expiresAt: '' } } as BrowserLinesAnswer },
+      async framePress(_c: string, _r: string, press: number, body: { pressToken: string; fingerprint: string }) {
+        w.calls.push(`framePress ${press} ${body.pressToken === PRESS_TOKEN}`)
+        // The first answers are lost when asked: the press is sent again (the server answers the same press the same).
+        if ((w.pressLost ?? 0) > 0) { w.pressLost!--; return { kind: 'no-answer' } as BrowserLinesAnswer }
+        return { kind: 'ok', value: { press, expiresAt: '' } } as BrowserLinesAnswer
+      },
     } : {}),
     async framePermit(_c: string, _r: string, body: { frame: number; check?: unknown; press?: unknown }) { w.calls.push(`framePermit${body.press ? ` press=${JSON.stringify(body.press).includes('"seq":3')}` : ''}`); w.checks.push(body.check ?? null); w.onPermit?.(hooks); return { kind: 'ok', value: { write: ++permits, frame: body.frame, permittedAt: new Date((w.now ?? Date.now)()).toISOString(), validMs: 5000 } } as BrowserLinesAnswer },
     // Another run than this task's (the write ledger: an earlier request's write) is named in the call.
@@ -1961,7 +1968,7 @@ test('a permit refused because the run has no promise ends the run: the next wri
 test('a write the person sends from ACB: the start says it knows the press only after the refusal; the card shows the rows, only the card\'s press for its registration sends; the one-time value never leaves the wiring', async () => {
   const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {} }
   const { w, wiring, tool } = workWorld({
-    promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN],
+    promise: true, press: true, pressLost: 2, answers: [CLICK_SAVE, DONE_PLAIN],
     frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND(PERSON_FRAME as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
   })
   const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
@@ -1976,7 +1983,7 @@ test('a write the person sends from ACB: the start says it knows the press only 
   const pressed = await wiring.press(COMPANY, FRAME_RUN, 3, true)
   assert.equal(pressed?.ok, true)
   const said = await words
-  assert.ok(w.calls.includes('framePress 3 true'))
+  assert.equal(w.calls.filter(c => c === 'framePress 3 true').length, 3, 'two lost answers, then taken')
   assert.ok(w.calls.includes('framePermit press=true'))
   assert.deepEqual(w.site.requests.length, 1)
   for (const [where, value] of [['words', said], ['card', wiring.card(COMPANY, FRAME_RUN)], ['pressed view', pressed]] as const) {

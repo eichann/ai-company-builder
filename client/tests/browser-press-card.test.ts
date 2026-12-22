@@ -38,7 +38,7 @@ function held(sent: string[], body: string, onReady?: () => void): HeldPageWrite
   return h
 }
 
-function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[] } = {}) {
+function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean } = {}) {
   const permits: Array<{ press?: { seq: number; fingerprint: string } }> = []
   const api: FrameWritesApi = {
     async framePermit(_c, _r, body) {
@@ -49,7 +49,7 @@ function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswe
   }
   const writer = createFrameWriter({
     companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: () => true, stepsSoFar: () => 0,
-    promise: () => ({
+    promise: () => (o.noPromise ? null : {
       state: () => browserPromiseState({ values: [{ digest: digest('コピー用紙'), source: 'person' }], binds: [{ frame: 1, field: 'item', digest: digest('コピー用紙') }], decisions: [] }, []),
       digest, ask: async () => 'denied',
     }),
@@ -91,6 +91,34 @@ test('an app without the press refuses the write (never sends it unpressed)', as
   const { writer, permits } = world({ press: null })
   assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
   assert.deepEqual([permits.length, sent.length], [0, 0])
+  assert.deepEqual(writer.records().map(r => r.why), ['no-permit'])
+})
+
+test('without the run\'s promise (nothing checked that every field is explained) the write is refused before any card', async () => {
+  let asks = 0
+  const sent: string[] = []
+  const { writer, permits } = world({ noPromise: true, press: { sha256Hex: sha, ask: async () => { asks++; return { kind: 'pressed', seq: 1 } } } })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.deepEqual([asks, permits.length, sent.length], [0, 0, 0])
+})
+
+test('a value the card cannot show as sent (nested JSON, a character that hides or turns text) is refused, never pressed; an open address part is shown', async () => {
+  const shapeOf = (body: string, type = FORM, path = '/orders/submit') => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}${path}`, host: HOST, contentType: type, body: text(body) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  assert.equal(pressCardItems(ORDER, shapeOf('{"item":"コピー用紙","price":{"amount":1}}', 'application/json')), null)
+  assert.equal(pressCardItems(ORDER, shapeOf(`item=x&price=${encodeURIComponent('\u202e0021')}`)), null)
+  assert.equal(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('a\u200bb')}`)), null)
+  assert.deepEqual(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('1行目\n2行目')}`))?.[1], { label: '備考', value: '1行目\n2行目', byAi: true })
+  const open = { ...ORDER, path: '/orders/{n}/submit' }
+  assert.deepEqual(pressCardItems(open, shapeOf('item=x', FORM, '/orders/42/submit'))?.[0], { label: CW.pressTarget, value: '42', byAi: true })
+  let asks = 0
+  const sent: string[] = []
+  const { writer } = world({ press: { sha256Hex: sha, ask: async () => { asks++; return { kind: 'pressed', seq: 1 } } } })
+  assert.equal((await writer.hold(held(sent, `${BODY.replace('price=12000', `price=${encodeURIComponent('\u202e0021')}`)}`))).kind, 'fail')
+  assert.deepEqual([asks, sent.length], [0, 0])
 })
 
 test('pressed: the permit names the press and the fingerprint of the very write held — made again, never reused', async () => {

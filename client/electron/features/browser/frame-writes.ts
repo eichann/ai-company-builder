@@ -309,13 +309,16 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
     if (frame.confirm === 'person') {
       const fingerprint = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d)) : null
-      if (!pressPort || fingerprint === null) {
-        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: pressPort ? 'unreadable' : 'no-permit' }, 'refused')
+      const items = pressCardItems(frame, shape)
+      // Without the run's promise nothing checked that every field is explained (the card would leave some out): refused,
+      // as is a value the card cannot show as it is sent.
+      if (!pressPort || !promise || fingerprint === null || items === null) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: pressPort && promise ? 'unreadable' : 'no-permit' }, 'refused')
         return fail
       }
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, line, items: pressCardItems(frame, shape), verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
+      const answer = await pressPort.ask({ frame: frame.frame, line, items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()

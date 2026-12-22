@@ -244,19 +244,34 @@ export function pressMoneyText(value: string): string {
 }
 
 /**
- * What the person's card shows of a held write to a `confirm: person` frame: every body field it carries that is bound
- * or shown, in the order the page sent them, with the value as sent (several values joined; an empty one said so). Fixed
- * fields (the Skill's own) and the frameworks' anti-forgery fields are left out; a field nobody can explain never gets here
- * (the promise refused it first).
+ * A value the card could not show as it is sent: a nested JSON value (read as `\u0000`) or a character that is invisible
+ * or turns text around (control, zero-width, bidirectional). A line break and a tab are shown as they are.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'bind' | 'show' | 'money'>, shape: HeldWriteShape): PressCardItem[] {
+const PRESS_VALUE_BAD_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
+
+/**
+ * What the person's card shows of a held write to a `confirm: person` frame: the address's open parts (which record it
+ * writes to), then every body field it carries that is bound or shown, in the order the page sent them, with the value as
+ * sent (several values joined; an empty one said so). Fixed fields (the Skill's own) and the frameworks' anti-forgery
+ * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
+ * cannot be shown as it is sent (`PRESS_VALUE_BAD_RE`): such a write is refused, never pressed.
+ */
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'money'>, shape: HeldWriteShape): PressCardItem[] | null {
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
   const items: PressCardItem[] = []
+  const segments = browserPathSegments(shape.path)
+  for (const i of browserOpenSegments(frame.path)) {
+    let seg = segments[i] ?? ''
+    try { seg = decodeURIComponent(seg) } catch { /* shown as sent */ }
+    if (PRESS_VALUE_BAD_RE.test(seg)) return null
+    items.push({ label: BROWSER_WORK_CARD_WORDS.pressTarget, value: seg, byAi: true })
+  }
   for (const [k, values] of shape.fields) {
     const bound = own(frame.bind, k)
     if (!bound && !own(frame.show, k)) continue
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
+    if (values.some(v => PRESS_VALUE_BAD_RE.test(v))) return null
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
     items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound })
   }
@@ -715,7 +730,7 @@ export const WORK_WRITE_WHY_WORDS = {
   'stopped-before-send': '送る直前の確かめで止めました（送っていません）',
   'outside-promise': 'この作業で約束した値と違う書き込みでした（送っていません）',
   'not-allowed': '約束にない書き込みを、本人が「書かない」と答えました（送っていません）',
-  'not-pressed': '人が ACB で押して送る書き込みを、本人が押しませんでした（送っていません）',
+  'not-pressed': '人が ACB で押して送る書き込みを、本人が［やめる］を押したか、押す時間が過ぎました（送っていません）',
 } as const
 export type WorkWriteWhy = keyof typeof WORK_WRITE_WHY_WORDS
 
@@ -987,13 +1002,14 @@ export const BROWSER_WORK_CARD_WORDS = {
   askGone: '答えを受け取れませんでした（作業が終わったか、時間が過ぎました）。',
   /** The person's card before a write they send from ACB (`confirm: person`). */
   pressHeadline: (verb: string) => `この中身で${verb}前に、確かめてください。押すまで送りません。`,
-  pressByAi: 'AI が入れた値',
+  pressByAi: 'あなたが入れた値ではありません',
+  pressTarget: '書く先',
   pressEmpty: '（空）',
-  pressConfirmTitle: (verb: string) => `この中身で${verb}？`,
+  pressConfirmTitle: (verb: string) => `この中身で［${verb}］を押しますか？`,
   pressConfirmBody: '押すと、この中身のままサイトに送ります。送ったあとは、ACB からは取り消せません。',
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
-  pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。',
+  pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',
   unknown: '分からない書き込みがあります。もう一度は送りません。下の「手でやること」を見て、サイトの画面で確かめてください。',
   /** After a stop's fixed reason: what the card then shows (nothing sent at all, or the sent and not sent apart). */
   stoppedNothingSent: 'サイトには何も書いていません。',
