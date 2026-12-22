@@ -16,7 +16,7 @@
  */
 import {
   offeringOnly,
-  BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
@@ -163,6 +163,10 @@ const GATE: Record<PluginBridgeOp, Handler> = {
       const detail = recordOf(ctx, recordId)
       if (!detail) return refused()
       target = detail.record.id
+      // A change of a field the screen is not handed is refused before anything (door.ts: its answers would tell the value).
+      const asked = isObj(input) ? input.fields : undefined
+      const fields = ctx.fieldsOf(detail.record.type)
+      if (isObj(asked) && fields !== null && !Object.keys(asked).every(f => fields.has(f))) return refused()
     }
     const r = await ctx.world.requestApproval(ctx.member, ctx.actor, ctx.pluginId, target, operation, input ?? {})
     if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
@@ -298,8 +302,12 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
   let viewer = opts.viewer ?? world.data.viewer
 
   /** One server op as the gate answers it (the shape server/src/services/operations/door.ts `bridge` returns). */
-  async function call(op: PluginBridgeOp, args: Record<string, unknown>): Promise<Answer> {
+  async function call(name: string, given: Record<string, unknown>): Promise<Answer> {
     // What the call alone shows is told first (door.ts).
+    const op = PLUGIN_BRIDGE_OPS.find(o => o === name)
+    if (!op) return { ok: false, kind: 'bad-request', body: { error: 'unknown op', code: BRIDGE_ERROR.unknownOp } }
+    // As the server reads it: what JSON carried.
+    const args = JSON.parse(JSON.stringify(given)) as Record<string, unknown>
     const problem = bridgeArgsProblem(op, args)
     if (problem) return { ok: false, ...bridgeArgsRefusal(problem) }
     // An op newer than the screen's bridge version is not its to call (door.ts).
@@ -319,7 +327,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
       return envelope.id === null ? null : { id: envelope.id, ok: false, error: { code: envelope.code, message: envelope.message } }
     }
     const c = envelope.call
-    if (c.op === 'ui.open') {
+    if (c.to === 'app') {
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }
     }

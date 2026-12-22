@@ -93,3 +93,22 @@ test('下見の画面の枠は、表がはみ出さない幅（800px 以上）�
   const width = await page.locator('#frame').evaluate(e => e.getBoundingClientRect().width)
   expect(width).toBeGreaterThanOrEqual(FRAME_MIN_WIDTH)
 })
+
+test('送る途中で変わってしまう値は、下見でもアプリと同じに断る', async ({ kit, page }) => {
+  await page.addInitScript(() => addEventListener('message', e => { if (e.ports[0]) (window as unknown as { port: MessagePort }).port = e.ports[0] }))
+  const frame = await kit.open(slots[0].id)
+  await kit.settle()
+  const answers = await frame.locator('body').evaluate(async () => {
+    const { port } = window as unknown as { port: MessagePort }
+    const looped: unknown[] = []
+    looped.push(looped)
+    const send = (id: string, op: string, args: unknown) => new Promise<unknown>(resolve => {
+      port.addEventListener('message', e => { if (e.data.id === id) resolve(e.data.error?.message ?? 'ok') })
+      port.postMessage({ id, op, args })
+    })
+    const ask = (id: string, limit: unknown) => send(id, 'records.query', { limit })
+    return Promise.all([ask('v1', NaN), ask('v2', undefined), ask('v3', new Date(0)), ask('v4', new Array(2)), ask('v5', Object.assign([1], { note: 'x' })), ask('v6', looped), ask('v7', 1), send('v8', 'records.query', undefined)])
+  })
+  // The last two are carried — no arguments at all is a call with none — and the server's table answers them (no type was given).
+  expect(answers).toEqual([...Array.from({ length: 6 }, () => 'args must be JSON'), 'type', 'type'])
+})

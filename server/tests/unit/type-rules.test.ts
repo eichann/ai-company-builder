@@ -9,7 +9,7 @@ import { validatePluginPackage } from '../../shared/core/plugins'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { compareTypeDefinitions, parseTypeFile, storedTypeDefinition, type TypeDefinition } from '../../shared/core/record-types'
 import { SOURCE_FIELD_NAMES } from '../../src/services/source-fields'
-import { HIDDEN_FROM_SOME, loosenedRules, okByLabel, okNeededBy, ruleRefusal, rulesBrokenBy, rulesUnmetBy, unmetRules } from '../../shared/core/type-rules'
+import { HIDDEN_FROM_SOME, RULES_NOT_SHOWN, loosenedRules, okByLabel, okNeededBy, ruleRefusal, shownRulesOnly, rulesBrokenBy, rulesUnmetBy, unmetRules } from '../../shared/core/type-rules'
 
 const RULES = `rules:
   checked_first:
@@ -223,6 +223,23 @@ describe('a rule that needs someone\'s OK (ok_by)', () => {
     expect(rulesUnmetBy(t, { probability: 'p10' }, { probability: 'p80' }, new Set(['high_needs_ok']))).toEqual([])
     expect(okByLabel('role:sales_manager', labels)).toBe('営業の責任者')
     expect(okByLabel('role:gone', labels)).toBe('担当の役割')
+  })
+
+  it('to a screen shown only some fields: an OK rule whose `when` reads a field not shown is left out for the one line; one on shown fields keeps its OK words', () => {
+    const t = typeOf(OK_RULE)
+    const labels = (role: string) => (role === 'sales_manager' ? '営業の責任者' : null)
+    const refused = ruleRefusal({ ...t, actions: {} }, rulesUnmetBy(t, { probability: 'p10' }, { probability: 'p80' }), {
+      gives: () => true, ai: false, okLabel: by => okByLabel(by, labels),
+    })
+    expect(refused.unmet.map(u => u.rule)).toEqual(['high_needs_ok'])
+    // 確度 not shown: neither the rule nor its OK nor who gives it is said — only that there are rules on fields not shown.
+    const hidden = shownRulesOnly(refused, t.rules, f => f !== 'probability')
+    expect(hidden).toMatchObject({ unmet: [], error: RULES_NOT_SHOWN })
+    expect(JSON.stringify(hidden)).not.toMatch(/営業の責任者|sales_manager|OK/)
+    // Every field of both rules shown: the refusal as the engine said it, its OK words too.
+    const shown = shownRulesOnly(refused, t.rules, f => ['probability', 'next_step'].includes(f))
+    expect(shown).toEqual(refused)
+    expect(shown.error).toBe('確度80%には、責任者の OK が要ります（営業の責任者の OK が要ります。いまはこの画面から頼めないので、営業の責任者の人に直してもらってください）')
   })
 
   it('taking ok_by away, or naming another, may stop less', () => {

@@ -17,8 +17,8 @@
 
 /**
  * The newest bridge version (`ui.bridge` in the declaration). Version 2 (design 「業務の操作の口をひとつに」 PR ③/④)
- * adds the ops of `PLUGIN_BRIDGE_V2_OPS`; a screen declaring `bridge: 2` is shown only by apps that speak it (an
- * older app cannot read its declaration and shows no screen, never one whose calls fail). A server answers
+ * adds the ops of `PLUGIN_BRIDGE_V2_OPS`; the app relays a call without looking at this number (an app from before that shows no screen of a
+ * version it does not know). A server answers
  * every version up to this one; an op only to a screen of its version or later. Version 3 adds `compute.run` (a
  * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts).
  *

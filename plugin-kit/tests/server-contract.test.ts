@@ -129,8 +129,12 @@ test('the kit fake hands the screen only what the plugin hands it, as the server
   const acted = await kit('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 3, args: { next_step: '契約書を送る' } })
   assert.ok(acted.ok)
   assert.deepEqual((acted.value.value as { entry: { changes: Array<{ field: string }> } }).entry.changes.map(c => c.field), ['next_step'])
-  // An approval request's answer names the request only (its card is the core's to show).
-  const asked = await real('approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 3, fields: { amount: 2 } } })
+  // An approval request's answer names the request only (its card is the core's to show); its field handed this time.
+  const withAmount = realGate({ bridge: { deal: { fields: [...(HANDS.bridge!.deal!.fields ?? []), 'amount'], create: null } } })
+  const seen = await withAmount('records.get', { recordId: 'deal-000001' })
+  assert.ok(seen.ok, JSON.stringify(seen))
+  const version = (seen.value.value as { record: { version: number } }).record.version
+  const asked = await withAmount('approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: version, fields: { amount: 2 } } })
   assert.ok(asked.ok, JSON.stringify(asked))
   assert.deepEqual(Object.keys((asked.value.value as { approval: object }).approval), ['id'])
   const got = await kit('records.get', { recordId: 'deal-000001' })

@@ -57,11 +57,17 @@ h2{font-size:13px;margin:12px 0 4px;color:#555}
 <script src="/__kit/host.js"></script>
 </body></html>`
 
+/** Stands for a value JSON does not carry (`HOST_JS` → `body`). */
+const NOT_CARRIED = 'acb-kit:not-carried'
+
 /** The host page's script: hand the frame its one port with the app's hello, forward each message to the fake bridge. */
 const HOST_JS = `(() => {
   const frame = document.getElementById('frame')
   let state = null, current = null, port = null
-  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
+  // What JSON would change on the way to the kit is marked, so the app's own reading refuses it here too.
+  const carried = v => v === null || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v) || (Array.isArray(v) && Object.keys(v).length === v.length) || Object.prototype.toString.call(v) === '[object Object]'
+  const marked = body => JSON.stringify(body, function (k) { return carried(this[k]) ? this[k] : '${NOT_CARRIED}' })
+  const post = async (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: marked(body) }).then(r => r.json())
   async function refreshLog() {
     const log = await fetch('/__kit/log').then(r => r.json())
     const el = document.getElementById('log')
@@ -78,7 +84,15 @@ const HOST_JS = `(() => {
     if (!current || !frame.contentWindow) return
     const ch = new MessageChannel()
     port = ch.port1
-    port.onmessage = async e => { const reply = await post('/__kit/bridge', { data: e.data }); if (reply) port.postMessage(reply); refreshLog() }
+    port.onmessage = async e => {
+      const data = e.data
+      // No arguments, written out: the app reads it as none.
+      if (data && typeof data === 'object' && data.args === undefined) delete data.args
+      // A value with a loop, or too much: answered as the app answers, never left waiting.
+      const reply = await post('/__kit/bridge', { data }).catch(() => ({ id: data?.id, ok: false, error: { code: 'BAD_REQUEST', message: 'args must be JSON' } }))
+      if (reply) ch.port1.postMessage(reply)
+      refreshLog()
+    }
     frame.contentWindow.postMessage(current.hello, '*', [ch.port2])
   })
   fetch('/__kit/state').then(r => r.json()).then(s => {
@@ -116,7 +130,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number }
   const body = async (req: IncomingMessage): Promise<unknown> => {
     let text = ''
     for await (const chunk of req) { text += chunk; if (text.length > 200_000) throw new Error('too large') }
-    return JSON.parse(text || 'null')
+    return JSON.parse(text || 'null', (_, v: unknown) => (v === NOT_CARRIED ? NaN : v))
   }
   const json = (res: ServerResponse, value: unknown, status = 200) => {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })

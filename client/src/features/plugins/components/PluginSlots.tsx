@@ -8,19 +8,10 @@ import { PLUGIN_SCREENS_OFFLINE_TEXT } from '../../../../shared/plugin-screens'
 import type { TaskListItem } from '../../../../shared/tasks'
 import type { PluginBridgePort } from '../api'
 import { PEEK_GROUP_LABELS, type FileActionSlot, type RecordSectionSlot } from '../model'
-import { PluginFrame } from './PluginFrame'
+import { PluginCalmMessage, PluginFrame } from './PluginFrame'
 import { Dialog } from '../../../shared/ui/Dialog'
 
 type OpenFromPlugin = (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
-
-/** A calm line where a plugin's screen cannot be shown (no alarm: the rest of the app works). */
-export function PluginCalmMessage({ text }: { text: string }) {
-  return (
-    <div role="status" className="flex h-full min-h-[80px] items-center justify-center gap-2 px-6 text-center text-small text-gray-500 dark:text-zinc-400">
-      <PuzzlePiece size={14} />{text}
-    </div>
-  )
-}
 
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
 export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, port }: {
@@ -88,7 +79,8 @@ export function PluginRecordSections({ companyId, recordId, sections, onOpen, fr
   return (
     <>
       {sections.map(s => (
-        <section key={`${s.plugin.id}:${s.entry}`} aria-label={s.label} data-slot="plugin-record-section">
+        // Two sections may have no page this app can show, or the same one: the label tells them apart.
+        <section key={`${s.plugin.id}:${s.entry}:${s.label}`} aria-label={s.label} data-slot="plugin-record-section">
           <h2 className="mb-2 flex items-center gap-1.5 text-small font-semibold"><PuzzlePiece size={13} className="text-primary" />{s.label}</h2>
           <PluginFrame
             companyId={companyId} plugin={s.plugin} entry={s.entry} title={s.label}

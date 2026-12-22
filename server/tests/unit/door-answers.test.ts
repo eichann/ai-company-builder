@@ -25,7 +25,22 @@ const DEAL: TypeDefinition = {
     secret: { label: '内緒', kind: 'text', source: 'server' },
   },
   links: { task: { label: '作業', target: 'task', cardinality: 'many' } },
+  rules: {
+    on_screen: { when: [{ field: 'stage', op: 'eq', value: 'b' }], need: [{ field: 'score', op: 'filled', value: true }], say: '段階 b には点が要ります' },
+    needs_hidden: { when: [{ field: 'stage', op: 'eq', value: 'b' }], need: [{ field: 'score', op: 'filled', value: true }, { field: 'secret', op: 'filled', value: true }], say: '内緒も要ります' },
+    when_hidden: { when: [{ field: 'secret', op: 'eq', value: 's1' }], need: [{ field: 'score', op: 'gt', value: 3 }], say: '内緒が s1 なら点は 4 から' },
+  },
 } as unknown as TypeDefinition
+/** What the engine says when the three rules of DEAL are broken (each missing only `score`, so a hidden need reads as met). */
+const missingScore = { field: 'score', label: '点', kind: 'number', why: 'need', want: [{ op: 'filled', value: true }], here: true, actions: [] }
+const RULES_BROKEN = {
+  error: '段階 b には点が要ります（足りない欄: 点）\n内緒も要ります（足りない欄: 点）\n内緒が s1 なら点は 4 から（足りない欄: 点）', code: 'RULE_NOT_MET',
+  unmet: [
+    { rule: 'needs_hidden', say: '内緒も要ります', missing: [missingScore] },
+    { rule: 'on_screen', say: '段階 b には点が要ります', missing: [missingScore] },
+    { rule: 'when_hidden', say: '内緒が s1 なら点は 4 から', missing: [missingScore] },
+  ],
+}
 const TASK: TypeDefinition = { fields: { note: { label: 'メモ', kind: 'text', source: 'server' } }, links: { deal: { label: '案件', target: 'deal', cardinality: 'one' } }, placeFollows: 'deal' } as unknown as TypeDefinition
 
 function world() {
@@ -82,6 +97,7 @@ function world() {
       log.push(`create ${JSON.stringify({ actor, body, id: chosen.id })}`)
       writeDone()
       const b = body as { type: string; title: string; fields: Record<string, string> }
+      if (b.title === 'rule') return { ok: false, kind: 'conflict', body: RULES_BROKEN } as never
       const r = { ...rec(chosen.id, b.type, b.fields), title: b.title }
       records.set(chosen.id, r)
       return { ok: true, value: { record: r } }
@@ -91,12 +107,15 @@ function world() {
       log.push(`act ${JSON.stringify({ actor, id, action, body })}`)
       writeDone()
       if (action === 'nope') return { ok: false, kind: 'forbidden', body: { error: 'x', code: 'NOT_VIA' } } as never
+      if (action === 'rule') return { ok: false, kind: 'conflict', body: RULES_BROKEN } as never
+      if (action === 'rule_on_screen') return { ok: false, kind: 'conflict', body: { ...RULES_BROKEN, error: '段階 b には点が要ります（足りない欄: 点）', unmet: RULES_BROKEN.unmet.filter(u => u.rule === 'on_screen') } } as never
       if (action === 'conflict') return { ok: false, kind: 'conflict', body: { error: '先に変わりました', code: 'VERSION_CONFLICT' } } as never
       return { ok: true, value: { record: records.get(id)!, entry: { changes: [{ field: 'stage', before: 'a', after: 'b' }, { field: 'secret', before: 's', after: 't' }, { field: 'links.task', before: '', after: 'task-000001' }, { field: 'links.memo', before: '', after: 'memo-000001' }, { field: 'state', before: 'open', after: 'open' }] } } }
     },
     requestApproval: async (_m, actor, pluginId, target, operation, body) => {
       log.push(`requestApproval ${JSON.stringify({ actor, pluginId, target, operation, body })}`)
       writeDone()
+      if ((body as { rule?: boolean }).rule) return { ok: false, kind: 'conflict', body: RULES_BROKEN } as never
       if (operation === 'svc_gone') return { ok: false, kind: 'not-found', body: { error: 'x', code: 'OPERATION_NOT_FOUND' } } as never
       return { ok: true, value: { outcome: 'approval-requested', approval: { id: 'ap1', before: 'stale card' }, existing: false } }
     },
@@ -183,5 +202,45 @@ describe('口の答えは、口の作りを変えても同じ（入口ごとの�
       ? await w.door.bridge(w.me, { pluginId: 'p', version: c.version ?? '1.0.0', op: c.op, args: c.args })
       : await w.door.phone(w.me, { op: c.op, args: c.args })
     expect({ answer, wrote: w.log }).toMatchSnapshot()
+  })
+})
+
+describe('決まりの断りは、画面に渡した欄の決まりだけを言う（渡していない欄の中身が分からないように）', () => {
+  const call = async (op: string, args: Record<string, unknown>, version = '1.0.0') => {
+    const w = world()
+    const r = await w.door.bridge(w.me, { pluginId: 'p', version, op, args })
+    expect(r.ok).toBe(false)
+    return (r as { body: { error: string; unmet: Array<{ rule: string }> } }).body
+  }
+  const NOT_SHOWN = 'この画面に出ていない欄にも決まりがあります。当たっていないか、ACB で記録を開いて確かめてください。'
+
+  it('操作: 渡していない欄を when か need に持つ決まりは、名前も言葉も出さず、ほかにもあると1行で言う', async () => {
+    const body = await call('records.act', { recordId: 'deal-000001', action: 'rule', expectedVersion: 1 })
+    expect(body.unmet.map(u => u.rule)).toEqual(['on_screen'])
+    expect(body.error).toBe(`段階 b には点が要ります（足りない欄: 点）\n${NOT_SHOWN}`)
+    expect(JSON.stringify(body)).not.toMatch(/内緒|secret|needs_hidden|when_hidden/)
+  })
+  it('出ていない欄の決まりがあることは、それが当たった時だけでなく、いつも言う（言うかどうかで、その決まりの when が分からないように）', async () => {
+    const body = await call('records.act', { recordId: 'deal-000001', action: 'rule_on_screen', expectedVersion: 1 })
+    expect(body).toMatchObject({ unmet: [{ rule: 'on_screen' }], error: `段階 b には点が要ります（足りない欄: 点）\n${NOT_SHOWN}` })
+  })
+  it('作る時と承認のお願いも同じ。作る記録の型が分からない承認のお願いは、どの決まりも言わない', async () => {
+    const made = await call('records.create', { type: 'deal', title: 'rule', requestId: 'req-00009', fields: { stage: 'a' } })
+    expect(made.unmet.map(u => u.rule)).toEqual(['on_screen'])
+    const asked = await call('approvals.request', { recordId: 'deal-000001', operation: 'svc_update', input: { rule: true } })
+    expect(asked.unmet.map(u => u.rule)).toEqual(['on_screen'])
+    const fresh = await call('approvals.request', { recordId: null, operation: 'svc_update', input: { rule: true } })
+    expect(fresh).toMatchObject({ unmet: [], error: NOT_SHOWN })
+  })
+  it('渡していない欄を変える承認のお願いは、何もせず断る（外で先に変わった時の答えに、その欄の今の値が出るため）', async () => {
+    const w = world()
+    const r = await w.door.bridge(w.me, { pluginId: 'p', version: '1.0.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: { fields: { secret: 'x' } } } })
+    expect(r).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
+    expect(w.log).toEqual([])
+    const handed = await w.door.bridge(w.me, { pluginId: 'p', version: '1.0.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: { fields: { stage: 'b' } } } })
+    expect(handed.ok).toBe(true)
+  })
+  it('hands のない版の画面（どの欄も渡す）には、エンジンの断りをそのまま渡す', async () => {
+    expect(await call('records.act', { recordId: 'deal-000001', action: 'rule', expectedVersion: 1 }, '0.9.0')).toEqual(RULES_BROKEN)
   })
 })

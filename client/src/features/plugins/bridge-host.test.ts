@@ -1,6 +1,6 @@
 // The core app's end of a plugin screen's bridge (plugin-frame.md): the frame is handed one port,
-// once; only messages on that port are read; unknown ops never reach main; ui.open stays in the
-// core screen.
+// once; only messages on that port are read; the app's own ops (ui.*) stay in the core screen, the
+// others are the server's to answer.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBridgeHost, type FrameTarget } from './bridge-host'
@@ -45,26 +45,37 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
   }
 })
 
-test('a known server op goes to main; an unknown op or bad args are answered without reaching it; ui.open stays in the app', async () => {
+test('a server op goes to main as it was asked; an op of the app is never sent there; one nobody has is told to the screen\'s place', async () => {
   const calls: Array<[string, unknown]> = []
   const opened: unknown[] = []
+  const missing: string[] = []
   const host = createBridgeHost({
-    call: async (op, args) => { calls.push([op, args]); return { ok: true, data: { total: 0 } } },
+    call: async (op, args) => {
+      calls.push([op, args])
+      return op === 'records.query' ? { ok: true, data: { total: 0 } } : { ok: false, error: { code: 'UNKNOWN_OP', message: 'the server has no such op' } }
+    },
     open: target => { opened.push(target); return { ok: true, data: null } },
+    onMissing: where => { missing.push(where) },
   })
   const f = frame()
   host.handOver(f.target)
   const port = f.posts[0].ports[0]
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'records.query', args: { type: 'program_plan' } }), { id: 1, ok: true, data: { total: 0 } })
+    // Which ops there are is the server's to say: its answer comes back as it is.
+    assert.deepEqual(await ask(port, { id: 2, op: 'approvals.approve', args: {} }), { id: 2, ok: false, error: { code: 'UNKNOWN_OP', message: 'the server has no such op' } })
+    assert.deepEqual(missing, ['server'])
+    assert.deepEqual(await ask(port, { id: 3, op: 'ui.open', args: { target: 'record', recordId: REC } }), { id: 3, ok: true, data: null })
+    const refused = async (id: number, message: object) => (await ask(port, { id, ...message }) as { error: { code: string } }).error.code
+    assert.equal(await refused(4, { op: 'ui.somethingNew', args: {} }), 'UNKNOWN_OP')
+    assert.deepEqual(missing, ['server', 'app'])
+    assert.equal(await refused(5, { op: 'ui.open', args: { target: 'record', recordId: REC, more: 1 } }), 'BAD_REQUEST')
 
-  assert.deepEqual(await ask(port, { id: 1, op: 'records.query', args: { type: 'program_plan' } }), { id: 1, ok: true, data: { total: 0 } })
-  assert.deepEqual(await ask(port, { id: 2, op: 'approvals.approve', args: {} }), { id: 2, ok: false, error: { code: 'UNKNOWN_OP', message: 'unknown op' } })
-  const bad = await ask(port, { id: 3, op: 'records.get', args: { recordId: REC, token: 'x' } }) as { ok: boolean; error: { code: string } }
-  assert.equal(bad.ok, false)
-  assert.equal(bad.error.code, 'BAD_REQUEST')
-  assert.deepEqual(await ask(port, { id: 4, op: 'ui.open', args: { target: 'record', recordId: REC } }), { id: 4, ok: true, data: null })
-
-  assert.deepEqual(calls, [['records.query', { type: 'program_plan' }]])
-  assert.deepEqual(opened, [{ target: 'record', recordId: REC }])
-  port.close()
-  host.close()
+    assert.deepEqual(calls, [['records.query', { type: 'program_plan' }], ['approvals.approve', {}]])
+    assert.deepEqual(opened, [{ target: 'record', recordId: REC }])
+  } finally {
+    // An open port would keep the test file running after a failure.
+    port.close()
+    host.close()
+  }
 })
