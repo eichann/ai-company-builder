@@ -107,6 +107,10 @@ import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
 import { BrowserPlanCard } from '../features/browser-plans/components/BrowserPlanCard'
+import { BrowserInspectionCard } from '../features/browser-plans/components/BrowserInspectionCard'
+import { BrowserWaitingStrip } from '../features/browser-plans/components/BrowserWaitingStrip'
+import { useWaitingBrowserCards } from '../features/browser-plans/hooks/useWaitingBrowserCards'
+import { BROWSER_FRAME_RUN_REF_RE } from '../../shared/browser-inspection'
 import { listBrowserPlans } from '../features/browser-plans/api'
 import { planStatesVersion, subscribePlanStates } from '../features/browser-plans/planStore'
 import { FileLinkRow, RecordRow } from '../features/records/components/RecordRows'
@@ -469,7 +473,11 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const pluginScreens = usePluginScreens(currentCompany?.id)
   // A plugin's tab opened at a record (an inbox row of the AI's changes): its frame starts afresh, told the record.
   const [pluginAt, setPluginAt] = useState<PluginTabAt | null>(null)
-  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt })
+  // 「ブラウザ操作」's cards on this PC that wait for the member's press now (automation redesign 12-23 §3-2): rows in 受け箱
+  // and a line above each business plugin's screen, so a card made in a consultation behind the screen is not missed.
+  const waitingBrowserCards = useWaitingBrowserCards(currentCompany?.id)
+  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt,
+    above: () => <BrowserWaitingStrip cards={waitingBrowserCards} onOpen={id => { void runCommand('card.open', { kind: 'browser', id }).catch(() => {}) }} /> })
   // Handed once: when the member leaves that tab, the record is let go (its frame stays as the member left it; pressing
   // the tab later never starts it again at that record).
   if (pluginAt && leftTab !== plugins.tabIdOf(pluginAt.pluginId)) setPluginAt(null)
@@ -820,7 +828,13 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     renderContactReply,
     // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
-    browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
+    // A write run's card waiting for a press (`bf_…`) is the consultation's own card, opened here as it is there.
+    browserPlans: currentCompany ? {
+      list: listBrowserPlans, planStates: PLAN_STATES, waiting: waitingBrowserCards,
+      renderCard: (id, onDone) => (BROWSER_FRAME_RUN_REF_RE.test(id)
+        ? <BrowserInspectionCard key={id} companyId={currentCompany.id} planId={id} />
+        : <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />),
+    } : undefined,
     // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
     // The record open in the middle and the inbox's card shown now are being dealt with: their 気づき wait meanwhile.

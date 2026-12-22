@@ -109,6 +109,7 @@ import type { BrowserActionResult, BrowserSitesResult } from './browser-operatio
 import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, BrowserPlanListResult, BrowserPlanRunAnswer } from './browser-plans'
 import type { BrowserInspectionGetResult } from './browser-inspection'
 import type { BrowserWriteGetResult } from './browser-line-writes'
+import type { BrowserWaitingListResult } from './browser-waiting-cards'
 import type { BrowserPcResult } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
@@ -1155,6 +1156,8 @@ export interface IpcInvokeChannels {
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
   'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
   'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
+  /** The member's 「ブラウザ操作」 cards that wait for them now (受け箱, a business plugin's screen); the main window only. */
+  'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
   'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
@@ -1267,6 +1270,8 @@ export interface IpcEventChannels {
   // lane C ▼
   /** The member's 「ブラウザ操作」 sites of a company may have changed: ask `browser:sites` again. */
   'browser:changed': [change: { companyId: string }]
+  /** A 「ブラウザ操作」 card of the company began or stopped waiting for the member (`browserLines:waiting` lists them). */
+  'browserLines:waitingChanged': [change: { companyId: string }]
   // lane C ▲
 }
 
@@ -1771,6 +1776,8 @@ export interface ElectronAPI {
   cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
   allowBrowserWrite: Invoke<'browserLines:allowWrite'>
   pressBrowserWrite: Invoke<'browserLines:pressWrite'>
+  listWaitingBrowserCards: Invoke<'browserLines:waiting'>
+  onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>
   decideBrowserStop: Invoke<'browserLines:decide'>
   getBrowserPc: Invoke<'browserDevice:get'>
   registerBrowserPc: Invoke<'browserDevice:register'>

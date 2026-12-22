@@ -160,11 +160,11 @@ export const COMMANDS = defineCommands([
     args: z.object({ recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/) }),
   },
   {
-    // Shows one of the inbox's cards (a mail draft to check, an approval, a 「連絡」) as the middle's one card tab. Only a view: every press is the card's own (気づき D5).
+    // Shows one of the inbox's cards (a mail draft to check, an approval, a 「連絡」, a 「ブラウザ操作」 card waiting for a press) as the middle's one card tab. Only a view: every press is the card's own (気づき D5).
     id: 'card.open', title: '受け箱のカードを開く', class: 'view',
     args: z.object({
-      kind: z.enum(['mail', 'approval', 'contact']).describe('Which card: a mail draft, an approval request, a 連絡'),
-      id: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/).describe('The draft\'s record id, the approval id or the contact (interaction) id'),
+      kind: z.enum(['mail', 'approval', 'contact', 'browser']).describe('Which card: a mail draft, an approval request, a 連絡, a 「ブラウザ操作」 card'),
+      id: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/).describe('The draft\'s record id, the approval id, the contact (interaction) id or the browser card\'s reference'),
     }),
   },
   {

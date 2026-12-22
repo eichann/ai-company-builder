@@ -10,6 +10,7 @@ import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifi
 import { jobNoticeTarget } from '../../../shared/jobs'
 import { CONTACT_NAME, thingKindOf, thingName, type ThingKind } from '../../../shared/thing-words'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
+import { BROWSER_WAITING_WORDS, browserWaitingText } from '../../../shared/browser-waiting-cards'
 import type { ContactView } from '../../../shared/contact-card'
 import { contactLook, contactPlace } from './contactModel'
 
@@ -190,6 +191,13 @@ function browserRows(b: BrowserInboxPlans): InboxItem[] {
     rows.set(e.planId, due
       ? { ...base(e.planId, e.label, e.permittedAt), section: 'waiting', rank: RANK.unsure, line: 'サイトで確かめて、済んでいたかどうかをカードで押してください', badge: { tone: 'needsAction', word: '届いたか分かりません' }, actionLabel: '確かめる…' }
       : { ...base(e.planId, e.label, e.permittedAt), section: 'moving', rank: RANK.other, line: 'しばらくすると、届いたかどうかをカードで確かめられます', badge: { tone: 'neutral', word: '結果を待っています' }, actionLabel: '開く…' })
+  }
+  // A write run's card on this PC that waits for the member's press now (automation redesign 12-23 §3-2): あなた待ち until
+  // its time, then gone; the row only opens the card, which alone sends.
+  for (const c of b.cards ?? []) {
+    const t = browserWaitingText(c)
+    rows.set(c.cardId, { ...base(c.cardId, t.title, c.since), source: BROWSER_WAITING_WORDS.source, section: 'waiting', rank: RANK.unsure, line: t.line,
+      badge: { tone: 'awaitingApproval', word: BROWSER_WAITING_WORDS.badge }, actionLabel: BROWSER_WAITING_WORDS.open })
   }
   return [...rows.values()]
 }

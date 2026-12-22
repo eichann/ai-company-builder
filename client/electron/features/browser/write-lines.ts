@@ -31,6 +31,7 @@ import {
   type BrowserLineWriters, type BrowserWriteCardValue, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView,
 } from '../../../shared/browser-line-writes'
 import type { BrowserPreviewSurface, BrowserRunSurface } from '../../../shared/browser-runner'
+import type { BrowserWaitingCard, BrowserWaitingListResult } from '../../../shared/browser-waiting-cards'
 import approved from '../../../../shared/browser-connectors/approved.json'
 import carried from '../../../../shared/browser-connectors/carried.json'
 import opened from '../../../../shared/browser-connectors/opened.json'
@@ -105,6 +106,8 @@ export interface BrowserWriteLinesDeps {
     allow?(companyId: string, runId: string, allow: unknown): BrowserWriteGetResult | null
     /** ［申請する］／［やめる］ for a write the person sends from ACB, naming the registration the card showed (absent: none asked). */
     press?(companyId: string, runId: string, seq: unknown, pressed: unknown): Promise<BrowserWriteGetResult | null>
+    /** The signed-in member's cards of the company that wait for them now (absent: none listed). */
+    waiting?(companyId: string): BrowserWaitingCard[]
   }
   /**
    * A stopped card's fixed answer (`bo_` / `bf_`, agent-browser.md "The stopped card's answer"): ［そのまま進める］ or ［やめる］,
@@ -458,6 +461,15 @@ export function wireBrowserWriteLines<E extends IpcInvokeEvent>(ipc: IpcRegistra
     if (!framed) return { ok: false, message: MESSAGES.badInput }
     if ('message' in framed) return { ok: false, message: framed.message }
     return deps.frameCards!.press ? gone(await deps.frameCards!.press(framed.companyId, framed.runId, seq, pressed)) : { ok: false, message: MESSAGES.badInput }
+  })
+
+  // The member's cards that wait for them now (受け箱 and a business plugin's screen, automation redesign 12-23 §3-2): the
+  // site, what each waits for and until when — none of what the site showed. The main window only (its main frame): that is
+  // where 受け箱 and the plugin's screen are, and where such a card may be opened from whatever consultation made it.
+  ipc.handle('browserLines:waiting', async (event, companyId): Promise<BrowserWaitingListResult> => {
+    if (typeof companyId !== 'string' || !BROWSER_COMPANY_ID_RE.test(companyId)) return { ok: false, message: MESSAGES.badInput }
+    if (!fromCardWindow(event, companyId, null)) return { ok: false, message: MESSAGES.notMainWindow }
+    return { ok: true, cards: deps.frameCards?.waiting?.(companyId) ?? [] }
   })
 
   // ［そのまま進める］［やめる］ on a stopped card that asks to decide (a `bo_` or `bf_` card): its fixed answer, from a window
