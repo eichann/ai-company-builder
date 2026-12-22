@@ -6,6 +6,7 @@
  * account, serialised with every other write to the same outside object.
  */
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
+import { reaches, type Call } from '../../../shared/core/record-types'
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import type { PluginOperationRow } from '../../ports/plugins'
@@ -20,6 +21,11 @@ import { receiptFor, type OperationRecords } from './plugin-operation-records'
 import { refusedByRules, type OperationSending } from './plugin-operation-sending'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin } from './plugins'
+
+/** Undo from a plugin's screen: the operation must be about this record, reachable from `call`, and its last change. */
+export interface LastChangeOnly { recordId: string; call: Call }
+/** The record changed after the operation (in ACB or outside, brought in): only the last change is undone from a screen. */
+export const CHANGED_SINCE = { error: 'このあとに変わったため、元に戻せません。今の値を見て直してください', code: 'CHANGED_SINCE' } as const
 
 export function createOperationUndo(
   deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer'> & {
@@ -44,9 +50,19 @@ export function createOperationUndo(
    * (only an `applied` create — its id came in the answer to ACB's create, or
    * was found by ACB's correlation value).
    */
-  async function undo(member: Member, pluginId: string, operationId: string, provenance: Pick<OperationActor, 'conversationId' | 'proposedBy'> = {}): Promise<Outcome<RunAnswer>> {
+  async function undo(
+    member: Member, pluginId: string, operationId: string, provenance: Pick<OperationActor, 'conversationId' | 'proposedBy'> = {}, last?: LastChangeOnly,
+  ): Promise<Outcome<RunAnswer>> {
     const op = await checks.opFor(member, pluginId, operationId)
-    if (!op) return opNotFound()
+    if (!op || (last && op.recordId !== last.recordId)) return opNotFound()
+    // A plugin's screen: an operation its `via` lets it reach, and only the record's last change (nothing written since).
+    if (last) {
+      const declaredNow = (await plugins.active(member.companyId, pluginId))
+      const d = declaredNow.ok ? declaredNow.plugin.manifest.operations[op.operation] : undefined
+      if (!d || d.kind !== 'update' || !reaches(d, last.call)) return opNotFound()
+    }
+    const changedSince = () => last !== undefined && op.recordId !== null && op.recordVersion !== checks.valuesOf(member.companyId, op.recordId).version
+    if (changedSince()) return conflict(CHANGED_SINCE.error, CHANGED_SINCE.code)
     // An AI's automatic change (nobody approved it) may also be undone by the record's assignee, who is told of it (知らせ「AI が変えました」).
     const assigneeOfAiChange = op.actorKind === 'ai' && !op.approvedBy && op.recordId !== null
       && checks.valuesOf(member.companyId, op.recordId).fields.assignee === member.userId
@@ -104,6 +120,8 @@ export function createOperationUndo(
       const unmet = () => checks.unmetRules(member.companyId, plugin, { object: op.object, recordId, asked, written: previous, by: human })
       const refused = unmet()
       if (refused) return refused
+      // Asked again after the outside read's await: a change written in ACB meanwhile (another field) is not undone over.
+      if (changedSince()) return conflict(CHANGED_SINCE.error, CHANGED_SINCE.code)
       const undoRow = records.newRow(member, human, plugin, {
         operation: 'undo', accountId: op.accountId, object: op.object, externalId, recordId, undoOf: op.id,
         fields: JSON.stringify(Object.fromEntries(names.filter(n => n in back).map(n => [n, back[n]]))),
