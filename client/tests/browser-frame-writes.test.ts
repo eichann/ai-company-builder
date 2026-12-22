@@ -23,8 +23,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
-  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workWordsForAi,
+  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
+  BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
@@ -34,7 +35,7 @@ import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type FrameWritesApi } from '../electron/features/browser/frame-writes'
-import { wireBrowserWork } from '../electron/features/browser/work'
+import { trialStopOf, wireBrowserWork } from '../electron/features/browser/work'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
@@ -551,6 +552,10 @@ interface WorkWorld {
   /** This PC's tool set (absent: main hands none, so `current`), and the set each operator step was started with. */
   toolset?: BrowserOperatorToolset
   toolsets: Array<string | null>
+  /** The server's answer to a 事前テスト's check (default: would_permit, no card). */
+  trialCheck?: () => BrowserLinesAnswer
+  /** Asked as the 事前テスト's check is asked, with the hooks the window was given. */
+  onTrialCheck?: (hooks: Parameters<BrowserBrowseSurface['enter']>[1]) => void
 }
 
 const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
@@ -574,7 +579,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   let stopAutosave = false
   let hooks: Parameters<BrowserBrowseSurface['enter']>[1]
   const surface: BrowserBrowseSurface = {
-    async enter(_stopped, work) { hooks = work; w.calls.push('enter'); return true },
+    async enter(_stopped, work) { hooks = work; w.calls.push(work?.trial ? 'enter trial' : 'enter'); return true },
     async leave() { w.calls.push('leave') },
     async snapshot() {
       if (++snapshots === w.saveOnSnapshot && hooks) {
@@ -648,7 +653,12 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       w.calls.push(`frameReport ${body.result}${body.reason === 'read-back' ? ' read-back' : ''}${body.checked ? ` checked=${body.checked}` : ''}`)
       return (body.reason === 'read-back' && w.readBackTaken === false ? { kind: 'refused', code: 'BROWSER_REPORT_CONFLICT' } : { kind: 'ok', value: {} }) as BrowserLinesAnswer
     },
-    async frameEnd() { w.calls.push('frameEnd'); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
+    async frameEnd(_c: string, _r: string, body?: { stop: string }) { w.calls.push(body ? `frameEnd ${body.stop}` : 'frameEnd'); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
+    async frameTrialCheck(_c: string, _r: string, body: { frame: number; request: { path: string }; check?: unknown }) {
+      w.calls.push(`frameTrialCheck ${body.frame} ${body.request.path}${body.check ? ' check' : ''}`)
+      w.onTrialCheck?.(hooks)
+      return w.trialCheck?.() ?? { kind: 'ok', value: { outcome: 'would_permit', code: null, card: null } } as BrowserLinesAnswer
+    },
   }
   let steps = 0
   const operator: PreviewOperator = {
@@ -684,7 +694,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     if (w.abortAfterMs !== undefined) setTimeout(() => turn.abort(), w.abortAfterMs)
     return wiring.work({
       companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps ? '/company' : null, site: input.site, task: input.task, skill: input.skill, items: input.items,
-      said: input.said, values: input.values, decision: input.decision,
+      said: input.said, values: input.values, decision: input.decision, trial: input.trial,
       signal: turn.signal, onCard: id => cards.push(id),
     })
   }, [HOST])
@@ -1902,6 +1912,59 @@ test('the stopped card\'s answer: only a ［そのまま進める］ the member 
   assert.equal((await again(PREVIEW_CARD)).words, W.badDecision)
 })
 
+// ログインで止まったら続きから (design memo 12-23, choice A; Codex review 1, 7, 8).
+const STOP_LOGIN = JSON.stringify({ do: 'stop', why: 'need-login', unread: [], question: null })
+
+test('a login stop of a run that wrote nothing goes on once the member came back to ACB from ［開いてログインする］: never on the AI naming the card, once, and with no decision of the person\'s', async () => {
+  const t = 1_000_000
+  const world = workWorld({ now: () => t, promise: true, answers: [STOP_LOGIN, SKILL_PLAN, CLICK_SAVE, DONE_PLAIN] })
+  const first = await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  assert.ok(first.includes(W.loginFooter), first)
+  assert.deepEqual(world.wiring.previewCard('u-1', COMPANY, PREVIEW_CARD)?.next, { kind: 'login', resume: true })
+  const again = () => world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'タグを作って', skill: 'coupons', items: [], decision: PREVIEW_CARD, signal: new AbortController().signal, onCard: () => {} })
+  // The AI naming the card before the member came back: nothing.
+  assert.equal((await again()).words, W.badDecision)
+  // A decide card's answers are not a login card's; coming back before pressing is nothing either.
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'proceed')?.ok, false)
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned')?.ok, false)
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  assert.equal((await again()).words, W.badDecision)
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned'), { ok: true })
+  // Answered ok once only: a second window or a second focus sends nothing.
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned')?.ok, false)
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login')?.ok, false)
+  const going = again()
+  for (let i = 0; i < 100 && viewOf(world.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await going
+  // No 「そのまま進める」 the person never said: not to the operator, not in the promise.
+  const material = world.w.materials.at(-1) as { person: { decided?: unknown } }
+  assert.equal(material.person.decided, undefined)
+  assert.deepEqual((world.w.promises.at(-1) as { decisions: string[] }).decisions, [])
+  assert.equal((await again()).words, W.badDecision)
+})
+
+test('a login card waits for the member ten minutes after the press; past that, coming back sends nothing', async () => {
+  let t = 1_000_000
+  const world = workWorld({ now: () => t, promise: true, answers: [STOP_LOGIN] })
+  await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  t += 10 * 60_000 + 1
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned')?.ok, false)
+  // Pressing again restarts the wait, but never past the card's own time (no reviving an old card).
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  t += 30 * 60_000
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login')?.ok, false)
+})
+
+test('a login stop after a write was held never goes on by itself: the card offers the window only, and the AI is told to ask again', () => {
+  assert.deepEqual(workStopNext({ kind: 'stopped', why: 'need-login' }, null, 1), { kind: 'login' })
+  assert.deepEqual(workStopNext({ kind: 'stopped', why: 'need-login' }, null, 0), { kind: 'login', resume: true })
+  const again = workWordsForAi({ kind: 'stopped', why: 'need-login' }, [], [], [], false)
+  assert.equal(again.includes(W.loginFooter), false)
+  assert.ok(again.includes(W.loginAgainFooter))
+})
+
 test('sent is not done: a refused write is compared with its address as it read right before that very write, not the run\'s first look (Codex review)', async () => {
   // The first save changes the record A → B; the second answers 422 but put A back: never "found unchanged".
   const reads: Record<string, string> = { '/coupons': '{"title":"A"}' }
@@ -2062,4 +2125,143 @@ test('a plan card waiting for ［任せる］ is listed until its answer; ［や
   wiring.cancel(COMPANY, FRAME_RUN)
   await words
   assert.deepEqual(wiring.waiting(COMPANY), [])
+})
+
+// ── 事前テスト (design memo 「段14」): the real site up to the first write that fits a frame, nothing sent ──────────────────
+
+const trialStarted = (needsApproval = false) => ({ kind: 'ok' as const, value: { ...started({ needsApproval }), trial: true } })
+const viewNow = (world: ReturnType<typeof workWorld>) => (world.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView } | null)?.view
+
+test('事前テスト: the first write that fits a frame goes to the server\'s judgment, never to a permit or the site; the window has no way to send; the work ends there', async () => {
+  const t = workWorld({ answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], frameStart: () => trialStarted() })
+  const said = await t.tool.execute({ site: HOST, task: 'クーポンを作る前に試す', skill: 'coupons', trial: true })
+  assert.equal(said, TW.forAi.would_permit)
+  assert.ok(t.w.calls.includes(`frameStart ${JSON.stringify({ skill: 'coupons', conversationId: 'conv-1', trial: 1 })}`))
+  assert.ok(t.w.calls.includes('enter trial'))
+  assert.deepEqual(t.w.calls.filter(c => c.startsWith('frameTrialCheck')), ['frameTrialCheck 1 /coupons'])
+  assert.equal(t.w.calls.some(c => c.startsWith('framePermit') || c.startsWith('framePressRegister')), false)
+  assert.deepEqual(t.w.site.requests, [])
+  // Nothing more is tried after it: one look of the work, and the end says nothing of a stop (the server keeps the result).
+  assert.equal(workSteps(t.w.calls), 1)
+  assert.ok(t.w.calls.includes('frameEnd'))
+  const view = viewNow(t)
+  assert.equal(view?.card?.title, TW.title)
+  assert.equal(view?.card?.headline, TW.headline.would_permit)
+  assert.equal(view?.phase, 'finished')
+})
+
+test('事前テスト: a refusal is said in the member\'s words (never the code); a write outside the frames before it is refused and the test goes on', async () => {
+  const t = workWorld({
+    answers: ['{"do":"click","ref":2}', CLICK_SAVE], frameStart: () => trialStarted(),
+    trialCheck: () => ({ kind: 'ok', value: { outcome: 'refused', code: 'BROWSER_FRAME_MISMATCH', card: null } }),
+  })
+  assert.equal(await t.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.refused)
+  assert.deepEqual(t.w.calls.filter(c => c.startsWith('frameTrialCheck')), ['frameTrialCheck 1 /coupons'])
+  assert.deepEqual(t.w.site.requests, [])
+  const headline = viewNow(t)?.card?.headline ?? ''
+  assert.ok(headline.startsWith('本番なら、ここで止まります：書き込みが、承認された送り先の枠に合いませんでした。'), headline)
+  assert.equal(headline.includes('BROWSER_'), false)
+})
+
+test('事前テスト: a test that ends before any fitting write tells the server how (no write, the login), and the AI hears it stopped', async () => {
+  const cases: Array<[string, string]> = [
+    [DONE_PLAIN, 'no-write'],
+    ['{"do":"stop","why":"need-login","unread":[]}', 'need-login'],
+  ]
+  for (const [answer, stop] of cases) {
+    const t = workWorld({ answers: [answer], frameStart: () => trialStarted() })
+    assert.equal(await t.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.stopped, stop)
+    assert.ok(t.w.calls.includes(`frameEnd ${stop}`), stop)
+    assert.equal(t.w.calls.some(c => c.startsWith('frameTrialCheck')), false)
+  }
+})
+
+test('事前テスト: only on a run the server marked under test, only with a Skill, never continuing a stopped card; a real request on a marked run starts nothing', async () => {
+  const older = workWorld({ answers: [CLICK_SAVE], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  assert.equal(await older.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), W.failed)
+  assert.equal(older.w.calls.some(c => c.startsWith('step') || c.startsWith('enter')), false)
+  const mixed = workWorld({ answers: [CLICK_SAVE], frameStart: () => trialStarted() })
+  assert.equal(await mixed.tool.execute({ site: HOST, task: '本番', skill: 'coupons' }), W.failed)
+  assert.equal(mixed.w.calls.some(c => c.startsWith('step') || c.startsWith('enter')), false)
+  const bad = workWorld()
+  for (const args of [{ trial: true }, { trial: true, skill: 'coupons', decision: `bf_${'c'.repeat(32)}` }, { trial: 'yes', skill: 'coupons' }]) {
+    assert.equal(await bad.tool.execute({ site: HOST, task: '試す', ...args }), W.badInput, JSON.stringify(args))
+  }
+  assert.equal(bad.w.calls.length, 0)
+})
+
+test('事前テスト: the card for each result — green only for would_permit; a person\'s card shows its headings, never a value; a server answer out of shape is no result', () => {
+  assert.equal(workTrialCard({ outcome: 'would_permit', code: null, card: null }, 'POST /coupons').state, 'all_ok')
+  assert.equal(workTrialCard({ outcome: 'would_ask', code: 'BROWSER_PROMISE_ASK', card: null }, 'POST /coupons').state, 'not_read')
+  assert.equal(workTrialCard({ outcome: 'unknown', code: 'window-lost', card: null }, null).state, 'not_read')
+  const refused = workTrialCard({ outcome: 'refused', code: 'SOMETHING_NEW', card: null }, null)
+  assert.equal(refused.state, 'ng')
+  assert.equal(refused.headline, TW.headline.refused(TW.refusedGeneral))
+  const person = workTrialCard({ outcome: 'would_permit', code: null, card: ['名前', '単価'] }, 'POST /orders/submit')
+  assert.deepEqual(person.sections.map(x => x.heading), [CW.writes, TW.cardHeadings])
+  assert.deepEqual(person.sections[1].rows.map(r => r.label), ['名前', '単価'])
+  assert.equal(workTrialSeenOf({ outcome: 'would_permit', code: null, card: null })?.outcome, 'would_permit')
+  for (const v of [null, {}, { outcome: 'sent' }, { outcome: 'permit' }]) assert.equal(workTrialSeenOf(v), null, JSON.stringify(v))
+  assert.equal(workTrialSeenOf({ outcome: 'refused', code: 'a b', card: null })?.code, null)
+})
+
+test('事前テスト: the window given a test\'s hooks has no way to send; a lost or closed window is told as such (unknown on the server, never green)', async () => {
+  let sends = 0
+  const send = async () => { sends++; return { sent: true as const, answer: null } }
+  const trialSend = workWindowSend({ trial: true }, send)
+  assert.deepEqual(await trialSend(), { sent: false, stage: 'prepare' })
+  assert.equal(sends, 0)
+  assert.equal(workWindowSend({}, send), send)
+  assert.equal(trialStopOf({ kind: 'end', end: { kind: 'stopped', why: 'blocked' } }, true), 'window-lost')
+  assert.equal(trialStopOf({ kind: 'end', end: { kind: 'stopped', why: 'window-closed' } }, false), 'window-lost')
+  assert.equal(trialStopOf({ kind: 'end', end: { kind: 'unknown' } }, false), 'window-lost')
+  assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'timeout' } }, false), 'time')
+  assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'done' } }, false), 'no-write')
+})
+
+test('事前テスト: the window losing its hold while the check is asked is unknown on the card whatever the server judged; another account on the site is refused as a real run would be (Codex review)', async () => {
+  const lost = workWorld({ answers: [CLICK_SAVE], frameStart: () => trialStarted(), onTrialCheck: hooks => hooks?.detached?.(true) })
+  assert.equal(await lost.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.unknown)
+  assert.equal(viewNow(lost)?.card?.headline, TW.headline.unknown)
+  const other = workWorld({
+    answers: [CLICK_SAVE], accounts: ['acct-1', 'acct-2'],
+    frameStart: () => ({ kind: 'ok', value: { ...trialStarted().value, accountMarker: 'site-user' } }),
+  })
+  assert.equal(await other.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.refused)
+  assert.equal(other.w.calls.some(c => c.startsWith('frameTrialCheck')), false)
+  assert.ok((viewNow(other)?.card?.headline ?? '').includes('作業を始めたときと違いました'))
+  assert.deepEqual(other.w.site.requests, [])
+})
+
+test('事前テスト: a second write held while the check is asked is never judged or sent (the run is over at the first); the window\'s wiring hands every write run the send `workWindowSend` chose', async () => {
+  const site: Site = { requests: [], answer: ok201 }
+  const asked: number[] = []
+  let second: Promise<HeldPageWriteAnswer> | null = null
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })],
+    api: { framePermit: async () => ({ kind: 'no-answer' }), frameReport: async () => ({ kind: 'ok', value: {} }) },
+    going: () => true, stepsSoFar: () => 0,
+    trial: async (q) => {
+      asked.push(q.frame)
+      if (asked.length === 1) second = writer.hold(held(site, 'POST', '/coupons', JSON_TYPE, '{"title":"二つ目"}'))
+      await new Promise(r => setTimeout(r, 5))
+    },
+  })
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons', JSON_TYPE, '{"title":"一つ目"}'))).kind, 'fail')
+  assert.equal((await (second as unknown as Promise<HeldPageWriteAnswer>)).kind, 'fail')
+  assert.deepEqual(asked, [1])
+  assert.deepEqual(site.requests, [])
+  assert.deepEqual(writer.records().map(r => r.why), ['trial', 'run-over'])
+  // The shell's own guard is wired: the window's hold takes its send from `workWindowSend`, never `sendHeld` alone.
+  const shell = readFileSync(new URL('../electron/browser-window.ts', import.meta.url), 'utf8')
+  assert.match(shell, /hold: \{ hooks: work, send: workWindowSend\(work, sendHeld\) \}/)
+})
+
+test('事前テスト: how a test that reached no write is told — its own stop for the login, the time and the window; nothing (the server\'s own end) when the member, the AI stop or the app ended it; a check without an answer says so', () => {
+  assert.equal(trialStopOf({ kind: 'refused', why: 'network' }, false), null)
+  assert.equal(trialStopOf({ kind: 'end', end: { kind: 'stopped', why: 'stop-button' } }, false), null)
+  assert.equal(trialStopOf({ kind: 'end', end: { kind: 'stopped', why: 'context-changed' } }, false), null)
+  assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'need-login' } }, false), 'need-login')
+  assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'blocked' } }, false), 'no-write')
+  assert.ok(workTrialCard({ outcome: 'stopped', code: 'no-answer', card: null }, 'POST /coupons').headline.includes('答えを受け取れませんでした'))
 })

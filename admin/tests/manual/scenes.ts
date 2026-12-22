@@ -281,7 +281,7 @@ export const scenes: Scene[] = [
   },
   {
     id: 'groups-page',
-    about: '「見える人のまとまり」 with two groups.',
+    about: '「グループ管理」 with two groups.',
     path: at('/groups'),
     api: {
       [`GET ${API}/groups`]: ok({
@@ -292,7 +292,7 @@ export const scenes: Scene[] = [
       }),
     },
     annotations: [
-      { box: 'role=button[name="まとまりを作る"]' },
+      { box: 'role=button[name="グループを作る"]' },
     ],
   },
 
@@ -343,7 +343,8 @@ export const scenes: Scene[] = [
     about: '「使う機能」 in 検証A社\'s first month: 会議と議事録 and プロジェクト on.',
     path: at('/advanced/features'),
     api: { [`GET ${API}/features`]: ok(firstMonthFeatures) },
-    crop: { target: 'role=list[name="使う機能"]', padding: 24 },
+    viewport: { width: 1280, height: 1600 },
+    crop: { target: 'role=list[name="使う記録"]', padding: 24 },
   },
   {
     id: 'advanced-work-auto',

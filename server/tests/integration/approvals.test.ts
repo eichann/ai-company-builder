@@ -199,7 +199,8 @@ describe('making a request', () => {
     expect(approval).toMatchObject({
       state: 'pending', approver: 'ap-boss', approverRule: 'dept_manager', requestedBy: 'ap-member', requestedByAi: true,
       proposedReason: '先方が対象を広げたいと言ったため（議事録の引用）', version: 1, hash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
-      changes: [{ field: 'amount', before: 1200000, after: 1500000, changePercent: 25 }],
+      // Not declared money here: not on top, no difference as money.
+      changes: [{ field: 'amount', before: 1200000, after: 1500000, changePercent: 25, mark: null, diffShown: null }],
       viewerMayApprove: false, viewerIsRequester: true,
     })
     expect(fixedRows(approval.id)).toEqual([{ version: 1, hash: approval.hash }])

@@ -482,4 +482,9 @@ export interface RecordLedgerReader {
    * `{ seq }` (null when that row has none: written before delivery numbers), or null when there is no such row.
    */
   firstSeq(recordId: string, state: string | null): { seq: number | null } | null
+  /**
+   * Read only: the records of `type` with a row whose delivery number is in (`afterSeq`, `upToSeq`], each with its
+   * newest such number, in delivery order, at most `limit` rows read (a reader's 「前に見たときから変わった物」).
+   */
+  changedOfType(type: string, afterSeq: number, upToSeq: number, limit: number): Array<{ recordId: string; seq: number }>
 }

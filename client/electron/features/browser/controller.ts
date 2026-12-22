@@ -33,6 +33,7 @@ import type { BrowserPreviewSurface, BrowserRunSurface } from '../../../shared/b
 import type { BrowserBrowseSurface } from '../../../shared/browser-browse'
 import type { BrowserRecordSurface } from '../../../shared/browser-recorder'
 import { safeLog, logErrorKind, logId, type SafeLog } from '../../app-log'
+import { BROWSER_BLOCKED_LIMITS, type BrowserBlockedLoad, type BrowserBlockedReport } from '../../../../shared/core/browser-blocked-hosts'
 
 export interface BrowserWindowSpec {
   partition: string
@@ -44,6 +45,11 @@ export interface BrowserWindowSpec {
    * agent-browser.md "The window a run needs"); absent = shown and focused, as 「開いてログインする」.
    */
   inactive?: boolean
+  /**
+   * 「外部の読み込み先」 the window refused that a domain's 「詳しい設定」 could allow (`blockedLoadOf`), told at most once
+   * per 10 s with up to `BROWSER_BLOCKED_LIMITS.perReport` hosts; absent = not collected.
+   */
+  onBlocked?: (found: BrowserBlockedLoad[]) => void
 }
 
 export interface BrowserWindowHandle {
@@ -111,6 +117,12 @@ export interface BrowserControllerDeps {
    * partitions folder and the turn's company folder)? Main composes it; absent = no turn does.
    */
   turnEnclosesKept?: (turn: AiTurnFacts) => boolean
+  /**
+   * Tells the server what a window refused (`POST …/agent-browser/blocked-hosts`), for an owner / admin to decide; absent =
+   * not told. Only for a domain whose parts are the company's own (or none at all): never one running on the bundled
+   * declaration, whose company row would replace the reviewed fallback.
+   */
+  reportBlocked?: (companyId: string, report: BrowserBlockedReport) => void
   log?: Pick<SafeLog, 'warn'>
 }
 
@@ -132,6 +144,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   const keyOf = (userId: string, companyId: string) => `${userId}\0${companyId}`
   /** Where each domain's parts came from at the last answer, so the fallback is logged once per change. */
   const sourceSaid = new Map<string, 'company' | 'bundled' | 'none'>()
+  /** `${user}\0${company}\0${host}\0${found host}`: told the server this app run (each once; the server keeps the count). */
+  const blockedTold = new Set<string>()
   /** `${user}\0${company}` → whether the last valid answer's sandbox for the member was 囲う (Settings' login line). */
   const enclosed = new Map<string, boolean>()
   /**
@@ -158,6 +172,25 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   const sitesOf = (companyId: string): BrowserSiteSetting[] | undefined => {
     const user = deps.userId()
     return user ? known.get(keyOf(user, companyId)) : undefined
+  }
+  /**
+   * What a window refused, told the server when its domain's parts are the company's own or none (`sourceSaid`, read when
+   * told: the policy may have changed since the window opened) and the account and site are still the window's.
+   */
+  const reportBlocked = (userId: string, companyId: string, host: string, found: readonly BrowserBlockedLoad[]) => {
+    const sites = sitesOf(companyId)
+    if (!deps.reportBlocked || deps.userId() !== userId || !sites?.some(s => s.host === host)) return
+    const from = sourceSaid.get(`${userId}\0${companyId}\0${host}`)
+    if (from !== 'company' && from !== 'none') return
+    // A domain the company registered is never another's part (the server refuses such a report whole).
+    const fresh = found.filter(f => !sites.some(s => s.host === f.host) && !blockedTold.has(`${userId}\0${companyId}\0${host}\0${f.host}\0${f.kind}`))
+    if (fresh.length === 0) return
+    for (const f of fresh) blockedTold.add(`${userId}\0${companyId}\0${host}\0${f.host}\0${f.kind}`)
+    try {
+      deps.reportBlocked(companyId, { site: host, found: fresh.slice(0, BROWSER_BLOCKED_LIMITS.perReport) })
+    } catch (error) {
+      log.warn('[browser] refused loads could not be told', { error: logErrorKind(error) })
+    }
   }
   /** `${user}\0${company}` → the hosts whose login the last valid answer lets this PC keep (`browserLoginStorage`). */
   const keptHosts = new Map<string, Set<string>>()
@@ -199,6 +232,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       userId: user, companyId, host, partition,
       handle: deps.shell.open({
         partition, site, ...(how.focus ? {} : { inactive: true }),
+        onBlocked: found => reportBlocked(user, companyId, host, found),
         onClosed: () => { if (windows.get(partition) === entry) windows.delete(partition) },
       }),
     }

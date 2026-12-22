@@ -1065,6 +1065,30 @@ describe('recovering from a failed write: the site refused it; the person answer
   })
 })
 
+describe('事前テスト\'s triggers across a rebuild of the writes table (independent review of #1559)', () => {
+  it('a writes rebuild with the test\'s triggers already there: they are dropped and made again naming the new table, and every later rename works', () => {
+    const db = new Database(':memory:')
+    initDatabase(db)
+    // The writes table back to its old shape while the test's tables and triggers stay (legacy rename: other triggers untouched).
+    db.pragma('foreign_keys = OFF')
+    db.pragma('legacy_alter_table = ON')
+    db.exec('ALTER TABLE browser_frame_writes RENAME TO bfw_gone')
+    db.exec('DROP TABLE bfw_gone')
+    db.exec(readFileSync(new URL('../fixtures/browser-writes-before-refused.sql', import.meta.url), 'utf8'))
+    db.pragma('legacy_alter_table = OFF')
+    db.pragma('foreign_keys = ON')
+    const trigger = (name: string) => (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name) as { sql: string } | undefined)?.sql ?? null
+    expect(trigger('browser_frame_trials_at_start')).toMatch(/browser_frame_writes/)
+    initDatabase(db)
+    for (const name of ['browser_frame_trials_at_start', 'browser_frame_writes_not_in_trial']) {
+      expect(trigger(name), name).toMatch(/browser_frame_writes/)
+      expect(trigger(name), name).not.toMatch(/before_rebuild/)
+    }
+    // A trigger left naming the dropped old table would make every later rename fail ("error in trigger").
+    expect(() => db.exec('ALTER TABLE browser_frame_presses RENAME TO bfp_tmp; ALTER TABLE bfp_tmp RENAME TO browser_frame_presses')).not.toThrow()
+  })
+})
+
 describe('frames: writes only to what this run made ({made:<id>})', () => {
   // A plan is made (frame 1, the site answers its id), then items are added to that plan only (frame 2).
   const madeYaml = `domain: ${DOMAIN}\nwrites:\n  - id: new-plan\n    method: POST\n    path: /api/plans\n    max: 2\n  - method: POST\n    path: "/api/plans/{made:new-plan}/items"\n    max: 2\n`
