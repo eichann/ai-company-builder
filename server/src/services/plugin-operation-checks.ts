@@ -19,7 +19,7 @@ import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-nam
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
-import type { Member } from './access'
+import { memberNow, type Member } from './access'
 import { refuse, type Refusal } from './outcome'
 import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugins/plugin-operation-common'
 import { installsAsPrepared, withNow } from './plugins/plugin-connector'
@@ -213,11 +213,10 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
    */
   function sourceOf(member: Member, recordId: string, sourceId: string): DecisionMaterial | null {
     // The membership as it is now (removed or demoted while the write was awaited: by what they hold now).
-    const role = deps.roleOf(member.companyId, member.userId)
+    const asNow = memberNow(deps.roleOf, member.companyId, member.userId)
     const handle = companyData.forCompany(member.companyId)
     const row = handle.records.byIds([recordId])[0]
-    if (role === null || !row) return null
-    const asNow = { ...member, role }
+    if (asNow === null || !row) return null
     const scopes = handle.scopes.listWithRules()
     const source = handle.records.byIds([sourceId])[0]
     if (!source || source.removedAt !== null || source.type !== MEETING_TYPE || !evidenceToWrite(recordReader(asNow, scopes), scopes, handle.records, row).record(sourceId)) return null
