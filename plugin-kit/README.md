@@ -547,7 +547,10 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference blocks     # 使える部品�
 - **塊は「意味のまとまり」の参考です。使えるなら使い、合わなければ独自に作ります。塊に無理に合わせません**（デモを作る時も同じ）。
   独自の部品は、`ui-src/<版のフォルダ>/` の中の自分の `.tsx`（例 `parts/stat.tsx`。page.tsx の無いフォルダは画面になりません）に、
   `@acb/ui` の部品の組み合わせとトークンのクラス（`bg-ai-bg`・`text-muted-foreground`・`rounded-control`…）、`cn` で書き、page.tsx から import します。
-  shadcn の部品で `@acb/ui` に無い物（カレンダー・タブなど）を、その部品のソースごと足す道は、次の PR で入ります。
+  shadcn の部品で `@acb/ui` に無い物は、`acb-kit ui add <版のフォルダ> <部品…>` でソースへ写します（shadcn と同じく、写した物は
+  あなたの物で、自由に直せます。もう一度 add しても上書きしません）。今あるのは tabs・dialog・popover・command・calendar です。
+  その部品が使うライブラリ（Radix・cmdk・react-day-picker）だけは、ソースから import できます。外へつなぐ・色や値を直に書くの
+  断りはそのままです（`data-[state=active]:` のような状態の印は値ではないので書けます）。キットに無い部品は、自分の `.tsx` で作ります。
 - `ui/<画面>.html` が無ければ、`build-ui` が1枚書きます。その後は書き手の物で、上書きしません。`plugin.yaml` の `entry` に書きます。
 - 画面が読む橋とトークン（`ui/acb-bridge.js`・`ui/acb-tokens.css`）が無ければ、`build-ui` が置きます。画面が読むファイルが包みに無いと、check が `ui-file` で止め、`test-ui` も待たずに止まります。
 - **ソースで断る物**: 外へつなぐ（fetch・WebSocket・URL）、色や決まった段に無い値を直に書く（`#fff`・`p-[13px]`）、
