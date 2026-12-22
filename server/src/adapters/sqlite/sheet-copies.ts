@@ -36,6 +36,9 @@ function uniqueOrFalse(insert: () => unknown): boolean {
 
 export function sqliteSheetCopyRepository(conn: Database.Database, companyId: string): SheetCopyRepository {
   return {
+    anyLive() {
+      return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL LIMIT 1').get(companyId) !== undefined
+    },
     liveDestination(pluginId, sheet) {
       const r = conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND plugin_id = ? AND sheet = ? AND ended_at IS NULL`).get(companyId, pluginId, sheet) as DRow | undefined
       return r ? toDestination(r) : null
