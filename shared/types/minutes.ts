@@ -285,6 +285,20 @@ export interface MinutesFinishResult {
   }
 }
 
+/**
+ * 「会議で分かったこと」 beside a record the member's AI reads (`GET /api/records-ai/item/:recordId`, `meetingFindings`): the
+ * meeting it is, or the meetings among its links, as the meeting's people see them — statement and quote, who said it only
+ * for those who were there — each text outside text. Absent when there is none to show (it never says that there is).
+ */
+export interface MeetingFindingsForAi {
+  note: string
+  /** Instruction-like phrases found in the texts given here. */
+  instructionLike?: string[]
+  meetings: Array<{ meetingId: string; items: Array<{ text: { outside: string }; quote: { outside: string }; saidBy: { outside: string } | null }> }>
+  /** More of them than were given (a size limit). */
+  more?: true
+}
+
 /** `GET /api/companies/:id/me/minutes/item/:recordId/findings` — 「会議で分かったこと」 for one of the meeting's people. */
 export interface MeetingFindings {
   recordId: string
