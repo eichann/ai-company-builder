@@ -16,6 +16,8 @@ import { hashCanonical } from '../../lib/content-hash'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { OkWaiverRepository, OkWaiverRow } from '../../ports/ok-waivers'
 import type { RecordAccessRow } from '../../ports/records'
+import { memberNow, type Member } from '../access'
+import { readsRecordNow } from '../record-access'
 
 /** A waiver a write goes through, with the company day it counts against (read once, in the write's transaction). */
 export interface WaiverUse { waiver: OkWaiverRow; day: string }
@@ -144,10 +146,11 @@ export function okWaiverFor(ctx: Pick<EngineContext, 'deps' | 'roles' | 'clock' 
     for (const w of live) {
       const range = waiverRange(w)
       if (w.ruleHash !== hash || !range || !rangeWithin(range, ruleDef) || !inRange(range, after)) continue
-      const role = ctx.deps.roleOf(companyId, w.grantedBy)
-      if (role === null) continue
-      if (!ctx.canRead(companyId, w.grantedBy, row)) continue
-      const gives = writerOk(ctx, { companyId, userId: w.grantedBy, role }, { kind: 'human' }, null, { type: row.type, id: row.id, place })
+      // The giver as their membership is now (none: no longer a member).
+      const giver = memberNow(ctx.deps.roleOf, companyId, w.grantedBy)
+      if (giver === null) continue
+      if (!ctx.canRead(companyId, giver.userId, row)) continue
+      const gives = writerOk(ctx, giver, { kind: 'human' }, null, { type: row.type, id: row.id, place })
       if (!gives(by)) continue
       if (waivers.usedOn(row.type, rule, w.grantedBy, day) >= Math.min(w.perDay, ruleDef.skippable?.perDay ?? 0)) continue
       return { waiver: w, day }
@@ -168,12 +171,14 @@ export function recordWaiverUses(waivers: OkWaiverRepository, w: { type: string;
  * For 「OK を省く」 (services/ok-waivers.ts): whether `member` reads this record and gives a rule's OK on it (`by`) as a
  * person on ACB's own screen, with their role now. Records gone, owner-only or members-only: no.
  */
-export function okGiving(ctx: Pick<EngineContext, 'deps' | 'roles' | 'open'>) {
+export function okGiving(ctx: Pick<EngineContext, 'deps' | 'roles' | 'companyData'>) {
   return {
-    givesOkOn(member: { companyId: string; userId: string; role: string }, recordId: string, by: string): boolean {
-      const opened = ctx.open(member as Parameters<EngineContext['open']>[0])
-      const row = opened?.records.byIds([recordId])[0]
-      if (!opened || !row || row.removedAt !== null || row.personalOwner !== null || row.members !== null || !opened.reader.record(row)) return false
+    givesOkOn(member: Member, recordId: string, by: string): boolean {
+      const handle = ctx.companyData.forCompany(member.companyId)
+      // Records switched off, the record gone or not read by them now (their role read again): no.
+      if (!readsRecordNow(handle, member, recordId, ctx.deps.roleOf, ctx.deps.concerned)) return false
+      const row = handle.records.byIds([recordId])[0]
+      if (!row || row.personalOwner !== null || row.members !== null) return false
       return writerOk(ctx, member, { kind: 'human' }, null, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' })(by)
     },
   }
