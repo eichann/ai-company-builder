@@ -72,7 +72,7 @@ export type StepRunWrite =
 export function stepRunMayWrite(step: Pick<PluginStep, 'for' | 'tools' | 'actions' | 'creates'>, write: StepRunWrite): boolean {
   switch (write.kind) {
     case 'action': return step.tools.includes('records') && write.type !== null
-      && (step.actions ? step.actions.includes(`${write.type}.${write.action}`) : write.type === step.for.type)
+      && (step.actions ? step.actions.includes(`${write.type}.${write.action}`) : write.type === step.for?.type)
     case 'create': return step.tools.includes('records') && (!step.creates || step.creates.includes(write.type))
     case 'files': return step.tools.includes('records')
     case 'mail-draft': return step.tools.includes('outbound_draft')
