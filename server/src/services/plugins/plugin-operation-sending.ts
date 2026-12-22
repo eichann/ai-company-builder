@@ -138,8 +138,8 @@ export function createOperationSending(
    * changed outside again since, it stays as it is (never said to be in ACB). It did arrive: it holds nothing up.
    * Unknown, or never answered because the server stopped (`pending`), by what the outside holds now:
    * - the values asked for → `observed` (not ACB's confirmed success: someone else may have written them; not undoable);
-   * - the values of before → still unknown; `LATE_ARRIVAL_MS` after it was sent it no longer holds up the next write;
-   * - others → `failed`: what was asked for is not there, and the next write starts from what is.
+   * - the values of before, or others (someone wrote there meanwhile) → still unknown (it may still arrive over them);
+   *   `LATE_ARRIVAL_MS` after it was sent it no longer holds up the next write, which starts from what is there then.
    * A value the answer did not hold says nothing of the write. Never re-sends. Nothing in between awaits.
    */
   function settleRead(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, outside: { id: string; properties: ExternalProperties }): PluginOperationRow {
@@ -160,11 +160,11 @@ export function createOperationSending(
     } else if (!unread) {
       if (there) {
         repo.updateOperation(op.id, copied ? { state: 'observed', reason: 'observed-actor-unknown' } : { state: 'sent-unknown', reason: 'ledger-not-written' }, clock.now())
-      } else if (sameOutside(plugin, op.object, previous, now)) {
-        repo.updateOperation(op.id, { state: 'sent-unknown', reason: 'not-observed' }, clock.now())
-        if (clock.nowMs() - Date.parse(op.createdAt) >= LATE_ARRIVAL_MS) repo.releaseOperation(op.id)
       } else {
-        repo.updateOperation(op.id, { state: 'failed', reason: 'other-value-observed' }, clock.now())
+        // Another value outside (someone wrote there) is no proof the write will not still arrive over it: unknown, and
+        // it holds up the next write as long as the values of before do.
+        repo.updateOperation(op.id, { state: 'sent-unknown', reason: sameOutside(plugin, op.object, previous, now) ? 'not-observed' : 'other-value-observed' }, clock.now())
+        if (clock.nowMs() - Date.parse(op.createdAt) >= LATE_ARRIVAL_MS) repo.releaseOperation(op.id)
       }
     }
     return repo.operation(op.id)!
