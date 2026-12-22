@@ -3,7 +3,8 @@
  * and always ends — the guard on running a plugin's code here at all.
  */
 import { describe, expect, it } from 'vitest'
-import { quickJsSandbox } from '../../src/adapters/compute-sandbox'
+import { SANDBOX_LINE_LIMITS, createQuickJsSandbox, quickJsSandbox } from '../../src/adapters/compute-sandbox'
+import { createComputeLine } from '../../src/lib/compute-line'
 import { COMPUTE_ENGINE_LIMITS } from '../../shared/core/plugin-compute-run'
 
 const run = (script: string, limits = COMPUTE_ENGINE_LIMITS) => quickJsSandbox.run(script, limits)
@@ -36,5 +37,30 @@ describe('業務の関数の囲い：サーバーの物には何も届かず、�
   it('1回ごとに新しい囲い（前の実行の名前や値は残らない）', async () => {
     await run('globalThis.leftover = 42; 0')
     expect(await run('typeof globalThis.leftover')).toEqual({ ok: true, text: 'undefined' })
+  })
+})
+
+describe('囲いの順番待ち：同時に動くのは決まった数まで', () => {
+  it('1つ終わった直後に新しい計算が来ても、待っていた計算と合わせて上限を超えない（空いた枠は待っている計算へそのまま渡る）', async () => {
+    let now = 0
+    let peak = 0
+    const ends: Array<() => void> = []
+    const sandbox = createQuickJsSandbox(createComputeLine(SANDBOX_LINE_LIMITS), () => new Promise(done => {
+      now++
+      peak = Math.max(peak, now)
+      ends.push(() => { now--; done({ ok: true, text: '' }) })
+    }))
+    const flush = () => new Promise(done => setTimeout(done, 0))
+    const runs = Array.from({ length: SANDBOX_LINE_LIMITS.running + 1 }, () => sandbox.run('1', COMPUTE_ENGINE_LIMITS))
+    await flush()
+    expect(now).toBe(SANDBOX_LINE_LIMITS.running)
+    // One ends, and in the same step a new run arrives: the waiting one has the freed turn, the newcomer waits.
+    ends.shift()!()
+    runs.push(sandbox.run('1', COMPUTE_ENGINE_LIMITS))
+    await flush()
+    expect(peak).toBe(SANDBOX_LINE_LIMITS.running)
+    while (ends.length > 0) { ends.shift()!(); await flush() }
+    expect((await Promise.all(runs)).every(r => r.ok)).toBe(true)
+    expect(peak).toBe(SANDBOX_LINE_LIMITS.running)
   })
 })
