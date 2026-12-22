@@ -33,7 +33,7 @@ for (const [what, code, says] of [
     const r = withEmptyList(code)
     expect(r.status, r.said).toBe(1)
     expect(r.said).toContain(says)
-    expect(r.said).toMatch(/1 failed[\s\S]*3 passed/)
+    expect(r.said).toMatch(/1 failed[\s\S]*4 passed/)
   })
 }
 
