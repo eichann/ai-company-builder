@@ -2376,6 +2376,201 @@
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
+    },
+    {
+      "name": "mail.messages",
+      "kind": "read",
+      "surfaces": [
+        "ai"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": ["recordId", "days"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "DoorMailMessages"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string" }
+            ]
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cc": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "email": { "type": "string" },
+                      "name": { "type": "string" }
+                    },
+                    "required": ["email", "name"]
+                  }
+                },
+                "direction": { "type": "string" },
+                "from": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "email": { "type": "string" },
+                        "name": { "type": "string" }
+                      },
+                      "required": ["email", "name"]
+                    }
+                  ]
+                },
+                "id": { "type": "string" },
+                "receivedAt": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "subject": { "type": "string" },
+                "threadId": { "type": "string" },
+                "to": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "email": { "type": "string" },
+                      "name": { "type": "string" }
+                    },
+                    "required": ["email", "name"]
+                  }
+                }
+              },
+              "required": ["cc", "direction", "from", "id", "receivedAt", "subject", "threadId", "to"]
+            }
+          }
+        },
+        "required": ["cursor", "messages"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "mail.thread",
+      "kind": "read",
+      "surfaces": [
+        "ai"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          },
+          "threadId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$"
+          }
+        },
+        "required": ["recordId", "threadId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "DoorMailThread"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cc": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "email": { "type": "string" },
+                      "name": { "type": "string" }
+                    },
+                    "required": ["email", "name"]
+                  }
+                },
+                "direction": { "type": "string" },
+                "from": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "email": { "type": "string" },
+                        "name": { "type": "string" }
+                      },
+                      "required": ["email", "name"]
+                    }
+                  ]
+                },
+                "id": { "type": "string" },
+                "receivedAt": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "subject": { "type": "string" },
+                "text": { "type": "string" },
+                "threadId": { "type": "string" },
+                "to": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "email": { "type": "string" },
+                      "name": { "type": "string" }
+                    },
+                    "required": ["email", "name"]
+                  }
+                },
+                "truncated": { "type": "boolean" }
+              },
+              "required": ["cc", "direction", "from", "id", "receivedAt", "subject", "text", "threadId", "to", "truncated"]
+            }
+          },
+          "more": { "type": "boolean" }
+        },
+        "required": ["messages", "more"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   ]
 }
