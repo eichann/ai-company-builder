@@ -219,7 +219,7 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
     const where = `plugin.yaml: steps.${sname}`
     const runName = `${manifest.id}__${sname}`
     if (runName.length > PLUGIN_RUN_STEP_MAX) {
-      out.push({ rule: 'step-name', severity: 'error', where, message: `手順「${step.label}」の名前が長すぎます。プラグインの id とつないだ「${runName}」が ${runName.length} 文字で、${PLUGIN_RUN_STEP_MAX} 文字を超えると、アプリはこの手順を動かしません（何も言わずに飛ばします）。手順の名前（steps の見出し）を短くしてください` })
+      out.push({ rule: 'step-name', severity: 'error', where, message: `手順「${step.label}」の名前が長すぎます。プラグインの id とつないだ「${runName}」が ${runName.length} 文字で、${PLUGIN_RUN_STEP_MAX} 文字を超えると、アプリはこの手順を動かさず、記録の手順の一覧にも出しません（何も言いません）。手順の名前（steps の見出し）を短くしてください` })
     }
     const unsaid = step.tools.includes('records') ? (['actions', 'creates'] as const).filter(k => step[k] === undefined) : []
     if (unsaid.length > 0) {
