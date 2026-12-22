@@ -23,6 +23,7 @@ import type { WorkInput } from '../../../shared/core/works'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 import type { ConnectorRole } from '../../../shared/core/connector-roles'
+import type { DoorMailMessages, DoorMailThread } from '../../../shared/types/door-mail'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
@@ -149,6 +150,17 @@ export interface WorkActionTools {
 }
 
 /**
+ * The member's own mail with the counterparts of one record they read now (design 「共通の口」 12/22 §4-2), with their
+ * own permission at the mail connector. Never the whole mailbox: no counterpart address, nothing is read.
+ */
+export interface MailReadTools {
+  /** Received and sent messages with the record's counterparts in the last `days` days, header facts only. */
+  messages(body: { recordId: string; days: number; cursor?: string }): Promise<Outcome<DoorMailMessages>>
+  /** One conversation's messages with the record's counterparts in From, To or Cc, with their text. */
+  thread(body: { recordId: string; threadId: string }): Promise<Outcome<DoorMailThread>>
+}
+
+/**
  * Each source's tools, by kind — the registry the door dispatches on (by source, then kind; nothing else). A source
  * without a kind's tools has no operation of that kind. A new source (the company folder's files, a connected
  * service) is one more key here and one tool builder in the door.
@@ -162,6 +174,7 @@ export interface ToolsOf {
   /** The caller as a member of the company. */
   people: { read: PeopleReadTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
+  mail: { read: MailReadTools }
 }
 export type OperationSource = keyof ToolsOf
 export type KindOf<S extends OperationSource> = keyof ToolsOf[S] & OperationKind
