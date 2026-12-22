@@ -1903,3 +1903,19 @@ test('a question answered just before the send limit: the send after it gets its
   assert.deepEqual(world.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport done'])
   assert.equal(world.w.site.requests.length, 1)
 })
+
+test('a redirect away (to a sign-in page or another host) is unknown, never done: the run sends nothing more; a redirect within the site stays done', async () => {
+  const redirect = (location: string) => () => ({ status: 302, body: '', headers: [['location', location]] as Array<[string, string]> })
+  for (const location of ['/login?next=/coupons', `https://${HOST}/users/sign-in`, 'https://idp.example.test/saml2', `http://${HOST}/coupons/1`]) {
+    const site: Site = { requests: [], answer: redirect(location) }
+    const w = writerWorld([frame({ max: 2, left: 2 })])
+    await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
+    assert.ok(w.calls.includes('report 1 unknown'), location)
+    assert.equal(w.writer.locked(), true, location)
+  }
+  const site: Site = { requests: [], answer: redirect('/coupons/7') }
+  const w = writerWorld([frame({ max: 2, left: 2 })])
+  await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
+  assert.ok(w.calls.includes('report 1 done'))
+  assert.equal(w.writer.locked(), false)
+})

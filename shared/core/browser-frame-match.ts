@@ -205,11 +205,31 @@ function splitOnce(s: string): [string, string | null] {
  * permit and unit; nothing is resent automatically; **`unknown` for every other status**, decided on the safe side —
  * every other 4xx (408 timed out, 409 a conflict after a partial or concurrent change, 424, 425, 429, a proxy's 460 / 463 /
  * 499 …), every 5xx and anything outside 200–499 —: the run is then locked and nothing more is sent. This reverses the
- * runner's earlier rule "every non-success is unknown" (6b-2c) for the listed codes only.
+ * runner's earlier rule "every non-success is unknown" (6b-2c) for the listed codes only. **A redirect away** (`redirect`:
+ * where the 3xx sends the page, as an absolute address, and the operated host) is `unknown` too, never `done`: to another
+ * host or to a sign-in address (`browserRedirectAway`) — a login that ran out answers a write that way, and the site may
+ * not have taken it.
  */
 export const BROWSER_WRITE_REFUSED_4XX: readonly number[] = [400, 401, 403, 404, 405, 410, 411, 413, 414, 415, 419, 422]
-export function browserWriteAnswerKind(status: number): 'done' | 'refused' | 'unknown' {
+export function browserWriteAnswerKind(status: number, redirect?: { location: string | null; host: string }): 'done' | 'refused' | 'unknown' {
   if (!Number.isInteger(status)) return 'unknown'
+  if (status >= 300 && status < 400 && redirect && browserRedirectAway(redirect.location, redirect.host)) return 'unknown'
   if (status >= 200 && status < 400) return 'done'
   return BROWSER_WRITE_REFUSED_4XX.includes(status) ? 'refused' : 'unknown'
+}
+
+/** A path segment that names signing in (generic words, no site's): `login`, `log-in`, `signin`, `sso`, `saml`, `oauth`, `auth`, `logon`, `session`. */
+const SIGN_IN_SEGMENT_RE = /^(?:log-?[io]n|sign-?in|sso|saml2?|oauth2?|auth|authorize|logon|session|sessions)(?:\.[a-z0-9]{1,5})?$/i
+
+/**
+ * Does a 3xx's `Location` send the page away from where a taken write lands: an address that cannot be read, another host
+ * (or not https), or a path with a sign-in segment? No `Location` (null): not away. The safe side: away makes the write
+ * `unknown` (`browserWriteAnswerKind`).
+ */
+export function browserRedirectAway(location: string | null, host: string): boolean {
+  if (location === null) return false
+  let u: URL
+  try { u = new URL(location) } catch { return true }
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== host.toLowerCase() || u.port !== '') return true
+  return u.pathname.split('/').some(seg => SIGN_IN_SEGMENT_RE.test(seg))
 }
