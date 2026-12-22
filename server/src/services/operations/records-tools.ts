@@ -244,7 +244,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     madeFiles(recordId) {
       if (!recordOf(recordId)) return refused()
       const made = deps.madeFiles(caller.member, recordId, plugin.id)
-      return ok({ taskId: made?.taskId ?? null, files: made?.files ?? [] })
+      // No task id: a task is not a type the screen was handed (決まり1), so the screen gets the paths alone.
+      return ok({ files: made?.files ?? [] })
     },
   }
   const act: DeclaredActionTools = {

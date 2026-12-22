@@ -187,7 +187,7 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
   })
 
   it('作った物（records.made_files）は画面に渡した型の記録だけ。読めない記録・渡していない型は同じ断り（係 C3）', async () => {
-    expect(await bridge(member, 'records.made_files', { recordId: shown[0] })).toMatchObject({ ok: true, value: { value: { taskId: null, files: [] } } })
+    expect(await bridge(member, 'records.made_files', { recordId: shown[0] })).toMatchObject({ ok: true, value: { value: { files: [] } } })
     expect(await bridge(member, 'records.made_files', { recordId: hidden })).toEqual(REFUSED)
     expect(await bridge(member, 'records.made_files', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
   })

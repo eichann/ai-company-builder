@@ -322,8 +322,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
     /**
      * What a business plugin's step made for a record, for that plugin's screen (係 C3, `records.made_files`): the files
-     * linked from the newest open やること carrying a preparation that **a run of this plugin's step on this record**
-     * made (the task's first ledger entry's run, as `continuationOf` reads it) — only links into `.personal/` that the
+     * linked from the newest open やること carrying a preparation that **the member's run of this plugin's step on this
+     * record** made (the task's first ledger entry's run, as `continuationOf` reads it) — only links into `.personal/` that the
      * member made (their own, on their PC). Another plugin's, another member's, or a link outside `.personal/`: never.
      */
     madeFiles(member: Member, recordId: string, pluginId: string): { taskId: string; files: Array<{ path: string }> } | null {
@@ -336,8 +336,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
         if (!task || task.row.type !== 'task' || CLOSED_TASK_STATES.includes(task.state)) continue
         const prep = task.fields.prep_summary
         if (typeof prep !== 'string' || prep.trim() === '') continue
-        const runId = handle.records.ledger(taskId)[0]?.runId
-        const run = runId ? handle.aiRuns.byId(runId) : null
+        // The member's own run only: a colleague's newer preparation does not hide the member's (review).
+        const first = handle.records.ledger(taskId)[0]
+        const run = first?.runId && first.actorId === member.userId ? handle.aiRuns.byId(first.runId) : null
         const bound = run ? parsePluginRunStep(run.step) : null
         if (!run || !bound || bound.pluginId !== pluginId || run.subject.kind !== 'record' || run.subject.id !== recordId) continue
         found.push({ taskId, at: task.row.updatedAt })
@@ -345,8 +346,10 @@ export function createPluginStepService(deps: PluginStepDeps) {
       found.sort((a, b) => b.at.localeCompare(a.at))
       const newest = found[0]
       if (!newest) return null
+      // The folder read now too (records.ts's detail does the same): a link made before the member lost the folder stays out.
+      const reader = recordReader(member, handle.scopes.listWithRules())
       const files = handle.records.linksFrom([newest.taskId])
-        .filter(l => l.targetPath !== null && isPersonalPath(l.targetPath) && l.createdBy === member.userId)
+        .filter(l => l.targetPath !== null && isPersonalPath(l.targetPath) && l.createdBy === member.userId && reader.file(l.targetPath))
         .map(l => ({ path: l.targetPath as string }))
       return { taskId: newest.taskId, files }
     },

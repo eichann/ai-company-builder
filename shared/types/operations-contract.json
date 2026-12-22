@@ -2592,7 +2592,7 @@
       },
       "output": {
         "status": 200,
-        "shape": "{ taskId, files: [{ path }] }"
+        "shape": "{ files: [{ path }] }"
       },
       "answer": {
         "type": "object",
@@ -2606,15 +2606,9 @@
               },
               "required": ["path"]
             }
-          },
-          "taskId": {
-            "anyOf": [
-              { "type": "null" },
-              { "type": "string" }
-            ]
           }
         },
-        "required": ["files", "taskId"]
+        "required": ["files"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"

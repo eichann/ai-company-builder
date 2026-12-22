@@ -786,8 +786,18 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     // What the step made, for its plugin's screen (係 C3): the run's やること's own .personal file — not the earlier
     // consultation's, not a file outside .personal, nothing for someone else, nothing for another plugin.
     expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [{ path: '営業部/.personal/提案書/B社/提案書.md' }] })
-    expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toEqual({ taskId, files: [] })
+    expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toBeNull()
     expect(services.pluginSteps.madeFiles(member, deal, 'sample-flow')).toBeNull()
+    // A folder the member cannot read now: its path is left out, though the member made the link (Codex review).
+    const at = new Date().toISOString()
+    db.prepare("INSERT INTO scopes (id, company_id, path, kind, department_id, repo_id, created_at) VALUES ('ps-made', ?, '営業部/.personal/提案書', 'folder', NULL, 'ps-made-repo', ?)").run(CO, at)
+    db.prepare("INSERT INTO scope_rules (id, company_id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('ps-made-1', ?, 'ps-made', 'everyone', NULL, 0, 0, ?)").run(CO, at)
+    try {
+      expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [] })
+    } finally {
+      db.prepare("DELETE FROM scope_rules WHERE company_id = ? AND scope_id = 'ps-made'").run(CO)
+      db.prepare("DELETE FROM scopes WHERE company_id = ? AND id = 'ps-made'").run(CO)
+    }
     // The continuation is the person's start of the same step: it works on the deal, with the step's folder.
     expect((await services.pluginSteps.startPerson(member, deal, 'sample-sales', 'propose')).value).toMatchObject({ step: 'propose', deliverableFolder: '提案書' })
     // Not at the step's state, or the やること finished: nothing to continue.

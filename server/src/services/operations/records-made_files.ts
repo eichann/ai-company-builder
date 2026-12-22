@@ -13,6 +13,6 @@ export default operation({
   kind: 'read',
   surfaces: ['bridge'],
   input: z.object({ recordId: z.string().regex(RECORD_ID_RE) }).strict(),
-  output: { status: 200, shape: '{ taskId, files: [{ path }] }' },
+  output: { status: 200, shape: '{ files: [{ path }] }' },
   run: (tools, { recordId }) => tools.madeFiles(recordId),
 })

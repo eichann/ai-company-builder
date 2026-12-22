@@ -23,8 +23,8 @@
  * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts).
  *
  * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
- * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
- * them; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
+ * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number in the release that brings
+ * them (4 went to `records.made_files`); their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
 export const PLUGIN_BRIDGE_VERSION = 4
 
@@ -85,11 +85,6 @@ export interface PluginBridgeRequest {
    *   `requestId` (8–64 of A–Z a–z 0–9 _ -) makes a second call with the same id answer the first record
    *   (`reused: true`) instead of making another; answer `{ record, reused? }`
    *
-   * Bridge 4 (a screen declaring `ui.bridge: 4`):
-   * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest open やること of a run
-   *   of **this plugin's** step on that record links in the person's own `.personal/`; answer `{ taskId, files: [{ path }] }`
-   *   (`taskId` null and no files when the step has made nothing). Paths only: the app reads the files on the PC.
-   *
    * Bridge 3 (a screen declaring `ui.bridge: 3`):
    * - `compute.run`: `{ name, input? }` — run the plugin's 業務の関数 `name` (`compute` in plugin.yaml) on the values
    *   `input` (each a declared input of its kind; absent = empty) and, for a function, the records of its `reads` the
@@ -101,6 +96,12 @@ export interface PluginBridgeRequest {
    *   the 業務の関数 answer the screen showed and the person acts on. The server computes it again; a different answer
    *   stops the call (409 `COMPUTE_CHANGED`: the screen asks `compute.run` again to show the answer now) and nothing is
    *   done, as when what a function read changed since; the same is kept with what was changed, made or asked.
+   *
+   * Bridge 4 (a screen declaring `ui.bridge: 4`):
+   * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest open やること of the person's run
+   *   of **this plugin's** step on that record links in the person's own `.personal/`; answer `{ files: [{ path }] }`
+   *   (none when the person's run of the step has made nothing). Paths only: the app reads the files on the PC.
+   *
    */
   args: Record<string, unknown>
 }

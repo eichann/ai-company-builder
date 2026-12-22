@@ -139,7 +139,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   'records.made_files': (ctx, a) => {
     if (Object.keys(a).some(k => k !== 'recordId')) return refused()
     if (!recordOf(ctx, a.recordId)) return refused()
-    return { ok: true, value: { status: 200, value: { taskId: null, files: [] } } }
+    return { ok: true, value: { status: 200, value: { files: [] } } }
   },
   'records.act': async (ctx, a) => {
     const { recordId, action, computed, ...body } = a

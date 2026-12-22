@@ -189,7 +189,6 @@ describe("the operation's scope", () => {
     expect(got.value.value.record.id).toBe(deal)
   })
 
-
   it("a record's links reach only records of the plugin's types: a linked record of another type is left out", async () => {
     const linked = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: '案件のやること', fields: { assignee: member.userId }, links: { bundle: [deal] } })
     expect(linked.ok, JSON.stringify(linked)).toBe(true)
