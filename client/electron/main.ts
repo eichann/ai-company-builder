@@ -1299,6 +1299,8 @@ const browserWorks = wireBrowserWork({
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
+  // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
+  onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
 })
 // Its read-only inspection (agent-browser.md "The inspection in the chat"): the chat's `browser_inspect`, the read runner
 // over the member's own window and the card's IPC — the same switch and context as the plans; the site's map and lines are
@@ -1351,6 +1353,7 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
     press: (companyId, runId, seq, pressed) => browserWorks.press(companyId, runId, seq, pressed),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
+    waiting: companyId => browserWorks.waiting(companyId),
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {

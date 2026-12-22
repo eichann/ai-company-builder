@@ -377,3 +377,16 @@ test('a write in doubt answered from two windows at once: one answer reaches the
   assert.deepEqual(first.ok && first.view.result, second.ok && second.view.result, 'the other window shows the one answer given')
   assert.equal(second.ok && second.view.result?.confirm, null)
 })
+
+test('the cards waiting for the member are listed to the main window only (受け箱, a business plugin\'s screen): never a consultation\'s window or a frame inside a window', async () => {
+  const RUN = `bf_${'7'.repeat(32)}`
+  const card = { cardId: RUN, kind: 'press' as const, host: 'ringi.example', verb: '申請する', until: null, since: new Date().toISOString() }
+  const view = { ok: true as const, view: { title: 't', siteLabel: 's', phase: 'ready' as const, values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null } }
+  const h = harness({
+    frameCards: { card: () => view, approve: async () => view, cancel: () => view, placeOf: () => ({ conversationId: 'conv-1' }), waiting: () => [card] },
+  })
+  const list = (sender: number, frame = false) => (frame ? h.callFromFrame : h.call)('browserLines:waiting', sender) as unknown as Promise<{ ok: boolean; cards?: unknown[] }>
+  for (const sender of [2, 3, 99]) assert.equal((await list(sender)).ok, false, `window ${sender}`)
+  assert.equal((await list(1, true)).ok, false, 'a frame inside the main window')
+  assert.deepEqual(await list(1), { ok: true, cards: [card] })
+})
