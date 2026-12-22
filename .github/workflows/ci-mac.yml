@@ -1,0 +1,146 @@
+name: CI (macOS)
+
+# Every macOS job of a push to main, the nightly run and a manual run: the client tests that need a Mac
+# and the Swift tests, the sync harness (full soak), the performance baselines and the universal git.
+# Split from ci.yml (owner decision 2026-12-23) because one concurrency group made main's runs queue one
+# behind another: a run whose macOS jobs waited hours for the Mac held back the next merge's Linux checks
+# too (2026-12-23: main's Linux checks did not start for over an hour, blocking a production deploy).
+# Now ci.yml (Linux) starts at once on every push, and this workflow checks the Mac on its own queue.
+#
+# A pull request runs none of this; the one macOS job a pull request runs, the sync harness when it
+# touches what sync loads, stays in ci.yml under its Merge gate (both call sync-harness.yml).
+#
+# Before an app release, this workflow's run on the release's commit must be green, as well as ci.yml's.
+# Where the jobs run: the repository variable MAC_RUNNER names the self-hosted Mac's runner label; unset,
+# GitHub's macos-latest. Only this repository's own code reaches it (no pull_request trigger here).
+# A job GitHub never gives a runner ends cancelled and fails "Mac gate (macOS)"; ci-runner-retry.yml
+# re-runs it (retry-unacquired.sh).
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Nightly (18:17 UTC = 03:17 JST), with ci.yml's nightly run.
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+
+# Main checks the newest merge: a running run is never cancelled (its Mac time is spent), and GitHub
+# keeps one run waiting behind it, so a newer push replaces the older waiting one. The commits in between
+# get no Mac run of their own; an app release is built from a commit whose run finished green.
+concurrency:
+  group: ci-mac-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test-client-macos:
+    name: Client tests 2/2 (macOS)
+    # The client tests that guard what only a Mac shows (client-tests.mjs, list MACOS, with the reason
+    # for each file): the POSIX spawn wrappers (electron/voice-process.ts, electron/agents/process.ts)
+    # run `exec N>&-` through /bin/sh, which is bash on macOS and dash on Ubuntu (dash fails on
+    # multi-digit fds: a known Linux-only bug; Linux is not a shipped platform); recursive fs.watch is
+    # FSEvents; the file-system guards assert the case- and normalization-insensitive volume; the
+    # 「ブラウザ操作」 window runs in a real Electron (a window needs a display). Plus the AVFoundation
+    # Swift tests. The Linux half is ci.yml's "Client tests 1/2 (Linux)".
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      # browser-window-electron.test.ts launches the real Electron: fetch its binary first, so a
+      # failed download shows here rather than as a test failure (the package downloads on first use).
+      - name: Fetch the Electron binary
+        working-directory: client
+        run: npx --no install-electron
+      - name: Node tests (the macOS list)
+        run: node .github/scripts/client-tests.mjs macos
+      # Built without -O so Swift's assert() stays active.
+      - name: Swift audio level test
+        working-directory: client
+        run: |
+          xcrun swiftc -parse-as-library native/AudioLevel.swift tests/audio-level.test.swift -o "$RUNNER_TEMP/audio-level-test"
+          "$RUNNER_TEMP/audio-level-test"
+      - name: Swift input route test
+        working-directory: client
+        run: |
+          xcrun swiftc -parse-as-library native/InputRoute.swift tests/input-route.test.swift -o "$RUNNER_TEMP/input-route-test"
+          "$RUNNER_TEMP/input-route-test"
+
+  sync-harness-shard:
+    name: Sync harness
+    # The full soak (sync-harness.yml). A pull request that touches sync runs the light soak in ci.yml.
+    uses: ./.github/workflows/sync-harness.yml
+    with:
+      runner: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+      full-soak: true
+
+  perf-baselines:
+    name: Performance baselines (macOS)
+    # Guards the recent performance wins against order-of-magnitude regressions: one recursive watcher
+    # per company and a lazy file tree (#151), the capped company search and git log without --follow
+    # (#153), the history store and windowed chat rendering (#154). Budgets are ~10x a developer Mac's
+    # numbers (runners vary); every check prints a `[perf] name=value` line, so the measured values stay
+    # in this job's log. Stays on macOS: recursive fs.watch is FSEvents there, as on members' Macs (one
+    # handle for 15k files), and the budgets are Mac numbers. The renderer bundle size is ci.yml's
+    # Linux job bundle-size.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      - name: Benchmarks
+        working-directory: client
+        run: npx tsx --test --test-concurrency=1 tests/perf/*.perf.test.ts
+
+  universal-git:
+    name: Universal bundled git (macOS)
+    # The mac app ships dugite's git as a universal binary merged from the arm64 and x64 dugite-native
+    # archives (client/scripts/universal-git.mjs, run as electron-builder's beforePack). An arm64-only
+    # git made Intel Macs fall back to Apple Git 2.39, whose push is broken.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      - name: Merge the arm64 and x64 dugite-native archives
+        working-directory: client
+        run: node scripts/universal-git.mjs --out "$RUNNER_TEMP/git-universal"
+      - name: Every Mach-O is universal; both slices run
+        env:
+          DIR: ${{ runner.temp }}/git-universal
+        run: |
+          node client/scripts/universal-git.mjs --verify "$DIR"
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+          export GIT_EXEC_PATH="$DIR/libexec/git-core" GIT_CONFIG_NOSYSTEM=1
+          for a in x86_64 arm64; do
+            echo "== $a"
+            arch -"$a" "$DIR/bin/git" --version
+            arch -"$a" "$DIR/bin/git" lfs version
+            # git-remote-https is a child of git: it must run in the same slice.
+            arch -"$a" "$DIR/bin/git" -c protocol.version=2 ls-remote https://github.com/git/git HEAD
+          done
+          arch -x86_64 "$DIR/bin/git" lfs version | grep -q 'darwin amd64'
+
+  mac-gate:
+    name: Mac gate (macOS)
+    # One answer for the Mac on this commit: red unless every macOS job passed (a job left without a
+    # runner ends cancelled, which is red too, so the run is a failure and ci-runner-retry.yml can re-run
+    # it). On ubuntu so it costs no macOS runner.
+    needs: [test-client-macos, sync-harness-shard, perf-baselines, universal-git]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node - <<'JS'
+          const needs = JSON.parse(process.env.NEEDS)
+          for (const [job, { result }] of Object.entries(needs)) {
+            console.log(`${job}: ${result}`)
+            if (result !== 'success') { console.log(`::error::${job} did not pass (${result})`); process.exitCode = 1 }
+          }
+          JS
