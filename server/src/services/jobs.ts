@@ -19,7 +19,7 @@
  *   (notice `job_paused`), in the same transaction as the change.
  */
 import {
-  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
+  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
   parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
 } from '../../shared/core/jobs'
 import type { JobList, JobOccurrenceView, JobState, JobVersionView, JobView, JobWaiting } from '../../shared/types/jobs'
@@ -90,6 +90,8 @@ const ACCEPT_SEPARATELY = () => refuse('conflict', `${JOB_ACCEPT_SEPARATELY}。`
  * an edit names the version it was made from and an approval the newest version with its fingerprint.
  */
 const PROPOSAL_ONLY = () => refuse('conflict', '社員の案から生まれる形の定期の仕事は、社員が「AIへの相談」から出した案からだけ作られます。', { code: 'JOB_PROPOSAL_ONLY' })
+/** Schema 7 (a business plugin's step started by `when:`) is made by the server from the installed plugin, never written by a screen. */
+const STEP_SERVER_ONLY = () => refuse('conflict', '業務の手順を時刻で動かす仕事は、業務の手順から作られます。この画面では作ったり直したりできません。', { code: 'JOB_STEP_SERVER_ONLY' })
 const PROPOSAL_SCHEMA = () => refuse('conflict', '社員の案から生まれた定期の仕事は、案の形のまま直してください（画面を新しくしてください）。', { code: 'JOB_PROPOSAL_SCHEMA' })
 const PROPOSAL_CLOSED = () => refuse('conflict', 'この案は取り下げられたか差し戻されたため、直したり承認したりできません。', { code: 'JOB_PROPOSAL_CLOSED' })
 const RESPONSIBLE_FIXED = () => refuse('conflict', '社員の案から生まれた定期の仕事は、責任者を変えられません（案を出した人のままです）。ほかの人に任せるときは、新しく定期の仕事を作ってください。', { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED' })
@@ -705,6 +707,7 @@ export function createJobService(deps: JobServiceDeps) {
       const handle = companyData.forCompany(member.companyId)
       // Schema 4 comes only from a member's submitted candidate (jobs.md "Member proposals"), whatever the screen reads.
       if (definition.schema === JOB_PROPOSAL_SCHEMA) return PROPOSAL_ONLY()
+      if (definition.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A shape the screen did not say it reads is never made from it (stage 4a: schema 2 from a 4a client only).
       if (!reads.includes(definition.schema)) return NEEDS_NEWER_SCREEN()
       const problems = triggerProblems(handle, definition, member)
@@ -730,6 +733,8 @@ export function createJobService(deps: JobServiceDeps) {
       // Nor does a server that cannot read it (rolled back after a newer build wrote it), whatever the screen says it reads.
       if (newest && definitionOf(newest) === null) return SCHEMA_UNKNOWN()
       if (newest && !reads.includes(newest.schema)) return NEEDS_NEWER_SCREEN()
+      // A plugin step's job stays the server's, also when a screen would turn it into another shape.
+      if (newest?.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A job from a member's proposal (jobs.md "Member proposals"): never once withdrawn or returned, and only on top of
       // the version the screen showed (`baseVersion`, checked again in the write).
       const proposal = found.handle.jobs.proposalOfJob(jobId)
@@ -742,6 +747,7 @@ export function createJobService(deps: JobServiceDeps) {
       const { definition, canonical } = parsed.value
       const { handle } = found
       if (!reads.includes(definition.schema)) return NEEDS_NEWER_SCREEN()
+      if (definition.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // Every version of a proposal's job keeps the shape it was proposed in (schema 4 from the chat, schema 5 from the app:
       // 4b-4 PR6b), and no other job becomes schema 4.
       const proposedSchema = proposal ? handle.jobs.version(jobId, proposal.submittedVersion)?.schema ?? JOB_PROPOSAL_SCHEMA : null

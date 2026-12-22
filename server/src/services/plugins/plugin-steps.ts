@@ -35,8 +35,8 @@
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
-  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions,
-  type PluginManifest, type PluginStep, type PluginStepProcedurePin,
+  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isStateStep,
+  type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep,
 } from '../../../shared/core/plugins'
 import { MEETING_BUNDLE_LINKED_ACTION } from '../../../shared/core/minutes'
 import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
@@ -117,7 +117,7 @@ interface InstalledStep {
 function narrowed(installed: PluginStep, pinned: PluginStep | null): PluginStep {
   if (!pinned) return installed
   // What both allow; a version that does not say allows its own type's actions and any create (`stepRunMayWrite`).
-  const both = (a: string[], b: PluginStep) => a.filter(n => (b.actions ? b.actions.includes(n) : n.startsWith(`${b.for.type}.`)))
+  const both = (a: string[], b: PluginStep) => a.filter(n => (b.actions ? b.actions.includes(n) : b.for !== undefined && n.startsWith(`${b.for.type}.`)))
   const actions = installed.actions ? both(installed.actions, pinned) : pinned.actions ? both(pinned.actions, installed) : undefined
   const creates = installed.creates && pinned.creates ? installed.creates.filter(t => pinned.creates?.includes(t)) : installed.creates ?? pinned.creates
   return {
@@ -215,7 +215,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return skill === null ? null : taken.get(skill) ?? null
   }
 
-  const atStep = (rec: { row: RecordRow; state: string }, step: PluginStep) => rec.row.type === step.for.type && rec.state === step.for.state
+  const atStep = (rec: { row: RecordRow; state: string }, step: PluginStep) => step.for !== undefined && rec.row.type === step.for.type && rec.state === step.for.state
   const turnPeople = (member: Member) => [member.userId, ...deps.actsFor(member.companyId, member.userId)]
   const isMine = (member: Member, fields: Record<string, unknown>) => {
     const ids = turnPeople(member)
@@ -332,6 +332,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const m = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
         if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
         for (const [name, step] of Object.entries(m.steps)) {
+          if (!isStateStep(step)) continue
           if (step.for.type === type && (step.start === 'ai_turn' || startsByItself(companyId, i.pluginId, name, step))) states.add(step.for.state)
         }
       }
@@ -361,7 +362,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
         if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
         for (const [name, step] of Object.entries(m.steps)) {
-          if (step.for.type !== bundle.row.type || !startsByItself(member.companyId, i.pluginId, name, step)) continue
+          if (!isStateStep(step) || step.for.type !== bundle.row.type || !startsByItself(member.companyId, i.pluginId, name, step)) continue
           const row = { recordId: bundleId, pluginId: i.pluginId, step: name, at: clock.now(), meetingId: done.recordId }
           // Its Skill taken over by a set watch: asked, but closed by that job at once — nobody's turn (§3 ④).
           const job = takenBy(member.companyId, bundleId, i.pluginId, name)
@@ -374,7 +375,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         if (!i.enabled) continue
         const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
         if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || await shelf.isStopped(i.pluginId, i.version)) continue
-        for (const step of Object.values(m.steps)) if (step.start === 'ai_turn' && step.for.type === bundle.row.type) states.add(step.for.state)
+        for (const step of Object.values(m.steps)) if (isStateStep(step) && step.start === 'ai_turn' && step.for.type === bundle.row.type) states.add(step.for.state)
       }
       if (states.size === 0 || states.has(bundle.state)) return
       const def = currentTypes(handle.records).get(bundle.row.type)?.definition
@@ -467,13 +468,15 @@ export function createPluginStepService(deps: PluginStepDeps) {
     turns(member: Member): Outcome<{ turns: PluginStepTurn[] }> {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const steps: Array<{ pluginId: string; name: string; step: PluginStep }> = []
-      const byItself: Array<{ pluginId: string; name: string; step: PluginStep }> = []
+      // A step started by `when` is never a record's turn: its occurrences are a job's (schema 7).
+      const steps: Array<{ pluginId: string; name: string; step: StateStep }> = []
+      const byItself: Array<{ pluginId: string; name: string; step: StateStep }> = []
       for (const i of handle.plugins.installs()) {
         if (!i.enabled) continue
         const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
         if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
         for (const [name, step] of Object.entries(m.steps)) {
+          if (!isStateStep(step)) continue
           if (step.start === 'ai_turn') steps.push({ pluginId: i.pluginId, name, step })
           else if (startsByItself(member.companyId, i.pluginId, name, step)) byItself.push({ pluginId: i.pluginId, name, step })
         }
