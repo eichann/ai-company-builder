@@ -1,4 +1,6 @@
 import type { PluginPersonStep, PluginRunStep } from '../../../../shared/ai-turn-steps/plugin'
+import { screenEventArrived, screenNow } from '../../../shared/lib/screenContext'
+import { readScreenEvent } from '../../../../shared/screen-events'
 import type { JobRunStep } from '../../../../shared/ai-turn-steps/job'
 import type { AiTurnStep } from '../../../../shared/ai-turn-steps/registry'
 import { HandoffControl, type HandoffControlHandle } from './HandoffControl'
@@ -263,6 +265,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     else editingMessagesRef.current.delete(messageId)
   }, [])
   const pendingRecordIdsRef = useRef<string[]>([])
+  // The plugin frame this turn's say came from: the AI's marks go back to it only (screenContext.ts).
+  const screenTargetRef = useRef<symbol | null>(null)
   // 「本人の頼み」's marks for the next request's message (shared/own-words.ts), consumed by it.
   const pendingOwnWordsMarksRef = useRef<string[]>([])
   // 「返事の形」 (reply-style.ts): read by each request, restored and stored with the conversation (useChatHistory).
@@ -290,6 +294,8 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     aiTurnStep: aiTurnStepRef,
     pluginStep: pluginStepRef,
     chosenSkill: chosenSkillRef,
+    screenNow: () => screenNow(companyIdRef.current),
+    screenTarget: screenTargetRef,
   })
 
   // Next-prompt suggestion and messages sent while the AI works. Declared
@@ -338,6 +344,10 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     // Anthropic refused the Claude login: the chat's status is asked again, so the card names the account signed in
     // now and 「AI の番」 waits instead of failing again.
     if (isClaudeLoginRejectedText(err instanceof Error ? err.message : undefined)) signInRef.current?.recheck()
+  }, data => {
+    // A mark from this turn's AI: back to the frame the turn's say came from only (screenContext.ts drops the rest).
+    const event = readScreenEvent(data)
+    if (event) screenEventArrived(screenTargetRef.current, companyIdRef.current, event)
   })
   const { pendingApproval, respondToApproval } = useToolApprovals(appSessionIdRef, status)
 

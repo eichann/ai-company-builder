@@ -28,7 +28,7 @@ test('the port is handed once, with the hello and nothing else', () => {
   assert.equal(host.handOver(f.target), false)
   assert.equal(host.handOver(frame().target), false)
   assert.equal(f.posts.length, 1)
-  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1 })
+  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events'] })
   assert.equal(f.posts[0].ports.length, 1)
   f.posts[0].ports[0].close()
   host.close()
@@ -39,7 +39,7 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
     const host = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }), context })
     const f = frame()
     host.handOver(f.target)
-    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, context })
+    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events'], context })
     f.posts[0].ports[0].close()
     host.close()
   }
@@ -75,6 +75,64 @@ test('a server op goes to main as it was asked; an op of the app is never sent t
     assert.deepEqual(opened, [{ target: 'record', recordId: REC }])
   } finally {
     // An open port would keep the test file running after a failure.
+    port.close()
+    host.close()
+  }
+})
+
+test('screen.context stays in the app: kept as read, answered { accepted: true } without asking anyone; never sent to main', async () => {
+  const sent: string[] = []
+  const kept: unknown[] = []
+  const host = createBridgeHost({
+    call: async op => { sent.push(op); return { ok: true, data: null } },
+    open: () => ({ ok: true, data: null }),
+    screenContext: c => { kept.push(c) },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'screen.context', args: { recordId: REC, fields: ['title'] } }), { id: 1, ok: true, data: { accepted: true } })
+    assert.deepEqual(kept, [{ recordId: REC, fields: ['title'], selected: [] }])
+    assert.equal(((await ask(port, { id: 2, op: 'screen.context', args: { recordId: REC, values: { title: 'x' } } })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+    assert.equal(kept.length, 1)
+    assert.deepEqual(sent, [])
+  } finally {
+    port.close()
+    host.close()
+  }
+  // A screen with no consultation beside it (no keeper): the op is not there, quietly (it is a hint, nothing broke).
+  const missing: string[] = []
+  const sentBare: string[] = []
+  const bare = createBridgeHost({ call: async op => { sentBare.push(op); return { ok: true, data: null } }, open: () => ({ ok: true, data: null }), onMissing: w => { missing.push(w) } })
+  const g = frame()
+  bare.handOver(g.target)
+  try {
+    assert.equal(((await ask(g.posts[0].ports[0], { id: 3, op: 'screen.context', args: {} })) as { error: { code: string } }).error.code, 'UNKNOWN_OP')
+    assert.deepEqual(sentBare, [])
+    assert.deepEqual(missing, [])
+  } finally {
+    g.posts[0].ports[0].close()
+    bare.close()
+  }
+})
+
+test('consult.events stays in the app: the frame\'s own marks after `after`, with when to ask again; never sent to main', async () => {
+  const sent: string[] = []
+  const asked: number[] = []
+  const host = createBridgeHost({
+    call: async op => { sent.push(op); return { ok: true, data: null } },
+    open: () => ({ ok: true, data: null }),
+    consultEvents: after => { asked.push(after); return [{ seq: after + 1 }] },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'consult.events', args: { after: 3, version: 2 } }), { id: 1, ok: true, data: { events: [{ seq: 4 }], retryAfterMs: 2000 } })
+    assert.equal(((await ask(port, { id: 2, op: 'consult.events', args: { after: -1, version: 2 } })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+    assert.deepEqual([sent, asked], [[], [3]])
+  } finally {
     port.close()
     host.close()
   }

@@ -144,6 +144,8 @@ test('main refuses before the server: a package the company does not list, a ui.
   assert.equal(((await b.api.call('c2', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'NOT_AVAILABLE')
   const code = async (op: unknown, args: unknown) => ((await b.api.call('c1', { id: 'planning', version: '0.1.0' }, op, args)) as { error: { code: string } }).error.code
   for (const op of ['ui.open', 'ui.later', '__proto__']) assert.equal(await code(op, { target: 'record', recordId: REC }), 'UNKNOWN_OP', op)
+  assert.equal(await code('screen.context', { recordId: REC }), 'UNKNOWN_OP')
+  assert.equal(await code('consult.events', { after: 0, version: 2 }), 'UNKNOWN_OP')
   assert.equal(await code('approvals.request', { input: { fields: { amount: NaN } } }), 'BAD_REQUEST')
   assert.equal(await code('records.query', { text: 'x'.repeat(70_000) }), 'BAD_REQUEST')
   assert.equal(((await b.api.call('../c1', { id: 'planning', version: '0.1.0' }, 'records.get', { recordId: REC })) as { error: { code: string } }).error.code, 'BAD_REQUEST')

@@ -34,8 +34,14 @@
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one (not with --no-demo)
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
- *   acb-kit reference [plugin|type|case|screen|step|sample]
+ *   acb-kit build-ui <version folder>                  screens written in ui-src/<version folder>/<entry>/page.tsx built into ui/
+ *   acb-kit browser replica|try <site folder> [--skill f] [--values f] [--out d] [--words-ok] [--press]
+ *                                                    the site sample (見本の画面) of a browser step and one run against it
+ *                                                    with the core's rules, nothing sent outside (src/browser/)
+ *   acb-kit reference [plugin|type|case|screen|step|sample|blocks]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
+ *   acb-kit go-live <version folder> [browser.yaml...]  what is done, and by whom, before the plugin is used for real
+ *                                                    (src/go-live.ts; a list only)
  *   acb-kit sync-parts <version folder> [part...] [--replace part] [--rest]
  *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
  *                                                    a part you changed is never written over unless named (src/parts.ts)
@@ -46,7 +52,9 @@ import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { browserCommand } from './browser/command'
 import { checkFolder, type Finding } from './checker'
+import { goLiveCommand } from './go-live'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
@@ -81,7 +89,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -210,6 +218,8 @@ async function main(): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit check <版のフォルダ> [--data 見本.json]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       const r = checkFolder(pos[0], data)
+      // Screens written with the kit's parts: the source's own rules, and whether ui/ is what it builds into.
+      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: 'ui-build', severity: 'error', where: p.where, message: p.message })
       const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])
       let findings = r.findings
       let waived: Waived[] = []
@@ -249,6 +259,9 @@ async function main(): Promise<number> {
       if (found && flags['no-demo']) console.log(`デモの台本は動かしません（--no-demo）: ${found}`)
       const demo = flags['no-demo'] ? null : found
       if (demo) console.log(`デモの台本も画面のテストとして動かします: ${demo}`)
+      // A page whose own files are missing never shows: said now, not after each test waits for it to time out.
+      const missing = checkFolder(pos[0], data).findings.filter(f => f.rule === 'ui-file')
+      if (missing.length) { for (const f of missing) console.error(`・ ${f.where}\n    ${f.message}`); return 1 }
       const cli = createRequire(join(KIT, 'package.json')).resolve('@playwright/test/cli')
       const r = spawnSync(process.execPath, [cli, 'test', '--config', join(KIT, 'ui-test', 'playwright.config.ts')], {
         stdio: 'inherit',
@@ -297,6 +310,13 @@ async function main(): Promise<number> {
         throw err
       }
       console.log(`デモを書き出しました: ${out}\nブラウザで開くだけで動きます（どこにもつながりません）。台本: ${script}`)
+      return 0
+    }
+    case 'build-ui': {
+      if (!pos[0]) { console.error('使い方: acb-kit build-ui <版のフォルダ>'); return 2 }
+      const r = await (await import('./ui-build')).writeUi(pos[0])
+      if (r.problems.length) { for (const p of r.problems) console.error(`・ ${p.where}\n    ${p.message}`); return 1 }
+      console.log(`画面を組み立てました: ${r.written.join('・')}\n画面のソース（ui-src）と、組み立てた ui/ の両方を残してください（check が、同じかを確かめます）`)
       return 0
     }
     case 'cases': {
@@ -419,6 +439,8 @@ async function main(): Promise<number> {
       console.log(parts.map(renderReference).join('\n\n\n'))
       return 0
     }
+    case 'go-live':
+      return goLiveCommand(pos)
     case 'sync-parts': {
       if (!pos[0] || flags.replace === true) { console.error(`使い方: acb-kit sync-parts <版のフォルダ> [足す部品（${partNames().join(' / ')}）] [--replace 部品] [--rest]`); return 2 }
       const r = syncParts(pos[0], { add: pos.slice(1), replace: typeof flags.replace === 'string' ? flags.replace.split(',') : [], rest: flags.rest === true })
@@ -433,8 +455,10 @@ async function main(): Promise<number> {
       if (r.written.length === 0) console.log('もう新しくなっています')
       return 0
     }
+    case 'browser':
+      return browserCommand(pos, flags)
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | build-ui | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }

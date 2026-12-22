@@ -5,6 +5,7 @@ import type { JobRunStep } from '../../../shared/ai-turn-steps/job'
 import type { AiTurnStep } from '../../../shared/ai-turn-steps/registry'
 import type { ReplyStyle } from '../../../shared/reply-style'
 import { skillDepartmentsFor } from '../../../shared/department-skills'
+import type { ScreenNow } from '../../shared/lib/screenContext'
 
 type Ref<T> = { current: T }
 
@@ -41,6 +42,10 @@ export interface ChatRequestSources {
   pluginStep?: Ref<PluginPersonStep | null>
   /** The Skill the member chose to run, by its place: consumed by the request that runs it (plugins.md "The chosen Skill"). */
   chosenSkill?: Ref<{ path: string } | null>
+  /** What the plugin screen on view says it shows now (screenContext.ts): sent with every member's message, not consumed. */
+  screenNow?: () => ScreenNow | null
+  /** The frame this request's say came from (null: none): the turn's marks go back to it only. Set by every request. */
+  screenTarget?: Ref<symbol | null>
   /** Which conversation the hand-off memo of this turn belongs to (read in onFinish). */
   handoffRequest: Ref<{ companyId: string; sessionId: string; provider: AuthMode } | null>
 }
@@ -93,9 +98,18 @@ export function buildChatRequestBody(s: ChatRequestSources): ChatRequestOptions 
     body.ownWordsMarks = s.pendingOwnWordsMarks.current
     s.pendingOwnWordsMarks.current = []
   }
+  if (s.screenTarget) s.screenTarget.current = null
   if (s.aiTurnStep?.current) {
     body.aiTurnStep = s.aiTurnStep.current
     s.aiTurnStep.current = null
+  } else {
+    // A member's message only (an unattended step's turn is not about the screen on view).
+    const screen = s.screenNow?.()
+    if (screen) {
+      body.screenContext = screen.context
+      body.screenVia = screen.via
+      if (s.screenTarget) s.screenTarget.current = screen.frame
+    }
   }
   if (s.pluginStep?.current) {
     body.pluginStep = s.pluginStep.current

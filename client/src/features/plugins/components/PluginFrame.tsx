@@ -6,6 +6,7 @@ import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { callPluginBridge, type PluginBridgePort } from '../api'
 import { createBridgeHost, type BridgeHost, type MissingOp } from '../bridge-host'
+import { screenEventsAfter, screenGone, screenSaid } from '../../../shared/lib/screenContext'
 
 interface Props {
   companyId: string
@@ -58,6 +59,8 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
   const host = useRef<BridgeHost | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const [missing, setMissing] = useState<MissingOp | null>(null)
+  // This frame's key for what its screen says it shows (screenContext.ts), for exactly the frame's life.
+  const [sayer] = useState(() => Symbol('plugin-frame'))
 
   // A callback ref, not an effect: the host lives exactly as long as the frame element.
   const attach = useCallback((node: HTMLIFrameElement | null) => {
@@ -69,15 +72,25 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
           return callPluginBridge(now.companyId, now.plugin, op, args, now.port)
         },
         open: target => latest.current.onOpen(target),
+        screenContext: said => {
+          const now = latest.current
+          screenSaid(sayer, {
+            companyId: now.companyId, via: { pluginId: now.plugin.id, version: now.plugin.version }, context: said,
+            // Hidden (a left tab not chosen, display: none above it) or gone: not what the person looks at.
+            onView: () => node.isConnected && node.checkVisibility(),
+          })
+        },
+        consultEvents: after => screenEventsAfter(sayer, after),
         context: latest.current.context,
         onMissing: where => setMissing(was => was ?? where),
       })
       return
     }
+    screenGone(sayer)
     host.current?.close()
     host.current = null
     frame.current = null
-  }, [latest])
+  }, [latest, sayer])
 
   // The line comes above the frame; the frame itself stays the same element, so the screen goes on.
   return (

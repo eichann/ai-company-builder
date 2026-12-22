@@ -10,6 +10,7 @@
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
  *                       is never the AI's turn (it would never start).
+ * - `step-name`         a step whose run name (`<plugin id>__<step>`) is too long (shared/core `stepRunNameProblems`): ACB refuses the version.
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
  *                       (a notice only); an action it says that the AI of such a run cannot take.
  * - `role-unassigned`   a role the flow uses that nobody in the sample company holds (approvals and turns
@@ -19,6 +20,8 @@
  * - `ui-op`             a screen calling an op the bridge does not have, an action of the plugin's types
  *                       that is not `via: [… plugin …]`, or an operation whose use is not `via: plugin`
  *                       (every such call is refused by the server's gate).
+ * - `ui-file`           a page loading a file of its own package (`./acb-bridge.js`, a style) that is not there: the
+ *                       screen would stay blank, without a word.
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
  * - `ui-silent`         what the frame's sandbox ignores without a word to the person: printing, saving a file, the
@@ -36,10 +39,10 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  APP_UI_VERSION, BRIDGE_OPS, TYPE_LAYER_WORDS, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
-import { basename } from 'node:path'
+import { basename, posix } from 'node:path'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
@@ -49,7 +52,7 @@ import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -216,6 +219,10 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
   const all = typesWithCore(types)
   for (const [sname, step] of Object.entries(manifest.steps)) {
     const where = `plugin.yaml: steps.${sname}`
+    // The core's one rule: the server refuses such a version at install, and the app would skip the step.
+    for (const said of stepRunNameProblems({ id: manifest.id, steps: { [sname]: null } })) {
+      out.push({ rule: 'step-name', severity: 'error', where, message: `${said}。ACB はこの版を入れられません。手順の名前（steps の見出し）を短くしてください` })
+    }
     const unsaid = step.tools.includes('records') ? (['actions', 'creates'] as const).filter(k => step[k] === undefined) : []
     if (unsaid.length > 0) {
       out.push({ rule: 'step-records', severity: 'info', where, message: `手順「${step.label}」が自動で進む時に、AI が使える操作（actions）と作ってよい型（creates）のうち、${unsaid.join(' と ')} が書かれていません。書くと、AI はその分だけに限られます（画面 ui のあるプラグインは、README の注意を見てください）` })
@@ -227,7 +234,8 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
         out.push({ rule: 'step-records', severity: 'error', where, message: `手順「${step.label}」の actions「${name}」は、自動で進む AI には動かせません（型の who に ai、via があれば run を足すか、actions から外してください）` })
       }
     }
-    if (step.start !== 'ai_turn') continue
+    // A step started by `when` runs for its one responsible person, chosen once the plugin is in: no record's person to find.
+    if (step.start !== 'ai_turn' || !step.for) continue
     const t = Object.prototype.hasOwnProperty.call(types, step.for.type) ? types[step.for.type] : null
     if (t && !TURN_FIELDS.some(f => t.fields[f]?.kind === 'person')) {
       out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `plugin.yaml: steps.${sname}`, message: `手順「${step.label}」は AI の番で始まりますが、型「${step.for.type}」に担当（assignee）も次に動く人（next_actor）の欄もありません。だれの PC の AI も始めません` })
@@ -247,7 +255,10 @@ export function createFindings(types: Record<string, TypeDefinition>): Finding[]
     if (t.storage === 'file') continue
     const actions = Object.values(t.actions)
     // Whoever else may do it (`ok_from`, `who_fallback`) counts too.
-    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => [...a.who, ...(a.okFrom ?? []), ...(a.whoFallback ?? [])].every(isChosen))
+    const whoOf = (a: ActionDef) => [...a.who, ...(a.okFrom ?? []), ...(a.whoFallback ?? [])]
+    // `create_who` narrowed to people who may give it later anyway: making the record gives no one anything new.
+    const creatorsMay = (some: ActionDef[]) => t.createWho !== undefined && t.createWho.every(c => some.some(a => whoOf(a).includes(c)))
+    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => whoOf(a).every(isChosen)) && !creatorsMay(some)
     const fields = Object.entries(t.fields).filter(([f, d]) => d.source === 'server' && !d.money && !d.onCreate
       && onlyChosen(actions.filter(a => Object.prototype.hasOwnProperty.call(a.args, f)))).map(([f]) => f)
     if (fields.length > 0) {
@@ -471,8 +482,17 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
+  // The app's own part a screen needs (`ui.app`): up to the app's number (the one copy, client/shared/plugin-bridge-ops.ts),
+  // which the app reads to show the screen (screens.ts) and the server's runs.* ask for (RUNS_NEED_UI_APP). A later number
+  // is shown by no app; any number is not shown by an app from before it, so it is told until every member has a new one.
   if (manifest.ui && manifest.ui.app !== null) {
-    out.push({ rule: 'ui-app', severity: manifest.ui.app > 1 ? 'error' : 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app は、まだ書かないでください。今配られているアプリは、app と書いてある版（1 でも）の画面を出しません' })
+    const app = manifest.ui.app
+    out.push(app > APP_UI_VERSION
+      ? { rule: 'ui-app', severity: 'error', where: 'plugin.yaml: ui.app', message: `ui の app は ${APP_UI_VERSION} までです。${app} の画面を出せるアプリはまだありません` }
+      : app === 1
+        // 1 is what an unwritten app means, but an app from before `ui.app` shows no screen that writes it.
+        ? { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app: 1 は書かないのと同じです。書くと、古いアプリの人には画面が出ません。消してください' }
+        : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください` })
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
@@ -488,6 +508,14 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
       out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `外の場所を読み込もうとしています（${m[0].slice(0, 80)}）。画面は自分の包みのファイルしか読めません` })
     }
     if (isHtml) {
+      for (const m of text.matchAll(/<(?:script|link|img)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"'#?]+)/gi)) {
+        const ref = m[1].trim()
+        if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(ref)) continue
+        const target = posix.normalize(posix.join(posix.dirname(f.path), ref))
+        if (!pkg.files.some(g => g.path === target)) {
+          out.push({ rule: 'ui-file', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `画面が読む「${ref}」が包みにありません。画面は何も出ないまま止まります。部品なら acb-kit sync-parts で置いてください` })
+        }
+      }
       for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
         if (!/\bsrc\s*=/.test(m[1]) && m[2].trim() !== '') out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: 'html の中に直接書いたスクリプトは動きません（画面の決まり）。.js のファイルに分けてください' })
       }

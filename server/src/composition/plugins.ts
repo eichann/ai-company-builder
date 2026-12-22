@@ -27,6 +27,7 @@ import { skillsTakenBySetWatches } from '../services/job-set-watch'
 import type { PluginShelf } from '../services/plugins'
 import type { Member } from '../services/access'
 import type { Outcome } from '../services/outcome'
+import type { JobService } from '../services/jobs'
 import type { ActorInput, AfterActionListener, RoleHolders } from '../services/record-engine/types'
 
 export interface PluginsLaneDeps {
@@ -58,12 +59,14 @@ export interface PluginsLaneDeps {
   hasCompanyFolder: (companyId: string) => boolean
   /** 「使う記録」 (F20): a step run by itself does not run for the member now (services/record-switch-work.ts). */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
+  /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
+  stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
 }
 
 export function wirePluginsLane(deps: PluginsLaneDeps) {
   // C5 「手順の自動実行」: a step's work is pinned at its first run; runs of `<pluginId>__<step>` are claimed at its state.
   const pluginSteps = createPluginStepService({
-    companyData: deps.companyData, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
+    companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
     skillsTakenOver: companyId => skillsTakenBySetWatches(deps.companyData.forCompany(companyId)),
@@ -105,6 +108,6 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     [userId, ...deps.actsFor(companyId, userId)].some(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)))
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
-  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, clock: deps.clock })
+  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock })
   return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust }
 }

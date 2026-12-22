@@ -2965,6 +2965,48 @@
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
+    },
+    {
+      "name": "records.made_files",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ files: [{ path }] }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": { "type": "string" }
+              },
+              "required": ["path"]
+            }
+          }
+        },
+        "required": ["files"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   ]
 }

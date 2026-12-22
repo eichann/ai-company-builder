@@ -7,6 +7,7 @@
  * which tests point at a temporary DATA_DIR. Repositories prepare their
  * statements per call, so building them before initDatabase() is safe.
  */
+import { randomInt } from 'crypto'
 import type Database from 'better-sqlite3'
 import { db } from './db'
 import { sqliteCompanyRepository } from './adapters/sqlite/companies'
@@ -651,6 +652,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
+    // 「AI が変えました」 says where the AI wrote (outside-words.ts); bound late too.
+    outsideLabelOf: (companyId, pluginId) => plugins.outsideLabel(companyId, pluginId),
     // A refused push's notice says the limits in force (push-check.md "Limits on receiving").
     pushLimits: () => pushLimits(),
   })
@@ -764,6 +767,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     relayReadOnly: (member, service) => { keyBroker.setReadOnly(member, service, { readOnly: true }) },
+    shapeReads: {
+      members: companyId => repos.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role })),
+      featuresOf: companyId => features.of(companyId),
+      randomInt: max => randomInt(max),
+    },
     // A business plugin starting turns the records feature on (bound to `records`, made below).
     recordsOn: member => {
       const now = records.settings(member)
@@ -960,6 +968,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
   const jobRuns = createJobRuns({
     ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
+    // A timed plugin step's job (bound late: the step jobs are built below, asked only per claim and call).
+    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition) },
     // クラウド実行 Level 2–3: a run's confirmed steps, and whether the cloud continues an occurrence (bound late: the dispatch
     // is built below, called only after construction).
     steps: sqliteJobRunSteps(conn),
@@ -1074,6 +1084,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       shelf: pluginShelf,
       records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), typeOf: (m, t) => records.typeOf(m, t) },
       names: (m, ids) => peopleNames.namesIn(m, ids),
+      // Lane C's steps (built below; called only after construction): what a plugin's step made for a record (係 C3).
+      madeFiles: (m, recordId, pluginId) => pluginsLane.pluginSteps.madeFiles(m, recordId, pluginId),
       // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
       holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
       roleHolders: (companyId, pluginId, role, bundleId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, bundleId),
@@ -1122,9 +1134,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hasCompanyFolder: companyFolders.has,
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
+    stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
   })
   // lanes ▲
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
+  // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
+  const stepJobs = pluginsLane.pluginSteps.stepJobs
   const pluginMoneyBatches = createPluginMoneyBatches({ companyData: shared.companyData, clock: shared.clock, ids: shared.ids, shelf: pluginShelf })
   const approvalBatches = createApprovalBatches({
     approvals, settingOf: pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
@@ -1144,6 +1159,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     meetingsRunFor: (companyId, userId, jobId) => !jobStopsFor('meetings')(companyId, userId, jobId),
     tasksStopFor: jobStopsFor('tasks'),
+    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition) },
   })
 
   // クラウド実行 Level 1: a cloud job's due occurrence handed to its member's own runner (services/jobs/cloud-dispatch.ts).
@@ -1268,6 +1284,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     approvals,
     approvalBatches,
     pluginMoneyBatches,
+    stepJobs,
     fixedPayloads,
     companies: createCompanyService({ ...repos, ...shared, repoStore, trackReaderChange,
       creationPolicy: companyCreationPolicyFromEnv(),

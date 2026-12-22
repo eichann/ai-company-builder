@@ -59,6 +59,10 @@ import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
 import { REPLY_PAGE_FOLDER, replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
+import { screenContextText } from '../shared/screen-context'
+import { SCREEN_EVENT_PART_TYPE } from '../shared/screen-events'
+import { parseScreenContext } from '../shared/plugin-bridge-ops'
+import { SCREEN_MARK_INSTRUCTIONS, isPluginRef, withScreenMarkTool } from './records/screen-mark'
 import { droppedRecordIdsOf, droppedRecordsContext, readableTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
 import { isTodayFolderPath } from '../shared/today-folder'
 import { linkOnTheWay } from './file-guards'
@@ -158,6 +162,11 @@ export interface ChatServerConfig extends AgentHost {
    * known; one on write is logged (the mark holds in memory). Absent: in memory only (tests).
    */
   privateMarks?: Pick<PrivateMarks, 'read' | 'mark'>
+  /**
+   * What the screen's plugin reads of a record now, asked of the server as that plugin (its bridge's `records.get`):
+   * only its field names; null: the plugin may not read it. Without it the AI gets no mark tool (screen-events.ts).
+   */
+  pluginRecordRead?: (companyId: string, plugin: { pluginId: string; version: string }, recordId: string) => Promise<{ fields: string[] } | null>
   createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink; onConsultationRead?: (consultationId: string) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
@@ -516,6 +525,8 @@ export async function startChatServer(config: ChatServerConfig) {
       skillDepartments: requestedSkillDepartments,
       skill: requestedSkill,
       droppedRecordIds: requestedDroppedRecords,
+      screenContext: requestedScreen,
+      screenVia: requestedScreenVia,
       replyStyle,
       ownWordsMarks,
     }: ChatRequestOptions & {
@@ -874,6 +885,25 @@ export async function startChatServer(config: ChatServerConfig) {
         return records!.readDroppedRecord(id, about)
       })))
       : null
+    // What the plugin screen on view says it shows (screen-context.ts): ids and field names the member reads now, a
+    // member's message only (never an unattended step's turn, whatever the request says).
+    const screenText = records && !aiTurnStep ? await screenContextText(requestedScreen, id => records.readScreenRecord(id)) : null
+    // The screen's marks (screen-events.ts): a tool for the member's own message about the screen on view only (never a
+    // step's run or its consultation, first message or later — `stepLookup` knows the consultation's step), with the plugin's own read asked of the server before a mark goes back.
+    const markSaid = screenText && records && companyId && config.pluginRecordRead && !requestedPluginStep && requestedStep === undefined
+      && 'area' in stepLookup && !stepLookup.area
+      ? parseScreenContext(requestedScreen) : null
+    const markVia = isPluginRef(requestedScreenVia) ? requestedScreenVia : null
+    const turnRecords = records && markSaid?.ok && markVia && companyId && config.pluginRecordRead
+      ? withScreenMarkTool(records, {
+        said: markSaid.value,
+        member: id => records.readScreenRecord(id),
+        plugin: id => config.pluginRecordRead!(companyId, markVia, id),
+        consultId: `consult-${crypto.randomUUID()}`,
+        emit: data => injector.push({ type: SCREEN_EVENT_PART_TYPE, data, transient: true }),
+      })
+      : records
+    if (turnRecords !== records) turnPrompt += SCREEN_MARK_INSTRUCTIONS
     const onFileCreated = (records || config.fileCreated) && !aiTurnStep && companyId && appSessionId
       ? (companyPath: string) => {
         try { config.fileCreated?.(companyId, appSessionId, companyPath) } catch { /* who made a file is a nicety */ }
@@ -971,7 +1001,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
     const turnSystem = standingSlot ? turnPrompt.trim() : `${finalSystemPrompt || ''}${turnPrompt}`
-    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
+    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
     let usedMemo = false
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })
@@ -1044,6 +1074,7 @@ export async function startChatServer(config: ChatServerConfig) {
 
     // The dropped records' summary goes in the latest user message, before the member's words.
     if (droppedContext) finalMessages = withTextBeforeLatestUserMessage(finalMessages, droppedContext)
+    if (screenText) finalMessages = withTextBeforeLatestUserMessage(finalMessages, screenText)
 
     // Inject images into the last user message (sent via transport body)
     if (images && images.length > 0) {
@@ -1167,7 +1198,7 @@ export async function startChatServer(config: ChatServerConfig) {
     return limitedUIMessageStreamResponse(result, {
       ownsConversation: connection.ownsConversation,
       inject: injector,
-      label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
+      label: toolDisplayTransform(acbToolDisplays(turnRecords), companyRootPath || workingDirectory || undefined),
       onError: error => errorWords(error) ?? (error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。'),
     })
   }

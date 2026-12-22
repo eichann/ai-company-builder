@@ -21,6 +21,8 @@
  * card, and their 「書いてよい」 adds exactly those to the promise (`BrowserRunPromiseAddition`); the same thing is never asked
  * twice. A run with no promise (an older app) is not checked.
  */
+import { browserConfirmUnexplained } from './browser-skill'
+
 /**
  * The body fields every write may carry without being in a promise: the frameworks' own anti-forgery tokens (a page puts
  * them in; they hold no business value). Narrow on purpose — anything else that only looks like a login field is checked
@@ -80,12 +82,14 @@ export interface BrowserPermitCheck {
   segments: Array<string | null>
 }
 
-/** A frame as the promise reads it: its path pattern, fixed fields and its `body` / `bind` (absent: not declared). */
+/** A frame as the promise reads it: its path pattern, fixed fields and its `body` / `bind` / `confirm` / `show` (absent: not declared). */
 export interface BrowserPromiseFrame {
   path: string
   fields: Readonly<Record<string, string>>
   body?: readonly string[]
   bind?: Readonly<Record<string, string>>
+  confirm?: 'person'
+  show?: Readonly<Record<string, string>>
 }
 
 /** The promise in force: the first one and every addition since. */
@@ -136,6 +140,8 @@ export function readBrowserRunPromiseAddition(v: unknown, frames: readonly Brows
   if (!frame || !Array.isArray(v.fields) || !Array.isArray(v.targets) || !Array.isArray(v.binds)) return null
   if (v.fields.length > L.addFields || v.targets.length > L.addTargets || v.binds.length > L.addBinds) return null
   if (v.fields.length + v.targets.length + v.binds.length === 0) return null
+  // A write the person sends from ACB carries only fields the card explains: no 「書いてよい」 widens it (browser design 12-22 §2-2).
+  if (frame.confirm === 'person' && v.fields.length > 0) return null
   // A field the card showed: any name a permit's check may carry (a JSON body's data-like key too).
   if (!v.fields.every(checkFieldName) || new Set(v.fields).size !== v.fields.length) return null
   if (!v.targets.every(isDigest) || new Set(v.targets).size !== v.targets.length) return null
@@ -180,8 +186,11 @@ export function browserPromiseState(first: BrowserRunPromiseInput, additions: re
   return { values, binds, fields, targets, decisions: [...first.decisions] }
 }
 
-/** Why a write is outside the promise: fixed words, never a value. */
-export type BrowserPromiseBroken = 'value' | 'missing'
+/**
+ * Why a write is outside the promise: fixed words, never a value. `unexplained`: a write the person sends from ACB carries a
+ * field the card could not explain (`browserConfirmUnexplained`) — refused, never asked.
+ */
+export type BrowserPromiseBroken = 'value' | 'missing' | 'unexplained'
 export type BrowserPromiseVerdict =
   | { kind: 'kept' }
   | { kind: 'broken'; reason: BrowserPromiseBroken; field: string }
@@ -216,6 +225,8 @@ export function browserPromiseVerdict(input: {
     if (promised === undefined) unbound.push(field)
     else if (check.fields[field] !== promised) return { kind: 'broken', reason: 'value', field }
   }
+  const unexplained = browserConfirmUnexplained(frame, Object.keys(check.fields), browserPromiseImplicitField)
+  if (unexplained.length > 0) return { kind: 'broken', reason: 'unexplained', field: unexplained[0] }
   const outside: string[] = []
   if (frame.body) {
     const allowed = new Set([...frame.body, ...Object.keys(frame.fields), ...Object.keys(frame.bind ?? {}), ...(promise.fields.get(frameIdx) ?? [])])

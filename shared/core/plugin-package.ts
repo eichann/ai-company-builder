@@ -168,7 +168,7 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
   }
   const named = new Set<string>()
   for (const [name, step] of Object.entries(manifest.steps)) {
-    point(`手順「${name}」`, step.for)
+    if (step.for) point(`手順「${name}」`, step.for)
     for (const a of step.actions ?? []) {
       const [type, action] = a.split('.')
       const t = typeOf(type)

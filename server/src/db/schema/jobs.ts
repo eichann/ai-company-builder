@@ -371,6 +371,18 @@ export const jobSchema = `
     );
     CREATE INDEX IF NOT EXISTS idx_ai_job_proposals_proposer ON ai_job_proposals(company_id, proposer_id, state, created_at);
 
+    -- A business plugin's step started by when: and the one job the server made for it (schema 7, design memo
+    -- 「きっかけで動く手順」): one job per installed step, whoever its responsible person is now.
+    CREATE TABLE IF NOT EXISTS ai_job_plugin_steps (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      step TEXT NOT NULL,
+      job_id TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id, step),
+      UNIQUE (company_id, job_id),
+      FOREIGN KEY (company_id, job_id) REFERENCES ai_jobs(company_id, id) ON DELETE CASCADE
+    );
+
     -- 「定期の仕事をすべて止める」 (owner decision D8: its own switch, apart from the AI's emergency stop).
     -- No row = not stopped.
     CREATE TABLE IF NOT EXISTS ai_job_settings (

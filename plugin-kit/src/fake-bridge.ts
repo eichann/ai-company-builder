@@ -142,6 +142,12 @@ const GATE: Record<PluginBridgeOp, Handler> = {
       ? [{ name: l.name, direction: l.direction, record: handed(l.record, ctx.fieldsOf(l.record.type)), ...(l.fixed ? { fixed: true } : {}), ...(l.origin ? { origin: true } : {}) }] : []))
     return { ok: true, value: { status: 200, value: { record: handed(detail.record, ctx.fieldsOf(detail.record.type)), links } } }
   },
+  // No step runs in the kit: a record the screen reads has nothing made yet (the server's answer then).
+  'records.made_files': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    if (!recordOf(ctx, a.recordId)) return refused()
+    return { ok: true, value: { status: 200, value: { files: [] } } }
+  },
   'records.act': async (ctx, a) => {
     const { recordId, action, computed, ...body } = a
     if (typeof action !== 'string' || Object.keys(body).some(k => !ACT_KEYS.has(k))) return refused()

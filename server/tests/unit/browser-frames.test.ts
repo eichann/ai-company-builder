@@ -23,6 +23,7 @@ import { sha256TokenDigest } from '../../src/adapters/system'
 import { createBrowserSkillService, type BrowserSkillService } from '../../src/services/browser-skills'
 import { BROWSER_FRAME_TIMES, WORK_ENDED, createBrowserFrameService, type BrowserFrameService } from '../../src/services/browser-frames'
 import { BROWSER_RUN_LIMITS } from '../../../shared/core/browser-run-log'
+import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS, browserHeldWriteFingerprint } from '../../../shared/core/browser-press'
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
 import { BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_MS } from '../../../shared/core/browser-run-budget'
 import type { BrowserSkillContent, BrowserSkillSource } from '../../src/ports/browser-skills'
@@ -1250,7 +1251,7 @@ describe('frames: a write with an exact query (agent-browser.md "A write with an
     initDatabase(before)
     initDatabase(before) // idempotent
     expect(before.prepare('SELECT path, query FROM browser_frames').all()).toEqual([{ path: '/api/orders/register', query: null }])
-    expect(sqliteCompanyData(before).forCompany('co-1').browserFrames.frames('bf_old')).toEqual([{ idx: 1, method: 'POST', path: '/api/orders/register', query: null, fields: '{}', max: 1, used: 0, promise: null }])
+    expect(sqliteCompanyData(before).forCompany('co-1').browserFrames.frames('bf_old')).toEqual([{ idx: 1, method: 'POST', path: '/api/orders/register', query: null, fields: '{}', max: 1, used: 0, promise: null, confirm: null }])
     expect(() => before.prepare("UPDATE browser_frames SET query = 'x'").run()).toThrow(/query never changes/)
   })
 })
@@ -1623,11 +1624,20 @@ describe('the run\'s promise (agent-browser.md "The run\'s promise")', () => {
     expect(() => conn.prepare('DELETE FROM browser_frame_promises').run()).toThrow(/kept as made/)
   })
 
-  it('a run without a promise (an older app) is permitted as before; an AI-written plan carries no promise fields', async () => {
+  it('a run of a Skill that declares what a write may carry is never permitted without a promise (an app that sends none is stopped); an AI-written plan carries no promise fields', async () => {
     const run = await openBound('pre_approved', null)
-    expect(value(await frames.permit(alice, run.runId, { frame: 1, request: FITS[1] }, PC)).frame).toBe(1)
-    value(report(run.runId, 1, 'done'))
+    // Nothing is taken: the frame's unit stays, and no write is recorded.
+    expect(code(await frames.permit(alice, run.runId, { frame: 1, request: FITS[1] }, PC))).toBe('BROWSER_PROMISE_REQUIRED')
+    expect(code(await frames.permit(alice, run.runId, { frame: 2, request: NOTE('7').request }, PC))).toBe('BROWSER_PROMISE_REQUIRED')
+    expect(used(run.runId)).toEqual([0, 0])
     value(frames.end(alice, run.runId))
+    // A Skill that declares neither body nor bind has nothing to check: permitted as before.
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1 }\n`)
+    await approveSkill('pre_approved')
+    const plain = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(value(await frames.permit(alice, plain.runId, { frame: 1, request: FITS[1] }, PC)).frame).toBe(1)
+    value(report(plain.runId, 1, 'done'))
+    value(frames.end(alice, plain.runId))
     const plan = { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1, body: ['a'], bind: { a: '名前' } }] }
     const ad = value(await frames.start(alice, { plan }, PC))
     expect(ad.frames[0]).not.toHaveProperty('bind')
@@ -1707,5 +1717,190 @@ describe('sent is not done (agent-browser.md "Sent is not done")', () => {
     value(frames.end(alice, run.runId))
     const next = value(await frames.start(alice, { plan: adhoc }, PC))
     expect(next.doubts).toEqual([])
+  })
+})
+
+describe('a Skill whose write the person sends from ACB (confirm: person, browser design 12-22 §2; PressLife.tla)', () => {
+  const personYaml = (max = 1) => `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: ${max}, body: [title], bind: { title: 名前 }, confirm: person }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n  - { method: POST, path: "/api/orders/{n}/submit", max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
+  const FP = (n: number) => sha(`held-write-${n}`)
+  const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
+  const shaBytes = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
+
+  /** A run of the person Skill, opened on the card (the app that knows the press starts with `press: 1`). */
+  async function openPersonRun(max = 1): Promise<BrowserFrameRunView> {
+    put(personYaml(max))
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    // Its frames declare what a write may carry: the app keeps the run's promise (the bound title).
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [1, 3].map(frame => ({ frame, field: 'title', digest: D('冬の回') })), decisions: [] }, PC))
+    return value(await approve(alice, started))
+  }
+  const register = (runId: string, fp: string, frame = 1, m: Member = alice, key: string | undefined = PC) => frames.registerPress(m, runId, { frame, fingerprint: fp }, key)
+  const press = (runId: string, seq: number, token: string, fp: string, m: Member = alice, key: string | undefined = PC) =>
+    frames.press(m, runId, String(seq), { pressToken: token, fingerprint: fp }, key)
+  const permitPressed = (runId: string, seq: number, fp: string, frame = 1) =>
+    frames.permit(alice, runId, { frame, request: FITS[1], press: { seq, fingerprint: fp }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] } }, PC)
+  const pressRows = () => conn.prepare('SELECT seq, state, pressed_by, used_write FROM browser_frame_presses ORDER BY seq').all() as Array<{ seq: number; state: string; pressed_by: string | null; used_write: number | null }>
+
+  it('an older app (no `press: 1`) never starts it; an app that knows the press does, and the frame says so', async () => {
+    for (const mode of ['per_run', 'pre_approved'] as const) {
+      put(personYaml())
+      await approveSkill(mode)
+      expect(code(await frames.start(alice, { skill: SKILL }, PC))).toBe('BROWSER_SKILL_PERSON_PRESS_NOT_YET')
+    }
+    expect(code(await frames.start(alice, { skill: SKILL, press: 2 }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    const run = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(run.frames.map(f => f.confirm)).toEqual(['person', undefined, 'person'])
+  })
+
+  it('an AI-written plan cannot ask for it', async () => {
+    const plan = { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1, body: ['title'], bind: { title: '名前' }, confirm: 'person' }] }
+    expect(code(await frames.start(alice, { plan }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
+  })
+
+  it('P1: no permit without the person\'s press — not without one, not for a registered write not pressed; nothing taken', async () => {
+    const run = await openPersonRun()
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_PRESS_REQUIRED')
+    const reg = value(await register(run.runId, FP(1)))
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_PRESS_REQUIRED')
+    expect(code(await permitPressed(run.runId, 9, FP(1)))).toBe('BROWSER_PRESS_REQUIRED')
+    const after = value(frames.get(alice, run.runId))
+    expect([after.state, after.frames[0].used, after.writes]).toEqual(['open', 0, []])
+    // A frame without `confirm` takes no press (and a press on it is a malformed request).
+    expect(code(await register(run.runId, FP(1), 2))).toBe('BROWSER_PRESS_NOT_PERSON')
+    expect(code(await frames.permit(alice, run.runId, { frame: 2, request: FITS[2], press: { seq: reg.press, fingerprint: FP(1) } }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
+  })
+
+  it('P2 / P5: the press needs the one-time value the registration alone answered; one press, one write', async () => {
+    const run = await openPersonRun(2)
+    const reg = value(await register(run.runId, FP(1)))
+    expect(reg.pressToken).toMatch(/^[0-9a-f]{64}$/)
+    expect(JSON.stringify(value(frames.get(alice, run.runId)))).not.toContain(reg.pressToken)
+    expect(JSON.stringify(conn.prepare('SELECT * FROM browser_frame_presses').all())).not.toContain(reg.pressToken)
+    expect(code(await press(run.runId, reg.press, 'a'.repeat(64), FP(1)))).toBe('BROWSER_PRESS_REFUSED')
+    expect(pressRows()[0].state).toBe('waiting')
+    expect(value(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toEqual({ press: 1, expiresAt: reg.expiresAt })
+    // Pressing again is the same answer (never a second unit).
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('ok')
+    expect(pressRows()).toEqual([{ seq: 1, state: 'pressed', pressed_by: alice.userId, used_write: null }])
+    expect(value(await permitPressed(run.runId, reg.press, FP(1))).write).toBe(1)
+    expect(pressRows()).toEqual([{ seq: 1, state: 'used', pressed_by: alice.userId, used_write: 1 }])
+    value(report(run.runId, 1, 'done'))
+    // The frame has a unit left, but this press is used up.
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_PRESS_USED')
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('BROWSER_PRESS_USED')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(1)
+  })
+
+  it('P4: only the very write the person saw — another fingerprint at the press or at the permit is refused', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(2)))).toBe('BROWSER_PRESS_MISMATCH')
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    expect(code(await permitPressed(run.runId, reg.press, FP(2)))).toBe('BROWSER_PRESS_MISMATCH')
+    // A press for one frame never permits a write to another (also a `confirm: person` one).
+    expect(code(await frames.permit(alice, run.runId, { frame: 3, request: { method: 'POST', path: '/api/orders/42/submit', fields: {} }, press: { seq: reg.press, fingerprint: FP(1) } }, PC))).toBe('BROWSER_PRESS_MISMATCH')
+    expect(value(frames.get(alice, run.runId)).frames.map(f => f.used)).toEqual([0, 0, 0])
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('ok')
+  })
+
+  it('P3: ten minutes from the registration by the monotonic clock; a server restart drops it; nothing taken', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    now += BROWSER_PRESS_HOLD_MS - 1
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    now += 1
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_PRESS_EXPIRED')
+    expect(pressRows()[0].state).toBe('gone')
+    // The wall clock turned back changes nothing: the time is the monotonic one.
+    now -= BROWSER_PRESS_HOLD_MS; monoBase -= BROWSER_PRESS_HOLD_MS
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_PRESS_EXPIRED')
+    // A new registration needs a new press; then the server starts again (another boot): gone too.
+    const again = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, again.press, again.pressToken, FP(1)))
+    frames = makeFrames({ monotonic: { bootId: 'boot-2', monoMs: () => now - monoBase } })
+    expect(code(await permitPressed(run.runId, again.press, FP(1)))).toBe('BROWSER_PRESS_EXPIRED')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+  })
+
+  it('P8: a new registration retires the older one — its press and its permit are refused', async () => {
+    const run = await openPersonRun()
+    const a = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, a.press, a.pressToken, FP(1)))
+    const b = value(await register(run.runId, FP(2)))
+    expect(code(await permitPressed(run.runId, a.press, FP(1)))).toBe('BROWSER_PRESS_REPLACED')
+    expect(code(await press(run.runId, a.press, a.pressToken, FP(1)))).toBe('BROWSER_PRESS_REPLACED')
+    expect(pressRows().map(r => r.state)).toEqual(['gone', 'waiting'])
+    value(await press(run.runId, b.press, b.pressToken, FP(2)))
+    expect(code(await permitPressed(run.runId, b.press, FP(2)))).toBe('ok')
+  })
+
+  it('only the run\'s member, from the run\'s PC, presses; another member does not even find it, another PC ends the run', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), bob))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), owner))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(code(await register(run.runId, FP(1), 1, bob))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(pressRows()[0].state).toBe('waiting')
+    // From another PC: refused, and the run ends (as a permit from there does).
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), alice, 'pc-2'))).toBe('BROWSER_DEVICE_ELSEWHERE')
+    expect([value(frames.get(alice, run.runId)).state, pressRows()[0].state]).toEqual(['ended', 'gone'])
+  })
+
+  it('P6: with the person lowered to 見るだけ, no press; the run ends and its presses are gone', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    level[alice.userId] = 'read'
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('BROWSER_TYPE_NOT_GRANTED')
+    level[alice.userId] = 'write'
+    expect(value(frames.get(alice, run.runId)).state).toBe('ended')
+    expect(pressRows()[0].state).toBe('gone')
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('BROWSER_RUN_ENDED')
+  })
+
+  it('P6: after the AI stop, no permit for a pressed write; the run ends and its presses are gone', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    stopped = true
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_AI_STOPPED')
+    stopped = false
+    expect(value(frames.get(alice, run.runId)).state).toBe('ended')
+    expect(pressRows()[0].state).toBe('gone')
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_RUN_ENDED')
+  })
+
+  it('the table keeps each press as made: forward moves only, fixed columns, no removal while its run exists', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET state = 'used', used_write = 1").run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare(`UPDATE browser_frame_presses SET fingerprint = '${FP(2)}'`).run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare(`UPDATE browser_frame_presses SET fingerprint = '${FP(2)}', state = 'pressed', pressed_by = 'u-alice', pressed_at = 'now'`).run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET press_token_hash = 'x', state = 'gone'").run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET state = 'pressed'").run()).toThrow(/only moves forward/)
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET state = 'waiting'").run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET pressed_by = 'u-bob'").run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare('DELETE FROM browser_frame_presses').run()).toThrow(/kept as made/)
+    const born = (state: string, by: string | null) => () => conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at,
+      expires_at, registered_mono_ms, registered_boot, pressed_by) VALUES (?, ?, 9, 1, ?, 'h', ?, 't', 't', 0, 'boot-1', ?)`).run(CO, run.runId, FP(3), state, by)
+    expect(born('pressed', 'u-alice')).toThrow(/starts waiting/)
+    expect(born('waiting', 'u-alice')).toThrow(/starts waiting/)
+    expect(() => conn.prepare("UPDATE browser_frames SET confirm = NULL").run()).toThrow(/confirm never changes/)
+    conn.prepare('DELETE FROM companies WHERE id = ?').run(CO)
+    expect(pressRows()).toEqual([])
+  })
+
+  it('the fingerprint: one function for the card and the permit; any byte, the method, the address or the content type changes it', () => {
+    const base = { method: 'POST', address: '/api/orders/register', contentType: 'application/x-www-form-urlencoded', body: new TextEncoder().encode('title=a') }
+    const fp = browserHeldWriteFingerprint(base, shaBytes)
+    expect(fp).toMatch(BROWSER_PRESS_FINGERPRINT_RE)
+    expect(browserHeldWriteFingerprint({ ...base, method: 'post' }, shaBytes)).toBe(fp)
+    for (const other of [
+      { ...base, body: new TextEncoder().encode('title=b') }, { ...base, method: 'PUT' }, { ...base, address: '/api/orders/register?x=1' },
+      { ...base, contentType: 'application/json' }, { ...base, body: new Uint8Array() },
+    ]) expect(browserHeldWriteFingerprint(other, shaBytes)).not.toBe(fp)
+    // A line break in a header part would let two writes share a header: refused.
+    expect(() => browserHeldWriteFingerprint({ ...base, contentType: 'text/plain\n/x' }, shaBytes)).toThrow()
   })
 })

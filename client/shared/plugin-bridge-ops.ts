@@ -3,24 +3,50 @@
  * server as it is, and the server alone knows its ops, their arguments and what the person may do
  * (server/src/services/operations/door.ts), so a new op there needs no new app. Read here, and only here:
  * - the message's shape and size, and that JSON carries every value unchanged (the server cannot see that one was not);
- * - every `ui.*` op, which is the app's own: `ui.open` is read exactly, any other is refused and never sent.
+ * - every `ui.*` op and `screen.context`, which are the app's own: `ui.open` and `screen.context` are read exactly, any
+ *   other `ui.*` is refused and never sent.
  * Pure; used by the renderer's bridge host and again by main before sending.
  */
 import { MAX_BRIDGE_ARGS_CHARS, isCompanyPath, isObj, isRecordId } from '../../shared/types/plugin-bridge-args'
+import { ONTOLOGY_NAME_RE } from '../../shared/core/record-types'
+import { readConsultEventsArgs } from './screen-events'
 
 /**
  * The envelope's version a frame is told in the hello (`{ type: 'acb-bridge', bridge }`): the message shape. Which ops a
  * screen has is its declaration's `ui.bridge`, which the server reads (when it takes the plugin, and at each call).
  */
 export const APP_BRIDGE_VERSION = 1
-/** The app's own part of a screen (`ui.app`: the `ui.*` ops, the places, the file kinds, the hello) this app has. */
-export const APP_UI_VERSION = 1
+/**
+ * The app's own part of a screen (`ui.app`: the `ui.*` ops, the places, the file kinds, the hello) this app has.
+ * 2: it holds a screen's runs (`runs.*`, shared/core/run-events.ts), answered by main (features/plugin-steps/runs.ts).
+ */
+export const APP_UI_VERSION = 2
 
-/** Handled by the core app's screen (opens what the person may open there); never sent to the server. */
-export const BRIDGE_LOCAL_OPS = ['ui.open'] as const
+/** A business plugin's run (`runs.*`): main holds it (the consultation is on this PC); main asks the server's door itself. */
+export const isRunOp = (op: unknown): boolean => typeof op === 'string' && op.startsWith('runs.')
+
+/**
+ * Handled by the core app's screen; never sent to the server. Told in the hello (`appOps`): a screen calls an app op
+ * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
+ * which does not know it, and show 「使えません」).
+ */
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
 /** The app's own ops, known or not: a later app's `ui.` op is not the server's to answer. */
-export const isAppOp = (op: unknown): boolean => typeof op === 'string' && op.startsWith('ui.')
+export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op === 'screen.context' || op === 'consult.events')
+
+/**
+ * `screen.context` (run-event contract version 2, #1386): what the screen says it shows now — the record, the names of
+ * the fields on view, the records selected. Names and ids only, never values: the consultation's AI reads them again
+ * with the person's rights (main drops what they cannot read). A screen's say, not proof of what the person looks at.
+ */
+export interface BridgeScreenContext {
+  recordId: string | null
+  fields: string[]
+  selected: string[]
+}
+export const SCREEN_CONTEXT_MAX_FIELDS = 40
+export const SCREEN_CONTEXT_MAX_SELECTED = 50
 
 /** `ui.open`: open something in the core app (only what the person may open there). */
 export type BridgeUiOpenArgs =
@@ -28,10 +54,13 @@ export type BridgeUiOpenArgs =
   | { target: 'file'; path: string }
   | { target: 'consultation'; recordId: string }
 
-/** A call as read: one for the server (its op's name and arguments not looked into), or `ui.open`. */
+/** A call as read: one for the server (its op's name and arguments not looked into), `ui.open`, or `screen.context`. */
 export type BridgeCall =
   | { to: 'server'; op: string; args: Record<string, unknown> }
+  | { to: 'runs'; op: string; args: Record<string, unknown> }
   | { to: 'app'; op: 'ui.open'; args: BridgeUiOpenArgs }
+  | { to: 'app'; op: 'screen.context'; args: BridgeScreenContext }
+  | { to: 'app'; op: 'consult.events'; args: { after: number; version: number } }
 
 /** What a call answers (main → renderer → frame, with the frame's `id` added). */
 export type PluginBridgeAnswer =
@@ -69,6 +98,21 @@ function uiOpenArgs(a: Record<string, unknown>): Parsed<BridgeUiOpenArgs> {
     return { ok: true, value: { target: 'file', path: a.path } }
   }
   return { ok: false, error: 'target' }
+}
+
+/** `screen.context`'s arguments, exactly (also main's check of what the renderer hands the consultation). */
+export function parseScreenContext(a: unknown): Parsed<BridgeScreenContext> {
+  if (!isObj(a)) return { ok: false, error: 'args must be an object' }
+  const extra = extraKeys(a, ['recordId', 'fields', 'selected'])
+  if (extra) return { ok: false, error: extra }
+  const recordId = a.recordId ?? null
+  if (recordId !== null && !isRecordId(recordId)) return { ok: false, error: 'recordId' }
+  const fields = a.fields ?? []
+  if (!Array.isArray(fields) || fields.length > SCREEN_CONTEXT_MAX_FIELDS || !fields.every(f => typeof f === 'string' && ONTOLOGY_NAME_RE.test(f))) return { ok: false, error: 'fields' }
+  if (recordId === null && fields.length > 0) return { ok: false, error: 'fields' }
+  const selected = a.selected ?? []
+  if (!Array.isArray(selected) || selected.length > SCREEN_CONTEXT_MAX_SELECTED || !selected.every(isRecordId)) return { ok: false, error: 'selected' }
+  return { ok: true, value: { recordId, fields: [...new Set(fields as string[])], selected: [...new Set(selected as string[])] } }
 }
 
 /** An op's name on the wire: lower-case words with dots between (`records.query`), 64 characters at most. */
@@ -112,11 +156,20 @@ function isPlain(v: object): boolean {
 
 /** Read one call; `error` is `unknown op` for a name that is none, or an app op this app does not have. */
 export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> {
-  if (typeof op !== 'string' || !OP_RE.test(op) || (isAppOp(op) && op !== 'ui.open')) return { ok: false, error: 'unknown op' }
+  if (typeof op !== 'string' || !OP_RE.test(op) || (isAppOp(op) && !(BRIDGE_LOCAL_OPS as readonly string[]).includes(op))) return { ok: false, error: 'unknown op' }
   const a = args === undefined ? {} : args
   if (!isObj(a)) return { ok: false, error: 'args must be an object' }
   const lost = notCarried(a)
   if (lost) return { ok: false, error: lost }
+  if (isRunOp(op)) return { ok: true, value: { to: 'runs', op, args: a } }
+  if (op === 'consult.events') {
+    const ce = readConsultEventsArgs(a)
+    return ce ? { ok: true, value: { to: 'app', op, args: ce } } : { ok: false, error: 'after, version' }
+  }
+  if (op === 'screen.context') {
+    const sc = parseScreenContext(a)
+    return sc.ok ? { ok: true, value: { to: 'app', op, args: sc.value } } : sc
+  }
   if (op !== 'ui.open') return { ok: true, value: { to: 'server', op, args: a } }
   const ui = uiOpenArgs(a)
   return ui.ok ? { ok: true, value: { to: 'app', op, args: ui.value } } : ui

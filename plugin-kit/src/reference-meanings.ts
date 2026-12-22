@@ -44,7 +44,7 @@ export const REFERENCE_MEANINGS = {
   },
   ui: {
     bridge: '橋の版。2 で件数・合計・名前・役割・作成、3 で業務の関数が使える',
-    app: '画面が要るアプリの版（整数）。まだ書かない（書くと、今のアプリは画面を出さない）',
+    app: '画面が要るアプリの側の版（1 からの整数）。書かなければ 1 なので、1 は書かない。runs.* を使う画面は 2。その版より古いアプリには画面が出ない',
     tab: '左に出るタブの画面',
     record_sections: '記録を開いたときに中に出る画面',
     file_actions: 'ファイルの右クリックに出る項目',
@@ -56,7 +56,9 @@ export const REFERENCE_MEANINGS = {
   ui_peek: { implements: '出す記録の共通の型', state_group: '出すもの。mine 自分の番／waiting 待ち／ai_turn AI の番' },
   step: {
     label: '画面に出す手順の名前',
-    for: 'どの型の、どの状態のときの手順か',
+    for: 'どの型の、どの状態のときの手順か（when と一方だけ）',
+    when: '時刻で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。動かす人は入れたあとに会社が決める',
+    missed: 'when の手順で、PC が閉じていて遅れた回の扱い。省くと2時間以内なら一番新しい回だけ始める。skip は遅れた回を始めない。{ expires_after: 6h } で待つ長さ',
     start: 'ai_turn は、記録の担当（assignee か next_actor）の PC のアプリが自動で始める。person は人が始める',
     procedure: 'AI が読む手順書',
     tools: 'AI に渡す道具。書いていない道具は使えない（一覧は下の「手順の道具」）',
@@ -248,7 +250,7 @@ export const CONSULTATION_TOOLS: readonly string[] = [
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
   'read_consultation', 'records_ai_turn', 'records_my_turn', 'records_propose_ask', 'records_propose_hand',
-  'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review',
+  'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review', 'screen_mark',
   'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
 ]
 

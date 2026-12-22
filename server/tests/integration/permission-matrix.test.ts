@@ -256,6 +256,8 @@ const MATRIX: Row[] = [
   r('DELETE /api/companies/:companyId/members/:userId', w => ({ path: `${C(w)}/members/pm-nobody` }), [200, 200, 403, 403, 403, 401],
     'removing someone who is not a member changes nothing'),
   r('GET /api/companies/:companyId/client-activity', w => ({ path: `${C(w)}/client-activity` }), [200, 200, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/shape', w => ({ path: `${C(w)}/shape` }), [200, 200, 403, 403, 404, 401],
+    'the company\'s shape for an FDE (services/plugins/company-shape.ts): owners and admins only'),
 
   // Departments
   r('GET /api/companies/:companyId/departments', w => ({ path: `${C(w)}/departments` }), MEMBERS),
@@ -848,6 +850,9 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/plugins/:pluginId/package/:version', w => ({ path: `${C(w)}/plugins/no-such-plugin/package/0.1.0` }), [404, 404, 404, 404, 404, 401]),
   // Business roles (plan C3, plugin-roles.md): the company's assignment is owner/admin; a まとまり's override
   // also its department's manager (the plugin and the まとまり are looked up first: 404 for everyone here).
+  r('GET /api/companies/:companyId/plugins/:pluginId/step-jobs', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs` }), [404, 404, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs/morning`, body: { userId: 'u' } }), [404, 404, 403, 403, 404, 401]),
+  r('DELETE /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs/morning` }), [404, 404, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/plugins/:pluginId/roles', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles` }), [404, 404, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/plugins/:pluginId/money-batches', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches` }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches/amount`, body: {} }), [404, 404, 403, 403, 404, 401]),
@@ -949,6 +954,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/promise', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/promise`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/promise-add', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/promise-add`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/permit', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/permit`, body: { frame: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/presses', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/presses`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/presses/:press/press', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/presses/1/press`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/report', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/report`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/confirm`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/end', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/end` }), [404, 404, 404, 404, 404, 401]),
@@ -1183,6 +1190,9 @@ const CROSS: CrossRow[] = [
   // lane B ▲
   // lane C ▼
   x('GET /api/companies/:companyId/plugins/:pluginId/package/:version', (w, id) => ({ path: `${C(w)}/plugins/${id}/package/0.1.0` }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/step-jobs', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs` }), w => w.other.plugin, 'no-such-plugin'),
+  x('PUT /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs/morning`, body: { userId: 'u' } }), w => w.other.plugin, 'no-such-plugin'),
+  x('DELETE /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs/morning` }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/plugins/:pluginId/roles', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles` }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/plugins/:pluginId/money-batches', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches` }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches/amount`, body: { thresholdYen: 1000, window: 'day' } }), w => w.other.plugin, 'no-such-plugin'),
@@ -1218,6 +1228,8 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/promise', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/promise`, body: { values: [], binds: [], decisions: [] } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/promise-add', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/promise-add`, body: { frame: 1, fields: ['a'], targets: [], binds: [] } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/permit', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/permit`, body: { frame: 1 } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/presses', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/presses`, body: { frame: 1, fingerprint: 'a'.repeat(64) } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/presses/:press/press', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/presses/1/press`, body: { pressToken: 'a'.repeat(64), fingerprint: 'a'.repeat(64) } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/report', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/report`, body: { write: 1, result: 'done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/confirm`, body: { write: 1, answer: 'not_done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/end', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/end` }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
