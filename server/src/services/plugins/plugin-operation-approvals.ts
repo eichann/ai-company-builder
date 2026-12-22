@@ -320,7 +320,7 @@ export function createOperationApprovals(
         })
         // An earlier write may still arrive: nothing sent, the request stays pending.
         if (!repo.insertOpenOperation(row0)) return open()!
-        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true, basis: () => {
+        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true, restsOn: () => {
           // The meeting the request named (shown on the card), kept with the decision while the requester may still name it.
           const id = payload.basis?.meetingId
           return typeof id === 'string' ? checks.basisOf(member, id) : null

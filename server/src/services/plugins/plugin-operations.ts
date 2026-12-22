@@ -154,7 +154,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const note = noted.note
       // The meeting it rests on (「元の会議」): kept with a decision (sending.ts), only while the actor reads it (asked when written).
       const meetingId = basisOf(b)
-      const basis = () => meetingId === null ? null : checks.basisOf(member, meetingId)
+      const restsOn = () => meetingId === null ? null : checks.basisOf(member, meetingId)
       const asked = b.fields as Record<string, AcbValue>
       const names = Object.keys(asked)
       // A move to or from a closing stage (won / lost) asks first even where the field is automatic.
@@ -212,7 +212,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
           fields: JSON.stringify(asked), written: JSON.stringify(translated.properties), previous: JSON.stringify(previous),
         })
         if (!companyData.forCompany(member.companyId).plugins.insertOpenOperation(row0)) return open()!
-        const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${pluginId}.${operation}`, note, decision: op.decision, basis })
+        const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${pluginId}.${operation}`, note, decision: op.decision, restsOn })
         return refusedByRules(settled, unmet) ?? answerFor(member, settled)
       }), true)
     },
