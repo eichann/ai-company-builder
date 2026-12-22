@@ -665,6 +665,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   }
   // The `records` push signal: every connected member who reads the changed record now (records.md, notifications.md).
   const recordChanged = createRecordSignal({ ...shared, concerned, memberships: repos.memberships, push })
+  // After a ledger entry: a copy into a company spreadsheet as the entry's actor (services/sheet-copies.ts `follow`),
+  // reached once that service is built below (called only after construction).
+  let followSheets: ((companyId: string, entry: RecordChange['entry']) => void) | null = null
+  const recordWritten = (companyId: string, change: RecordChange) => followSheets?.(companyId, change.entry)
   // Acceptance (引き受け, records.md "Acceptance"): the company's setting decides when a request waits.
   const taskAcceptance = createTaskAcceptance({ ...shared, settingsOf: companyId => taskSettings.settingsOf(companyId) })
   // Which app builds members run (built here: the record engine's 全社 gate asks it; records.md "全社 is a choice").
@@ -691,6 +695,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     notify: notifyRecords,
     recordChanged,
+    recordWritten,
     actsFor,
     autoAccepts: taskAcceptance.autoAccepts,
     // A meeting output's item key → its id: what one reading made is made once (minutes.md).
@@ -738,6 +743,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     notify: notifyRecords,
     recordChanged,
+    recordWritten,
   })
   const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: (c, u) => meetingsRunFor(c, u) && recordRuns(c, u, 'tasks'),
   })
@@ -803,6 +809,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     notify: notifyRecords,
     recordChanged,
+    recordWritten,
   })
   // How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
   // shape would be chosen per declaration here, never by a service.
@@ -916,18 +923,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
 
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts), with the actor's own
-  // Google permission through the relay (its stops, switch and cap). Called after a record changes (not yet: wired with its callers).
+  // Google permission through the relay (its stops, switch and cap). Called after every ledger entry (`recordWritten` → `follow`).
   const sheetCopies = createSheetCopyService({
     ...shared,
     cells: spreadsheetCells,
     sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
     ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
-    runHolds: (companyId, userId, run) => {
-      const member = access.memberOf(companyId, userId)
-      return !!member && aiRuns.writeFence(member, run) === null
-    },
+    runNow: (companyId, runId) => shared.companyData.forCompany(companyId).aiRuns.byId(runId) ?? null,
   })
-  void sheetCopies
+  followSheets = (companyId, entry) => sheetCopies.follow(companyId, entry)
 
   // The core roles (connector-roles.md): Google registers as a built-in core connector; the core
   // services below ask a role (予定を読む, 会議の記録を読む, メールを送る), never Google (composition/connectors.ts).
@@ -996,7 +1000,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const jobRuns = createJobRuns({
     ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
     // A timed plugin step's job (bound late: the step jobs are built below, asked only per claim and call).
-    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition) },
+    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition), procedureOf: (companyId, definition) => stepJobs.procedureOf(companyId, definition) },
     // クラウド実行 Level 2–3: a run's confirmed steps, and whether the cloud continues an occurrence (bound late: the dispatch
     // is built below, called only after construction).
     steps: sqliteJobRunSteps(conn),

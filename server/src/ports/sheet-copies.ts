@@ -51,6 +51,8 @@ export interface SheetCopyRow {
 
 export interface SheetCopyRepository {
   /** The destination in force for a plugin's sheet, or null. */
+  /** Any destination of the company still approved (a cheap check before following a change). */
+  anyLive(): boolean
   liveDestination(pluginId: string, sheet: string): SheetDestinationRow | null
   destination(id: string): SheetDestinationRow | null
   /** Add an approval; false when one is already in force for the sheet or for the tab (end it first). */
