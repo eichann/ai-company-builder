@@ -46,7 +46,7 @@ export const GOOGLE_SCOPE = {
   /**
    * The minutes' Google Docs by the Docs API (owner decision 2026-11-05): Drive's export refuses
    * Meet's documents under `drive.meet.readonly`. Google lets it open any Doc the member can open;
-   * ACB uses it only for a meeting's documents (`google-meetings.ts` `docText`).
+   * ACB uses it only for a meeting's documents (`server/src/adapters/google-meetings.ts` `docText`).
    */
   documentsReadonly: 'https://www.googleapis.com/auth/documents.readonly',
   gmailSend: 'https://www.googleapis.com/auth/gmail.send',

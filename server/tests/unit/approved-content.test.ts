@@ -5,7 +5,12 @@
  * it is no longer approved. Over the real fixed-content service (an in-memory repository behind it).
  */
 import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { sourceFilesUnder } from '../../shared/testing/service-names'
+import { createGoogleMail } from '../../src/adapters/google-mail'
 import { memoryFixedPayloads } from '../helpers/approved'
 import {
   approvedText, approveShown, chatReplyToSend, mailToSend, openChatReplyToSend, openMailToSend, stillApproved,
@@ -105,5 +110,86 @@ describe('承認した中身', () => {
     if (!r2.ok) throw new Error('approved')
     w.fixed.clearBodies('c1', 'outbound_message', ['m1'])
     expect(stillApproved(w.fixed, r2.approved)).toBe(false)
+  })
+})
+
+/**
+ * The senders behind the ports are adapters (adapters/google-mail.ts), which import no service: the composition hands
+ * each one the gate's opener. A stand-in there (`m => m`) would send anything, so the wiring is checked here: every
+ * call of the sender's factory in src/ passes the gate's own function, imported from services/approved-content.ts.
+ */
+function openerProblems(text: string, file: string, factory: string, dep: string, gateExport: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const gateNames = new Set<string>()
+  const declared = new Map<string, number>()
+  const problems: string[] = []
+  let calls = 0
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && /(^|\/)services\/approved-content$/.test(node.moduleSpecifier.text)) {
+      const bindings = node.importClause?.namedBindings
+      if (bindings && ts.isNamedImports(bindings) && !node.importClause?.isTypeOnly) {
+        for (const el of bindings.elements) if ((el.propertyName ?? el.name).text === gateExport && !el.isTypeOnly) gateNames.add(el.name.text)
+      }
+    }
+    // Any other binding of a name (a variable, a parameter, a function) could shadow the gate's import.
+    if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isFunctionDeclaration(node) || ts.isBindingElement(node)) && node.name && ts.isIdentifier(node.name)) {
+      declared.set(node.name.text, (declared.get(node.name.text) ?? 0) + 1)
+    }
+    if (ts.isIdentifier(node) && node.text === factory && !ts.isImportSpecifier(node.parent)) {
+      if (!(ts.isCallExpression(node.parent) && node.parent.expression === node)) problems.push(`${file}: ${factory} used other than called directly (an alias would hide a call)`)
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === factory) {
+      calls++
+      const arg = node.arguments[0]
+      const props = arg && ts.isObjectLiteralExpression(arg) ? arg.properties : undefined
+      const prop = props?.find(p => p.name && ts.isIdentifier(p.name) && p.name.text === dep)
+      const value = prop && ts.isShorthandPropertyAssignment(prop) ? prop.name : prop && ts.isPropertyAssignment(prop) ? prop.initializer : undefined
+      if (!props || props.some(p => ts.isSpreadAssignment(p)) || props.filter(p => p.name && ts.isIdentifier(p.name) && p.name.text === dep).length !== 1
+        || !value || !ts.isIdentifier(value) || !gateNames.has(value.text)) {
+        problems.push(`${file}: ${factory}(…) is not given ${gateExport} of services/approved-content.ts as ${dep} (one literal object, no spread)`)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  for (const name of gateNames) if (declared.has(name)) problems.push(`${file}: ${name} is declared again here, shadowing the gate's import`)
+  return calls === 0 ? [`${file}: no ${factory}(…) call`] : problems
+}
+
+describe('送る部品には関所の開け方だけを渡す', () => {
+  const SRC = path.resolve(__dirname, '../../src')
+  const callersOf = (factory: string) => sourceFilesUnder(SRC)
+    .filter(f => !f.includes(`${path.sep}adapters${path.sep}`) && fs.readFileSync(f, 'utf8').includes(factory))
+
+  it('Gmail の送り口は、組み立てで関所の openMailToSend を受け取る（ほかの関数を渡すと落ちる）', () => {
+    const files = callersOf('createGoogleMail')
+    expect(files.map(f => path.relative(SRC, f))).toEqual(['composition/connectors.ts'])
+    for (const f of files) expect(openerProblems(fs.readFileSync(f, 'utf8'), path.relative(SRC, f), 'createGoogleMail', 'openMailToSend', 'openMailToSend')).toEqual([])
+  })
+
+  it('the wiring check is not blind: a stand-in, a renamed local or a missing dep fails', () => {
+    const check = (body: string) => openerProblems(`import { openMailToSend } from '../services/approved-content'\nimport { openMailToSend as gate } from '../services/approved-content'\n${body}`, 'x.ts', 'createGoogleMail', 'openMailToSend', 'openMailToSend')
+    expect(check('createGoogleMail({ request, companyData, openMailToSend })')).toEqual([])
+    expect(check('createGoogleMail({ request, openMailToSend: gate })')).toEqual([])
+    expect(check('createGoogleMail({ request, openMailToSend: m => m as never })')).toHaveLength(1)
+    expect(check('const openIt = (m: never) => m\ncreateGoogleMail({ request, openMailToSend: openIt })')).toHaveLength(1)
+    expect(check('createGoogleMail({ request, companyData })')).toHaveLength(1)
+    expect(check('createGoogleMail({ request, openMailToSend, ...overrides })')).toHaveLength(1)
+    expect(check('createGoogleMail({ openMailToSend, openMailToSend: m => m as never })')).toHaveLength(1)
+    expect(check('function wire(openMailToSend: never) { return createGoogleMail({ openMailToSend }) }')).toHaveLength(1)
+    expect(check('createGoogleMail({ openMailToSend })\nconst make = createGoogleMail\nmake({ openMailToSend: m => m })')).toHaveLength(1)
+    expect(openerProblems(`import type { openMailToSend } from '../services/approved-content'\ncreateGoogleMail({ openMailToSend })`, 'x.ts', 'createGoogleMail', 'openMailToSend', 'openMailToSend')).toHaveLength(1)
+    expect(openerProblems('const x = 1', 'x.ts', 'createGoogleMail', 'openMailToSend', 'openMailToSend')).toHaveLength(1)
+  })
+
+  it('関所の開け方を受け取った Gmail の送り口は、作り物のメールを送らない（Google に何も届かない）', async () => {
+    const asked: unknown[] = []
+    const mail = createGoogleMail({
+      companyData: {} as never,
+      openMailToSend,
+      request: async (_co, _u, req) => { asked.push(req); return { ok: true, status: 200, json: {} } as never },
+    })
+    await expect(Promise.resolve().then(() => mail.send('c1', 'u1', { version: 1 } as unknown as MailToSend, {}))).rejects.toThrow()
+    expect(asked).toEqual([])
   })
 })
