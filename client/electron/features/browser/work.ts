@@ -41,7 +41,9 @@ import { answerProblemOf, browserStopScreen, createOperatorTrail, trailForCard, 
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
-import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PromiseAsk, type WriterPromise } from './frame-writes'
+import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
+import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
+import type { PressCardItem } from '../../../shared/browser-frame-writes'
 import { browserPromiseState, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
@@ -161,7 +163,25 @@ interface Entry {
   ask?: { line: string; items: string[] } | null
   /** The card's ［書いてよい］／［書かない］, waited for by the writer (set while `ask` is up). */
   answerAsk?: ((allow: boolean) => void) | null
+  /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
+  press?: { seq: number; line: string; verb: string; items: PressCardItem[] } | null
+  /**
+   * The card's ［申請する］ (true) or ［やめる］ (false), waited for by the writer (set while `press` is up): `pressed` once the
+   * server took the press, `denied`, `failed` (not taken), `gone` (the wait ended meanwhile). The one-time value stays in
+   * the closure behind it.
+   */
+  answerPress?: ((pressed: boolean) => Promise<'pressed' | 'denied' | 'failed' | 'gone'>) | null
 }
+
+/** The registration's answer (`POST …/presses`), read strictly; null when it is not one. */
+const pressRegisteredOf = (v: unknown): { press: number; pressToken: string; expiresAt: string } | null => {
+  const r = v as Record<string, unknown> | null
+  return r && Number.isSafeInteger(r.press) && (r.press as number) >= 1 && typeof r.pressToken === 'string' && /^[0-9a-f]{64}$/.test(r.pressToken)
+    && typeof r.expiresAt === 'string' && Number.isFinite(Date.parse(r.expiresAt))
+    ? { press: r.press as number, pressToken: r.pressToken, expiresAt: r.expiresAt } : null
+}
+/** How many times the person's press is sent when no answer came (the server answers the same press the same). */
+const PRESS_TRIES = 3
 
 /**
  * A stopped card that asks the member to decide (agent-browser.md "The stopped card's answer"): what the next request must
@@ -249,6 +269,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       sentences: [...e.sentences], card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
       result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
       ...(e.ask ? { ask: { line: e.ask.line, items: [...e.ask.items] } } : {}),
+      ...(e.press ? { press: { seq: e.press.seq, line: e.press.line, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
     }
   }
 
@@ -622,7 +643,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // [a Skill] the server builds the frames from the approved declaration it reads itself, and says which Skill a name
       // means (its path: the company's or a department's; a name two Skills share is refused, never guessed).
       if (input.skill !== null) {
-        const started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation })
+        let started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation })
+        // A Skill whose write the person sends from ACB: this app knows the press, so it asks again saying so (`press: 1`),
+        // only after the server's refusal (an older server refuses the key; an older app never says it).
+        if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
+          started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, press: 1 })
+        }
         if (started.kind !== 'ok') return said(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
         if (!frameRun || frameRun.host !== host) return said(W.failed)
@@ -766,6 +792,54 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         added.push(q.addition)
         return 'allowed'
       }
+      /**
+       * The person's press for a held write of a `confirm: person` frame (browser design 12-22 §2): registered with the
+       * server (its one-time value kept in this closure only), the card shown until the press's time, the run's time or the
+       * work's operating time, whichever is first; the person's ［申請する］ sent with that value and the fingerprint.
+       */
+      const askPress = async (q: PressAsk): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }> => {
+        const api = deps.api
+        if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
+        const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+        const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
+        if (!r) return { kind: 'failed' }
+        if (cut.signal.aborted || !current()) return { kind: 'denied' }
+        const token = r.pressToken
+        return new Promise((resolve) => {
+          const until = Math.min(Date.parse(r.expiresAt), now() + BROWSER_PRESS_HOLD_MS, Date.parse(run.expiresAt) || now() + BROWSER_PRESS_HOLD_MS, workUntil.at)
+          let timer: ReturnType<typeof setTimeout> | undefined
+          let onCut = () => {}
+          let open = true
+          const finish = (a: { kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }) => {
+            if (!open) return
+            open = false
+            clearTimeout(timer)
+            cut.signal.removeEventListener('abort', onCut)
+            e.press = null
+            e.answerPress = null
+            resolve(a)
+          }
+          timer = setTimeout(() => finish({ kind: 'denied' }), Math.max(0, until - now()))
+          onCut = () => finish({ kind: 'denied' })
+          cut.signal.addEventListener('abort', onCut, { once: true })
+          e.press = { seq: r.press, line: q.line, verb: q.verb, items: q.items }
+          e.answerPress = async (pressed) => {
+            if (!open) return 'gone'
+            if (!pressed) { finish({ kind: 'denied' }); return 'denied' }
+            for (let i = 0; i < PRESS_TRIES; i++) {
+              const a = await api.framePress!(companyId, run.runId, r.press, { pressToken: token, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+              // The wait ended meanwhile (the run stopped, its time): the writer sends nothing for it.
+              if (!open) return 'gone'
+              if (a.kind === 'ok') { finish({ kind: 'pressed', seq: r.press }); return 'pressed' }
+              if (a.kind === 'refused') break
+            }
+            finish({ kind: 'failed' })
+            return 'failed'
+          }
+          if (cut.signal.aborted) finish({ kind: 'denied' })
+        })
+      }
+      const writerPress: WriterPress = { ask: askPress, sha256Hex: (d) => createHash('sha256').update(d).digest('hex') }
       const writerPromise: WriterPromise | null = promised
         ? { state: () => browserPromiseState(promised as BrowserRunPromiseInput, added), digest, ask: askPerson }
         : null
@@ -846,6 +920,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           return readBackUnchanged(sent, was, (await readBoth(heldPath)).text) ? 'unchanged' : null
         },
         promise: () => writerPromise,
+        press: () => writerPress,
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
@@ -1221,6 +1296,23 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (!e) return null
       if (typeof allow !== 'boolean' || !e.answerAsk) return { ok: false, message: CW.askGone }
       e.answerAsk(allow)
+      return { ok: true, view: viewOf(e) }
+    },
+    /**
+     * ［申請する］ (true) or ［やめる］ (false) on the card for a write the person sends from ACB (a window showing its
+     * consultation, the caller checked), naming the registration the card showed (`seq`: a card replaced meanwhile is never
+     * pressed). One press wins: a second, from another window, waits for it. The AI's tools never reach this.
+     */
+    async press(companyId: string, runId: string, seq: unknown, pressed: unknown): Promise<BrowserWriteGetResult | null> {
+      const e = mine(deps.userId(), companyId, runId)
+      if (!e) return null
+      if (e.pressing) { await e.pressing.catch(() => {}); return { ok: true, view: viewOf(e) } }
+      if (typeof pressed !== 'boolean' || !e.press || !e.answerPress || e.press.seq !== seq) return { ok: false, message: CW.pressGone }
+      const answered = e.answerPress(pressed)
+      e.pressing = answered
+      const a = await answered.finally(() => { e.pressing = null })
+      if (a === 'failed') return { ok: false, message: CW.pressFailed }
+      if (a === 'gone') return { ok: false, message: CW.pressGone }
       return { ok: true, view: viewOf(e) }
     },
     /**

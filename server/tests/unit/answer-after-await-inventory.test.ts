@@ -79,6 +79,7 @@ const RUN_REFS: Record<string, string> = {
 /** Services that answer about a record after awaiting the outside, and their read after the await. */
 const READ_AFTER_AWAIT: Record<string, string> = {
   'services/record-access.ts': 'readsRecordNow: the role and the record read again, recordReader decides',
+  'services/sheet-copies.ts': 'createSheetCopyReach: the actor and every member asked again right before the write leaves (copyInto holds())',
   'services/plugins/plugin-import.ts': 'refreshRecord: before each request (precheck) and after each await',
   'services/plugins/plugin-operation-records.ts': 'answerFor: every operation answer after its sends; refusalNow: a refusal built from the outside system',
   'services/plugins/plugin-operation-similar.ts': 'similar records found around an outside search: each read again before it is listed',
@@ -179,7 +180,7 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
 
   it('the operations door asks the bridge grant again after every write it awaits', () => {
     const bridge = text('services/operations/records-tools.ts')
-    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|requestActionApproval|planAction|checkPlace)\(/g)].length
+    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|checkPlace|runUpdate|undoLast|requestActionApproval|planAction)\(/g)].length
     expect(awaited).toBeGreaterThan(0)
     expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write is followed by stillNow').toBe(awaited)
     // A 業務の関数's run in the sandbox is awaited too: the grant and the membership asked again right after it.

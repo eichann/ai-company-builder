@@ -23,6 +23,8 @@ import worksContinue from './works-continue'
 import recordsLinked from './records-linked'
 import mePerson from './me-person'
 import approvalsStatus from './approvals-status'
+import recordsCorrect from './records-correct'
+import recordsUndo from './records-undo'
 import runsStart from './runs-start'
 import runsList from './runs-list'
 import recordsRequestOk from './records-request_ok'
@@ -31,4 +33,4 @@ import recordsOkNeeded from './records-ok_needed'
 import mailMessages from './mail-messages'
 import mailThread from './mail-thread'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, recordsLinked, mePerson, approvalsStatus, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList, recordsMadeFiles, recordsOkNeeded, recordsRequestOk, recordsOkStatus]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, recordsLinked, mePerson, approvalsStatus, recordsCorrect, recordsUndo, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList, recordsMadeFiles, recordsOkNeeded, recordsRequestOk, recordsOkStatus]

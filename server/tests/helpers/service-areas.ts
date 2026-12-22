@@ -93,7 +93,7 @@ export const AREAS = {
       'google-mail', 'google-relay', 'google-writing', 'slack-chat', 'slack-client', 'slack-connector',
       'slack-events', 'slack-names', 'slack-writing', 'core-connectors', 'connector-role-providers',
       'connector-roles', 'member-oauth', 'outside-polls', 'outside-words', 'outside-works', 'outside-work-counts',
-      'webhooks'],
+      'webhooks', 'sheet-copies'],
   },
   broker: {
     label: 'APIキーの預かり',

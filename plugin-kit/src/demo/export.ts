@@ -247,6 +247,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
 <div class="layout">
 <div class="panel">
 <section class="card" aria-live="polite"><h2 id="step-title"></h2><p id="step-say"></p><p id="step-as" class="muted"></p><p id="check" data-state="wait"></p></section>
+<p class="badge" id="clock" role="status" hidden></p>
 <section class="card" id="ai" hidden></section>
 <section class="card"><h2>ここが分かりにくい</h2>
 <p class="muted">この画面で気になったことを書いてください。書いたものはこのページの中だけにあり、［ファイルに書き出す］で保存できます。</p>
