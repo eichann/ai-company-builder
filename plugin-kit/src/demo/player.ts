@@ -12,6 +12,7 @@ import { createWorld } from '../world'
 import type { PluginManifest, TypeDefinition } from '../contract'
 import type { SampleData } from '../sample-data'
 import type { DemoCheck, DemoStep } from './script'
+import { clockBandText } from './clock-band'
 
 export interface DemoData {
   title: string
@@ -151,6 +152,10 @@ async function enter(i: number) {
   $('step-as').textContent = `${step.asName}として見ています・画面: ${step.screen.label}`
   $<HTMLButtonElement>('next').textContent = i === data.steps.length - 1 ? 'おしまい' : '次へ'
   $<HTMLButtonElement>('next').disabled = false
+  // A step started by a time: an example of that step's run (every other step hides the band again).
+  const band = clockBandText(step)
+  $('clock').textContent = band ?? ''
+  $('clock').hidden = band === null
   const aiBox = $('ai')
   aiBox.replaceChildren()
   aiBox.hidden = !step.ai
