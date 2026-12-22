@@ -61,9 +61,13 @@ test('書き換えた部品があると、ほかも含めて何も書かず、�
   assert.equal(p.read('acb/table.js'), stamped('acb/table.js'))
 })
 
+/** The bridge as the kit wrote it before copies had a first line (its sha is in ui-parts/before-headers.json). */
+const BRIDGE_BEFORE_HEADERS = readFileSync(join(KIT, 'tests', 'fixtures', 'acb-bridge-before-headers.js'), 'utf8')
+
 test('目印のなかった頃のファイルは、キットが出した中身なら新しくし、違えば書き換えとして残す', () => {
   const p = plugin()
-  const bridge = stamped('acb-bridge.js').replace(/^.*\n/, '')
+  // The bridge as the kit wrote it before the first line (2026-12-17 to -22); the kit's own has changed since.
+  const bridge = BRIDGE_BEFORE_HEADERS
   p.write('acb-bridge.js', bridge)
   assert.deepEqual(syncParts(p.dir).written, ['ui/acb-bridge.js'])
   p.write('acb-bridge.js', `${bridge}// mine\n`)
