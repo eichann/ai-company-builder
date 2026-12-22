@@ -87,24 +87,60 @@ describe('外の画面の URL は、サービスの画面のホストで、外�
 
 describe('記録の外の画面は、このプラグインがいまの接続で取り込んだ記録で、アカウントが決まっているときだけ', () => {
   const link = { pluginId: 'sales', connectionId: 'conn-2', accountId: '123', object: 'deal', externalId: '9', recordId: 'deal-1', externalUpdatedAt: null, seenAt: '' }
-  const plugin = { connectionId: 'conn-2', accountId: '123', manifest: { service: 'hubspot', pages: { host: 'app.hubspot.com', objects: { deal: '/contacts/{account}/record/0-3/{id}' } } } }
-  const make = (l: object | null, p: object | null) => createPluginPages({
-    companyData: { forCompany: () => ({ plugins: { linkOfRecord: () => l } }) } as never,
+  const plugin = {
+    pluginId: 'sales', version: '1.0.0', mappingVersion: 1, connectorId: 'hub', connectorVersion: '0.1.0', keyId: 'k1', connectionId: 'conn-2', accountId: '123',
+    manifest: { service: 'hubspot', pages: { host: 'app.hubspot.com', objects: { deal: '/contacts/{account}/record/0-3/{id}' } } },
+  }
+  /** The company's rows now: the record's link and the two installs (changed by a case between the build and `still`). */
+  const rows = () => ({
+    link: link as typeof link | null,
+    own: { pluginId: 'sales', version: '1.0.0', enabled: true, mappingVersion: 1, connectionId: 'conn-2', accountId: null as string | null, keyId: null },
+    hub: { pluginId: 'hub', version: '0.1.0', enabled: true, mappingVersion: 1, connectionId: 'conn-2', accountId: '123' as string | null, keyId: 'k1' },
+  })
+  const make = (now: ReturnType<typeof rows>, p: object | null) => createPluginPages({
+    companyData: { forCompany: () => ({ plugins: { linkOfRecord: () => now.link, install: (id: string) => (id === 'sales' ? now.own : id === 'hub' ? now.hub : null) } }) } as never,
     plugins: { active: async () => (p ? { ok: true, plugin: p } : { ok: false, problem: 'off' }) as never },
   })
-  it('gives the page of a record the plugin brought in now', async () => {
-    expect(await make(link, plugin).outsidePage('co', 'sales', 'deal-1')).toBe('https://app.hubspot.com/contacts/123/record/0-3/9')
+  const page = (now: ReturnType<typeof rows>, p: object | null = plugin) => make(now, p).outsidePage('co', 'sales', 'deal-1')
+
+  it('gives the page of a record the plugin brought in now, still while nothing it was built from changed', async () => {
+    const got = await page(rows())
+    expect(got?.url).toBe('https://app.hubspot.com/contacts/123/record/0-3/9')
+    expect(got?.still()).toBe(true)
   })
+
   it('gives none otherwise', async () => {
-    expect(await make(null, plugin).outsidePage('co', 'sales', 'deal-1')).toBeNull()
-    expect(await make({ ...link, pluginId: 'other' }, plugin).outsidePage('co', 'sales', 'deal-1')).toBeNull()
-    expect(await make({ ...link, connectionId: 'conn-1' }, plugin).outsidePage('co', 'sales', 'deal-1')).toBeNull()
-    expect(await make({ ...link, accountId: '999' }, plugin).outsidePage('co', 'sales', 'deal-1')).toBeNull()
-    expect(await make(link, { ...plugin, accountId: null }).outsidePage('co', 'sales', 'deal-1')).toBeNull()
-    expect(await make(link, null).outsidePage('co', 'sales', 'deal-1')).toBeNull()
+    const r = rows
+    expect(await page({ ...r(), link: null })).toBeNull()
+    expect(await page({ ...r(), link: { ...link, pluginId: 'other' } })).toBeNull()
+    expect(await page({ ...r(), link: { ...link, connectionId: 'conn-1' } })).toBeNull()
+    expect(await page({ ...r(), link: { ...link, accountId: '999' } })).toBeNull()
+    expect(await page(r(), { ...plugin, accountId: null })).toBeNull()
+    expect(await page(r(), null)).toBeNull()
     // A service the core knows no web screen of (a company's own registration): nothing opens.
-    expect(await make(link, { ...plugin, manifest: { ...plugin.manifest, service: 'company-crm' } }).outsidePage('co', 'sales', 'deal-1')).toBeNull()
+    expect(await page(r(), { ...plugin, manifest: { ...plugin.manifest, service: 'company-crm' } })).toBeNull()
     // A declared host that is not the service's web screen.
-    expect(await make(link, { ...plugin, manifest: { ...plugin.manifest, pages: { ...plugin.manifest.pages, host: 'api.hubapi.com' } } }).outsidePage('co', 'sales', 'deal-1')).toBeNull()
+    expect(await page(r(), { ...plugin, manifest: { ...plugin.manifest, pages: { ...plugin.manifest.pages, host: 'api.hubapi.com' } } })).toBeNull()
+  })
+
+  it('is no longer still once the link, the connection, its account or the plugin changed after the build', async () => {
+    const changes: Array<(now: ReturnType<typeof rows>) => void> = [
+      now => { now.link = null },
+      now => { now.link = { ...link, externalId: '10' } },
+      now => { now.link = { ...link, object: 'company' } },
+      now => { now.link = { ...link, pluginId: 'other' } },
+      now => { now.link = { ...link, connectionId: 'conn-3' } },
+      now => { now.link = { ...link, accountId: '999' } },
+      now => { now.hub = { ...now.hub, connectionId: 'conn-3' } },
+      now => { now.hub = { ...now.hub, accountId: '999' } },
+      now => { now.hub = { ...now.hub, enabled: false } },
+      now => { now.own = { ...now.own, version: '1.1.0' } },
+    ]
+    for (const [i, change] of changes.entries()) {
+      const now = rows()
+      const got = await page(now)
+      change(now)
+      expect(got?.still(), String(i)).toBe(false)
+    }
   })
 })

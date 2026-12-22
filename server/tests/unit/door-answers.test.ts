@@ -45,7 +45,7 @@ const TASK: TypeDefinition = { fields: { note: { label: 'メモ', kind: 'text', 
 
 function world() {
   const log: string[] = []
-  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false, demoteOnPage: false }
+  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false, demoteOnPage: false, pageMoved: false, uiApp: 3 }
   const records = new Map<string, RecordSummary>([
     ['deal-000001', rec('deal-000001', 'deal', { stage: 'a', amount: 300, score: 2, owner: 'u-me', secret: 's1' })],
     ['deal-000002', rec('deal-000002', 'deal', { stage: 'b', amount: 500, score: 5, owner: 'u-other', secret: 's2' })],
@@ -55,7 +55,7 @@ function world() {
   const links: Record<string, Array<{ name: string; direction: 'out' | 'in'; to: string }>> = { 'deal-000001': [{ name: 'task', direction: 'out', to: 'task-000001' }, { name: 'memo', direction: 'out', to: 'memo-000001' }], 'task-000001': [{ name: 'deal', direction: 'out', to: 'deal-000001' }] }
   const manifest = (version: string) => version === '1.0.0'
     ? {
-        role: 'business', ui: { bridge: 4 }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
+        role: 'business', ui: { bridge: 4, app: state.uiApp }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
         uses: { operations: { 'svc_update': { via: ['screen', 'plugin'] }, 'svc_gone': { via: ['plugin'] }, 'svc_delete': {} } },
         hands: { bridge: { deal: { fields: ['stage', 'amount', 'score', 'owner'], create: { fields: ['stage'], links: ['task'], state: null, place: 'company' } }, task: { fields: ['note'], create: { fields: ['note'], links: ['deal'], state: 'open', place: 'parent' } } } },
       }
@@ -91,7 +91,11 @@ function world() {
       typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : null),
     },
     // The page of the deals the plugin brought in (the core's building of it is tested on the real one).
-    outsidePage: async (_c, _p, id) => { if (state.demoteOnPage) state.member = false; return id.startsWith('deal-') ? `https://app.example.com/deal/${id}` : null },
+    // Any record's: the door's own checks (its type, the reading, the screen's app part) are what refuse.
+    outsidePage: async (_c, _p, id) => {
+      if (state.demoteOnPage) state.member = false
+      return id === 'task-000001' ? null : { url: `https://app.example.com/deal/${id}`, still: () => !state.pageMoved }
+    },
     names: (_m, ids) => (fresh('names'), Object.fromEntries(ids.filter(i => i.startsWith('u-')).map(i => [i, `name of ${i}`]))),
     holdsRole: (_c, _p, role) => (fresh('roles'), role === 'lead'),
     checkPlace: async (_m, body) => { log.push(`checkPlace ${JSON.stringify(body)}`); writeDone(); return (body as { folder?: string }).folder === 'nope' ? { ok: false, kind: 'invalid', body: { error: 'その場所には置けません', code: 'BAD_PLACE' } } as never : { ok: true, value: null } },
@@ -155,6 +159,8 @@ const CALLS: Record<string, Call> = {
   'outside page of a record with none': { via: 'bridge', op: 'outside.page', args: { recordId: 'task-000001' } },
   'outside page of a record not read': { via: 'bridge', op: 'outside.page', args: { recordId: 'deal-000009' } },
   'outside page, the member removed meanwhile': { via: 'bridge', op: 'outside.page', args: { recordId: 'deal-000001' }, before: s => { s.demoteOnPage = true } },
+  'outside page, the connection changed meanwhile': { via: 'bridge', op: 'outside.page', args: { recordId: 'deal-000001' }, before: s => { s.pageMoved = true } },
+  'outside page on a screen for an app that would hand it the URL': { via: 'bridge', op: 'outside.page', args: { recordId: 'deal-000001' }, before: s => { s.uiApp = 2 } },
   'outside page on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'outside.page', args: { recordId: 'deal-000001' } },
   'get on the old version': { via: 'bridge', version: '0.9.0', op: 'records.get', args: { recordId: 'deal-000001' } },
   'count by a handed field': { via: 'bridge', op: 'records.count', args: { type: 'deal', by: 'stage' } },

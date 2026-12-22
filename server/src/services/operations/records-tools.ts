@@ -4,6 +4,7 @@
  * who called, as what, and what is granted (`RecordsScope`); what may be read, changed or asked for within that grant is
  * kept here, once for every entrance.
  */
+import { OUTSIDE_PAGE_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../shared/types/records'
 import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
 import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration'
@@ -39,8 +40,11 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
     /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
     typeOf(member: Member, type: string): TypeDefinition | null
   }
-  /** The outside page of a record the plugin brought in (services/plugins/plugin-pages.ts `outsidePage`); null: none to open. */
-  outsidePage(companyId: string, pluginId: string, recordId: string): Promise<string | null>
+  /**
+   * The outside page of a record the plugin brought in (services/plugins/plugin-pages.ts `outsidePage`); null: none to
+   * open. `still()`: what it was built from holds now (no await).
+   */
+  outsidePage(companyId: string, pluginId: string, recordId: string): Promise<{ url: string; still: () => boolean } | null>
   /** The display names of the company's members among `ids` (services/people-names.ts `namesIn`). */
   names(member: Member, ids: string[]): Record<string, string>
   /** Whether the member holds a role of `pluginId` by the company's assignment (services/plugins/plugin-roles.ts `holders`). */
@@ -244,9 +248,10 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     // The URL holds the outside id and account: built by the core from the record's link, given only while the
     // caller reads the record (asked after the build's await, with none before the answer), and never written to a log.
     async page(recordId) {
-      const url = await deps.outsidePage(caller.member.companyId, plugin.id, recordId)
-      if (url === null || !(await stillNow(recordId))) return refused()
-      return ok({ url })
+      if ((plugin.manifest.ui?.app ?? 1) < OUTSIDE_PAGE_NEEDS_UI_APP) return refused()
+      const page = await deps.outsidePage(caller.member.companyId, plugin.id, recordId)
+      if (page === null || !(await stillNow(recordId)) || !page.still()) return refused()
+      return ok({ url: page.url })
     },
   }
   const act: DeclaredActionTools = {

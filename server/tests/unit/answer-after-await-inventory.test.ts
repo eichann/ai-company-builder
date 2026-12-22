@@ -89,6 +89,8 @@ const READ_AFTER_AWAIT: Record<string, string> = {
 const RIGHTS_ASKED_LATER: Record<string, string> = {
   'services/plugins/plugin-import.ts': 'recordContacts hands back mayStill (the connector\'s read scope and the record)',
   'services/mail/outbound-mail.ts': 'collect asks every source\'s still after the last await; the calendar\'s is minutes.ts attendsNow',
+  'services/plugins/plugin-pages.ts': 'outsidePage hands back still (the plugin, its connection and account, the record\'s link) as the URL was built',
+  'services/operations/records-tools.ts': 'page asks the page\'s still and the caller (stillNow) after the build\'s await, before the URL leaves',
   'services/operations/mail-tools.ts': 'messages / thread ask the record\'s counterparts right (still) and the caller (stillNow) after the reader\'s last await, before anything leaves',
 }
 
