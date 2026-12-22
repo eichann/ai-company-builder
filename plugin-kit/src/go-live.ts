@@ -50,7 +50,7 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     if (!isTriggeredStep(step)) continue
     const label = step.label || name
     items.push({
-      who: 'オーナーか管理者', what: `「プラグイン」の「${m.label}」で、自動で動く手順「${label}」（${jobTriggerText(stepWhenTrigger(step.when))}）を動かす人を1人選びます。`,
+      who: 'オーナーか管理者', what: `「プラグイン」の「${m.label}」で、${step.when.kind === 'time' ? '時刻で動く手順' : '議事録が読まれたら動く手順'}「${label}」（${jobTriggerText(stepWhenTrigger(step.when))}）を動かす人を1人選びます。`,
       details: ['選べるのは、その記録を見られる人です。選ぶまで、この手順は一度も動きません。'],
     })
     items.push({
