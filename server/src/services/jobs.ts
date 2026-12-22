@@ -27,6 +27,9 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobPauseSnapshot, JobProposalRow, JobRow, JobVersionRow } from '../ports/jobs'
 import type { MembershipRepository } from '../ports/memberships'
+import type { AccountDirectory } from '../ports/accounts'
+import type { AutomationList } from '../../shared/types/automations'
+import { automationList, type AutomationStepFact } from './job-automations'
 import type { Transactions } from '../ports/transactions'
 import { hashCanonical } from '../lib/content-hash'
 import { hasFullAccess, memberNow, type Member } from './access'
@@ -165,6 +168,13 @@ export interface JobServiceDeps {
   knownSchemas?: readonly number[]
   /** Event-triggered jobs (stage 4a): a business plugin step's states that run as 「AI の番」 (never a trigger's, ⑧). Absent → none. */
   aiStepStates?: AiStepStates
+  /**
+   * 「自動の仕事」's 準備の答え (PR 4): the business plugins' triggered steps with their live jobs and whether each step's gate lets
+   * it run now (services/plugins/plugin-step-jobs.ts `automationSteps`). Bound late. Absent → no steps.
+   */
+  automationSteps?: (companyId: string) => AutomationStepFact[]
+  /** Display names for the 準備の答え's words (a company member's only; never an email). Absent → none. */
+  accounts?: Pick<AccountDirectory, 'byIds'>
 }
 
 /**
@@ -690,6 +700,30 @@ export function createJobService(deps: JobServiceDeps) {
       // One reader for the whole answer (the company's rules read once).
       const reader = readerOf(member, handle)
       return ok({ stopped: handle.jobs.stopped(), canManage: full, jobs: rows.map(j => view(member, handle, j, false, reads, reader)) })
+    },
+
+    /**
+     * `GET /automations` (design memo 12-23 §4, PR 4): the viewer's 自動の仕事 — the jobs `GET /jobs` gives them, live ones only,
+     * and for an owner / admin the business plugins' triggered steps nobody runs yet — each with its 準備の答え. Read only.
+     */
+    automations(member: Member): Outcome<AutomationList> {
+      const handle = companyData.forCompany(member.companyId)
+      const full = hasFullAccess(member.role)
+      const rows = (full ? handle.jobs.list() : handle.jobs.listFor(member.userId)).filter(j => j.state !== 'retired')
+      const reader = readerOf(member, handle)
+      const views = rows.map(j => view(member, handle, j, false, deps.knownSchemas ?? JOB_SCHEMAS, reader))
+      const companyMembers = new Set(memberships.listByCompany(member.companyId).map(m => m.user_id))
+      const wanted = [...new Set(views.map(v => v.approved?.responsibleUserId ?? v.actingUserId))].filter(id => companyMembers.has(id))
+      const accounts = wanted.length > 0 && deps.accounts ? deps.accounts.byIds(wanted) : new Map()
+      return ok(automationList({
+        viewer: { userId: member.userId, isAdmin: full },
+        views,
+        companyStopped: handle.jobs.stopped(),
+        steps: deps.automationSteps?.(member.companyId) ?? [],
+        nameOf: id => (companyMembers.has(id) ? accounts.get(id)?.name?.trim() || null : null),
+        hiddenName: HIDDEN_JOB_NAME,
+        checkedAt: clock.now(),
+      }))
     },
 
     /** `GET /jobs/:jobId`: with every version, newest first. */

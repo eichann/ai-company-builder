@@ -148,6 +148,29 @@ export function createStepJobs(deps: StepJobDeps) {
       return this.stepOfRun(companyId, runId)
     },
 
+    /**
+     * Every triggered step of the company's installed business plugins, for 「自動の仕事」's 準備の答え (services/job-automations.ts):
+     * the plugin's display name, the step's live job (null: nobody chosen yet) and whether the step's gate lets that job run
+     * now (`stepNow` over its approved version, else its newest). Read only; the caller decides who may see a step.
+     */
+    automationSteps(companyId: string): Array<{ pluginId: string; pluginLabel: string; step: string; label: string; jobId: string | null; runs: boolean }> {
+      const handle = companyData.forCompany(companyId)
+      const out: Array<{ pluginId: string; pluginLabel: string; step: string; label: string; jobId: string | null; runs: boolean }> = []
+      for (const install of handle.plugins.installs()) {
+        const m = shelf.find(companyId, install.pluginId, install.version)?.pkg.manifest
+        if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
+        for (const [step, s] of Object.entries(m.steps)) {
+          if (!isTriggeredStep(s)) continue
+          const live = liveJob(companyId, install.pluginId, step)
+          const job = live ? handle.jobs.find(live.jobId) : null
+          const version = job ? handle.jobs.version(job.id, job.approvedVersion ?? job.latestVersion) : null
+          const definition = version ? storedJobDefinition(version) : null
+          out.push({ pluginId: install.pluginId, pluginLabel: m.label, step, label: s.label, jobId: live?.jobId ?? null, runs: definition !== null && stepNow(companyId, definition) !== null })
+        }
+      }
+      return out
+    },
+
     /** `GET /plugins/:pluginId/step-jobs` (owner / admin): the plugin's steps started by `when`, and who runs each. */
     list(member: Member, pluginId: string): Outcome<{ steps: StepJobView[] }> {
       if (!hasFullAccess(member.role)) return FORBIDDEN()

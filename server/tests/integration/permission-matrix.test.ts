@@ -284,6 +284,7 @@ const MATRIX: Row[] = [
   // 定期の仕事 (jobs.md): owner/admin manage; a member lists the jobs they are responsible for (none here), and
   // anyone else's job answers like a missing one; accept is the responsible person's only.
   r('GET /api/companies/:companyId/jobs', w => ({ path: `${C(w)}/jobs` }), MEMBERS),
+  r('GET /api/companies/:companyId/automations', w => ({ path: `${C(w)}/automations` }), MEMBERS),
   r('GET /api/companies/:companyId/jobs/:jobId', w => ({ path: `${C(w)}/jobs/${NO_SUCH_JOB}` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/jobs/:jobId/occurrences', w => ({ path: `${C(w)}/jobs/${NO_SUCH_JOB}/occurrences` }), [404, 404, 404, 404, 404, 401]),
   // 「もう一度」 (B PR 5b): owner / admin only — a member and a manager are refused before anything is read.

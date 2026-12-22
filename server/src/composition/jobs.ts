@@ -52,6 +52,8 @@ export interface JobsWiringDeps<R extends { memberships: MembershipRepository }>
   occurrenceRetry: NonNullable<JobServiceDeps['occurrenceRetry']>
   /** Event-triggered jobs: a business plugin step's 「AI の番」 states (built later: the plugins' lane). */
   aiStepStates: NonNullable<JobServiceDeps['aiStepStates']>
+  /** 「自動の仕事」's 準備の答え: the business plugins' triggered steps (built later: the plugins' lane). */
+  automationSteps: NonNullable<JobServiceDeps['automationSteps']>
   /** Member proposals: whether a folder exists and its sub-folders (the permission editor's, over the repositories). */
   placeExists: JobProposalDeps['placeExists']
   placeFolders: JobProposalDeps['placeFolders']
@@ -92,6 +94,7 @@ export function wireJobs<R extends { memberships: MembershipRepository }>(deps: 
     // 「もう一度」 on an owner / admin's occurrence view (jobs.md "「もう一度」"); bound late (built later).
     occurrenceRetry: deps.occurrenceRetry,
     aiStepStates: deps.aiStepStates,
+    automationSteps: deps.automationSteps,
   })
 
   // A member proposes a time job from the AI chat (jobs.md "Member proposals"): candidates, the submit, withdraw / return.
