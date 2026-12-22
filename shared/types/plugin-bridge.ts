@@ -51,6 +51,8 @@ const BRIDGE_4_HISTORY = ['records.history'] as const
 const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
 /** Bridge 4: what the plugin's own step made for a record (係 C3; the app reads the files on the member's PC). */
 const BRIDGE_4_MADE = ['records.made_files'] as const
+/** Bridge 4: an OK for an action (上の人の OK), what it needs, and the request's state. */
+const BRIDGE_4_OK = ['records.ok_needed', 'records.request_ok', 'records.ok_status'] as const
 /** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
 export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_AROUND,
@@ -58,6 +60,7 @@ export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_HISTORY,
   ...BRIDGE_4_RUNS,
   ...BRIDGE_4_MADE,
+  ...BRIDGE_4_OK,
 ] as const
 /**
  * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen

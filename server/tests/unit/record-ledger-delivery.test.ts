@@ -28,6 +28,8 @@ import type { Member } from '../../src/services/access'
 import { MIGRATION_ACTOR } from '../../../shared/core/core-types'
 import { JOB_ACTOR } from '../../../shared/core/jobs'
 import { ledgerOriginOf } from '../../../shared/core/record-ledger'
+import type { RecordChange } from '../../src/services/record-engine/types'
+import { sheetCopyActorOf } from '../../src/services/sheet-copies'
 
 const TS = '2026-11-18T00:00:00.000Z'
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob']
@@ -158,6 +160,65 @@ describe('every write path numbers its row', () => {
     ok(engine.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } }))
     expect(() => conn.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, actor_id, actor_kind, at, delivery_seq)
       VALUES ('a', 'task-x', 1, 'create', 'u-bob', 'human', ?, 1)`).run(TS)).toThrow(/UNIQUE/)
+  })
+})
+
+describe('every change of a record\'s state or fields tells its followers (recordWritten: a copy into a spreadsheet follows it)', () => {
+  it('the engine (create, act, undo), the service writer and the external writer: once per entry, after it is written', async () => {
+    const heard: Array<{ action: string; stored: boolean }> = []
+    const recordWritten = (co: string, change: RecordChange) => {
+      const stored = (conn.prepare('SELECT COUNT(*) AS n FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(co, change.entry.recordId, change.entry.version) as { n: number }).n === 1
+      heard.push({ action: change.entry.action, stored })
+    }
+    const eng = createRecordEngine({ ...base(), recordWritten, files: { appendHistoryLine: async () => true, fileAtCommit: async () => false }, managedFolders: () => [] })
+    const t = ok(eng.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } })).record
+    ok(await eng.act(m('u-bob'), { kind: 'human' }, t.id, 'start', { expectedVersion: 1 }))
+    ok(await eng.act(m('u-bob'), { kind: 'ai', source: 'claude' }, t.id, 'set_due', { expectedVersion: 2, args: { due: '2026-12-01' } }))
+    ok(await eng.undo(m('u-bob'), { kind: 'human' }, t.id, { version: 2, expectedVersion: 3 }))
+    expect(createServiceRecordWriter({ ...base(), recordWritten }).create('a', {
+      type: 'task', title: '定期のやること', personalOwner: 'u-alice', fields: { assignee: 'u-alice' }, actor: { ...JOB_ACTOR, runId: 'run-1' }, quiet: true,
+    }).ok).toBe(true)
+    expect(createExternalRecordWriter({ ...base(), recordWritten }).apply('a', {
+      recordId: null, type: 'task', folder: null, title: '外から来たやること', fields: {}, links: {}, action: 'hubspot.import', source: 'hubspot',
+      receipt: { plugin: 'hubspot', pluginVersion: '1.0.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: 'acc', object: 'deal', outsideId: '1', outsideModifiedAt: TS, operationId: null, kind: 'observed' },
+    } as never).ok).toBe(true)
+    expect(heard).toEqual(['create', 'start', 'set_due', 'undo', 'create', 'create'].map(action => ({ action, stored: true })))
+  })
+
+  it('a change of who reads it tells the followers too (a copy then empties its row when it narrowed)', () => {
+    const heard: string[] = []
+    const eng = createRecordEngine({ ...base(), recordWritten: (_c, ch) => { heard.push(ch.entry.action) }, files: { appendHistoryLine: async () => true, fileAtCommit: async () => false }, managedFolders: () => [] })
+    const listed = ok(eng.create(m('u-bob'), { kind: 'human' }, { type: 'task', title: '二人の', members: ['u-alice'] })).record
+    ok(eng.invite(m('u-bob'), { kind: 'human' }, listed.id, { add: ['u-owner'], expectedVersion: 1 }))
+    ok(eng.removeMembers(m('u-bob'), { kind: 'human' }, listed.id, { remove: ['u-owner'], expectedVersion: 2 }))
+    expect(heard.slice(1)).toHaveLength(2)
+  })
+
+  it('a follower that throws never undoes or stops the write', async () => {
+    const recordWritten = () => { throw new Error('follower') }
+    const eng = createRecordEngine({ ...base(), recordWritten, files: { appendHistoryLine: async () => true, fileAtCommit: async () => false }, managedFolders: () => [] })
+    const t = ok(eng.create(m('u-alice'), { kind: 'human' }, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } })).record
+    ok(await eng.act(m('u-bob'), { kind: 'human' }, t.id, 'start', { expectedVersion: 1 }))
+    expect(createServiceRecordWriter({ ...base(), recordWritten }).create('a', {
+      type: 'task', title: '定期のやること', personalOwner: 'u-alice', fields: { assignee: 'u-alice' }, actor: { ...JOB_ACTOR, runId: 'run-1' }, quiet: true,
+    }).ok).toBe(true)
+    expect(createExternalRecordWriter({ ...base(), recordWritten }).apply('a', {
+      recordId: null, type: 'task', folder: null, title: '外', fields: {}, links: {}, action: 'x.import', source: 'x',
+      receipt: { plugin: 'x', pluginVersion: '1.0.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: 'acc', object: 'deal', outsideId: '1', outsideModifiedAt: TS, operationId: null, kind: 'observed' },
+    } as never).ok).toBe(true)
+    expect(rows(conn, 'a')).toHaveLength(4)
+  })
+
+  it('copied as the entry\'s own actor: a person, a plugin\'s screen they used, their AI, a run; never the clock or the outside', () => {
+    const e = (actorKind: 'human' | 'ai' | 'external', actorId: string, more: { runId?: string | null; via?: unknown } = {}) =>
+      sheetCopyActorOf({ actorKind, actorId, runId: more.runId ?? null, via: (more.via ?? null) as never }, id => (id === 'run-1' ? 7 : null))
+    expect(e('human', 'u-sato')).toEqual({ kind: 'human', userId: 'u-sato' })
+    expect(e('human', 'u-sato', { via: { plugin: 'p', version: '1' } })).toEqual({ kind: 'human', userId: 'u-sato' })
+    expect(e('ai', 'u-sato')).toEqual({ kind: 'ai', userId: 'u-sato', run: null })
+    expect(e('ai', 'u-sato', { runId: 'run-1' })).toEqual({ kind: 'ai', userId: 'u-sato', run: { id: 'run-1', generation: 7 } })
+    expect(e('ai', 'u-sato', { runId: 'run-gone' })).toBeNull()
+    expect(e('external', JOB_ACTOR.id)).toBeNull()
+    expect(e('external', 'hubspot')).toBeNull()
   })
 })
 

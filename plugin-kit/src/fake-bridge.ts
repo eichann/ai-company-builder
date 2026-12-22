@@ -316,6 +316,10 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [] } } } : refused()),
   'runs.start': () => refused(),
   'runs.list': () => refused(),
+  // The preview has no approvals: an OK request and its state are refused (the test company and the app answer them).
+  'records.ok_needed': () => refused(),
+  'records.request_ok': () => refused(),
+  'records.ok_status': () => refused(),
   'records.create': async (ctx, withComputed) => {
     const { computed, ...a } = withComputed
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()

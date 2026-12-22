@@ -148,6 +148,12 @@ export interface FrameWriterDeps {
    * before the write and reads exactly so now; null otherwise (not read before, unreadable, changed).
    */
   readAgain?(heldPath: string, sent: Readonly<Record<string, string>> | null): Promise<'unchanged' | null>
+  /**
+   * Whether the site still has the account it had when the run's work began (a Skill's `account_marker`), asked right
+   * before each permit: false (missing, unreadable or changed) → nothing is sent and nothing more of the run is. Absent: the
+   * Skill declares no marker.
+   */
+  sameAccount?(): Promise<boolean>
   /** The run's promise (absent or null: none — an older server; nothing is checked and only the old reports are sent). */
   promise?: () => WriterPromise | null
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
@@ -305,6 +311,15 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // A write the person sends from ACB (`confirm: person`): the held write registered, the card shown and the person's
     // ［申請する］ taken by the server, before any permit; the permit then names that press with the fingerprint made again
     // from the write held now. A press the card's wait counts as a question (the send's own wait does not run meanwhile).
+    // The site's account is asked before the person is asked to press too (a press that would be refused anyway is not asked
+    // for: owner 12-23, fewer presses); and again right before the permit (it may change while the card waits).
+    const otherAccount = async () => {
+      if (!deps.sameAccount || (await deps.sameAccount().catch(() => false))) return false
+      locked = true
+      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+      return true
+    }
+    if (frame.confirm === 'person' && (await otherAccount())) return fail
     let pressRef: { seq: number; fingerprint: string } | undefined
     const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
     if (frame.confirm === 'person') {
@@ -336,6 +351,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // What the run promised for this frame's bound fields, as this write carries them (the card's read-back compares with it).
     const promised = promise && frame.bind ? Object.fromEntries(Object.keys(frame.bind).map(k => [k, (shape.fields.get(k) ?? [''])[0]])) : null
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
+    if (await otherAccount()) return fail
     let permit: BrowserFramePermit | null = null
     let askedMono = 0
     let askedWall = 0

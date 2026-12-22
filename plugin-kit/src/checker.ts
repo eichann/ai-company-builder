@@ -39,7 +39,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, BRIDGE_OPS, TYPE_LAYER_WORDS, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  APP_UI_VERSION, BRIDGE_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
@@ -134,7 +134,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
 /**
  * For the core's refusal of a type name (typeNameLayerProblem), which part of the name it matched: the core says
  * only that the name carries the plugin's name or a layer word, and `cost_entry` in `fde-cost` left the FDE guessing.
- * Mirrors the core's rule (words split on `_`, the id's words split on `-`); empty for any other message.
+ * Asks the core's own judgement (`carriesPluginId`); empty for any other message.
  */
 export function typeNameMatch(message: string, manifestText: string): string {
   const name = /^型の名前「([^」]+)」に(プラグインの名前|置き場所)/.exec(message)
@@ -143,8 +143,7 @@ export function typeNameMatch(message: string, manifestText: string): string {
   if (name[2] === 'プラグインの名前') {
     const id = /^id:\s*([a-z0-9-]+)\s*$/m.exec(manifestText)?.[1] ?? ''
     if (name[1] === id.replace(/-/g, '_')) return `（当たったところ: 型の名前がプラグインの id「${id}」と同じです）`
-    const hit = words.filter(w => id.split('-').includes(w))
-    return hit.length ? `（当たったところ: 「${hit.join('」「')}」がプラグインの id「${id}」の一部です）` : ''
+    return id && carriesPluginId(name[1], id) ? `（当たったところ: プラグインの id「${id}」がそのまま入っています。単語が1つ同じなだけなら使えます）` : ''
   }
   const hit = words.filter(w => TYPE_LAYER_WORDS.includes(w))
   return hit.length ? `（当たったところ: 「${hit.join('」「')}」は置き場所を表す言葉です。この言葉を外してください）` : ''

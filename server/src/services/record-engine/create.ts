@@ -39,7 +39,7 @@ import { followLinkMisses, followLinkName, followLinkRefusal, followWords, linke
 import { notInStep } from '../not-in-step'
 
 export function creating(ctx: EngineContext) {
-  const { deps, companyData, transactions, clock, open, canRead, placeFolder, changed, tell, summaryOf } = ctx
+  const { deps, companyData, transactions, clock, open, canRead, placeFolder, quietly, tell, summaryOf } = ctx
   /**
    * What the member's AI makes, placed as the member would expect (records.md "Where the AI puts
    * a request", owner decision 2026-11-03): a request about the member alone → owner-only with
@@ -659,7 +659,7 @@ export function creating(ctx: EngineContext) {
       if (fenced) return fenced
       // While it is the AI's turn nobody is told: the person hears when the AI hands it over. A proposal (案) tells nobody either.
       if (initial === null || !noTurnStates(def).has(initial)) tell(member, [fields.next_actor, fields.assignee], { type: def.name, entry, fields })
-      else changed(member.companyId, id)
+      else quietly(member.companyId, { type: def.name, entry, fields })
       return ok({
         record: summaryOf(records, id, reader), entry, placed: { personal: personalOwner !== null, folder, ...(members !== null ? { membersOnly: true as const } : {}) },
         ...(similar ? { similar, ...(slotNote ? { note: slotNote } : {}) } : {}),
