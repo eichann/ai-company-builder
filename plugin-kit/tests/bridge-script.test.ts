@@ -33,10 +33,10 @@ function frame(hello: Record<string, unknown>) {
   return { acb, sent }
 }
 
-test('アプリが「できる」と言っていない操作（screen.context・consult.*）は、送らずに「まだ使えません」と答える（古いアプリ・古い偽の橋）', async () => {
+test('アプリが「できる」と言っていない操作（screen.context・consult.*・documents.*）は、送らずに「まだ使えません」と答える（古いアプリ・古い偽の橋）', async () => {
   for (const hello of [{}, { appOps: ['ui.open'] }, { appOps: 'screen.context' }]) {
     const f = frame(hello)
-    for (const op of ['screen.context', 'consult.events', 'ui.later']) {
+    for (const op of ['screen.context', 'consult.events', 'consult.open', 'documents.read', 'ui.later']) {
       const answer = await f.acb.call(op, { recordId: 'report-000001' })
       assert.equal(answer.error?.code, 'UNKNOWN_OP', `${JSON.stringify(hello)} ${op}`)
       assert.equal(f.acb.can(op), false)
