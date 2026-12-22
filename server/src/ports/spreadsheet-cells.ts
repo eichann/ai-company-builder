@@ -49,4 +49,17 @@ export interface SheetCells {
     caller: SheetCaller, spreadsheetId: string, tabId: number,
     rows: Array<{ at: number | 'append'; cells: readonly SheetCell[] }>, beforeSend: () => boolean,
   ): Promise<{ ok: true } | SheetCallFailure>
+  /**
+   * Add ACB's own tab to the file, with the id the caller chose (a retry after a lost answer asks for the same one: read
+   * it first with `readCells`), named `title`, warning whoever edits it by hand (a warning, not a lock: members' own
+   * copies still write). `beforeSend` as for `writeCells`.
+   */
+  addTab(caller: SheetCaller, spreadsheetId: string, tabId: number, title: string, beforeSend: () => boolean): Promise<{ ok: true } | SheetCallFailure>
+  /** The file a link the admin pasted points at (its id), or null when it is not a spreadsheet's link. */
+  fileOf(link: string): string | null
+  /** The link that opens the file at the tab. */
+  linkOf(spreadsheetId: string, tabId: number): string
 }
+
+/** The largest tab id a file takes (tab ids are chosen by ACB: 0 … this). */
+export const MAX_SHEET_TAB_ID = 2 ** 31 - 1
