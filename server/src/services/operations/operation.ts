@@ -64,6 +64,9 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** The state of a request the caller made from this plugin's screens, alone. */
+  approvalState(approvalId: string): Promise<Outcome<{ state: ApprovalView['state'] }>>
+  okNeeded(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<{ oks: Array<{ rule: string; label: string; say: string }>; more: boolean }>>
   /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
   madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
   /**
@@ -123,6 +126,8 @@ export interface DeclaredActionTools {
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */
   request(recordId: string | null, operation: string, input: Record<string, unknown>, computed?: unknown): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
+  /** Make (never run) an OK request for an action on a record of the scope whose type's rule needs one; the answer as `request`'s. */
+  requestAction(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
 }
 
 /** A write's answer to a screen: its id and where it stands (never the values before or the card), and the record's version. */

@@ -9,7 +9,7 @@
  * for reading only, whoever reads the source of a create of a record (its basis meeting): the people a merged
  * request is told of.
  */
-import { isSkillSharePayload, mayApprove, type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
+import { isPluginOperationPayload, mayApprove, type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { FULL_ACCESS_ROLES, isHiddenFrom } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
@@ -97,7 +97,7 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     if (!row || row.canonical === null) return null
     try {
       const p = JSON.parse(row.canonical) as ApprovalPayload
-      return isSkillSharePayload(p) ? null : p
+      return isPluginOperationPayload(p) ? p : null
     } catch { return null }
   }
 
