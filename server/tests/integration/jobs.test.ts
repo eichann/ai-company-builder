@@ -574,7 +574,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
   const owner = { companyId: CO, userId: 'u-owner', role: 'owner' }
   const acceptNotices = (user: string) => db.prepare("SELECT dedupe_key, actor_id FROM notifications WHERE company_id = ? AND user_id = ? AND kind = 'job_accept_needed'").all(CO, user) as Json[]
   const bellTexts = async (user: string) => ((await as(user, 'GET', '/me/notifications')).body.data.items as Json[]).filter(i => i.kind === 'job_accept_needed').map(i => i.text)
-  const asked = (name: string) => `定期の仕事「${name}」の責任者になりました。内容を確かめて「受け取る」を押してください（受け取るまで動きません）`
+  const asked = (name: string) => `定期の仕事「${name}」の責任者になりました。内容を確かめて［引き受ける］を押してください（引き受けるまで動きません）`
 
   it('approval tells the responsible person once, only them, and the bell shows it only while it still waits for them', async () => {
     const def = operationJob('u-alice', '週報のやること')
@@ -600,7 +600,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
     await as('u-owner', 'PUT', `/jobs/${job.id}`, { definition: { ...def, name: '週報のやること（改）', grant: { ...def.grant, limits: { minutes: 9, runsPerDay: 1 } } } })
     await as('u-owner', 'POST', `/jobs/${job.id}/approve`, { version: 3 })
     expect(acceptNotices('u-alice').filter(n => n.dedupe_key.includes(job.id)).map(n => n.dedupe_key)).toEqual([`job_accept_needed:${job.id}:1`, `job_accept_needed:${job.id}:3`])
-    expect(await bellTexts('u-alice')).toContain('あなたが責任者の定期の仕事「週報のやること（改）」の内容が変わりました。確かめて「受け取る」を押してください（受け取るまで動きません）')
+    expect(await bellTexts('u-alice')).toContain('あなたが責任者の定期の仕事「週報のやること（改）」の内容が変わりました。確かめて［引き受ける］を押してください（引き受けるまで動きません）')
   })
 
   it('the approver who is the responsible person is told too (approving is not accepting); someone no longer responsible no longer sees it', async () => {
@@ -666,7 +666,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
     await as('u-owner', 'PUT', `/jobs/${job.id}`, { definition: { ...def, grant: { ...def.grant, limits: { minutes: 8, runsPerDay: 1 } } } })
     await as('u-owner', 'POST', `/jobs/${job.id}/approve`, { version: 2 })
     const texts = await bellTexts('u-alice')
-    expect(texts).toContain('あなたが責任者の定期の仕事「中身が変わる仕事」の内容が変わりました。確かめて「受け取る」を押してください（受け取るまで動きません）')
+    expect(texts).toContain('あなたが責任者の定期の仕事「中身が変わる仕事」の内容が変わりました。確かめて［引き受ける］を押してください（引き受けるまで動きません）')
     expect(texts).not.toContain(asked('中身が変わる仕事'))
   })
 

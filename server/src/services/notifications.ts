@@ -1225,8 +1225,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'job_accept_needed') {
           const job = acceptNotice(r) as { name: string; contentChanged: boolean; choosesPlace?: boolean }
           const base = job.contentChanged
-            ? `あなたが責任者の定期の仕事「${job.name}」の内容が変わりました。確かめて「受け取る」を押してください（受け取るまで動きません）`
-            : `定期の仕事「${job.name}」の責任者になりました。内容を確かめて「受け取る」を押してください（受け取るまで動きません）`
+            ? `あなたが責任者の定期の仕事「${job.name}」の内容が変わりました。確かめて［引き受ける］を押してください（引き受けるまで動きません）`
+            : `定期の仕事「${job.name}」の責任者になりました。内容を確かめて［引き受ける］を押してください（引き受けるまで動きません）`
           // Choosing the place outside needs an app that can (an older one shows no such button).
           const text = job.choosesPlace ? `${base}。できたものを置く先もそこで選びます（新しいアプリが必要です）` : base
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
