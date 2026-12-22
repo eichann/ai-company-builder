@@ -1723,24 +1723,23 @@ describe('sent is not done (agent-browser.md "Sent is not done")', () => {
 describe('a Skill whose write the person sends from ACB (confirm: person, browser design 12-22 §2; PressLife.tla)', () => {
   const personYaml = (max = 1) => `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: ${max}, body: [title], bind: { title: 名前 }, confirm: person }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n  - { method: POST, path: "/api/orders/{n}/submit", max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
   const FP = (n: number) => sha(`held-write-${n}`)
+  const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
   const shaBytes = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 
-  /** The app's keyed digest of a value (a stand-in key: the server never computes one). */
-  const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
   /** A run of the person Skill with its promise (`title` bound to 冬の回), opened on the card (the app that knows the press starts with `press: 1`). */
   async function openPersonRun(max = 1): Promise<BrowserFrameRunView> {
     put(personYaml(max))
     await approveSkill('per_run')
     const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
-    value(await frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }, { frame: 3, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    // Its frames declare what a write may carry: the app keeps the run's promise (the bound title).
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [1, 3].map(frame => ({ frame, field: 'title', digest: D('冬の回') })), decisions: [] }, PC))
     return value(await approve(alice, started))
   }
-  /** The register write's check: the promised title (the permit of a Skill with a promise carries one). */
-  const CHECK = { fields: { title: D('冬の回') }, segments: [null, null, null] }
   const register = (runId: string, fp: string, frame = 1, m: Member = alice, key: string | undefined = PC) => frames.registerPress(m, runId, { frame, fingerprint: fp }, key)
   const press = (runId: string, seq: number, token: string, fp: string, m: Member = alice, key: string | undefined = PC) =>
     frames.press(m, runId, String(seq), { pressToken: token, fingerprint: fp }, key)
-  const permitPressed = (runId: string, seq: number, fp: string, frame = 1) => frames.permit(alice, runId, { frame, request: FITS[1], check: CHECK, press: { seq, fingerprint: fp } }, PC)
+  const permitPressed = (runId: string, seq: number, fp: string, frame = 1) =>
+    frames.permit(alice, runId, { frame, request: FITS[1], press: { seq, fingerprint: fp }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] } }, PC)
   const pressRows = () => conn.prepare('SELECT seq, state, pressed_by, used_write FROM browser_frame_presses ORDER BY seq').all() as Array<{ seq: number; state: string; pressed_by: string | null; used_write: number | null }>
 
   it('an older app (no `press: 1`) never starts it; an app that knows the press does, and the frame says so', async () => {

@@ -4,7 +4,8 @@
 //
 //   node reach.mjs <the checker's `-dump dot,actionlabels` output> <rule name>
 //
-// Settled (the same predicate as PlanLife.tla's, StepsLife.tla's and FramesLife.tla's `Settled`): every app
+// Settled (the same predicate as PlanLife.tla's, StepsLife.tla's and FramesLife.tla's `Settled`; PressLife's and
+// RequestLife's agree with it on `ph`, the execution state and `lock`): every app
 // idle (or gone), no execution claimed / running / permitted / unknown (no run waiting / open / locked), every
 // lock (FramesLife: the run's in-flight slot) free. Exit 0 when the rule
 // holds. Exit 1 when it does not, printing the unsettleable state nearest to the start and the actions that lead there. Exit 2 when the graph cannot

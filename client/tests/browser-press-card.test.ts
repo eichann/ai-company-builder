@@ -63,10 +63,11 @@ const BODY = 'item=%E3%82%B3%E3%83%94%E3%83%BC%E7%94%A8%E7%B4%99&price=12000&not
 test('the card shows each row as the page holds it: the person\'s value, the AI-entered ones marked, an amount in yen grouped (the value sent unchanged)', () => {
   const shape = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/submit`, host: HOST, contentType: FORM, body: text(BODY) })
   if (!shape.ok) throw new Error(shape.problem)
+  // What changes first: the amount, then the values the person did not give, then the person's own.
   assert.deepEqual(pressCardItems(ORDER, shape.shape), [
-    { label: '品名', value: 'コピー用紙', byAi: false },
     { label: '単価', value: '12,000 円', byAi: true },
     { label: '備考', value: CW.pressEmpty, byAi: true },
+    { label: '品名', value: 'コピー用紙', byAi: false },
   ])
   // Grouped as digits, never through a float; anything not a whole number as sent.
   assert.equal(pressMoneyText('123456789012345678'), '123,456,789,012,345,678 円')
@@ -111,7 +112,7 @@ test('a value the card cannot show as sent (nested JSON, a character that hides 
   assert.equal(pressCardItems(ORDER, shapeOf('{"item":"コピー用紙","price":{"amount":1}}', 'application/json')), null)
   assert.equal(pressCardItems(ORDER, shapeOf(`item=x&price=${encodeURIComponent('\u202e0021')}`)), null)
   assert.equal(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('a\u200bb')}`)), null)
-  assert.deepEqual(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('1行目\n2行目')}`))?.[1], { label: '備考', value: '1行目\n2行目', byAi: true })
+  assert.deepEqual(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('1行目\n2行目')}`))?.[0], { label: '備考', value: '1行目\n2行目', byAi: true })
   const open = { ...ORDER, path: '/orders/{n}/submit' }
   assert.deepEqual(pressCardItems(open, shapeOf('item=x', FORM, '/orders/42/submit'))?.[0], { label: CW.pressTarget, value: '42', byAi: true })
   let asks = 0

@@ -11,8 +11,9 @@
     "skipLibCheck": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "types": ["node"]
+    "types": ["node"],
+    "jsx": "react-jsx"
   },
-  "include": ["src", "tests", "ui-test"],
+  "include": ["src", "tests", "ui-test", "ui-kit"],
   "exclude": ["tests/server-contract.test.ts"]
 }

@@ -234,6 +234,8 @@ export interface PressCardItem {
   value: string
   /** A value the person did not give themselves (a `show` field: the AI entered it on the page): the card marks it. */
   byAi: boolean
+  /** An amount (`money`): shown first. Only while the rows are ordered; the card's rows never carry it. */
+  money?: true
 }
 
 /** A whole number of yen as the card shows it (「1,200 円」); anything else as sent. Never through a float. */
@@ -274,9 +276,12 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
     if (values.some(v => PRESS_VALUE_BAD_RE.test(v))) return null
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
-    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound })
+    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true } : {}) })
   }
-  return items
+  // What changes from one application to the next first (owner 12-23: the person looks at those): amounts, then the values
+  // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
+  const rank = (i: PressCardItem) => (i.money ? 0 : i.byAi ? 1 : 2)
+  return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => ({ label: item.label, value: item.value, byAi: item.byAi }))
 }
 
 /**
