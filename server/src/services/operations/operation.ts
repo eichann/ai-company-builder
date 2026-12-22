@@ -69,6 +69,53 @@ export interface ReadTools {
   history(recordId: string): Outcome<RecordHistoryAnswer>
   /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
   madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
+  /**
+   * The headings of what is linked to a record of the scope the caller reads now — each a record they read now, as the
+   * core shows it (no files); with `hands.bridge` written, only those of a handed type. Never a field: the content
+   * opens in ACB.
+   */
+  linked(recordId: string): Outcome<{ items: LinkedHeading[]; more: boolean }>
+}
+// The approval requests (services/approvals.ts), reached through the records grant: never an approve or a send.
+export interface ApprovalReadTools {
+  /**
+   * The approval requests of the plugin's operations about a record of the scope, each one the caller may read (the
+   * core's card rule): who it waits for by name, how it ended — and, unless `hands.bridge` is written, the fields and
+   * the values asked (never the values before) and the approver's words. `approvers`: for each role the plugin
+   * declares, the names of its holders (for this record) who read the record now.
+   */
+  onRecord(recordId: string): Outcome<{ approvals: ApprovalStatusLine[]; approvers: Record<string, string[]> }>
+}
+// The company's people (the members): only the caller's own.
+export interface PeopleReadTools {
+  /** Who is calling: their own id and name. */
+  me(): Outcome<{ id: string; name: string }>
+}
+/** One linked record as a heading: what it is, its title, when it last changed, its state. */
+export interface LinkedHeading {
+  id: string
+  /** The record's type, for the screen's own choices; people read `kindLabel`. */
+  kind: string
+  kindLabel: string
+  title: string
+  at: string
+  state: string | null
+  stateLabel: string | null
+}
+/** One approval request about a record, as a plugin's screen is told of it. */
+export interface ApprovalStatusLine {
+  id: string
+  operation: string
+  state: string
+  askedAt: string
+  /** The fields asked and the values asked (null with `hands.bridge` written: the card is the core's to show). */
+  input: { fields: Record<string, string | number | boolean | null> } | null
+  /** While pending: the names of those who may approve it now. */
+  waitingFor: string[]
+  /** Once decided: who decided and when; `note` their words (not with `hands.bridge` written). */
+  byName?: string
+  at?: string
+  note?: string
 }
 /** How one write ended at one place: done, failed, not known, still on its way, or not tried (the one before failed). */
 export type WriteResult = 'done' | 'failed' | 'unknown' | 'waiting' | 'skipped'
@@ -169,6 +216,10 @@ export interface ToolsOf {
   records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
   /** The plugin's 業務の関数, the door's own (it computes; it changes nothing of the records it reads). */
   compute: { compute: ComputeTools }
+  /** How a record's approval requests stand, within the records grant. */
+  approvals: { read: ApprovalReadTools }
+  /** The caller as a member of the company. */
+  people: { read: PeopleReadTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
   /** A business plugin's person steps as runs (runs-tools.ts), on the records grant. */
   runs: { read: RunReadTools; 'declared-action': RunStartTools }

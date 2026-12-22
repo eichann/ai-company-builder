@@ -74,6 +74,9 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   ],
   'people.names': () => [{ ids: [member.userId, colleague.userId, owner.userId, 'oh-nobody'] }, { ids: [colleague.userId] }],
   'me.roles': () => [{}],
+  'records.linked': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  'me.person': () => [{}],
+  'approvals.status': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   'records.made_files': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
 }
 
@@ -171,6 +174,10 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     expect(value('records.sum {"type":"deal","field":"amount","by":"stage"}')).toEqual({ total: 350_000, count: 2, groups: [{ value: 'quote', total: 250_000, count: 1 }, { value: 'proposal', total: 100_000, count: 1 }] })
     expect(value(`people.names {"ids":["${member.userId}","${colleague.userId}","${owner.userId}","oh-nobody"]}`)).toEqual({ people: { [member.userId]: `名前-${member.userId}` } })
     expect(value('me.roles {}')).toEqual({ roles: ['sales_manager'] })
+    expect(value('me.person {}')).toEqual({ id: member.userId, name: `名前-${member.userId}` })
+    expect(value(`records.linked {"recordId":"${shown[0]}"}`)).toEqual({ items: [], more: false })
+    expect(value(`approvals.status {"recordId":"${shown[0]}"}`)).toEqual({ approvals: [], approvers: { sales_manager: [`名前-${member.userId}`] } })
+    for (const op of ['records.linked', 'approvals.status']) expect(first[`${op} {"recordId":"${hidden}"}`], op).toEqual(REFUSED)
     for (const k of ['records.count {"type":"deal","by":"confidence"}', 'records.count {"type":"deal","fields":{"purpose":"x"}}', 'records.count {"type":"customer"}',
       'records.sum {"type":"deal","field":"amount","by":"owner"}', 'records.sum {"type":"deal","field":"stage"}']) expect(first[k], k).toEqual(REFUSED)
     changeTheUnseen(2)

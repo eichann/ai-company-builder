@@ -4,6 +4,7 @@ import type { ChatOnFinishCallback, ChatTransport, UIMessage } from 'ai'
 import type { AuthMode } from '../../../../shared/agent'
 import { RATE_LIMITS_PART_TYPE, hasRateLimits, type RateLimitSnapshot } from '../../../../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE, readAgentProgress } from '../../../../shared/agent-progress'
+import { SCREEN_EVENT_PART_TYPE } from '../../../../shared/screen-events'
 import type { ChatServerClient } from '../chatServerClient'
 import { streamThrottleMs } from '../markdownBlocks'
 import { reportAgentProgress, setRateLimits } from '../agentStatusStore'
@@ -29,7 +30,7 @@ export function handleTransientDataPart(part: { type: string; data?: unknown }):
  * (markdownBlocks.ts). `onFinish` is the latest render's (useChat calls it
  * through a ref).
  */
-export function useStreamingChat(transport: ChatTransport<UIMessage>, onFinish: (event: FinishEvent) => void, onRequestError?: (error: Error) => void): UseChatHelpers<UIMessage> {
+export function useStreamingChat(transport: ChatTransport<UIMessage>, onFinish: (event: FinishEvent) => void, onRequestError?: (error: Error) => void, onScreenEvent?: (data: unknown) => void): UseChatHelpers<UIMessage> {
   const [streamThrottle, setStreamThrottle] = useState(() => streamThrottleMs(0))
 
   const chat = useChat({
@@ -41,7 +42,10 @@ export function useStreamingChat(transport: ChatTransport<UIMessage>, onFinish: 
       console.error('[useChat] Error:', err)
       onRequestError?.(err)
     },
-    onData: handleTransientDataPart,
+    onData: part => {
+      if (part.type === SCREEN_EVENT_PART_TYPE) onScreenEvent?.(part.data)
+      else handleTransientDataPart(part)
+    },
   })
 
   // The throttle follows the reply's length (adjusted while rendering; useChat takes it next render).

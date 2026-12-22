@@ -20,11 +20,13 @@
  * adds the ops of `PLUGIN_BRIDGE_V2_OPS`; the app relays a call without looking at this number (an app from before that shows no screen of a
  * version it does not know). A server answers
  * every version up to this one; an op only to a screen of its version or later. Version 3 adds `compute.run` (a
- * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts).
+ * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts). Version 4 adds what a screen reads around a
+ * record (`PLUGIN_BRIDGE_V4_OPS`), server ops that need no app release.
  *
  * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
  * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
- * them, with `records.made_files` (係 C3) and `records.history`; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
+ * them, with `records.made_files` (係 C3), what a screen reads around a record and `records.history`; their run events
+ * carry their own `RUN_EVENTS_VERSION`, not this one.
  */
 export const PLUGIN_BRIDGE_VERSION = 4
 
@@ -36,14 +38,20 @@ export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.nam
 export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
 /**
  * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
- * step as a run the screen starts and follows; the plugin's writes on a record (`records.history`, server-answered) (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`).
+ * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`);
+ * what is linked to a record (headings), who is looking, how a record's approval requests stand (server ops the app
+ * relays unread); the plugin's writes on a record (`records.history`, server-answered).
  */
+/** Bridge 4: what a screen reads around a record — linked headings, who is looking, how its approvals stand. */
+const BRIDGE_4_AROUND = ['records.linked', 'me.person', 'approvals.status'] as const
+/** Bridge 4: where the plugin's writes on a record went (`records.history`). */
 const BRIDGE_4_HISTORY = ['records.history'] as const
 const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
 /** Bridge 4: what the plugin's own step made for a record (係 C3; the app reads the files on the member's PC). */
 const BRIDGE_4_MADE = ['records.made_files'] as const
 /** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
 export const PLUGIN_BRIDGE_V4_OPS = [
+  ...BRIDGE_4_AROUND,
   ...BRIDGE_4_HISTORY,
   ...BRIDGE_4_RUNS,
   ...BRIDGE_4_MADE,
