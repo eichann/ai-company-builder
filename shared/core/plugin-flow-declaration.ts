@@ -49,6 +49,7 @@ import {
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { PLUGIN_FILE_KINDS } from './plugin-file-kinds'
 import { parseCompute } from './plugin-compute-declaration'
+import { parseSheets } from './plugin-sheets-declaration'
 import { parseHands } from './plugin-hands-declaration'
 import { parseSettings } from './plugin-settings'
 import { interfaceNameProblem, isInterfaceName, ONTOLOGY_NAME_RE } from './record-types'
@@ -56,7 +57,7 @@ import { parseTimeTrigger, STEP_TIME_MISSED_DEFAULT, type JobMissed, type Plugin
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** Top-level keys only a contract-2 business plugin may write. */
-export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute']
+export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute', 'sheets']
 
 /**
  * What a step may be given (design 節目5 §4-2, 統合版 §5-4: the step's ACB
@@ -372,10 +373,12 @@ export function parseFlow(raw: { [k: string]: YamlValue }, err: (m: string) => v
   }
   const hands = parseHands(raw.hands, strList(raw.types) ?? [], err)
   const compute = parseCompute(raw.compute, err)
+  const sheets = parseSheets(raw.sheets, err)
   return {
     roles, settings: parseSettings(raw.settings, roles, err), steps: parseSteps(raw.steps, err), ui: parseUi(raw.ui, err), upgrade: parseUpgrade(raw.upgrade, raw.version, err),
     ...(hands !== undefined ? { hands } : {}),
     ...(compute !== undefined ? { compute } : {}),
+    ...(sheets !== undefined ? { sheets } : {}),
   }
 }
 
