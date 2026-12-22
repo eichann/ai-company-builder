@@ -9,7 +9,8 @@
 //   3. nothing but that paragraph's text changes (the paragraphs are split again and compared), the file read once more right
 //      before it is replaced (a write that came in between: not replaced), then replaced whole (a new file, renamed over it).
 // ［元に戻す］ (`undo`) puts the bytes back the same way, only while the file is exactly what the rewrite left.
-// One press per file at a time; a card is used once. The cards live in memory: after a restart a press answers 'gone'.
+// One press per file at a time; a card is used once, by the member it was made for. The cards live in memory: after a
+// restart a press answers 'gone'. The replace never loses a save that comes in meanwhile (`replace`).
 // Nothing of a file's content is logged.
 
 import { randomUUID } from 'node:crypto'
@@ -19,6 +20,7 @@ import { documentVersion, paragraphSpans, readPersonalDocument, type PersonalDoc
 import { keepGivenVersion } from '../backups/keep-current'
 import type { PathGuard } from '../ports'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { logErrorKind, logWarn } from '../../app-log'
 import { oneParagraph, PARAGRAPH_BEFORE_MAX, type ParagraphProposalCardRef, type ParagraphRewriteOutcome } from '../../../shared/paragraph-proposals'
 
 export interface ParagraphRewritesDeps {
@@ -27,6 +29,8 @@ export interface ParagraphRewritesDeps {
   /** This company's folder on this PC, or null. */
   rootOf: (companyId: string) => string | null
   paths: PathGuard
+  /** The signed-in member (a card is pressed only by the member it was made for); null: none. */
+  memberId: () => string | null
   newId?: () => string
   now?: () => Date
 }
@@ -46,6 +50,7 @@ export type ProposeResult =
 
 interface Held {
   companyId: string
+  memberId: string
   recordId: string
   path: string
   version: string
@@ -59,6 +64,8 @@ interface Held {
 
 /** Cards held at most (the oldest forgotten first: its press then answers 'gone'). */
 const KEEP_CARDS = 200
+/** Presses whose bytes before are held for ［元に戻す］ (each up to 1 MB). */
+const KEEP_UNDO = 20
 
 /** The text can be rewritten in place: line feeds only (another line end would be changed by the split's reading). */
 const rewritable = (doc: PersonalDocument): boolean => !doc.text.includes('\r') && Buffer.from(doc.text, 'utf8').equals(doc.bytes)
@@ -75,9 +82,24 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
     return !!files && files.includes(rel)
   }
 
-  /** Replace the file's bytes with `bytes`, only while it still holds `expected` (read once more first). */
-  async function replace(real: string, expected: Buffer, bytes: Buffer, mode: number): Promise<boolean> {
-    const tmp = path.join(path.dirname(real), `.${path.basename(real)}.${newId()}.acb-tmp`)
+  /** The folder the file is in is still that very folder (no link put on the way since the read). */
+  async function sameFolder(root: string, real: string): Promise<boolean> {
+    const realRoot = await fsp.realpath(root).catch(() => null)
+    const dir = await fsp.realpath(path.dirname(real)).catch(() => null)
+    return !!realRoot && dir === path.dirname(real) && real.startsWith(realRoot + path.sep)
+  }
+
+  /**
+   * Replace the file's bytes with `bytes`, only while it holds `expected`, never losing a save that comes in meanwhile:
+   * the file is first moved aside (one step), checked there, and the new one put in its place only where no file is
+   * (a hard link, which refuses an existing name). A save in between stays: the moved file is put back, or a newer save at
+   * the name stays and ours is dropped (whatever was moved aside is kept in the backup history first). False: not replaced.
+   */
+  async function replace(root: string, real: string, expected: Buffer, bytes: Buffer, mode: number): Promise<boolean> {
+    const dir = path.dirname(real)
+    const tmp = path.join(dir, `.${path.basename(real)}.${newId()}.acb-new`)
+    const aside = path.join(dir, `.${path.basename(real)}.${newId()}.acb-old`)
+    if (!(await sameFolder(root, real))) return false
     const handle = await fsp.open(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, mode & 0o777)
     try {
       await handle.writeFile(bytes)
@@ -86,26 +108,45 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       await handle.close()
     }
     try {
-      // A save that came in since the check: left as it is.
-      const nowBytes = await fsp.readFile(real).catch(() => null)
-      if (!nowBytes || !nowBytes.equals(expected)) { await fsp.rm(tmp, { force: true }); return false }
-      await fsp.rename(tmp, real)
+      if (!(await sameFolder(root, real))) return false
+      await fsp.rename(real, aside)
+      const moved = await fsp.readFile(aside).catch(() => null)
+      if (!moved || !moved.equals(expected)) {
+        // Saved since the check: put back as it is; a newer save already at the name stays, the moved one kept first.
+        try {
+          await fsp.link(aside, real)
+        } catch {
+          if (moved && !(await keep(root, real, moved))) return false
+        }
+        await fsp.rm(aside, { force: true })
+        return false
+      }
+      try {
+        await fsp.link(tmp, real)
+      } catch {
+        // A file at the name again (a save right now): it stays; what was moved aside is the version already kept.
+        await fsp.rm(aside, { force: true })
+        return false
+      }
+      await fsp.rm(aside, { force: true })
       return true
-    } catch (error) {
+    } finally {
       await fsp.rm(tmp, { force: true }).catch(() => {})
-      throw error
     }
   }
 
   async function keep(root: string, real: string, bytes: Buffer): Promise<boolean> {
-    const kept = await keepGivenVersion(deps.paths, root, real, bytes, 'paragraph_rewrite', now())
+    // The company folder spelled as the file's real place is (a link or another spelling of it would place it outside).
+    const realRoot = await fsp.realpath(root).catch(() => null)
+    if (!realRoot) return false
+    const kept = await keepGivenVersion(deps.paths, realRoot, real, bytes, 'paragraph_rewrite', now())
     return kept.success && typeof kept.backupPath === 'string'
   }
 
   /** One press on a card: the card's own state and its file held for its length. */
   async function press(companyId: string, id: string, from: Held['state'], run: (h: Held, root: string) => Promise<ParagraphRewriteOutcome>): Promise<ParagraphRewriteOutcome> {
     const h = held.get(id)
-    if (!h || h.companyId !== companyId) return { kind: 'gone' }
+    if (!h || h.companyId !== companyId || h.memberId !== deps.memberId()) return { kind: 'gone' }
     if (h.state !== from) return h.state === 'busy' ? { kind: 'already' } : { kind: from === 'proposed' ? 'already' : 'gone' }
     const root = deps.rootOf(companyId)
     if (!root) return { kind: 'gone' }
@@ -119,9 +160,10 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       else if (out.kind === 'undone') h.state = 'undone'
       else h.state = from
       return out
-    } catch {
+    } catch (error) {
       h.state = from
-      return { kind: 'cannot' }
+      logWarn('documents', 'rewriting a paragraph failed', { error: logErrorKind(error) })
+      return { kind: 'failed' }
     } finally {
       busyFiles.delete(key)
     }
@@ -147,6 +189,8 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
     async propose(companyId: string, input: ParagraphProposalInput): Promise<ProposeResult> {
       const after = oneParagraph(input.text)
       if (after === null) return { ok: false, code: 'NOT_ONE_PARAGRAPH' }
+      const memberId = deps.memberId()
+      if (!memberId) return { ok: false, code: 'NOT_MADE' }
       if (!(await listed(companyId, input.recordId, input.path))) return { ok: false, code: 'NOT_MADE' }
       const root = deps.rootOf(companyId)
       const doc = root ? await readPersonalDocument(root, input.path) : null
@@ -161,7 +205,7 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
         id: newId(), companyId, conversationId: input.conversationId, fileName: path.posix.basename(input.path),
         before: paragraph.text, after, at: now().toISOString(),
       }
-      held.set(card.id, { companyId, recordId: input.recordId, path: input.path, version: input.version, paragraphId: input.paragraphId, before: paragraph.text, after, state: 'proposed' })
+      held.set(card.id, { companyId, memberId, recordId: input.recordId, path: input.path, version: input.version, paragraphId: input.paragraphId, before: paragraph.text, after, state: 'proposed' })
       while (held.size > KEEP_CARDS) held.delete(held.keys().next().value as string)
       return { ok: true, card }
     },
@@ -183,8 +227,11 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
         if (after.length !== spans.length || after.some((p, i) => (i === at ? p.text !== h.after : p.text !== spans[i].text))) return { kind: 'cannot' }
         if (!(await keep(root, doc.real, doc.bytes))) return { kind: 'not-kept' }
         const bytes = Buffer.from(text, 'utf8')
-        if (!(await replace(doc.real, doc.bytes, bytes, doc.mode))) return { kind: 'changed' }
+        if (!(await replace(root, doc.real, doc.bytes, bytes, doc.mode))) return { kind: 'changed' }
         h.done = { version: documentVersion(text), previous: doc.bytes }
+        // The bytes held for ［元に戻す］: the newest few presses only (each up to 1 MB); an older one is then undone from the history.
+        const applied = [...held.entries()].filter(([, x]) => x.done)
+        for (const [, x] of applied.slice(0, Math.max(0, applied.length - KEEP_UNDO))) delete x.done
         return { kind: 'done' }
       })
     },
@@ -193,11 +240,13 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
     undo(companyId: string, id: string): Promise<ParagraphRewriteOutcome> {
       return press(companyId, id, 'applied', async (h, root) => {
         const done = h.done
+        // Still the member's to change (on the record's list now, read with their session).
+        if (!(await listed(companyId, h.recordId, h.path))) return { kind: 'gone' }
         const doc = await readPersonalDocument(root, h.path)
         if (!doc || !done) return { kind: 'gone' }
         if (documentVersion(doc.text) !== done.version || !rewritable(doc)) return { kind: 'changed' }
         if (!(await keep(root, doc.real, doc.bytes))) return { kind: 'not-kept' }
-        if (!(await replace(doc.real, doc.bytes, done.previous, doc.mode))) return { kind: 'changed' }
+        if (!(await replace(root, doc.real, doc.bytes, done.previous, doc.mode))) return { kind: 'changed' }
         return { kind: 'undone' }
       })
     },

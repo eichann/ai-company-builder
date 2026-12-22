@@ -54,7 +54,7 @@ export function oneParagraph(text: string): string | null {
 
 /** What a press answered (main → the card). */
 export type ParagraphRewriteOutcome =
-  | { kind: 'done' } | { kind: 'undone' } | { kind: 'already' } | { kind: 'changed' } | { kind: 'gone' } | { kind: 'not-kept' } | { kind: 'cannot' }
+  | { kind: 'done' } | { kind: 'undone' } | { kind: 'already' } | { kind: 'changed' } | { kind: 'gone' } | { kind: 'not-kept' } | { kind: 'cannot' } | { kind: 'failed' }
 
 export const PARAGRAPH_PROPOSAL_WORDS = {
   heading: '段落の書き換え案',
@@ -70,7 +70,7 @@ export const PARAGRAPH_PROPOSAL_WORDS = {
   undoing: '戻しています…',
   done: 'この段落を書き換えました。前の内容はバックアップ履歴に残しています。',
   undone: '元に戻しました。',
-  already: 'この案は、もう使いました。',
+  already: 'この案は、もう使いました。前の内容はバックアップ履歴から戻せます。',
   changed: 'ファイルがこの案の後で変わっているので、書き換えませんでした。もう一度 AI に頼んでください。',
   changedSinceDone: '書き換えたあとでファイルが変わっているので、戻しませんでした。前の内容はバックアップ履歴から戻せます。',
   gone: 'この案はもう使えません（アプリを開き直したか、ファイルが見つかりません）。もう一度 AI に頼んでください。',

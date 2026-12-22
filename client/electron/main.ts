@@ -1163,6 +1163,7 @@ const paragraphRewrites = createParagraphRewrites({
   madeFiles: createMadeFilesReader({ baseUrl: getServerApiUrl, cookies: session.cookies }),
   rootOf: companyRootOf,
   paths: allowedRoots,
+  memberId: () => session.userId(),
 })
 registerParagraphRewritesIpc(ipc, paragraphRewrites)
 registerPluginBridgeIpc(ipc, {

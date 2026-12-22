@@ -17,6 +17,7 @@ function outcomeView(r: ParagraphRewriteOutcome, undoing: boolean): { tone: Stat
     case 'gone': return { tone: 'info', text: undoing ? W.goneUndo : W.gone, phase: 'closed' }
     case 'not-kept': return { tone: 'error', text: W.notKept, phase: null }
     case 'cannot': return { tone: 'warn', text: W.cannot, phase: 'closed' }
+    case 'failed': return { tone: 'error', text: W.error, phase: null }
   }
 }
 

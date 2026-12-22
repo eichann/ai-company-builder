@@ -17,26 +17,35 @@ const DOC = '営業部/.personal/提案書/架空商事/提案書.md'
 // Trailing spaces, three blank lines, the same paragraph twice: all outside the one rewritten must stay byte for byte.
 const TEXT = '# 架空商事さま ご提案  \n\n導入の効果は月20時間です。\n根拠は下のとおり。\n\n\n\n同じ段落\n\n同じ段落\n\n以上\n'
 
-function world(listed: string[] = [DOC]) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acb-para-')))
+function world(listed: string[] = [DOC], viaLink = false) {
+  const real = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acb-para-')))
+  // The company folder may be known by a link to it (another spelling of its place).
+  const root = viaLink ? path.join(real, 'link') : real
+  if (viaLink) { fs.mkdirSync(path.join(real, 'company')); fs.symlinkSync(path.join(real, 'company'), root) }
   const file = path.join(root, ...DOC.split('/'))
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, TEXT)
   let files: string[] | null = listed
   let n = 0
+  let member: string | null = 'u-sato'
+  let onId: (() => void) | null = null
   const rewrites = createParagraphRewrites({
     madeFiles: async (companyId, recordId) => (companyId === 'c1' && recordId === REC ? files : null),
     rootOf: companyId => (companyId === 'c1' ? root : null),
-    paths: { validate: (p: string) => { if (!p.startsWith(root)) throw new Error('outside'); return p }, add: () => {}, rootOf: () => root },
-    newId: () => `card-${++n}`,
+    paths: { validate: (p: string) => { if (!p.startsWith(real)) throw new Error('outside'); return p }, add: () => {}, rootOf: () => root },
+    memberId: () => member,
+    newId: () => { onId?.(); return `card-${++n}` },
   })
   const kept = () => {
-    const dir = path.join(root, '.backups')
+    const dir = path.join(fs.realpathSync(root), '.backups')
     return fs.existsSync(dir) ? fs.readdirSync(dir).map(d => fs.readFileSync(path.join(dir, d, ...DOC.split('/')), 'utf8')) : []
   }
   const para = (i: number) => paragraphSpans(fs.readFileSync(file, 'utf8'))[i]
   const propose = (i: number, text: string) => rewrites.propose('c1', { conversationId: 'conv-1', recordId: REC, path: DOC, version: documentVersion(fs.readFileSync(file, 'utf8')), paragraphId: para(i).id, text })
-  return { root, file, rewrites, kept, para, propose, list: (ps: string[] | null) => { files = ps }, done: () => fs.rmSync(root, { recursive: true, force: true }) }
+  return {
+    root, file, rewrites, kept, para, propose, list: (ps: string[] | null) => { files = ps }, as: (m: string | null) => { member = m },
+    whileNaming: (f: (() => void) | null) => { onId = f }, done: () => fs.rmSync(real, { recursive: true, force: true }),
+  }
 }
 
 test('the AI\'s proposal writes nothing; the member\'s press rewrites that paragraph alone and keeps the version before', async t => {
@@ -139,4 +148,39 @@ test('the AI\'s tools: only in a turn the member started; the proposal becomes t
   assert.equal(cards.length, 1)
   assert.equal(cards[0].type, PARAGRAPH_PROPOSAL_PART_TYPE)
   assert.equal(fs.readFileSync(w.file, 'utf8'), TEXT, 'the AI\'s tool writes nothing')
+})
+
+test('a save that lands between the last check and the replace stays: nothing of the member\'s is lost', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  // The member's editor saves right while the new file is being prepared (after every check).
+  w.whileNaming(() => { fs.writeFileSync(w.file, TEXT + '本人がいま保存した段落\n') })
+  assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'changed' })
+  w.whileNaming(null)
+  assert.equal(fs.readFileSync(w.file, 'utf8'), TEXT + '本人がいま保存した段落\n')
+  assert.deepEqual(fs.readdirSync(path.dirname(w.file)), ['提案書.md'], 'no file of ours left beside it')
+})
+
+test('a card is pressed only by the member it was made for; a company folder known through a link still works', async t => {
+  const w = world([DOC], true); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const id = (p as { card: ParagraphProposalCardRef }).card.id
+  w.as('u-other')
+  assert.deepEqual(await w.rewrites.apply('c1', id), { kind: 'gone' })
+  assert.equal(fs.readFileSync(w.file, 'utf8'), TEXT)
+  w.as('u-sato')
+  assert.deepEqual(await w.rewrites.apply('c1', id), { kind: 'done' })
+  assert.deepEqual(w.kept(), [TEXT])
+  // Undo needs the file on the record's list now too.
+  w.list([])
+  assert.deepEqual(await w.rewrites.undo('c1', id), { kind: 'gone' })
+})
+
+test('the made files are read with the member\'s session; any other answer is none (nothing to propose or rewrite)', async () => {
+  const { createMadeFilesReader } = await import('../electron/features/plugin-steps/ipc')
+  const answer = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status })
+  const read = (f: () => Promise<Response>) => createMadeFilesReader({ baseUrl: () => 'http://acb.test', cookies: () => ['s=1'], fetch: f as typeof fetch })('c1', REC)
+  assert.deepEqual(await read(answer(200, { success: true, data: { files: [{ path: DOC }, { nope: 1 }] } })), [DOC])
+  assert.equal(await read(answer(404, { success: false })), null)
+  assert.equal(await read(answer(200, { success: true, data: {} })), null)
 })
