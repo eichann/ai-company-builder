@@ -2,7 +2,9 @@
  * `acb-kit go-live`: the list of what is done, and by whom, before a business plugin is used for real. Guards: a sample
  * host or a sample connector is never offered for production (the item is "record / replace first"); a real site gets
  * the setting, its level (deleting when a target deletes), the people, the PC and its Skill's approval with every target;
- * a connector's key goes through 「API キー」 first; every company step is an owner's or an admin's.
+ * a connector's key goes through 「API キー」 first; every company step is an owner's or an admin's. When the steps say which
+ * browser procedures they use (`browser_skills`), the Skills given are exactly those, each approval says its steps, and a
+ * Skill name given twice is refused (the company could not tell them apart).
  */
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
@@ -65,4 +67,20 @@ test('a step started by a time: an owner or an admin names who runs it, and that
   assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「定期の仕事」で手順「朝の確かめ」を受け取ります/.test(l)))
   // A step started by a record's state needs neither.
   assert.equal(whats(goLiveList(MANIFEST, [])).some(l => /定期の仕事|時刻で動く手順/.test(l)), false)
+})
+
+test('browser_skills: the Skills given are exactly the ones the steps use; one name given twice is refused', () => {
+  const uses = (names: string) => REAL.replace('    tools: [records, plugin_operations, files_read, files_write]\n', `    tools: [records, plugin_operations, files_read, files_write]\n    browser_skills: [${names}]\n`)
+  const ringi = { name: 'ringi', text: skill('ringi.acme-corp.co.jp') }
+  const r = goLiveList(uses('ringi'), [ringi])
+  assert.ok(r.ok, r.ok ? '' : r.problems.join())
+  assert.match(r.items.find(i => /Skill の承認/.test(i.what))!.what, /Skill「ringi」.*手順「提案書を用意する」で使います/)
+  const missing = goLiveList(uses('ringi, credit'), [ringi])
+  assert.ok(!missing.ok && /手順「提案書を用意する」が使う Skill「credit」の browser\.yaml も渡してください/.test(missing.problems.join()))
+  const extra = goLiveList(uses('ringi'), [ringi, { name: 'credit', text: skill('ringi.acme-corp.co.jp') }])
+  assert.ok(!extra.ok && /Skill「credit」は、どの手順も使っていません/.test(extra.problems.join()))
+  // A version whose steps say none is read as before; a name twice is refused either way.
+  assert.ok(goLiveList(REAL, [ringi, { name: 'credit', text: skill('ringi.acme-corp.co.jp') }]).ok)
+  const twice = goLiveList(REAL, [ringi, ringi])
+  assert.ok(!twice.ok && /Skill「ringi」が2つ渡されています/.test(twice.problems.join()))
 })
