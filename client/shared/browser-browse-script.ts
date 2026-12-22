@@ -517,6 +517,20 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const text = document.body ? String(document.body.innerText || '') : ''
   // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
   // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
+  // A one-time-code field (a sign-in's second step): marked as one, or a short numeric field named or labelled as a code.
+  const OTP_WORD = /認証コード|確認コード|検証コード|ワンタイム|セキュリティコード|one[-_ ]?time|\\botp\\b|verification[-_ ]?code|2fa|mfa|totp/i
+  const oneTimeCode = root => {
+    if (root.querySelector('input[autocomplete~="one-time-code" i]')) return true
+    for (const el of root.querySelectorAll('input')) {
+      const type = (el.getAttribute('type') || 'text').toLowerCase()
+      if (!['text', 'tel', 'number', ''].includes(type)) continue
+      const max = Number(el.getAttribute('maxlength') || '0')
+      const numeric = (el.getAttribute('inputmode') || '').toLowerCase() === 'numeric' || type === 'number' || type === 'tel'
+      const words = [el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), ...(el.labels ? Array.from(el.labels, l => l.textContent) : [])].filter(Boolean).join(' ')
+      if (OTP_WORD.test(words) && (numeric || (max > 0 && max <= 10))) return true
+    }
+    return false
+  }
   const signIn = (() => {
     const seen = new Set()
     const roots = [document]
@@ -525,7 +539,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       const root = roots.pop()
       if (!root || seen.has(root)) continue
       seen.add(root)
-      try { if (root.querySelector('input[type=password i]')) return true } catch (e) { /* a root that cannot be read */ }
+      try { if (root.querySelector('input[type=password i]') || oneTimeCode(root)) return true } catch (e) { /* a root that cannot be read */ }
       let all = []
       try { all = root.querySelectorAll('*') } catch (e) { all = [] }
       for (const el of all) {

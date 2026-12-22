@@ -542,6 +542,10 @@ interface WorkWorld {
   pressLost?: number
   /** From this look at the page on (1-based), the page shows a password field (a sign-in page). */
   signInFrom?: number
+  /** The account marker's digest each read gives, in order (the last one repeats); absent: the window cannot read it. */
+  accounts?: Array<string | null>
+  /** How often the window was asked for the account marker. */
+  accountReads?: number
   /** This PC's tool set (absent: main hands none, so `current`), and the set each operator step was started with. */
   toolset?: BrowserOperatorToolset
   toolsets: Array<string | null>
@@ -605,6 +609,13 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       return { outcome: 'ok' }
     },
     async settled() { w.calls.push('settled') },
+    ...(w.accounts ? {
+      async accountMarker(meta: string) {
+        w.calls.push(`account ${meta}`)
+        const i = w.accountReads = (w.accountReads ?? 0) + 1
+        return w.accounts![Math.min(i, w.accounts!.length) - 1] ?? null
+      },
+    } : {}),
     pageClean: () => true,
     closed: () => false,
   }
@@ -1988,5 +1999,27 @@ test('a write the person sends from ACB: the start says it knows the press only 
   assert.deepEqual(w.site.requests.length, 1)
   for (const [where, value] of [['words', said], ['card', wiring.card(COMPANY, FRAME_RUN)], ['pressed view', pressed]] as const) {
     assert.ok(!JSON.stringify(value).includes(PRESS_TOKEN), `no one-time value in the ${where}`)
+  }
+})
+
+test('a Skill\'s account marker: a write is sent only while the site has the account the work began with', async () => {
+  const run = async (accounts: Array<string | null> | undefined) => {
+    const world = workWorld({ answers: [PLAN, CLICK_SAVE, DONE], ...(accounts ? { accounts } : {}), frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true }), accountMarker: 'acct-id' } }) })
+    const words = world.tool.execute({ site: HOST, task: 'クーポンを作って', items: ['名前', '番号'] })
+    for (let i = 0; i < 50 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    await words
+    return world.w
+  }
+  // The same account at the start and at the write: sent.
+  const same = await run(['d-1', 'd-1'])
+  assert.deepEqual(same.calls.filter(c => c.startsWith('account')), ['account acct-id', 'account acct-id'])
+  assert.equal(same.calls.includes('framePermit'), true)
+  assert.equal(same.site.requests.length, 1)
+  // Another account by the write, a page without the marker, a window that cannot read it: nothing is asked or sent.
+  for (const accounts of [['d-1', 'd-2'], [null, null], undefined]) {
+    const w = await run(accounts)
+    assert.equal(w.calls.includes('framePermit'), false, JSON.stringify(accounts))
+    assert.equal(w.site.requests.length, 0)
   }
 })

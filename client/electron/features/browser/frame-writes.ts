@@ -148,6 +148,12 @@ export interface FrameWriterDeps {
    * before the write and reads exactly so now; null otherwise (not read before, unreadable, changed).
    */
   readAgain?(heldPath: string, sent: Readonly<Record<string, string>> | null): Promise<'unchanged' | null>
+  /**
+   * Whether the site still has the account it had when the run's work began (a Skill's `account_marker`), asked right
+   * before each permit: false (missing, unreadable or changed) → nothing is sent and nothing more of the run is. Absent: the
+   * Skill declares no marker.
+   */
+  sameAccount?(): Promise<boolean>
   /** The run's promise (absent or null: none — an older server; nothing is checked and only the old reports are sent). */
   promise?: () => WriterPromise | null
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
@@ -336,6 +342,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // What the run promised for this frame's bound fields, as this write carries them (the card's read-back compares with it).
     const promised = promise && frame.bind ? Object.fromEntries(Object.keys(frame.bind).map(k => [k, (shape.fields.get(k) ?? [''])[0]])) : null
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
+    if (deps.sameAccount && !(await deps.sameAccount().catch(() => false))) {
+      locked = true
+      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+      return fail
+    }
     let permit: BrowserFramePermit | null = null
     let askedMono = 0
     let askedWall = 0
