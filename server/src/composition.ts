@@ -986,7 +986,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const jobRuns = createJobRuns({
     ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
     // A timed plugin step's job (bound late: the step jobs are built below, asked only per claim and call).
-    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition) },
+    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition), procedureOf: (companyId, definition) => stepJobs.procedureOf(companyId, definition) },
     // クラウド実行 Level 2–3: a run's confirmed steps, and whether the cloud continues an occurrence (bound late: the dispatch
     // is built below, called only after construction).
     steps: sqliteJobRunSteps(conn),

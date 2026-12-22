@@ -28,7 +28,7 @@ test('the port is handed once, with the hello and nothing else', () => {
   assert.equal(host.handOver(f.target), false)
   assert.equal(host.handOver(frame().target), false)
   assert.equal(f.posts.length, 1)
-  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'ui.open_mail'] })
+  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.open_mail'] })
   assert.equal(f.posts[0].ports.length, 1)
   f.posts[0].ports[0].close()
   host.close()
@@ -39,7 +39,7 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
     const host = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }), context })
     const f = frame()
     host.handOver(f.target)
-    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'ui.open_mail'], context })
+    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.open_mail'], context })
     f.posts[0].ports[0].close()
     host.close()
   }
