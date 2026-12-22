@@ -394,6 +394,11 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
       return envelope.id === null ? null : { id: envelope.id, ok: false, error: { code: envelope.code, message: envelope.message } }
     }
     const c = envelope.call
+    // A document is read on the person's PC (`documents.read`): the preview has none, so it is refused.
+    if (c.to === 'documents') {
+      log.push({ at, op: c.op, ok: false, code: 'NOT_AVAILABLE' })
+      return { id: envelope.id, ok: false, error: { code: 'NOT_AVAILABLE', message: '下見では文書を読めません。アプリで確かめてください。' } }
+    }
     if (c.to === 'app') {
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }

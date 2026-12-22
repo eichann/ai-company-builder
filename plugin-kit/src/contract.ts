@@ -15,7 +15,7 @@ export {
   validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
 } from '../../shared/core/plugins'
 export type { PluginManifest, PluginPackage, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
-export { roleOfWho, PLUGIN_ACTORS } from '../../shared/core/plugin-declaration'
+export { roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
 export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plugin-flow-declaration'
 export { handedTypes, HAND_ENTRANCES, CREATE_PLACES } from '../../shared/core/plugin-hands-declaration'
