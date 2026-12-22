@@ -32,15 +32,9 @@ export interface StepJobDeps {
 }
 
 /** One triggered step of an installed plugin, as the admin console lists it. */
-export interface StepJobView {
-  step: string
-  label: string
-  /** Its job's responsible person now, or null (nobody chosen yet: it does not run). */
-  responsible: string | null
-  jobId: string | null
-  /** Its job's state (a pause stays until it is resumed), or null. */
-  state: JobState | null
-}
+/** The wire shape the admin console reads (`shared/types/plugins.ts`). */
+export type { StepJobView } from '../../../shared/types/plugins'
+import type { StepJobView } from '../../../shared/types/plugins'
 
 const FORBIDDEN = () => refuse('forbidden', '業務の手順を動かす人は、管理者が決めます。', { code: 'STEP_JOB_FORBIDDEN' })
 const NO_STEP = () => refuse('not-found', 'その手順は、時刻で動く手順として入っていません。', { code: 'STEP_JOB_NOT_FOUND' })
@@ -104,6 +98,11 @@ export function createStepJobs(deps: StepJobDeps) {
    * answers stopped), so no caller has an order to keep.
    */
   function stepNow(companyId: string, definition: JobDefinition): PluginStep | null {
+    return stepAt(companyId, definition)?.step ?? null
+  }
+
+  /** `stepNow` with where its procedure's text is: the installed version and the step's file (the app reads it there). */
+  function stepAt(companyId: string, definition: JobDefinition): { step: PluginStep; version: string; file: string } | null {
     if (definition.run.kind !== 'plugin_step') return null
     const { plugin, step: stepName, procedure } = definition.run
     const handle = companyData.forCompany(companyId)
@@ -114,11 +113,16 @@ export function createStepJobs(deps: StepJobDeps) {
     if (!inst || !step || Object.prototype.hasOwnProperty.call(inst.skills, stepName) || procedure.source !== 'plugin') return null
     const text = Object.prototype.hasOwnProperty.call(inst.files, step.procedure.default) ? inst.files[step.procedure.default] : null
     if (text === null || sha256(text) !== procedure.fingerprint) return null
-    return jobStepCeiling(step, definition.run)
+    return { step: jobStepCeiling(step, definition.run), version: install.version, file: step.procedure.default }
   }
 
   return {
     stepNow,
+    /** Where a timed step's procedure text is now (its turn names it; the app checks the text against the fingerprint). */
+    procedureOf(companyId: string, definition: JobDefinition): { version: string; file: string } | null {
+      const at = stepAt(companyId, definition)
+      return at ? { version: at.version, file: at.file } : null
+    },
 
     /**
      * The C4 gate's step for an AI run (services/plugins/plugin-ai-tools.ts): a run of a schema-7 job's occurrence → its
@@ -148,7 +152,8 @@ export function createStepJobs(deps: StepJobDeps) {
     list(member: Member, pluginId: string): Outcome<{ steps: StepJobView[] }> {
       if (!hasFullAccess(member.role)) return FORBIDDEN()
       const inst = installed(member.companyId, pluginId)
-      if (!inst) return NOT_INSTALLED()
+      // Installed but of a kind that has no timed steps (contract 1, a connector): none, not "not installed".
+      if (!inst) return companyData.forCompany(member.companyId).plugins.install(pluginId) ? ok({ steps: [] }) : NOT_INSTALLED()
       return ok({
         steps: Object.entries(inst.steps).map(([step, s]) => {
           const live = liveJob(member.companyId, pluginId, step)

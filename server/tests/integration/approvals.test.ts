@@ -474,6 +474,45 @@ describe('precedents and materials', () => {
   })
 })
 
+describe('the meeting the request named (「元の会議」)', () => {
+  it('is kept with the approved change while the requester still reads it', async () => {
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    const writer = createServiceRecordWriter({
+      companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+      isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    const made = writer.create(CO, { type: 'meeting', title: '予算の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: 'ap-member' }, actor: { id: 'ap-member', kind: 'human', source: null } })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const meeting = made.record.id as string
+    const id = recordOf('1000000007')
+    const r = await call({
+      token: await tokenFor('ap-member'), method: 'POST', path: `/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`,
+      body: { expectedVersion: versionOf(id), fields: { amount: 1234000 }, note: '会議で予算が決まったため', basis: { meetingId: meeting, quote: '予算は決まりました' } },
+    })
+    expect(r.status, JSON.stringify(r.body)).toBe(202)
+    const approval = r.body.data.approval as Json
+    expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).status).toBe(200)
+    const decisionNow = () => JSON.parse((db.prepare('SELECT decision FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(CO, id, versionOf(id)) as Json).decision)
+    expect(decisionNow().materials).toEqual([{ kind: 'record', id: meeting, version: versionOf(meeting) }])
+
+    // Asked again, the requester no longer reads the meeting by the time it is approved: approved without it.
+    const again = await call({
+      token: await tokenFor('ap-member'), method: 'POST', path: `/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`,
+      body: { expectedVersion: versionOf(id), fields: { amount: 1250000 }, note: '会議で予算が少し増えたため', basis: { meetingId: meeting, quote: '少し増やせます' } },
+    })
+    expect(again.status, JSON.stringify(again.body)).toBe(202)
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('ap-owner', CO, meeting)
+    try {
+      const second = again.body.data.approval as Json
+      expect((await person('ap-boss', 'POST', `/${second.id}/approve`, { hash: second.hash, reason: '妥当' })).status).toBe(200)
+      expect(decisionNow().materials).toEqual([])
+    } finally { db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, meeting) }
+  })
+})
+
 describe('every other road to a record (security review 2026-12-13 #1, #2, #8)', () => {
   it('someone who reads the folder but is not among a request\'s people finds it on no road: query, count, item, history, the deal\'s links', async () => {
     const { approval, deal } = await aiAsksAmount('1000000001', 1700000)
