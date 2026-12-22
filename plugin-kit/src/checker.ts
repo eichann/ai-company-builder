@@ -20,6 +20,8 @@
  * - `ui-op`             a screen calling an op the bridge does not have, an action of the plugin's types
  *                       that is not `via: [… plugin …]`, or an operation whose use is not `via: plugin`
  *                       (every such call is refused by the server's gate).
+ * - `ui-file`           a page loading a file of its own package (`./acb-bridge.js`, a style) that is not there: the
+ *                       screen would stay blank, without a word.
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
  * - `ui-silent`         what the frame's sandbox ignores without a word to the person: printing, saving a file, the
@@ -40,7 +42,7 @@ import {
   APP_UI_VERSION, BRIDGE_OPS, TYPE_LAYER_WORDS, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
-import { basename } from 'node:path'
+import { basename, posix } from 'node:path'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
@@ -50,7 +52,7 @@ import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -506,6 +508,14 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
       out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `外の場所を読み込もうとしています（${m[0].slice(0, 80)}）。画面は自分の包みのファイルしか読めません` })
     }
     if (isHtml) {
+      for (const m of text.matchAll(/<(?:script|link|img)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"'#?]+)/gi)) {
+        const ref = m[1].trim()
+        if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(ref)) continue
+        const target = posix.normalize(posix.join(posix.dirname(f.path), ref))
+        if (!pkg.files.some(g => g.path === target)) {
+          out.push({ rule: 'ui-file', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `画面が読む「${ref}」が包みにありません。画面は何も出ないまま止まります。部品なら acb-kit sync-parts で置いてください` })
+        }
+      }
       for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
         if (!/\bsrc\s*=/.test(m[1]) && m[2].trim() !== '') out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: 'html の中に直接書いたスクリプトは動きません（画面の決まり）。.js のファイルに分けてください' })
       }

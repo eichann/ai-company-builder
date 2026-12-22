@@ -43,7 +43,7 @@ test('no core package imports the kit', () => {
   assert.deepEqual(bad, [])
 })
 
-const ALLOWED = [/^\.\.?\//, /^node:/, /^@playwright\/test$/, /^tsx\/esm\/api$/, /^esbuild$/, /^quickjs-emscripten-core$/, /^@jitl\/quickjs-wasmfile-release-sync$/]
+const ALLOWED = [/^\.\.?\//, /^node:/, /^@playwright\/test$/, /^tsx\/esm\/api$/, /^esbuild$/, /^postcss$/, /^quickjs-emscripten-core$/, /^@jitl\/quickjs-wasmfile-release-sync$/]
 const CORE_ALLOWED = [
   'shared/core/', 'shared/types/', 'client/shared/plugin-bridge.ts', 'client/shared/plugin-bridge-ops.ts',
   // run-step gives the AI the app's own first message and tool ceiling, so neither is written twice. This one file only.
