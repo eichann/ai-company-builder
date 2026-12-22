@@ -127,7 +127,7 @@ const isPermit = (v: unknown): v is BrowserFramePermit => {
   return !!p && Number.isSafeInteger(p.write) && (p.write as number) > 0 && Number.isSafeInteger(p.frame) && typeof p.validMs === 'number' && Number.isFinite(p.validMs)
 }
 /** The permit refusals that mean the run is over (nothing more can be permitted in it). */
-const RUN_OVER = new Set(['BROWSER_RUN_ENDED', 'BROWSER_RUN_AFTER_UNKNOWN', 'BROWSER_RUN_NOT_APPROVED', 'BROWSER_FRAME_RUN_NOT_FOUND', 'BROWSER_NOT_ALLOWED', 'BROWSER_AI_STOPPED', 'BROWSER_TYPE_NOT_GRANTED', 'BROWSER_SKILL_CHANGED', 'BROWSER_DEVICE_ELSEWHERE'])
+const RUN_OVER = new Set(['BROWSER_RUN_ENDED', 'BROWSER_RUN_AFTER_UNKNOWN', 'BROWSER_RUN_NOT_APPROVED', 'BROWSER_FRAME_RUN_NOT_FOUND', 'BROWSER_NOT_ALLOWED', 'BROWSER_AI_STOPPED', 'BROWSER_TYPE_NOT_GRANTED', 'BROWSER_SKILL_CHANGED', 'BROWSER_DEVICE_ELSEWHERE', 'BROWSER_PROMISE_REQUIRED'])
 
 export function createFrameWriter(deps: FrameWriterDeps) {
   const now = deps.now ?? Date.now

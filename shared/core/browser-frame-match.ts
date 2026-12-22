@@ -218,18 +218,26 @@ export function browserWriteAnswerKind(status: number, redirect?: { location: st
   return BROWSER_WRITE_REFUSED_4XX.includes(status) ? 'refused' : 'unknown'
 }
 
-/** A path segment that names signing in (generic words, no site's): `login`, `log-in`, `signin`, `sso`, `saml`, `oauth`, `auth`, `logon`, `session`. */
-const SIGN_IN_SEGMENT_RE = /^(?:log-?[io]n|sign-?in|sso|saml2?|oauth2?|auth|authorize|logon|session|sessions)(?:\.[a-z0-9]{1,5})?$/i
+/**
+ * Words that name signing in (generic, no site's), found anywhere in a path segment or a query value between non-letters:
+ * `login`, `log_in`, `wp-login.php`, `signin`, `sign_in`, `signon`, `logon`, `sso`, `saml`, `oauth`, `auth`, `authorize`.
+ */
+const SIGN_IN_WORD_RE = /(?:^|[^a-z])(?:log[-_]?[io]n|sign[-_]?(?:in|on)|sso|saml2?|oauth2?|auth|authorize)(?:[^a-z]|$)/i
+/** Rails' sign-in page (`/session/new`, `/sessions/new`): `session` alone names much else (a booking's sessions). */
+const SESSION_NEW_RE = /\/sessions?\/new\/?$/i
 
 /**
  * Does a 3xx's `Location` send the page away from where a taken write lands: an address that cannot be read, another host
- * (or not https), or a path with a sign-in segment? No `Location` (null): not away. The safe side: away makes the write
- * `unknown` (`browserWriteAnswerKind`).
+ * (or not https, or a port), or a sign-in address (a sign-in word in a path segment or a query value, or `/session/new`)?
+ * No `Location` (null): not away. The safe side: away makes the write `unknown` (`browserWriteAnswerKind`).
  */
 export function browserRedirectAway(location: string | null, host: string): boolean {
   if (location === null) return false
   let u: URL
   try { u = new URL(location) } catch { return true }
   if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== host.toLowerCase() || u.port !== '') return true
-  return u.pathname.split('/').some(seg => SIGN_IN_SEGMENT_RE.test(seg))
+  if (SESSION_NEW_RE.test(u.pathname)) return true
+  let path: string
+  try { path = decodeURIComponent(u.pathname) } catch { return true }
+  return path.split('/').some(seg => SIGN_IN_WORD_RE.test(seg)) || [...u.searchParams.values()].some(v => SIGN_IN_WORD_RE.test(v))
 }

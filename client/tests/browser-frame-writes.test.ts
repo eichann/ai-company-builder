@@ -1906,16 +1906,27 @@ test('a question answered just before the send limit: the send after it gets its
 
 test('a redirect away (to a sign-in page or another host) is unknown, never done: the run sends nothing more; a redirect within the site stays done', async () => {
   const redirect = (location: string) => () => ({ status: 302, body: '', headers: [['location', location]] as Array<[string, string]> })
-  for (const location of ['/login?next=/coupons', `https://${HOST}/users/sign-in`, 'https://idp.example.test/saml2', `http://${HOST}/coupons/1`]) {
+  for (const location of ['/login?next=/coupons', `https://${HOST}/users/sign-in`, '/users/sign_in', '/wp-login.php', '/session/new', '/index.php?page=login', 'https://idp.example.test/saml2', `http://${HOST}/coupons/1`, '//elsewhere.example.test/x']) {
     const site: Site = { requests: [], answer: redirect(location) }
     const w = writerWorld([frame({ max: 2, left: 2 })])
     await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
     assert.ok(w.calls.includes('report 1 unknown'), location)
     assert.equal(w.writer.locked(), true, location)
   }
-  const site: Site = { requests: [], answer: redirect('/coupons/7') }
-  const w = writerWorld([frame({ max: 2, left: 2 })])
-  await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
-  assert.ok(w.calls.includes('report 1 done'))
-  assert.equal(w.writer.locked(), false)
+  for (const location of ['/coupons/7', '/sessions/12', '/authors/3']) {
+    const site: Site = { requests: [], answer: redirect(location) }
+    const w = writerWorld([frame({ max: 2, left: 2 })])
+    await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
+    assert.ok(w.calls.includes('report 1 done'), location)
+    assert.equal(w.writer.locked(), false, location)
+  }
+})
+
+test('a permit refused because the run has no promise ends the run: the next write is not even asked for', async () => {
+  const site: Site = { requests: [], answer: ok201 }
+  const { writer, calls } = writerWorld([frame({ max: 3, left: 3 })], { permit: async () => ({ kind: 'refused', code: 'BROWSER_PROMISE_REQUIRED', message: 'x' } as BrowserLinesAnswer) })
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))).kind, 'fail')
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=b'))).kind, 'fail')
+  assert.equal(calls.filter(c => c.startsWith('permit')).length, 1)
+  assert.deepEqual(site.requests, [])
 })
