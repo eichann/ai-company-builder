@@ -168,6 +168,7 @@ export interface JobOccurrencesWiringDeps {
   meetingsRunFor: NonNullable<JobOccurrenceDeps['meetingsRunFor']>
   /** F20: the job's やること does not run for its responsible person now (record-switch-work.ts). */
   tasksStopFor: NonNullable<JobOccurrenceDeps['tasksStopFor']>
+  timedSteps: NonNullable<JobOccurrenceDeps['timedSteps']>
 }
 
 export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
@@ -188,6 +189,8 @@ export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
     aiStepStates: deps.aiStepStates,
     meetingsRunFor: deps.meetingsRunFor,
     tasksStopFor: deps.tasksStopFor,
+    // A timed plugin step's job makes an occurrence only while its step may run (plugin-step-jobs.ts `stepNow`).
+    timedSteps: deps.timedSteps,
     // The set watch (4b-4 PR2): a meeting's 「議事録を確認する」 is told by its id, the one minutes-review.ts gives it.
     minutesReviewId: meetingId => minutesReviewIdOf(sha256TokenDigest, meetingId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),

@@ -32,7 +32,7 @@
  *   ends its run (`holdDue` → `endPcRun`), so nothing comes back after a resume.
  */
 import {
-  JOB_ACTOR, JOB_CLOUD_STEP, JOB_TASK_SUMMARY_MAX, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, isAutoJob, jobRunsOnStep, jobStepPlacement, JOB_SET_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, occurrenceTaskId, parseJobRunResult,
+  JOB_ACTOR, JOB_CLOUD_STEP, JOB_TASK_SUMMARY_MAX, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, isAutoJob, jobRunsOnStep, jobStepPlacement, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, jobStepRouteAllowed, occurrenceTaskId, parseJobRunResult,
   parseJobSetReport, storedJobDefinition,
   type JobDefinition, type JobDeliveryPlace, type JobOccurrenceState, type JobOutcomeCode,
 } from '../../shared/core/jobs'
@@ -58,6 +58,8 @@ import type { ConcernedReading } from './record-access'
 import { runRefReader } from './run-refs'
 
 export interface JobRunDeps {
+  /** A business plugin's step started by `when:` (schema 7, services/jobs/step-jobs.ts): its step now, or null (may not run now). */
+  timedSteps?: { stepNow(companyId: string, definition: JobDefinition): unknown }
   companyData: CompanyDataSource
   /** Who reads an approval request or a draft (record-access.ts): what earlier runs made is shown by it. */
   concerned?: ConcernedReading
@@ -127,6 +129,9 @@ const REFUSALS: Record<string, () => Refusal> = {
   SKILL_MISSING: () => conflict('JOB_SKILL_MISSING', '手順の Skill が、承認された版のまま見つかりません。'),
   TIME_LIMIT: () => conflict('JOB_TIME_LIMIT', '承認された時間を過ぎたため、この回は AI を止めました。人が確かめる必要があります。'),
   EARLIER_RUNNING: () => conflict('JOB_EARLIER_RUNNING', '前の回がまだ動いているため、この回は終わるまで待ちます。'),
+  // A business plugin's step started by `when:` that may not run now (the plugin off or stopped, its step or procedure no
+  // longer the one accepted): nothing is written — it runs again once the plugin is back, or expires as missed.
+  STEP_UNAVAILABLE: () => conflict('JOB_STEP_UNAVAILABLE', '業務プラグインが止まっているか、手順が変わったため、この回は動かせません。'),
   PLACE_NOT_USABLE: () => conflict('JOB_PLACE_NOT_USABLE', 'できたものを置く先が使えなくなっています（使える期間が過ぎたか、消されました）。責任者が「受け取る」から選び直してください。'),
 }
 /** The claiming app cannot run this occurrence's check (an older app, or one that does not know a newer check). */
@@ -172,7 +177,8 @@ export function createJobRuns(deps: JobRunDeps) {
     // A shape this build does not know is nobody's turn here: never listed, claimed or run (the one 404).
     // The step names where it runs (the PC's step a placement-`a` or `auto` job — the cloud continues an `auto` one under the
     // same step —, the cloud's a `cloud` one): never the other's.
-    if (definition === null || !jobRunsOnStep(definition.placement, step) || definition.run.kind !== 'procedure') return null
+    // A schema-7 job runs a business plugin's step (`plugin_step`): the claim and every call ask its step (`timedSteps.stepNow`).
+    if (definition === null || !jobRunsOnStep(definition.placement, step) || (definition.run.kind !== 'procedure' && definition.run.kind !== 'plugin_step')) return null
     // An event occurrence is the PC's only as schema 3 pins it (stage 4b-1: its source-record check), and only while the
     // conditions can be checked here (`eventRuns`); one of 4a (the server's operation) never reaches here (placement `e`).
     const event = occ.eventRecordId !== null && occ.eventRecordId !== undefined
@@ -196,6 +202,8 @@ export function createJobRuns(deps: JobRunDeps) {
     if (f.job.acceptedConsent === null || f.job.acceptedConsent !== f.version.consentFingerprint) return 'NOT_ACCEPTED'
     // The responsible person's rights now, with the pinned version (rules, groups, 所属, private folders, role).
     if (deps.jobs.runnerRefusal(f.handle.companyId, f.version) !== null) return 'OWNER_RIGHTS_CHANGED'
+    // A timed plugin step's: the plugin on, its step and procedure still the accepted ones (asked live, never stored).
+    if (f.definition.run.kind === 'plugin_step' && !deps.timedSteps?.stepNow(f.handle.companyId, f.definition)) return 'STEP_UNAVAILABLE'
     return null
   }
 
@@ -459,7 +467,7 @@ export function createJobRuns(deps: JobRunDeps) {
 
   function turnView(member: Member, f: Found): JobTurnView {
     const d = f.definition
-    if (d.run.kind !== 'procedure') throw new Error('not a PC job')
+    if (d.run.kind !== 'procedure' && d.run.kind !== 'plugin_step') throw new Error('not a PC job')
     return {
       ...(isAutoJob(d) ? { cloudContinue: true as const } : {}),
       occurrenceId: f.occ.id, jobId: f.job.id, jobVersion: f.occ.jobVersion, fingerprint: f.version.fingerprint,
@@ -470,7 +478,7 @@ export function createJobRuns(deps: JobRunDeps) {
       ...(f.event ? { kind: 'event' as const, source: { recordId: f.occ.eventRecordId as string, ...(f.occ.eventMeetingId ? { meetingId: f.occ.eventMeetingId } : {}) } } : {}),
       state: f.occ.state as 'due' | 'running', check: d.check, checkSince: checkSince(f), checkUntil: checkUntil(f, member),
       ...(d.check.kind === 'new_files' ? { sinceCommit: sinceCommit(f), checkedCommit: f.occ.checkedCommit ?? null } : {}),
-      procedure: d.run.procedure, grant: d.grant,
+      ...(d.run.kind === 'procedure' ? { procedure: d.run.procedure } : { step: d.run }), grant: d.grant,
       ...(placeOf(f) ? { deliverTo: placeOf(f) as JobDeliveryPlace } : {}),
       // 「もう一度」 (B PR 5b): the app counts its attempts per occurrence and press.
       ...(f.occ.retries ? { retries: f.occ.retries } : {}),
@@ -602,7 +610,9 @@ export function createJobRuns(deps: JobRunDeps) {
         if (code) return EVENT_ENDED(code)
       } else {
         const why = runnable(f)
-        if (why) {
+        // A timed plugin step that may not run now stores no outcome of its own. Its finish writes nothing (what it made went
+        // through its step's gate while it could), so a done finish still ends the occurrence: claimed again, it would run twice.
+        if (why && why !== 'STEP_UNAVAILABLE') {
           end(f, ['running'], 'held', why as JobOutcomeCode, null)
           if (why === 'OWNER_RIGHTS_CHANGED') deps.jobs.pauseBySystem(f.handle.companyId, f.job.id, 'OWNER_RIGHTS_CHANGED')
           return null
@@ -611,6 +621,11 @@ export function createJobRuns(deps: JobRunDeps) {
       const at = clock.now()
       if (result === 'nothing') {
         f.handle.jobs.moveOccurrence(f.occ.id, ['running'], 'nothing', { outcomeCode: null }, at)
+        return null
+      }
+      // A timed plugin step's run made what it made through its step's gate: its finish only says it is done.
+      if (f.definition.run.kind === 'plugin_step') {
+        if (!f.handle.jobs.moveOccurrence(f.occ.id, ['running'], 'done', { outcomeCode: null }, at)) return GONE()
         return null
       }
       if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この定期の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
@@ -655,6 +670,8 @@ export function createJobRuns(deps: JobRunDeps) {
       const meetingFound = () => typeof params.recordId === 'string' && (f.occ.eventMeetingId
         ? params.recordId === f.occ.eventMeetingId
         : meetingsFor(f, member).some(m => m.id === params.recordId))
+      // A timed plugin step's run: its tools' routes; a write among them is decided again by the step's gate (C4).
+      if (f.definition.run.kind === 'plugin_step') return jobStepRouteAllowed(f.definition.run, route) ? null : notInStep()
       return jobRunRouteAllowed(f.definition.grant, route, meetingFound) ? null : notInStep()
     },
 
@@ -666,6 +683,8 @@ export function createJobRuns(deps: JobRunDeps) {
     renewRefusal(member, run) {
       if (jobStepPlacement(run.step) === null) return null
       const f = held(member, run)
+      // A timed plugin step's run stops at the next renew once its plugin is off or its step changed (nothing written).
+      if (f && !f.event && f.definition.run.kind === 'plugin_step' && runnable(f) === 'STEP_UNAVAILABLE') return REFUSALS.STEP_UNAVAILABLE()
       if (!f || !f.event) return null
       if (overdue(f, clock.nowMs())) {
         record(f, 'TIME_LIMIT')
@@ -832,6 +851,8 @@ export function createJobRuns(deps: JobRunDeps) {
         // A check the app does not say it runs (`?checks=`; 4b-4 PR2: only an app that runs a set watch names `matched_record`) —
         // left out, so an app of 4b-2, which lists `event` turns, is never handed a set watch's turn its parser would drop.
         if (f.definition.check.kind === JOB_SET_CHECK_KIND && !checks.includes(JOB_SET_CHECK_KIND)) continue
+        // A timed plugin step's: only to an app that runs one (`plugin_step`), so a released app is never shown it.
+        if (f.definition.check.kind === JOB_STEP_CHECK_KIND && !checks.includes(JOB_STEP_CHECK_KIND)) continue
         // The second line's lock (4b-4 A3): never handed to an app that does not know that line.
         const lock = setWatchAppLock(f.definition)
         if (lock !== null && !checks.includes(lock)) continue
