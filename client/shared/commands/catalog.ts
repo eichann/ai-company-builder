@@ -64,6 +64,8 @@ export const COMMANDS = defineCommands([
     id: 'chat.openAbout', title: 'この件の相談を開く', class: 'view',
     args: z.object({
       recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/).describe('The record the consultation is about'),
+      quote: z.object({ source: z.string().min(1).max(300), text: z.string().min(1).max(4000) }).optional()
+        .describe('A paragraph a plugin screen quoted (consult.open): put above the composer\'s text, never replacing it, nothing sent'),
       pane: z.string().optional().describe('The chat pane; the one used last when left out'),
     }),
     target: { arg: 'pane', area: 'chat' },

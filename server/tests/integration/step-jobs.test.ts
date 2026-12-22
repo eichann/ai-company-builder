@@ -198,6 +198,8 @@ describe('a step started by when: as its one job', () => {
     expect(listed.body.data.steps).toEqual([])
     // Not installed at all is still said.
     expect((await call('sj-owner', 'GET', '/plugins/no-such/step-jobs')).status).toBe(404)
+    // Back at the version with its timed step: the cases below choose its person.
+    expect((await call('sj-owner', 'PUT', '/plugins/sample-sales', { version: '0.2.0', keyId: null })).status).toBe(200)
   })
 })
 

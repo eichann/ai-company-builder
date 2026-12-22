@@ -258,11 +258,14 @@ Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts
   dependencies). The renderer bundle's size budget runs on main only; `docker-images.yml` runs on a
   PR only when it changes the server, the admin console, the Docker files or the lockfile.
   Required for merge: Typecheck, Lint (changed files), Merge gate (Linux) — the gate fails when
-  Changed paths fails or when any job its area asked for did not pass. A push to main (never
-  cancelled by the next one), the nightly run and a manual run execute everything, macOS
-  included: the Mac is checked on main, and the latest nightly run must be green before an app
-  release is built (a red macOS job on main is fixed first). macOS jobs can run on a self-hosted
-  Mac (`MAC_RUNNER`; see `ci.yml`).
+  Changed paths fails or when any job its area asked for did not pass. A push to main, the
+  nightly run and a manual run execute every Linux job in `ci.yml` (each push to main starts at
+  once, in a concurrency group of its own) and every macOS job in `ci-mac.yml` ("CI (macOS)", its
+  own queue so main's Linux checks never wait for the Mac; a running Mac run is never cancelled, a
+  newer push replaces the one waiting). The sync harness is `sync-harness.yml`, called by both
+  (light soak on a PR, full on main). A server deploy needs `ci.yml` green on that commit; an app
+  release also needs `ci-mac.yml`'s "Mac gate (macOS)" green on it (a red macOS job on main is
+  fixed first). macOS jobs can run on a self-hosted Mac (`MAC_RUNNER`; see `ci-mac.yml`).
 - `docs/` holds internal notes and stays uncommitted: this is a public (AGPL) repository, and
   `.git/info/exclude` ignores `/docs/*` except the published `docs/self-hosting/` and
   `docs/images/` (a few older notes are still tracked; leave them, add no new ones). Durable
