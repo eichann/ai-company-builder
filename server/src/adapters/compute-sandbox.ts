@@ -9,7 +9,7 @@
  * - Nor in the thread around it: the worker starts with an empty environment, so the server's keys are not there either.
  * - Off the request thread: each run is in a worker thread of its own (a run computes synchronously for up to its
  *   time limit; on the server's thread that would stop every company's requests — tests/security/no-exec-sync.test.ts
- *   is the same rule). At most 4 at once (`SANDBOX_LINE_LIMITS`, lib/compute-line.ts); more wait their turn.
+ *   is the same rule). At most `SANDBOX_LINE_LIMITS.running` at once (lib/compute-line.ts); more wait their turn.
  * - Always ends: the interrupt handler stops it at its deadline, the runtime's memory and stack limits stop it before
  *   it can grow, and a worker that still has not answered a little after the deadline is terminated.
  * - The script (shared/core/plugin-compute-run.ts) has no clock or random; what it answers is only text, held to the
