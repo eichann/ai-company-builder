@@ -16,7 +16,7 @@
  */
 import { DRIVE_PERMISSIONS_FIELDS } from '../../shared/core/google'
 import { fileAudience } from '../../shared/core/google-relay'
-import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'
+import { SHEET_TAB_WARNING, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
 import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/spreadsheet-cells'
 
 /** One call as the relay takes it (services/google-relay.ts `RelayCoreRequest`). */
@@ -36,8 +36,6 @@ export type GoogleCoreAnswer = { ok: true; json: unknown } | SheetCallFailure
 const PERMISSION_PAGES = 20
 const SPREADSHEET_ID_RE = /^[A-Za-z0-9_-]{10,200}$/
 
-/** What whoever edits ACB's tab by hand is warned of (Google shows it in its own dialog). */
-const TAB_WARNING = 'ACB が書く欄です。手で直すと、ACB の記録とずれます。直すときは ACB の記録を直してください。'
 const LINK_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,200})(?:[/?#].*)?$/
 
 const cellValue = (c: SheetCell) => ('number' in c ? { userEnteredValue: { numberValue: c.number } } : { userEnteredValue: { stringValue: c.text } })
@@ -106,7 +104,7 @@ export function createGoogleSheetCells(deps: {
       if (!SPREADSHEET_ID_RE.test(spreadsheetId)) return badId
       const requests = [
         { addSheet: { properties: { sheetId: tabId, title } } },
-        { addProtectedRange: { protectedRange: { range: { sheetId: tabId }, warningOnly: true, description: TAB_WARNING } } },
+        { addProtectedRange: { protectedRange: { range: { sheetId: tabId }, warningOnly: true, description: SHEET_TAB_WARNING } } },
       ]
       const r = await deps.call({
         who: caller, api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}:batchUpdate`, body: { requests },

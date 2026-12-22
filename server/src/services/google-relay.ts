@@ -24,6 +24,7 @@
  */
 import { mayHaveLeft, sendOutcomeOf, type SendFailureKind } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
+import { SHEET_TAB_WARNING } from '../../shared/core/plugin-sheets-declaration'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { DRIVE_OWNER_FIELDS, GOOGLE_API_HOSTS, GOOGLE_SCOPE, googleCompanyFeatureOn, googleCompanySwitched } from '../../shared/core/google'
@@ -38,6 +39,7 @@ import type { AgentEventRow } from '../ports/agent-events'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorChangeRow, ConnectorRepository, GoogleRelaySettingsRow } from '../ports/connectors'
+import { MAX_SHEET_TAB_ID } from '../ports/spreadsheet-cells'
 import { requireFullAccess, type Member } from './access'
 import type { PersonRelay, PersonRelayCall, PersonRelayResult, RelayErrorCode } from './broker-relay'
 import type { GoogleClient, GoogleResult } from './google-client'
@@ -116,12 +118,10 @@ function onlyWritesValues(body: unknown): boolean {
   })
 }
 
-/** The largest tab id Google takes (a non-negative 32-bit integer). */
-const MAX_TAB_ID = 2 ** 31 - 1
 const boundedText = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max
 /**
  * A batchUpdate that only adds ACB's own tab: exactly an `addSheet` `{properties: {sheetId, title}}` and an
- * `addProtectedRange` over that same whole tab that only warns (`warningOnly: true`, a description), nothing else. The tab
+ * `addProtectedRange` over that same whole tab that only warns (`warningOnly: true`, ACB's one wording), nothing else. The tab
  * id is chosen by the caller (so a retry after a lost answer asks for the same tab, never a second one).
  */
 function onlyAddsTab(body: unknown): boolean {
@@ -129,10 +129,10 @@ function onlyAddsTab(body: unknown): boolean {
   const [add, guard] = body.requests as unknown[]
   if (!isPlain(add) || !sameKeys(add, ['addSheet']) || !isPlain(add.addSheet) || !sameKeys(add.addSheet, ['properties'])) return false
   const p = add.addSheet.properties
-  if (!isPlain(p) || !sameKeys(p, ['sheetId', 'title']) || !Number.isInteger(p.sheetId) || (p.sheetId as number) < 0 || (p.sheetId as number) > MAX_TAB_ID || !boundedText(p.title, 100)) return false
+  if (!isPlain(p) || !sameKeys(p, ['sheetId', 'title']) || !Number.isInteger(p.sheetId) || (p.sheetId as number) < 0 || (p.sheetId as number) > MAX_SHEET_TAB_ID || !boundedText(p.title, 100)) return false
   if (!isPlain(guard) || !sameKeys(guard, ['addProtectedRange']) || !isPlain(guard.addProtectedRange) || !sameKeys(guard.addProtectedRange, ['protectedRange'])) return false
   const r = guard.addProtectedRange.protectedRange
-  return isPlain(r) && sameKeys(r, ['range', 'warningOnly', 'description']) && r.warningOnly === true && boundedText(r.description, 200)
+  return isPlain(r) && sameKeys(r, ['range', 'warningOnly', 'description']) && r.warningOnly === true && r.description === SHEET_TAB_WARNING
     && isPlain(r.range) && sameKeys(r.range, ['sheetId']) && r.range.sheetId === p.sheetId
 }
 

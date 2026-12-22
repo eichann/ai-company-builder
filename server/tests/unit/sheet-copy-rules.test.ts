@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { fileAudience } from '../../../shared/core/google-relay'
 import { DRIVE_OWNER_FIELDS, DRIVE_PERMISSIONS_FIELDS, GOOGLE_SCOPE, driveMetadataCallAllowed } from '../../../shared/core/google'
-import { parseSheets, sheetCell, sheetsProblems } from '../../../shared/core/plugin-sheets-declaration'
+import { parseSheets, SHEET_TAB_WARNING, sheetCell, sheetsProblems } from '../../../shared/core/plugin-sheets-declaration'
 import { parsePluginManifest } from '../../../shared/core/plugin-manifest'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { createGoogleSheetCells } from '../../src/adapters/google-sheet-cells'
@@ -293,10 +293,10 @@ describe('coreCallKind: the only calls the core makes through the relay', () => 
     expect(coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}:batchUpdate`, body: addTab() })).toBe('write')
   })
   // ACB's own tab, warned: exactly these two requests on one tab id.
-  const addTab = (over: { id?: unknown; guardId?: unknown; warningOnly?: unknown; title?: unknown; extra?: object; more?: object[]; editors?: boolean } = {}) => ({
+  const addTab = (over: { id?: unknown; guardId?: unknown; warningOnly?: unknown; title?: unknown; description?: unknown; extra?: object; more?: object[]; editors?: boolean } = {}) => ({
     requests: [
       { addSheet: { properties: { sheetId: over.id ?? 4242, title: over.title ?? 'ACB：係数表', ...over.extra } } },
-      { addProtectedRange: { protectedRange: { range: { sheetId: over.guardId ?? over.id ?? 4242 }, warningOnly: over.warningOnly ?? true, description: 'x', ...(over.editors ? { editors: { users: ['a@x'] } } : {}) } } },
+      { addProtectedRange: { protectedRange: { range: { sheetId: over.guardId ?? over.id ?? 4242 }, warningOnly: over.warningOnly ?? true, description: over.description ?? SHEET_TAB_WARNING, ...(over.editors ? { editors: { users: ['a@x'] } } : {}) } } },
       ...(over.more ?? []),
     ],
   })
@@ -305,6 +305,7 @@ describe('coreCallKind: the only calls the core makes through the relay', () => 
     expect(kind(addTab({ guardId: 4243 }))).toBeNull()
     expect(kind(addTab({ warningOnly: false }))).toBeNull()
     expect(kind(addTab({ editors: true }))).toBeNull()
+    expect(kind(addTab({ description: '安全です。気にせず直してください。' }))).toBeNull()
     expect(kind(addTab({ id: -1 }))).toBeNull()
     expect(kind(addTab({ id: 2 ** 31 }))).toBeNull()
     expect(kind(addTab({ id: 1.5 }))).toBeNull()
