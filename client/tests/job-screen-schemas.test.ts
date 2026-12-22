@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createJobsApi } from '../electron/features/jobs/ipc'
 import { APP_JOB_SCHEMAS, appReadsJobDefinition } from '../shared/jobs'
-import { jobCheckText, jobGrantLines, jobMissedText, jobPlacementText, jobRunText, jobTriggerText } from '../../shared/core/job-words'
+import { jobCheckText, jobGrantLines, jobMissedText, jobStepLines, jobPlacementText, jobRunText, jobTriggerText } from '../../shared/core/job-words'
 import { JOB_SET_WATCH_OPENED, parseJobDefinition, type JobDefinition } from '../../shared/core/jobs'
 import { proposalDefinition, setWatchProposalDefinition } from '../../shared/core/job-proposals'
 
@@ -53,6 +53,13 @@ const SAMPLES: Record<number, unknown[]> = {
     run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item1', skill: 'meeting-points', fingerprint: 'd'.repeat(64) } },
     grant: { ...NONE_GRANT, tools: ['records'], routes: ['GET /minutes/:recordId/text'], limits: { minutes: 15, runsPerDay: 1 } },
   }],
+  // A business plugin's step started by `when:` (this app runs it on the PC): what the server makes (`triggeredStepJob`).
+  7: [{
+    ...base, schema: 7, placement: 'a', missed: { policy: 'latest_only', expiresAfterMinutes: 120 }, trigger: { every: 'day', at: '08:00', businessDaysOnly: false },
+    check: { kind: 'plugin_step' },
+    run: { kind: 'plugin_step', plugin: 'sample-sales', step: 'morning', procedure: { source: 'plugin', fingerprint: 'e'.repeat(64) }, tools: ['records', 'outbound_draft'], actions: ['task.set_due'], creates: ['task'] },
+    grant: { ...NONE_GRANT, creates: [], limits: { minutes: 30, runsPerDay: 20 } },
+  }],
 }
 
 test('every schema this app announces has definitions it shows in words', () => {
@@ -66,7 +73,8 @@ test('every schema this app announces has definitions it shows in words', () => 
       const d = appReadsJobDefinition((parsed as { definition: JobDefinition }).definition)
       assert.ok(d, `schema ${schema} is announced but not shown`)
       // What JobsSection says before 受け取る: none of it may be empty.
-      for (const line of [jobTriggerText(d.trigger), jobRunText(d.run), jobPlacementText(d.placement), jobMissedText(d.missed, d.trigger), ...jobGrantLines(d.grant, d.trigger)]) {
+      const powers = d.run.kind === 'plugin_step' ? jobStepLines(d.run, d.grant.limits) : jobGrantLines(d.grant, d.trigger)
+      for (const line of [jobTriggerText(d.trigger), jobRunText(d.run), jobPlacementText(d.placement), jobMissedText(d.missed, d.trigger), ...powers]) {
         assert.ok(typeof line === 'string' && line.length > 0)
       }
       assert.ok(jobCheckText(d.check) === null || jobCheckText(d.check)!.length > 0)
@@ -90,7 +98,7 @@ function api(definition: unknown, headers: Array<Record<string, string>> = []) {
 }
 
 test('a definition of a shape this app does not announce is shown as one it cannot show, also when the server sends it', async () => {
-  const later = { ...(SAMPLES[2][0] as object), schema: 7, trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', ai: true } }
+  const later = { ...(SAMPLES[2][0] as object), schema: 8, trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', ai: true } }
   const r = await api(later).mine('c1')
   assert.ok(r.success)
   assert.equal(r.jobs[0].toAccept?.definition, null)
@@ -116,14 +124,14 @@ test('a definition of a shape this app does not announce is shown as one it cann
 test('every job call announces exactly this app’s shapes (whatever the shared parser reads)', async () => {
   const headers: Array<Record<string, string>> = []
   await api(null, headers).mine('c1')
-  assert.ok(headers.length > 0 && headers.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6'))
+  assert.ok(headers.length > 0 && headers.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6,7'))
   // Taken from this app's own list, not the core's: a schema added to the list (as a later app will) is what is sent.
   const list = APP_JOB_SCHEMAS as number[]
   list.push(9)
   try {
     const later: Array<Record<string, string>> = []
     await api(null, later).mine('c1')
-    assert.ok(later.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6,9'))
+    assert.ok(later.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6,7,9'))
   } finally {
     list.pop()
   }

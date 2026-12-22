@@ -1,0 +1,133 @@
+// A business plugin's step started by `when:` run on this PC (schema 7, design memo 「when 2b」 §13, Codex design review):
+// - its turn is read by the one definition parser (schema 7); nothing of another kind of turn rides on it;
+// - the list and the claim name `plugin_step` (an app that cannot read its text names neither);
+// - the step's text comes from the package this PC keeps at the version the turn names, and runs only when it is the text
+//   the person accepted (its sha256 = the pinned fingerprint): another text is given back, never run;
+// - the run's ceiling is the step's: the server's routes for its tools, of the writes only what it declares, no plugin
+//   operation, no file or web tool, and `job_report`, which says it ends the run (no やること is made).
+//
+// Guards (each mutation-checked): the parser's frame and refusals; the names on the list and the claim; the fingerprint
+// check; the ceiling's route and declaration filters; the report's words for a step's run.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { createAiTurnClaims } from '../electron/features/ai-turns/claims'
+import { createRecordsApi } from '../electron/records/api'
+import { createRunRegistry } from '../electron/records/runs'
+import { createJobReportTools } from '../electron/features/ai-turns/job-report-tool'
+import { jobStepFirstMessage, jobStepToolAccess, parseJobTurn } from '../shared/ai-turn-steps/job'
+
+const COMPANY = 'acme'
+const OCC = `occ.${'3'.repeat(32)}`
+const TEXT = '# 朝の確かめ\n期限の近いやることを見て、期限を整える。\n'
+const FP = createHash('sha256').update(TEXT, 'utf8').digest('hex')
+const EMPTY_GRANT = { tools: [], creates: [], routes: [], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 30, runsPerDay: 20 } }
+const STEP = { kind: 'plugin_step', plugin: 'sample-sales', step: 'morning', procedure: { source: 'plugin', fingerprint: FP }, tools: ['records'], actions: ['task.set_due'], creates: ['task'], version: '0.1.0', file: 'steps/morning.md' }
+const turn = (over: Record<string, unknown> = {}) => ({
+  occurrenceId: OCC, jobId: `job.${'4'.repeat(32)}`, jobVersion: 1, fingerprint: 'sha256:x', name: '朝の確かめ', dueSlot: '2026-12-24T08:00',
+  dueAt: '2026-12-23T23:00:00.000Z', expiresAt: '2026-12-24T01:00:00.000Z', state: 'due', check: { kind: 'plugin_step' },
+  checkSince: '2026-12-23T23:00:00.000Z', step: STEP, grant: EMPTY_GRANT, ...over,
+})
+
+function fakeServer(over: Record<string, unknown> = {}) {
+  const calls: Array<{ method: string; path: string; query: string; body: Record<string, unknown> }> = []
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input))
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+    const p = url.pathname.replace(`/api/companies/${COMPANY}`, '')
+    calls.push({ method: init?.method ?? 'GET', path: p, query: url.search, body })
+    if (p === '/me/job-turns') return json(200, { data: { turns: [turn(over)] } })
+    if (p === '/task-settings') return json(200, { data: { settings: { autoRun: { enabled: true } } } })
+    if (p === '/me/work-switches') return json(404, { code: 'NOT_FOUND' })
+    if (p === '/job-run-claims') {
+      const now = new Date().toISOString()
+      return json(201, { data: { run: { id: 'run-s1', generation: 1, createdAt: now, updatedAt: now }, turn: turn({ state: 'running', ...over }) } })
+    }
+    if (p === '/ai-runs/run-s1/renew') return json(200, { data: { run: { id: 'run-s1', generation: 1 } } })
+    if (p === '/ai-runs/run-s1/finish') return json(200, { data: {} })
+    return json(404, { code: 'NOT_FOUND' })
+  }) as typeof fetch
+  return { calls, fetch }
+}
+
+function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT) {
+  const base = { baseUrl: () => 'https://acb.example', cookies: () => ['s=1'] }
+  const runs = createRunRegistry()
+  const read: unknown[] = []
+  const claims = createAiTurnClaims({
+    ...base, records: createRecordsApi({ ...base, fetch: server.fetch, runOf: runs.runOf }), runs, deviceId: 'device-step-1',
+    renewEveryMs: 3_600_000, fetch: server.fetch, agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true,
+    log: { warn: () => {} }, readProcedure: async (_c, pin, file) => { read.push({ pin, file }); return text },
+    jobs: { readShelfSkill: async () => null, fetchMark: async () => 'mark-0', checkPoint: async () => ({ commit: 'c'.repeat(40) }), newFiles: async () => [], stopTurn: () => {} } as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
+  })
+  return { claims, read }
+}
+
+test('a step\'s turn is read with schema 7\'s parser; anything of another kind of turn on it refuses it', () => {
+  const t = parseJobTurn(turn())
+  assert.deepEqual(t?.step, STEP)
+  assert.equal(t?.procedure, undefined)
+  for (const over of [
+    { procedure: { source: 'company_skill', skill: 'x', fingerprint: 'b'.repeat(40) } }, { kind: 'event', source: { recordId: 'task-0123456789ab' } },
+    { meetings: [] }, { cloudContinue: true }, { step: { ...STEP, file: '../plugin.yaml' } }, { step: { ...STEP, version: '' } },
+    { step: { ...STEP, tools: ['plugin_operations'] } }, { step: { ...STEP, procedure: { source: 'plugin', fingerprint: 'short' } } },
+    { step: { ...STEP, extra: 1 } }, { grant: { ...EMPTY_GRANT, tools: ['records'] } }, { step: undefined },
+  ]) assert.equal(parseJobTurn(turn(over)), null, JSON.stringify(over))
+})
+
+test('its ceiling: the server\'s routes for its tools, of the writes only what it declares, and job_report', () => {
+  const a = jobStepToolAccess(STEP as never)
+  for (const name of ['records_query', 'records_get', 'records_my_turn', 'records_create', 'task__set_due', 'job_report']) assert.ok(a.allowsRecordTool(name), name)
+  for (const name of ['task__close', 'decisions_record', 'mail_draft_create', 'approvals_list', 'sample-sales__push', 'records_types_x']) assert.ok(!a.allowsRecordTool(name), name)
+  assert.deepEqual(a.createTypes, ['task'])
+  // Without the records tool, no declared action nor create (the server's routes refuse them).
+  const noRecords = jobStepToolAccess({ tools: ['outbound_draft'], actions: ['task.set_due'], creates: ['task'] })
+  assert.ok(!noRecords.allowsRecordTool('task__set_due') && !noRecords.allowsRecordTool('records_create'))
+  assert.deepEqual(a.builtinTools, [])
+  const drafts = jobStepToolAccess({ tools: ['outbound_draft'], actions: [], creates: [] })
+  assert.ok(drafts.allowsRecordTool('mail_draft_create') && !drafts.allowsRecordTool('records_query') && !drafts.allowsRecordTool('records_create'))
+  // A decision only when it creates one; a service's type never through records_create.
+  const decides = jobStepToolAccess({ tools: ['records'], actions: [], creates: ['decision'] })
+  assert.ok(decides.allowsRecordTool('decisions_record') && !decides.allowsRecordTool('records_create'))
+})
+
+test('the list and the claim name plugin_step; the step\'s text runs only when it is the one accepted', async () => {
+  const server = fakeServer()
+  const { claims, read } = claimsFor(server)
+  await claims.jobTurns(COMPANY)
+  assert.match(server.calls.find(c => c.path === '/me/job-turns')?.query ?? '', /checks=plugin_step/)
+  const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0001')
+  assert.ok(r.claimed, JSON.stringify(r))
+  assert.ok((server.calls.find(c => c.path === '/job-run-claims')?.body.checks as string[]).includes('plugin_step'))
+  assert.deepEqual(read, [{ pin: { source: 'plugin', pluginId: 'sample-sales', version: '0.1.0', fingerprint: '' }, file: 'steps/morning.md' }])
+  assert.ok(r.message?.includes('期限の近いやることを見て') && r.message.includes('業務プラグインの手順'))
+  const tools = claims.jobTools('conv-step-0001', 'job-procedure')
+  assert.ok(tools?.allowsRecordTool('task__set_due') && !tools.allowsRecordTool('mail_draft_create'))
+  assert.deepEqual(claims.jobWriteArea('conv-step-0001'), { nowhere: true, reads: [] })
+})
+
+test('another text than the one accepted (or none here) is given back, never run', async () => {
+  for (const text of ['# 朝の確かめ（書き換えた）\n', null]) {
+    const server = fakeServer()
+    const { claims } = claimsFor(server, text)
+    await claims.jobTurns(COMPANY)
+    const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0002')
+    assert.equal(r.claimed, false)
+    assert.equal(claims.jobTools('conv-step-0002', 'job-procedure'), null)
+    const finish = server.calls.find(c => c.path === '/ai-runs/run-s1/finish')?.body
+    assert.match(JSON.stringify(finish), /PROCEDURE_NOT_HERE/)
+  }
+})
+
+test('its job_report ends the run and says no やること was made', async () => {
+  const report = Object.assign(async () => null, { makesTask: false })
+  const tools = createJobReportTools(report)
+  const answer = JSON.parse(await tools.execute('job_report', { title: '朝の確かめ' }) as string)
+  assert.equal(answer.note, 'この回を終えました。これで終えてください。')
+  assert.doesNotMatch(tools.specs[0].description, /アプリが作る/)
+  const normal = createJobReportTools(async () => null)
+  assert.equal(JSON.parse(await normal.execute('job_report', { title: 'x' }) as string).note, 'やることを作りました。これで終えてください。')
+  // The first message says so too.
+  assert.match(jobStepFirstMessage({ name: '朝', procedure: TEXT, step: { creates: [], actions: [] }, deadline: '9:00' }), /やることは新しく作られません/)
+})
