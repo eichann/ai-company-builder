@@ -92,7 +92,10 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       const stored = w.recordId === null ? undefined : records.states([w.recordId])[0]
       let before: Record<string, LedgerValue> | null = null
       if (w.recordId !== null) { try { before = stored ? JSON.parse(stored.fields) as Record<string, LedgerValue> : {} } catch { before = {} } }
-      return rulesRefusal(records, { ...w, before, after: { ...before, ...keptValues(companyId, def, w.fields).fields } })
+      return rulesRefusal(records, {
+        type: w.type, before, after: { ...before, ...keptValues(companyId, def, w.fields).fields }, by: w.by, gives: w.gives, recordId: w.recordId,
+        roleLabel: w.roleLabel, okGiven: w.okGiven, writerOks: w.writerOks, readable: w.readable,
+      })
     },
 
     apply(companyId: string, input: ExternalRecordInput): ExternalRecordResult {
