@@ -6,17 +6,16 @@ name: CI
 # inputs change, and the renderer bundle's size budget runs on main only (its
 # preload check still runs on pull requests). A
 # draft pull request runs nothing; marking it ready for review runs its checks
-# once. A push to main, the nightly schedule and a manual run run every job, the
-# macOS ones included, with the full soak: the Mac is checked on main, and the
-# nightly run must be green before the app is shipped.
+# once. A push to main, the nightly schedule and a manual run run every Linux job.
 #
-# macOS runners are the bottleneck, so only what needs a Mac runs on one: the
-# client tests that depend on macOS (client-tests.mjs, list MACOS) and the
-# Swift tests, the sync harness, the performance baselines and the universal
-# git merge. Everything else runs on ubuntu.
+# The macOS jobs of main, nightly and manual runs are the workflow ci-mac.yml
+# ("CI (macOS)"), on its own concurrency group: when they shared this one, a
+# run waiting hours for the Mac held back the next merge's Linux checks too.
+# Only the sync harness of a pull request runs on a Mac from here
+# (sync-harness.yml, called by both), under this workflow's Merge gate.
 #
-# Where the macOS jobs run (job `changes`, output `mac-runner`): the repository
-# variable MAC_RUNNER names a self-hosted Mac's runner label; unset, they run
+# Where the sync harness runs (job `changes`, output `mac-runner`): the repository
+# variable MAC_RUNNER names a self-hosted Mac's runner label; unset, it runs
 # on GitHub's macos-latest. Pull requests from forks always go to macos-latest,
 # never to the self-hosted Mac (setup and the runner-side guard:
 # .claude/rules/deployment.md "Self-hosted Mac runner").
@@ -42,12 +41,12 @@ on:
 
 # A new push to the same PR supersedes the run in progress. The event is part of
 # the group outside PRs so the nightly run and a push to main never cancel each
-# other. A push to main never cancels the run in progress (owner decision
-# 2026-12-23: main is where the macOS jobs run, and back-to-back merges must not
-# keep cancelling them); GitHub keeps at most one run waiting behind it, so the
-# newest merge is always checked.
+# other. Every push to main gets a group of its own (its run id): it starts at
+# once, never waits behind the previous merge's run and never cancels it, so each
+# merge's Linux checks answer within their own run time (2026-12-23: a shared
+# group held main's Linux checks for over an hour behind a run's macOS jobs).
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.run_id)) || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 # Read-only token: no step publishes anything, and PRs from forks must work
@@ -66,20 +65,16 @@ jobs:
     outputs:
       sync: ${{ steps.areas.outputs.sync }}
       client: ${{ steps.areas.outputs.client }}
-      clientmac: ${{ steps.areas.outputs.clientmac }}
       ui: ${{ steps.areas.outputs.ui }}
-      perf: ${{ steps.areas.outputs.perf }}
-      universal: ${{ steps.areas.outputs.universal }}
       server: ${{ steps.areas.outputs.server }}
       admin: ${{ steps.areas.outputs.admin }}
       model: ${{ steps.areas.outputs.model }}
       kit: ${{ steps.areas.outputs.kit }}
-      # The runner label for every macOS job. The self-hosted Mac
-      # (vars.MAC_RUNNER) only for code from this repository: a push, the
-      # nightly / manual run, or a pull request whose branch is in this
+      # The runner label for the sync harness. The self-hosted Mac
+      # (vars.MAC_RUNNER) only for a pull request whose branch is in this
       # repository. A fork's pull request is never sent to it. A job reading
       # this output falls back to macos-latest when it is missing.
-      mac-runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MAC_RUNNER || 'macos-latest' }}
+      mac-runner: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.MAC_RUNNER || 'macos-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -113,7 +108,7 @@ jobs:
     # .github/scripts/client-tests.mjs lists tests/*.test.ts and the colocated
     # renderer tests (src/**/*.test.ts) minus its MACOS list. tests/*-ui.tsx +
     # *-ui.html are preview pages for the Playwright job, not node tests. Part
-    # of the required check "Client tests (macOS)" (job test-client).
+    # of the check "Client tests (macOS)" (job test-client).
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.client != 'false' }}
     runs-on: ubuntu-latest
@@ -124,69 +119,25 @@ jobs:
       - name: Node tests (tests/ and colocated src/, all but the macOS list)
         run: node .github/scripts/client-tests.mjs linux
 
-  test-client-macos:
-    name: Client tests 2/2 (macOS)
-    # The client tests that guard what only a Mac shows (client-tests.mjs,
-    # list MACOS, with the reason for each file): the POSIX spawn wrappers
-    # (electron/voice-process.ts, electron/agents/process.ts) run `exec N>&-`
-    # through /bin/sh, which is bash on macOS and dash on Ubuntu (dash fails on
-    # multi-digit fds: a known Linux-only bug; Linux is not a shipped
-    # platform); recursive fs.watch is FSEvents; the file-system guards assert
-    # the case- and normalization-insensitive volume; the 「ブラウザ操作」 window
-    # runs in a real Electron (a window needs a display). Plus the AVFoundation
-    # Swift tests. Never on a pull request (owner decision 2026-12-23): on
-    # every push to main, nightly and manual runs (area clientmac is false on
-    # pull requests). Part of the check "Client tests (macOS)".
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.clientmac != 'false' }}
-    runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup
-      # browser-window-electron.test.ts launches the real Electron: fetch its binary first, so a
-      # failed download shows here rather than as a test failure (the package downloads on first use).
-      - name: Fetch the Electron binary
-        working-directory: client
-        run: npx --no install-electron
-      - name: Node tests (the macOS list)
-        run: node .github/scripts/client-tests.mjs macos
-      # Built without -O so Swift's assert() stays active.
-      - name: Swift audio level test
-        working-directory: client
-        run: |
-          xcrun swiftc -parse-as-library native/AudioLevel.swift tests/audio-level.test.swift -o "$RUNNER_TEMP/audio-level-test"
-          "$RUNNER_TEMP/audio-level-test"
-      - name: Swift input route test
-        working-directory: client
-        run: |
-          xcrun swiftc -parse-as-library native/InputRoute.swift tests/input-route.test.swift -o "$RUNNER_TEMP/input-route-test"
-          "$RUNNER_TEMP/input-route-test"
-
   test-client:
     name: Client tests (macOS)
     # The aggregate check (no longer required for merge since 2026-12-23; kept
     # so old pull requests and settings that name it still get an answer): green
-    # when both halves passed, or a half was skipped because the run did not ask
-    # for it (on pull requests the macOS half never runs); red for a failed or
-    # cancelled half. Same meaning as
-    # before the split: every client node test and the Swift tests pass. On
-    # ubuntu so it costs no macOS runner.
-    needs: [changes, test-client-linux, test-client-macos]
+    # when the Linux half passed or was skipped because the run did not ask for
+    # it; red when it failed or was cancelled. The macOS half ("Client tests 2/2
+    # (macOS)") is ci-mac.yml's, on main, nightly and manual runs. On ubuntu.
+    needs: [changes, test-client-linux]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           LINUX: ${{ needs.test-client-linux.result }}
-          MACOS: ${{ needs.test-client-macos.result }}
           WANT_LINUX: ${{ needs.changes.outputs.client }}
-          WANT_MACOS: ${{ needs.changes.outputs.clientmac }}
         run: |
-          echo "linux: $LINUX (wanted: ${WANT_LINUX:-unknown}), macos: $MACOS (wanted: ${WANT_MACOS:-unknown})"
-          ok() { [ "$1" = success ] || { [ "$1" = skipped ] && [ "$2" = false ]; }; }
-          if ok "$LINUX" "$WANT_LINUX" && ok "$MACOS" "$WANT_MACOS"; then exit 0; fi
-          echo "::error::Client tests did not pass (linux: $LINUX, macos: $MACOS)"
+          echo "linux: $LINUX (wanted: ${WANT_LINUX:-unknown})"
+          if [ "$LINUX" = success ] || { [ "$LINUX" = skipped ] && [ "$WANT_LINUX" = false ]; }; then exit 0; fi
+          echo "::error::Client tests did not pass (linux: $LINUX)"
           exit 1
 
   ui-client:
@@ -265,57 +216,26 @@ jobs:
         run: node scripts/check-preloads.mjs
 
   sync-harness-shard:
-    name: Sync harness ${{ matrix.shard }}/4 (macOS)
-    # git:sync (client/electron/sync/) driven end to end: several members per
-    # company against a real bare repository with the production pre-receive
-    # hook, scripted dialog answers, the characterization recording, and a
-    # seeded randomized soak. Separate from test-client so the two run in
-    # parallel. Stays on macOS: members' company folders sit on APFS, which is
-    # case- and normalization-insensitive, so git clones there with
-    # core.ignorecase / core.precomposeunicode and every rename, case-variant
-    # and NFD scenario (private-folder names, exclusions, conflicts) behaves as
-    # on a member's Mac; on Linux's case-sensitive file system those scenarios
-    # would pass while guarding something else (folder-exclusions even skips
-    # its case-variant scenario there). The one macOS job a pull request runs:
-    # only when it changes what sync loads (area sync), never for
-    # renderer-only changes; every push to main, nightly and manual run too.
-    #
-    # Split over 4 runners by file groups balanced by duration
-    # (.github/scripts/sync-shard.mjs; private-folders.test.ts is split over
-    # two shards, and the last shard also runs any file not listed there).
-    # The required check is the `sync-harness` job below.
-    #
-    # Soak: pull requests run one seed of each world (plain, mixed with
-    # partial clones, private folders) x 6 rounds; push to main, nightly and
-    # manual runs the full 3 + 2 + 2 seeds x 8 rounds.
+    name: Sync harness
+    # The sync harness's four macOS shards (sync-harness.yml, which says what they drive and why on a
+    # Mac), light soak. The one macOS job a pull request runs: only when it changes what sync loads or
+    # how a member's files are written (area sync), never for renderer-only changes. Main, nightly and
+    # manual runs get the full soak in ci-mac.yml (area sync is false outside pull requests here).
+    # The aggregate check is the `sync-harness` job below; Merge gate (Linux) counts it.
     needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.sync != 'false' }}
-    runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup
-      - run: git --version
-      - name: Run this shard's test files
-        env:
-          SHARD: ${{ matrix.shard }}
-          SYNC_SOAK_SEEDS: ${{ github.event_name == 'pull_request' && '1' || '1,2,3' }}
-          SYNC_SOAK_MIXED_SEEDS: ${{ github.event_name == 'pull_request' && '101' || '101,102' }}
-          SYNC_SOAK_PRIVATE_SEEDS: ${{ github.event_name == 'pull_request' && '201' || '201,202' }}
-          SYNC_SOAK_MEMBERS: '3'
-          SYNC_SOAK_ROUNDS: ${{ github.event_name == 'pull_request' && '6' || '8' }}
-        run: node .github/scripts/sync-shard.mjs "$SHARD"
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.outputs.sync != 'false' }}
+    uses: ./.github/workflows/sync-harness.yml
+    with:
+      runner: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
+      full-soak: false
 
   sync-harness:
     name: Sync harness (macOS)
     # The aggregate check (no longer required for merge since 2026-12-23; kept
     # so old pull requests and settings that name it still get an answer):
     # green when every shard passed, or when the shards were skipped because
-    # the PR does not touch sync; red for a failed
+    # the run does not ask for them (a PR that does not touch sync, or main,
+    # whose full soak is ci-mac.yml's); red for a failed
     # or cancelled shard. On ubuntu so it costs no macOS runner.
     needs: [changes, sync-harness-shard]
     if: ${{ always() }}
@@ -333,65 +253,6 @@ jobs:
           esac
           echo "::error::Sync harness shards did not pass ($SHARDS)"
           exit 1
-
-  perf-baselines:
-    name: Performance baselines (macOS)
-    # Guards the recent performance wins against order-of-magnitude
-    # regressions: one recursive watcher per company and a lazy file tree
-    # (#151), the capped company search and git log without --follow (#153),
-    # the history store and windowed chat rendering (#154). Budgets are ~10x
-    # a developer Mac's numbers (runners vary); every check prints a
-    # `[perf] name=value` line, so the measured values stay in this job's log.
-    # Separate from test-client so a flaky timing is visible as such. Stays on
-    # macOS: recursive fs.watch is FSEvents there, as on members' Macs (one
-    # handle for 15k files), and the budgets are Mac numbers. The renderer
-    # bundle size moved to the Linux job bundle-size. Never on a pull request
-    # (owner decision 2026-12-23): every push to main, nightly and manual run.
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.perf != 'false' }}
-    runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup
-      - name: Benchmarks
-        working-directory: client
-        run: npx tsx --test --test-concurrency=1 tests/perf/*.perf.test.ts
-
-  universal-git:
-    name: Universal bundled git (macOS)
-    # The mac app ships dugite's git as a universal binary merged from the
-    # arm64 and x64 dugite-native archives (client/scripts/universal-git.mjs,
-    # run as electron-builder's beforePack). An arm64-only git made Intel Macs
-    # fall back to Apple Git 2.39, whose push is broken. Never on a pull request
-    # (owner decision 2026-12-23): every push to main, nightly and manual run.
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.universal != 'false' }}
-    runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup
-      - name: Merge the arm64 and x64 dugite-native archives
-        working-directory: client
-        run: node scripts/universal-git.mjs --out "$RUNNER_TEMP/git-universal"
-      - name: Every Mach-O is universal; both slices run
-        env:
-          DIR: ${{ runner.temp }}/git-universal
-        run: |
-          node client/scripts/universal-git.mjs --verify "$DIR"
-          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-          export GIT_EXEC_PATH="$DIR/libexec/git-core" GIT_CONFIG_NOSYSTEM=1
-          for a in x86_64 arm64; do
-            echo "== $a"
-            arch -"$a" "$DIR/bin/git" --version
-            arch -"$a" "$DIR/bin/git" lfs version
-            # git-remote-https is a child of git: it must run in the same slice.
-            arch -"$a" "$DIR/bin/git" -c protocol.version=2 ls-remote https://github.com/git/git HEAD
-          done
-          arch -x86_64 "$DIR/bin/git" lfs version | grep -q 'darwin amd64'
 
   test-server:
     name: Server tests
@@ -522,8 +383,10 @@ jobs:
     # unanswered (a broken path filter must not pass as "nothing to test"), and for every job whose area
     # was asked for that did not succeed. A job whose area was not asked for may be skipped (or pass).
     # On a draft pull request every area is false, so this is green; the checks run when it is ready.
-    needs: [changes, test-client-linux, test-client-macos, ui-client, bundle-size, sync-harness-shard,
-            perf-baselines, universal-git, test-server, test-admin, plugin-kit, model-browser-plan, model-drive-view]
+    # The macOS jobs of main are ci-mac.yml's "Mac gate (macOS)", not this check: main's Linux answer
+    # must not wait for the Mac.
+    needs: [changes, test-client-linux, ui-client, bundle-size, sync-harness-shard,
+            test-server, test-admin, plugin-kit, model-browser-plan, model-drive-view]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -537,8 +400,8 @@ jobs:
           const fail = msg => { console.log(`::error::${msg}`); process.exitCode = 1 }
           if (changes.result !== 'success') fail(`Changed paths: ${changes.result}`)
           const area = {
-            'test-client-linux': 'client', 'test-client-macos': 'clientmac', 'ui-client': 'ui', 'bundle-size': 'ui',
-            'sync-harness-shard': 'sync', 'perf-baselines': 'perf', 'universal-git': 'universal',
+            'test-client-linux': 'client', 'ui-client': 'ui', 'bundle-size': 'ui',
+            'sync-harness-shard': 'sync',
             'test-server': 'server', 'test-admin': 'admin', 'plugin-kit': 'kit',
             'model-browser-plan': 'model', 'model-drive-view': 'model',
           }

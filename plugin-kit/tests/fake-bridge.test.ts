@@ -3,12 +3,16 @@
  * reaches the frame in the app's shape, and every call is logged for the screen tests.
  */
 import { strict as assert } from 'node:assert'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { createFakeBridge, frameAnswer } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { createWorld } from '../src/world'
 import { UNIQUE_NOT_SHOWN } from '../../shared/core/type-create'
+import { RULES_NOT_SHOWN } from '../../shared/core/type-rules'
 
 const fresh = () => createFakeBridge(loadPlugin(SAMPLE_DIR, SAMPLE_DATA).world)
 
@@ -68,4 +72,22 @@ test('同じ物がもうある、は画面に渡した欄の分だけ言い、�
     assert.equal(r.error.code, 'DUPLICATE_RECORD')
     assert.equal(r.error.message, says)
   }
+})
+
+test('決まりに当たらない、は画面に渡した欄だけで読める決まりの分だけ言う（ほかは「出ていない欄にも決まりがあります」。サーバーと同じ）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-rules-'))
+  try {
+    cpSync(SAMPLE_DIR, join(root, 'sample-corporate-sales@0.1.0'), { recursive: true })
+    const type = join(root, 'sample-corporate-sales@0.1.0', 'types', 'deal.md')
+    writeFileSync(type, readFileSync(type, 'utf8').replace('actions:\n', 'rules:\n  sure_needs_date: { when: { confidence: a }, need: { close_date: { filled: true } }, say: 確度を A にするには、受注予定日を入れてください }\nactions:\n'))
+    const { check, data, world } = loadPlugin(join(root, 'sample-corporate-sales@0.1.0'), SAMPLE_DATA)
+    const bridgeWith = (fields: string[]) => createFakeBridge(createWorld({ manifest: { ...check.manifest!, hands: { bridge: { deal: { fields, create: null } } } } as typeof check.manifest & object, data, types: world.types }))
+    const ask = (b: ReturnType<typeof createFakeBridge>) => b.onFrameMessage({ id: 1, op: 'records.act', args: { recordId: 'deal-000001', action: 'set_confidence', expectedVersion: 1, args: { confidence: 'a' } } })
+    const shown = await ask(bridgeWith(['confidence', 'close_date', 'assignee']))
+    assert.ok(shown && !shown.ok && shown.error.code === 'RULE_NOT_MET', JSON.stringify(shown))
+    assert.match(shown.error.message, /受注予定日を入れてください/)
+    const hidden = await ask(bridgeWith(['confidence', 'assignee']))
+    assert.ok(hidden && !hidden.ok && hidden.error.code === 'RULE_NOT_MET', JSON.stringify(hidden))
+    assert.equal(hidden.error.message, RULES_NOT_SHOWN)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

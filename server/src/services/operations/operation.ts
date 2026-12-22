@@ -45,7 +45,7 @@ export type PressSurface = typeof PRESS_SURFACES[number]
  * for the screen, a pure computation, an outside search) is one more name here and its tools in `ToolsOf` — no
  * existing operation or entrance is rewritten, and the door's tool builders fail to compile until they hand it.
  */
-export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute'] as const
+export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute', 'outside-write'] as const
 export type OperationKind = typeof OPERATION_KINDS[number]
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
@@ -152,6 +152,22 @@ export interface ApprovalRequestTools {
   request(recordId: string | null, operation: string, input: Record<string, unknown>, computed?: unknown): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
 }
 
+/** A write's answer to a screen: its id and where it stands (never the values before or the card), and the record's version. */
+export interface OutsideWriteAnswer {
+  operation: { id: string; state: string; undoable: boolean } | null
+  record: { id: string; version: number } | null
+}
+export interface OutsideWriteTools {
+  /**
+   * 「その場で直す」: the plugin's update operation (its `via` reaches the screen) on fields the screen is handed, at the
+   * version it saw, run now only when every field is automatic (else `APPROVAL_REQUIRED`: ask with `approvals.request`);
+   * written outside first, then in ACB (the core's typed operation, every check of a person's run).
+   */
+  correct(recordId: string, operation: string, body: { expectedVersion: number; fields: Record<string, unknown> }): Promise<Outcome<OutsideWriteAnswer>>
+  /** ［元に戻す］: an applied change of `correct` on this record, only while it is the record's last change (else `CHANGED_SINCE`). */
+  undo(recordId: string, operationId: string): Promise<Outcome<OutsideWriteAnswer>>
+}
+
 export interface ComputeTools {
   /**
    * The answer of the plugin's 業務の関数 `name` on `input` (the caller's values, each of its declared kind) and, for a
@@ -213,7 +229,7 @@ export interface MailReadTools {
  * service) is one more key here and one tool builder in the door.
  */
 export interface ToolsOf {
-  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
+  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools; 'outside-write': OutsideWriteTools }
   /** The plugin's 業務の関数, the door's own (it computes; it changes nothing of the records it reads). */
   compute: { compute: ComputeTools }
   /** How a record's approval requests stand, within the records grant. */

@@ -131,6 +131,20 @@ function world() {
       return { ok: true, value: { outcome: 'approval-requested', approval: { id: 'ap1', before: 'stale card' }, existing: false } }
     },
     approvalCard: async () => ({ ok: true, value: { approval: { id: 'ap1', card: 'as seen now' } } }),
+    // The core's typed operation (plugin-operations.ts `run`, updates only) and its undo: the full view, trimmed by the door.
+    runUpdate: async (_m, actor, pluginId, recordId, operation, body) => {
+      log.push(`runUpdate ${JSON.stringify({ actor, pluginId, recordId, operation, body })}`)
+      writeDone()
+      if ((body as { fields: Record<string, unknown> }).fields.amount !== undefined) return { ok: false, kind: 'conflict', body: { error: '承認が要ります', code: 'APPROVAL_REQUIRED', fields: ['amount'] } } as never
+      return { ok: true, value: { operation: { id: 'op-00000001', state: 'applied', undoable: true, changes: [{ field: 'stage', before: 'a', after: 'b' }], recordTitle: 'secret title' }, record: { id: recordId, version: 8 } } } as never
+    },
+    undoLast: async (_m, pluginId, operationId, last) => {
+      log.push(`undoLast ${JSON.stringify({ pluginId, operationId, last })}`)
+      writeDone()
+      if (operationId === 'op-moved-on') return { ok: false, kind: 'conflict', body: { error: 'このあとに変わったため、元に戻せません', code: 'CHANGED_SINCE' } } as never
+      if (operationId === 'op-not-here') return { ok: false, kind: 'not-found', body: { error: 'その操作はありません', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
+      return { ok: true, value: { operation: { id: 'op-00000002', state: 'applied', undoable: false, changes: [] }, record: { id: last.recordId, version: 9 } } } as never
+    },
     operationsOn: (m, pluginId, recordId) => {
       fresh('operations')
       if (!readable(m, recordId)) return { ok: false, kind: 'not-found', body: { error: 'ない', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
@@ -237,6 +251,19 @@ const CALLS: Record<string, Call> = {
   'approvals of a record, hands written (no values, no words)': { via: 'bridge', version: '1.1.0', op: 'approvals.status', args: { recordId: 'deal-000001' } },
   'approvals of a record, every field': { via: 'bridge', version: '1.2.0', op: 'approvals.status', args: { recordId: 'deal-000001' } },
   'approvals of a record of another type': { via: 'bridge', version: '1.2.0', op: 'approvals.status', args: { recordId: 'memo-000001' } },
+  'correct, a handed field': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } } },
+  'correct, a field not handed (nothing asked)': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { secret: 't' } } },
+  'correct, a field that needs approval': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { amount: 1 } } },
+  'correct, every field (no hands)': { via: 'bridge', version: '1.2.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { secret: 't' } } },
+  'correct on a bridge-3 screen': { via: 'bridge', version: '1.0.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } } },
+  'correct of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000009', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } } },
+  'correct, removed meanwhile': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } }, before: s => { s.demoteOnWrite = true } },
+  'correct, the grant taken away meanwhile': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } }, before: s => { s.revokeOnWrite = true } },
+  'correct, the package off the shelf meanwhile': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } }, before: s => { s.unshelveOnWrite = true } },
+  'undo the last change': { via: 'bridge', version: '1.1.0', op: 'records.undo', args: { recordId: 'deal-000001', operationId: 'op-00000001' } },
+  'undo, changed since': { via: 'bridge', version: '1.1.0', op: 'records.undo', args: { recordId: 'deal-000001', operationId: 'op-moved-on' } },
+  'undo, not of this record': { via: 'bridge', version: '1.1.0', op: 'records.undo', args: { recordId: 'deal-000001', operationId: 'op-not-here' } },
+  'undo of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.undo', args: { recordId: 'deal-000009', operationId: 'op-00000001' } },
   'approvals of a missing record': { via: 'bridge', version: '1.1.0', op: 'approvals.status', args: { recordId: 'deal-000009' } },
   'a work through the bridge': { via: 'bridge', op: 'works.list', args: {} },
   'an unknown op': { via: 'bridge', op: 'records.delete', args: { recordId: 'deal-000001' } },

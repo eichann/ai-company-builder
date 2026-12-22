@@ -79,6 +79,9 @@ import {
   pluginRolesSchema,
   pluginSchema,
   pluginStepSkillsSchema,
+  pluginStepJobsSchema,
+  stepJobSchema,
+  stepJobClearedSchema,
   webhookEndpointsSchema,
   webhookEndpointSchema,
   webhookCreatedSchema,
@@ -1608,6 +1611,8 @@ export type {
   PluginMoneyBatchesView,
   PluginRolesView,
   PluginStepSkillsView,
+  PluginStepJobsView,
+  StepJobView,
 } from '../../../shared/types/plugins'
 export type { FieldPolicy } from '../../../shared/core/plugins'
 
@@ -1665,6 +1670,14 @@ export const pluginsApi = {
   /** How the company runs a step: 「自動で始める」 for a person's step, the deliverable folder (null = from the step's name). */
   setStepSettings: (companyId: string, pluginId: string, step: string, body: { autoStart?: boolean; deliverableFolder?: string | null }) =>
     getData(`${pluginPath(companyId, pluginId)}/step-settings/${enc(step)}`, pluginStepSkillsSchema, { method: 'PUT', body }),
+  /** A business's steps started by a time (`when:`) and who runs each (null = nobody: it never runs). */
+  stepJobs: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/step-jobs`, pluginStepJobsSchema),
+  /** Who runs a timed step (they accept it on 「定期の仕事」); the server refuses one who cannot see the business's records. */
+  chooseStepJob: (companyId: string, pluginId: string, step: string, userId: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/step-jobs/${enc(step)}`, stepJobSchema, { method: 'PUT', body: { userId } }),
+  /** Nobody runs it any more (its 定期の仕事 is retired). */
+  clearStepJob: (companyId: string, pluginId: string, step: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/step-jobs/${enc(step)}`, stepJobClearedSchema, { method: 'DELETE' }),
 }
 
 // The Google connection (「つなぎ先」→「Google」, milestone 4 G3): shapes from shared/types/google.ts.

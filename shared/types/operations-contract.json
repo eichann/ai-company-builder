@@ -1601,6 +1601,130 @@
       ]
     },
     {
+      "name": "records.correct",
+      "kind": "outside-write",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "operation": { "type": "string" },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fields": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": {}
+          }
+        },
+        "required": ["recordId", "operation", "expectedVersion", "fields"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ operation: { id, state, undoable } | null, record: { id, version } }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "state": { "type": "string" },
+                  "undoable": { "type": "boolean" }
+                },
+                "required": ["id", "state", "undoable"]
+              }
+            ]
+          },
+          "record": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "version": { "type": "number" }
+                },
+                "required": ["id", "version"]
+              }
+            ]
+          }
+        },
+        "required": ["operation", "record"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.undo",
+      "kind": "outside-write",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "operationId": { "type": "string" }
+        },
+        "required": ["recordId", "operationId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ operation: { id, state, undoable } | null, record: { id, version } }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "state": { "type": "string" },
+                  "undoable": { "type": "boolean" }
+                },
+                "required": ["id", "state", "undoable"]
+              }
+            ]
+          },
+          "record": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "version": { "type": "number" }
+                },
+                "required": ["id", "version"]
+              }
+            ]
+          }
+        },
+        "required": ["operation", "record"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
       "name": "records.history",
       "kind": "read",
       "surfaces": [
