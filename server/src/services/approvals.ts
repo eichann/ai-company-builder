@@ -239,8 +239,9 @@ const STEADY_SHOWN_KINDS: readonly FieldDef['kind'][] = ['number', 'boolean', 'c
 export function moneyDiffShown(before: PluginFieldValue, after: PluginFieldValue, def?: FieldDef): string | null {
   if (!def?.money) return null
   const [b, a] = [parseYen(before), parseYen(after)]
-  const diff = b === null || a === null || a === b ? null : parseYen(Math.abs(a - b))
-  return diff === null ? null : `${a! > b! ? '+' : '−'}${yenText(diff)}`
+  if (b === null || a === null || a === b) return null
+  const diff = parseYen(Math.abs(a - b))
+  return diff === null ? null : `${a > b ? '+' : '−'}${yenText(diff)}`
 }
 
 /** The change in percent of two numbers (one decimal), or null. */
