@@ -1,7 +1,7 @@
 // The four slots' parts (stage 4b, plan A6, plugin-frame.md "The four slots"): the core draws the
 // frame's place, its label and the peek; the plugin's own content only ever runs in `PluginFrame`.
 // Styling is kept to the existing tabs and cards (the visual pass comes later).
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { PuzzlePiece, X } from '@phosphor-icons/react'
 import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import type { PluginScreens } from '../../../../shared/plugin-screens'
@@ -15,8 +15,10 @@ import { Dialog } from '../../../shared/ui/Dialog'
 type OpenFromPlugin = (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
-export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, port, at }: {
+export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, port, at, above }: {
   companyId: string
+  /** Drawn by the core above the frame (the 「ブラウザ操作」 cards that wait for the member); never inside the plugin's frame. */
+  above?: ReactNode
   /** Opened at a record (`visit` tells one opening from the next: each one starts the screen afresh at it). */
   at?: { recordId: string; visit: number }
   /** null: the plugin is no longer listed (turned off, stopped) or its list could not be read. */
@@ -32,13 +34,20 @@ export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, po
   if (at && at.visit !== opened?.visit) setOpened(at)
   const shown = at && at.visit !== opened?.visit ? at : opened
   if (!screen?.tab) return <PluginCalmMessage text={failed ? PLUGIN_SCREENS_OFFLINE_TEXT : 'この画面は、いまは使えません。'} />
-  return (
+  const frame = (
     <PluginFrame
       key={shown?.visit ?? 0}
       companyId={companyId} plugin={screen.plugin} entry={screen.tab.entry} title={screen.tab.label}
       context={shown ? { slot: 'tab', recordId: shown.recordId } : { slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} port={port}
       className="block h-full w-full border-0 bg-white dark:bg-zinc-900"
     />
+  )
+  if (!above) return frame
+  return (
+    <div className="flex h-full w-full flex-col">
+      {above}
+      <div className="min-h-0 flex-1">{frame}</div>
+    </div>
   )
 }
 

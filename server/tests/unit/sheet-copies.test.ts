@@ -3,6 +3,8 @@
  * 「係数表のセルを書く op」 12/22 §9, owner decisions 12/23). The control records are the real SQLite tables; the
  * spreadsheet is a fake tab keyed by its own id.
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
@@ -43,6 +45,8 @@ let everyone: boolean
 let actorReads: boolean
 let callers: Array<{ userId: string; ai: boolean }>
 let runHolds: boolean
+let runState: { generation: number; state: string }
+let depsNow: SheetCopyDeps
 let pluginOn: boolean
 let audienceAnswer: { ok: false; kind: 'refused'; reason: string } | null
 let seenGroups: Array<readonly string[]>
@@ -102,6 +106,7 @@ beforeEach(() => {
   duringWrite = null
   duringAudience = null
   runHolds = true
+  runState = { generation: 2, state: 'running' }
   pluginOn = true
   audienceAnswer = null
   record = { type: 'deal', title: '架空商事の研修', version: 3, fields: { confidence: 'B', amount: 1200000 } }
@@ -119,8 +124,9 @@ beforeEach(() => {
     recordNow: () => (record ? { ...record, fields: { ...record.fields } } : null),
     everyoneReads: () => everyone,
     actorReads: () => actorReads,
-    runHolds: () => runHolds,
+    runNow: (_co, id) => (id === 'run-1' ? { userId: 'u-sato', generation: runState.generation, state: runHolds ? runState.state : 'waiting_person', claimExpiresAt: '2099-01-01T00:00:00.000Z' } : null),
   }
+  depsNow = deps
   service = createSheetCopyService(deps)
 })
 
@@ -204,11 +210,15 @@ describe('copying a record into ACB\'s own tab', () => {
     expect(copies().map(c => [c.id, c.state])).toEqual([['c-mine', 'applied']])
   })
 
-  it('a record not every member reads is never copied: nothing is read outside', async () => {
+  it('a record not every member reads is never copied: only ACB\'s tab is looked at (for a row to empty), nothing sent', async () => {
     approve()
     everyone = false
     expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'narrow-record' })
-    expect(calls).toEqual({ audience: 0, read: 0, write: 0 })
+    expect(calls).toEqual({ audience: 0, read: 1, write: 0 })
+    // Not even that for an actor who cannot read it.
+    actorReads = false
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'narrow-record' })
+    expect(calls.read).toBe(1)
   })
 
   it('a record made narrow during the outside reads is not written (asked again right before the send)', async () => {
@@ -267,6 +277,94 @@ describe('copying a record into ACB\'s own tab', () => {
     duringWrite = () => { runHolds = false }
     expect((await copy(AI))[0]).toMatchObject({ state: 'refused', reason: 'run-ended' })
     expect(calls.write).toBe(0)
+  })
+
+  const settle = () => new Promise(r => setTimeout(r, 20))
+  const entry = (more: Partial<{ action: string; actorKind: 'human' | 'ai' | 'external'; actorId: string; runId: string | null; version: number }> = {}) =>
+    ({ recordId: 'rec-1', version: 3, action: 'correct', actorKind: 'human' as const, actorId: 'u-sato', runId: null, via: null, ...more })
+
+  it('after a change: a person\'s copy goes as them; the outside\'s and the clock\'s do not', async () => {
+    approve()
+    service.follow(CO, entry())
+    await settle()
+    expect(copies()[0]).toMatchObject({ state: 'applied', cause: 'correct', actorKind: 'human', actorId: 'u-sato' })
+    expect(callers.at(-1)).toMatchObject({ userId: 'u-sato', ai: false })
+    const before = calls.write
+    service.follow(CO, entry({ action: 'create', actorKind: 'external', actorId: 'hubspot' }))
+    service.follow(CO, entry({ action: 'set_due', actorKind: 'external', actorId: 'acb:jobs' }))
+    await settle()
+    expect(calls.write).toBe(before)
+    expect(copies()).toHaveLength(1)
+  })
+
+  it('a copy follows only its own change: a later one (another person\'s, or an import) is not sent with this permission', async () => {
+    approve()
+    record!.version = 4
+    service.follow(CO, entry({ version: 3 }))
+    await settle()
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'superseded' })
+    expect(calls.write).toBe(0)
+    // Moved on while the file was asked who opens it: the last check before the write refuses it too.
+    record!.version = 3
+    duringAudience = () => { record!.version = 4 }
+    service.follow(CO, entry({ version: 3 }))
+    await settle()
+    expect(calls.write).toBe(0)
+  })
+
+  it('an AI run\'s change goes while the run is the one that made it: held or finished, not re-claimed or given back', async () => {
+    approve()
+    runState = { generation: 2, state: 'done' }
+    service.follow(CO, entry({ actorKind: 'ai', runId: 'run-1', action: 'undo' }))
+    await settle()
+    expect(copies()[0]).toMatchObject({ state: 'applied', actorKind: 'ai', runId: 'run-1' })
+    expect(callers.at(-1)).toMatchObject({ ai: true })
+    // Re-claimed (a new generation) while the copy asked who opens the file: refused before the write.
+    record!.version = 4
+    record!.fields = { confidence: 'A', amount: 1 }
+    runState = { generation: 2, state: 'running' }
+    duringAudience = () => { runState = { generation: 3, state: 'running' } }
+    service.follow(CO, entry({ actorKind: 'ai', runId: 'run-1', version: 4 }))
+    await settle()
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'run-ended' })
+    duringAudience = null
+    // Given back to a person: not copied; a run that is gone: nothing at all.
+    runHolds = false
+    service.follow(CO, entry({ actorKind: 'ai', runId: 'run-1', version: 4 }))
+    await settle()
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'run-ended' })
+    const n = copies().length
+    service.follow(CO, entry({ actorKind: 'ai', runId: 'run-gone', version: 4 }))
+    await settle()
+    expect(copies()).toHaveLength(n)
+  })
+
+  it('a record that no longer goes to everyone: its row is emptied (its id kept) by who narrowed it, nothing else sent', async () => {
+    approve()
+    expect((await copy())[0].state).toBe('applied')
+    const audiences = calls.audience
+    everyone = false
+    record!.version = 4
+    service.follow(CO, entry({ action: 'make_private', version: 4 }))
+    await settle()
+    expect(copies()[0]).toMatchObject({ state: 'applied', reason: 'cleared' })
+    expect(tab!.rows[1]).toEqual(['rec-1', '', '', ''])
+    expect(calls.audience).toBe(audiences)
+    // No row of it in the tab: nothing to write.
+    const writes = calls.write
+    tab!.rows = tab!.rows.slice(0, 1)
+    service.follow(CO, entry({ action: 'make_private', version: 4 }))
+    await settle()
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'narrow-record' })
+    expect(calls.write).toBe(writes)
+  })
+
+  it('a company with no approved destination is not looked at', async () => {
+    let looked = 0
+    const quiet = createSheetCopyService({ ...depsNow, recordNow: () => { looked++; return null } })
+    quiet.follow(CO, entry())
+    expect(await quiet.copyRecord({ companyId: CO, recordId: 'rec-1', actor: HUMAN, cause: 'correct' })).toEqual([])
+    expect(looked).toBe(0)
   })
 
   it('a value longer than a cell holds is not copied (never cut)', async () => {
@@ -458,3 +556,13 @@ describe('who reads the record (createSheetCopyReach)', () => {
     expect(reach(ROW, []).everyoneReads(CO, 'rec-1')).toBe(false)
   })
 })
+
+describe('the copy follows every change once the server is put together', () => {
+  it('composition hands every record writer the hook and the hook to the copy service', () => {
+    const src = readFileSync(resolve(__dirname, '../../src/composition.ts'), 'utf8')
+    // The engine, the service writer and the outside writer each get recordWritten next to recordChanged.
+    expect(src.match(/^ {4}recordChanged,\n {4}recordWritten,$/gm)?.length).toBe(3)
+    expect(src).toMatch(/followSheets = \(companyId, entry\) => sheetCopies\.follow\(companyId, entry\)/)
+  })
+})
+

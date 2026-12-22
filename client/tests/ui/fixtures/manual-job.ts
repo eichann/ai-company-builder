@@ -1,6 +1,6 @@
 // The user manual's scheduled job (manual/README.md, chapter 26): 山田さん's 「週報をまとめる」 every Monday
 // at 09:00, proposed from 「AIへの相談」. Built by the core's own parser, as the server would answer it, for the
-// preview pages that show it with `?manual=1` (the chat's proposal card, settings →「定期の仕事」). Fictional data only.
+// preview pages that show it with `?manual=1` (the chat's proposal card, settings →「自動の仕事」). Fictional data only.
 import { proposalDefinition } from '../../../../shared/core/job-proposals'
 import { parseJobDefinition, type JobDefinition } from '../../../../shared/core/jobs'
 

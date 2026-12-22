@@ -1,6 +1,6 @@
 'use client'
 
-// A set watch's choices in 「定期の仕事」's form (jobs.md "The set watch (schema 5)", 4b-4 PR7), beside job-dialogs.tsx:
+// A set watch's choices in 「自動の仕事」's form (jobs.md "The set watch (schema 5)", 4b-4 PR7), beside job-dialogs.tsx:
 // one of the opened combinations — never words of the admin's own —, the department Skill it runs and the Skills it reads,
 // the places it reads and writes, and its limits. Each is a plain choice; the shared parser and the server decide (the
 // server pins the Skills at their trees and copies the reasons from the Skill's decision.json when the version is made).

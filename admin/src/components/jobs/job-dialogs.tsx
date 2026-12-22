@@ -1,6 +1,6 @@
 'use client'
 
-// 「定期の仕事」's dialogs (jobs.md "The screens"): the form that makes a version, the approval that shows
+// 「自動の仕事」's dialogs (jobs.md "The screens"): the form that makes a version, the approval that shows
 // exactly the version approved (and whether its responsible person must accept again), and an owner/admin's own
 // 「受け取る」 as the responsible person — a press of its own, never part of the approval. The occurrences are
 // job-occurrences.tsx. The definition is checked by the shared parser before it is sent; the server decides.
@@ -62,7 +62,7 @@ export function JobFormDialog({ job, members, defaultActingUser, onClose, onSave
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{job ? `「${job.name}」を直す` : '定期の仕事を作る'}</DialogTitle>
+          <DialogTitle>{job ? `「${job.name}」を直す` : '自動の仕事を作る'}</DialogTitle>
           <DialogDescription>
             {job ? '直すと新しい版になります。承認するまでは、いまの版のとおりに動きます。' : '作ったあと、承認と責任者の受け取りが済むと動き始めます。'}
           </DialogDescription>
@@ -515,8 +515,8 @@ export function JobApproveDialog({ job, members, myUserId, jobs = [], onClose, o
                 ? 'あなたは責任者として、この内容（だれの権限で・何を・どこで）をすでに受け取っています。承認すると、受け取り直しなしでこの版に切り替わります。'
                 : own && (placeOutside || proposal)
                 ? proposal && !placeOutside
-                  ? `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}承認したあと、あなたのアプリの「設定」→「仕事」→「定期の仕事」で受け取ってください。`
-                  : `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}できたものを置く先は、承認したあとにあなたのアプリの「設定」→「仕事」→「定期の仕事」で選んで受け取ってください。`
+                  ? `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}承認したあと、あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取ってください。`
+                  : `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}できたものを置く先は、承認したあとにあなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で選んで受け取ってください。`
                 : own
                 ? `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}承認したあと、この画面の「受け取る」を押してください。`
                 : mustAccept
@@ -612,7 +612,7 @@ export function JobAcceptDialog({ job, members, onClose, onAccepted }: {
             <JobVersionWords definition={definition} members={members} />
             <p className="rounded-control border border-info-border bg-info-bg px-3 py-2 text-sm text-info-text" role="note">
               {placeOutside
-                ? 'できたものを置く先を選んで受け取るので、あなたのアプリの「設定」→「仕事」→「定期の仕事」で受け取ってください。'
+                ? 'できたものを置く先を選んで受け取るので、あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取ってください。'
                 : '受け取ると、この内容のとおりにあなたの名前と権限で動きます。違うところがあれば、受け取らずに直してください。'}
             </p>
           </div>

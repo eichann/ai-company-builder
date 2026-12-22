@@ -62,6 +62,8 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'records.get': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   // The person's own runs of a record (plugin-runs.test.ts has the rest): the same answer whatever the screen cannot see.
   'runs.list': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // The plugin's writes on a record (operations-history.test.ts and door-answers have the rest).
+  'records.history': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   // The member's own mails about a record (outbound-mail.test.ts has the rest): none here, and the same refusal for one they cannot read.
   'records.mails': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   'records.count': () => [
@@ -78,6 +80,10 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'me.person': () => [{}],
   'approvals.status': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   'records.made_files': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // Only the state of a request the person made from this plugin: none here, so the one refusal whatever the unseen.
+  // The OKs a change would need: the same answer whatever the screen cannot see (rules there are named only as `more`).
+  'records.ok_needed': () => [...shown, hidden].map(recordId => ({ recordId, action: 'set_next', input: { args: { next_step: '電話する' } } })),
+  'records.ok_status': () => [{ approvalId: 'approval-0123456789abcdef' }, { approvalId: shown[0] }],
 }
 
 /** Change what the screen may not see: hidden fields of the deals the person reads, everything of the one they cannot. */
