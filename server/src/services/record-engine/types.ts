@@ -24,6 +24,8 @@ export type AfterActionListener = (member: Member, actor: ActorInput, done: { re
 /** Who holds a business role on a record (plan C3; services/plugins/plugin-roles.ts implements it). */
 export interface RoleHolders {
   holdsOnRecord(companyId: string, type: string, recordId: string, role: string, userId: string): boolean
+  /** A role's label as the plugin owning `type` declares it, or null. */
+  labelOnType(companyId: string, type: string, role: string): string | null
 }
 
 export interface RecordEngineDeps {

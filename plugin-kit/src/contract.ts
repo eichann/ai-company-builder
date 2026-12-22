@@ -30,7 +30,7 @@ export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../sha
 export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../shared/core/plugin-compute-run'
 export { compareTypeDefinitions } from '../../shared/core/record-types'
 export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
-export { loosenedRules, offeringOnly, ruleRefusal, rulesBrokenBy, unmetRules } from '../../shared/core/type-rules'
+export { loosenedRules, offeringOnly, okByLabel, ruleRefusal, rulesBrokenBy, rulesUnmetBy, unmetRules } from '../../shared/core/type-rules'
 export type { BrokenRule, RuleGap, TypeRule } from '../../shared/core/type-rules'
 export { validateTypeDefinition, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfaceNames, interfaceDef } from '../../shared/core/record-types'
 export { coreTypeDefinitions } from '../../shared/core/core-types'
@@ -43,7 +43,7 @@ export { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, PLUGIN
 export type { PluginBridgeOp } from '../../shared/types/plugin-bridge'
 export type { RecordSummary, RecordDetail, RecordLinkView, RecordQueryResult } from '../../shared/types/records'
 export { bridgeArgKeys, bridgeArgsProblem, bridgeArgsRefusal } from '../../shared/types/plugin-bridge-args'
-export { BRIDGE_OPS, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
+export { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
 export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
@@ -55,3 +55,8 @@ export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, SLO
 export { featuresFrom, toolAllowed } from '../../shared/core/features'
 export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'
 export { stepRunMayWrite } from '../../shared/core/plugin-step-runs'
+
+import { BRIDGE_LOCAL_OPS as LOCAL } from '../../client/shared/plugin-bridge-ops'
+import { PLUGIN_BRIDGE_OPS as SERVER } from '../../shared/types/plugin-bridge'
+/** Every op a screen may call: the server's, and the app's own. */
+export const BRIDGE_OPS: readonly string[] = [...SERVER, ...LOCAL]

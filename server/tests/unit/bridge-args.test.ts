@@ -4,6 +4,8 @@
  * refused before the company, the member or a record is asked — so nothing is written or requested. An op without its
  * row here does not compile; an argument without a bad value here fails.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createOperationsDoor } from '../../src/services/operations/door'
 import { PLUGIN_BRIDGE_OPS, type PluginBridgeOp } from '../../shared/types/plugin-bridge'
@@ -88,5 +90,18 @@ describe('画面の呼び出しの形の違いは、会社も記録も見る前�
     const { call, touched } = untouched()
     for (const op of ['records.delete', 'works.list', 'ui.open', 'toString', '__proto__']) expect(await call(op, {}), op).toEqual({ ok: false, kind: 'bad-request', body: { error: 'unknown op', code: 'UNKNOWN_OP' } })
     expect(touched).toEqual([])
+  })
+
+  it('引数の名前は、公開した約束（operations-contract.json）と同じで、約束で必須の物はここでも必須', () => {
+    const contract = JSON.parse(readFileSync(join(__dirname, '../../../shared/types/operations-contract.json'), 'utf8')) as {
+      operations: Array<{ name: string; surfaces: string[]; input: { properties?: Record<string, unknown>; required?: string[] } }>
+    }
+    const ops = contract.operations.filter(o => o.surfaces.includes('bridge'))
+    expect(ops.map(o => o.name).sort()).toEqual([...PLUGIN_BRIDGE_OPS].sort())
+    for (const o of ops) {
+      const { keys, required } = bridgeArgKeys(o.name as PluginBridgeOp)
+      expect([...keys].sort(), o.name).toEqual(Object.keys(o.input.properties ?? {}).sort())
+      expect(required, o.name).toEqual(expect.arrayContaining(o.input.required ?? []))
+    }
   })
 })

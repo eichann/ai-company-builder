@@ -746,6 +746,8 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
     // Each type's link names: the AI otherwise guesses one (a task linked to the meeting) and is refused.
     const linkNames = types.filter(t => creatable.includes(t.name))
       .map(t => `${t.name}: ${Object.keys(t.links).join(', ') || 'なし'}`).join(' / ')
+    // `on_create: refuse`: set later by one of the type's actions; the server makes nothing when one is given.
+    const later = types.filter(t => creatable.includes(t.name)).flatMap(t => Object.entries(t.fields).filter(([, f]) => f.onCreate).map(([n]) => `${t.name}.${n}`)).join(', ')
     specs.push({
       name: 'records_create', readOnly: false,
       display: recordToolDisplay('records_create'),
@@ -761,8 +763,10 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
       }).strict(),
       description: `サーバーだけに置く記録（${creatable.join(', ')}）を作る。始めた人（requested_by）は自分になる。人や顧客の名前ではなく id を使う。` +
         `links に使えるつながりは型ごとに決まっている（${linkNames}）。ほかの名前は断られる。` +
+        (later ? `作る時に入れられない欄（空でも、入れると作られない。作った後に型の操作で入れる）: ${later}。` : '') +
         (othersInRecords ? PLACEMENT_WORDS : '') +
         `Create a server-only record (${creatable.join(', ')}). Name people and customers by id. \`links\` takes only the type's own link names (${linkNames}); any other is refused. ` +
+        (later ? `Never give these fields here, not even empty (nothing is made); an action of the type sets them afterwards: ${later}. ` : '') +
         (othersInRecords ? PLACEMENT_WORDS_EN : OWN_RECORD_WORDS),
       // The consultation's department goes along as the server's default place (records.md "Where the AI puts a request");
       // on the 全社 tab, 全社 said on purpose (records.md "全社 is a choice"); an unattended run says neither.

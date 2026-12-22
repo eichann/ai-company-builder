@@ -13,7 +13,7 @@
  */
 import { sampleNow } from './sample-clock'
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, rulesBrokenBy, setsRecordTitle,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, rulesUnmetBy, setsRecordTitle,
   type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
@@ -166,9 +166,10 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
 
   /** A type's `rules`, as the engine refuses a write that breaks one (server/src/services/record-engine/type-rules.ts). */
   function brokenRules(def: TypeDefinition, before: Record<string, unknown> | null, after: Record<string, unknown>, gives: (field: string) => boolean, actor: Actor) {
-    const broken = rulesBrokenBy(def, before, after)
+    const broken = rulesUnmetBy(def, before, after)
     if (broken.length === 0) return null
-    const { error, code, unmet } = ruleRefusal(def, broken, { gives, ai: actor.kind === 'ai' })
+    const roleLabel = (role: string) => own(manifest.roles, role)?.label ?? null
+    const { error, code, unmet } = ruleRefusal(def, broken, { gives, ai: actor.kind === 'ai', okLabel: by => okByLabel(by, roleLabel) })
     return refuse('conflict', error, code, { unmet })
   }
 

@@ -119,6 +119,7 @@ export const REFERENCE_MEANINGS = {
     when: 'どんな値の時の決まりか（欄: 値、{ in: [...] }、{ gte: 100 }）。並べた全部に当てはまる時',
     need: 'その時に要る欄と値。入っていればよいなら { filled: true }',
     say: '断られた人が読む文。どうすればよいかを書く',
+    ok_by: 'when に入れる書き込みに、だれの OK が要るか。role:<このプラグインの役割>・dept_manager・admin。書いたら need は省ける',
   },
   field: {
     label: '画面に出す名前',

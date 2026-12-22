@@ -126,6 +126,7 @@ export const IMPLEMENTS_READS: Record<string, string> = {
   'shared/core/interface-usage.ts\tinterfaceUsage': 'enumerates the claims, each name made canonical',
   'shared/core/interface-usage.ts\tinterfaceImpact': 'enumerates the claims, each checked with interfaceProblems',
   'shared/core/plugin-flow-declaration.ts\tparseUi': 'reads ui.peek.implements out of plugin.yaml and checks it with isInterfaceName',
+  'client/electron/features/plugins/screens.ts\tscreensOfPackage': 'reads ui.peek.implements out of a verified package\'s plugin.yaml (the server checked the name) and hands it to the renderer',
   'server/src/cli/interface-usage.ts\tinstalledPeeks': 'hands an installed plugin\'s peek interface to interfaceImpact',
   'shared/core/record-query.ts\tparseRecordQuery': 'reads a query\'s implements and keeps it (the query asks implementsInterface)',
   'server/src/services/records.ts\trunQuery': 'hands the query\'s implements to implementsInterface',
