@@ -1439,6 +1439,83 @@
       ]
     },
     {
+      "name": "records.history",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], targets: [outside, acb], undoable }> }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": { "type": "string" },
+                "by": { "type": "string" },
+                "byName": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "fields": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "id": { "type": "string" },
+                "operation": { "type": "string" },
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "label": { "type": "string" },
+                          "place": { "type": "string" },
+                          "result": { "type": "string" }
+                        },
+                        "required": ["label", "place", "result"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "place": { "type": "string" },
+                          "result": { "type": "string" }
+                        },
+                        "required": ["place", "result"]
+                      }
+                    ]
+                  }
+                },
+                "undoable": { "type": "boolean" }
+              },
+              "required": ["at", "by", "byName", "fields", "id", "operation", "targets", "undoable"]
+            }
+          }
+        },
+        "required": ["entries"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
       "name": "works.list",
       "kind": "read",
       "surfaces": [

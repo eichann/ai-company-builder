@@ -311,6 +311,10 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
       const r = conn.prepare(`SELECT ${OP_COLUMNS} FROM plugin_operations WHERE company_id = ? AND id = ?`).get(companyId, id) as OpRow | undefined
       return r ? toOp(r) : null
     },
+    operationsOn(pluginId, recordId, limit) {
+      return (conn.prepare(`SELECT ${OP_COLUMNS} FROM plugin_operations WHERE company_id = ? AND plugin_id = ? AND record_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+        .all(companyId, pluginId, recordId, limit) as OpRow[]).map(toOp)
+    },
     history(pluginId, limit) {
       return (conn.prepare('SELECT id, plugin_id, action, at, by_user, change FROM plugin_history WHERE company_id = ? AND plugin_id = ? ORDER BY at DESC, rowid DESC LIMIT ?')
         .all(companyId, pluginId, limit) as HistoryRow[]).map(toHistory)

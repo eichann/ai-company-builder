@@ -64,7 +64,27 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** The plugin's writes to the outside system on a record of the scope: where each went, when, and how it ended. */
+  history(recordId: string): Outcome<RecordHistoryAnswer>
 }
+/** How one write ended at one place: done, failed, not known, still on its way, or not tried (the one before failed). */
+export type WriteResult = 'done' | 'failed' | 'unknown' | 'waiting' | 'skipped'
+export interface RecordHistoryEntry {
+  id: string
+  at: string
+  /** The plugin's operation (`update_deal`), or `undo`. */
+  operation: string
+  /** A person, or their AI. */
+  by: 'person' | 'ai'
+  /** Their name, only when they read the record now; else null. */
+  byName: string | null
+  /** The handed fields it wrote (names only). */
+  fields: string[]
+  /** The outside system first, then ACB's record. */
+  targets: [{ place: 'outside'; label: string; result: WriteResult }, { place: 'acb'; result: WriteResult }]
+  undoable: boolean
+}
+export interface RecordHistoryAnswer { entries: RecordHistoryEntry[] }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
   act(recordId: string, action: string, body: Record<string, unknown> & { computed?: unknown }): Promise<Outcome<{ record: HandedRecord; entry: LedgerEntry | null }>>

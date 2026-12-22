@@ -19,9 +19,10 @@ import worksDrop from './works-drop'
 import worksStop from './works-stop'
 import computeRun from './compute-run'
 import worksContinue from './works-continue'
+import recordsHistory from './records-history'
 import runsStart from './runs-start'
 import runsList from './runs-list'
 import mailMessages from './mail-messages'
 import mailThread from './mail-thread'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, recordsHistory, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList]

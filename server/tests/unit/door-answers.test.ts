@@ -55,7 +55,7 @@ function world() {
   const links: Record<string, Array<{ name: string; direction: 'out' | 'in'; to: string }>> = { 'deal-000001': [{ name: 'task', direction: 'out', to: 'task-000001' }, { name: 'memo', direction: 'out', to: 'memo-000001' }], 'task-000001': [{ name: 'deal', direction: 'out', to: 'deal-000001' }] }
   const manifest = (version: string) => version === '1.0.0'
     ? {
-        role: 'business', ui: { bridge: 2 }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
+        role: 'business', ui: { bridge: 4 }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
         uses: { operations: { 'svc_update': { via: ['screen', 'plugin'] }, 'svc_gone': { via: ['plugin'] }, 'svc_delete': {} } },
         hands: { bridge: { deal: { fields: ['stage', 'amount', 'score', 'owner'], create: { fields: ['stage'], links: ['task'], state: null, place: 'company' } }, task: { fields: ['note'], create: { fields: ['note'], links: ['deal'], state: 'open', place: 'parent' } } } },
       }
@@ -102,7 +102,11 @@ function world() {
       records.set(chosen.id, r)
       return { ok: true, value: { record: r } }
     },
-    memberNow: () => { state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null },
+    memberNow: (_c, userId) => {
+      // Another member (u-other) is a member who does not read the records here; anyone else is no member.
+      if (userId !== me.userId) return userId === 'u-other' ? { ...me, userId } : null
+      state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null
+    },
     act: async (_m, actor, id, action, body) => {
       log.push(`act ${JSON.stringify({ actor, id, action, body })}`)
       writeDone()
@@ -120,6 +124,21 @@ function world() {
       return { ok: true, value: { outcome: 'approval-requested', approval: { id: 'ap1', before: 'stale card' }, existing: false } }
     },
     approvalCard: async () => ({ ok: true, value: { approval: { id: 'ap1', card: 'as seen now' } } }),
+    operationsOn: (m, pluginId, recordId) => {
+      fresh('operations')
+      if (!readable(m, recordId)) return { ok: false, kind: 'not-found', body: { error: 'ない', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
+      const op = (id: string, actorId: string, fields: Record<string, unknown>, state: string, recordVersion: number | null, more: Record<string, unknown> = {}) =>
+        ({ id, pluginId, operation: 'svc_update', recordId, actorId, actorKind: 'human', fields: JSON.stringify(fields), state, reason: null, recordVersion, undoneBy: null, createdAt: `2026-12-2${id.slice(-1)}T00:00:00.000Z`, ...more })
+      return { ok: true, value: { outside: '外の道具', operations: [
+        op('op5', 'u-gone', { amount: 1 }, 'failed', null),
+        op('op4', 'u-me', { stage: 'c' }, 'applied', 3),
+        op('op3', 'u-me', { secret: 'x' }, 'applied', 2, { actorKind: 'ai' }),
+        op('op2', 'u-other', { stage: 'b', secret: 'y' }, 'external-ok', null, { reason: 'records-off' }),
+        op('op1', 'u-me', { stage: 'a' }, 'applied', 1, { actorKind: 'ai' }),
+      ] } } as never
+    },
+    // Version 3's entry is hidden from this reader (a link into another member's .personal/, say).
+    shownVersions: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Set([1, 2]) : null),
     compute: { run: async () => ({ ok: false, reason: 'error', message: 'not here' }) },
     confirmations: { keep: () => {} },
     now: () => '2026-12-21T00:00:00.000Z',
@@ -176,6 +195,10 @@ const CALLS: Record<string, Call> = {
   'approval request for a gone operation': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_gone', input: {} } },
   'approval request on the old version (whole card)': { via: 'bridge', version: '0.9.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: {} } },
   'approval request, the member removed meanwhile': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_update', input: {} }, before: s => { s.demoteOnWrite = true } },
+  'history of a handed record': { via: 'bridge', op: 'records.history', args: { recordId: 'deal-000001' } },
+  'history of a record of another type': { via: 'bridge', op: 'records.history', args: { recordId: 'memo-000001' } },
+  'history of a missing record': { via: 'bridge', op: 'records.history', args: { recordId: 'deal-000009' } },
+  'history on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'records.history', args: { recordId: 'deal-000001' } },
   'a work through the bridge': { via: 'bridge', op: 'works.list', args: {} },
   'an unknown op': { via: 'bridge', op: 'records.delete', args: { recordId: 'deal-000001' } },
   'the grant ended right after it was checked': { via: 'bridge', op: 'records.get', args: { recordId: 'deal-000001' }, before: s => { s.endGrantAfterCheck = true } },

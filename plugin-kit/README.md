@@ -358,6 +358,20 @@ compute:
 - 質問に答えられるのは、その回を始めた本人だけです。AI が自分の質問に答えることはありません。メールを読む手順の回は、画面には始まりと終わりだけが見えます。
 - 下見（preview・test-ui・デモ）には相談がないので、`runs.*` はいつも断ります。テスト会社（`acb-kit test`）とアプリで確かめてください。
 
+## 外の道具に書いた控え（橋の4版・ui.bridge: 4）
+
+`acb.call('records.history', { recordId })` は、そのプラグインがその記録について外の道具に書いた控えを、新しい順に（最大50件）返します。
+
+| 操作 | 引数 | 答え |
+|---|---|---|
+| `records.history` | `{ recordId }` | `{ entries: [{ id, at, operation, by, byName, fields, targets: [{ place: 'outside', label, result }, { place: 'acb', result }], undoable }] }` |
+
+- 1件ごとに、書き込み先を2つ（外の道具・ACB の記録）並べ、それぞれの結果を `done`（できた）・`failed`（できなかった）・`unknown`（届いたか分からない）・`waiting`（途中）・`skipped`（前が失敗したのでしていない）で返します。
+- `fields` は画面に渡している欄の名前だけです。値は返しません。渡していない欄だけを書いた控えは出ません。
+- `byName` は、その人が今その記録を読めるときだけ名前、ほかは `null` です。`by` は `person`（人）か `ai`（その人の AI）です。
+- 記録の経緯でこの人に見せない版の控えは出ません。
+- 練習用の会社には外の道具がないので、いつも `{ entries: [] }` です。
+
 ## サーバーが守ること・守らないこと
 
 本物のサーバーで試した結果です（`sample-approval/` の見本。`tests/server-guards.test.ts` が毎回試し、結果が変わるとこの表も直すまで落ちます）。

@@ -1090,6 +1090,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
       requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
+      shownVersions: (m, recordId) => { const h = recordEngine.history(m, recordId); return h.ok ? new Set(h.value.entries.map(e => e.version)) : null },
       // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
       compute: quickJsSandbox,
       confirmations: sqliteComputeConfirmations(conn),

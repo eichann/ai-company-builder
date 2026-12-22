@@ -22,7 +22,20 @@ import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { createRunsTools, type RunsDeps } from './runs-tools'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
-import { refused, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type ToolsOf } from './operation'
+import { refused, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type RecordHistoryEntry, type ToolsOf, type WriteResult } from './operation'
+import type { PluginOperationRow } from '../../ports/plugins'
+
+/** Where one write stands, at the outside system and in ACB's record (a write goes outside first, then to ACB). */
+function resultsOf(o: PluginOperationRow): [WriteResult, WriteResult] {
+  switch (o.state) {
+    case 'pending': return ['waiting', 'waiting']
+    case 'sent-unknown': return ['unknown', 'waiting']
+    // Written outside; not copied into ACB (a reason says why), or on its way there.
+    case 'external-ok': return ['done', o.reason !== null ? 'failed' : 'waiting']
+    case 'applied': case 'observed': return ['done', 'done']
+    case 'failed': return ['failed', 'skipped']
+  }
+}
 
 export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
@@ -51,6 +64,10 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   memberNow: (companyId: string, userId: string) => Member | null
   /** `held`: checked right before the action's write and kept right after it, in its own transaction (ports/transactions.ts). */
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<{ record: RecordSummary; entry: LedgerEntry | null }>>
+  /** A plugin's writes to the outside system on a record the member reads now, and the outside's name (plugin-operations.ts `operationsOn`). */
+  operationsOn(member: Member, pluginId: string, recordId: string): Outcome<{ operations: PluginOperationRow[]; outside: string }>
+  /** The versions of the record's ledger the member is shown now (record-engine/history.ts `history`); null: none. */
+  shownVersions(member: Member, recordId: string): ReadonlySet<number> | null
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
@@ -238,6 +255,40 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     roles() {
       const { companyId, userId } = caller.member
       return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, plugin.id, r, userId)) })
+    },
+    // The plugin's own writes on the record, as the core keeps them: no value, only the handed fields' names, a version
+    // the record's 経緯 hides from this reader left out, and a name only of someone who reads the record now.
+    history(recordId) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const id = detail.record.id
+      const on = deps.operationsOn(caller.member, plugin.id, id)
+      const shown = deps.shownVersions(caller.member, id)
+      if (!on.ok || shown === null) return refused()
+      const handed = fieldsOf(detail.record.type)
+      const kept = on.value.operations.flatMap(o => {
+        if (o.recordVersion !== null && !shown.has(o.recordVersion)) return []
+        const asked = Object.keys(JSON.parse(o.fields) as Record<string, unknown>)
+        const fields = asked.filter(f => isHanded(handed, f))
+        return asked.length > 0 && fields.length === 0 ? [] : [{ o, fields }]
+      })
+      const readers = [...new Set(kept.map(k => k.o.actorId))].filter(userId => {
+        const as = deps.memberNow(caller.member.companyId, userId)
+        return as !== null && recordOf(id, as) !== null
+      })
+      const names = deps.names(caller.member, readers)
+      return ok({
+        entries: kept.map(({ o, fields }): RecordHistoryEntry => {
+          const [outside, acb] = resultsOf(o)
+          return {
+            id: o.id, at: o.createdAt, operation: o.operation, by: o.actorKind === 'ai' ? 'ai' : 'person',
+            byName: readers.includes(o.actorId) && Object.prototype.hasOwnProperty.call(names, o.actorId) ? names[o.actorId] : null,
+            fields,
+            targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
+            undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null,
+          }
+        }),
+      })
     },
   }
   const act: DeclaredActionTools = {
