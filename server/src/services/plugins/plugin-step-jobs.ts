@@ -148,7 +148,8 @@ export function createStepJobs(deps: StepJobDeps) {
     list(member: Member, pluginId: string): Outcome<{ steps: StepJobView[] }> {
       if (!hasFullAccess(member.role)) return FORBIDDEN()
       const inst = installed(member.companyId, pluginId)
-      if (!inst) return NOT_INSTALLED()
+      // Installed but of a kind that has no timed steps (contract 1, a connector): none, not "not installed".
+      if (!inst) return companyData.forCompany(member.companyId).plugins.install(pluginId) ? ok({ steps: [] }) : NOT_INSTALLED()
       return ok({
         steps: Object.entries(inst.steps).map(([step, s]) => {
           const live = liveJob(member.companyId, pluginId, step)

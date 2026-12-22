@@ -11,6 +11,7 @@
  * - another version of the plugin whose step's procedure changed is a new version of the job (through the install route);
  *   the step gone is the job retired, and a later choice makes a new job;
  * - a company Skill given to the step: choosing is refused and the job is retired (not offered yet);
+ * - a business installed at a version without timed steps lists none (not "not installed");
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync, cpSync, mkdirSync } from 'fs'
@@ -71,7 +72,11 @@ beforeAll(async () => {
   const shelfDir = makeTempDir('acb-sj-shelf-')
   putSampleHub(shelfDir)
   const base = join(shelfDir, 'sample-sales@0.1.0')
-  const manifest = readFileSync(join(base, 'plugin.yaml'), 'utf8').replace('contract: 1', 'contract: 2')
+  const original = readFileSync(join(base, 'plugin.yaml'), 'utf8')
+  const manifest = original.replace('contract: 1', 'contract: 2')
+  // A contract-1 version (no timed steps): what the screen lists for it.
+  cpSync(base, join(shelfDir, 'sample-sales@0.0.9'), { recursive: true })
+  writeFileSync(join(shelfDir, 'sample-sales@0.0.9', 'plugin.yaml'), original.replace('version: 0.1.0', 'version: 0.0.9'))
   for (const [version, withMorning, text] of [['0.1.0', true, 'A'], ['0.2.0', true, 'B'], ['0.3.0', false, 'B']] as const) {
     const dir = join(shelfDir, `sample-sales@${version}`)
     if (version !== '0.1.0') cpSync(base, dir, { recursive: true, filter: f => !f.endsWith('morning.md') })
@@ -184,5 +189,14 @@ describe('a step started by when: as its one job', () => {
     const refused = await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-alice' })
     expect(refused.status).toBe(409)
     expect(refused.body.code).toBe('STEP_JOB_COMPANY_SKILL')
+  })
+
+  it('a business installed at a version without timed steps lists none (the screen shows nothing, not an error)', async () => {
+    expect((await call('sj-owner', 'PUT', '/plugins/sample-sales', { version: '0.0.9', keyId: null })).status).toBe(200)
+    const listed = await call('sj-owner', 'GET', '/plugins/sample-sales/step-jobs')
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.steps).toEqual([])
+    // Not installed at all is still said.
+    expect((await call('sj-owner', 'GET', '/plugins/no-such/step-jobs')).status).toBe(404)
   })
 })
