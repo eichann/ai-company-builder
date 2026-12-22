@@ -11,8 +11,13 @@
  *   POST /browser-frame-runs/:runId/promise     { values, binds, decisions }: the run's promise, once, before its first
  *                                               permit (this PC's key; agent-browser.md "The run's promise")
  *   POST /browser-frame-runs/:runId/promise-add { frame, fields, targets, binds }: the person's 「書いてよい」 on the card
- *   POST /browser-frame-runs/:runId/permit      { frame, request: { method, path, fields }, check? }: one write that fits
- *                                               that frame (and keeps the run's promise, when it has one)
+ *   POST /browser-frame-runs/:runId/permit      { frame, request: { method, path, fields }, check?, press? }: one write that
+ *                                               fits that frame (and keeps the run's promise, when it has one; a
+ *                                               `confirm: person` frame's needs `press: { seq, fingerprint }`, pressed)
+ *   POST /browser-frame-runs/:runId/presses     { frame, fingerprint }: a held write of a `confirm: person` frame, registered
+ *                                               for the person's press; its one-time `pressToken` is answered here only
+ *   POST /browser-frame-runs/:runId/presses/:press/press  { pressToken, fingerprint }: the person's ［申請する］ on the
+ *                                               card (this PC's key; the member's session only — never in AI_ROUTES)
  *   POST /browser-frame-runs/:runId/report      { write, result: done | not_sent | unknown | refused, reason?, created?,
  *                                               checked? }
  *   POST /browser-frame-runs/:runId/confirm     { write, answer: done | not_done }: the person's answer about a write in
@@ -62,6 +67,18 @@ browserFramesRoute.post('/browser-frame-runs/:runId/permit', companyMember, serv
   if (!r.ok) return refusal(c, r)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: r.value })
+})
+
+browserFramesRoute.post('/browser-frame-runs/:runId/presses', companyMember, serviceBody, async (c) => {
+  const r = await browserFrames.registerPress(c.var.member, c.req.param('runId'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  if (!r.ok) return refusal(c, r)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: r.value }, 201)
+})
+
+browserFramesRoute.post('/browser-frame-runs/:runId/presses/:press/press', companyMember, serviceBody, async (c) => {
+  const r = await browserFrames.press(c.var.member, c.req.param('runId'), c.req.param('press'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
 browserFramesRoute.post('/browser-frame-runs/:runId/report', companyMember, serviceBody, (c) => {
