@@ -359,7 +359,7 @@ export function jobSlotText(slot: string): string {
 }
 
 const RETRY_BLOCK_WORDS: Record<string, string> = {
-  NOT_RETRYABLE: 'この回は「もう一度」できません（人が確かめる回と、期限切れの回だけです）',
+  NOT_RETRYABLE: 'この回は「もう一度」できません（できるのは人が確かめる回と期限切れの回です。業務プラグインの時刻で動く手順は、次の回で動きます）',
   NOT_LATEST: 'このあとの回がもう来ているため、この回は「もう一度」できません',
   JOB_PAUSED: '仕事が止まっています。再開してから押してください',
   JOB_STOPPED: '「定期の仕事をすべて止める」が入っています',

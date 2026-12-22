@@ -16,11 +16,16 @@
  */
 import {
   offeringOnly,
+  shownRulesOnly,
   shownUniqueOnly,
   BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
+
+/** A refusal passed on to a screen as the server passes it (records-tools.ts): rules and duplicates told only of the fields handed. */
+const shownOnly = <B extends { error: string; code?: string } & Record<string, unknown>>(ctx: { world: World }, body: B, type: string | null, shows: ((field: string) => boolean) | null) =>
+  shownUniqueOnly(shownRulesOnly(body, type !== null ? ctx.world.types.get(type)?.rules : undefined, shows), shows)
 
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
@@ -113,6 +118,13 @@ async function confirmAt(ctx: GateContext, computed: unknown): Promise<Refusal |
   }
 }
 
+/** A write's answer to a screen: the one refusal for what is not its; else only the id, the state and the version. */
+function outsideWriteAnswer(_ctx: unknown, r: Outcome<unknown>): Answer {
+  if (!r.ok) return ['NOT_VIA', 'OPERATION_NOT_FOUND', 'OPERATION_RECORD_NOT_FOUND', 'RECORD_NOT_FOUND'].includes(String(r.body.code)) ? refused() : r
+  const v = r.value as { operation: { id: string; state: string; undoable: boolean } | null; record: { id: string; version: number } | null }
+  return { ok: true, value: { status: 200, value: { operation: v.operation && { id: v.operation.id, state: v.operation.state, undoable: v.operation.undoable }, record: v.record && { id: v.record.id, version: v.record.version } } } }
+}
+
 const GATE: Record<PluginBridgeOp, Handler> = {
   'records.query': (ctx, a) => {
     if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => !QUERY_KEYS.has(k))) return refused()
@@ -153,7 +165,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const fresh = recordOf(ctx, detail.record.id)
     if (!fresh) return refused()
     // A duplicate is told only of the fields the screen is handed, never naming the record already there.
-    if (!r.ok) return { ...r, body: shownUniqueOnly(r.body, showsOf(ctx.fieldsOf(fresh.record.type))) }
+    if (!r.ok) return { ...r, body: shownOnly(ctx, r.body, fresh.record.type, showsOf(ctx.fieldsOf(fresh.record.type))) }
     const fields = ctx.fieldsOf(fresh.record.type)
     const v = r.value as { entry?: { changes?: Array<{ field: string }> } }
     const entry = v.entry && Array.isArray(v.entry.changes)
@@ -171,10 +183,12 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (!use || !reaches(use, { from: 'plugin', by: 'person' })) return refused()
     let target: string | null = null
     let shows: ((field: string) => boolean) | null = ctx.narrowed ? () => false : null
+    let about: string | null = null
     if (recordId !== null && recordId !== undefined) {
       const detail = recordOf(ctx, recordId)
       if (!detail) return refused()
       target = detail.record.id
+      about = detail.record.type
       shows = showsOf(ctx.fieldsOf(detail.record.type))
       // A change of a field the screen is not handed is refused before anything (door.ts: its answers would tell the value).
       const asked = isObj(input) ? input.fields : undefined
@@ -183,7 +197,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     }
     const r = await ctx.world.requestApproval(ctx.member, ctx.actor, ctx.pluginId, target, operation, input ?? {})
     if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
-    if (!r.ok) return { ...r, body: shownUniqueOnly(r.body, shows) }
+    if (!r.ok) return { ...r, body: shownOnly(ctx, r.body, about, shows) }
     const made = r.value as { approval?: { id?: unknown } }
     if (!made.approval || typeof made.approval.id !== 'string') return refused()
     const card = await ctx.world.approvalCard(ctx.member, made.approval.id)
@@ -191,6 +205,24 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     // `hands.bridge` written: the card is the core's to show; the screen gets its id only.
     if (ctx.narrowed) return { ok: true, value: { status: 202, value: { ...made, approval: { id: made.approval.id } } } }
     return { ok: true, value: { status: 202, value: { ...made, approval: card.value.approval } } }
+  },
+  // Bridge 4's 「その場で直す」 and ［元に戻す］: as door.ts answers them (records-tools.ts `outside-write`).
+  'records.correct': async (ctx, a) => {
+    const { recordId, operation, expectedVersion, fields } = a
+    if (typeof operation !== 'string' || !Number.isInteger(expectedVersion) || !isObj(fields) || Object.keys(a).some(k => !['recordId', 'operation', 'expectedVersion', 'fields'].includes(k))) return refused()
+    // The operation's `via` is the core's run to check (NOT_VIA: the one refusal), as door.ts leaves it.
+    const detail = recordOf(ctx, recordId)
+    if (!detail) return refused()
+    const handed = ctx.fieldsOf(detail.record.type)
+    if (handed !== null && !Object.keys(fields).every(f => handed.has(f))) return refused()
+    return outsideWriteAnswer(ctx, await ctx.world.runUpdate(ctx.member, ctx.actor, ctx.pluginId, detail.record.id, operation, { expectedVersion, fields }))
+  },
+  'records.undo': async (ctx, a) => {
+    if (typeof a.operationId !== 'string' || Object.keys(a).some(k => !['recordId', 'operationId'].includes(k))) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const handed = ctx.fieldsOf(detail.record.type)
+    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: f => handed === null || handed.has(f) }))
   },
   // Bridge 2's ops: as door.ts answers them, over the sample.
   'records.count': (ctx, a) => {
@@ -228,6 +260,49 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (Object.keys(a).length > 0) return refused()
     const roles = Object.keys(ctx.world.manifest.roles).filter(r => ctx.world.holdsRole(ctx.member.companyId, ctx.pluginId, r, ctx.member.userId))
     return { ok: true, value: { status: 200, value: { roles } } }
+  },
+  // Bridge 4's ops: as records-tools.ts answers them, over the sample.
+  'records.linked': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const seen = new Set<string>()
+    const items: Array<{ id: string; kind: string; kindLabel: string; title: string; at: string; state: string | null; stateLabel: string | null }> = []
+    for (const l of detail.links) {
+      const r = l.record
+      if (!r || seen.has(r.id) || !ctx.pluginTypes.has(r.type)) continue
+      seen.add(r.id)
+      const def = ctx.world.typeOf(ctx.member, r.type)
+      if (!def) continue
+      items.push({ id: r.id, kind: r.type, kindLabel: def.label, title: r.title, at: r.updatedAt, state: r.state, stateLabel: r.state !== null ? own(def.stateLabels ?? {}, r.state) ?? null : null })
+    }
+    items.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0))
+    return { ok: true, value: { status: 200, value: { items, more: (detail as { linksMore?: true }).linksMore === true } } }
+  },
+  'me.person': (ctx, a) => {
+    if (Object.keys(a).length > 0) return refused()
+    const { userId } = ctx.member
+    return { ok: true, value: { status: 200, value: { id: userId, name: own(ctx.world.names(ctx.member, [userId]), userId) ?? '' } } }
+  },
+  'approvals.status': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const lines = ctx.world.approvalsOn(ctx.member, ctx.pluginId, Object.keys(ctx.world.manifest.uses?.operations ?? {}), detail.record.id)
+    // Each declared role's holders who read the record now (records-tools.ts `approvals`).
+    const holders = Object.fromEntries(Object.keys(ctx.world.manifest.roles).map(role => [role, [...new Set(ctx.world.data.roles?.[role] ?? [])].sort().filter(userId => {
+      const as = ctx.world.memberOf(userId)
+      return !!as && recordOf({ ...ctx, member: as }, detail.record.id) !== null
+    })]))
+    const names = ctx.world.names(ctx.member, [...new Set([...lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]), ...Object.values(holders).flat()])])
+    const named = (ids: readonly string[]) => ids.flatMap(id => (own(names, id) !== undefined ? [names[id]] : []))
+    const approvals = lines.map(l => ({
+      id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
+      input: ctx.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
+      waitingFor: named(l.waitingFor),
+      ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!ctx.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
+    }))
+    return { ok: true, value: { status: 200, value: { approvers: Object.fromEntries(Object.entries(holders).map(([role, ids]) => [role, named(ids)])), approvals } } }
   },
   // A 業務の関数 on the caller's values (door.ts `compute`): a table answers; a function is not the server's to run yet.
   'compute.run': async (ctx, a) => {
@@ -276,7 +351,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const stop = await confirmAt(ctx, computed)
     if (stop) return stop
     const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
-    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownUniqueOnly(offeringOnly(made.body, declared.fields), showsOf(ctx.fieldsOf(a.type))) }
+    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownOnly(ctx, offeringOnly(made.body, declared.fields), a.type, showsOf(ctx.fieldsOf(a.type))) }
     const fresh = recordOf(ctx, id)
     return fresh ? { ok: true, value: { status: 200, value: { record: handed(fresh.record, ctx.fieldsOf(a.type)) } } } : refused()
   },
@@ -344,6 +419,11 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
       return envelope.id === null ? null : { id: envelope.id, ok: false, error: { code: envelope.code, message: envelope.message } }
     }
     const c = envelope.call
+    // A document is read on the person's PC (`documents.read`): the preview has none, so it is refused.
+    if (c.to === 'documents') {
+      log.push({ at, op: c.op, ok: false, code: 'NOT_AVAILABLE' })
+      return { id: envelope.id, ok: false, error: { code: 'NOT_AVAILABLE', message: '下見では文書を読めません。アプリで確かめてください。' } }
+    }
     if (c.to === 'app') {
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }

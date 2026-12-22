@@ -7,6 +7,7 @@
  */
 import { acbToExternal, type AcbValue, type CreateContentSlot, type PluginOperation } from '../../../shared/core/plugins'
 import { notOnCreate } from '../../../shared/core/record-values'
+import { RECORD_ID_RE } from '../../../shared/core/records'
 import { isObj, type OperationActor } from './plugin-operation-common'
 import { refuse, type Outcome } from '../outcome'
 import type { OperationWrite } from '../plugin-operation-checks'
@@ -69,6 +70,16 @@ export function newRecordWrite(plugin: ActivePlugin, op: PluginOperation, input:
     object: op.object, recordId: null, asked: input.fields, written: input.properties, by,
     gives: f => Object.prototype.hasOwnProperty.call(mapped, f) && mapped[f].write && !type?.fields[f]?.onCreate,
   }
+}
+
+/**
+ * The meeting a change rests on (「元の会議」): `basis.meetingId`, the word an approval request and the AI's tool already
+ * use (bodies have carried it, unused, before it was kept: never refused for it). Anything but a record id: none. The
+ * writer keeps it only where the actor may name it (record-engine/evidence.ts `meetingMaterial`).
+ */
+export function basisOf(b: Record<string, unknown>): string | null {
+  const id = isObj(b.basis) ? b.basis.meetingId : undefined
+  return typeof id === 'string' && RECORD_ID_RE.test(id) ? id : null
 }
 
 /** Note / reason of a body (people may leave it out; the AI must give it for a decision). */

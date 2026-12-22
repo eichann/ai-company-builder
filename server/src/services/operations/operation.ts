@@ -44,7 +44,7 @@ export type PressSurface = typeof PRESS_SURFACES[number]
  * for the screen, a pure computation, an outside search) is one more name here and its tools in `ToolsOf` — no
  * existing operation or entrance is rewritten, and the door's tool builders fail to compile until they hand it.
  */
-export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute'] as const
+export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute', 'outside-write'] as const
 export type OperationKind = typeof OPERATION_KINDS[number]
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
@@ -66,6 +66,53 @@ export interface ReadTools {
   roles(): Outcome<{ roles: string[] }>
   /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
   madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
+  /**
+   * The headings of what is linked to a record of the scope the caller reads now — each a record they read now, as the
+   * core shows it (no files); with `hands.bridge` written, only those of a handed type. Never a field: the content
+   * opens in ACB.
+   */
+  linked(recordId: string): Outcome<{ items: LinkedHeading[]; more: boolean }>
+}
+// The approval requests (services/approvals.ts), reached through the records grant: never an approve or a send.
+export interface ApprovalReadTools {
+  /**
+   * The approval requests of the plugin's operations about a record of the scope, each one the caller may read (the
+   * core's card rule): who it waits for by name, how it ended — and, unless `hands.bridge` is written, the fields and
+   * the values asked (never the values before) and the approver's words. `approvers`: for each role the plugin
+   * declares, the names of its holders (for this record) who read the record now.
+   */
+  onRecord(recordId: string): Outcome<{ approvals: ApprovalStatusLine[]; approvers: Record<string, string[]> }>
+}
+// The company's people (the members): only the caller's own.
+export interface PeopleReadTools {
+  /** Who is calling: their own id and name. */
+  me(): Outcome<{ id: string; name: string }>
+}
+/** One linked record as a heading: what it is, its title, when it last changed, its state. */
+export interface LinkedHeading {
+  id: string
+  /** The record's type, for the screen's own choices; people read `kindLabel`. */
+  kind: string
+  kindLabel: string
+  title: string
+  at: string
+  state: string | null
+  stateLabel: string | null
+}
+/** One approval request about a record, as a plugin's screen is told of it. */
+export interface ApprovalStatusLine {
+  id: string
+  operation: string
+  state: string
+  askedAt: string
+  /** The fields asked and the values asked (null with `hands.bridge` written: the card is the core's to show). */
+  input: { fields: Record<string, string | number | boolean | null> } | null
+  /** While pending: the names of those who may approve it now. */
+  waitingFor: string[]
+  /** Once decided: who decided and when; `note` their words (not with `hands.bridge` written). */
+  byName?: string
+  at?: string
+  note?: string
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
@@ -76,6 +123,22 @@ export interface DeclaredActionTools {
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */
   request(recordId: string | null, operation: string, input: Record<string, unknown>, computed?: unknown): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
+}
+
+/** A write's answer to a screen: its id and where it stands (never the values before or the card), and the record's version. */
+export interface OutsideWriteAnswer {
+  operation: { id: string; state: string; undoable: boolean } | null
+  record: { id: string; version: number } | null
+}
+export interface OutsideWriteTools {
+  /**
+   * 「その場で直す」: the plugin's update operation (its `via` reaches the screen) on fields the screen is handed, at the
+   * version it saw, run now only when every field is automatic (else `APPROVAL_REQUIRED`: ask with `approvals.request`);
+   * written outside first, then in ACB (the core's typed operation, every check of a person's run).
+   */
+  correct(recordId: string, operation: string, body: { expectedVersion: number; fields: Record<string, unknown> }): Promise<Outcome<OutsideWriteAnswer>>
+  /** ［元に戻す］: an applied change of `correct` on this record, only while it is the record's last change (else `CHANGED_SINCE`). */
+  undo(recordId: string, operationId: string): Promise<Outcome<OutsideWriteAnswer>>
 }
 
 export interface ComputeTools {
@@ -139,9 +202,13 @@ export interface MailReadTools {
  * service) is one more key here and one tool builder in the door.
  */
 export interface ToolsOf {
-  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
+  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools; 'outside-write': OutsideWriteTools }
   /** The plugin's 業務の関数, the door's own (it computes; it changes nothing of the records it reads). */
   compute: { compute: ComputeTools }
+  /** How a record's approval requests stand, within the records grant. */
+  approvals: { read: ApprovalReadTools }
+  /** The caller as a member of the company. */
+  people: { read: PeopleReadTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
   /** A business plugin's person steps as runs (runs-tools.ts), on the records grant. */
   runs: { read: RunReadTools; 'declared-action': RunStartTools }

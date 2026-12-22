@@ -1,4 +1,4 @@
-import { JOB_SET_WATCH_SCHEMA, isSetTrigger, parseJobDefinition, jobSetFeedbackFits, knownJobDefinition, occurrenceTaskId, type JobDefinition, type JobOccurrenceState, type JobSetFeedbackKind, type JobPauseReason, type JobPlacement, type JobRetryBlock, type JobState, type JobTrigger } from '../../shared/core/jobs'
+import { JOB_SET_WATCH_SCHEMA, isSetTrigger, jobSetFeedbackFits, knownJobDefinition, occurrenceTaskId, type JobDefinition, type JobOccurrenceState, type JobSetFeedbackKind, type JobPauseReason, type JobPlacement, type JobRetryBlock, type JobState, type JobTrigger } from '../../shared/core/jobs'
 import type { JobSetReportView, JobWaiting } from '../../shared/types/jobs'
 
 /**
@@ -25,13 +25,11 @@ import type { JobSetReportView, JobWaiting } from '../../shared/types/jobs'
 export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6, 7]
 
 /**
- * A definition this app shows: a shape the core knows and this app announces; anything else is shown as hidden. A set watch
- * (schema 5, 4b-4 PR6) is read by its trigger's kind — the core's `knownJobDefinition` answers time and record triggers only
- * — and only once this app announces 5: its 受け取る words are here since PR6, the announcement is made in the build that
- * runs it (PR5's runner; until then the server answers such a version without its definition, `needsUpdate`).
+ * A definition this app shows: a shape the core knows (`knownJobDefinition`, a set watch's too) and this app announces;
+ * anything else is shown as hidden.
  */
 export function appReadsJobDefinition(d: unknown, schemas: readonly number[] = APP_JOB_SCHEMAS): JobDefinition | null {
-  const known = knownJobDefinition(d) ?? (isSetWatchDefinition(d) && parseJobDefinition(d).ok ? d : null)
+  const known = knownJobDefinition(d)
   return known !== null && schemas.includes(known.schema) ? known : null
 }
 

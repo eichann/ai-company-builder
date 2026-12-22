@@ -53,6 +53,14 @@ const TABLE: Record<PluginBridgeOp, { required: string[]; good: Record<string, u
   'compute.run': { required: ['name'], good: { name: 'f', input: { a: 1 } }, bad: { name: NOT_NAMES, input: NOT_VALUES } },
   'runs.start': { required: ['recordId', 'step', 'requestId'], good: { recordId: ID, step: 'write_proposal', requestId: 'req-00001' }, bad: { recordId: [...NOT_IDS, null], step: NOT_NAMES, requestId: [1, 'short', 'a b c d e'] } },
   'runs.list': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'records.linked': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'me.person': { required: [], good: {}, bad: {} },
+  'approvals.status': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'records.correct': {
+    required: ['recordId', 'operation', 'expectedVersion', 'fields'], good: { recordId: ID, operation: 'update_deal', expectedVersion: 0, fields: { amount: 1, stage: null } },
+    bad: { recordId: [...NOT_IDS, null], operation: NOT_NAMES, expectedVersion: [-1, 1.5, '1', null], fields: [...NOT_MAPS, null, {}, { a: { b: 1 } }, { a: [1] }, { 'A b': 1 }, Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`f${i}`, 1]))] },
+  },
+  'records.undo': { required: ['recordId', 'operationId'], good: { recordId: ID, operationId: 'op-12345678' }, bad: { recordId: [...NOT_IDS, null], operationId: [1, 'short', 'a b c d e', null] } },
 }
 
 function untouched() {

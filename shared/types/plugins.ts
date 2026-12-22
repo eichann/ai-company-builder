@@ -4,6 +4,7 @@
  * versions and history. Owner/admin only (the admin page 「つなぎ先」, P8).
  * No answer ever holds a key value: an install names the key by id.
  */
+import type { JobState } from './jobs'
 import type { PluginWriteState, SendFailureKind } from '../core/send-outcome'
 import type { FieldPolicy, OperationKind, OperationReach, PluginKind, PluginRole, PluginStepProcedurePin, PluginStepStart, UndoKind } from '../core/plugins'
 
@@ -537,3 +538,17 @@ export interface PluginMoneyBatchesView {
     updatedBy: string | null
   }>
 }
+
+/**
+ * A business plugin's step started by a time (`when:`) and who runs it (`GET /plugins/:id/step-jobs`, owner / admin): the
+ * responsible person or null (nobody chosen: it never runs), and its job's state. The state says nothing of whether the
+ * person accepted it (that is on 「定期の仕事」).
+ */
+export interface StepJobView {
+  step: string
+  label: string
+  responsible: string | null
+  jobId: string | null
+  state: JobState | null
+}
+export interface PluginStepJobsView { steps: StepJobView[] }

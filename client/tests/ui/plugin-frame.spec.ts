@@ -88,7 +88,7 @@ test('the port is handed once; only calls on it reach main, the window\'s messag
   await servePlugin(page)
   await openPreview(page, 'plugin-frame')
   const frame = await pluginFrame(page)
-  expect(await frame.evaluate(() => (window as unknown as { __hello: unknown }).__hello)).toEqual({ type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events'] })
+  expect(await frame.evaluate(() => (window as unknown as { __hello: unknown }).__hello)).toEqual({ type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open'] })
 
   await frame.evaluate(() => {
     const port = (window as unknown as { __port: MessagePort }).__port

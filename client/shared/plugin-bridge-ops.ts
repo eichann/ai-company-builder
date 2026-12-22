@@ -30,10 +30,33 @@ export const isRunOp = (op: unknown): boolean => typeof op === 'string' && op.st
  * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
  * which does not know it, and show 「使えません」).
  */
-export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events'] as const
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
-/** The app's own ops, known or not: a later app's `ui.` op is not the server's to answer. */
-export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op === 'screen.context' || op === 'consult.events')
+/** The app's own ops, known or not: a later app's `ui.`, `documents.` or `consult.` op is not the server's to answer. */
+export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op.startsWith('documents.') || op.startsWith('consult.') || op === 'screen.context')
+
+/**
+ * `documents.read` (係 C3): a file the plugin's step made for a record, read on this PC (its content is in the person's
+ * `.personal/`, never on the server). `path` is one the server lists for the record (`records.made_files`); main reads it.
+ */
+export interface BridgeDocumentsReadArgs {
+  recordId: string
+  path: string
+}
+
+/**
+ * `consult.open` (係 C4): open the side consultation about the record with one paragraph of a document `documents.read`
+ * gave, quoted in the composer above the person's own words (nothing is sent; their draft stays). No free text: the app
+ * reads the document again and quotes the paragraph as it is now, only when the version is the one the screen showed.
+ */
+export interface BridgeConsultOpenArgs {
+  recordId: string
+  path: string
+  version: string
+  paragraphId: string
+}
+const DOCUMENT_VERSION_RE = /^[0-9a-f]{32}$/
+const PARAGRAPH_ID_RE = /^[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?$/
 
 /**
  * `screen.context` (run-event contract version 2, #1386): what the screen says it shows now — the record, the names of
@@ -52,15 +75,19 @@ export const SCREEN_CONTEXT_MAX_SELECTED = 50
 export type BridgeUiOpenArgs =
   | { target: 'record'; recordId: string }
   | { target: 'file'; path: string }
-  | { target: 'consultation'; recordId: string }
+  | { target: 'consultation'; recordId: string
+    /** `consult.open` only (never a screen's `ui.open`): the paragraph quoted, with where it is from. */
+    quote?: { source: string; text: string } }
 
-/** A call as read: one for the server (its op's name and arguments not looked into), `ui.open`, or `screen.context`. */
+/** A call as read: one for the server (its op's name and arguments not looked into), a run's, `ui.open`, `screen.context`, or a document's (main reads it). */
 export type BridgeCall =
   | { to: 'server'; op: string; args: Record<string, unknown> }
   | { to: 'runs'; op: string; args: Record<string, unknown> }
   | { to: 'app'; op: 'ui.open'; args: BridgeUiOpenArgs }
   | { to: 'app'; op: 'screen.context'; args: BridgeScreenContext }
   | { to: 'app'; op: 'consult.events'; args: { after: number; version: number } }
+  | { to: 'documents'; op: 'documents.read'; args: BridgeDocumentsReadArgs }
+  | { to: 'app'; op: 'consult.open'; args: BridgeConsultOpenArgs }
 
 /** What a call answers (main → renderer → frame, with the frame's `id` added). */
 export type PluginBridgeAnswer =
@@ -165,6 +192,22 @@ export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> 
   if (op === 'consult.events') {
     const ce = readConsultEventsArgs(a)
     return ce ? { ok: true, value: { to: 'app', op, args: ce } } : { ok: false, error: 'after, version' }
+  }
+  if (op === 'consult.open') {
+    const extra = extraKeys(a, ['recordId', 'path', 'version', 'paragraphId'])
+    if (extra) return { ok: false, error: extra }
+    if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
+    if (!isCompanyPath(a.path)) return { ok: false, error: 'path' }
+    if (typeof a.version !== 'string' || !DOCUMENT_VERSION_RE.test(a.version)) return { ok: false, error: 'version' }
+    if (typeof a.paragraphId !== 'string' || !PARAGRAPH_ID_RE.test(a.paragraphId)) return { ok: false, error: 'paragraphId' }
+    return { ok: true, value: { to: 'app', op, args: { recordId: a.recordId, path: a.path, version: a.version, paragraphId: a.paragraphId } } }
+  }
+  if (op === 'documents.read') {
+    const extra = extraKeys(a, ['recordId', 'path'])
+    if (extra) return { ok: false, error: extra }
+    if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
+    if (!isCompanyPath(a.path)) return { ok: false, error: 'path' }
+    return { ok: true, value: { to: 'documents', op, args: { recordId: a.recordId, path: a.path } } }
   }
   if (op === 'screen.context') {
     const sc = parseScreenContext(a)

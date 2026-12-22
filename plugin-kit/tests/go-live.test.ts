@@ -55,3 +55,14 @@ test('a deletion by a fixed method override needs 「消してよい」 too', ()
   assert.ok(r.ok, r.ok ? '' : r.problems.join())
   assert.ok(whats(r).some(l => /ringi\.acme-corp\.co\.jp：「消してよい」/.test(l)))
 })
+
+test('a step started by a time: an owner or an admin names who runs it, and that person accepts it (else it never runs)', () => {
+  const timed = MANIFEST.replace('steps:\n', 'steps:\n  morning_check:\n    label: 朝の確かめ\n    when: { every: day, at: "08:00" }\n    start: ai_turn\n    procedure: { default: steps/reflect-meeting.md, overridable: false }\n    tools: [records]\n    actions: []\n    creates: []\n')
+  const r = goLiveList(timed, [])
+  assert.ok(r.ok, r.ok ? '' : r.problems.join())
+  const lines = whats(r)
+  assert.ok(lines.some(l => /^オーナーか管理者\|「プラグイン」の.*時刻で動く手順「朝の確かめ」（毎日 08:00）を動かす人を1人選びます/.test(l)), lines.join('\n'))
+  assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「定期の仕事」で手順「朝の確かめ」を受け取ります/.test(l)))
+  // A step started by a record's state needs neither.
+  assert.equal(whats(goLiveList(MANIFEST, [])).some(l => /定期の仕事|時刻で動く手順/.test(l)), false)
+})

@@ -28,6 +28,7 @@ export const REFERENCE_MEANINGS = {
     upgrade: '途中の仕事を、この版に移してよい状態',
     hands: '画面に渡す型と欄、画面から作れる記録',
     compute: '業務の関数。決まったルールで答えを出す（画面から compute.run で呼ぶ）',
+    sheets: '会社の表に写す型と欄。管理者が認めた表の ACB 専用タブに、記録の今の値を写す',
   },
   role: { label: '画面に出す役割の名前', description: 'どんな人が持つか' },
   hands: {
@@ -44,7 +45,7 @@ export const REFERENCE_MEANINGS = {
   },
   ui: {
     bridge: '橋の版。2 で件数・合計・名前・役割・作成、3 で業務の関数が使える',
-    app: '画面が要るアプリの版（整数）。まだ書かない（書くと、今のアプリは画面を出さない）',
+    app: '画面が要るアプリの側の版（1 からの整数）。書かなければ 1 なので、1 は書かない。runs.* を使う画面は 2。その版より古いアプリには画面が出ない',
     tab: '左に出るタブの画面',
     record_sections: '記録を開いたときに中に出る画面',
     file_actions: 'ファイルの右クリックに出る項目',
@@ -82,6 +83,7 @@ export const REFERENCE_MEANINGS = {
   compute_table: { rows: '上から順に見て、条件が全部当たる最初の行が答え', otherwise: 'どの行にも当たらないときの答え。必ず書く' },
   compute_row: { when: '条件。input の名前: 値、または { gt: 15 } のような比べ方', then: '答え。output を全部書く', note: 'この行の理由（読む人のため）' },
   compute_when: { eq: '同じ', ne: '同じでない', gt: 'より大きい', gte: '以上', lt: 'より小さい', lte: '以下', in: '並びのどれか' },
+  sheet: { label: '管理者の画面に出す表の名前', type: '写す記録の型（このプラグインの型）', fields: '写す欄。文字・数・日付・選択の欄だけ。番号と名前の列は ACB が先頭に足す' },
   object: { record_type: 'この対象から作る記録の型。記録にしないなら {}' },
   operation: {
     who: 'だれが頼めるか。人の欄か viewer / ai / dept_manager / admin か role:<役割>',
