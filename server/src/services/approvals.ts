@@ -100,7 +100,8 @@ const NO_KINDS: ApprovalKinds = { skillShare: false }
 export const SKILL_ASK_NEEDS_APP = { code: 'SKILL_ASK_NEEDS_APP', error: 'この Skill のお願いは、アプリを新しくしてから「承認して置く」で承認してください。' }
 export const SKILL_ASK_SUPERSEDED = { code: 'SKILL_ASK_SUPERSEDED', error: 'この Skill には、あとから頼まれた別の中身が承認されています。この中身は置きません。' }
 /** An OK request is for an action alone: no files, decision or OK statement of its own (they wait on more than the write). */
-export const OK_REQUEST_PLAIN = { code: 'OK_REQUEST_PLAIN', error: 'OK のお願いには、ファイルや判断の材料は付けられません。値の変更だけでお願いしてください。' }
+export const OK_REQUEST_PLAIN = { code: 'OK_REQUEST_PLAIN', error: 'OK のお願いには、ファイル・つながり・判断の材料は付けられません。値の変更だけでお願いしてください。' }
+export const OK_REQUEST_PRIVATE = { code: 'OK_REQUEST_PRIVATE', error: '見られる人を決めた記録では、OK をお願いできません。見られる人の中で相談してください。' }
 export const OK_REQUEST_STALE = { code: 'APPROVAL_STALE', error: 'お願いした後に記録や決まりが変わったため、このお願いでは変えていません。もう一度お願いしてください。' }
 export const OK_NOT_NEEDED = { code: 'OK_NOT_NEEDED', error: 'この変更に OK は要りません。そのまま変えられます。' }
 export const SKILL_ASK_PLACED = { code: 'SKILL_ASK_PLACED', error: 'この Skill はもう置いてあります。' }
@@ -173,7 +174,7 @@ export interface ApprovalDeps {
    */
   actions?: {
     plan(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<PlannedAction>>
-    act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held: HeldInWrite<Refusal>, approved: { okGiven: ReadonlySet<string> }): Promise<Outcome<unknown>>
+    act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held: HeldInWrite<Refusal>, approved: { okGiven: ReadonlySet<string>; changes: RecordActionApprovalPayload['changes'] }): Promise<Outcome<unknown>>
   }
   /** The business plugin that owns an ACB type (null: none). */
   typeOwner?: (companyId: string, type: string) => string | null
@@ -829,7 +830,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       if (actor.kind !== 'human' || !actor.via || actor.via.plugin !== pluginId) return refuse('forbidden', 'ここからは OK をお願いできません', { code: 'NOT_VIA' })
       const b = isObj(body) ? body : null
       // Only what the request can fix: nothing that waits on files or carries a statement of its own.
-      if (!b || b.attachments !== undefined || (b.decision ?? null) !== null || (b.ok ?? null) !== null) return refuse('bad-request', OK_REQUEST_PLAIN.error, { code: OK_REQUEST_PLAIN.code })
+      if (!b || b.attachments !== undefined || b.links !== undefined || (b.decision ?? null) !== null || (b.ok ?? null) !== null) return refuse('bad-request', OK_REQUEST_PLAIN.error, { code: OK_REQUEST_PLAIN.code })
       const planned = await actions.plan(member, actor, recordId, action, body)
       if (!planned.ok) return planned
       const p = planned.value
@@ -841,6 +842,9 @@ export function createApprovalService(deps: ApprovalDeps) {
       const def = currentTypes(handle.records).get(p.type)?.definition
       const row = handle.records.byIds([recordId])[0]
       if (!def || !row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      // An owner-only or members-only record: nobody off its list may see even that a request exists, and an approver
+      // is chosen from folder readers — so none is filed (records.md "Members-only records").
+      if (row.personalOwner !== null || row.members !== null) return refuse('conflict', OK_REQUEST_PRIVATE.error, { code: OK_REQUEST_PRIVATE.code })
       const needed = p.okNeeded
       if (needed.length === 0) return refuse('conflict', OK_NOT_NEEDED.error, { code: OK_NOT_NEEDED.code })
       // Whatever else the write breaks is told now, as the write itself would (those are filled first; an OK never covers them).
@@ -1386,6 +1390,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       return !!again && approvalNext(again.state, 'approve').ok && standing({ ...member, role: r }, again).ok && readsNow({ ...member, role: r }, handle, payload.record.id)
     }
     let lost = false
+    let kept = false
     const held: HeldInWrite<Refusal> = {
       check: () => {
         if (!asAsked()) return refuse('conflict', OK_REQUEST_STALE.error, { code: 'APPROVAL_STALE' })
@@ -1400,17 +1405,20 @@ export function createApprovalService(deps: ApprovalDeps) {
         }) : null
         // Someone else settled it first: the action is rolled back with it (one request, one write).
         if (!t?.ok) { lost = true; throw new Error('approval-lost') }
+        kept = true
       },
     }
     let r: Outcome<unknown>
     try {
       r = await actions.act(requester, actor, payload.record.id, payload.action, { expectedVersion: payload.record.version, args: payload.args, note: payload.note }, held,
-        { okGiven: new Set(payload.rules.map(x => x.rule)) })
+        { okGiven: new Set(payload.rules.map(x => x.rule)), changes: payload.changes })
     } catch (err) {
       if (lost) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING' })
       throw err
     }
-    if (!r.ok) {
+    // Approved and written together (the request's mark is the write's last step): only the answer for the asker failed
+    // (they no longer read it) — the approver is told it is approved.
+    if (!r.ok && !kept) {
       const code = typeof r.body.code === 'string' ? r.body.code : ''
       // What was asked is no longer what is there (a write meanwhile, a rule the OK no longer covers): used up as stale.
       if (code === 'APPROVAL_STALE' || code === 'VERSION_CONFLICT' || code === RULE_NOT_MET) return stale()

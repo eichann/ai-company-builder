@@ -183,7 +183,14 @@ export interface PlannedAct {
 /** An approved OK request's write (services/approvals.ts, the one caller): the rules whose OK it carries. */
 export interface ApprovedWrite {
   okGiven: ReadonlySet<string>
+  /** The changes the approver saw: the write must make exactly these (a default worked out again, a value moved). */
+  changes: ReadonlyArray<{ field: string; before: unknown; after: unknown }>
 }
+
+const changesKey = (cs: ReadonlyArray<{ field: string; before: unknown; after: unknown }>) =>
+  JSON.stringify(cs.map(c => [c.field, c.before ?? null, c.after ?? null]))
+const sameChanges = (a: ReadonlyArray<{ field: string; before: unknown; after: unknown }>, b: ReadonlyArray<{ field: string; before: unknown; after: unknown }>) =>
+  changesKey(a) === changesKey(b)
 
 interface PreparedAct extends PreparedWrite<ActAnswer> {
   /** What it would write (`rest` asked only by `planAct`: it reads the type's unique keys). */
@@ -318,7 +325,7 @@ export function acting(ctx: EngineContext) {
       if (!prepared.ok) return prepared
       const p = prepared.value
       // An approved write is exactly what was asked: one that changes nothing, or waits on files, is no longer that.
-      if (approved && (p.unchanged || !p.planned || p.planned.waits)) return conflict(VERSION_CONFLICT_TEXT, 'APPROVAL_STALE')
+      if (approved && (p.unchanged || !p.planned || p.planned.waits || !sameChanges(p.planned.changes, approved.changes))) return conflict(VERSION_CONFLICT_TEXT, 'APPROVAL_STALE')
       // Nothing changes: nothing is written, so nothing is held either.
       if (p.unchanged) return ok(p.unchanged)
       let written: boolean | Refusal

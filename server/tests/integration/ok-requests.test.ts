@@ -215,4 +215,17 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
     expect((await approve(manager, id)).ok).toBe(false)
     expect(stateOf(deal)).toEqual(before)
   })
+
+  it('only value changes are asked: links are refused, and so is a record only its owner sees (nobody else may see a request)', async () => {
+    const deal = makeDeal('つながりを付ける案件')
+    const v = stateOf(deal).version
+    expect(await bridge(seller, 'records.request_ok', { recordId: deal, action: 'set_discount', input: { expectedVersion: v, args: { discount: 20 }, links: { customer: [] } } }))
+      .toMatchObject({ ok: false, body: { code: 'OK_REQUEST_PLAIN' } })
+    // Owner-only (as a place change would leave it): set directly, a deal cannot be made one.
+    const id = makeDeal('自分だけの案件')
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(seller.userId, CO, id)
+    expect(await bridge(seller, 'records.request_ok', { recordId: id, action: 'set_discount', input: { expectedVersion: stateOf(id).version, args: { discount: 20 } } }))
+      .toMatchObject({ ok: false, body: { code: 'OK_REQUEST_PRIVATE' } })
+    expect(db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval' AND title LIKE '%自分だけ%'").get(CO).n).toBe(0)
+  })
 })
