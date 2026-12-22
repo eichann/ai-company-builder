@@ -100,6 +100,8 @@ function noticeOf(i: NotificationItem): NotificationItem | null {
   const out: NotificationItem = { ...i }
   delete out.desktop
   delete out.aiChange
+  delete out.aiTurnOver
+  if (i.aiTurnOver === true) out.aiTurnOver = true
   if (typeof d === 'object' && d !== null && typeof d.title === 'string' && typeof d.body === 'string') {
     out.desktop = { title: d.title.slice(0, 200), body: d.body.slice(0, 200) }
   }

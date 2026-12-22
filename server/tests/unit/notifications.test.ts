@@ -812,3 +812,40 @@ describe('ai_started is a company type’s, not a core type’s', () => {
     expect(startsAiTurn(task.definition, 'todo', 'preparing')).toBe(false)
   })
 })
+
+describe('an AI turn that ended with nothing changed (ai_started)', () => {
+  const AI_ACTOR = { kind: 'ai' as const, source: 'claude-code' }
+  const DEAL = `---
+label: 案件
+version: 1
+storage: server
+fields:
+  assignee: { label: 担当, kind: person, source: server }
+  amount:   { label: 金額, kind: number, source: server }
+states: [open, after_meeting]
+initial: open
+actions:
+  meeting_held: { label: 商談のあとを反映する, from: [open], to: after_meeting, who: [assignee, ai] }
+  finish: { label: 反映を終える, from: [after_meeting], to: open, who: [ai] }
+---
+`
+  it('reads 「読みました。直す所はありませんでした」 once the turn is over, sent as read and not counted; while it runs it is the start', async () => {
+    const parsed = parseTypeFile('deal', DEAL)
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'plugin', commitSha: null, createdAt: TS })
+    const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice' } })).record
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 1 }))
+    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ read: false, text: 'AI が「みなと商事」の「商談のあとを反映する」を始めました' }])
+    const unreadBefore = list('u-alice').unread
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 2 }))
+    const [over] = ofKind('u-alice', 'ai_started')
+    expect(over).toMatchObject({ read: true, aiTurnOver: true, text: 'AI が「みなと商事」を読みました。直す所はありませんでした' })
+    expect(list('u-alice').unread).toBe(unreadBefore - 1)
+    // A turn in which the AI changed the record keeps its start (the changes carry the row).
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 3 }))
+    const second = ofKind('u-alice', 'ai_started').find(n => n.version === 4)!
+    conn.prepare("INSERT INTO notifications (company_id, id, user_id, kind, record_id, record_version, action, dedupe_key, created_at) VALUES ('a', 'n-change', 'u-alice', 'ai_changed', ?, 5, 'update_deal', 'ai_changed:op-x', ?)").run(d.id, TS)
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 4 }))
+    expect(ofKind('u-alice', 'ai_started').find(n => n.id === second.id)).toMatchObject({ read: false })
+  })
+})

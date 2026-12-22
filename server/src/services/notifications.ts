@@ -439,6 +439,28 @@ export function aiStartedOf(userId: string, change: RecordChange, def: TypeDefin
   return entry.actorKind === 'ai' && def !== undefined && startsAiTurn(def, entry.fromState, entry.toState) && str(fields.assignee) === userId
 }
 
+/**
+ * The member's unread `ai_started` notices whose AI turn is over (a later entry of the record left that state — the
+ * run's end) with no `ai_changed` of the record for them in between: nothing to look at. One ledger read per such record.
+ */
+export function aiStartsWithNothingChanged(handle: CompanyData, rows: readonly NotificationRow[]): Set<string> {
+  const over = new Set<string>()
+  const starts = rows.filter(r => r.kind === 'ai_started' && r.readAt === null)
+  if (starts.length === 0) return over
+  const ledgers = new Map<string, LedgerEntry[]>()
+  for (const r of starts) {
+    const ledger = ledgers.get(r.recordId) ?? handle.records.ledger(r.recordId)
+    ledgers.set(r.recordId, ledger)
+    const start = ledger.find(e => e.version === r.recordVersion)
+    if (!start || start.toState === null) continue
+    const end = ledger.find(e => e.version > r.recordVersion && e.fromState === start.toState && e.toState !== start.toState)
+    if (!end) continue
+    const changed = rows.some(c => c.kind === 'ai_changed' && c.recordId === r.recordId && c.recordVersion > r.recordVersion && c.recordVersion <= end.version)
+    if (!changed) over.add(r.id)
+  }
+  return over
+}
+
 /** A value as the member reads it in a notice: a choice by its label, cut short. */
 function shownValue(v: LedgerValue | undefined, labels: Record<string, string> | undefined): string {
   if (v === null || v === undefined || v === '') return '（なし）'
@@ -1108,6 +1130,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         }
         return declined.get(r.id) ?? null
       }
+      // 「AI が…を始めました」 whose turn is over with nothing changed (no `ai_changed` of it for this member since): read
+      // as 「読みました。直す所はありませんでした」 and looked at — built when read, nothing stored, not counted as unread.
+      const aiStartsOver = aiStartsWithNothingChanged(handle, rows)
       const visible = rows.filter(r => {
         if (r.kind === 'job_set_declined') return r.recordId === '' && setDeclined(r) !== null
         if (r.kind === 'job_chain_stopped') return r.recordId === '' && chainStopped(r) !== null
@@ -1248,6 +1273,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           }
         }
         // The AI's automatic change: the operation for ［元に戻す］, and whether it was written back already.
+        if (r.kind === 'ai_started' && aiStartsOver.has(r.id)) {
+          return {
+            id: r.id, kind: r.kind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title, version: r.recordVersion,
+            text: `AI が「${rec.title}」を読みました。直す所はありませんでした`, createdAt: r.createdAt, read: true, aiTurnOver: true,
+          }
+        }
         let aiChange: NotificationItem['aiChange']
         if (r.kind === 'ai_changed') {
           const op = handle.plugins.operation(r.dedupeKey?.slice('ai_changed:'.length) ?? '')
@@ -1266,7 +1297,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           ...(aiChange ? { aiChange } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final) }),
         }
       })
-      return ok({ available: true, unread: visible.filter(r => r.readAt === null).length, items })
+      return ok({ available: true, unread: visible.filter(r => r.readAt === null && !aiStartsOver.has(r.id)).length, items })
     },
 
     /**

@@ -376,3 +376,10 @@ test('the AI-change summary steps aside: a newer other notice, a change written 
   // No place known: the count alone.
   assert.equal(inboxView(state([], [change({})])).news[0].line, '1か所直しました')
 })
+
+test('an AI turn that ended with nothing changed is a looked-at row saying so, never 新着 nor counted', () => {
+  const over = notice('ai_started', 'deal-3', AFTER, true, { aiTurnOver: true, text: 'AI が「deal-3」を読みました。直す所はありませんでした' })
+  const v = inboxView(state([], [over]))
+  assert.deepEqual(v.seen.map(r => [r.key, r.badge.word, r.line]), [['record:deal-3', '読みました', over.text]])
+  assert.equal(v.counts.news, 0)
+})

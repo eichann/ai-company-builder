@@ -282,6 +282,11 @@ export interface NotificationItem {
    * `ai_changed` only: the plugin operation the AI ran, for ［元に戻す］ (the operation's undo through the
    * member's session; the server re-checks everything). `undone`: it was written back already.
    */
+  /**
+   * `ai_started` only: the AI's turn is over and it changed nothing (「読みました。直す所はありませんでした」); sent as read.
+   * An app released before it shows the text.
+   */
+  aiTurnOver?: true
   aiChange?: {
     pluginId: string; operationId: string; undone: boolean
     /** What it changed, by the type's field labels (state left out). Absent from a server before it. */
