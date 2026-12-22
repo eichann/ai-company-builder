@@ -10,8 +10,12 @@
 \* the page and enters the pages again only after the admission, so the page writes below happen only while sending.
 \*
 \* Trust: the person's press and the server's state are trusted; the AI and the page are not (they may write anything). The
-\* app's main process is trusted to compare a held write's part with the snapshot and to send the very held request
-\* (`limits/LimitRequestAppSendsOther`). The site's draft may be edited by someone else; read-back closes that only up to
+\* app's main process is trusted to compare a held write's part with the snapshot, to send the very held request
+\* (`limits/LimitRequestAppSendsOther`), to check the deadline and the stop right before a held request leaves (Q4 and Q5
+\* hold at release because of that check; the server's at the permit comes first), and to read the draft back itself — its
+\* own reader, never through the page or the AI (a read-back the page could fake would break Q6).
+\* Q7 (nothing while in doubt) is kept by the shape of the operation: `unknown` has no way back to `sending` (only
+\* reconciliation, which ends it); the `~Doubt` conjuncts below restate it at admission and permit. The site's draft may be edited by someone else; read-back closes that only up to
 \* the read (`limits/LimitRequestDraftEditedAfterReadBack`).
 \* PressLife.tla stays the model of today's one held write bound to its fingerprint (#1505): the case "one page, contents =
 \* that write". FramesLife / LedgerLife stay the models of the frames and of the ledger across runs.
@@ -180,11 +184,11 @@ AiStop == gate = "open" /\ gate' = "stopped"
 
 \* =========================== app, page and site ===========================
 
-\* The page (re-entered only while sending: plan A closes it before the press) makes the next page's write; the window
-\* holds it. Any part: the AI or the page may have changed it.
+\* The page makes a write the window holds: any page, any part, at any time (plan A closes it before the press, but nothing
+\* here relies on that — the AI or the page may write anything; only the server's permit and main's checks decide).
 PageWrites ==
-    /\ exSt = "sending" /\ gate = "open" /\ ph = "idle" /\ lock = "none" /\ wst[nxt] = "none"
-    /\ \E c \in Vals : ph' = "held" /\ hp' = nxt /\ hv' = c
+    /\ ph = "idle" /\ lock = "none"
+    /\ \E c \in Vals, j \in Pages : ph' = "held" /\ hp' = j /\ hv' = c
     /\ UNCHANGED <<exSt, ver, cnt, pv, age, nxt, wst, rb>> /\ UNCHANGED siteV /\ UNCHANGED <<lock, rep, gate>> /\ UNCHANGED hist
 
 \* The app sends the held request under its permit, checking the stop and the deadline right before it leaves.

@@ -66,7 +66,7 @@ reachability rule, not a state formula: `reach.mjs` checks it on the checker's s
    end; the rules checked are exactly `expected.txt`'s `rule <model>` lines (dropping one fails); a
    `CHECK_DEADLOCK` line is refused.
 2. Its distinct state count equals `states <model>` (today PlanLife **57,618**, StepsLife **28,320**,
-   FramesLife **264,492**, LedgerLife **214,447**, PressLife **3,620**, RequestLife **2,738**): a guard against a checker that explores less than it should. **A ceiling**: the
+   FramesLife **264,492**, LedgerLife **214,447**, PressLife **3,620**, RequestLife **10,738**): a guard against a checker that explores less than it should. **A ceiling**: the
    checker writes the whole state graph out as one string for `reach.mjs`, and a string cannot pass ~512 MB — about
    1,750 bytes a state, so roughly **290,000 states** (FramesLife's graph is 463 MB). A change that grows a model past
    that fails with `RangeError: Invalid string length`: narrow the model (as FramesLife's `RefusedOrNot`) rather than
@@ -384,17 +384,23 @@ that write".
 Rules: **Q1 `Q1_NothingBeforePress`**, **Q2 `Q2_SentIsPressed`**, **Q3 `Q3_EachPageOnce`**, **Q4 `Q4_WithinTenMinutes`**,
 **Q5 `Q5_NothingAfterStop`** (no release after the stop; a request already released is reported, not recalled),
 **Q6 `Q6_FinalOnTheDraftPressed`**, **Q7 `Q7_NothingWhileInDoubt`**, **Q8 `Q8_OnlyTheLatestCard`**, **Q9 `Q9_PagesInOrder`**,
-R7. Variants, one guard removed each: `BrokenRequestNoPressCheck` → Q1, `BrokenRequestNoPartCheck` → Q2,
-`BrokenRequestNotOnce` → Q3, `BrokenRequestNoDeadline` → Q4 (the check right before release; the permit's own deadline
-check is a second guard), `BrokenRequestAfterStop` → Q5, `BrokenRequestNoReadBack` → Q6, `BrokenRequestRetryInDoubt` → Q7
-(going on to the final page while the draft page is unknown), `BrokenRequestStaleCard` → Q8, `BrokenRequestNoOrder` → Q9
+R7. The page is free: it may hold a write of any page with any part at any time, so the server's checks are what decide.
+Trusted (in the model's header): main's part comparison, its sending the very held request, its deadline and stop check
+right before release, and its own read-back (never through the page or the AI). Variants, one guard removed each:
+`BrokenRequestNoPressCheck` → Q1 (the permit without "admitted"), `BrokenRequestNoPartCheck` → Q2,
+`BrokenRequestNotOnce` → Q3 (the permit without "not yet written"), `BrokenRequestNoDeadline` → Q4 (the check right before
+release; the permit's own deadline check is a second guard), `BrokenRequestAfterStop` → Q5, `BrokenRequestNoReadBack` → Q6,
+`BrokenRequestRetryInDoubt` → Q7 (Q7 rests on the operation's shape — `unknown` has no way back to `sending` — so this
+variant adds that way back and drops `~Doubt`), `BrokenRequestStaleCard` → Q8, `BrokenRequestNoOrder` → Q9
 (both of its guards removed: the permit's page order and the read-back waiting for the draft page). Accepted limits:
 `LimitRequestAppSendsOther` (Q2: the server sees digests only; main sends the held request) and
 `LimitRequestDraftEditedAfterReadBack` (Q6: an edit between the read-back and the submit; closed only where the site offers a
-version check on submit). 2,738 states.
+version check on submit). 10,738 states.
 
 Left out: the per-page permit's own 5 s and units (FramesLife), the ledger across runs (LedgerLife), the per-write
-fingerprint press of today (PressLife), the API path (it takes the same admission), more than two pages or versions.
+fingerprint press of today (PressLife), the API path (it takes the same admission), more than two pages or versions, a card
+made again while sending (Q2 still compares with the pressed version), a second PC or window holding the same page (one app
+here; the server's "not yet written" covers it).
 
 ## Drift: the model is copied by hand
 
