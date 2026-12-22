@@ -131,7 +131,8 @@ import type { ChatTurns } from './chat-turns'
 import { registerSlackIpc } from './features/slack/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
-import { registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
+import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
+import { fieldsOfRecordAnswer } from '../shared/screen-events'
 import { createPluginFileServer } from './features/plugins/protocol'
 import { registerPluginScreensIpc } from './features/plugins/screens'
 import { servePluginFiles } from './electron-adapter'
@@ -862,10 +863,13 @@ registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
 const pluginFiles = createPluginFileServer({ packages: { keptPackage: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) } })
 servePluginFiles(pluginFiles, appSessionExitsClosed)
-registerPluginBridgeIpc(ipc, {
-  baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
-  keeps: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
-})
+const pluginBridgeDeps = {
+  baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: (senderId: number) => mainWindowHost.isWindow(senderId),
+  keeps: (id: string, version: string, companyId: string) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
+}
+registerPluginBridgeIpc(ipc, pluginBridgeDeps)
+// The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
+const screenPluginBridge = createPluginBridgeApi(pluginBridgeDeps)
 // The four slots' screens (A6): only verified packages the company lists now.
 registerPluginScreensIpc(ipc, {
   listed: async companyId => (agentControl.policy.get(companyId) ?? await agentControl.policy.refresh(companyId, { timeoutMs: 5_000 }))?.plugins ?? null,
@@ -1646,6 +1650,11 @@ app.whenReady().then(async () => {
     // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
     const result = await startChatServer({
       ...serverConfig,
+      // The screen's marks (screen-events.ts): what the screen's plugin reads of a record, asked of the server as that plugin.
+      pluginRecordRead: async (companyId, plugin, recordId) => {
+        const answer = await screenPluginBridge.call(companyId, { id: plugin.pluginId, version: plugin.version }, 'records.get', { recordId })
+        return answer.ok ? fieldsOfRecordAnswer(answer.data, recordId) : null
+      },
       // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
       redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
       pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step)
