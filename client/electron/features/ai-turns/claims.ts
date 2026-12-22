@@ -93,7 +93,7 @@ export interface AiTurnClaimsDeps {
    * pinned version, the new files under a place, and stopping a consultation's AI.
    * Absent: no job runs.
    */
-  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate'>
+  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate' | 'keepAwake'>
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
@@ -366,6 +366,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     holds: (companyId, key, handle) => held.get(heldKey(companyId, key)) === handle,
     readCompanySkill: (companyId, skill, tree, companyRoot) =>
       deps.readProcedure?.(companyId, { source: 'company_skill', skill, fingerprint: tree }, 'SKILL.md', companyRoot) ?? Promise.resolve(null),
+    // A timed plugin step's file of the installed version, from the package this PC keeps (job-runs.ts checks its text
+    // against the fingerprint the person accepted; the package's own fingerprint is the store's, not asked here).
+    ...(deps.readProcedure ? {
+      readStepProcedure: (companyId: string, pluginId: string, version: string, file: string) =>
+        deps.readProcedure!(companyId, { source: 'plugin', pluginId, version, fingerprint: '' }, file, null),
+    } : {}),
     ...deps.jobs,
   }) : null
   // An outside work's run (outside-work-runs.ts, server outside-works.md): held like a job's run (it fails closed), with

@@ -15,13 +15,14 @@
 //   - settle: done with the reported title (the server makes the one やること), else a failure the server
 //     sends where it belongs.
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { readdir, realpath, stat } from 'node:fs/promises'
-import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
+import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, JOB_STEP_CHECK_KIND, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
 import { jobPathProblem } from '../../../../shared/core/jobs'
 import { diskKey } from '../../../../shared/core/paths'
 import { literalPathspec } from '../../../shared/git-pathspec'
 import {
-  JOB_PC_STEP, jobFirstMessage, jobToolAccess, jobWriteArea, parseJobTurn, parseJobTurns,
+  JOB_PC_STEP, jobFirstMessage, jobStepFirstMessage, jobStepToolAccess, jobToolAccess, jobWriteArea, parseJobTurn, parseJobTurns,
   type JobFound, type JobToolAccess, type JobWriteArea, type QueuedJobTurn,
 } from '../../../shared/ai-turn-steps/job'
 import type { AiTurnClaimResult, AiTurnSettleResult } from '../../../shared/ai-turns'
@@ -58,6 +59,17 @@ export interface JobRunDeps {
   deviceId: string
   /** A company Skill's SKILL.md at the pinned tree in the company folder (claims.ts's `readProcedure`); null = not here. */
   readCompanySkill: (companyId: string, skill: string, tree: string, companyRoot: string | null) => Promise<string | null>
+  /**
+   * A business plugin's step file of an installed version, from the package this PC keeps (claims.ts's `readProcedure`); null =
+   * not here. Absent: this app runs no timed plugin step (it names no `plugin_step` on its list or claim).
+   */
+  readStepProcedure?: (companyId: string, pluginId: string, version: string, file: string) => Promise<string | null>
+  /**
+   * Keeps this PC from sleeping while a job run is held here (UX check 12-23 ★4; main.ts: Electron's power-save blocker,
+   * `prevent-app-suspension` — the display may still sleep). Returns its release, which may be called more than once (a
+   * hand-over, then the settle). Absent: nothing kept awake.
+   */
+  keepAwake?: () => () => void
   /** A shelf Skill's SKILL.md at the pinned version, fetched and checked against it; null = not readable. */
   readShelfSkill: (companyId: string, item: string, skill: string, version: string) => Promise<string | null>
   /**
@@ -182,6 +194,10 @@ interface Held {
   /** This claim's hold (claims.ts); null until held. */
   hold: HoldHandle | null
   /** A set watch's run (4b-4 PR5); absent for every other job. */
+  /** A timed plugin step's run (schema 7): its `job_report` ends the occurrence and makes no やること. */
+  /** Releases this run's keep-awake (set while the run is registered). */
+  awake?: () => void
+  step?: true
   set?: HeldSet
   /** The connector of the deliverable place outside its responsible person chose; null: none (its token reaches no connector). */
   deliversWith: string | null
@@ -238,6 +254,7 @@ export function createJobRuns(deps: JobRunDeps) {
     const h = byConversation.get(conversationId)
     if (!h) return
     if (h.timer) clearTimeout(h.timer)
+    h.awake?.()
     byConversation.delete(conversationId)
     byOccurrence.delete(keyOf(h.companyId, h.occurrenceId))
   }
@@ -282,7 +299,7 @@ export function createJobRuns(deps: JobRunDeps) {
     const fs = deps.setWatch
     const p = turn.procedure
     const meetingId = turn.source?.meetingId
-    if (!fs || p.source !== 'department_skill' || !meetingId) return 'procedure'
+    if (!fs || !p || p.source !== 'department_skill' || !meetingId) return 'procedure'
     const write = turn.grant.writes.area === 'deliverable' ? { place: turn.grant.writes.place, folder: turn.grant.writes.folder } : null
     const places = [...new Set([p.place, ...(turn.grant.reads.skills ?? []).map(s => s.place), ...(write ? [write.place] : [])])]
     for (const place of places) if (!(await fs.departmentHere(companyRoot, place))) return 'not-here'
@@ -356,7 +373,9 @@ export function createJobRuns(deps: JobRunDeps) {
       // before stage 4-0 ignores it and lists time slots).
       // 4b-4 PR5: a set watch's turn is listed only to an app naming its check (`?checks=matched_record`), and only an app that
       // runs it here (its file work given) names it.
-      const r = await deps.session(companyId, 'GET', `/me/job-turns?kinds=${JOB_KINDS_RUN.join(',')}${deps.setWatch ? `&checks=${JOB_SET_CHECK_KIND},${JOB_SET_FIRST_READ_LOCK}` : ''}`)
+      // A timed plugin step's turn (schema 7) likewise: only to an app naming `plugin_step`, and only one that can read its text.
+      const checks = [...(deps.setWatch ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(deps.readStepProcedure ? [JOB_STEP_CHECK_KIND] : [])]
+      const r = await deps.session(companyId, 'GET', `/me/job-turns?kinds=${JOB_KINDS_RUN.join(',')}${checks.length > 0 ? `&checks=${checks.join(',')}` : ''}`)
       // Lost answers are looked at only while the server answers, never in the listing's way (one pass at a time).
       if (r?.status === 200 && deps.setWatch && !reconciling.has(companyId)) {
         reconciling.add(companyId)
@@ -404,8 +423,10 @@ export function createJobRuns(deps: JobRunDeps) {
       const event = listedTurn.kind === 'event'
       // A set watch is claimed only by an app that runs it here (its check named: the server's lock, jobs.md "The set watch").
       if (listedTurn.set && !deps.setWatch) return { claimed: false, reason: 'not-allowed' }
+      // A timed plugin step (schema 7) likewise: only by an app that reads its text here.
+      if (listedTurn.step && !deps.readStepProcedure) return { claimed: false, reason: 'not-allowed' }
       const answer = await deps.session(companyId, 'POST', '/job-run-claims', {
-        occurrenceId, deviceId: deps.deviceId, conversationId, checks: [...JOB_PC_CHECK_KINDS, ...(event ? JOB_EVENT_CHECK_KINDS : []), ...(listedTurn.set ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : [])],
+        occurrenceId, deviceId: deps.deviceId, conversationId, checks: [...JOB_PC_CHECK_KINDS, ...(event ? JOB_EVENT_CHECK_KINDS : []), ...(listedTurn.set ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(listedTurn.step ? [JOB_STEP_CHECK_KIND] : [])],
         ...(event ? { kinds: [...JOB_KINDS_RUN] } : {}), ...(point?.commit ? { checkedCommit: point.commit } : {}),
       })
       if (!answer || answer.status >= 500) return { claimed: false, reason: 'unavailable' }
@@ -437,9 +458,9 @@ export function createJobRuns(deps: JobRunDeps) {
         if (live(held)) await deps.finishRun(companyId, occurrenceId, failure)
         return { claimed: false, reason: 'unavailable' }
       }
-      if (!turn || turn.occurrenceId !== occurrenceId || turn.kind !== listedTurn.kind || turn.set !== listedTurn.set) return giveUp({ class: 'bad-input', code: 'TURN_NOT_READABLE' })
-      // The check, before any AI (D6).
-      const found = await findings(turn, companyRoot, point, offset)
+      if (!turn || turn.occurrenceId !== occurrenceId || turn.kind !== listedTurn.kind || turn.set !== listedTurn.set || !turn.step !== !listedTurn.step) return giveUp({ class: 'bad-input', code: 'TURN_NOT_READABLE' })
+      // The check, before any AI (D6). A timed plugin step (schema 7) has none here: the server's, at the claim and every call.
+      const found: JobFound | { kind: 'step'; step: NonNullable<QueuedJobTurn['step']> } | null | 'not-synced' | 'clock' = turn.step ? { kind: 'step', step: turn.step } : await findings(turn, companyRoot, point, offset)
       if (found === null) return giveUp({ class: 'bad-input', code: 'CHECK_NOT_POSSIBLE' })
       // This PC's clock not known to agree with the server's: tried again later (a person is told if it stays so).
       if (found === 'clock') return giveUp({ class: 'temporary', code: 'CLOCK_NOT_TRUSTED' })
@@ -448,7 +469,7 @@ export function createJobRuns(deps: JobRunDeps) {
         if (live(held)) await deps.finishRun(companyId, occurrenceId, { class: 'temporary', code: 'NOT_SYNCED' })
         return { claimed: false, reason: 'unavailable', retryAfterMs: NOT_SYNCED_RETRY_MS }
       }
-      if (found.kind !== 'record' && (found.kind === 'files' ? found.files.length : found.meetings.length) === 0) {
+      if (found.kind !== 'record' && found.kind !== 'step' && (found.kind === 'files' ? found.files.length : found.meetings.length) === 0) {
         if (!live(held)) return { claimed: false, reason: 'unavailable' }
         const r = await deps.finishRun(companyId, occurrenceId, null, { jobResult: 'nothing' })
         if (!r || r.status >= 300) log.warn('[jobs] finish (nothing): answered', { status: r?.status })
@@ -475,8 +496,15 @@ export function createJobRuns(deps: JobRunDeps) {
         }
         set = prepared.set
         procedure = prepared.procedure
+      } else if (turn.step) {
+        // The step's text from the package this PC keeps, run only when it is the text the person accepted (its fingerprint):
+        // a package not here yet, or another text, never runs (tried again later; the server pinned it by content).
+        const { plugin, version, file, procedure: pinned } = turn.step
+        const text = await (deps.readStepProcedure?.(companyId, plugin, version, file) ?? Promise.resolve(null)).catch(() => null)
+        procedure = text !== null && createHash('sha256').update(text, 'utf8').digest('hex') === pinned.fingerprint ? text : null
       } else {
         const p = turn.procedure
+        if (!p) return giveUp({ class: 'bad-input', code: 'TURN_NOT_READABLE' })
         procedure = p.source === 'company_skill'
           ? await deps.readCompanySkill(companyId, p.skill, p.fingerprint, companyRoot).catch(() => null)
           : p.source === 'shelf_skill' ? await deps.readShelfSkill(companyId, p.item, p.skill, p.fingerprint).catch(() => null) : null
@@ -492,9 +520,12 @@ export function createJobRuns(deps: JobRunDeps) {
       const deadlineMs = (started ?? claimedAt - skew) + skew + turn.grant.limits.minutes * 60_000
       const left = deadlineMs - JOB_STOP_BEFORE_MS - now()
       if (left <= 0) { dropSet(); return giveUp({ class: 'bad-input', code: 'TIME_LIMIT' }) }
-      held.access = jobToolAccess(turn.grant, turn.check, turn.deliverTo, held.cloudContinue)
+      // A timed plugin step's ceiling is its step's (what the server's routes and gate let through).
+      held.access = turn.step ? jobStepToolAccess(turn.step) : jobToolAccess(turn.grant, turn.check, turn.deliverTo, held.cloudContinue)
       held.deliversWith = turn.deliverTo?.connector ?? null
+      // A timed plugin step's grant is empty (the one parser's schema 7): no place to write, none to read.
       held.area = set ? setWriteArea(set, turn.grant) : jobWriteArea(turn.grant)
+      if (turn.step) held.step = true
       if (set) held.set = set
       held.timer = setTimeout(() => {
         held.timedOut = true
@@ -525,6 +556,8 @@ export function createJobRuns(deps: JobRunDeps) {
       }
       byConversation.set(conversationId, held)
       byOccurrence.set(key, conversationId)
+      // The PC stays awake while the run is held here: released once, at its end (`forget`) or its hand-over to the cloud.
+      if (deps.keepAwake) held.awake = deps.keepAwake()
       const deadline = new Date(deadlineMs - JOB_STOP_BEFORE_MS)
       const deadlineText = `${deadline.getHours()}:${String(deadline.getMinutes()).padStart(2, '0')}`
       if (set && turn.source?.meetingId) {
@@ -536,6 +569,7 @@ export function createJobRuns(deps: JobRunDeps) {
           }),
         }
       }
+      if (found.kind === 'step') return { claimed: true, version: null, message: jobStepFirstMessage({ name: turn.name, procedure, step: found.step, deadline: deadlineText }) }
       return {
         claimed: true, version: null,
         message: jobFirstMessage({ name: turn.name, found, procedure, grant: turn.grant, deadline: `${deadline.getHours()}:${String(deadline.getMinutes()).padStart(2, '0')}`, deliverTo: turn.deliverTo, madeBefore: turn.madeBefore, madeBeforeTotal: turn.madeBeforeTotal }),
@@ -604,6 +638,7 @@ export function createJobRuns(deps: JobRunDeps) {
       }
       h.handedOver = true
       if (h.timer) clearTimeout(h.timer)
+      h.awake?.()
       deps.stopTurn(conversationId)
       return { ok: true }
     },
@@ -618,7 +653,8 @@ export function createJobRuns(deps: JobRunDeps) {
       const h = byConversation.get(conversationId)
       // A set watch's run reports through its own tools (`setTools`), never this one.
       if (!h || h.set) return null
-      return async (result: unknown) => {
+      // What the tool says it did: a timed plugin step's run makes no やること (its own writes were its step's).
+      return Object.assign(async (result: unknown) => {
         const parsed = parseJobRunResult(result)
         if (parsed === null || parsed === 'nothing') return `title は1行・${JOB_TASK_TITLE_MAX}文字まで、summary は${JOB_TASK_SUMMARY_MAX}文字までにしてください。`
         if (h.reported !== null) return h.reported === 'done' ? null : JOB_REPORT_REFUSED
@@ -626,7 +662,7 @@ export function createJobRuns(deps: JobRunDeps) {
         h.reported = r && r.status < 300 ? 'done' : 'refused'
         if (h.timer) clearTimeout(h.timer)
         return h.reported === 'done' ? null : JOB_REPORT_REFUSED
-      }
+      }, { makesTask: !h.step })
     },
 
     /**

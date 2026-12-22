@@ -7,7 +7,7 @@
  * which tests point at a temporary DATA_DIR. Repositories prepare their
  * statements per call, so building them before initDatabase() is safe.
  */
-import { randomInt } from 'crypto'
+import { randomBytes, randomInt } from 'crypto'
 import type Database from 'better-sqlite3'
 import { db } from './db'
 import { sqliteCompanyRepository } from './adapters/sqlite/companies'
@@ -23,6 +23,7 @@ import { sqlitePushRejectionRepository } from './adapters/sqlite/push-rejections
 import { sqliteAgentEventRepository, sqliteAgentEventSettingsRepository } from './adapters/sqlite/agent-events'
 import { sqliteAgentSandboxRepository } from './adapters/sqlite/agent-sandbox'
 import { sqliteAgentBrowserRepository } from './adapters/sqlite/agent-browser'
+import { sqliteBrowserBlockedHostRepository } from './adapters/sqlite/browser-blocked-hosts'
 import { sqliteBrowserExecutionLookup } from './adapters/sqlite/browser-plans'
 import { sqliteBrowserLineExecutionLookup } from './adapters/sqlite/browser-lines'
 import { fileBrowserConnectorCatalog, fileBrowserOpenedList } from './adapters/browser-connector-catalog'
@@ -52,6 +53,7 @@ import { practiceUpstream } from './adapters/upstream-practice'
 import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
+import { createTextSealer } from './adapters/sealed-text'
 import { diskPluginShelf } from './adapters/plugin-shelf'
 import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey, cloudRunnerSetup } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
@@ -91,7 +93,7 @@ import { createTaskSettingsService } from './services/task-settings'
 import { createFeatureService } from './services/features'
 import { noticeTurnedOff } from '../shared/core/features'
 import { replyTarget } from '../shared/core/task-settings'
-import { resolveAccess } from '../shared/core/permissions'
+import { FULL_ACCESS_ROLES, resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
@@ -144,7 +146,7 @@ import { createReaderChangeGate } from './lib/reader-change-gate'
 import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
-import { logError, logId, logWarn, safeLog } from './lib/error-log'
+import { logCode, logError, logId, logWarn, safeLog } from './lib/error-log'
 import { reportUniqueOverlaps } from './lib/unique-key-overlaps'
 import { sqliteWorks } from './adapters/sqlite/works'
 import { WORK_CLOUD_RUN_STEP } from '../shared/core/ai-runs'
@@ -300,7 +302,29 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const repoStore = localRepoStore()
   // Holding tickets: whoever stops reading a private folder may hand over what they never sent (private-folders.md "Access removed").
   const holdingTickets = createHoldingTicketService({ ...repos, ...shared, readerChanges })
-  const trackReaderChange = holdingTickets.track
+  // Who reads what changed (a folder's rules, a role, a membership): the rows of records that no longer go to everyone
+  // are emptied from the company spreadsheets right after (services/sheet-copies.ts `sweep`, reached once built below;
+  // one sweep per company at a time, one more when a change came during it). The server clock sweeps too.
+  let sweepSheets: ((companyId: string) => Promise<number>) | null = null
+  const sweeping = new Map<string, 'running' | 'again'>()
+  const sweepSheetsSoon = (companyId: string) => {
+    if (!sweepSheets) return
+    if (sweeping.has(companyId)) { sweeping.set(companyId, 'again'); return }
+    sweeping.set(companyId, 'running')
+    const run = (): void => {
+      void sweepSheets!(companyId).catch(err => logWarn('sheet-copy', 'a sweep failed', { company: logId(companyId), error: logCode(err instanceof Error ? err.name : 'error') }))
+        .finally(() => {
+          if (sweeping.get(companyId) === 'again') { sweeping.set(companyId, 'running'); run() } else sweeping.delete(companyId)
+        })
+    }
+    // After the change is committed (the tracked write may sit inside an outer transaction).
+    setImmediate(run)
+  }
+  const trackReaderChange: typeof holdingTickets.track = (companyId, cause, write) => {
+    const r = holdingTickets.track(companyId, cause, write)
+    sweepSheetsSoon(companyId)
+    return r
+  }
   // With a ticket, what their PC never sent is handed over here (private-folders.md "Holding: the member's upload").
   const holdingBlobs = diskHoldingBlobStore(HOLDING_DIR)
   const privateHolding = createPrivateHoldingService({
@@ -365,6 +389,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...repos, ...shared,
     // A site removed or lowered to 見るだけ clears its 変えてよい rows (agent-browser.md "Who may use a site"); built below.
     writeNoLongerAllowed: (companyId, hosts) => browserSiteGrants.writeNoLongerAllowed(companyId, hosts),
+    // 「外部の読み込み先」 the members' windows refused (services/browser-blocked-hosts.ts): an owner / admin adds each one to
+    // the domain's 「詳しい設定」 through its own save, or keeps it out. Reported only by a member who may use the domain
+    // now, at least 見るだけ (site grants: built below, asked only after construction).
+    blockedHosts: {
+      repo: sqliteBrowserBlockedHostRepository(conn), companyData: shared.companyData,
+      mayUse: (member, site) => browserSiteGrants.allows(member, site, 'read'),
+      noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+    },
   })
   const agentStops = createAgentStopService({
     ...repos, ...shared,
@@ -409,6 +441,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
   })
+  const browserBlockedHosts = agentBrowser.blockedHosts
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
     ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, devices: browserDevices.gate, siteGrants: browserSiteGrants,
@@ -626,10 +659,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     concerned,
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
-    // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a site's shape.
+    // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
+    // site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
       // Each answers only its own key's shape (null otherwise), so the next one is asked.
-      : browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
+      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
@@ -935,8 +969,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
     ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
     runNow: (companyId, runId) => shared.companyData.forCompany(companyId).aiRuns.byId(runId) ?? null,
+    keepsSheets: (companyId, userId) => FULL_ACCESS_ROLES.has(access.memberOf(companyId, userId)?.role ?? ''),
   })
   followSheets = (companyId, entry) => sheetCopies.follow(companyId, entry)
+  sweepSheets = companyId => sheetCopies.sweep(companyId)
 
   // The core roles (connector-roles.md): Google registers as a built-in core connector; the core
   // services below ask a role (予定を読む, 会議の記録を読む, メールを送る), never Google (composition/connectors.ts).
@@ -1042,6 +1078,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     placeUsable: (companyId, userId, place) => deliveryPlaces.live(companyId, userId, place) !== null,
     // Bound late: the occurrences' service is built below (called only after construction).
     eventCondition: (handle, occ, absentToo) => jobOccurrences.eventCondition(handle, occ, absentToo),
+    // Bound late too: the plugins' lane is built below.
+    stepRunnable: (companyId, definition) => stepJobs.stepNow(companyId, definition) !== null,
   })
 
   // The parallel lanes (A connectors, B inbox, C plugins) wire their services in their own files
@@ -1118,7 +1156,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
       listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
       shelf: pluginShelf,
-      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), typeOf: (m, t) => records.typeOf(m, t) },
+      // Under the server's own secret, so a cursor still opens after a restart (the auth setup stops the server
+      // without it); a test run without one gets a key of its own.
+      cursors: createTextSealer(process.env.AUTH_SECRET || randomBytes(32).toString('base64'), 'changes.since cursor'),
+      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), changesAfter: (m, type, afterSeq, want) => records.changesAfter(m, type, afterSeq, want), typeOf: (m, t) => records.typeOf(m, t) },
       names: (m, ids) => peopleNames.namesIn(m, ids),
       // Lane C's steps (built below; called only after construction): what a plugin's step made for a record (係 C3).
       madeFiles: (m, recordId, pluginId) => pluginsLane.pluginSteps.madeFiles(m, recordId, pluginId),
@@ -1388,6 +1429,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       ...shared,
       companyIds: () => repos.companies.allIds(),
       writer: serviceRecords,
+      // Rows of records that no longer go to everyone, emptied from the company spreadsheets (coalesced per company).
+      sheetSweep: companyId => sweepSheetsSoon(companyId),
       notifications,
       // The AI's turn runs on the assignee's PC: their own 自動で進める (work-switches.ts).
       autoRunFor: (companyId, assignee) => workSwitches.isOn(companyId, assignee, 'autoRun'),
@@ -1462,6 +1505,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserRecordings,
     browserSkillDrafts,
     browserSkills,
+    browserBlockedHosts,
     browserRuns,
     browserFrames,
     agentStops,

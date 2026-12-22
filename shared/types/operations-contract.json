@@ -818,8 +818,20 @@
                             { "type": "number" }
                           ]
                         },
+                        "diffShown": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        },
                         "field": { "type": "string" },
-                        "label": { "type": "string" }
+                        "label": { "type": "string" },
+                        "mark": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        }
                       },
                       "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
                     }
@@ -848,6 +860,34 @@
                     ]
                   },
                   "createdAt": { "type": "string" },
+                  "glance": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "reasons": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "rulesChanged": { "type": "boolean" },
+                          "steady": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "field": { "type": "string" },
+                                "label": { "type": "string" },
+                                "shown": { "type": "string" }
+                              },
+                              "required": ["field", "label", "shown"]
+                            }
+                          }
+                        },
+                        "required": ["reasons", "rulesChanged", "steady"]
+                      }
+                    ]
+                  },
                   "hash": { "type": "string" },
                   "id": { "type": "string" },
                   "materials": {
@@ -1847,6 +1887,53 @@
           }
         },
         "required": ["entries"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "changes.since",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": { "type": "string" },
+          "cursor": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": ["type"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ changed: Array<{ id, type, version }>, cursor: string, more: boolean }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "type": { "type": "string" },
+                "version": { "type": "number" }
+              },
+              "required": ["id", "type", "version"]
+            }
+          },
+          "cursor": { "type": "string" },
+          "more": { "type": "boolean" }
+        },
+        "required": ["changed", "cursor", "more"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -3285,8 +3372,20 @@
                             { "type": "number" }
                           ]
                         },
+                        "diffShown": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        },
                         "field": { "type": "string" },
-                        "label": { "type": "string" }
+                        "label": { "type": "string" },
+                        "mark": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        }
                       },
                       "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
                     }
@@ -3315,6 +3414,34 @@
                     ]
                   },
                   "createdAt": { "type": "string" },
+                  "glance": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "reasons": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "rulesChanged": { "type": "boolean" },
+                          "steady": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "field": { "type": "string" },
+                                "label": { "type": "string" },
+                                "shown": { "type": "string" }
+                              },
+                              "required": ["field", "label", "shown"]
+                            }
+                          }
+                        },
+                        "required": ["reasons", "rulesChanged", "steady"]
+                      }
+                    ]
+                  },
                   "hash": { "type": "string" },
                   "id": { "type": "string" },
                   "materials": {

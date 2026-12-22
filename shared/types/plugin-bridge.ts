@@ -50,6 +50,8 @@ const BRIDGE_4_CORRECT = ['records.correct', 'records.undo'] as const
 /** Bridge 4: where the plugin's writes on a record went (`records.history`). */
 const BRIDGE_4_HISTORY = ['records.history'] as const
 const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
+/** Bridge 4: which records changed since a screen last looked (`changes.since`). */
+const BRIDGE_4_CHANGES = ['changes.since'] as const
 /** Bridge 4: what the plugin's own step made for a record (係 C3; the app reads the files on the member's PC). */
 const BRIDGE_4_MADE = ['records.made_files'] as const
 /** Bridge 4: an OK for an action (上の人の OK), what it needs, and the request's state. */
@@ -61,6 +63,7 @@ export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_AROUND,
   ...BRIDGE_4_CORRECT,
   ...BRIDGE_4_HISTORY,
+  ...BRIDGE_4_CHANGES,
   ...BRIDGE_4_RUNS,
   ...BRIDGE_4_MADE,
   ...BRIDGE_4_OK,

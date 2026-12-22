@@ -153,16 +153,38 @@ test('［やめる］ on a stopped preview sends fixed words as the member\'s ow
 test('a stop without a question: its fixed words first, only the next step\'s button (login: ［開いてログインする］; otherwise none)', async ({ page }) => {
   let state = await openPreview(page, 'browser-inspection-card', q({ stop: 'login' }))
   let card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
-  await expect(card.locator('[role="status"]')).toContainText('サイトのログインが必要です')
+  await expect(card.locator('[role="status"]').first()).toContainText('サイトのログインが切れていました')
   await expect(card.locator('[data-stop-ask]')).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
   await card.getByRole('button', { name: '開いてログインする' }).click()
   expect(await calls(page)).toEqual(['openBrowserSite shop.example.test'])
   expect(await said(page)).toEqual([])
+  await expect(card.getByText('ログインしてから、相談でもう一度頼んでください。')).toBeVisible()
   expectNoPageErrors(state)
   state = await openPreview(page, 'browser-inspection-card', q({ stop: 'blocked' }))
   card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.locator('[role="status"]')).toContainText('画面が先に進めませんでした')
   await expect(card.getByRole('button', { name: /そのまま進める|やめる|開いてログインする/ })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+// ログインで止まったら続きから (design memo 12-23, choice A): ［開いてログインする］, then coming back to ACB sends the fixed
+// words and the card's id once — the member's own act; nothing before they left and came back.
+test('a login stop of a run that wrote nothing: ［開いてログインする］, and coming back to ACB sends the continuation once', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume' }))
+  const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
+  await expect(card.getByText('ログインしたら ACB の画面に戻ってください。続きから再開します。')).toBeVisible()
+  await card.getByRole('button', { name: '開いてログインする' }).click()
+  // The wait is kept in main before the window opens; nothing is sent until the member comes back.
+  await expect.poll(() => calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} login`, 'openBrowserSite shop.example.test'])
+  expect(await said(page)).toEqual([])
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(card.getByRole('status').filter({ hasText: '続きから再開しています。' })).toBeVisible()
+  const id = `bo_${'5d'.repeat(16)}`
+  expect(await said(page)).toEqual([`ブラウザ操作のカード（${id}）の［開いてログインする］から ACB に戻りました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`])
+  // Once: leaving and coming back again sends nothing more.
+  await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')) })
+  expect(await said(page)).toHaveLength(1)
+  expect(await calls(page)).toEqual([`decideBrowserStop ${id} login`, 'openBrowserSite shop.example.test', `decideBrowserStop ${id} returned`])
   expectNoPageErrors(state)
 })
