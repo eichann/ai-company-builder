@@ -1,5 +1,5 @@
 /**
- * When a scheduled job's occurrences fall (定期の仕事, B PR 3b, `.claude/rules/jobs.md` "The clock"): the
+ * When a scheduled job's occurrences fall (自動の仕事, B PR 3b, `.claude/rules/jobs.md` "The clock"): the
  * slots of a trigger in the company's own time, as `YYYY-MM-DDTHH:MM` text (no zone; the occurrence
  * keeps the zone it was computed in). A slot is the occurrence's identity (`due_slot`): computed again
  * by a later clock, after a restart or by a second server, it is the same text, so the occurrence table's

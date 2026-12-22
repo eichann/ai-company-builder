@@ -1,5 +1,5 @@
 /**
- * Integration Test: scheduled jobs' definitions and approval (定期の仕事, B PR 3a, jobs.md). Nothing runs:
+ * Integration Test: scheduled jobs' definitions and approval (自動の仕事, B PR 3a, jobs.md). Nothing runs:
  * these guard who may do what, that what was approved and accepted stays pinned, and that the
  * responsible person leaving or losing rights pauses the job and tells owners / admins.
  *
@@ -348,7 +348,7 @@ describe('the responsible person leaves or loses rights', () => {
     expect(pausedNotices('u-bob')).toEqual([])
     // The owner's bell says it, by the job's name; a member's never shows it.
     const bell = await as('u-owner', 'GET', '/me/notifications')
-    expect(bell.body.data.items.map((i: Json) => i.text)).toContain('定期の仕事「辞める人の仕事」を止めました：責任者が会社を離れました。新しい責任者を決めてください')
+    expect(bell.body.data.items.map((i: Json) => i.text)).toContain('自動の仕事「辞める人の仕事」を止めました：責任者が会社を離れました。新しい責任者を決めてください')
     // The responsible person is gone: resuming is refused until another is chosen.
     expect((await as('u-owner', 'POST', `/jobs/${job.id}/resume`)).body.code).toBe('JOB_OWNER_NOT_MEMBER')
     // Settled (notifications.md "Settled notices") only once the job runs again — judged from its state now, still unread.
@@ -388,8 +388,8 @@ describe('review fixes (Codex on #669)', () => {
     if (!r.ok) throw new Error(JSON.stringify(r.body))
     const list = await as('u-bob', 'GET', '/jobs')
     const detail = await as('u-bob', 'GET', `/jobs/${r.value.id}`)
-    expect(list.body.data.jobs.find((j: Json) => j.id === r.value.id).name).toBe('定期の仕事')
-    expect(detail.body.data.name).toBe('定期の仕事')
+    expect(list.body.data.jobs.find((j: Json) => j.id === r.value.id).name).toBe('自動の仕事')
+    expect(detail.body.data.name).toBe('自動の仕事')
     for (const body of [list.body, detail.body]) expect(JSON.stringify(body)).not.toContain('経理部')
     // The owner reads every place: the real name.
     expect((await as('u-owner', 'GET', `/jobs/${r.value.id}`)).body.data.name).toBe('経理部の月次報告')
@@ -401,7 +401,7 @@ describe('review fixes (Codex on #669)', () => {
     const draft = await jobsWithSkill('tree-a').update(owner, job.id, { definition: { ...procedureJob('u-bob', '経理部/reports'), name: '経理部の件' } })
     if (!draft.ok) throw new Error(JSON.stringify(draft.body))
     const seen = await as('u-bob', 'GET', `/jobs/${job.id}`)
-    expect(seen.body.data.name).toBe('定期の仕事')
+    expect(seen.body.data.name).toBe('自動の仕事')
     expect(JSON.stringify(seen.body)).not.toContain('経理部')
     expect(JSON.stringify((await as('u-bob', 'GET', '/jobs')).body)).not.toContain('経理部')
   })
@@ -556,7 +556,7 @@ describe('pause, resume and the company\'s stop', () => {
     expect((await as('u-owner', 'POST', `/jobs/${job.id}/resume`)).body.data.state).toBe('active')
   })
 
-  it('「定期の仕事をすべて止める」: every job of the company waits, and only this company\'s', async () => {
+  it('「自動の仕事をすべて止める」: every job of the company waits, and only this company\'s', async () => {
     const job = await approved(operationJob('u-bob', '会社で止める'))
     await asWith('u-bob', 'POST', `/me/jobs/${job.id}/accept`, { version: 1 }, SEPARATE)
     expect((await as('u-owner', 'PUT', '/jobs-stop', { stopped: 'yes' })).status).toBe(400)
@@ -574,7 +574,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
   const owner = { companyId: CO, userId: 'u-owner', role: 'owner' }
   const acceptNotices = (user: string) => db.prepare("SELECT dedupe_key, actor_id FROM notifications WHERE company_id = ? AND user_id = ? AND kind = 'job_accept_needed'").all(CO, user) as Json[]
   const bellTexts = async (user: string) => ((await as(user, 'GET', '/me/notifications')).body.data.items as Json[]).filter(i => i.kind === 'job_accept_needed').map(i => i.text)
-  const asked = (name: string) => `定期の仕事「${name}」の責任者になりました。内容を確かめて［引き受ける］を押してください（引き受けるまで動きません）`
+  const asked = (name: string) => `自動の仕事「${name}」の責任者になりました。内容を確かめて［引き受ける］を押してください（引き受けるまで動きません）`
 
   it('approval tells the responsible person once, only them, and the bell shows it only while it still waits for them', async () => {
     const def = operationJob('u-alice', '週報のやること')
@@ -600,7 +600,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
     await as('u-owner', 'PUT', `/jobs/${job.id}`, { definition: { ...def, name: '週報のやること（改）', grant: { ...def.grant, limits: { minutes: 9, runsPerDay: 1 } } } })
     await as('u-owner', 'POST', `/jobs/${job.id}/approve`, { version: 3 })
     expect(acceptNotices('u-alice').filter(n => n.dedupe_key.includes(job.id)).map(n => n.dedupe_key)).toEqual([`job_accept_needed:${job.id}:1`, `job_accept_needed:${job.id}:3`])
-    expect(await bellTexts('u-alice')).toContain('あなたが責任者の定期の仕事「週報のやること（改）」の内容が変わりました。確かめて［引き受ける］を押してください（引き受けるまで動きません）')
+    expect(await bellTexts('u-alice')).toContain('あなたが責任者の自動の仕事「週報のやること（改）」の内容が変わりました。確かめて［引き受ける］を押してください（引き受けるまで動きません）')
   })
 
   it('the approver who is the responsible person is told too (approving is not accepting); someone no longer responsible no longer sees it', async () => {
@@ -630,7 +630,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
     expect((await bellTexts('u-carol')).filter(t => t.includes('二度の承認'))).toEqual([asked('二度の承認（改）')])
   })
 
-  it('the notice names the job 「定期の仕事」 for a responsible person who cannot read a place the newest version names', async () => {
+  it('the notice names the job 「自動の仕事」 for a responsible person who cannot read a place the newest version names', async () => {
     const made = await jobsWithSkill('tree-a').create(owner, { definition: { ...procedureJob('u-bob', '総務/reports'), name: '総務の週報' } })
     if (!made.ok) throw new Error(JSON.stringify(made.body))
     if (!(await jobsWithSkill('tree-a').approve(owner, made.value.id, { version: 1 })).ok) throw new Error('approve')
@@ -639,7 +639,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
     await jobsWithSkill('tree-a').update(owner, made.value.id, { definition: { ...procedureJob('u-bob', '経理部/reports'), name: '経理部の月次' } })
     const texts = await bellTexts('u-bob')
     expect(texts.some(t => t.includes('経理部'))).toBe(false)
-    expect(texts).toContain(asked('定期の仕事'))
+    expect(texts).toContain(asked('自動の仕事'))
   })
 
   it('back to an accepted consent: the view says it runs without acceptance, approval runs it and asks nobody', async () => {
@@ -666,7 +666,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
     await as('u-owner', 'PUT', `/jobs/${job.id}`, { definition: { ...def, grant: { ...def.grant, limits: { minutes: 8, runsPerDay: 1 } } } })
     await as('u-owner', 'POST', `/jobs/${job.id}/approve`, { version: 2 })
     const texts = await bellTexts('u-alice')
-    expect(texts).toContain('あなたが責任者の定期の仕事「中身が変わる仕事」の内容が変わりました。確かめて［引き受ける］を押してください（引き受けるまで動きません）')
+    expect(texts).toContain('あなたが責任者の自動の仕事「中身が変わる仕事」の内容が変わりました。確かめて［引き受ける］を押してください（引き受けるまで動きません）')
     expect(texts).not.toContain(asked('中身が変わる仕事'))
   })
 
@@ -688,8 +688,8 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
     expect((await as('u-bob', 'GET', `/jobs/${made.value.id}`)).body.data.approved.name).toBe('総務の週報（承認）')
     await jobsWithSkill('tree-a').update(owner, made.value.id, { definition: { ...procedureJob('u-bob', '経理部/reports'), name: '総務の週報（承認）' } })
     const view = (await as('u-bob', 'GET', `/jobs/${made.value.id}`)).body.data
-    expect(view.name).toBe('定期の仕事')
-    expect(view.approved.name).toBe('定期の仕事')
+    expect(view.name).toBe('自動の仕事')
+    expect(view.approved.name).toBe('自動の仕事')
   })
 
   it('the caller\'s relation and the approved version\'s person and name are answered even when its definition is hidden', async () => {
@@ -700,7 +700,7 @@ describe('PR 4: 「受け取りが要ります」 and what the screens read', ()
     try {
       const mine = (await as('u-carol', 'GET', `/jobs/${made.value.id}`)).body.data
       expect(mine.versions[0].definition).toBeNull()
-      expect(mine.approved).toEqual({ responsibleUserId: 'u-carol', name: '定期の仕事' })
+      expect(mine.approved).toEqual({ responsibleUserId: 'u-carol', name: '自動の仕事' })
       expect(mine.you).toEqual({ named: true, controls: true, mustAccept: true })
       expect(JSON.stringify(mine)).not.toContain('カロル室')
       // An owner sees the name; their own relation is none.

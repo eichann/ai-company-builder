@@ -1,4 +1,4 @@
-// What this app announces is what its 「定期の仕事」 can show and accept (stage 4b-0.5, owner memo 「段4b 設計メモ」 §5-1,
+// What this app announces is what its 「自動の仕事」 can show and accept (stage 4b-0.5, owner memo 「段4b 設計メモ」 §5-1,
 // jobs.md "Shapes this build does not know"): `APP_JOB_SCHEMAS`, never the shared parser's `JOB_SCHEMAS`. Each announced
 // schema has definitions whose acceptance words the screen can say; a definition of another shape (a server that
 // ignored the header) is shown as one this app cannot show — the server refuses its 受け取る too.

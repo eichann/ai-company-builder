@@ -1,4 +1,4 @@
-// 「定期の仕事の受け取り」 beside the 受け箱's list (UX check 12-23 ★4): the member's jobs waiting for their 「受け取る」, each
+// 「自動の仕事の受け取り」 beside the 受け箱's list (UX check 12-23 ★4): the member's jobs waiting for their 「受け取る」, each
 // with its lines and one button — accepted here, never by going to the settings screen. Read afresh each time it opens
 // (its key is the opening); it stays open after a press (several may wait) and says when nothing waits any more.
 import { SpinnerGap } from '@phosphor-icons/react'

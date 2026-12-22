@@ -11,7 +11,7 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { checkFolder } from '../src/checker'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import { MANIFEST, sourceDirOf, uiBuildFindings, writeUi } from '../src/ui-build'
+import { CATALOG, MANIFEST, addParts, sourceDirOf, uiBuildFindings, writeUi } from '../src/ui-build'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const EXAMPLE = readFileSync(join(KIT, 'templates', 'plugin-repo', 'examples', 'deal-board', 'page.tsx'), 'utf8')
@@ -63,6 +63,46 @@ test('塊に無い部品は、ui-src の自分の .tsx に @acb/ui とトーク�
   const style = readFileSync(join(dir, 'ui', 'board.css'), 'utf8')
   assert.match(style, /\.bg-ai-bg\b/)
   assert.match(readFileSync(join(dir, 'ui', 'board.js'), 'utf8'), /12件/)
+})
+
+test('@acb/ui に無い shadcn の部品は ui add でソースへ写し、そのライブラリごと組み立てられる（写した物は上書きしない）', async () => {
+  const page = [
+    "import { createRoot } from 'react-dom/client'",
+    "import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs'",
+    "import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '../ui/dialog'",
+    "import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'",
+    "import { Command, CommandInput, CommandList, CommandItem } from '../ui/command'",
+    "import { Calendar } from '../ui/calendar'",
+    "createRoot(document.getElementById('root')!).render(<Tabs defaultValue=\"a\"><TabsList><TabsTrigger value=\"a\">予定</TabsTrigger></TabsList><TabsContent value=\"a\">",
+    "  <Popover><PopoverTrigger>日付</PopoverTrigger><PopoverContent><Calendar mode=\"single\" /></PopoverContent></Popover>",
+    "  <Dialog><DialogTrigger>探す</DialogTrigger><DialogContent><DialogTitle>探す</DialogTitle><Command><CommandInput /><CommandList><CommandItem>北浜精機</CommandItem></CommandList></Command></DialogContent></Dialog>",
+    "</TabsContent></Tabs>)",
+  ].join('\n')
+  const dir = repo({ board: page })
+  const added = addParts(dir, Object.keys(CATALOG))
+  assert.deepEqual(added.problems, [])
+  assert.equal(added.written.length, Object.keys(CATALOG).length)
+  const r = await writeUi(dir)
+  assert.deepEqual(r.problems, [])
+  assert.match(readFileSync(join(dir, 'ui', 'board.css'), 'utf8'), /\[data-state="active"\]/)
+  assert.deepEqual(await uiBuildFindings(dir), [])
+  // The libraries' built code passes the frame's own checks too (no network, nothing the sandbox refuses).
+  assert.deepEqual(checkFolder(dir, SAMPLE_DATA).findings.filter(f => f.severity === 'error' && f.where.startsWith('ui/board')).map(f => `${f.rule} ${f.message}`), [])
+  // The copy is the writer's: a second add writes nothing over it.
+  const mine = join(sourceDirOf(dir), 'ui', 'tabs.tsx')
+  writeFileSync(mine, readFileSync(mine, 'utf8') + '\n// mine\n')
+  assert.deepEqual(addParts(dir, ['tabs']).written, [])
+  assert.match(readFileSync(mine, 'utf8'), /\/\/ mine/)
+  assert.match(addParts(dir, ['carousel']).problems[0].message, /「carousel」という部品はキットにありません/)
+})
+
+test('部品のライブラリを足しても、ほかのライブラリ・外へつなぐ・値を直に書くは、今までどおり断る（状態の印 data-[…]: は通す）', async () => {
+  const dir = repo({ board: "import { createRoot } from 'react-dom/client'\nimport { motion } from 'framer-motion'\ncreateRoot(document.getElementById('root')!).render(<motion.div className=\"data-[state=open]:bg-muted\" />)\n" })
+  const refused = await writeUi(dir)
+  assert.ok(refused.problems.some(p => /「framer-motion」は読めません/.test(p.message)))
+  assert.ok(!refused.problems.some(p => /決まった段に無い値/.test(p.message)))
+  const raw = repo({ board: "export const x = <p className=\"p-[13px] data-[state=open]:bg-[#fff]\" />\n" })
+  assert.ok((await writeUi(raw)).problems.some(p => /決まった段に無い値/.test(p.message)))
 })
 
 test('組み立てた ui/ を手で1文字でも直すと、check が「組み立て直して」と言う', async () => {

@@ -1,5 +1,5 @@
 /**
- * A scheduled job's PC run (定期の仕事, placement `a`, B PR 5a-2, `.claude/rules/jobs.md` "The app's runner"):
+ * A scheduled job's PC run (自動の仕事, placement `a`, B PR 5a-2, `.claude/rules/jobs.md` "The app's runner"):
  * a kind of 「AI の番」 made from the server's answers, like a business plugin's step (`plugin.ts`). The
  * server lists the member's occurrences to claim (`GET /me/job-turns`), the claim answers what it runs (the
  * check, the pinned procedure, the grant); this module is pure: the parser of those answers (through the
@@ -95,7 +95,7 @@ function parseStepTurn(t: Record<string, unknown>): Pick<QueuedJobTurn, 'check' 
   if (!s || typeof s.version !== 'string' || !PLUGIN_VERSION_RE.test(s.version) || typeof s.file !== 'string' || !STEP_FILE_RE.test(s.file)) return null
   const { version, file, ...run } = s
   const parsed = parseJobDefinition({
-    ...STEP_FRAME, name: '定期の仕事', actingUser: 'u', check: t.check, run, placement: 'a',
+    ...STEP_FRAME, name: '自動の仕事', actingUser: 'u', check: t.check, run, placement: 'a',
     missed: { policy: 'latest_only', expiresAfterMinutes: 60 }, grant: t.grant,
   })
   if (!parsed.ok || parsed.definition.run.kind !== 'plugin_step' || parsed.definition.run.procedure.source !== 'plugin') return null
@@ -160,7 +160,7 @@ export function parseJobTurn(v: unknown): QueuedJobTurn | null {
   if (event && source && source.meetingId !== undefined && !set) return null
   if (set && (!source || !str(source.meetingId, 80) || !RECORD_ID.test(source.meetingId))) return null
   const parsed = parseJobDefinition({
-    ...(set ? SET_FRAME : event ? EVENT_FRAME : TIME_FRAME), name: '定期の仕事', actingUser: 'u',
+    ...(set ? SET_FRAME : event ? EVENT_FRAME : TIME_FRAME), name: '自動の仕事', actingUser: 'u',
     check: t.check, run: { kind: 'procedure', procedure: t.procedure }, placement: 'a',
     missed: { policy: event ? 'skip' : 'latest_only', expiresAfterMinutes: 60 }, grant: t.grant,
   })
@@ -426,7 +426,7 @@ export function jobStepFirstMessage(input: { name: string; procedure: string; st
   return [
     JOB_START_LINE,
     '',
-    `定期の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
+    `自動の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
     '',
     '手順書（業務プラグインの手順）:',
     '-----',

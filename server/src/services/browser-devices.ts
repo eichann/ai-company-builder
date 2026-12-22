@@ -22,10 +22,12 @@ import type { AccountDirectory } from '../ports/accounts'
 import type { BrowserDeviceRepository, BrowserDeviceRow, BrowserPlanPath } from '../ports/browser-devices'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { MembershipRepository } from '../ports/memberships'
 import type { TokenDigest } from '../ports/key-broker'
 import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { logError, logId } from '../lib/error-log'
 
 export interface BrowserDeviceDeps {
   companyData: CompanyDataSource
@@ -34,7 +36,21 @@ export interface BrowserDeviceDeps {
   ids: IdGenerator
   tokenDigest: TokenDigest
   accounts: Pick<AccountDirectory, 'byIds'>
+  /** The company's owners / admins (who are told a PC waits for them). Absent: nobody is told (tests of the gate). */
+  memberships?: Pick<MembershipRepository, 'listByCompany'>
+  /** Tell these members' apps to read their notices again (the push channel). */
+  noticesChanged?(companyId: string, userIds: string[]): void
 }
+
+/**
+ * The notice an owner / admin gets when a member registers a PC (UX check 12-23: the member was told 「管理者に伝えて」 and
+ * nobody else was). It rides the admin-only browser kind (`browser_shape_changed`, as 「Skill の承認」's notices do), keyed
+ * by the registration, its text built when read — and only while that registration still waits: once anyone enabled or
+ * stopped it, the notice is gone from every admin's inbox.
+ */
+export const BROWSER_PC_NOTICE_KIND = 'browser_shape_changed'
+export const BROWSER_PC_NOTICE_PREFIX = 'browser_pc:'
+const PC_NOTICE_RE = /^browser_pc:(bd_[0-9a-f]{32})$/
 
 /** The plan services' view of the gate (injected; they never see a key's hash or a registration row). */
 export interface BrowserDeviceGate {
@@ -104,8 +120,38 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
     },
   }
 
+  /** Inside the registration's transaction: one notice per owner / admin (not the member themself), once per registration. */
+  function tellAdmins(companyId: string, deviceId: string, by: string, at: string): void {
+    if (!deps.memberships) return
+    try {
+      const admins = deps.memberships.listByCompany(companyId).filter(m => hasFullAccess(m.role) && m.user_id !== by).map(m => m.user_id)
+      if (admins.length === 0) return
+      const written = companyData.forCompany(companyId).notifications.insert(admins.map(userId => ({
+        id: ids.newId(), userId, kind: BROWSER_PC_NOTICE_KIND, recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
+        dedupeKey: `${BROWSER_PC_NOTICE_PREFIX}${deviceId}`, createdAt: at, readAt: null,
+      })))
+      if (written.length > 0) deps.noticesChanged?.(companyId, admins)
+    } catch (err) {
+      // A notice never undoes the registration: the PCs page still lists it.
+      logError('browser-devices', 'Telling owners and admins of a PC failed', err, { company: logId(companyId) })
+    }
+  }
+
   return {
     gate,
+
+    /**
+     * The inbox's text of a `browser_pc:` notice, built when read: an owner / admin only, and only while that registration
+     * still waits (enabled or stopped since: null, not shown). Who and the PC's name as the PCs page shows them.
+     */
+    noticeText(member: Member, dedupeKey: string | null): string | null {
+      if (!hasFullAccess(member.role) || !dedupeKey) return null
+      const m = PC_NOTICE_RE.exec(dedupeKey)
+      const row = m ? repo(member.companyId).byId(m[1]) : null
+      if (!row || row.state !== 'pending') return null
+      const name = deps.accounts.byIds([row.userId]).get(row.userId)?.name?.trim() || W.someone
+      return W.waitingNotice(name, row.label)
+    },
 
     /**
      * POST /browser-devices { label } with the PC's key header: this member registers this PC (`pending`). A second ask
@@ -128,6 +174,7 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         }
         r.insert(row)
         history(member.companyId, row, member.userId, 'request', at)
+        tellAdmins(member.companyId, row.id, member.userId, at)
         return ok({ created: true, device: view(row) })
       })
     },

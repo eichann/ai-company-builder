@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
 const SECTIONS: Array<[string, string]> = [
   ['使う記録', '使う記録'],
   ['AI に任せること', 'AI に任せること'],
-  ['定期の仕事', '定期の仕事'],
+  ['自分の自動の仕事', '自分の自動の仕事'],
   ['入力（音声・候補）', '入力（音声・候補）'],
   ['サービスの一覧', 'つないでいるサービス'],
   ['Google', 'Google'],
@@ -31,6 +31,7 @@ const SECTIONS: Array<[string, string]> = [
   ['同期しないファイル', '同期しないファイル'],
   ['API キー・環境変数（この PC）', 'API キー・環境変数（この PC）'],
   ['AIに渡す環境変数', 'AIに渡す環境変数'],
+  ['ブラウザ操作の道具（開発者向け）', 'ブラウザ操作の道具（開発者向け）'],
 ]
 
 test('every section is reached from the left list; 詳しい設定 is folded until opened', async ({ page }) => {

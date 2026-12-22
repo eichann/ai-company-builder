@@ -1,4 +1,4 @@
-// Settings → 「定期の仕事」 (jobs.md "The screens"): the jobs the member is the responsible person of — what
+// Settings → 「自動の仕事」 (jobs.md "The screens"): the jobs the member is the responsible person of — what
 // one waiting for their 「受け取る」 will do, on whose rights, where — and their own pause / resume. The
 // sentences are the ones the admin approved (shared/core/job-words.ts); the server decides everything.
 import { Suspense, lazy, useState } from 'react'
@@ -6,6 +6,7 @@ import { SpinnerGap } from '@phosphor-icons/react'
 import { Button, Callout, Card, SectionHeader, SubHeading } from '../../../shared/ui/primitives'
 import { CloudHandOver } from './CloudHandOver'
 import { JobOccurrences } from './JobOccurrences'
+import { AUTOMATION_NAMES } from '../../../../shared/thing-words'
 import { JobProposals } from './JobProposals'
 import { RewatchPicker } from './RewatchPicker'
 import { SetWatchAdd } from './SetWatchAdd'
@@ -28,7 +29,7 @@ export function JobsSection({ companyId }: { companyId: string }) {
   return (
     <div ref={loadRef} className="space-y-5 px-8 pb-8 pt-7">
       <SectionHeader
-        title="定期の仕事"
+        title={AUTOMATION_NAMES.mine}
         description="あなたが責任者の、決まった時間に動く仕事です。あなたの権限で動くので、内容を確かめて「受け取る」を押すまでは動きません。"
       />
       <Suspense fallback={null}><OutsideWorks companyId={companyId} /></Suspense>
@@ -37,7 +38,7 @@ export function JobsSection({ companyId }: { companyId: string }) {
       ) : !jobs ? (
         <Callout tone="danger" role="alert">{error}</Callout>
       ) : jobs.length === 0 ? (
-        <p className="text-body text-zinc-600 dark:text-zinc-300">あなたが責任者の定期の仕事はありません。</p>
+        <p className="text-body text-zinc-600 dark:text-zinc-300">あなたが責任者の自動の仕事はありません。</p>
       ) : (
         <>
           {waiting.map(job => (
@@ -45,7 +46,7 @@ export function JobsSection({ companyId }: { companyId: string }) {
           ))}
           {others.length > 0 && (
             <Card className="space-y-2 p-5">
-              <SubHeading>あなたの定期の仕事</SubHeading>
+              <SubHeading>あなたの自動の仕事</SubHeading>
               <ul className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
                 {others.map(job => (
                   <li key={job.id} aria-label={job.name} className="flex flex-wrap items-center gap-2 py-2 text-body">

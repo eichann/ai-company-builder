@@ -1,4 +1,4 @@
-// 「定期の仕事」 (jobs.md "The screens", PR 4): the form makes only the server's operation (no AI powers)
+// 「自動の仕事」 (jobs.md "The screens", PR 4): the form makes only the server's operation (no AI powers)
 // through the shared parser; editing a name or a time keeps what the responsible person accepted; approval
 // sends the version shown and says whether they must accept again — and never accepts with the same press, also for
 // one's own job (its 受け取る is a press of its own); the company-wide stop asks first;
@@ -185,7 +185,7 @@ describe('the page', () => {
       [`POST ${base}/jobs`]: { status: 201, body: ok(jobView({ approvedVersion: null, state: 'draft', waiting: 'NOT_APPROVED' })) },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByRole('textbox', { name: '名前' }), '週の報告')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: '責任者' }), 'u_member')
@@ -308,14 +308,14 @@ describe('the page', () => {
     renderInCompany(<JobsRoute />)
     await userEvent.click(within(await screen.findByRole('listitem', { name: '週の報告' })).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByRole('note')).toHaveTextContent('アプリの「設定」→「仕事」→「定期の仕事」で選んで受け取って')
+    expect(await within(dialog).findByRole('note')).toHaveTextContent('アプリの「設定」→「仕事」→「自分の自動の仕事」で選んで受け取って')
     expect(dialog).toHaveTextContent('Google Drive のフォルダ')
     await userEvent.click(within(dialog).getByRole('button', { name: '承認する' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(base, ''))).toEqual([`/jobs/${JOB_ID}/approve`]))
     expect(calls.some((c) => c.url.includes('/me/jobs/'))).toBe(false)
     // Accepted in the app (where the place is chosen): the list says so and offers no 受け取る here.
     const row = await screen.findByRole('listitem', { name: '週の報告' })
-    await waitFor(() => expect(within(row).getByRole('status')).toHaveTextContent('アプリの「設定」→「仕事」→「定期の仕事」で置き先を選んで受け取るまで動きません'))
+    await waitFor(() => expect(within(row).getByRole('status')).toHaveTextContent('アプリの「設定」→「仕事」→「自分の自動の仕事」で置き先を選んで受け取るまで動きません'))
     expect(within(row).queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
   })
 
@@ -584,7 +584,7 @@ describe('an event job', () => {
       [`POST ${base}/jobs`]: { status: 201, body: ok(jobView({ approvedVersion: null, state: 'draft', waiting: 'NOT_APPROVED', trigger: eventDef().trigger })) },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByRole('textbox', { name: '名前' }), '次のやること')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: '責任者' }), 'u_member')
@@ -611,7 +611,7 @@ describe('an event job', () => {
     })
     holder.calls = calls
     renderInCompany(<JobsRoute />)
-    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'いつ動くか' }), 'event')
     expect(await within(dialog).findByText(/120件中 1〜50件/)).toBeInTheDocument()
@@ -632,7 +632,7 @@ describe('an event job', () => {
     })
     holder.calls = calls
     renderInCompany(<JobsRoute />)
-    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: '責任者' }), 'u_member')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'いつ動くか' }), 'event')
@@ -759,7 +759,7 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
       [`POST ${base}/jobs`]: { status: 201, body: ok(jobView({ approvedVersion: null, state: 'draft', waiting: 'NOT_APPROVED', trigger, placement: 'a' })) },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByRole('textbox', { name: '名前' }), '面談報告書')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: '責任者' }), 'u_member')
@@ -846,12 +846,12 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
   it('refusals in plain Japanese: a definition by its problem codes, a job code by the server’s sentence, 「もう一度」 by its code', async () => {
     const refused = (status: number, body: Record<string, unknown>) => new ApiError(status, String(body.error ?? ''), body)
     // The rollback floor does not know schema 3 yet.
-    expect(describeJobError(refused(400, { error: '定期の仕事の内容に正しくないところがあります。', code: 'BAD_JOB_DEFINITION', problems: ['schema.UNKNOWN'] }))).toMatch(/サーバーの更新が必要です/)
+    expect(describeJobError(refused(400, { error: '自動の仕事の内容に正しくないところがあります。', code: 'BAD_JOB_DEFINITION', problems: ['schema.UNKNOWN'] }))).toMatch(/サーバーの更新が必要です/)
     expect(describeJobError(refused(400, { error: 'x', code: 'BAD_JOB_DEFINITION', problems: ['grant.creates.EVENT_NEEDS_TASK'] }))).toMatch(/やることを1つ作ります/)
     expect(describeJobError(refused(409, { error: '画面に出ていた内容と違います。読み直してから、もう一度ためしてください。', code: 'JOB_VERSION_FINGERPRINT' }))).toBe('画面に出ていた内容と違います。読み直してから、もう一度ためしてください。')
     expect(describeJobError(refused(409, { error: 'x', code: 'SOURCE_CHANGED' }))).toMatch(/きっかけのやることが変わったため/)
     // A resume refused because the pause changed meanwhile (SERVERCORE-1): the server's sentence, not the general 409 words.
-    expect(describeJobError(refused(409, { error: '再開の確認をしている間に、この定期の仕事がほかの理由で止められたか、内容が変わりました。', code: 'JOB_PAUSE_CHANGED' }))).toMatch(/再開の確認をしている間に/)
+    expect(describeJobError(refused(409, { error: '再開の確認をしている間に、この自動の仕事がほかの理由で止められたか、内容が変わりました。', code: 'JOB_PAUSE_CHANGED' }))).toMatch(/再開の確認をしている間に/)
     // A code it does not know: the general words, never the server's text.
     expect(describeJobError(refused(409, { error: 'Something internal', code: 'SOMETHING_ELSE' }))).toBe('ほかの変更と競合しました。ページを再読み込みしてからやり直してください。')
     // Whatever the status (independent review): a 400 / 422 / 429 with a code it does not know, or none, never shows the text.
@@ -864,10 +864,10 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
       ...companyRoutes(),
       [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [] }) },
       [`POST ${base}/records/query`]: { body: ok({ total: 1, records: [{ id: START, type: 'task', title: '面談の準備' }] }) },
-      [`POST ${base}/jobs`]: { status: 400, body: { error: '定期の仕事の内容に正しくないところがあります。', code: 'BAD_JOB_DEFINITION', problems: ['schema.UNKNOWN'] } },
+      [`POST ${base}/jobs`]: { status: 400, body: { error: '自動の仕事の内容に正しくないところがあります。', code: 'BAD_JOB_DEFINITION', problems: ['schema.UNKNOWN'] } },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByRole('textbox', { name: '名前' }), '面談報告書')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'いつ動くか' }), 'event')
@@ -875,7 +875,7 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'すること' }), 'pc')
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Skill' }), 'interview-report')
     await userEvent.click(within(dialog).getByRole('button', { name: '保存' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('この種類の定期の仕事は、いまのサーバーではまだ作れません（サーバーの更新が必要です）。')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('この種類の自動の仕事は、いまのサーバーではまだ作れません（サーバーの更新が必要です）。')
   })
 
   it('an event occurrence: marked as such, 「もう一度」 says the watched やること must still ask for it, pressed on the occurrence route only', async () => {
@@ -1002,7 +1002,7 @@ describe('a set watch — 「これから来る、条件に合うもの全部」
       [`POST ${base}/jobs`]: { status: 201, body: ok(pending) },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByRole('textbox', { name: '名前' }), '提案書のたたき台')
     await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: '責任者' }), 'u_member')
@@ -1155,7 +1155,7 @@ describe('a set watch — 「これから来る、条件に合うもの全部」
       [`GET ${base}/skill-shelf`]: { body: ok({ items: [] }) },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(await screen.findByRole('button', { name: '定期の仕事を作る' }))
+    await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))
     const dialog = await screen.findByRole('dialog')
     const when = within(dialog).getByRole('combobox', { name: 'いつ動くか' })
     await waitFor(() => expect(within(when).queryByRole('option', { name: /これから来る/ })).toBeNull())

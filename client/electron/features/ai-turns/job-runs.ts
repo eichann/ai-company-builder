@@ -1,4 +1,4 @@
-// A scheduled job's run on this PC (定期の仕事, placement `a`, B PR 5a-2, .claude/rules/jobs.md "The app's
+// A scheduled job's run on this PC (自動の仕事, placement `a`, B PR 5a-2, .claude/rules/jobs.md "The app's
 // runner"): main's part, beside the record AI turns' (claims.ts), which hands it its claim / hold / finish
 // machinery. The run itself is the same hidden consultation in the main window (useAiTurnRunner).
 //   - turns: `GET /me/job-turns`, the occurrences this app can run (its check kinds), remembered for the claim;
@@ -684,7 +684,7 @@ export function createJobRuns(deps: JobRunDeps) {
       return {
         folder: (company: string, meetingDate?: string) => serial(async () => {
           if (h.reported !== null || !live(h)) return { error: JOB_REPORT_REFUSED }
-          if (!('place' in h.area)) return { error: 'この定期の仕事では、ファイルを保存できません。提案書は作らず、job_report で decline を渡して終えてください。' }
+          if (!('place' in h.area)) return { error: 'この自動の仕事では、ファイルを保存できません。提案書は作らず、job_report で decline を渡して終えてください。' }
           // One folder per claim: asked again, the same one.
           if (set.run) return { folder: set.run.rel }
           const day = meetingDate !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(meetingDate) ? meetingDate : set.day

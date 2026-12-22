@@ -1,5 +1,5 @@
 // One job waiting for its responsible person's 「受け取る」 (jobs.md "The screens"; UX check 12-23 ★4): its words (a few
-// lines first, the rest behind ［くわしく］) and one button — in 「定期の仕事」 and in the 受け箱's card alike. A job choosing
+// lines first, the rest behind ［くわしく］) and one button — in 「自動の仕事」 and in the 受け箱's card alike. A job choosing
 // a place outside goes on to the picker; a hidden definition says why honestly: this ACB cannot read it (update), or a
 // place the member does not read now.
 import { Button, SubHeading } from '../../../shared/ui/primitives'

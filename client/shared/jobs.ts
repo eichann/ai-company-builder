@@ -2,13 +2,13 @@ import { JOB_SET_WATCH_SCHEMA, isSetTrigger, jobSetFeedbackFits, knownJobDefinit
 import type { JobSetReportView, JobWaiting } from '../../shared/types/jobs'
 
 /**
- * Settings → 「定期の仕事」 (jobs.md "The screens", PR 4): the scheduled jobs the member is the responsible
+ * Settings → 「自動の仕事」 (jobs.md "The screens", PR 4): the scheduled jobs the member is the responsible
  * person of, read with their session in main (IPC `jobs:*`) — what waits for their 「受け取る」 and their
  * own pause / resume. The server decides every rule (who accepts, which pause is theirs to lift).
  */
 
 /**
- * The definition shapes **this app** shows and accepts in 「定期の仕事」 (stage 4b-0.5, owner memo 「段4b 設計メモ」 §5-1): what
+ * The definition shapes **this app** shows and accepts in 「自動の仕事」 (stage 4b-0.5, owner memo 「段4b 設計メモ」 §5-1): what
  * every job request announces (`X-ACB-Job-Schemas`, `electron/features/jobs/ipc.ts`), never the shared parser's
  * `JOB_SCHEMAS` — a later core may read a shape (4b-1's `schema: 3`) before this app can show it, and the server must
  * then neither hand it its definition nor take its 受け取る. Each one's words are checked by
@@ -39,14 +39,14 @@ export function isSetWatchDefinition(d: unknown): d is JobDefinition {
 }
 
 /** The server answers jobs without who the member is to them (a build before PR 4): nothing can be shown honestly. */
-export const JOBS_SERVER_TOO_OLD_TEXT = 'サーバーの更新が必要です。会社のサーバーが新しくなると、ここに定期の仕事が出ます。'
+export const JOBS_SERVER_TOO_OLD_TEXT = 'サーバーの更新が必要です。会社のサーバーが新しくなると、ここに自動の仕事が出ます。'
 
-export const JOBS_OFFLINE_TEXT = 'サーバーに接続できないため、いまは定期の仕事を読み込めません（オフラインの可能性があります）。'
+export const JOBS_OFFLINE_TEXT = 'サーバーに接続できないため、いまは自動の仕事を読み込めません（オフラインの可能性があります）。'
 
 /** One job the member is responsible for, as the app shows it. */
 export interface MyJob {
   id: string
-  /** The approved version's name (else the newest's); 「定期の仕事」 when a place it names is not the member's to read (the server's rule). */
+  /** The approved version's name (else the newest's); 「自動の仕事」 when a place it names is not the member's to read (the server's rule). */
   name: string
   state: JobState
   waiting: JobWaiting
@@ -101,7 +101,7 @@ export type JobActionResult = { success: true } | JobsFailure
 export function jobNoticeTarget(kind: string): 'jobs' | 'none' | null {
   // A stopped chain (stage 4a): the responsible person chooses the next watched やること there.
   if (kind === 'job_accept_needed' || kind === 'job_chain_stopped') return 'jobs'
-  // A set watch's 見送る (4b-4 PR6): its ［作ってもらう］ is in 「定期の仕事」's 「会議のあとの AI の判断」 (no やること was made).
+  // A set watch's 見送る (4b-4 PR6): its ［作ってもらう］ is in 「自動の仕事」's 「会議のあとの AI の判断」 (no やること was made).
   if (kind === 'job_set_declined') return 'jobs'
   // A member's proposal returned (member proposals): the proposer sees its state in their list of proposals there.
   if (kind === 'job_proposal_returned') return 'jobs'
@@ -120,7 +120,7 @@ export function jobNoticeTarget(kind: string): 'jobs' | 'none' | null {
  * One occurrence of an event job this PC's AI ran for the member (stage 4b-2, owner memo 「段4b 設計メモ」 §4-3 / D11; `GET
  * /me/job-occurrences`, the server's `MyJobOccurrenceView`): what the server returns and nothing derived — `retry` and
  * `unknownOperations` only where the member's rights cover them (the server leaves them out otherwise). `name` is the
- * name of the version they ran (「定期の仕事」 when it names a place they cannot read now).
+ * name of the version they ran (「自動の仕事」 when it names a place they cannot read now).
  */
 export interface MyJobOccurrence {
   id: string

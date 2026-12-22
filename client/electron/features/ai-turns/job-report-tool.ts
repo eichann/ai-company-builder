@@ -23,14 +23,14 @@ export function createJobReportTools(report: JobReport): ExtraRecordTools {
       summary: z.string().max(JOB_TASK_SUMMARY_MAX).optional().describe(`作ったもの・確かめてほしいことの短い説明（${JOB_TASK_SUMMARY_MAX}文字まで）`),
     }).strict(),
     description: makesTask
-      ? '定期の仕事の最後に1回だけ呼ぶ：私へのやることの名前と説明を渡す（やることはアプリが作る。自分で records_create はしない）。\n' +
+      ? '自動の仕事の最後に1回だけ呼ぶ：私へのやることの名前と説明を渡す（やることはアプリが作る。自分で records_create はしない）。\n' +
         'Call once at the end of a scheduled job: the title (and a short summary) of the one task the app makes for the member.'
-      : '定期の仕事（業務プラグインの手順）の最後に1回だけ呼ぶ：したことの短い名前と説明を渡して、この回を終える（やることは作られない）。\n' +
+      : '自動の仕事（業務プラグインの手順）の最後に1回だけ呼ぶ：したことの短い名前と説明を渡して、この回を終える（やることは作られない）。\n' +
         'Call once at the end of a scheduled plugin step: a short title (and summary) of what it did; this ends the run (no task is made).',
   }
   return {
     specs: [spec],
-    instructions: makesTask ? `定期の仕事は、最後に ${JOB_REPORT_TOOL} でやることの名前を渡して終える。` : `定期の仕事は、最後に ${JOB_REPORT_TOOL} でしたことを渡して終える。`,
+    instructions: makesTask ? `自動の仕事は、最後に ${JOB_REPORT_TOOL} でやることの名前を渡して終える。` : `自動の仕事は、最後に ${JOB_REPORT_TOOL} でしたことを渡して終える。`,
     async execute(name, input) {
       if (name !== spec.name) return JSON.stringify({ error: 'この道具はありません。' })
       const parsed = spec.schema.safeParse(input ?? {})

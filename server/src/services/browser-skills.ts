@@ -372,6 +372,12 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       return ok(matches[0].path)
     },
 
+    /** The Skill's path if the member reads its place now, else the same answer as a missing Skill: what may be said about it. */
+    readsSkill(member: Member, skill: string): Outcome<string> {
+      const place = browserSkillPlaceOf(skill)
+      return place !== null && mayUse(member, place) ? ok(place.path) : notFound()
+    },
+
     /**
      * Step ⑤'s question, asked at every permit: the frames the server builds from the approved declaration of this
      * Skill (its path; a bare name = the company's), read now from the company's own copy — or why not. A department's

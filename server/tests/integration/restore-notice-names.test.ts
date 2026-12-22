@@ -24,7 +24,7 @@ vi.mock('../../src/lib/auth', () => ({
 type Json = any
 
 /** The two sentences as they were written before 2026-12-01, word for word. */
-const BEFORE_NOTICE = '会社のデータをバックアップから戻したため、定期の仕事と AI を止めました。戻す前にもう済んでいた仕事（送ったメール・Google Drive に置いたファイル・HubSpot への書き込みなど）がないか確かめてから、管理画面で「定期の仕事」と「AI の緊急停止」を元に戻してください'
+const BEFORE_NOTICE = '会社のデータをバックアップから戻したため、自動の仕事と AI を止めました。戻す前にもう済んでいた仕事（送ったメール・Google Drive に置いたファイル・HubSpot への書き込みなど）がないか確かめてから、管理画面で「自動の仕事」と「AI の緊急停止」を元に戻してください'
 const BEFORE_STOP = 'バックアップから戻したため、自動で止めました。戻す前にもう済んでいた仕事（送ったメール・Google Drive に置いたファイル・HubSpot への書き込みなど）を確かめてから、止めるのをやめてください。'
 
 const HUB = 'rn-hub'

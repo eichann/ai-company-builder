@@ -21,7 +21,7 @@ const def = (actingUser: string) => ({
 const view = (id: string, you: { named: boolean; controls: boolean; mustAccept: boolean }, hidden = false) => ({
   id, name: `${id}（最新の版）`, state: 'active', actingUserId: 'x', latestVersion: 1, approvedVersion: 1, accepted: !you.mustAccept, pausedReason: null,
   waiting: you.mustAccept ? 'NOT_ACCEPTED' : null, trigger: def('me').trigger, placement: 'e', nextSlot: '2026-11-12T09:00',
-  approved: { responsibleUserId: 'me', name: hidden ? '定期の仕事' : `${id}（承認された版）` }, you,
+  approved: { responsibleUserId: 'me', name: hidden ? '自動の仕事' : `${id}（承認された版）` }, you,
   versions: [{ version: 1, fingerprint: hidden ? null : FP, consentFingerprint: hidden ? null : FP, definition: hidden ? null : def('me') }],
 })
 const NOT_MINE = { named: false, controls: false, mustAccept: false }
@@ -63,7 +63,7 @@ test('a job whose approved definition is hidden from the member still waits for 
   assert.ok(r.success)
   assert.equal(r.jobs.length, 1)
   assert.deepEqual(r.jobs[0].toAccept, { version: 1, fingerprint: null, definition: null, why: 'accept', needsUpdate: false })
-  assert.equal(r.jobs[0].name, '定期の仕事')
+  assert.equal(r.jobs[0].name, '自動の仕事')
   assert.equal(r.jobs[0].controls, true)
 })
 
@@ -128,7 +128,7 @@ test('a chosen place no longer usable asks the member to choose again; a usable 
   assert.deepEqual(r.jobs[1].deliverTo, { label: 'Google Drive のフォルダ', chosen: true, usable: true, name: '報告書', expiresAt: '2027-02-09T00:00:00.000Z' })
 })
 
-test('a job\'s notice opens 「定期の仕事」 only for the acceptance ask; an occurrence notice (also to the creator) opens nothing', () => {
+test('a job\'s notice opens 「自動の仕事」 only for the acceptance ask; an occurrence notice (also to the creator) opens nothing', () => {
   assert.equal(jobNoticeTarget('job_accept_needed'), 'jobs')
   for (const kind of ['job_expired', 'job_skipped', 'job_failed', 'job_paused', 'company_restored', 'push_refused']) assert.equal(jobNoticeTarget(kind), 'none')
   assert.equal(jobNoticeTarget('morning_summary'), null)
