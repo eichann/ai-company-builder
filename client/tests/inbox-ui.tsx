@@ -389,6 +389,7 @@ function Preview() {
     // The manual's fixed clock (2026-11-20) is before the inbox's first day: its notices count as 新着 here.
     newsSince: '2026-01-01T00:00:00.000Z',
     onOpenRecord: id => setOpened(`record ${id}`), onOpenTasks: () => setOpened('task list'), onOpenJobs: () => setOpened('jobs'),
+    renderJobAccept: () => <p>自動の仕事の引き受け</p>,
     renderApprovalCard: (id, onDone) => <ApprovalCard key={id} card={{ id: `card-${id}`, companyId: 'co-preview', conversationId: null, approvalId: id, origin: 'shown', at: '' }} onDone={onDone} />,
     // `?contact=draft`: the draft opened from the contact's card is a stand-in whose ［（見本）送った］ is the real card's sent
     // `onDone` (this page reads no draft): what the inbox does after it is the real slot's.
