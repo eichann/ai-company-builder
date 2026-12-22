@@ -135,6 +135,10 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     const press = OPERATIONS.filter(o => o.press === 'person')
     // The person's own moves of a work (shared/core/works.ts WORK_MOVES and the follow-up): taking `press` off one fails.
     expect(press.map(o => o.name).sort()).toEqual(['works.confirm', 'works.continue', 'works.drop', 'works.stop'])
+    // Every change to a 任せた仕事 is a press unless it says why not here: a new move written without `press` fails.
+    const NOT_PRESS: Record<string, string> = { 'works.request': 'a draft only: nothing runs until the person presses ［任せる］ (works.confirm)' }
+    const unmarked = OPERATIONS.filter(o => o.source === 'works' && o.kind !== 'read' && o.press !== 'person').map(o => o.name).sort()
+    expect(unmarked).toEqual(Object.keys(NOT_PRESS).sort())
     for (const o of press) expect((o.surfaces as readonly string[]).filter(s => !(PRESS_SURFACES as readonly string[]).includes(s)), o.name).toEqual([])
   })
 
