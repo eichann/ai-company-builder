@@ -617,7 +617,7 @@ export type AdminJobToDo =
 
 type AdminToDoJob = {
   id: string; name: string; state: string; approvedVersion: number | null; latestVersion: number; pausedReason: string | null
-  needsUpdate?: true; you?: { mustAccept: boolean }; deliverTo?: unknown; chainStopped?: { why: string } | null
+  you?: { mustAccept: boolean }; deliverTo?: unknown; chainStopped?: { why: string } | null
   proposal?: { state: string } | null
 }
 
@@ -626,10 +626,10 @@ export function adminJobToDo<J extends AdminToDoJob>(jobs: readonly J[], company
   const out: AdminJobToDo[] = companyStopped ? [{ kind: 'company-stopped' }] : []
   for (const job of live) if (job.state === 'paused' && job.pausedReason !== null && systemPauses.includes(job.pausedReason)) out.push({ kind: 'server-stopped', job })
   for (const job of live) if (job.chainStopped) out.push({ kind: 'chain-stopped', job, why: job.chainStopped.why })
-  // A version this console cannot read (`needsUpdate`) cannot be approved here: its row says so instead.
+  // Every version waiting for approval, as the rows offered it: `needsUpdate` describes the shown (approved) version, not the
+  // newest draft, so the approval dialog — which reads the newest version — decides whether this console can approve it.
   for (const job of live) {
-    const unapproved = job.approvedVersion === null || job.latestVersion > job.approvedVersion
-    if (unapproved && job.needsUpdate !== true) out.push({ kind: 'approve', job })
+    if (job.approvedVersion === null || job.latestVersion > job.approvedVersion) out.push({ kind: 'approve', job })
   }
   for (const job of live) {
     if (job.you?.mustAccept !== true) continue

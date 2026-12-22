@@ -185,7 +185,7 @@ describe('the form', () => {
 describe('今あなたがすること', () => {
   const j = (id: string, over: Record<string, unknown> = {}) => jobView({ id, name: id, ...over }) as unknown as JobView
 
-  it('lists what stopped first, then approvals (a member\'s proposal too), then one\'s own 受け取る — and nothing that waits on someone else or is retired', () => {
+  it('lists what stopped first, then approvals (a member\'s proposal and a version the dialog must judge too), then one\'s own 受け取る — and nothing that waits on someone else or is retired', () => {
     const items = adminJobToDo([
       j('mine', { approvedVersion: 1, waiting: 'NOT_ACCEPTED', you: { named: true, controls: true, mustAccept: true } }),
       j('new', { approvedVersion: null, state: 'draft', waiting: 'NOT_APPROVED' }),
@@ -199,7 +199,7 @@ describe('今あなたがすること', () => {
       j('mine-in-app', { approvedVersion: 1, waiting: 'NOT_ACCEPTED', you: { named: true, controls: true, mustAccept: true }, deliverTo: { connector: 'google', kind: 'drive_folder', label: 'x', chosen: false, usable: false, name: null, expiresAt: null } }),
     ], true, JOB_SYSTEM_PAUSE_REASONS)
     expect(items.map((i) => ('job' in i ? `${i.kind}:${i.job.id}` : i.kind))).toEqual([
-      'company-stopped', 'server-stopped:left', 'chain-stopped:chain', 'approve:new', 'approve:proposed', 'accept:mine', 'accept-in-app:mine-in-app',
+      'company-stopped', 'server-stopped:left', 'chain-stopped:chain', 'approve:new', 'approve:proposed', 'approve:unreadable', 'accept:mine', 'accept-in-app:mine-in-app',
     ])
   })
 
