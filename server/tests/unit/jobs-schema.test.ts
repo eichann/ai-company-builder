@@ -173,6 +173,10 @@ const LATER_TABLES = [
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
   'sheet_destinations',
   'sheet_copies',
+  // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
+  'ok_waivers',
+  'ok_waiver_uses',
+  'ok_waiver_declines',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

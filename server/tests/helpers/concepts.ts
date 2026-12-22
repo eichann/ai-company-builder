@@ -90,6 +90,14 @@ export const CONCEPTS: readonly Concept[] = [
     definition: '承認した版の本文と指紋。送る直前にもう一度確かめる（#1296）。',
     differsFrom: { compute: '承認した版から変わっていないことを守る。業務の関数の確かめは「計算の答えが同じ」こと。' },
   },
+  {
+    id: 'ok-waivers', label: 'OK を省く', area: 'records', tables: ['ok_waivers', 'ok_waiver_uses', 'ok_waiver_declines'],
+    definition: '型の決まりの OK を出す人が、決めた範囲の中だけ OK なしで決まるようにしたこと（足すだけ・終わるだけ）と、それで決まった書き込み。',
+    differsFrom: {
+      approvals: '承認のお願いは1件ずつ人が押す。OK を省くのは、押す人が前もって範囲を決め、その中の書き込みに承認のお願いを作らない。',
+      works: '「任せた仕事」は AI への頼みごと。OK を省くのは人の承認の手間を減らす決め。',
+    },
+  },
   // ── メール ──
   {
     id: 'inbox', label: '来た連絡', area: 'mail', definition: 'つないだ受信箱から読んだメールと、その読み方の設定。',

@@ -58,7 +58,7 @@ export const AREAS = {
   },
   records: {
     label: '記録',
-    files: ['records', 'record-engine', 'record-engine/', 'record-contents', 'record-find', 'record-index',
+    files: ['records', 'record-engine', 'record-engine/', 'record-contents', 'ok-waivers', 'record-find', 'record-index',
       'record-signal', 'record-switch-notices', 'record-switch-work', 'record-switches', 'record-use',
       'record-ai-tokens', 'run-refs', 'run-subjects', 'source-fields', 'source-slot-candidates', 'source-slots',
       'bundle-kinds', 'decide-list', 'decisions', 'own-ai-makes', 'skill-uses', 'closed-type-gate',

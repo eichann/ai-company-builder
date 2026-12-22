@@ -30,6 +30,7 @@ import type { DepartmentRepository } from './departments'
 import type { GoogleDriveRepository } from './google-drive'
 import type { FixedPayloadRepository } from './fixed-payloads'
 import type { SheetCopyRepository } from './sheet-copies'
+import type { OkWaiverRepository } from './ok-waivers'
 import type { GroupRepository, PermissionHistoryRepository } from './groups'
 import type { HoldingItemRepository, HoldingTicketRepository } from './holding'
 import type { InvitationRepository } from './invitations'
@@ -109,6 +110,8 @@ export interface CompanyData {
   readonly fixedPayloads: FixedPayloadRepository
   /** Copies of records into ACB's own tab of a company spreadsheet: approved destinations and each copy (ports/sheet-copies.ts). */
   readonly sheetCopies: SheetCopyRepository
+  /** 「OK を省く」: waivers given, the writes through them, who declined (ports/ok-waivers.ts). */
+  readonly okWaivers: OkWaiverRepository
   /** Notices per member, their read state and kind switches (ports/notifications.ts). */
   readonly notifications: NotificationRepository
   /** Task settings (task list departments, reply 目安, auto-run) and department membership (ports/task-settings.ts). */
