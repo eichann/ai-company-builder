@@ -19,7 +19,7 @@
  * - every stop acts on the next call; someone who cannot read the record
  *   gets the same 404 as for a missing one; notices carry no content.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -1708,6 +1708,67 @@ describe('access taken away while the outside system answers (second authorizati
       arrival.on = null
       giveBack()
     }
+  })
+})
+
+describe('the meeting a change rests on (「元の会議」) is kept with the decision', () => {
+  const materialsAt = (id: string) => JSON.parse((db.prepare('SELECT decision FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(CO, id, versionOf(id)) as Json).decision).materials
+  // The meeting (as the minutes intake makes it) the member reads; narrowed in a test, put back after each.
+  let meeting = ''
+  const source = () => meeting
+  const narrow = (column: 'personal_owner', value: string | null) => db.prepare(`UPDATE records SET ${column} = ? WHERE company_id = ? AND id = ?`).run(value, CO, source())
+  beforeAll(async () => {
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    const writer = createServiceRecordWriter({
+      companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+      isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    const made = writer.create(CO, { type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: 'op-member' }, actor: { id: 'op-member', kind: 'human', source: null } })
+    if (!made.ok) throw new Error(JSON.stringify(made))
+    meeting = made.record.id
+  })
+  afterEach(() => { narrow('personal_owner', null) })
+  // Earlier tests leave HubSpot changed outside: bring it in first, so each write here starts from the deal as it is.
+  const fresh = async (externalId: string) => {
+    const id = recordOf(externalId)
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    return id
+  }
+
+  it('a meeting the actor reads: kept at its version now, for the AI and for a person; another kind of record, not', async () => {
+    const id = await fresh('1000000001')
+    const r = await ai(await tokenFor('op-member'), 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '会議を受けて' }), basis: { meetingId: source(), quote: '来週デモ' } })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: source(), version: versionOf(source()) }])
+    const p = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '人が会議を受けて' }), basis: { meetingId: source() } })
+    expect(p.status, JSON.stringify(p.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: source(), version: versionOf(source()) }])
+    // A deal the member reads is no meeting.
+    const deal = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '別の案件を受けて' }), basis: { meetingId: recordOf('1000000002') } })
+    expect(deal.status, JSON.stringify(deal.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([])
+  })
+
+  it('one the actor cannot read: the change goes through without it', async () => {
+    const id = await fresh('1000000001')
+    narrow('personal_owner', 'op-owner')
+    const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '見えない会議' }), basis: { meetingId: source() } })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([])
+  })
+
+  it('it is asked again when the entry is written: read no longer by then, not kept', async () => {
+    const id = await fresh('1000000002')
+    // While HubSpot is read, the source becomes the owner's alone.
+    arrival.on = (method, path) => { if (method === 'GET' && path.includes('/deals/1000000002')) { arrival.on = null; narrow('personal_owner', 'op-owner') } }
+    try {
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '読む間に' }), basis: { meetingId: source() } })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+    } finally { arrival.on = null }
+    expect(materialsAt(id)).toEqual([])
   })
 })
 

@@ -1,4 +1,4 @@
-import type { ExternalReceipt, LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
+import type { DecisionMaterial, ExternalReceipt, LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow } from '../../ports/records'
 import { currentTypes } from '../record-index'
@@ -43,6 +43,8 @@ export interface ExternalRecordInput {
   actor?: { id: string; kind: 'human' | 'ai'; source: string | null; conversationId: string | null; proposedBy?: 'ai' | null; runId?: string | null }
   /** P6: the operation is a decision (`decision: true`): the note is its reason, kept in the entry. */
   decision?: boolean
+  /** A decision's materials on an update (the meeting it rests on, 「元の会議」): kept with the decision only, checked by the caller. */
+  materials?: DecisionMaterial[]
   /**
    * Milestone 4: write the entry even when no field changes (a meeting logged
    * on a deal in the outside system: the record's ledger notes it, with its receipt).
@@ -207,7 +209,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       const entry: LedgerEntry = {
         recordId: row.id, version: version + 1, action: input.action, fromState: state, toState: state,
         actorId: actor.id, actorKind: actor.kind, actorSource: actor.source, at, note: input.note ?? '', changes, attachments: [],
-        decision: input.decision ? { reason: input.note ?? '', materials: [], policyVersion: null, precedents: [], supersedes: null } : null,
+        decision: input.decision ? { reason: input.note ?? '', materials: input.materials ?? [], policyVersion: null, precedents: [], supersedes: null } : null,
         isDecision: input.decision === true, typeVersion: row.typeVersion, reversesVersion: null,
           proposedBy: 'proposedBy' in actor && actor.kind === 'human' && actor.proposedBy === 'ai' ? 'ai' : null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,

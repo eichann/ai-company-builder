@@ -11,9 +11,10 @@ import {
   PLUGIN_ID_RE, asksFirst, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb,
   type AcbValue, type FieldPolicy, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
-import type { LedgerValue } from '../../shared/core/record-ledger'
+import type { DecisionMaterial, LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { MEETING_TYPE } from '../../shared/core/minutes'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
@@ -201,6 +202,19 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const row = RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId])[0] : undefined
     if (!row || row.removedAt !== null || !recordReader(member, handle.scopes.listWithRules()).record(row)) return null
     return row
+  }
+
+  /**
+   * The meeting a change rests on (「元の会議」, `basis.meetingId` as an approval request names it), as the
+   * ledger keeps it (a decision's material, at its version now) — only a meeting the member reads now, else null (a
+   * meeting is a record kept on the server, never a private folder's file: the link rule has nothing more to say). Asked
+   * again right before the entry is written.
+   */
+  function sourceOf(member: Member, sourceId: string): DecisionMaterial | null {
+    const source = readable(member, sourceId)
+    if (!source || source.type !== MEETING_TYPE) return null
+    const version = companyData.forCompany(member.companyId).records.states([source.id])[0]?.version
+    return version ? { kind: 'record', id: source.id, version } : null
   }
 
   /** Would the member see a record the plugin made in `folder` now? Its folder **and** the plugin's audience. */
@@ -430,7 +444,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }
 
-  return { readable, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  return { readable, sourceOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>
