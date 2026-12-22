@@ -634,3 +634,8 @@ export function driveAudienceUnion(a: DriveAudience, b: DriveAudience): DriveAud
     insideOthers: a.insideOthers === 'domain' || b.insideOthers === 'domain' ? 'domain' : people, insideKey,
   }
 }
+
+/** Docs' plain-text export: no byte-order mark, `\n` line ends, NFC (a meeting's notes, a Drive file's text). */
+export function cleanExportText(text: string): string {
+  return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').normalize('NFC')
+}

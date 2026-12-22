@@ -3,7 +3,7 @@
  * reading a member's received mail (`read`) and sending a mail the member
  * confirmed (`send`), always with that member's own permission at the
  * provider. Provider-neutral: Google implements it today
- * (`services/google-mail.ts`); the role resolver picks the provider per company
+ * (`adapters/google-mail.ts`); the role resolver picks the provider per company
  * (`services/connector-role-providers.ts`).
  *
  * Reading stores nothing and logs no content (no subject, address or body):

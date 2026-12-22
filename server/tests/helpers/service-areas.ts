@@ -84,13 +84,12 @@ export const AREAS = {
   },
   meetings: {
     label: '会議と予定',
-    files: ['minutes', 'minutes-review', 'meeting-outputs', 'meeting-people', 'google-meetings', 'calendar',
-      'google-calendar'],
+    files: ['minutes', 'minutes-review', 'meeting-outputs', 'meeting-people', 'calendar'],
   },
   connectors: {
     label: '外のサービスとのつなぎ',
-    files: ['google-client', 'google-connector', 'google-docs-text', 'google-drive-view', 'google-drive',
-      'google-mail', 'google-relay', 'google-writing', 'slack-chat', 'slack-client', 'slack-connector',
+    files: ['google-client', 'google-connector', 'google-drive-view', 'google-drive',
+      'google-relay', 'google-writing', 'slack-chat', 'slack-client', 'slack-connector',
       'slack-events', 'slack-names', 'slack-writing', 'core-connectors', 'connector-role-providers',
       'connector-roles', 'member-oauth', 'outside-polls', 'outside-words', 'outside-works', 'outside-work-counts',
       'webhooks'],

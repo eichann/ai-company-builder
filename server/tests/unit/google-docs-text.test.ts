@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest'
 import {
   GOOGLE_ALLOWED_SCOPES, GOOGLE_FEATURES, GOOGLE_NEVER_SCOPES, GOOGLE_SCOPE, googleFeatureOfScope, googleFeaturesOf, googleFeaturesToRenew, googleScopesFor,
 } from '../../../shared/core/google'
-import { docsBodyText } from '../../src/services/google-docs-text'
-import { createGoogleMeetings } from '../../src/services/google-meetings'
+import { docsBodyText } from '../../src/adapters/google-docs-text'
+import { createGoogleMeetings } from '../../src/adapters/google-meetings'
 import type { GoogleRequest, GoogleResult } from '../../src/services/google-client'
 
 const p = (text: string, extra: object = {}) => ({ paragraph: { elements: [{ textRun: { content: text } }], ...extra } })

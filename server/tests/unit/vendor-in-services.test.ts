@@ -110,14 +110,10 @@ function vendorProblems(files: Array<{ rel: string; text: string }>, knownFiles:
 
 /** The vendor-named files of 2026-12-23, each moving to a port + adapter (or renamed, its rule kept). Only shrinks. */
 const KNOWN_VENDOR_FILES: readonly string[] = [
-  'google-calendar.ts', // → adapter behind ports/calendar.ts
   'google-client.ts', // the HTTP / token half → adapter; the permission re-checks stay a service
   'google-connector.ts', // connection management stays; OAuth specifics → declaration / adapter
-  'google-docs-text.ts', // Docs JSON parsing → adapter helper
   'google-drive-view.ts', // viewing quota stays; range reads → adapter
   'google-drive.ts', // picks, overwrite confirmation stay; Drive calls → adapter
-  'google-mail.ts', // → adapter behind ports/mail.ts
-  'google-meetings.ts', // → adapter behind ports/meeting-records.ts
   'google-relay.ts', // owner checks, stops, limits, audit stay; the calls → adapter
   'google-writing.ts', // the member's own words: a rule over ports/mail.ts, renamed
   'slack-chat.ts', // → adapter behind ports/chat.ts
@@ -132,13 +128,10 @@ const KNOWN_VENDOR_FILES: readonly string[] = [
 /** Vendor references in the service layer on 2026-12-23, per file and kind. Only shrinks. */
 const KNOWN_VENDOR_REFS: Known = {
   // Vendor-named files (hosts and imports only): each moves out with its file.
-  'google-calendar.ts': { hosts: 1, imports: 3 },
   'google-client.ts': { imports: 2 },
   'google-connector.ts': { imports: 4 },
   'google-drive-view.ts': { imports: 4 },
-  'google-drive.ts': { imports: 6 },
-  'google-mail.ts': { imports: 3 },
-  'google-meetings.ts': { imports: 3 },
+  'google-drive.ts': { imports: 5 },
   'google-relay.ts': { hosts: 1, imports: 4 },
   'slack-chat.ts': { imports: 3 },
   'slack-client.ts': { imports: 2 },

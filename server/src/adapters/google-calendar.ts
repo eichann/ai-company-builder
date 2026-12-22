@@ -18,7 +18,7 @@ import { GOOGLE_SCOPE, googleCompanyFeatureOn } from '../../shared/core/google'
 import { isExternalAddress } from '../../shared/core/mail'
 import { isPrivateEventVisibility } from '../../shared/core/minutes'
 import type { CalendarBusy, CalendarBusyRead, CalendarNeighbour, CalendarRead, CalendarReadEvent, CalendarReader, CalendarWriteFailure, CalendarWriter } from '../ports/calendar'
-import type { GoogleResult } from './google-client'
+import type { GoogleResult } from '../services/google-client'
 import type { GoogleRequester } from './google-meetings'
 
 export interface GoogleCalendarDeps {

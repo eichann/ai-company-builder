@@ -3,7 +3,7 @@ import {
   mayReadTime, parseScheduleReading, SCHEDULE_STATES, scheduleAction, scheduleEventId, isScheduleEventId, scheduleEventTitle, settledSlot, SCHEDULE_LIMITS,
 } from '../../shared/core/reply-schedule'
 import { calendarCallAllowed, GOOGLE_SCOPE } from '../../shared/core/google'
-import { createGoogleCalendarWriter, googleCalendarWritable } from '../../src/services/google-calendar'
+import { createGoogleCalendarWriter, googleCalendarWritable } from '../../src/adapters/google-calendar'
 
 const TZ = 'Asia/Tokyo'
 // 2026-12-16 09:00 in Tokyo.

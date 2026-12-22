@@ -59,10 +59,10 @@ const GUARDS_OF: Record<EntranceKind, readonly GuardKind[]> = {
  * tools (services/operations/). The list only shrinks; a new user outside services/operations/ fails.
  */
 const CONTENT_PORTS: Record<string, readonly string[]> = {
-  mail: ['services/connector-role-providers.ts', 'services/google-mail.ts', 'services/google-writing.ts', 'services/mail/inbox-polling.ts', 'services/mail/outbound-mail.ts', 'services/mail/threads.ts'],
+  mail: ['services/connector-role-providers.ts', 'services/google-writing.ts', 'services/mail/inbox-polling.ts', 'services/mail/outbound-mail.ts', 'services/mail/threads.ts'],
   chat: ['services/approved-content.ts', 'services/connector-role-providers.ts', 'services/mail/outbound-mail.ts', 'services/mail/threads.ts', 'services/slack-chat.ts'],
-  calendar: ['composition/inbox.ts', 'services/calendar.ts', 'services/connector-role-providers.ts', 'services/google-calendar.ts', 'services/mail/reply-schedules.ts'],
-  'meeting-records': ['services/connector-role-providers.ts', 'services/google-meetings.ts', 'services/minutes.ts'],
+  calendar: ['composition/inbox.ts', 'services/calendar.ts', 'services/connector-role-providers.ts', 'services/mail/reply-schedules.ts'],
+  'meeting-records': ['services/connector-role-providers.ts', 'services/minutes.ts'],
   'google-drive': ['services/google-drive.ts'],
   'sent-samples': ['services/google-writing.ts', 'services/mail/acb-sends.ts', 'services/mail/threads.ts', 'services/mail/writing-samples.ts', 'services/slack-writing.ts'],
   'connector-wire': ['services/plugin-mapping-check.ts', 'services/plugins/plugin-import.ts', 'services/plugins/plugin-operation-common.ts', 'services/plugins/plugin-operation-similar.ts'],
