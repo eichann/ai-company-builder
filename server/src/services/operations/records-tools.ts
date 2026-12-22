@@ -261,8 +261,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const items: LinkedHeading[] = []
       for (const l of detail.links) {
         const r = l.record
-        // With `hands.bridge` written, the screen is held to its handed types here too.
-        if (!r || seen.has(r.id) || (plugin.narrowed && !plugin.types.has(r.type))) continue
+        // Only the plugin's own types (owner 2026-12-22), and with `hands.bridge` written its handed ones.
+        if (!r || seen.has(r.id) || !plugin.types.has(r.type)) continue
         seen.add(r.id)
         const def = deps.records.typeOf(caller.member, r.type)
         if (!def) continue

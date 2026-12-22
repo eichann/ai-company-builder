@@ -232,7 +232,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const items: Array<{ id: string; kind: string; kindLabel: string; title: string; at: string; state: string | null; stateLabel: string | null }> = []
     for (const l of detail.links) {
       const r = l.record
-      if (!r || seen.has(r.id) || (ctx.narrowed && !ctx.pluginTypes.has(r.type))) continue
+      if (!r || seen.has(r.id) || !ctx.pluginTypes.has(r.type)) continue
       seen.add(r.id)
       const def = ctx.world.typeOf(ctx.member, r.type)
       if (!def) continue

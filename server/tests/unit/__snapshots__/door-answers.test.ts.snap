@@ -718,7 +718,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
 }
 `;
 
-exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked, every type it reads (no file, no field) 1`] = `
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked, held to the handed types (no file, no field) 1`] = `
 {
   "answer": {
     "ok": true,
@@ -735,15 +735,6 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "stateLabel": "進行中",
             "title": "task task-000001",
           },
-          {
-            "at": "2026-12-20T00:00:00.000Z",
-            "id": "memo-000001",
-            "kind": "memo",
-            "kindLabel": "メモ書き",
-            "state": "open",
-            "stateLabel": null,
-            "title": "memo memo-000001",
-          },
         ],
         "more": false,
       },
@@ -753,7 +744,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
 }
 `;
 
-exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked, held to the handed types (no file, no field) 1`] = `
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked, only the plugin types (no file, no field) 1`] = `
 {
   "answer": {
     "ok": true,
