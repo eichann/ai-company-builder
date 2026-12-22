@@ -108,11 +108,9 @@ export function acceptSummaryLines(d: JobDefinition): string[] {
   const set = setWatchSummaryLines(d, 'responsible')
   if (set.length > 0) return set
   if (d.run.kind !== 'plugin_step') return []
-  return [
-    `いつ：${jobTriggerText(d.trigger)}`,
-    `すること：業務の手順を、あなたの PC の AI が進めます${d.run.creates.length > 0 || d.run.actions.length > 0 ? '（手順が決めた記録だけを作り・進めます）' : ''}`,
-    d.run.tools.includes('outbound_draft') ? '外に送るもの：メールの下書きまで（送るのは人）' : '外に送るもの：なし',
-  ]
+  // One line per job, as the card in 受け箱 says it (「自動の仕事」 words of 2026-12-23): when, what, and what leaves.
+  const outside = d.run.tools.includes('outbound_draft') ? 'メールは下書きまでで、送るのは人です。' : '外部へ送信することはありません。'
+  return [`${jobTriggerText(d.trigger)}：業務の手順を、あなたの PC の AI が進めます。${outside}`]
 }
 
 export function acceptanceLines(d: JobDefinition): string[] {

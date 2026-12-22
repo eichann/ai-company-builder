@@ -63,14 +63,14 @@ const SAMPLES: Record<number, unknown[]> = {
   }],
 }
 
-test('a timed step says three lines first — when, what, what leaves — and the rest behind ［くわしく］ (UX check 12-23 ★4)', () => {
+test('a timed step says one line first — when, what, what leaves — and the rest behind ［くわしく］ (自動の仕事 words, 12-23)', () => {
   const step = SAMPLES[7][0] as JobDefinition
-  const lines = acceptSummaryLines(step)
-  assert.equal(lines.length, 3)
-  assert.match(lines[0], /^いつ：/)
-  assert.match(lines[2], /下書きまで/)
+  const [line, ...rest] = acceptSummaryLines(step)
+  assert.deepEqual(rest, [])
+  assert.match(line, /^毎日 08:00：業務の手順を/)
+  assert.match(line, /メールは下書きまでで、送るのは人です。$/)
   const noMail = { ...step, run: { ...(step.run as Extract<JobDefinition['run'], { kind: 'plugin_step' }>), tools: ['records'] } } as JobDefinition
-  assert.equal(acceptSummaryLines(noMail)[2], '外に送るもの：なし')
+  assert.match(acceptSummaryLines(noMail)[0], /外部へ送信することはありません。$/)
   // Any other job but a set watch shows every line (no summary).
   assert.deepEqual(acceptSummaryLines(SAMPLES[1][0] as JobDefinition), [])
 })

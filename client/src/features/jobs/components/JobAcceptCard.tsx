@@ -15,7 +15,7 @@ export default function JobAcceptCard({ companyId }: { companyId: string }) {
       {!jobs && !error ? (
         <div className="flex items-center gap-2 text-body text-text-muted"><SpinnerGap size={16} className="animate-spin" />読み込み中…</div>
       ) : jobs && waiting.length === 0 ? (
-        <p className="text-body text-text-muted">受け取りを待っている定期の仕事はありません。</p>
+        <p className="text-body text-text-muted">引き受けを待っている自動の仕事はありません。</p>
       ) : (
         waiting.map(job => (
           <div key={job.id} data-job-accept={job.id} className="rounded-control border border-border p-4">

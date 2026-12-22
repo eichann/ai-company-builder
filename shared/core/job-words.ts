@@ -182,7 +182,7 @@ export function jobStepLines(run: Pick<JobStepRun, 'tools' | 'creates' | 'action
   lines.push(run.creates.length > 0 ? `作れる記録：${run.creates.length}種類（手順が決めたものだけ）` : '作れる記録：なし')
   if (run.actions.length > 0) lines.push(`進められる操作：${run.actions.length}種類（手順が決めたものだけ）`)
   lines.push(run.tools.includes('outbound_draft') ? '外に送るもの：下書きまで（送るのは人）' : '外に送るもの：なし')
-  lines.push(`上限：1回 ${jobMinutesText(limits.minutes)}・1日1回（途中で止まった回の「もう一度」はできません。次の回で動きます）`)
+  lines.push(`上限：1つの仕事は ${jobMinutesText(limits.minutes)}まで（途中で止まった仕事はやり直せません。次の時刻の仕事で動きます）`)
   return lines
 }
 

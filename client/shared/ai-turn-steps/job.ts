@@ -381,7 +381,7 @@ export function jobFirstMessage(input: { name: string; found: JobFound; procedur
   return [
     JOB_START_LINE,
     '',
-    `定期の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
+    `自動の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
     '',
     ...foundLines,
     '',

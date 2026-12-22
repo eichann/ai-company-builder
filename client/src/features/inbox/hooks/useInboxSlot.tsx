@@ -163,7 +163,7 @@ const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> 
   browser: { title: '承認のお願い（ブラウザ操作）', note: '一覧からは任せられません。サイトから読み取った中身と届く時を、カードで確かめてから押してください。' },
   contact: { title: CONTACT_NAME, note: '来た連絡と、その返事・生まれたやることを一緒に見られます。' },
   mail: { title: '送るメールの下書き', note: '一覧からは送れません。宛先と中身を確かめてから送ってください。' },
-  job: { title: '定期の仕事の受け取り', note: '中身を確かめてから引き受けてください。引き受けるまで動きません。' },
+  job: { title: '自動の仕事を引き受けてください', note: '内容を確かめて［引き受ける］を押してください。引き受けるまで動きません。' },
 }
 
 const NO_MEETINGS: readonly MeetingNewsRow[] = []
