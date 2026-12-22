@@ -600,6 +600,12 @@ describe('an event job', () => {
     expect((post.body as { definition: JobDefinition }).definition).toMatchObject({ schema: 2, trigger: { startRecord: START, to: 'done', followMadeTask: true } })
   })
 
+  it('a business plugin\'s record is made at a time only: becoming an event job makes a やること instead', () => {
+    const f = { ...emptyJobForm('u_member'), kind: 'record' as const, recordType: 'weekly_report', recordFolder: '営業部', taskTitle: '週次の報告' }
+    expect(switchJobForm(f, { when: 'event' }, true).kind).toBe('task')
+    expect(switchJobForm(f, { when: 'time' }, true).kind).toBe('record')
+  })
+
   it('creating a business plugin\'s record (schema 7): only a plugin\'s type that can carry its assignee is offered, and that one is sent', async () => {
     const typeView = (name: string, label: string, source: string, fields: Record<string, unknown>) => ({
       source, versions: [1], definition: { name, label, version: 1, storage: 'server', fields, states: ['open'], initial: 'open', actions: {} },
@@ -610,7 +616,8 @@ describe('an event job', () => {
       [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [] }) },
       [`GET ${base}/records/types`]: { body: ok({ features: {}, meetingFindings: true, types: [
         typeView('weekly_report', '週次の報告', 'plugin', { assignee: person, due: { label: '期限', kind: 'date', source: 'server' } }),
-        typeView('memo_note', 'メモ', 'file', { assignee: person }),
+        // A company's own kind: not a business plugin's, though it could carry both.
+        typeView('memo_note', 'メモ', 'file', { assignee: person, due: { label: '期限', kind: 'date', source: 'server' } }),
         typeView('no_owner', '担当のない記録', 'plugin', { memo: { label: 'メモ', kind: 'text', source: 'server' } }),
       ] }) },
       [`POST ${base}/jobs`]: { status: 201, body: ok(jobView({ approvedVersion: null, state: 'draft', waiting: 'NOT_APPROVED' })) },

@@ -53,6 +53,12 @@ const SAMPLES: Record<number, unknown[]> = {
     run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item1', skill: 'meeting-points', fingerprint: 'd'.repeat(64) } },
     grant: { ...NONE_GRANT, tools: ['records'], routes: ['GET /minutes/:recordId/text'], limits: { minutes: 15, runsPerDay: 1 } },
   }],
+  // きっかけ ③a: a business plugin's record, made by the server at a time.
+  7: [{
+    ...base, schema: 7, trigger: { every: 'week', weekday: 'mon', at: '09:00', businessDaysBefore: 0 },
+    run: { kind: 'operation', operation: 'create_record', type: 'weekly_report', folder: '営業部', title: '週次の報告', dueBusinessDays: 2 },
+    grant: { ...NONE_GRANT, creates: ['weekly_report'] },
+  }],
 }
 
 test('every schema this app announces has definitions it shows in words', () => {
@@ -90,7 +96,7 @@ function api(definition: unknown, headers: Array<Record<string, string>> = []) {
 }
 
 test('a definition of a shape this app does not announce is shown as one it cannot show, also when the server sends it', async () => {
-  const later = { ...(SAMPLES[2][0] as object), schema: 7, trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', ai: true } }
+  const later = { ...(SAMPLES[2][0] as object), schema: 8, trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', ai: true } }
   const r = await api(later).mine('c1')
   assert.ok(r.success)
   assert.equal(r.jobs[0].toAccept?.definition, null)
@@ -123,7 +129,7 @@ test('every job call announces exactly this app’s shapes (whatever the shared 
   try {
     const later: Array<Record<string, string>> = []
     await api(null, later).mine('c1')
-    assert.ok(later.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6,9'))
+    assert.ok(later.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6,7,9'))
   } finally {
     list.pop()
   }
