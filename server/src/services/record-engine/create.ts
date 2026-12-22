@@ -35,7 +35,7 @@ import { inAudience } from '../record-access'
 import { placeOfRow } from './service-writer'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
 import { aiMayPlace, defaultBundleFolder, type MadePlace } from '../../../shared/core/bundle-place'
-import { followLinkMisses, followLinkName, followLinkRefusal, followWords, linkedParent, PLACE_NOT_FOR_TYPE, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
+import { followLinkMisses, followLinkName, followLinkRefusal, followWords, linkedParent, PLACE_NOT_FOR_TYPE, placeWithin, PRIVATE_NOT_FOR_TYPE, WIDER_THAN_BUNDLE } from './bundle-place'
 import { notInStep } from '../not-in-step'
 
 export function creating(ctx: EngineContext) {
@@ -561,6 +561,10 @@ export function creating(ctx: EngineContext) {
       // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
       const audience = personalOwner === null ? ruled : null
       const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
+      // A business plugin's record, wherever its folder came from (given, its parent's, a message's): never a private one.
+      if (isPluginType && folder !== null && findPrivateScope(companyData.forCompany(member.companyId).scopes.listWithRules(), folder)) {
+        return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
+      }
       // Who may make one (`create_who`, type-create.ts), now that its place is known: an action's who, the record not made yet.
       if (def.createWho && !mayCreate(def.name, def.createWho, member, actor, folder, links)) {
         return refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code })

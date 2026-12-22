@@ -237,6 +237,10 @@ test('非公開 is offered exactly to who may make a private folder there: owner
   assert.equal(mayMakePrivateBundle(sales, { role: 'member', managedDepartmentIds: ['d'] }), false)
   assert.equal(mayMakePrivateBundle(whole, { role: 'member', managedDepartmentIds: ['s'] }), false)
   assert.equal(mayMakePrivateBundle(whole, { role: 'admin', managedDepartmentIds: [] }), true)
+  // Where the department makes a business plugin's kind (a 案件): never, for anyone (2026-12-22).
+  const deals = { ...sales, kind: { type: 'deal', name: '案件', source: 'plugin' as const } }
+  assert.equal(mayMakePrivateBundle(deals, { role: 'owner', managedDepartmentIds: [] }), false)
+  assert.equal(mayMakePrivateBundle(deals, { role: 'member', managedDepartmentIds: ['s'] }), false)
 })
 
 test('a 非公開 one\'s folder name follows the folder-name rule, with -2… for a taken name', () => {

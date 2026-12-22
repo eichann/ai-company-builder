@@ -13,7 +13,7 @@ import type { EngineContext } from './context'
 import { AUDIENCE_DECIDED, inheritedAudience } from './audience'
 import { listLedgerValue, listSubjects } from './members'
 import { inAudience, listedUserIds, onList, recordReader } from '../record-access'
-import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
+import { findPrivateScope, FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import type { RecordSetSubject } from '../../ports/records'
 import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, featureOffRefusal, outsideTypeAudience } from './refusals'
 import type { ActorInput } from './types'
@@ -23,6 +23,7 @@ import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { RecordRepository } from '../../ports/records'
 import {
   followLinkName, followWords, INVITE_WIDER_THAN_BUNDLE, NAMED_PERSON_CANNOT_READ, SHARE_WIDER_THAN_BUNDLE, linkedParent, linkedParents, placeWithin,
+  PRIVATE_NOT_FOR_TYPE,
 } from './bundle-place'
 import { pathKey } from '../../../shared/core/paths'
 import { similarInSlot } from '../source-slot-candidates'
@@ -157,6 +158,12 @@ export function sharing(ctx: EngineContext) {
         const placed = placeFolder(member, row.type, b.folder, reader, f => bundleFolder !== null && pathKey(f) === pathKey(bundleFolder))
         if (typeof placed !== 'string') return placed
         folder = placed
+      }
+      // A business plugin's record is never in a private folder (`PRIVATE_NOT_FOR_TYPE`): only reachable for a row made
+      // owner-only before plugin types were refused it, and the folder is one the member reads.
+      if (folder !== null && records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')
+        && findPrivateScope(companyData.forCompany(member.companyId).scopes.listWithRules(), folder)) {
+        return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
       }
       const current = stateOf(records, row, def)
       // A members-only record's assignee / reviewer may be someone other than the member sharing it:

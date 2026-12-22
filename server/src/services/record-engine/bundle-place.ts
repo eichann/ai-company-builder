@@ -86,6 +86,17 @@ export function placeWithin(
 }
 
 /**
+ * A business plugin's record (a deal) is never in a private folder: other records take their readers from it (approvals,
+ * sent mail) and would not follow, as with making one private later (`MAKE_PRIVATE_REFUSALS.notForType`), and its
+ * "only one of the same" keys (`unique`) stay company-wide with nothing out of sight. Records already there stay as they are (an operator's migration
+ * keeps its place too). Checked on create, on narrowing to a parent, on 「部署に出す」 and on making a まとまり private.
+ */
+export const PRIVATE_NOT_FOR_TYPE = {
+  error: 'この種類の記録は、非公開のフォルダには置けません。会社や部署に見えているところを選んでください',
+  code: 'PRIVATE_NOT_FOR_TYPE',
+} as const
+
+/**
  * A parent that is owner-only or members-only, for a type that cannot be (a business plugin's: other
  * records take their readers from it). 400; names no place, title or person.
  */

@@ -290,3 +290,35 @@ describe('a company\'s own file of the type', () => {
     expect(businessTypePlan(source, CO, { forecast: typeOf(1, 'create_who: [admin]') }).conflicts.join()).toContain('create_who')
   })
 })
+
+describe('a business plugin\'s record is never made in a private folder (owner decision 2026-12-22)', () => {
+  const SECRET = '営業部/内緒'
+  const bundled = () => {
+    const r = parseTypeFile('forecast', TYPE(1, 'implements: [bundle]').replace('states: [open]', 'states: [open, done]\nfinal: [done]').replace('fields:\n', 'fields:\n  owner:  { label: 担当, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\n'), { rules: true })
+    if (!r.ok) throw new Error(r.errors.join('\n'))
+    store(r.definition)
+  }
+  beforeEach(() => {
+    conn.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('p', ?, ?, 'folder', 'a-repo', ?)").run(CO, SECRET, TS)
+    conn.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('p-r', 'p', 'user', 'u-alice', 1, 1, ?)").run(TS)
+  })
+
+  it('made there by an admin of the folder (a まとまり in its own private folder): refused, nothing made; an ordinary folder works', () => {
+    bundled()
+    expect(engine.create(admin, PERSON, { type: 'forecast', title: '見本', folder: SECRET, fields: { deal: 'A' } }))
+      .toMatchObject({ ok: false, body: { code: 'PRIVATE_NOT_FOR_TYPE' } })
+    expect(count()).toBe(0)
+    expect(engine.create(admin, PERSON, { type: 'forecast', title: '見本', folder: '営業部', fields: { deal: 'A' } }).ok).toBe(true)
+  })
+
+  it('one already there (made before) stays readable and editable by who reads the folder', async () => {
+    bundled()
+    const r = engine.create(admin, PERSON, { type: 'forecast', title: '見本', folder: '営業部', fields: { deal: 'A' } })
+    if (!r.ok) throw new Error(JSON.stringify(r.body))
+    const id = (r.value as { record: { id: string } }).record.id
+    conn.prepare('UPDATE records SET folder = ? WHERE id = ?').run(SECRET, id)
+    const acted = await engine.act(alice, PERSON, id, 'edit', { expectedVersion: version(id), args: { amount: 5 } })
+    expect(acted.ok).toBe(true)
+    expect(JSON.parse(records().states([id])[0].fields)).toMatchObject({ amount: 5 })
+  })
+})
