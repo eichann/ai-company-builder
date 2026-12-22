@@ -128,6 +128,8 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('records_ai_turn')]: say('「AI の番」を見ました', '「AI の番」を見ています', '「AI の番」を {n} 回見ました'),
   [records('records_query')]: say('会社の記録を探しました', '会社の記録を探しています', '会社の記録を {n} 回探しました', input => shortText(input.text)),
   [records('records_get')]: say('記録を読みました', '記録を読んでいます', '記録を {n} 件読みました'),
+  // The plugin screen on view (chat-server.ts, screen-events.ts).
+  [records('screen_mark')]: say('画面に印を出しました', '画面に印を出しています', '画面に {n} 回印を出しました'),
   [records('records_history')]: say('記録の台帳を見ました', '記録の台帳を見ています', '記録の台帳を {n} 件見ました'),
   [records('records_types')]: say('記録の種類を確かめました', '記録の種類を確かめています', '記録の種類を {n} 回確かめました'),
   [records('records_create')]: say('記録を作りました', '記録を作っています', '記録を {n} 件作りました', input => {

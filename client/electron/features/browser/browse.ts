@@ -11,7 +11,7 @@
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
-  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, aimedAction, browseCard, browseHistoryEntry, browseLogStep, browseMaterial, browseWordsForAi, pageWithScreen, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, aimedAction, browseCard, browserAllUnread, browserPageAsksSignIn, browseHistoryEntry, browseLogStep, browseMaterial, browseWordsForAi, pageWithScreen, parseBrowseAnswer,
   type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../../../shared/browser-browse'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
@@ -175,28 +175,36 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         const shown: BrowserPageSnapshot | null = await win.snapshot()
         if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
         if (!shown) { reason = 'blocked'; return refused(W.failed) }
-        // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
-        // goes with the page (a press by position is measured in its pixels).
-        const image = (await win.screenshot?.(shown)) ?? null
-        const page = pageWithScreen(shown, image)
-        if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-        const left = deadline - now()
-        if (left <= 0) { outcome = 'stopped'; reason = 'timeout'; return refused(W.interrupted) }
-        const step = await operator.step({
-          cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'browse', toolset,
-          material: browseMaterial({ task: input.task, items: input.items, page, history: toolsetHistory(toolset, history), notes, round }), image,
-        })
-        if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-        if (!step.ok) { reason = 'operator-failed'; return refused(W.failed) }
-        const read = readToolsetAnswer(toolset, step.text, { page, history, host })
-        const parsed = 'problem' in read ? read : parseBrowseAnswer(read.text, { snapshot: page, items: input.items.length })
+        // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
+        const signIn = browserPageAsksSignIn(shown)
+        let page = shown
+        let parsed: ReturnType<typeof parseBrowseAnswer> & { reason?: unknown }
+        if (signIn) {
+          parsed = { answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(input.items.length) } }
+        } else {
+          // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
+          // goes with the page (a press by position is measured in its pixels).
+          const image = (await win.screenshot?.(shown)) ?? null
+          page = pageWithScreen(shown, image)
+          if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
+          const left = deadline - now()
+          if (left <= 0) { outcome = 'stopped'; reason = 'timeout'; return refused(W.interrupted) }
+          const step = await operator.step({
+            cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'browse', toolset,
+            material: browseMaterial({ task: input.task, items: input.items, page, history: toolsetHistory(toolset, history), notes, round }), image,
+          })
+          if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
+          if (!step.ok) { reason = 'operator-failed'; return refused(W.failed) }
+          const read = readToolsetAnswer(toolset, step.text, { page, history, host })
+          parsed = 'problem' in read ? read : parseBrowseAnswer(read.text, { snapshot: page, items: input.items.length })
+        }
         if ('problem' in parsed) { reason = 'bad-answer'; return refused(W.failed) }
         const answer = parsed.answer
         if (parsed.notes !== undefined) notes = parsed.notes
         trail.notes(parsed.notes)
         trail.unlisted(parsed.unlisted)
         if (answer.do === 'done' || answer.do === 'stop') {
-          trail.end(answer.do, parsed.reason)
+          trail.end(answer.do, signIn ? null : parsed.reason)
           const end = answer.do === 'done' ? { kind: 'done' as const, result: answer.result } : { kind: 'stopped' as const, why: answer.why as BrowserBrowseStop }
           outcome = answer.do === 'done' ? 'done' : 'stopped'
           if (answer.do === 'stop') reason = answer.why

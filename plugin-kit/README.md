@@ -42,6 +42,7 @@ node plugin-kit/bin/acb-kit.mjs create <id> --kind connector --label 名前 --di
 
 見本の記録が、見本に書いた状態まで動かせないときは、`test` と `preview --real` が、見本の id・操作の名前・断られた理由を出します。
 AI だけの操作と、プラグインの画面だけの操作では動かせません（人が本体の画面から押せる操作だけを使います）。
+テスト会社の見本の記録は、キットのオーナーが作ります。型の `create_who` が役割だけ（`anyone`・`admin` なし）のときは、見本の `roles` のその役割の人（担当がその人ならその人）が作ります。その役割の人が見本にいないと、テスト会社は始まらず、そう言います。
 
 ### 「N日動いていない」を見本で作る（movedDaysAgo）
 
@@ -164,11 +165,12 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | `approvals.request` | `{ recordId, operation, input }` | 外への操作の承認をお願いする。その操作の `via` に `plugin` が要ります。実行はしません |
 | `ui.open` | `{ target: record / consultation, recordId }`、`{ target: file, path }` | アプリの画面で開く |
 
-アプリの操作 `screen.context` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
+アプリの操作 `screen.context`・`consult.events` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
 
 | 操作 | 引数 | できること |
 |---|---|---|
 | `screen.context` | `{ recordId?, fields?, selected? }`（欄は名前だけ 40 まで、選んだ記録は 50 まで） | いま見せている記録・見えている欄の名前・選んでいる記録を、横の「AIへの相談」に伝える。値は渡しません（AI が本人の権利で読み直します）。答えはいつも `{ accepted: true }` |
+| `consult.events` | `{ after, version: 2 }` | 横の相談の AI が、この画面に出した印（`consult_show`、形 `acb_marks`：記録・欄の名前・`look` / `check` / `changed`）と、AI が変えた記録（`consult_changed`、`recordIds`：画面が伝えた記録だけ。読み直す合図）を、`after` より後の分だけ受け取る。問いと答えの文は来ません。答えは `{ events, retryAfterMs }` |
 
 ## 画面に渡す型と欄（hands）
 

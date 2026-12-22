@@ -9,6 +9,7 @@
  */
 import { MAX_BRIDGE_ARGS_CHARS, isCompanyPath, isObj, isRecordId } from '../../shared/types/plugin-bridge-args'
 import { ONTOLOGY_NAME_RE } from '../../shared/core/record-types'
+import { readConsultEventsArgs } from './screen-events'
 
 /**
  * The envelope's version a frame is told in the hello (`{ type: 'acb-bridge', bridge }`): the message shape. Which ops a
@@ -29,10 +30,10 @@ export const isRunOp = (op: unknown): boolean => typeof op === 'string' && op.st
  * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
  * which does not know it, and show 「使えません」).
  */
-export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context'] as const
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
 /** The app's own ops, known or not: a later app's `ui.` op is not the server's to answer. */
-export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op === 'screen.context')
+export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op === 'screen.context' || op === 'consult.events')
 
 /**
  * `screen.context` (run-event contract version 2, #1386): what the screen says it shows now — the record, the names of
@@ -59,6 +60,7 @@ export type BridgeCall =
   | { to: 'runs'; op: string; args: Record<string, unknown> }
   | { to: 'app'; op: 'ui.open'; args: BridgeUiOpenArgs }
   | { to: 'app'; op: 'screen.context'; args: BridgeScreenContext }
+  | { to: 'app'; op: 'consult.events'; args: { after: number; version: number } }
 
 /** What a call answers (main → renderer → frame, with the frame's `id` added). */
 export type PluginBridgeAnswer =
@@ -160,6 +162,10 @@ export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> 
   const lost = notCarried(a)
   if (lost) return { ok: false, error: lost }
   if (isRunOp(op)) return { ok: true, value: { to: 'runs', op, args: a } }
+  if (op === 'consult.events') {
+    const ce = readConsultEventsArgs(a)
+    return ce ? { ok: true, value: { to: 'app', op, args: ce } } : { ok: false, error: 'after, version' }
+  }
   if (op === 'screen.context') {
     const sc = parseScreenContext(a)
     return sc.ok ? { ok: true, value: { to: 'app', op, args: sc.value } } : sc
