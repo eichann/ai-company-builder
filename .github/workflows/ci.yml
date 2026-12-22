@@ -16,6 +16,10 @@ name: CI
 # on GitHub's macos-latest. Pull requests from forks always go to macos-latest,
 # never to the self-hosted Mac (setup and the runner-side guard:
 # .claude/rules/deployment.md "Self-hosted Mac runner").
+#
+# A macOS job that GitHub never gives a runner (hosted capacity) ends cancelled
+# and fails the aggregate check without a test having run; ci-runner-retry.yml
+# re-runs such a run's failed jobs (at most twice, newest run of a branch only).
 on:
   pull_request:
     # next/** are integration branches (e.g. next/sales-meeting): their PRs get the same checks.
@@ -441,9 +445,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
-      - run: pnpm test
-        working-directory: plugin-kit
+      # Chromium first: the node tests try a browser step on a sample page (src/browser/try.ts) too.
       - run: npx playwright install --with-deps chromium
+        working-directory: plugin-kit
+      - run: pnpm test
         working-directory: plugin-kit
       - run: pnpm test:ui
         working-directory: plugin-kit

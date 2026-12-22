@@ -42,6 +42,8 @@ interface InboxSlotInput {
   /** The company's 「使う機能」: 「知らせの設定」 lists no kind of a feature that is off. */
   features?: CompanyFeatures
   onOpenRecord: (recordId: string) => void
+  /** A business plugin's screen at a record; false when this app has none for it (the record's card opens instead). */
+  onOpenPluginScreen?: (pluginId: string, recordId: string) => boolean
   onOpenTasks: () => void
   onOpenJobs: () => void
   /**
@@ -169,7 +171,7 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * has no notices (no place, no button, ⌘J declined: never an empty frame). The chosen chip lives here, so moving between
  * the places keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
   InboxSlot | undefined {
   // Which of the inbox's places is on screen (none: another destination), and whether its list shows.
   const available = !!companyId && notices.available
@@ -299,6 +301,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     const a = item.action
     switch (a.kind) {
       case 'openRecord': onOpenRecord(a.recordId); break
+      case 'openPluginScreen': if (!onOpenPluginScreen?.(a.pluginId, a.recordId)) onOpenRecord(a.recordId); break
       case 'openTasks': onOpenTasks(); break
       case 'openJobs': onOpenJobs(); break
       // Beside the list (`besideCardOf`): only the card's own buttons act.

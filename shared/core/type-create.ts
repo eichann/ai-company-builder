@@ -20,6 +20,7 @@
  */
 import type { FieldDef } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
+import { HIDDEN_FROM_SOME } from './type-rules'
 
 export interface UniqueKey { fields: string[]; say?: string }
 
@@ -64,6 +65,9 @@ export function parseUniqueKeys(raw: YamlValue | undefined, fields: Record<strin
       return !d || d.source !== 'server' || !KEY_KINDS.includes(d.kind)
     })
     if (wrong.length > 0) { err(`${where}: 「${wrong.join('」「')}」は使えません（この型の server の欄で、${KEY_KINDS.join('・')} の物だけ）`); continue }
+    // As a rule may not (type-rules.ts): a refusal of a duplicate would tell someone who cannot read where it came from.
+    const hidden = names.filter(f => HIDDEN_FROM_SOME.includes(f))
+    if (hidden.length > 0) { err(`${where}: 「${hidden.join('」「')}」は使えません（元の記録を読める人にだけ見せる欄です）`); continue }
     if (v.say !== undefined && (typeof v.say !== 'string' || v.say.trim() === '' || v.say.length > UNIQUE_SAY_MAX)) { err(`${where}: say は ${UNIQUE_SAY_MAX} 文字までの言葉で書いてください`); continue }
     out[name] = { fields: names, ...(typeof v.say === 'string' ? { say: v.say } : {}) }
   }

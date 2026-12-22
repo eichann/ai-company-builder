@@ -1,0 +1,40 @@
+name: CI runner retry
+
+# When GitHub's hosted macOS runners are out of capacity, a macOS job of CI can
+# end "cancelled" without ever getting a runner, and the required check that
+# aggregates it fails with no test having run. This re-runs that CI run's failed
+# and cancelled jobs, at most twice, and only in that case
+# (.github/scripts/retry-unacquired.sh says exactly when).
+#
+# workflow_run runs the copy of this file on main with a token that can re-run
+# jobs. It never checks out or runs the pull request's code: it reads the run's
+# jobs through the API and calls the re-run API, so a fork's PR gains nothing.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+  checks: read
+
+jobs:
+  retry:
+    # A run cancelled as a whole was superseded by a newer push: nothing to do.
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # main's copy of the script, not the pull request's.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: .github/scripts/retry-unacquired.sh

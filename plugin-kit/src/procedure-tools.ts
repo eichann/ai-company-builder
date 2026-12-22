@@ -54,7 +54,8 @@ export function procedureFindings(manifest: PluginManifest, types: Record<string
         if (!step.tools.includes('records')) return `「${name}」を使うには、手順「${step.label}」の tools に records が要ります`
         if (!stepRunMayWrite(step, { kind: 'action', type: prefix, action: rest })) {
           return step.actions ? `手順「${step.label}」の actions に「${prefix}.${rest}」がありません（自動で進む時、AI が押せるのは actions に書いた操作だけです）`
-            : `手順「${step.label}」の AI が押せるのは、型「${step.for.type}」の操作だけです（「${prefix}」の操作は、actions に書いた時だけ押せます）`
+            // A `when` step always says its actions (its declaration requires them), so this is a state step's.
+            : `手順「${step.label}」の AI が押せるのは、型「${step.for?.type ?? ''}」の操作だけです（「${prefix}」の操作は、actions に書いた時だけ押せます）`
         }
         return action.who.includes('ai') && reaches(action, { from: 'run', by: 'ai' }) ? null : `操作「${rest}」は AI が押せません（who に ai、via に run が要ります。人が押す操作なら、手順書には書かないでください）`
       }
