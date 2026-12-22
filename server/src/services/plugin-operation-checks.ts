@@ -14,7 +14,7 @@ import {
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
-import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-step-runs'
+import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'

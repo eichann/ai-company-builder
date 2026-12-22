@@ -41,7 +41,7 @@
 import type { PluginPackage } from '../../../shared/core/plugins'
 import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../../shared/core/plugin-mapping'
 import { normalizeRepoPath } from '../../../shared/core/paths'
-import { stepRunNameProblems } from '../../../shared/core/plugin-step-runs'
+import { stepRunNameProblems } from '../../../shared/core/plugin-run-step-name'
 import { isYamlMap, parseYamlLite } from '../../../shared/core/yaml-lite'
 import type { PluginDetail, PluginListItem, PluginProblem } from '../../../shared/types/plugins'
 import type { PluginInstallRow, PluginInstallSeen, PluginHistoryRow } from '../../ports/plugins'

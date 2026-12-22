@@ -17,7 +17,7 @@ import { buildChatRequestBody, type ChatRequestSources } from '../src/features/c
 import type { IpcRegistrar } from '../electron/ipc/registrar'
 import { parsePluginStepsOn, parsePluginStepTurns, pluginRunStep, pluginStepToolAccess, type PluginStepProcedurePin } from '../shared/ai-turn-steps/plugin'
 import { AI_RUN_STEP_RE } from '../../shared/core/ai-runs'
-import { stepRunNameProblems } from '../../shared/core/plugin-step-runs'
+import { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const COMPANY = 'acme'
