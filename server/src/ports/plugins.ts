@@ -345,4 +345,9 @@ export interface PluginRepository {
    */
   updateOperation(id: string, changes: Partial<Pick<PluginOperationRow, 'state' | 'reason' | 'recordVersion' | 'undoneBy' | 'replacedBy' | 'externalId' | 'recordId'>>, at: string): void
   operation(id: string): PluginOperationRow | null
+  /**
+   * Read only: the operations of one plugin on one record, newest first, at most `limit` — narrowed to that plugin and
+   * that record before they are counted (another plugin's on the same record never take a place).
+   */
+  operationsOn(pluginId: string, recordId: string, limit: number): PluginOperationRow[]
 }

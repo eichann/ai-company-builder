@@ -1,11 +1,11 @@
-// 設定 → AI に任せること: 「AI から定期の仕事を提案してもらう」 (jobs.md "Asking after repeats (PR D)"). This PC's own setting for
+// 設定 → AI に任せること: 「AI から自動の仕事を提案してもらう」 (jobs.md "Asking after repeats (PR D)"). This PC's own setting for
 // the member in this company (main keeps it beside the count, features/jobs/repeat-asks.ts); on unless turned off.
 import { useCallback, useId, useRef, useState } from 'react'
 import { CalendarCheck } from '@phosphor-icons/react'
 import { Card, Switch } from '../../../shared/ui/primitives'
 import { getJobRepeatAsk, setJobRepeatAsk } from '../api'
 
-export const JOB_REPEAT_ASK_TITLE = 'AI から定期の仕事を提案してもらう'
+export const JOB_REPEAT_ASK_TITLE = 'AI から自動の仕事を提案してもらう'
 export const JOB_REPEAT_ASK_TEXT =
   '同じ Skill を使った仕事を、別々の日に3回 AI に頼むと、AI が1回だけ「毎週同じ時間にやりましょうか？」と聞きます。' +
   '「いいえ」と答えた仕事は、もう聞きません。数えているのはこの PC の中だけで、会話の中身は残しません。この PC だけの設定です。'

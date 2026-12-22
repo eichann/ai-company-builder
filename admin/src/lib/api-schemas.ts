@@ -456,7 +456,7 @@ export const outsideWorksSchema = topLevel<OutsideWorksPage>({ works: list, next
 export const outsideWorkCountsSchema = topLevel<OutsideWorkCountsView>({ days: list, kinds: list })
 export const groupDeletedSchema = topLevel<{ deleted: true }>({ deleted: bool })
 
-// 定期の仕事 (shared/types/jobs.ts)
+// 自動の仕事 (shared/types/jobs.ts)
 const jobShape = {
   id: str, name: str, state: str, actingUserId: str, latestVersion: z.number(), approvedVersion: z.nullable(z.number()), accepted: z.boolean(),
   pausedReason: nullableStr, waiting: nullableStr, createdBy: str, createdAt: str, updatedAt: str,

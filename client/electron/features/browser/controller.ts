@@ -12,7 +12,7 @@
 //   drop must not cost them their window, owner 2026-11-27). A refusal (the server says this account may not
 //   have this company's policy) closes the company's windows and removes its kept logins.
 // - A run that needs a site's window opens it again by itself (`windowForRun`) while this app run holds the
-//   member's login for the site, through the same path as 「開いてログイン」 (agent-browser.md "The window a run needs").
+//   member's login for the site, through the same path as 「開いてログインする」 (agent-browser.md "The window a run needs").
 // - A valid answer that drops a site or turns the mode off closes its window and clears its login; one
 //   whose site is no longer to be kept (sandbox or level) removes its kept login (the window closes).
 // - Signing out clears every login, kept ones included; signing in as another account clears the others'.
@@ -42,7 +42,7 @@ export interface BrowserWindowSpec {
   onClosed: () => void
   /**
    * Shown without taking the keyboard (a window an AI run opened again: the member may be typing elsewhere in the app,
-   * agent-browser.md "The window a run needs"); absent = shown and focused, as 「開いてログイン」.
+   * agent-browser.md "The window a run needs"); absent = shown and focused, as 「開いてログインする」.
    */
   inactive?: boolean
   /**
@@ -215,7 +215,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   }
   /**
    * Opens the member's window of a site their current valid policy lists (false: not listed). `focus`: the member asked
-   * (「開いてログイン」) — a window already open comes forward and a new one takes the keyboard; otherwise (a run) neither.
+   * (「開いてログインする」) — a window already open comes forward and a new one takes the keyboard; otherwise (a run) neither.
    */
   const openWindow = (companyId: string, host: string, how: { focus: boolean }): boolean => {
     const user = deps.userId()
@@ -350,7 +350,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       return ok
     },
 
-    /** 「開いてログイン」: only a site of the member's current, valid policy (the renderer's host is only a name). */
+    /** 「開いてログインする」: only a site of the member's current, valid policy (the renderer's host is only a name). */
     open(companyId: string, host: string): BrowserActionResult {
       return openWindow(companyId, host, { focus: true }) ? { ok: true } : { ok: false, message: BROWSER_WORDS.notAllowed }
     },

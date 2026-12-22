@@ -1,6 +1,6 @@
 // Settings → 「ブラウザ操作」 (agent-browser.md "The app's window"):
 //   browser:sites       the member's sites now (asks the server first, at most a few seconds)
-//   browser:open        「開いてログイン」: the site's window
+//   browser:open        「開いてログインする」: the site's window
 //   browser:clearLogin  「ログインを消す」 (answers once the login is cleared)
 // Only the main window's own page may ask (not a consultation window, not a frame inside the
 // page); the host is only a name: main opens it only when the current, valid policy lists it.

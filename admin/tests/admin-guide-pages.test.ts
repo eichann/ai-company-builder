@@ -77,7 +77,7 @@ describe('the administrator guide', () => {
 
   it('tells a name on the screen from the same words inside a sentence', () => {
     expect(holdsName('<Button>メンバーを招待</Button>', 'メンバーを招待')).toBe(true)
-    expect(holdsName(`label: '定期の仕事を作る',`, '定期の仕事を作る')).toBe(true)
+    expect(holdsName(`label: '自動の仕事を作る',`, '自動の仕事を作る')).toBe(true)
     expect(holdsName(`'［止める］を押してください'`, '止める')).toBe(false)
     expect(holdsName('<Button>止めるのをやめる</Button>', '止める')).toBe(false)
   })

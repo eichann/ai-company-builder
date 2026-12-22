@@ -1,4 +1,4 @@
-// 「定期の仕事の案」 changed in place (UX 段3 #13, owner decisions 2026-11-28 「12・13番」; jobs.md "Member proposals" "The
+// 「自動の仕事の案」 changed in place (UX 段3 #13, owner decisions 2026-11-28 「12・13番」; jobs.md "Member proposals" "The
 // card changed in place"): the lists the card offers — the same kinds of values the AI chooses from (`JobCandidateInput`),
 // never free text — and what a change says once the server has checked it. Pure: the card sends the whole input, the server
 // rebuilds and checks it (the place, the Skill, the name).

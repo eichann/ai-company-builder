@@ -37,7 +37,7 @@ export type { StepJobView } from '../../../shared/types/plugins'
 import type { StepJobView } from '../../../shared/types/plugins'
 
 const FORBIDDEN = () => refuse('forbidden', '業務の手順を動かす人は、管理者が決めます。', { code: 'STEP_JOB_FORBIDDEN' })
-const NO_STEP = () => refuse('not-found', 'その手順は、時刻で動く手順として入っていません。', { code: 'STEP_JOB_NOT_FOUND' })
+const NO_STEP = () => refuse('not-found', 'その手順は、自動の仕事として入っていません。', { code: 'STEP_JOB_NOT_FOUND' })
 const SKILL_NOT_YET = () => refuse('conflict', '会社の Skill に置き換えた手順は、まだ時刻で動かせません。置き換えを外すと動かせます。', { code: 'STEP_JOB_COMPANY_SKILL' })
 const NOT_INSTALLED = () => refuse('not-found', 'その業務プラグインは入っていません。', { code: 'PLUGIN_NOT_INSTALLED' })
 const PLUGIN_OFF = () => refuse('conflict', 'その業務プラグインはいま止めています。動かしてから選んでください。', { code: 'PLUGIN_OFF' })
@@ -116,8 +116,29 @@ export function createStepJobs(deps: StepJobDeps) {
     return { step: jobStepCeiling(step, definition.run), version: install.version, file: step.procedure.default }
   }
 
+  /**
+   * Whether a schema-7 definition may not run for a reason the company itself made and the server knows for sure: its plugin
+   * turned off, its step gone or no longer started by `when`, a company Skill given to it, or its procedure's text changed.
+   * Never for what may only be a read not done yet (the operator's stop list unread or old, the shelf not loaded): the clock
+   * then makes nothing yet, and the slot is made once it reads (UX review 12/23, independent review of the stop reasons).
+   */
+  function blockedByCompany(companyId: string, definition: JobDefinition): boolean {
+    if (definition.run.kind !== 'plugin_step') return false
+    const { plugin, step: stepName, procedure } = definition.run
+    const install = companyData.forCompany(companyId).plugins.install(plugin)
+    if (!install) return false
+    if (!install.enabled) return true
+    const inst = installed(companyId, plugin)
+    if (!inst) return false
+    const step = Object.prototype.hasOwnProperty.call(inst.steps, stepName) ? inst.steps[stepName] : null
+    if (!step || Object.prototype.hasOwnProperty.call(inst.skills, stepName) || procedure.source !== 'plugin') return true
+    const text = Object.prototype.hasOwnProperty.call(inst.files, step.procedure.default) ? inst.files[step.procedure.default] : null
+    return text === null || sha256(text) !== procedure.fingerprint
+  }
+
   return {
     stepNow,
+    blockedByCompany,
     /** Where a timed step's procedure text is now (its turn names it; the app checks the text against the fingerprint). */
     procedureOf(companyId: string, definition: JobDefinition): { version: string; file: string } | null {
       const at = stepAt(companyId, definition)

@@ -93,6 +93,7 @@ import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserSkillsRoute } from './routes/browser-skills'
 import { browserFramesRoute } from './routes/browser-frames'
+import { browserReadinessRoute } from './routes/browser-readiness'
 import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-works'
 // lane C ▲
 import { requestLog } from './lib/request-log'
@@ -235,7 +236,7 @@ app.route('/api/companies/:companyId', permissionsRoute)
 app.route('/api/companies/:companyId', permissionRulesRoute)
 app.route('/api/companies/:companyId', skillEditorsRoute)
 app.route('/api/companies/:companyId', groupsRoute)
-// 定期の仕事 (jobs.md): definitions and approval only.
+// 自動の仕事 (jobs.md): definitions and approval only.
 app.route('/api/companies/:companyId', jobsRoute)
 // A member's proposal of a time job (jobs.md "Member proposals"): the session's routes.
 app.route('/api/companies/:companyId', jobProposalsRoute)
@@ -346,6 +347,7 @@ app.route('/api/companies/:companyId', browserSkillsRoute)
 app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
 app.route('/api/companies/:companyId', browserFramesRoute)
+app.route('/api/companies/:companyId', browserReadinessRoute)
 // Outside works (outside-works.md): a read and one draft pinned to one outside subject.
 app.route('/api/companies/:companyId', outsideWorksRoute)
 app.route('/api/records-ai/outside-works', recordsAiOutsideWorksRoute)

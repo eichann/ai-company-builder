@@ -59,5 +59,5 @@ test('thinking and work notes alone still fold; an answer alone has nothing to f
 
 test('a phrase that cannot be joined lists the phrases instead of breaking the sentence', () => {
   const rows = [call('j', 'mcp__acb_records__job_proposal_create'), call('r', 'Read')].map(p => toolRowOf(p)!)
-  assert.equal(workSentence(rows), '定期の仕事の案を 1 件作りました（まだ出していません）／ファイルを 1 件読みました')
+  assert.equal(workSentence(rows), '自動の仕事の案を 1 件作りました（まだ出していません）／ファイルを 1 件読みました')
 })
