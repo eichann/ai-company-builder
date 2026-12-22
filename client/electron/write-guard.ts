@@ -65,6 +65,7 @@ import { diskKey, isSameOrAncestorPath, lookalikeKey, pathKey } from '../../shar
 import { recordFileEditProblem } from '../../shared/core/records'
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { insideDeliverableAt } from '../../shared/core/plugin-step-runs'
+import { isPersonalFolderPath } from '../../shared/core/local-folders'
 import { managedShelfPath } from '../shared/skill-shelf'
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, type Dirent } from 'node:fs'
 import path from 'node:path'
@@ -374,8 +375,8 @@ const FILE_TOOLS: Record<string, string> = {
   NotebookEdit: 'notebook_path',
 }
 
-/** Under a `.personal` folder at any depth (company-relative, A–Z case folded as the disk folds it). */
-const inPersonalFolder = (rel: string): boolean => rel.normalize('NFC').split('/').slice(0, -1).some(s => s.toLowerCase() === '.personal')
+/** Inside a `.personal` folder at any depth (company-relative; shared/core/local-folders.ts, the one copy of that rule). */
+const inPersonalFolder = (rel: string): boolean => isPersonalFolderPath(rel)
 
 /**
  * The `.personal` files this call would change, absolute: a file tool's target (Write, Edit, MultiEdit, NotebookEdit),
@@ -406,7 +407,7 @@ function personalWords(command: string): string[] {
   const out: string[] = []
   for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+)/g)) {
     const word = m[1] ?? m[2] ?? m[3] ?? ''
-    if (/(^|\/)\.personal(\/|$)/i.test(word)) out.push(word)
+    if (isPersonalFolderPath(word)) out.push(word)
   }
   return out
 }
