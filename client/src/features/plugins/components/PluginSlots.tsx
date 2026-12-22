@@ -2,7 +2,7 @@
 // frame's place, its label and the peek; the plugin's own content only ever runs in `PluginFrame`.
 // Styling is kept to the existing tabs and cards (the visual pass comes later).
 import { PuzzlePiece, X } from '@phosphor-icons/react'
-import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
+import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import type { PluginScreens } from '../../../../shared/plugin-screens'
 import { PLUGIN_SCREENS_OFFLINE_TEXT } from '../../../../shared/plugin-screens'
 import type { TaskListItem } from '../../../../shared/tasks'
@@ -11,7 +11,7 @@ import { PEEK_GROUP_LABELS, type FileActionSlot, type RecordSectionSlot } from '
 import { PluginCalmMessage, PluginFrame } from './PluginFrame'
 import { Dialog } from '../../../shared/ui/Dialog'
 
-type OpenFromPlugin = (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+type OpenFromPlugin = (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
 export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, port }: {

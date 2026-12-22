@@ -17,7 +17,7 @@
  *   (`onMissing`), so the person reads that an update is needed.
  * - At most `maxInFlight` calls at once (`BUSY` beyond).
  */
-import { BRIDGE_ERROR, isAppOp, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, isAppOp, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 
 /** What the host needs of the frame's window: only `postMessage`. */
@@ -31,7 +31,9 @@ export interface BridgeHostDeps {
   /** A server operation, sent through main (`plugins:bridge`). */
   call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
   /** `ui.open`: the core app opens it, only what the person may open. */
-  open: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  open: (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  /** `ui.open { target: 'outside' }`: main asks for the record's outside page and opens it (`plugins:openOutside`). */
+  openOutside?: (recordId: string) => Promise<PluginBridgeAnswer>
   /**
    * `screen.context`: keep what the screen says it shows, for the consultation's next message. The answer is the same
    * whatever is kept (the screen never learns what the person can read: main checks that when it is used).
@@ -66,6 +68,11 @@ export function createBridgeHost(deps: BridgeHostDeps) {
     return { ok: true, data: { accepted: true } }
   }
 
+  function openOn(target: BridgeUiOpenArgs): PluginBridgeAnswer | Promise<PluginBridgeAnswer> {
+    if (target.target !== 'outside') return deps.open(target)
+    return deps.openOutside ? deps.openOutside(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: 'not on this screen' } }
+  }
+
   async function onMessage(data: unknown): Promise<void> {
     const envelope = parseBridgeMessage(data)
     if (!envelope.ok) {
@@ -81,7 +88,7 @@ export function createBridgeHost(deps: BridgeHostDeps) {
     try {
       const { call } = envelope
       const answer = call.to === 'server' ? await deps.call(call.op, call.args)
-        : call.op === 'ui.open' ? await deps.open(call.args)
+        : call.op === 'ui.open' ? await openOn(call.args)
           : screenContext(call.args)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
       reply(envelope.id, answer)

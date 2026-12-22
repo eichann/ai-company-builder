@@ -41,11 +41,20 @@ export interface BridgeScreenContext {
 export const SCREEN_CONTEXT_MAX_FIELDS = 40
 export const SCREEN_CONTEXT_MAX_SELECTED = 50
 
-/** `ui.open`: open something in the core app (only what the person may open there). */
+/**
+ * Server ops only the app itself asks, never relayed from a screen: `outside.page`'s answer holds the outside id and
+ * account (the page's URL), which no screen is handed. A screen asks `ui.open { target: 'outside' }` and main opens it.
+ */
+export const BRIDGE_APP_ONLY_SERVER_OPS = ['outside.page'] as const
+
+/** `ui.open`: open something in the core app (only what the person may open there); `outside`: the record's page on its outside service, in the browser. */
 export type BridgeUiOpenArgs =
   | { target: 'record'; recordId: string }
   | { target: 'file'; path: string }
   | { target: 'consultation'; recordId: string }
+  | { target: 'outside'; recordId: string }
+/** What the core app's screen opens itself (`outside` is main's: plugins:openOutside). */
+export type BridgeUiOpenInApp = Exclude<BridgeUiOpenArgs, { target: 'outside' }>
 
 /** A call as read: one for the server (its op's name and arguments not looked into), `ui.open`, or `screen.context`. */
 export type BridgeCall =
@@ -76,7 +85,7 @@ const extraKeys = (o: Record<string, unknown>, allowed: readonly string[]): stri
 }
 
 function uiOpenArgs(a: Record<string, unknown>): Parsed<BridgeUiOpenArgs> {
-  if (a.target === 'record' || a.target === 'consultation') {
+  if (a.target === 'record' || a.target === 'consultation' || a.target === 'outside') {
     const extra = extraKeys(a, ['target', 'recordId'])
     if (extra) return { ok: false, error: extra }
     if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
@@ -148,6 +157,7 @@ function isPlain(v: object): boolean {
 /** Read one call; `error` is `unknown op` for a name that is none, or an app op this app does not have. */
 export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> {
   if (typeof op !== 'string' || !OP_RE.test(op) || (isAppOp(op) && !(BRIDGE_LOCAL_OPS as readonly string[]).includes(op))) return { ok: false, error: 'unknown op' }
+  if ((BRIDGE_APP_ONLY_SERVER_OPS as readonly string[]).includes(op)) return { ok: false, error: 'unknown op' }
   const a = args === undefined ? {} : args
   if (!isObj(a)) return { ok: false, error: 'args must be an object' }
   const lost = notCarried(a)

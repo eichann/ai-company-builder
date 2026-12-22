@@ -9,10 +9,15 @@
 // decides (the op and its arguments, the person × what the company allowed the plugin × the
 // operation's `via`) and records `via: plugin`. Only the main window may call. Nothing of a call is
 // logged, its op's name neither (any word of the screen's): only the status and the code.
+//   plugins:openOutside   a screen's ui.open { target: 'outside', recordId }: main asks the server for the record's page
+//                         (`outside.page`, an op no screen may send) and opens it in the browser through the guard of
+//                         every outside link (external-url.ts), https only. The URL holds the outside id and account:
+//                         it never leaves main and is never logged.
 
 import { COMPANY_ID_RE } from '../../../../shared/core/plugin-declaration-rules'
 import type { PluginBridgeRequest } from '../../../../shared/types/plugin-bridge'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
+import { isRecordId } from '../../../../shared/types/plugin-bridge-args'
 import { BRIDGE_ERROR, parseBridgeCall, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { safeLog, type SafeLog, logAnswerCode } from '../../app-log'
@@ -27,12 +32,26 @@ export interface PluginBridgeDeps {
   fetch?: typeof fetch
   log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
+  /** The browser, through the app's one outside-link guard (external-url.ts `openAllowedLink`); only a page `outside.page` answered, https. */
+  openExternal?: (url: string) => Promise<void>
 }
 
 const OFFLINE_TEXT = 'サーバーにつながっていません。つながってから、もう一度お試しください。'
 const NOT_AVAILABLE_TEXT = 'この画面は、いまは使えません。'
 
 const refuse = (code: string, message: string): PluginBridgeAnswer => ({ ok: false, error: { code, message } })
+const NO_PAGE_TEXT = 'この記録は、つなぎ先の画面では開けません。'
+
+/** The page `outside.page` answered, as main opens it: a string, https (the opener's guard then checks it again). */
+function outsidePageOf(data: unknown): string | null {
+  const url = data !== null && typeof data === 'object' ? (data as { url?: unknown }).url : undefined
+  if (typeof url !== 'string' || url.length > 2000) return null
+  try {
+    return new URL(url).protocol === 'https:' ? url : null
+  } catch {
+    return null
+  }
+}
 
 export function createPluginBridgeApi(deps: PluginBridgeDeps) {
   const doFetch = deps.fetch ?? fetch
@@ -48,32 +67,60 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
       // Opening something is the core app's screen's (it never reaches the server).
       const call = parsed.value
       if (call.to === 'app') return refuse(BRIDGE_ERROR.unknownOp, 'not a server operation')
-      if (!deps.keeps(ref.id, ref.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
-
-      const base = deps.baseUrl().replace(/\/+$/, '')
-      const cookies = deps.cookies()
-      if (!base || cookies.length === 0) return refuse(BRIDGE_ERROR.offline, OFFLINE_TEXT)
-      // The op's name is the server's to know (`PluginBridgeRequest.op` is what it has today).
-      const body: Omit<PluginBridgeRequest, 'op'> & { op: string } = { pluginId: ref.id, version: ref.version, op: call.op, args: call.args }
-      let res: Response
-      try {
-        res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/plugin-bridge`, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 30_000),
-          headers: { Cookie: cookies.join('; '), 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-      } catch {
-        log.warn('[plugins] bridge: the server could not be reached')
-        return refuse(BRIDGE_ERROR.offline, OFFLINE_TEXT)
-      }
-      const json = (await res.json().catch(() => null)) as { data?: unknown; error?: unknown; code?: unknown } | null
-      if (res.ok) return { ok: true, data: json?.data ?? null }
-      const code = typeof json?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(json.code) ? json.code : null
-      log.warn('[plugins] bridge: answered', { status: res.status, code: logAnswerCode(code) })
-      if (res.status >= 500) return refuse(BRIDGE_ERROR.failed, `サーバーでエラーが起きました（HTTP ${res.status}）。`)
-      const message = typeof json?.error === 'string' ? json.error.slice(0, 500) : NOT_AVAILABLE_TEXT
-      return refuse(code ?? (res.status === 404 ? BRIDGE_ERROR.notAvailable : `HTTP_${res.status}`), message)
+      return post(companyId, { id: ref.id, version: ref.version }, call.op, call.args)
     },
+
+    /** A screen's ［外で開く］: the record's page on its outside service, asked and opened here; the answer holds no URL. */
+    async openOutside(companyId: unknown, plugin: unknown, recordId: unknown): Promise<PluginBridgeAnswer> {
+      if (typeof companyId !== 'string' || !COMPANY_ID_RE.test(companyId)) return refuse(BRIDGE_ERROR.badRequest, 'company')
+      const ref = plugin as Partial<PluginPackageRef> | null
+      if (!ref || typeof ref.id !== 'string' || typeof ref.version !== 'string') return refuse(BRIDGE_ERROR.badRequest, 'plugin')
+      if (!isRecordId(recordId)) return refuse(BRIDGE_ERROR.badRequest, 'recordId')
+      if (!deps.openExternal) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+      const answer = await post(companyId, { id: ref.id, version: ref.version }, 'outside.page', { recordId })
+      if (!answer.ok) return answer
+      const url = outsidePageOf(answer.data)
+      if (url === null) {
+        log.warn('[plugins] bridge: the outside page was not one to open')
+        return refuse(BRIDGE_ERROR.notAvailable, NO_PAGE_TEXT)
+      }
+      try {
+        await deps.openExternal(url)
+      } catch {
+        log.warn('[plugins] bridge: the browser did not open the outside page')
+        return refuse(BRIDGE_ERROR.failed, 'ブラウザで開けませんでした。もう一度お試しください。')
+      }
+      return { ok: true, data: null }
+    },
+  }
+
+  /** One call to the server's door as the plugin's screen, after the app's own check that it keeps the package. */
+  async function post(companyId: string, ref: PluginPackageRef, op: string, args: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+    if (!deps.keeps(ref.id, ref.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+
+    const base = deps.baseUrl().replace(/\/+$/, '')
+    const cookies = deps.cookies()
+    if (!base || cookies.length === 0) return refuse(BRIDGE_ERROR.offline, OFFLINE_TEXT)
+    // The op's name is the server's to know (`PluginBridgeRequest.op` is what it has today).
+    const body: Omit<PluginBridgeRequest, 'op'> & { op: string } = { pluginId: ref.id, version: ref.version, op, args }
+    let res: Response
+    try {
+      res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/plugin-bridge`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 30_000),
+        headers: { Cookie: cookies.join('; '), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    } catch {
+      log.warn('[plugins] bridge: the server could not be reached')
+      return refuse(BRIDGE_ERROR.offline, OFFLINE_TEXT)
+    }
+    const json = (await res.json().catch(() => null)) as { data?: unknown; error?: unknown; code?: unknown } | null
+    if (res.ok) return { ok: true, data: json?.data ?? null }
+    const code = typeof json?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(json.code) ? json.code : null
+    log.warn('[plugins] bridge: answered', { status: res.status, code: logAnswerCode(code) })
+    if (res.status >= 500) return refuse(BRIDGE_ERROR.failed, `サーバーでエラーが起きました（HTTP ${res.status}）。`)
+    const message = typeof json?.error === 'string' ? json.error.slice(0, 500) : NOT_AVAILABLE_TEXT
+    return refuse(code ?? (res.status === 404 ? BRIDGE_ERROR.notAvailable : `HTTP_${res.status}`), message)
   }
 }
 
@@ -82,5 +129,9 @@ export function registerPluginBridgeIpc(ipc: IpcRegistrar, deps: PluginBridgeDep
   ipc.handle('plugins:bridge', (event, companyId, plugin, op, args) => {
     if (!deps.isMainWindow(event.sender.id)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
     return api.call(companyId, plugin, op, args)
+  })
+  ipc.handle('plugins:openOutside', (event, companyId, plugin, recordId) => {
+    if (!deps.isMainWindow(event.sender.id)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+    return api.openOutside(companyId, plugin, recordId)
   })
 }

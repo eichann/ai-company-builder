@@ -86,6 +86,7 @@ import { wirePrivateFolders } from './features/private-folders/wire'
 import type { PrivateFolderGuards } from './features/private-folders/guards'
 import { wireKeyBroker } from './features/broker/wire'
 import { registerShellIpc } from './features/shell/ipc'
+import { openAllowedLink } from './external-url'
 import { registerGoogleIpc } from './features/google/ipc'
 import { createDrivePicking, driveFileViewUrl } from './features/google/drive'
 import { driveFolderSharingText, drivePickRefusedText } from '../../shared/core/google-drive'
@@ -865,6 +866,11 @@ servePluginFiles(pluginFiles, appSessionExitsClosed)
 registerPluginBridgeIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
   keeps: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
+  // A record's outside page, in the member's browser, through the guard shell:openExternal uses (bridge-ipc.ts: https only).
+  openExternal: async url => {
+    const opened = await openAllowedLink(u => desktopShell.openExternal(u), url)
+    if (!opened.success) throw new Error('refused')
+  },
 })
 // The four slots' screens (A6): only verified packages the company lists now.
 registerPluginScreensIpc(ipc, {

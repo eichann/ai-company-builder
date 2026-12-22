@@ -5,7 +5,7 @@
 // It lived in features/tools/ipc.ts with the skills' web-app tools (tools:start /
 // tools:stop), removed on 2026-12-13; the link opener stays for everything else.
 
-import { EXTERNAL_LINK_REFUSED, isExternalUrlAllowed } from '../../external-url'
+import { openAllowedLink } from '../../external-url'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
 
@@ -18,9 +18,7 @@ export function registerShellIpc(ipc: IpcRegistrar, { shell }: ShellDeps): void 
     try {
       // Web pages, mail and a built-in connector's desktop-app link in its declared shape only
       // (external-url.ts): file:, javascript: or another app's scheme would open local files or launch other programs.
-      if (!isExternalUrlAllowed(url)) return { success: false, error: EXTERNAL_LINK_REFUSED }
-      await shell.openExternal(url)
-      return { success: true }
+      return await openAllowedLink(u => shell.openExternal(u), url)
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
