@@ -7,6 +7,8 @@
 //   runs.events  what happened, as the contract's events (fixed words for the AI's tools, its question, the end)
 //   runs.answer  the person's choice for the open question (the chat's own choice card is the same one question)
 //   runs.stop    the person stops it
+//   ui.confirm   the core's own sheet for a mail draft the run's AI made (the inbox's 「確かめて送る」 card): main says
+//                which one, the screen's frame opens it; only the person's press there sends or discards
 // Who may: the account that started it (the same sign-in), on its own plugin's screen, while the door still lets that
 // screen see the record and lists the run as the person's (asked again before an answer or a stop, and at least every
 // RECHECK_MS while events are read). The AI never answers its own question: an answer reaches it only through the
@@ -15,6 +17,11 @@
 // AI's own words (the contract's `ask`), shown only to the run's person, and a step that reads mail is sealed (its
 // question stays in the chat). An answer from the screen is the plugin's screen's: it reaches the AI as the chat
 // card's would, and the consultation keeps it.
+// A mail draft the run's AI makes (its tools' mail card in the run's consultation) opens a `confirm` for it, one at a time.
+// It closes only from the mail's own state on the server, read with the person's session (`mailState`): sent, discarded,
+// or not known whether it went (`confirm_unsure`, still open). Never from the AI's words or the screen's. While it is
+// open the AI's activity is not shown (the contract: nothing of the AI while a wait is open) and the run does not end
+// done; a turn that ends with one open leaves the run waiting for the person.
 // Nothing of a call is logged but ids and codes.
 
 import { randomUUID } from 'crypto'
@@ -25,6 +32,9 @@ import { BRIDGE_ERROR, type PluginBridgeAnswer } from '../../../shared/plugin-br
 import { parseProcedurePin, pluginStepConsultationTitle, pluginStepPersonMessage, stepDeliverableFolder, type PluginStepProcedurePin } from '../../../shared/ai-turn-steps/plugin'
 import { PLUGIN_BRIDGE_REFUSED } from '../../../../shared/types/plugin-bridge'
 import { RUN_EVENTS_VERSION, RUN_OPS, parseRunOpArgs, runEventForScreen, type RunEvent, type RunOp } from '../../../../shared/core/run-events'
+import type { OutboundMailState } from '../../../../shared/core/outbound-words'
+import type { AppCardPart } from '../../../shared/app-card'
+import { MAIL_DRAFT_PART_TYPE, readMailDraftCard } from '../../../shared/outbound-mail'
 import { safeLog, logCode, logId, type SafeLog } from '../../app-log'
 import type { HiddenStartOwner } from '../chat/hidden-starts'
 
@@ -45,6 +55,8 @@ export const RUN_WORDS = {
   noProcedure: 'この手順の手順書がまだこの PC にありません。同期してから、もう一度ためしてください',
   notWaiting: 'この質問には、もう答えられません',
   badAnswer: '答えは、選ぶもののどれか1つか、短い文です',
+  /** A `confirm`'s title: fixed words (the draft's subject is the AI's, and stays in the core's sheet). */
+  confirmMail: 'メールの下書きを確かめて送る',
 } as const
 
 /** A question the screen shows: one question of one pick, at most this many choices (the contract's `ask` takes 8). */
@@ -62,8 +74,14 @@ export const RECHECK_MS = 30_000
 export const CLAIM_WAIT_MS = 20_000
 const RETRY_AFTER_MS = 2_000
 const CHOICE_TOOLS = new Set<string>([CLAUDE_CHOICE_TOOL, CODEX_CHOICE_TOOL])
+/** An open confirm's mail is read again at most this often (when the screen reads events, or opens the sheet). */
+export const CONFIRM_RECHECK_MS = 5_000
+/** Mail drafts a run keeps for its confirms (the open one and those waiting their turn). */
+const MAX_CONFIRMS = 10
 
 interface Wait { waitId: string; labels: Map<string, string> }
+/** A mail draft the run's AI made, waiting for the person in the core's sheet (`id`: the outbound message's id). */
+interface Confirm { waitId: string | null; draftId: string; unsure: boolean }
 interface Run {
   runId: string
   companyId: string
@@ -79,6 +97,14 @@ interface Run {
   events: RunEvent[]
   wait: Wait | null
   checkedAt: number
+  /** The mail drafts of the run: the first is the open confirm (its waitId set), the rest wait their turn. */
+  confirms: Confirm[]
+  /** Every draft that ever had a confirm here (the same draft again opens none). */
+  confirmed: Set<string>
+  /** The turn ended (or failed) while a confirm was open: the end to write once none is. */
+  endAfter: { kind: 'run_done' | 'run_failed'; text: string } | null
+  mailCheckedAt: number
+  mailReading: Promise<void> | null
 }
 
 export interface PluginRunsDeps {
@@ -95,6 +121,11 @@ export interface PluginRunsDeps {
   /** Close the consultation's open choice prompt with this answer, as a person's press on its card does; false when not taken. */
   answerChoices: (conversationId: string, answers: ChoiceAnswer[]) => boolean
   account: () => RunAccount | null
+  /**
+   * The mail's state now, read with the person's own session (`GET /outbound/:id`); null when it cannot be read (offline,
+   * gone). Without it no confirm is opened (a draft's card still shows in the consultation).
+   */
+  mailState?: (companyId: string, draftId: string) => Promise<OutboundMailState | null>
   now?: () => number
   newId?: () => string
   later?: (ms: number, fn: () => void) => void
@@ -104,7 +135,8 @@ export interface PluginRunsDeps {
 const fail = (code: string, message: string): PluginBridgeAnswer => ({ ok: false, error: { code, message } })
 const refused = (): PluginBridgeAnswer => fail(PLUGIN_BRIDGE_REFUSED.code, PLUGIN_BRIDGE_REFUSED.error)
 const answer = (data: unknown): PluginBridgeAnswer => ({ ok: true, data })
-const isRunOp = (op: string): op is RunOp => Object.prototype.hasOwnProperty.call(RUN_OPS, op) && RUN_OPS[op as RunOp].where === 'server'
+/** The run ops this file answers: the server's side of a run held here, and the core's own `ui.confirm`. */
+const isRunOp = (op: string): op is RunOp => Object.prototype.hasOwnProperty.call(RUN_OPS, op)
 /** A step that reads mail: the screen gets only the start, the end and stopping (the contract's sealed run). */
 const readsMail = (roles: readonly unknown[]) => roles.some(r => typeof r === 'string' && r.startsWith('mail.'))
 
@@ -134,14 +166,73 @@ export function createPluginRuns(deps: PluginRunsDeps) {
   }
   function end(run: Run, kind: 'run_done' | 'run_failed', text: string): void {
     if (run.state === 'ended') return
+    const open = run.confirms[0]
+    // Done waits for every confirm; a failure closes an open one with it, but never one not known to have gone out
+    // (the contract: the run goes nowhere until that is known).
+    if (open && (kind === 'run_done' || open.unsure)) {
+      if (run.endAfter?.kind !== 'run_failed') run.endAfter = { kind, text }
+      if (run.state === 'running') run.state = 'waiting'
+      return
+    }
     run.state = 'ended'
     run.wait = null
+    run.confirms = []
     write(run, { kind, text })
+  }
+
+  /** Open the next draft's confirm, when none is open and the AI is not waiting on the person for something else. */
+  function openNextConfirm(run: Run): void {
+    const next = run.confirms[0]
+    // Not while stopped either: a confirm is the AI's (the runner's) to open, and a stopped run's AI says nothing.
+    if (!next || next.waitId !== null || run.wait || run.state === 'ended' || run.state === 'stopped') return
+    next.waitId = newId()
+    run.state = 'waiting'
+    write(run, { kind: 'confirm', waitId: next.waitId, action: 'send', ref: { kind: 'mail_draft', id: next.draftId }, title: RUN_WORDS.confirmMail })
+  }
+
+  /** The open confirm's mail in this state: closed when it went out or was dropped; said once when not known. */
+  function settle(run: Run, state: OutboundMailState): void {
+    const open = run.confirms[0]
+    if (!open || open.waitId === null || run.state === 'ended') return
+    if (state === 'unknown') {
+      if (!open.unsure) { open.unsure = true; write(run, { kind: 'confirm_unsure', waitId: open.waitId }) }
+      return
+    }
+    if (state === 'draft') return
+    write(run, state === 'sent'
+      ? { kind: 'confirmed', waitId: open.waitId, outcome: 'sent' }
+      : { kind: 'cancelled', waitId: open.waitId, reason: 'discarded' })
+    run.confirms.shift()
+    openNextConfirm(run)
+    if (run.confirms.length > 0) return
+    const after = run.endAfter
+    run.endAfter = null
+    if (after) end(run, after.kind, after.text)
+    // The AI's turn goes on (it had not ended): the run is running again.
+    else if (run.state === 'waiting' && !run.wait) run.state = 'running'
+  }
+
+  /** Read the open confirm's mail again (at most every CONFIRM_RECHECK_MS unless forced; one read at a time). */
+  async function readMail(run: Run, force: boolean): Promise<void> {
+    const open = run.confirms[0]
+    if (!deps.mailState || !open || open.waitId === null || run.state === 'ended') return
+    if (run.mailReading) return run.mailReading
+    if (!force && now() - run.mailCheckedAt < CONFIRM_RECHECK_MS) return
+    run.mailCheckedAt = now()
+    const reading = (async () => {
+      const state = await deps.mailState!(run.companyId, open.draftId).catch(() => null)
+      // Another confirm by now, or the person signed out: what was read is not this one's.
+      if (state === null || run.confirms[0] !== open || !sameAccount(run.account, deps.account())) return
+      settle(run, state)
+    })()
+    run.mailReading = reading
+    try { await reading } finally { run.mailReading = null }
   }
   function keepFew(): void {
     for (const [id, run] of runs) {
       if (runs.size <= MAX_RUNS) return
-      if (!going(run)) runs.delete(id)
+      // A stopped run whose confirm still waits for its mail's result is kept (its screen may still follow it).
+      if (!going(run) && run.confirms.length === 0) runs.delete(id)
     }
   }
 
@@ -176,6 +267,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     const run: Run = {
       runId: newId(), companyId, account, plugin, recordId, step, requestId, sealed: true, startId: null, conversationId: null,
       state: 'running', events: [], wait: null, checkedAt: now(),
+      confirms: [], confirmed: new Set(), endAfter: null, mailCheckedAt: 0, mailReading: null,
     }
     runs.set(run.runId, run)
     const forget = (r: PluginBridgeAnswer) => { runs.delete(run.runId); return r }
@@ -250,6 +342,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
   async function events(companyId: string, plugin: Plugin, a: Record<string, unknown>): Promise<PluginBridgeAnswer> {
     const run = await seenRun(companyId, plugin, a.runId, false)
     if (!run) return refused()
+    await readMail(run, false)
     const version = Math.min(a.version as number, RUN_EVENTS_VERSION)
     const out = run.events.filter(e => e.seq > (a.after as number))
       .map(e => runEventForScreen(e, { version, sealed: run.sealed }))
@@ -284,11 +377,30 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     if (!going(run)) return answer({ stopped: false })
     run.state = 'stopped'
     run.wait = null
+    // An open confirm stays open until its mail's result (the contract); the run ends no more on its own.
+    run.endAfter = null
     write(run, { kind: 'run_stopped', text: RUN_WORDS.stopped })
     if (run.conversationId) deps.stopTurn(run.conversationId)
     else if (run.startId) deps.hidden.cancel(run.startId)
     log.info('[plugin-runs] stopped by the person', { run: logId(run.runId) })
     return answer({ stopped: true })
+  }
+
+  /**
+   * `ui.confirm`: the core's sheet for the run's open confirm. Asked of the door again first; the mail is read again
+   * (one that went out or was dropped meanwhile closes, and nothing opens). `sheet` is for the screen's frame in the
+   * renderer, which opens the card and hands the screen `{ opened }` only (confirm-sheet.ts).
+   */
+  async function confirmSheet(companyId: string, plugin: Plugin, a: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+    const run = await seenRun(companyId, plugin, a.runId, true)
+    if (!run) return refused()
+    const isOpen = () => { const c = run.confirms[0]; return c && c.waitId !== null && c.waitId === a.waitId && run.state !== 'ended' ? c : null }
+    const open = isOpen()
+    if (!open) return answer({ opened: false })
+    await readMail(run, true)
+    if (isOpen() !== open || !sameAccount(run.account, deps.account())) return answer({ opened: false })
+    log.info('[plugin-runs] the send sheet was asked for', { run: logId(run.runId) })
+    return answer({ opened: true, sheet: { kind: 'mail', id: open.draftId } })
   }
 
   return {
@@ -303,6 +415,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
         case 'runs.events': return events(companyId, plugin, a)
         case 'runs.answer': return answerAsk(companyId, plugin, a)
         case 'runs.stop': return stop(companyId, plugin, a)
+        case 'ui.confirm': return confirmSheet(companyId, plugin, a)
         default: return null
       }
     },
@@ -312,6 +425,24 @@ export function createPluginRuns(deps: PluginRunsDeps) {
       const run = byConversation(event.conversationId)
       if (!run || run.state !== 'running' || CHOICE_TOOLS.has(event.tool) || (event.decision !== undefined && (event.decision.endsWith('denied') || event.decision === 'stopped'))) return
       write(run, { kind: 'activity', text: toolLineOf(event.tool, {}).label.slice(0, 200) })
+    },
+
+    /**
+     * A card the consultation's record tools showed: a mail draft in a run's consultation (made, changed or shown again
+     * by its AI) gets a confirm, once per draft. Only the draft's id is kept; whether it is the person's and what it
+     * says, the core's sheet reads with their session.
+     */
+    cardShown(conversationId: string, part: AppCardPart): void {
+      if (part.type !== MAIL_DRAFT_PART_TYPE || !deps.mailState) return
+      const run = byConversation(conversationId)
+      const card = readMailDraftCard(part.data)
+      // While the AI's turn goes on: running, or already waiting on an earlier draft's confirm (never on a question).
+      const turnGoes = run !== null && (run.state === 'running' || (run.state === 'waiting' && !run.wait))
+      if (!run || !card || !turnGoes || card.draft.state !== 'draft' || run.confirmed.has(card.draft.id)) return
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(card.draft.id) || run.confirmed.size >= MAX_CONFIRMS) return
+      run.confirmed.add(card.draft.id)
+      run.confirms.push({ waitId: null, draftId: card.draft.id, unsure: false })
+      openNextConfirm(run)
     },
 
     /**
@@ -362,8 +493,10 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     /** A turn of a consultation ended: a run still going there is done (unless its tab says it failed just after). */
     turnEnded(conversationId: string): void {
       const run = byConversation(conversationId)
-      if (!run || run.state !== 'running') return
-      later(DONE_GRACE_MS, () => { if (run.state === 'running') end(run, 'run_done', RUN_WORDS.done) })
+      // Waiting on a confirm of this turn's draft: done once it closes (end keeps it for then).
+      const onConfirm = (r: Run) => r.state === 'waiting' && !r.wait && r.confirms.length > 0
+      if (!run || (run.state !== 'running' && !onConfirm(run))) return
+      later(DONE_GRACE_MS, () => { if (run.state === 'running' || onConfirm(run)) end(run, 'run_done', RUN_WORDS.done) })
     },
   }
 }

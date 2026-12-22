@@ -118,7 +118,7 @@ import { createDecideWatch } from './features/inbox/decide-watch'
 import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
-import { registerOutboundMailIpc } from './features/outbound-mail/ipc'
+import { createOutboundMailApi, registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
@@ -1132,6 +1132,7 @@ const pluginBridgeDeps = {
   baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: (senderId: number) => mainWindowHost.isWindow(senderId),
   keeps: (id: string, version: string, companyId: string) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
 }
+const runMails = createOutboundMailApi({ baseUrl: getServerApiUrl, cookies: session.cookies, timeoutMs: 15_000 })
 const pluginRuns = createPluginRuns({
   door: createPluginBridgeApi(pluginBridgeDeps).relay,
   // A package's procedure (a company Skill's needs the company folder, which a screen does not hand: not found).
@@ -1145,6 +1146,11 @@ const pluginRuns = createPluginRuns({
   stopTurn: conversationId => { chatTurns?.abort(info => info.appSessionId === conversationId, 'run-stopped') },
   answerChoices: (conversationId, answers) => agentInteractions.answerChoices(conversationId, answers),
   account: () => { const userId = session.userId(); return userId ? { userId, generation: session.generation() } : null },
+  // A run's mail draft, read with the person's session as the inbox's card reads it: its state closes the run's confirm.
+  mailState: async (companyId, draftId) => {
+    const r = await runMails.get(companyId, draftId)
+    return r.success && r.draft ? r.draft.state : null
+  },
 })
 registerPluginBridgeIpc(ipc, { ...pluginBridgeDeps, runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args) })
 // The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
@@ -1601,6 +1607,7 @@ app.whenReady().then(async () => {
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
       driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
       recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
+      cardShown: (conversationId, part) => pluginRuns.cardShown(conversationId, part),
       apiKey: apiKey.read,
       claudeCli,
       // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).
