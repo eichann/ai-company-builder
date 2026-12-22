@@ -563,6 +563,12 @@ describe('外への書き込みが途中で切れた・重なった時も、外�
     const r = await services.pluginOperations.run({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', id, 'update_deal', update(id, { next_step: '割り込まれた' }))
     arrival.on = null
     expect(r).toMatchObject({ ok: false, body: { reason: 'other-value-observed', error: 'HubSpot 側で先に変わっていました。最新の値を見てからもう一度お試しください' }, effect: { state: 'unknown', ref: { kind: 'plugin-operation' } } })
+    // Still unknown, and in the way of the next write until it can no longer arrive.
+    const left = r.ok ? '' : String((r.body.operation as Json).id)
+    expect([stateOf(left), holds(left)]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, true])
+    ageOut(left)
+    expect((await person('op-member', 'POST', `/operations/${left}/reconcile`)).body.data.operation).toMatchObject({ state: 'sent-unknown' })
+    expect(holds(left)).toBe(false)
   })
 
   it('ACB が持つ内容より古い読み取りでは、書かない・片づけない', async () => {
@@ -624,14 +630,26 @@ describe('外への書き込みが途中で切れた・重なった時も、外�
     ageOut(lost)
   })
 
-  it('外が頼んだ値でも前の値でもなければ「届いていない」と閉じ、次の書き込みはその値から始まる', async () => {
-    const lost = await lostWrite('届かなかった')
+  it('外が頼んだ値でも前の値でもない時も「分からない」のまま次を送らない。後から届いても上書きされず、届く見込みがなくなってから次はその値から始まる', async () => {
+    const lost = await lostWrite('遅れて届くかもしれない')
     fake.changeDealOutside(EXT, { hs_next_step: 'ほかの人が外で書いた' })
     const n = patches()
+    expect(await write('その後の書き込み')).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect([stateOf(lost), holds(lost), patches()]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, true, n])
+    // The lost write arrives late, over the other value: the later write was never sent, so nothing newer is lost.
+    fake.changeDealOutside(EXT, { hs_next_step: '遅れて届くかもしれない' })
+    expect(await write('その後の書き込み')).toMatchObject({ status: 409 })
+    expect([stateOf(lost).state, patches(), outsideNext()]).toEqual(['observed', n, '遅れて届くかもしれない'])
+    // Another unknown one, the outside changed by someone else, past the time it could still arrive: the next goes from there.
+    const other = await lostWrite('届かなかった')
+    fake.changeDealOutside(EXT, { hs_next_step: 'ほかの人が外で書いた' })
+    ageOut(other)
+    const m = patches()
     expect(await write('その値から')).toMatchObject({ status: 409, body: { code: 'VERSION_CONFLICT' } })
-    expect([stateOf(lost), acbNext(), patches()]).toEqual([{ state: 'failed', reason: 'other-value-observed' }, 'ほかの人が外で書いた', n])
+    expect([acbNext(), patches()]).toEqual(['ほかの人が外で書いた', m])
     const next = (await write('その値から')).body.data.operation
     expect(next).toMatchObject({ state: 'applied', changes: [{ field: 'next_step', before: 'ほかの人が外で書いた', after: 'その値から' }] })
+    expect([stateOf(other), holds(other), patches()]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, false, m + 1])
   })
 
   it('届いたか分からない書き込みが後から届いていたら、次の書き込みの前に読んで写す', async () => {

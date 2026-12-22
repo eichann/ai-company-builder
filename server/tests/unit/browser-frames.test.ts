@@ -1709,3 +1709,21 @@ describe('sent is not done (agent-browser.md "Sent is not done")', () => {
     expect(next.doubts).toEqual([])
   })
 })
+
+describe('a Skill whose write the person sends from ACB (confirm: person, browser design 12-22 §2)', () => {
+  const personYaml = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
+
+  it('may be approved, but never starts a run on this server (closed until the held-write confirmation exists)', async () => {
+    for (const mode of ['per_run', 'pre_approved'] as const) {
+      put(personYaml)
+      await approveSkill(mode)
+      const r = await frames.start(alice, { skill: SKILL }, PC)
+      expect(code(r)).toBe('BROWSER_SKILL_PERSON_PRESS_NOT_YET')
+    }
+  })
+
+  it('an AI-written plan cannot ask for it', async () => {
+    const plan = { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1, body: ['title'], bind: { title: '名前' }, confirm: 'person' }] }
+    expect(code(await frames.start(alice, { plan }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
+  })
+})
