@@ -92,7 +92,7 @@ import { createTaskSettingsService } from './services/task-settings'
 import { createFeatureService } from './services/features'
 import { noticeTurnedOff } from '../shared/core/features'
 import { replyTarget } from '../shared/core/task-settings'
-import { resolveAccess } from '../shared/core/permissions'
+import { FULL_ACCESS_ROLES, resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
@@ -145,7 +145,7 @@ import { createReaderChangeGate } from './lib/reader-change-gate'
 import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
-import { logError, logId, logWarn, safeLog } from './lib/error-log'
+import { logCode, logError, logId, logWarn, safeLog } from './lib/error-log'
 import { reportUniqueOverlaps } from './lib/unique-key-overlaps'
 import { sqliteWorks } from './adapters/sqlite/works'
 import { WORK_CLOUD_RUN_STEP } from '../shared/core/ai-runs'
@@ -301,7 +301,29 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const repoStore = localRepoStore()
   // Holding tickets: whoever stops reading a private folder may hand over what they never sent (private-folders.md "Access removed").
   const holdingTickets = createHoldingTicketService({ ...repos, ...shared, readerChanges })
-  const trackReaderChange = holdingTickets.track
+  // Who reads what changed (a folder's rules, a role, a membership): the rows of records that no longer go to everyone
+  // are emptied from the company spreadsheets right after (services/sheet-copies.ts `sweep`, reached once built below;
+  // one sweep per company at a time, one more when a change came during it). The server clock sweeps too.
+  let sweepSheets: ((companyId: string) => Promise<number>) | null = null
+  const sweeping = new Map<string, 'running' | 'again'>()
+  const sweepSheetsSoon = (companyId: string) => {
+    if (!sweepSheets) return
+    if (sweeping.has(companyId)) { sweeping.set(companyId, 'again'); return }
+    sweeping.set(companyId, 'running')
+    const run = (): void => {
+      void sweepSheets!(companyId).catch(err => logWarn('sheet-copy', 'a sweep failed', { company: logId(companyId), error: logCode(err instanceof Error ? err.name : 'error') }))
+        .finally(() => {
+          if (sweeping.get(companyId) === 'again') { sweeping.set(companyId, 'running'); run() } else sweeping.delete(companyId)
+        })
+    }
+    // After the change is committed (the tracked write may sit inside an outer transaction).
+    setImmediate(run)
+  }
+  const trackReaderChange: typeof holdingTickets.track = (companyId, cause, write) => {
+    const r = holdingTickets.track(companyId, cause, write)
+    sweepSheetsSoon(companyId)
+    return r
+  }
   // With a ticket, what their PC never sent is handed over here (private-folders.md "Holding: the member's upload").
   const holdingBlobs = diskHoldingBlobStore(HOLDING_DIR)
   const privateHolding = createPrivateHoldingService({
@@ -936,8 +958,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
     ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
     runNow: (companyId, runId) => shared.companyData.forCompany(companyId).aiRuns.byId(runId) ?? null,
+    keepsSheets: (companyId, userId) => FULL_ACCESS_ROLES.has(access.memberOf(companyId, userId)?.role ?? ''),
   })
   followSheets = (companyId, entry) => sheetCopies.follow(companyId, entry)
+  sweepSheets = companyId => sheetCopies.sweep(companyId)
 
   // The core roles (connector-roles.md): Google registers as a built-in core connector; the core
   // services below ask a role (予定を読む, 会議の記録を読む, メールを送る), never Google (composition/connectors.ts).
@@ -1390,6 +1414,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       ...shared,
       companyIds: () => repos.companies.allIds(),
       writer: serviceRecords,
+      // Rows of records that no longer go to everyone, emptied from the company spreadsheets (coalesced per company).
+      sheetSweep: companyId => sweepSheetsSoon(companyId),
       notifications,
       // The AI's turn runs on the assignee's PC: their own 自動で進める (work-switches.ts).
       autoRunFor: (companyId, assignee) => workSwitches.isOn(companyId, assignee, 'autoRun'),
