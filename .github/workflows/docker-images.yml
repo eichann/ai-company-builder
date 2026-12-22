@@ -77,7 +77,8 @@ on:
 
 concurrency:
   group: docker-images-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: true
+  # A push to main is never cancelled by the next one (as in ci.yml).
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read

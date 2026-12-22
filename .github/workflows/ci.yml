@@ -134,7 +134,7 @@ jobs:
     # every push to main, nightly and manual runs (area clientmac is false on
     # pull requests). Part of the check "Client tests (macOS)".
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.clientmac != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.clientmac != 'false' }}
     runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
     timeout-minutes: 20
     steps:
@@ -285,7 +285,7 @@ jobs:
     # partial clones, private folders) x 6 rounds; push to main, nightly and
     # manual runs the full 3 + 2 + 2 seeds x 8 rounds.
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.sync != 'false' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.sync != 'false' }}
     runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
     timeout-minutes: 25
     strategy:
@@ -344,7 +344,7 @@ jobs:
     # bundle size moved to the Linux job bundle-size. Never on a pull request
     # (owner decision 2026-12-23): every push to main, nightly and manual run.
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.perf != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.perf != 'false' }}
     runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
     timeout-minutes: 20
     steps:
@@ -362,7 +362,7 @@ jobs:
     # fall back to Apple Git 2.39, whose push is broken. Never on a pull request
     # (owner decision 2026-12-23): every push to main, nightly and manual run.
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.universal != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.universal != 'false' }}
     runs-on: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
     timeout-minutes: 15
     steps:
