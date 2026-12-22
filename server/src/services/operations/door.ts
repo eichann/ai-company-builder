@@ -151,7 +151,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
   }
 
   /** The records tools for this caller, with the way to ask the same grant again after an await (records-tools.ts). */
-  function recordsTools({ member: asked, who }: Caller, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute'> {
+  function recordsTools({ member: asked, who }: Caller, member: Member, plugin: Grant): Pick<SourceTools, 'records' | 'compute' | 'runs'> {
     return createRecordsTools(withLine, { asked, who, member, plugin, grantedAgain: () => granted(asked, plugin.id, plugin.version) })
   }
 
@@ -183,6 +183,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
       case 'records': if (tools.records === null) return refused(); ran = runWith(op, tools.records, input); break
       case 'compute': if (tools.compute === null) return refused(); ran = runWith(op, tools.compute, input); break
       case 'works': if (tools.works === null) return refused(); ran = runWith(op, tools.works, input); break
+      case 'runs': if (tools.runs === null) return refused(); ran = runWith(op, tools.runs, input); break
       default: return unreachable(op)
     }
     const r = ran instanceof Promise ? await ran : ran
@@ -210,7 +211,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps) {
     const scope = grant && scopeOf(caller, grant, op)
     if (!scope) return refused()
     return run(op, parsed.data, {
-      ...(scope.records ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null }),
+      ...(scope.records ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null, runs: null }),
       works: worksTools(scope.member, scope.workSource),
     })
   }

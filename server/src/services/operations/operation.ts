@@ -22,6 +22,7 @@ import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { WorkInput } from '../../../shared/core/works'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
+import type { PluginStepProcedurePin } from '../../../shared/core/plugins'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
@@ -100,6 +101,23 @@ export interface WorkActionTools {
   followUp(workId: string, body: { version: number; note: string }): Promise<Outcome<WorkView>>
 }
 
+// A business plugin's `start: person` steps (services/plugins/plugin-steps.ts) as runs its screen starts and follows (runs-tools.ts):
+// only the screen's own plugin's steps, on a record of the scope the person reads now. The run itself is the person's
+// consultation on their PC (their app holds it); the door decides only that it may start, and whose runs a screen sees.
+export interface RunStartTools {
+  /** Start (pin) the screen's own plugin's `start: person` step on a record of the scope, as the person: what the app needs to open the consultation. */
+  start(recordId: string, step: string): Promise<Outcome<RunStartAnswer>>
+}
+export interface RunReadTools {
+  /** The person's own consultations of the screen's own plugin's steps on a record of the scope, newest first. */
+  list(recordId: string): Outcome<{ runs: Array<{ conversationId: string; step: string }> }>
+}
+/** What a run's start answers the app with (never a screen: the app turns it into the run contract's `{ runId, reused }`). */
+export interface RunStartAnswer {
+  step: { name: string; label: string; procedure: string; connectorRoles: string[]; deliverableFolder?: string }
+  pin: PluginStepProcedurePin
+}
+
 /**
  * Each source's tools, by kind — the registry the door dispatches on (by source, then kind; nothing else). A source
  * without a kind's tools has no operation of that kind. A new source (the company folder's files, a connected
@@ -110,6 +128,8 @@ export interface ToolsOf {
   /** The plugin's 業務の関数, the door's own (it computes; it changes nothing of the records it reads). */
   compute: { compute: ComputeTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
+  /** A business plugin's person steps as runs (runs-tools.ts), on the records grant. */
+  runs: { read: RunReadTools; 'declared-action': RunStartTools }
 }
 export type OperationSource = keyof ToolsOf
 export type KindOf<S extends OperationSource> = keyof ToolsOf[S] & OperationKind

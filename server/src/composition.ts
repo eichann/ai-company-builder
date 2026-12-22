@@ -1086,6 +1086,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       compute: quickJsSandbox,
       confirmations: sqliteComputeConfirmations(conn),
       now: () => shared.clock.now(),
+      // A plugin's person steps as runs its screen starts (lane C's steps, built below; called only after construction).
+      steps: {
+        start: (m, recordId, pluginId, step) => pluginsLane.pluginSteps.startPerson(m, recordId, pluginId, step),
+        runsOn: (m, recordId, pluginId) => pluginsLane.pluginSteps.personRunsOn(m, recordId, pluginId),
+      },
       // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
       works: {
         list: (m, view) => works.list(m, view),
