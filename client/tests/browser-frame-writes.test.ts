@@ -1903,7 +1903,7 @@ test('the stopped card\'s answer: only a ［そのまま進める］ the member 
 const STOP_LOGIN = JSON.stringify({ do: 'stop', why: 'need-login', unread: [], question: null })
 
 test('a login stop of a run that wrote nothing goes on once the member came back to ACB from ［開いてログインする］: never on the AI naming the card, once, and with no decision of the person\'s', async () => {
-  let t = 1_000_000
+  const t = 1_000_000
   const world = workWorld({ now: () => t, promise: true, answers: [STOP_LOGIN, SKILL_PLAN, CLICK_SAVE, DONE_PLAIN] })
   const first = await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
   assert.ok(first.includes(W.loginFooter), first)
