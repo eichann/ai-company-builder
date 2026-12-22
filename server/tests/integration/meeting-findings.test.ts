@@ -468,13 +468,12 @@ describe('beside a record the member\'s AI reads (the 案件 and the meeting its
     // As the route asks it: may this run read that meeting's minutes now (its route grant)?
     const minutesReadable = (runId: string) => (id: string) => services.aiRuns.routeRefusal(sato, runId, 'GET /minutes/:recordId/text', { recordId: id }) === null
     expect(services.minutes.findingsBeside(sato, detail.value, null, () => false)).not.toBeNull()
-    expect(services.minutes.findingsBeside(sato, detail.value, { id: 'run-plugin' }, () => false)).not.toBeNull()
+    expect(services.minutes.findingsBeside(sato, detail.value, { id: 'run-plugin' }, minutesReadable('run-plugin'))).not.toBeNull()
     // The app's own step that reads mail: its grant has no minutes, so no findings either.
     expect(minutesReadable('run-core')(meetingId)).toBe(false)
     expect(services.minutes.findingsBeside(sato, detail.value, { id: 'run-core' }, minutesReadable('run-core'))).toBeNull()
     // A run whose grant reads this meeting's minutes (a 日報 job whose check found it): its findings, of that meeting only.
     expect(services.minutes.findingsBeside(sato, detail.value, { id: 'run-core' }, id => id === meetingId)?.meetings.map((m: Json) => m.meetingId)).toEqual([meetingId])
-    expect(services.minutes.findingsBeside(sato, detail.value, { id: 'run-gone' }, () => true)).toBeNull()
   })
 })
 
