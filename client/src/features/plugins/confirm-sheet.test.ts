@@ -6,14 +6,14 @@ import { confirmSheetAnswer, type ConfirmSheet } from './confirm-sheet'
 
 const MAIL = 'outbound_message-abc123'
 
-test('main\'s sheet opens the card and the screen gets { opened: true } only', () => {
+void test('main\'s sheet opens the card and the screen gets { opened: true } only', () => {
   const opened: ConfirmSheet[] = []
   const answer = confirmSheetAnswer('ui.confirm', { ok: true, data: { opened: true, sheet: { kind: 'mail', id: MAIL } } }, s => { opened.push(s); return true })
   assert.deepEqual(answer, { ok: true, data: { opened: true } })
   assert.deepEqual(opened, [{ kind: 'mail', id: MAIL }])
 })
 
-test('nothing to open (closed, not the open one, a malformed sheet) opens nothing; a refusal and other ops pass as they are', () => {
+void test('nothing to open (closed, not the open one, a malformed sheet) opens nothing; a refusal and other ops pass as they are', () => {
   const opened: ConfirmSheet[] = []
   const open = (s: ConfirmSheet) => { opened.push(s); return true }
   for (const data of [{ opened: false }, { opened: true }, { opened: true, sheet: { kind: 'approval', id: 'a1' } }, { opened: true, sheet: { kind: 'mail', id: '../x' } }, null]) {
@@ -27,6 +27,6 @@ test('nothing to open (closed, not the open one, a malformed sheet) opens nothin
   assert.deepEqual(opened, [])
 })
 
-test('a sheet that could not be opened (the frame went away meanwhile) is told as not opened', () => {
+void test('a sheet that could not be opened (the frame went away meanwhile) is told as not opened', () => {
   assert.deepEqual(confirmSheetAnswer('ui.confirm', { ok: true, data: { opened: true, sheet: { kind: 'mail', id: MAIL } } }, () => false), { ok: true, data: { opened: false } })
 })
