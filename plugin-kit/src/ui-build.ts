@@ -232,10 +232,16 @@ export async function writeUi(versionDir: string): Promise<{ written: string[]; 
     const temp = mkdtempSync(join(sourceDirOf(versionDir), '.acb-ui-'))
     try {
       for (const [name, text] of built.files) writeFileSync(join(temp, name), text)
-      for (const name of built.files.keys()) renameSync(join(temp, name), join(ui, name))
+      // First a manifest that owns both the earlier build's files and this one's: stopped at any point after, the next
+      // build still knows every file a build made (and never takes one for the writer's).
+      const both: UiManifest = { ...built.manifest, files: { ...(before?.files ?? {}), ...built.manifest.files } }
+      writeFileSync(join(temp, `${MANIFEST}.both`), `${JSON.stringify(both, null, 2)}\n`)
+      renameSync(join(temp, `${MANIFEST}.both`), join(ui, MANIFEST))
+      for (const name of built.files.keys()) if (name !== MANIFEST) renameSync(join(temp, name), join(ui, name))
+      // Only a name the build itself could have written (an entry's .js or .css), whatever an edited manifest says.
+      for (const name of Object.keys(before?.files ?? {})) if (!built.files.has(name) && BUILT_NAME.test(name)) rmSync(join(ui, name), { force: true })
+      renameSync(join(temp, MANIFEST), join(ui, MANIFEST))
     } finally { rmSync(temp, { recursive: true, force: true }) }
-    // Only a name the build itself could have written (an entry's .js or .css), whatever an edited manifest says.
-    for (const name of Object.keys(before?.files ?? {})) if (!built.files.has(name) && BUILT_NAME.test(name)) rmSync(join(ui, name), { force: true })
     const written = [...built.files.keys()]
     for (const entry of entriesOf(versionDir)) {
       if (!existsSync(join(ui, `${entry}.html`))) { writeFileSync(join(ui, `${entry}.html`), page(entry)); written.push(`${entry}.html`) }
@@ -249,7 +255,12 @@ export async function writeUi(versionDir: string): Promise<{ written: string[]; 
 
 /** For `check`: what the source says, and whether `ui/` is what the source builds into now. */
 export async function uiBuildFindings(versionDir: string): Promise<UiProblem[]> {
-  if (entriesOf(versionDir).length === 0) return []
+  if (entriesOf(versionDir).length === 0) {
+    // Built screens whose source is gone (deleted, or not in this checkout) cannot be checked: said, not passed.
+    return existsSync(join(resolve(versionDir), 'ui', MANIFEST))
+      ? [{ where: `${basename(resolve(versionDir))}/ui/${MANIFEST}`, message: `組み立てた画面がありますが、画面のソース（ui-src/${basename(resolve(versionDir))}/）がありません。ソースを戻すか、組み立てた画面をやめるなら ui/${MANIFEST} と組み立てた物を消してください` }]
+      : []
+  }
   const built = await buildUi(versionDir)
   if (built.problems.length) return built.problems
   const ui = join(resolve(versionDir), 'ui')

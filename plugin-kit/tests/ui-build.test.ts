@@ -131,3 +131,23 @@ test('ui-src の中のリンクで外のファイルを読む・tsconfig で読�
   writeFileSync(join(dirname(paths), 'tsconfig.json'), JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { 'lodash-like': ['./outside.ts'] } } }))
   assert.ok((await writeUi(paths)).problems.some(p => /「lodash-like」は読めません/.test(p.message)))
 })
+
+test('組み立てた画面のソースが無くなったら、check は通さずに言う', async () => {
+  const dir = repo()
+  await writeUi(dir)
+  rmSync(sourceDirOf(dir), { recursive: true })
+  const found = await uiBuildFindings(dir)
+  assert.equal(found.length, 1)
+  assert.match(found[0].message, /画面のソース（ui-src\/sample-corporate-sales@0\.1\.0\/）がありません/)
+})
+
+test('初めの組み立てが途中で止まっても、次の組み立ては自分が書いた物を手で書いた物と取り違えない', async () => {
+  const dir = repo()
+  await writeUi(dir)
+  // As if a first build stopped after its first manifest and its script: the stylesheet was never moved in.
+  const manifest = JSON.parse(readFileSync(join(dir, 'ui', MANIFEST), 'utf8'))
+  rmSync(join(dir, 'ui', 'board.css'))
+  writeFileSync(join(dir, 'ui', MANIFEST), JSON.stringify({ ...manifest, files: { 'board.js': 'x', 'board.css': 'x' } }))
+  assert.deepEqual((await writeUi(dir)).problems, [])
+  assert.deepEqual(await uiBuildFindings(dir), [])
+})
