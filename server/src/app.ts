@@ -34,6 +34,7 @@ import { appVersionGate } from './routes/app-version-gate'
 import { agentEventsRoute } from './routes/agent-events'
 import { agentSandboxRoute } from './routes/agent-sandbox'
 import { agentBrowserRoute } from './routes/agent-browser'
+import { browserBlockedHostsRoute } from './routes/browser-blocked-hosts'
 import { secondOpinionRoute } from './routes/second-opinion'
 import { mailVisibilityRoute } from './routes/mail-visibility'
 import { taskSettingsRoute } from './routes/task-settings'
@@ -250,6 +251,7 @@ app.route('/api/companies/:companyId', holdingReviewRoute)
 app.route('/api/companies/:companyId', agentEventsRoute)
 app.route('/api/companies/:companyId', agentSandboxRoute)
 app.route('/api/companies/:companyId', agentBrowserRoute)
+app.route('/api/companies/:companyId', browserBlockedHostsRoute)
 app.route('/api/companies/:companyId', secondOpinionRoute)
 app.route('/api/companies/:companyId', mailVisibilityRoute)
 app.route('/api/companies/:companyId', taskSettingsRoute)

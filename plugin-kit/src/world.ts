@@ -484,6 +484,20 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       return r.ok ? { ok: true, value: { records: r.value.records, complete: true } } : r
     },
     typeOf: (_member: Member, type: string): TypeDefinition | null => types.get(type) ?? null,
+    /**
+     * Which records of `type` the member reads changed after write number `afterSeq` (the order writes were made in:
+     * the server's ledger delivery numbers), oldest change first (records.ts `changesAfter`).
+     */
+    changesAfter: (member: Member, type: string, afterSeq: number | null, want: number): Outcome<{ records: RecordSummary[]; cursor: number; more: boolean }> => {
+      if (afterSeq === null) return { ok: true, value: { records: [], cursor: touches, more: false } }
+      const r = query(member, { type }, true)
+      if (!r.ok) return r
+      const order = new Map([...rows.values()].map(x => [x.rec.id, x.touched]))
+      const after = r.value.records.filter(x => (order.get(x.id) ?? 0) > afterSeq).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+      const page = after.slice(0, want)
+      const last = page.at(-1)
+      return { ok: true, value: { records: page, cursor: last ? order.get(last.id) ?? touches : touches, more: after.length > want } }
+    },
     /** The sample's people's names among `ids` (people-names.ts: members only). */
     names: (_member: Member, ids: string[]): Record<string, string> =>
       Object.fromEntries(ids.flatMap(id => { const p = data.people.find(x => x.id === id); return p ? [[id, p.name]] : [] })),

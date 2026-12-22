@@ -5,25 +5,55 @@ import { ArrowRight, CaretRight, CheckCircle } from '@phosphor-icons/react'
 import { Button, StatusBadge } from '../../../shared/ui/primitives'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf, percentText } from '../../../../shared/approvals'
-import type { ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
-import { basisSummary, dayText } from '../approvalCard'
+import type { ApprovalFieldView, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
+import { basisSummary, changeShown, dayText, foldsRest, glanceSplit, rulesChangedText } from '../approvalCard'
 
-/** ① What changes, large: the value before struck through, the value after, and the change in percent. */
+/** One change: the value before struck through, the value after, the change in percent and, for money, the difference. */
+function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
+  const shown = changeShown(c)
+  return (
+    <li className="mt-1">
+      <p className="text-small text-text-muted">{c.label}</p>
+      <p className={`flex flex-wrap items-center gap-2 text-text ${small ? 'text-body' : 'text-heading'}`}>
+        <span className="text-text-muted line-through">{shown.before}</span>
+        <ArrowRight size={small ? 12 : 16} aria-hidden className="text-text-subtle" /><span className="sr-only">から</span>
+        <span className="font-strong">{shown.after}</span>
+        {c.diffShown && <StatusBadge variant="neutral" icon={null}>{c.diffShown}</StatusBadge>}
+        {!c.diffShown && percentText(c.changePercent) && <StatusBadge variant="neutral" icon={null}>{percentText(c.changePercent)}</StatusBadge>}
+      </p>
+    </li>
+  )
+}
+
+/**
+ * ① What changes, large. What the approver must look at is on top (承認疲れを減らす, owner 2026-12-23): what the rules
+ * asking for the OK speak of, money, the state and the links, with the rules' own words; the other changes fold below.
+ * Nothing on top is left out of what the request changes, and nothing it changes is hidden: the fold opens to all.
+ */
 export function ChangeSection({ view }: { view: ApprovalView }) {
+  const { top, rest } = glanceSplit(view.changes, foldsRest(view))
+  const glance = view.glance
   return (
     <section aria-label="何がどう変わるか" className="mt-2">
       {view.recordTitle && <p className="text-small text-text-muted">{view.recordTitle}</p>}
-      {view.changes.length > 0 && <ul aria-label="変える欄" className="space-y-1">
-        {view.changes.map(c => <li key={c.field} className="mt-1">
-          <p className="text-small text-text-muted">{c.label}</p>
-          <p className="flex flex-wrap items-center gap-2 text-heading text-text">
-            <span className="text-text-muted line-through">{c.beforeShown}</span>
-            <ArrowRight size={16} aria-hidden className="text-text-subtle" /><span className="sr-only">から</span>
-            <span className="font-strong">{c.afterShown}</span>
-            {percentText(c.changePercent) && <StatusBadge variant="neutral" icon={null}>{percentText(c.changePercent)}</StatusBadge>}
-          </p>
-        </li>)}
+      {top.length > 0 && <ul aria-label="変える項目" className="space-y-1">{top.map(c => <ChangeRow key={c.field} c={c} />)}</ul>}
+      {glance && glance.steady.length > 0 && <ul aria-label="変わらない項目" className="mt-1 text-small text-text-muted">
+        {glance.steady.map(x => <li key={x.field}>{x.label}：{x.shown}（変わりません）</li>)}
       </ul>}
+      {glance && glance.reasons.length > 0 && <div className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.awaiting}`}>
+        <p className="font-strong text-text">OK が要る理由</p>
+        <ul aria-label="OK が要る理由" className="mt-0.5 list-disc pl-4 text-text">{glance.reasons.map(r => <li key={r}>{r}</li>)}</ul>
+      </div>}
+      {glance?.rulesChanged && view.state === 'pending' && <p role="note" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>
+        {rulesChangedText(view.viewerIsRequester)}
+      </p>}
+      {rest.length > 0 && <details className="group mt-2">
+        <summary className="flex cursor-pointer list-none items-center gap-1 rounded-small py-1 text-small text-text-muted hover:text-text [&::-webkit-details-marker]:hidden">
+          <CaretRight size={12} aria-hidden className="flex-shrink-0 transition-transform group-open:rotate-90" />
+          ほかに変わる項目（{rest.length} 件）
+        </summary>
+        <ul aria-label="ほかに変わる項目" className="ml-4 space-y-1">{rest.map(c => <ChangeRow key={c.field} c={c} small />)}</ul>
+      </details>}
       {view.create && <div className="mt-1">
         <p className="text-small text-text-muted">新しく作る{view.similar?.typeLabel ?? 'もの'}</p>
         <p className="text-heading font-strong text-text">{view.create.title}</p>

@@ -79,6 +79,12 @@ export interface ServerClockDeps {
   securitySweep?: (companyId: string) => Promise<number>
   /** Google Drive's retention (google-drive.md): expired overwrite contents and old reads removed. Runs whether records are on or not. */
   driveSweep?: (companyId: string) => void
+  /**
+   * The company spreadsheets' copies (services/sheet-copies.ts `sweep`): rows of records that went away or no longer go
+   * to every member are emptied. Started, not awaited (its outside calls never hold the clock up); runs whether records
+   * are on or not.
+   */
+  sheetSweep?: (companyId: string) => void
   /** Sends a stopped process left `sending` → `unknown` (outbound-mail.md "A send left half-done"): the number settled. */
   interruptedSends?: (companyId: string) => number
   /**
@@ -198,6 +204,7 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.routeOutsideEvents) await deps.routeOutsideEvents(companyId)
     if (deps.securitySweep) run.alerts += await deps.securitySweep(companyId)
     deps.driveSweep?.(companyId)
+    deps.sheetSweep?.(companyId)
     const handle = deps.companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return
     if (deps.interruptedSends) run.interrupted += deps.interruptedSends(companyId)
