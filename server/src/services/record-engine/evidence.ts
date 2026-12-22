@@ -19,10 +19,11 @@
  *   (records.md "Drive and PC file links"), and it carries no company path.
  */
 import { findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
-import type { LedgerEntry } from '../../../shared/core/record-ledger'
+import type { DecisionMaterial, LedgerEntry } from '../../../shared/core/record-ledger'
+import { MEETING_TYPE } from '../../../shared/core/minutes'
 import { isOwnOnlyLinkTarget } from '../../../shared/core/records'
 import type { RecordRepository } from '../../ports/records'
-import { linkAllowed, type RecordReader } from '../record-access'
+import { linkAllowed, recordReader, type RecordReader } from '../record-access'
 
 export interface EvidenceCheck {
   file(path: string): boolean
@@ -38,6 +39,22 @@ export function evidenceToWrite(reader: RecordReader, scopes: ScopeWithRules[], 
       return row !== undefined && reader.record(row) && linkAllowed(source, row)
     },
   }
+}
+
+/** Someone acting in the company as their membership says now (access.ts `memberNow`), as `recordReader` takes them. */
+export type EvidenceActor = Parameters<typeof recordReader>[0]
+
+/**
+ * The meeting a decision on `source` rests on (「元の会議」, `basis.meetingId` as an approval request names it), as a
+ * material at its version now — only a meeting `actor` may name as evidence of that record now (`evidenceToWrite`:
+ * they read it, and the record may reach it), else null. Asked by the writer right before the entry is written.
+ */
+export function meetingMaterial(actor: EvidenceActor, scopes: ScopeWithRules[], records: RecordRepository, source: { scopeId: string | null }, meetingId: string): DecisionMaterial | null {
+  const meeting = records.byIds([meetingId])[0]
+  if (!meeting || meeting.removedAt !== null || meeting.type !== MEETING_TYPE) return null
+  if (!evidenceToWrite(recordReader(actor, scopes), scopes, records, source).record(meetingId)) return null
+  const version = records.states([meetingId])[0]?.version
+  return version ? { kind: 'record', id: meetingId, version } : null
 }
 
 /** What `reader` is shown of evidence already in the ledger: what they read now (no other condition). */

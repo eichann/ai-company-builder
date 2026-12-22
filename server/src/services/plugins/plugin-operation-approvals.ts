@@ -25,7 +25,7 @@ import { RECORDS_DISABLED } from '../records'
 
 export function createOperationApprovals(
   deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStops'> & {
-    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'unmetRules' | 'mayRun' | 'mayRunAt' | 'createWhoHolds' | 'precheckFor' | 'approvalStepRefusal'>
+    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'basisOf' | 'newRecordReadable' | 'valuesOf' | 'unmetRules' | 'mayRun' | 'mayRunAt' | 'createWhoHolds' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
     sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
     serialised: Serialised
@@ -320,7 +320,11 @@ export function createOperationApprovals(
         })
         // An earlier write may still arrive: nothing sent, the request stays pending.
         if (!repo.insertOpenOperation(row0)) return open()!
-        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true })
+        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true, restsOn: () => {
+          // The meeting the request named (shown on the card), kept with the decision while the requester may still name it.
+          const id = payload.basis?.meetingId
+          return typeof id === 'string' ? checks.basisOf(member, id) : null
+        } })
         // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).
         if (stoppedForApprover(settled)) return approverGone()
         if (stoppedForAi(settled)) return aiStoppedRefusal()

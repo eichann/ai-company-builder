@@ -353,24 +353,32 @@ export function gmailCallAllowed(req: { api: string; method: string; path: strin
   return req.method === 'POST' && req.path === GMAIL_SEND_PATH && req.scope === GOOGLE_SCOPE.gmailSend
 }
 
-/** The one call ACB makes with `drive.metadata.readonly`: a file's owners and shared drive. */
+/** The calls ACB makes with `drive.metadata.readonly`: a file's owners and shared drive, and (sheet copies) who may open it. */
 const DRIVE_OWNER_PATH_RE = /^\/drive\/v3\/files\/[A-Za-z0-9_-]{1,200}$/
 const DRIVE_OWNER_QUERY = new Set(['fields', 'supportsAllDrives'])
+const DRIVE_PERMISSIONS_PATH_RE = /^\/drive\/v3\/files\/[A-Za-z0-9_-]{1,200}\/permissions$/
+const DRIVE_PERMISSIONS_QUERY = new Set(['fields', 'supportsAllDrives', 'pageSize', 'pageToken'])
 
 /**
  * Whether ACB makes this call with `drive.metadata.readonly` (enforced by the server's one Google
  * client before anything leaves): only `GET /drive/v3/files/<id>` asking for the owners and the
- * shared drive. Calls with any other scope are not this function's business (true).
+ * shared drive, or `GET /drive/v3/files/<id>/permissions` asking for each permission's kind, domain and address
+ * (never a change of one). Calls with any other scope are not this function's business (true).
  */
 export function driveMetadataCallAllowed(req: { api: string; method: string; path: string; scope: string; query?: Record<string, string | string[]> }): boolean {
   if (req.scope !== GOOGLE_SCOPE.driveMetadataReadonly) return true
-  if (req.api !== 'drive' || req.method !== 'GET' || !DRIVE_OWNER_PATH_RE.test(req.path)) return false
+  if (req.api !== 'drive' || req.method !== 'GET') return false
   const q = req.query ?? {}
+  if (DRIVE_PERMISSIONS_PATH_RE.test(req.path)) return Object.keys(q).every(k => DRIVE_PERMISSIONS_QUERY.has(k)) && q.fields === DRIVE_PERMISSIONS_FIELDS
+  if (!DRIVE_OWNER_PATH_RE.test(req.path)) return false
   return Object.keys(q).every(k => DRIVE_OWNER_QUERY.has(k)) && q.fields === DRIVE_OWNER_FIELDS
 }
 
 /** The fields the relay's owner lookup asks Drive for (and nothing else). */
 export const DRIVE_OWNER_FIELDS = 'owners(emailAddress),driveId'
+/** The fields a sheet copy's check asks of a file's permissions (services/sheet-copies.ts): kind, domain, address — never a name. */
+export const DRIVE_PERMISSIONS_FIELDS = 'nextPageToken,permissions(type,domain,emailAddress,deleted)'
+
 
 const DOCS_DOCUMENT_PATH_RE = /^\/v1\/documents\/[A-Za-z0-9_-]{1,200}(:batchUpdate)?$/
 
