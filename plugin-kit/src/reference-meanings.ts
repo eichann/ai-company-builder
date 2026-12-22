@@ -44,7 +44,7 @@ export const REFERENCE_MEANINGS = {
   },
   ui: {
     bridge: '橋の版。2 で件数・合計・名前・役割・作成、3 で業務の関数が使える',
-    app: '画面が要るアプリの版（整数）。まだ書かない（書くと、今のアプリは画面を出さない）',
+    app: '画面が要るアプリの側の版（1 からの整数）。書かなければ 1 なので、1 は書かない。runs.* を使う画面は 2。その版より古いアプリには画面が出ない',
     tab: '左に出るタブの画面',
     record_sections: '記録を開いたときに中に出る画面',
     file_actions: 'ファイルの右クリックに出る項目',
@@ -250,7 +250,7 @@ export const CONSULTATION_TOOLS: readonly string[] = [
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
   'read_consultation', 'records_ai_turn', 'records_my_turn', 'records_propose_ask', 'records_propose_hand',
-  'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review',
+  'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review', 'screen_mark',
   'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
 ]
 

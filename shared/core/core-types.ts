@@ -187,7 +187,7 @@
  */
 import { addBusinessDays } from './business-days'
 import { APPROVAL_INITIAL, approvalTransitions } from './approval-machine'
-import { parseTypeFile, type TypeDefinition, type TypeParseResult } from './record-types'
+import { aiTurnStates, parseTypeFile, type TypeDefinition, type TypeParseResult } from './record-types'
 
 export const CORE_TYPE_FILES: Record<string, string> = {
   task: `---
@@ -1147,4 +1147,14 @@ export function undoableByAssignee(type: string, entry: { action: string; actorI
   const actions = Object.prototype.hasOwnProperty.call(UNDO_BY_ASSIGNEE, type) ? UNDO_BY_ASSIGNEE[type] : undefined
   return !!actions && actions.includes(entry.action) && entry.actorKind === 'external' && entry.actorId.startsWith('acb:')
     && typeof assignee === 'string' && assignee !== '' && assignee === userId
+}
+
+/**
+ * Whether an AI's move from `fromState` to `toState` starts the AI's own turn on a company's type (a deal's 「商談のあと」):
+ * its assignee is told 「AI が…を始めました」 (`ai_started`), and what the AI then changes follows on the same row. Not
+ * the core types: their AI turns (a task's preparation, a meeting's reading, a reply's check) have their own notices.
+ */
+export function startsAiTurn(def: TypeDefinition, fromState: string | null, toState: string | null): boolean {
+  if (Object.prototype.hasOwnProperty.call(CORE_TYPE_FILES, def.name)) return false
+  return toState !== null && fromState !== toState && aiTurnStates(def).has(toState)
 }

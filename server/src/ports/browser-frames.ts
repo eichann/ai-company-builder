@@ -46,6 +46,9 @@ export interface FrameRow {
    * run's promise"); null when none were declared (an ad-hoc plan; a row made before the column).
    */
   promise: string | null
+  /** `person`: a write the person sends from ACB (`confirm: person`): a permit needs their press. Null: none (a row made
+   *  before the column; an ad-hoc plan). */
+  confirm: 'person' | null
 }
 
 export interface FrameWriteRow {
@@ -97,7 +100,24 @@ export interface WriteDoubtRow {
   state: 'permitted' | 'unknown' | 'refused'
   permittedAt: string
   /** The frame the write fitted (the reviewed declaration's or the card's words, never the page's). */
-  frame: Omit<FrameRow, 'used' | 'max' | 'idx' | 'promise'>
+  frame: Omit<FrameRow, 'used' | 'max' | 'idx' | 'promise' | 'confirm'>
+}
+
+export type FramePressState = 'waiting' | 'pressed' | 'used' | 'gone'
+/** A held write registered for the person's press (`confirm: person`; PressLife.tla): digests only, never a value. */
+export interface FramePressRow {
+  seq: number
+  frameIdx: number
+  fingerprint: string
+  pressTokenHash: string
+  state: FramePressState
+  registeredAt: string
+  expiresAt: string
+  registeredMonoMs: number
+  registeredBoot: string
+  pressedBy: string | null
+  pressedAt: string | null
+  usedWrite: number | null
 }
 
 export interface BrowserFrameRepository {
@@ -147,4 +167,9 @@ export interface BrowserFrameRepository {
   ledgerDoubts(host: string, account: string, target?: string, exceptRun?: string): WriteDoubtRow[]
   /** Compare-and-set of a write's state; false when it was not `from`. */
   setWriteState(runId: string, seq: number, from: FrameWriteState, to: FrameWriteState, change: { settledAt: string; reason?: string | null }): boolean
+  /** The run's press confirmations, by seq. */
+  presses(runId: string): FramePressRow[]
+  insertPress(runId: string, row: FramePressRow): void
+  /** Compare-and-set of a confirmation's state (with who pressed, or the write its permit made); false when it moved. */
+  setPressState(runId: string, seq: number, from: FramePressState, to: FramePressState, change?: { pressedBy?: string; pressedAt?: string; usedWrite?: number }): boolean
 }

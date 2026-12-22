@@ -20,6 +20,8 @@ export interface NoticeSubjectNow {
    * null = its state could not be read.
    */
   recordFinal?: boolean | null
+  /** `ai_started`: the AI's turn it told of is over (a later entry left that state). */
+  aiTurnEnded?: boolean | null
 }
 
 /** A meeting someone already took up (minutes.md): every state but `arrived` and `failed`. */
@@ -42,6 +44,8 @@ export const NOTICE_SETTLE_RULES = {
   // (done, cancelled, a 返事のお願い closed…) — a due of something finished asks nothing. Not finished, or not read: stays.
   due_tomorrow: (now: NoticeSubjectNow) => now.recordFinal === true,
   overdue: (now: NoticeSubjectNow) => now.recordFinal === true,
+  // 「AI が…を始めました」: the AI's turn is over (what it changed, if anything, is told on its own).
+  ai_started: (now: NoticeSubjectNow) => now.aiTurnEnded === true,
 } as const
 
 export type SettlingNoticeKind = keyof typeof NOTICE_SETTLE_RULES

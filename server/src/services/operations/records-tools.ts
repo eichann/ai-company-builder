@@ -5,7 +5,7 @@
  * kept here, once for every entrance.
  */
 import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../shared/types/records'
-import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
+import { callOf, implementsInterface, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
 import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import type { PluginManifest } from '../../../shared/core/plugins'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
@@ -22,7 +22,7 @@ import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { createRunsTools, type RunsDeps } from './runs-tools'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
-import { refused, type ApprovalRequestTools, type DeclaredActionTools, type ReadTools, type ToolsOf } from './operation'
+import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type ReadTools, type ToolsOf } from './operation'
 
 export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
@@ -39,8 +39,12 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
     /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
     typeOf(member: Member, type: string): TypeDefinition | null
   }
+  /** What a plugin's step made for a record, as the member reads it now (plugins/plugin-steps.ts `madeFiles`). */
+  madeFiles(member: Member, recordId: string, pluginId: string): { taskId: string; files: Array<{ path: string }> } | null
   /** The display names of the company's members among `ids` (services/people-names.ts `namesIn`). */
   names(member: Member, ids: string[]): Record<string, string>
+  /** Who holds a role of `pluginId` for a まとまり (its override) or the company (services/plugins/plugin-roles.ts `holders`). */
+  roleHolders(companyId: string, pluginId: string, role: string, bundleId: string | null): string[]
   /** Whether the member holds a role of `pluginId` by the company's assignment (services/plugins/plugin-roles.ts `holders`). */
   holdsRole(companyId: string, pluginId: string, role: string, userId: string): boolean
   /** The core's place check before a create (record-engine/create.ts `checkPlace`: a folder that is there and placeable). */
@@ -55,6 +59,19 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: ApprovalView }>>
+  /** The requests of these operations of the plugin about one record that `member` may read now (services/approvals.ts `onRecord`; no await). */
+  approvalsOn(member: Member, pluginId: string, operations: readonly string[], recordId: string): ApprovalOnRecord[]
+}
+
+/** One approval request about a record as the approvals service tells it (member ids; the door names them). */
+export interface ApprovalOnRecord {
+  id: string
+  operation: string
+  state: string
+  askedAt: string
+  asked: ReadonlyArray<{ field: string; after: string | number | boolean | null }>
+  waitingFor: readonly string[]
+  outcome: { by: string; at: string; note: string | null } | null
 }
 
 /** What a plugin is granted: its package's declarations, and the types and fields it hands this entrance. */
@@ -94,7 +111,7 @@ const NAMES_PER_QUERY = 50
  * by leaving a check out), and after any await asks the grant, the membership and the record again (`stillNow` /
  * `holdsNow`). `asked`: who the entrance said came; `member`: that membership as the scope read it.
  */
-export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member, plugin, grantedAgain }: RecordsScope): Pick<ToolsOf, 'records' | 'compute'> & { runs: ToolsOf['runs'] | null } {
+export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member, plugin, grantedAgain }: RecordsScope): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> & { runs: ToolsOf['runs'] | null } {
   const caller: { member: Member; actor: ActorInput } = { member, actor: { kind: who.kind, via: { plugin: plugin.id, version: plugin.version } } }
   /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
   const recordOf = (recordId: unknown, as: Member = caller.member) => {
@@ -239,6 +256,59 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const { companyId, userId } = caller.member
       return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, plugin.id, r, userId)) })
     },
+    // Only for a record of the screen's scope the caller reads now, and only what this plugin's own step made.
+    madeFiles(recordId) {
+      if (!recordOf(recordId)) return refused()
+      const made = deps.madeFiles(caller.member, recordId, plugin.id)
+      // No task id: a task is not a type the screen was handed (決まり1), so the screen gets the paths alone.
+      return ok({ files: made?.files ?? [] })
+    },
+    // Headings only, of records the caller reads now as the core shows them (records.ts `detailNow`): no field, no file.
+    linked(recordId) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const seen = new Set<string>()
+      const items: LinkedHeading[] = []
+      for (const l of detail.links) {
+        const r = l.record
+        // Only the plugin's own types (owner 2026-12-22), and with `hands.bridge` written its handed ones.
+        if (!r || seen.has(r.id) || !plugin.types.has(r.type)) continue
+        seen.add(r.id)
+        const def = deps.records.typeOf(caller.member, r.type)
+        if (!def) continue
+        items.push({ id: r.id, kind: r.type, kindLabel: def.label, title: r.title, at: r.updatedAt, state: r.state, stateLabel: r.state !== null ? own(def.stateLabels ?? {}, r.state) ?? null : null })
+      }
+      items.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0))
+      return ok({ items, more: detail.linksMore === true })
+    },
+  }
+  // The plugin's own operations only, each request one the caller may read (the core's card rule); a name for each
+  // person, never their id.
+  const approvals: ApprovalReadTools = {
+    onRecord(recordId) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const lines = deps.approvalsOn(caller.member, plugin.id, Object.keys(plugin.manifest.uses?.operations ?? {}), detail.record.id)
+      // Each declared role's holders for this record (a まとまり's own override), only those who read the record now.
+      const { companyId } = caller.member
+      const bundle = implementsInterface(deps.records.typeOf(caller.member, detail.record.type), 'bundle') ? detail.record.id : null
+      const holders = Object.fromEntries(Object.keys(plugin.manifest.roles).map(role => [role, [...new Set(deps.roleHolders(companyId, plugin.id, role, bundle))].sort().filter(userId => {
+        const as = deps.memberNow(companyId, userId)
+        return as !== null && recordOf(detail.record.id, as) !== null
+      })]))
+      const names = deps.names(caller.member, [...new Set([...lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]), ...Object.values(holders).flat()])])
+      const named = (ids: readonly string[]) => ids.flatMap(id => (own(names, id) !== undefined ? [names[id]] : []))
+      return ok({
+        approvers: Object.fromEntries(Object.entries(holders).map(([role, ids]) => [role, named(ids)])),
+        approvals: lines.map((l): ApprovalStatusLine => ({
+          id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
+          // The card (values asked, the approver's words) is the core's to show once `hands.bridge` is written.
+          input: plugin.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
+          waitingFor: named(l.waitingFor),
+          ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!plugin.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
+        })),
+      })
+    },
   }
   const act: DeclaredActionTools = {
     async act(recordId, action, withComputed) {
@@ -380,5 +450,5 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
   }
   // The plugin's person steps as runs its screen starts (runs-tools.ts), on the same grant.
   const runs = createRunsTools(deps, { member: caller.member, plugin, inScope: recordId => recordOf(recordId) !== null, stillNow })
-  return { records: { read, 'declared-action': act, 'approval-request': ask }, compute: { compute }, runs }
+  return { records: { read, 'declared-action': act, 'approval-request': ask }, compute: { compute }, approvals: { read: approvals }, runs }
 }

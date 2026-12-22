@@ -83,8 +83,8 @@ model/browser-plan/check     # the browser plan lifecycle model (bash + Node + n
 ```
 
 Run the tests for the files you touched, not whole suites. The development machine is shared and
-the full client, sync-harness and UI suites take many minutes; CI runs them on every PR (macOS
-runners only where a Mac matters). If you start a dev server, Vite preview or watcher, stop it when done.
+the full client, sync-harness and UI suites take many minutes; CI runs the Linux ones on PRs that
+touch their inputs and the macOS ones on main and nightly (see Workflow). If you start a dev server, Vite preview or watcher, stop it when done.
 
 Environment: copy `.env.example` to `.env`; `AUTH_SECRET` (`openssl rand -base64 32`) and
 `PUBLIC_URL` are required. `docker compose up -d` runs the full stack (`docs/self-hosting/`).
@@ -238,7 +238,8 @@ Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts
 
 - Branch from the latest `origin/main`; one topic per PR. Commit subjects follow the history's
   style: `type(scope): summary` (`fix(client): …`, `refactor(shared): …`, `ci: …`).
-- Open a PR and wait for **all** CI checks (`gh pr checks <n>`; make sure checks exist before
+- Open the PR as a **draft** (CI does not run on drafts), push every fix, then mark it ready for
+  review: that runs CI once. Then wait for **all** CI checks (`gh pr checks <n>`; make sure checks exist before
   reading them as green). The owner merges; don't merge, use admin overrides or enable auto-merge.
 - PR body: first a short Japanese 「概要（オーナー向け）」 (what changes for people, what does not,
   how today's users are kept safe), then English details, then "Decisions for the owner" listing
@@ -248,14 +249,20 @@ Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts
   (another agent or `/code-review`) reads the diff without the author's conclusions, looking for
   leaks and removed or weakened guards.
 - After a PR is merged, remove its worktree (`git worktree remove <path>`); each is ~2 GB.
-- CI (`.github/workflows/ci.yml`): typecheck and changed-file lint always run; on PRs the other
-  jobs run only when their inputs change (`.github/scripts/changed-areas.sh`; a skipped job
-  reports success). Required for merge: Typecheck, Lint (changed files), Server tests, Client
-  tests (macOS) (aggregates a Linux and a macOS half), Sync harness (macOS); the UI, bundle, perf,
-  universal-git, admin and model (browser plan) jobs should be green
-  too. The nightly run (and a manual run) execute everything; a push to main runs the
-  Linux jobs only (typecheck, lint, Linux client half, UI, bundle, server, admin) because its PR
-  already ran the macOS ones. macOS jobs can run on a self-hosted Mac (`MAC_RUNNER`; see `ci.yml`).
+- CI (`.github/workflows/ci.yml`, owner decision 2026-12-23): on a ready (non-draft) PR, typecheck
+  and changed-file lint always run, and the Linux jobs (server, client 1/2, admin, plugin kit,
+  models, the renderer UI tests and preload check for screen changes) only when their inputs change
+  (`.github/scripts/changed-areas.sh`). **No macOS job runs on a PR**, except the sync harness when
+  the PR touches what sync loads or how a member's files are written (area `sync`: `client/electron/sync/`,
+  the sync tests, the shared files they read, file operations, backups, the app's git runner,
+  dependencies). The renderer bundle's size budget runs on main only; `docker-images.yml` runs on a
+  PR only when it changes the server, the admin console, the Docker files or the lockfile.
+  Required for merge: Typecheck, Lint (changed files), Merge gate (Linux) — the gate fails when
+  Changed paths fails or when any job its area asked for did not pass. A push to main (never
+  cancelled by the next one), the nightly run and a manual run execute everything, macOS
+  included: the Mac is checked on main, and the latest nightly run must be green before an app
+  release is built (a red macOS job on main is fixed first). macOS jobs can run on a self-hosted
+  Mac (`MAC_RUNNER`; see `ci.yml`).
 - `docs/` holds internal notes and stays uncommitted: this is a public (AGPL) repository, and
   `.git/info/exclude` ignores `/docs/*` except the published `docs/self-hosting/` and
   `docs/images/` (a few older notes are still tracked; leave them, add no new ones). Durable

@@ -49,9 +49,13 @@ const TABLE: Record<PluginBridgeOp, { required: string[]; good: Record<string, u
       folder: [1, '', '/x', '../x', 'a//b', 'a\\b'], computed: NOT_COMPUTED,
     },
   },
+  'records.made_files': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
   'compute.run': { required: ['name'], good: { name: 'f', input: { a: 1 } }, bad: { name: NOT_NAMES, input: NOT_VALUES } },
   'runs.start': { required: ['recordId', 'step', 'requestId'], good: { recordId: ID, step: 'write_proposal', requestId: 'req-00001' }, bad: { recordId: [...NOT_IDS, null], step: NOT_NAMES, requestId: [1, 'short', 'a b c d e'] } },
   'runs.list': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'records.linked': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'me.person': { required: [], good: {}, bad: {} },
+  'approvals.status': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
 }
 
 function untouched() {
@@ -64,6 +68,16 @@ function untouched() {
 const noGrant = (op: string, args: unknown) => createOperationsDoor({ listed: async () => [] } as unknown as Parameters<typeof createOperationsDoor>[0])
   .bridge({ companyId: 'c', userId: 'u', role: 'owner' } as never, { pluginId: 'p', version: '1.0.0', op, args })
 const badRequest = (error: string) => ({ ok: false, kind: 'bad-request', body: { error, code: 'BAD_REQUEST' } })
+
+/**
+ * Names the bridge has required since it was released while the operation's input (and so operations-contract.json)
+ * says optional: the operation also takes them absent from another entrance, or its zod is looser than the screen's
+ * check. The bridge's check is what a released screen meets. Only shrinks.
+ */
+const BRIDGE_REQUIRES_BEYOND_CONTRACT: Record<string, readonly string[]> = {
+  'records.act': ['expectedVersion'],
+  'approvals.request': ['input', 'recordId'],
+}
 
 describe('画面の呼び出しの形の違いは、会社も記録も見る前に、引数の名前だけで断る', () => {
   it.each(PLUGIN_BRIDGE_OPS)('%s', async op => {
@@ -103,7 +117,17 @@ describe('画面の呼び出しの形の違いは、会社も記録も見る前�
     for (const o of ops) {
       const { keys, required } = bridgeArgKeys(o.name as PluginBridgeOp)
       expect([...keys].sort(), o.name).toEqual(Object.keys(o.input.properties ?? {}).sort())
-      expect(required, o.name).toEqual(expect.arrayContaining(o.input.required ?? []))
+      // Exactly the contract's required ones (4原則の点検 2回目 #9): a name the bridge starts to require that the contract
+      // does not would refuse a released screen's call with no contract check failing. The ones the bridge has always
+      // required while the operation's input says optional are listed, and the list only shrinks.
+      const extra = [...required].filter(k => !(o.input.required ?? []).includes(k)).sort()
+      expect([...(o.input.required ?? [])].filter(k => !required.includes(k)), o.name).toEqual([])
+      expect(extra, o.name).toEqual(BRIDGE_REQUIRES_BEYOND_CONTRACT[o.name] ?? [])
+    }
+    for (const [name, keys] of Object.entries(BRIDGE_REQUIRES_BEYOND_CONTRACT)) {
+      const o = ops.find(x => x.name === name)
+      expect(o, name).toBeDefined()
+      expect(keys.every(k => !(o!.input.required ?? []).includes(k)), `${name}: listed but the contract requires it now — remove it from the list`).toBe(true)
     }
   })
 })

@@ -353,7 +353,8 @@ export function createCloudRuns(deps: CloudRunsDeps) {
         return coded(claimed)
       }
       const turn = deps.jobRuns.cloud.turn(caller.member, claimed.value.run.id)
-      if (!turn || turn.procedure.source !== 'shelf_skill') {
+      const procedure = turn?.procedure
+      if (!turn || !procedure || procedure.source !== 'shelf_skill') {
         // Its job stopped running between the claim and now: the run's lease runs out by itself; this delivery is over.
         close('CLAIM_REFUSED')
         return GONE()
@@ -363,7 +364,7 @@ export function createCloudRuns(deps: CloudRunsDeps) {
       deps.log.info('cloud-runner', 'claimed', { company: logId(d.companyId), delivery: logId(d.id), run: logId(claimed.value.run.id) })
       return ok({
         created: claimed.value.created, run: runView(claimed.value.run), runToken,
-        turn: { occurrenceId: d.occurrenceId, procedure: turn.procedure, grant: turn.grant, meetings: turn.meetings ?? [], confirmed: turn.confirmed, deadlineAt: turn.deadlineAt },
+        turn: { occurrenceId: d.occurrenceId, procedure, grant: turn.grant, meetings: turn.meetings ?? [], confirmed: turn.confirmed, deadlineAt: turn.deadlineAt },
       })
     },
 

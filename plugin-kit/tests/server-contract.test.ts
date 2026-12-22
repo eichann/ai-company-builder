@@ -17,7 +17,7 @@ import { createFakeBridge } from '../src/fake-bridge'
 import { packageFunctions, quickJsEngine } from '../src/compute-engine'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import { PLUGIN_BRIDGE_V2_OPS, type PluginBridgeOp, type PluginCompute, type PluginHands } from '../src/contract'
+import { PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_VERSION, type PluginBridgeOp, type PluginCompute, type PluginHands } from '../src/contract'
 
 /** The function files of the compute declared below (the sample has none of its own). */
 const FUNCTIONS: Record<string, string> = {
@@ -42,12 +42,14 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
     records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), typeOf: (mem, t) => world.typeOf(mem, t) },
     names: (mem, ids) => world.names(mem, ids),
     holdsRole: (companyId, pluginId, role, userId) => world.holdsRole(companyId, pluginId, role, userId),
+    roleHolders: (_c, _p, role) => [...(world.data.roles?.[role] ?? [])],
     checkPlace: async () => ({ ok: true, value: null }),
     create: (mem, actor, body, chosen) => world.create(mem, actor as never, body, chosen),
     memberNow: (_c, userId) => world.memberOf(userId) as never,
     act: (mem, actor, id, action, body) => world.act(mem, actor as never, id, action, body),
     requestApproval: (mem, actor, pluginId, id, op, body) => world.requestApproval(mem, actor as never, pluginId, id, op, body),
     approvalCard: (mem, id) => world.approvalCard(mem, id),
+    approvalsOn: (mem, pluginId, ops, id) => world.approvalsOn(mem, pluginId, ops, id),
     compute: { run: quickJsEngine },
     confirmations: { keep: () => {} },
     now: NOW,
@@ -196,8 +198,11 @@ test('a screen of bridge 2 is let through as one of bridge 1; an op newer than t
     const one = atBridge(1)(make)
     assert.equal((await two('records.query', { type: 'deal' })).ok, true, make.name)
     assert.equal((await one('records.query', { type: 'deal' })).ok, true, make.name)
-    const five = atBridge(5)(make)
-    assert.equal((await five('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
+    const later = atBridge(PLUGIN_BRIDGE_VERSION + 1)(make)
+    assert.equal((await later('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
+    // Bridge 4's op is not a bridge-3 screen's (係 C3: what a step made).
+    const r4 = await atBridge(3)(make)('records.made_files', { recordId: 'deal-0000000000000001' })
+    assert.equal(r4.ok ? null : r4.body.code, 'PLUGIN_BRIDGE_REFUSED', `${make.name} records.made_files at bridge 3`)
     // Each with arguments a bridge-2 screen may send (the same call passes there).
     for (const op of PLUGIN_BRIDGE_V2_OPS) {
       const args = V2_ARGS[op]
@@ -206,6 +211,41 @@ test('a screen of bridge 2 is let through as one of bridge 1; an op newer than t
       if (op !== 'records.create') assert.equal((await atBridge(2)(make)(op, args)).ok, true, `${make.name} ${op} on bridge 2`)
     }
   }
+})
+
+/** Bridge 4's reads around a record, with every field handed and with `hands` written (records-tools.ts). */
+const V4_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+  ['me.person', {}],
+  ['records.linked', { recordId: 'deal-000001' }],
+  ['records.linked', { recordId: 'customer-000001' }],
+  ['records.linked', { recordId: 'deal-999999' }],
+  ['approvals.status', { recordId: 'deal-000001' }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 7 } } }],
+  ['approvals.status', { recordId: 'deal-000001' }],
+  ['approvals.status', { recordId: 'deal-000002' }],
+  ['approvals.status', { recordId: 'customer-000001' }],
+]
+
+test('bridge 4: what is linked, who is looking and how a record\'s requests stand answer as the server gate does', async () => {
+  for (const hands of [undefined, { bridge: { deal: { fields: ['next_step', 'assignee', 'amount'], create: null } } } satisfies PluginHands]) {
+    const real = realGate(hands, 4)
+    const kit = kitGate(hands, 4)
+    for (const [op, args] of V4_CALLS) assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${hands ? 'hands' : 'every field'} ${op} ${JSON.stringify(args)}`)
+  }
+  const real = realGate(undefined, 4)
+  const linked = await real('records.linked', { recordId: 'deal-000001' })
+  assert.ok(linked.ok)
+  assert.deepEqual((linked.value.value as { items: Array<{ id: string }> }).items.map(i => i.id), ['customer-000001'])
+  await real('approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 7 } } })
+  const status = await real('approvals.status', { recordId: 'deal-000001' })
+  assert.ok(status.ok)
+  assert.deepEqual((status.value.value as { approvals: Array<{ state: string; input: unknown }> }).approvals.map(a => [a.state, a.input]), [['pending', { fields: { amount: 7 } }]])
+  // Only to the request's people: the department manager asked sees it, a colleague who reads the deal does not.
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
+  await world.requestApproval(world.memberOf('u-tamura')!, { kind: 'human' } as never, world.manifest.id, 'deal-000001', 'update_deal', { expectedVersion: 1, fields: { amount: 7 } })
+  assert.equal(world.approvalsOn(world.memberOf('u-ogawa')!, world.manifest.id, ['update_deal'], 'deal-000001').length, 1)
+  assert.deepEqual(world.approvalsOn(world.memberOf('u-mori')!, world.manifest.id, ['update_deal'], 'deal-000001'), [])
+  assert.equal((await realGate(undefined, 3)('me.person', {})).ok, false, 'not to a screen of bridge 3')
 })
 
 /** A table and a function, as `compute` in plugin.yaml declares them (shared/core/plugin-compute-declaration.ts). */

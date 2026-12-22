@@ -14,7 +14,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { sourceFieldsView } from '../source-fields'
 import { currentTypes, isCompanyAdded } from '../record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
-import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg } from '../../../shared/core/core-types'
+import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg, startsAiTurn } from '../../../shared/core/core-types'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
 import { WriteEffect } from '../../../shared/core/send-outcome'
@@ -739,7 +739,9 @@ export function acting(ctx: EngineContext) {
           // Duty 4: tell whom the action names (and whose turn it now is).
           // Into a proposal (案): nobody's turn, so only whom the action names.
           const intoProposal = nextState !== null && (def.proposalStates ?? []).includes(nextState)
-          tell(member, [...action.notify.map(n => nextFields[n]), ...(intoProposal || companyAdded ? [] : [nextFields.next_actor])], { type: row.type, entry, fields: nextFields })
+          // An AI moving it into the AI's own turn: its assignee hears the AI started (`ai_started`, the notices decide).
+          const aiStarts = actor.kind === 'ai' && startsAiTurn(def, current.state, nextState)
+          tell(member, [...action.notify.map(n => nextFields[n]), ...(intoProposal || companyAdded ? [] : [nextFields.next_actor]), ...(aiStarts ? [nextFields.assignee] : [])], { type: row.type, entry, fields: nextFields })
           try { deps.afterAct?.(member.companyId, { type: row.type, entry, fields: nextFields }) } catch { /* the follow-up is the service's; the action stands */ }
           // Duty 5: the milestone line.
           if (action.historyLine) historyLine(member, row, action.label, actor, note, at)

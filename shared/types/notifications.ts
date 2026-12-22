@@ -67,6 +67,10 @@ export const NOTIFICATION_KINDS = [
   // with `auto` fields, nobody approved it; owner decision 2026-11-06): what changed, the AI's reason
   // and ［元に戻す］. Told although their own AI was the actor. An app released before it shows the text.
   'ai_changed',
+  // An AI started its own turn on a record the member is the assignee of (moved it into a state only the AI acts in, such
+  // as a deal's 「商談のあと」 after its minutes were read): 「AI が「…」の「商談のあとを反映する」を始めました」. Told although
+  // their own AI was the actor; its `ai_changed` notices follow on the same row. An app released before it shows the text.
+  'ai_started',
   // A scheduled job paused by the server because its responsible person left the company or lost the
   // rights it needs (jobs.md): to owners / admins only, about no record. An app released before it
   // drops a notice with no record (its parser wants a record id) and only counts it as unread.
@@ -163,6 +167,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   // ── lane C ▲
   minutes_arrived: '出た会議の議事録が届いた',
   ai_changed: '担当している記録を AI が自動で変えた（元に戻せます）',
+  ai_started: '担当している記録で、AI が自分の番の仕事を始めた（議事録を読んで反映するなど）',
   job_paused: '定期の仕事が止まった（責任者が会社を離れた・権限が変わった。管理者だけ）',
   job_expired: '定期の仕事の回が、期限までに動かなかった',
   job_skipped: '定期の仕事の回を、責任者の不在で見送った',
@@ -212,6 +217,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   // ── lane C ▲
   minutes_arrived: true,
   ai_changed: true,
+  ai_started: true,
   job_paused: true,
   job_expired: true,
   job_skipped: true,
@@ -276,7 +282,18 @@ export interface NotificationItem {
    * `ai_changed` only: the plugin operation the AI ran, for ［元に戻す］ (the operation's undo through the
    * member's session; the server re-checks everything). `undone`: it was written back already.
    */
-  aiChange?: { pluginId: string; operationId: string; undone: boolean }
+  /**
+   * `ai_started` only: the AI's turn is over and it changed nothing (「読みました。直す所はありませんでした」); sent as read.
+   * An app released before it shows the text.
+   */
+  aiTurnOver?: true
+  aiChange?: {
+    pluginId: string; operationId: string; undone: boolean
+    /** What it changed, by the type's field labels (state left out). Absent from a server before it. */
+    changed?: string[]
+    /** Where it wrote outside, by the outside system's display name (「顧客の台帳」); absent when unknown. */
+    place?: string
+  }
   /**
    * An unread notice whose matter is settled now (`shared/core/notification-settle.ts`: the meeting was taken up
    * (read, being read or set aside), the occurrence ran afterwards, the job runs again): judged when read, never stored, not marked read. The

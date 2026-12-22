@@ -211,7 +211,7 @@ export const CONCEPTS: readonly Concept[] = [
       'browser_target_locks', 'browser_type_grants', 'browser_line_plans', 'browser_line_executions', 'browser_execution_steps', 'browser_line_grants',
       'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
-      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
+      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
       'browser_recordings', 'browser_skill_drafts', 'browser_skill_approvals', 'agent_browser_settings', 'agent_browser_overrides',
       'agent_browser_history', 'agent_browser_site_parts'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },
@@ -249,7 +249,7 @@ export const CONCEPTS: readonly Concept[] = [
 ]
 
 /** Where an operation's tools come from (its `source`) → the area that provides them. */
-export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', mail: 'operations', runs: 'plugins' }
+export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', approvals: 'approvals', people: 'company', mail: 'operations', runs: 'plugins' }
 
 /**
  * Files that write tables whose area is not the area of a service with the same name. Every other writer is an

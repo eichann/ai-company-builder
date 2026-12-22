@@ -3,6 +3,7 @@
 // check the frame's files are served with — listed for that company now, the folder equal to its
 // fingerprint — so a plugin turned off, stopped (no longer listed) or not matching shows no slot.
 import { test } from 'node:test'
+import { APP_UI_VERSION } from '../shared/plugin-bridge-ops'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -73,7 +74,7 @@ test('a word this app does not know hides nothing: the bridge\'s version, the co
 test('a place this app cannot show stays, without a frame: a later ui.app, a place written another way, a file outside ui/', () => {
   const s = screensOfPackage(REF, MANIFEST, ALL_FILES)!
   const without = <P extends { entry: string | null }>(p: P) => ({ ...p, entry: null })
-  assert.deepEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 1\n  app: 2'), ALL_FILES), {
+  assert.deepEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', `bridge: 1\n  app: ${APP_UI_VERSION + 1}`), ALL_FILES), {
     ...s, tab: without(s.tab!), recordSections: s.recordSections.map(without), fileActions: s.fileActions.map(without),
   })
   // Only the place that cannot be read is without its frame.
@@ -85,7 +86,7 @@ test('a place this app cannot show stays, without a frame: a later ui.app, a pla
   // `ui` itself, or a place with no name to put it under: the plugin's own name, on a tab.
   const named = { label: s.label, icon: 'PuzzlePiece', entry: null }
   assert.deepEqual(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, '\nui: later\n'), ALL_FILES), { ...s, tab: named, peek: null, recordSections: [], fileActions: [] })
-  for (const ui of ['record_sections: later', 'file_actions: [{ label: 見る, entry: ui/a.html, kinds: [hologram] }]', 'app: 2\n  sidebar: { entry: ui/a.html }', 'app: 2\n  peek: { implements: work, state_group: mine }']) {
+  for (const ui of ['record_sections: later', 'file_actions: [{ label: 見る, entry: ui/a.html, kinds: [hologram] }]', `app: ${APP_UI_VERSION + 1}\n  sidebar: { entry: ui/a.html }`, `app: ${APP_UI_VERSION + 1}\n  peek: { implements: work, state_group: mine }`]) {
     assert.deepEqual(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, `\nui:\n  bridge: 1\n  ${ui}\n`), ALL_FILES)?.tab, named, ui)
   }
 })

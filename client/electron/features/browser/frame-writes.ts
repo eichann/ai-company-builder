@@ -58,6 +58,11 @@ export interface WriterPromise {
   ask(q: PromiseAsk): Promise<'allowed' | 'denied' | 'failed'>
 }
 
+/** A `Location` as an absolute address, read against the address the write went to (unreadable: as given, which is then away). */
+const absoluteFrom = (location: string, base: string): string => {
+  try { return new URL(location, base).href } catch { return location }
+}
+
 /** One held write as the card and the operator learn of it (main's memory only). */
 export interface FrameWriteRecord {
   /** The frame's method and pattern (never the path the page sent: it may name an object). */
@@ -122,7 +127,7 @@ const isPermit = (v: unknown): v is BrowserFramePermit => {
   return !!p && Number.isSafeInteger(p.write) && (p.write as number) > 0 && Number.isSafeInteger(p.frame) && typeof p.validMs === 'number' && Number.isFinite(p.validMs)
 }
 /** The permit refusals that mean the run is over (nothing more can be permitted in it). */
-const RUN_OVER = new Set(['BROWSER_RUN_ENDED', 'BROWSER_RUN_AFTER_UNKNOWN', 'BROWSER_RUN_NOT_APPROVED', 'BROWSER_FRAME_RUN_NOT_FOUND', 'BROWSER_NOT_ALLOWED', 'BROWSER_AI_STOPPED', 'BROWSER_TYPE_NOT_GRANTED', 'BROWSER_SKILL_CHANGED', 'BROWSER_DEVICE_ELSEWHERE'])
+const RUN_OVER = new Set(['BROWSER_RUN_ENDED', 'BROWSER_RUN_AFTER_UNKNOWN', 'BROWSER_RUN_NOT_APPROVED', 'BROWSER_FRAME_RUN_NOT_FOUND', 'BROWSER_NOT_ALLOWED', 'BROWSER_AI_STOPPED', 'BROWSER_TYPE_NOT_GRANTED', 'BROWSER_SKILL_CHANGED', 'BROWSER_DEVICE_ELSEWHERE', 'BROWSER_PROMISE_REQUIRED'])
 
 export function createFrameWriter(deps: FrameWriterDeps) {
   const now = deps.now ?? Date.now
@@ -312,10 +317,12 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       keep({ line, outcome: 'unknown', status: null, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, answerText: null, ...ids }, 'unknown')
       return fail
     }
-    // The core's one rule (browserWriteAnswerKind): 2xx / 3xx done; a 4xx that proves it was not taken → refused (the run
+    // The core's one rule (browserWriteAnswerKind): 2xx / 3xx done (but a 3xx away); a 4xx that proves it was not taken → refused (the run
     // goes on: the page shows its error and a corrected try is a new write, its own permit and unit; nothing is resent
     // here); anything else → unknown, locked (the safe side).
-    const kind = browserWriteAnswerKind(answer.status)
+    // A redirect away (another host, a sign-in page) is not done: its Location, read against the address the write went to.
+    const location = (answer.headers ?? []).find(([k]) => k.toLowerCase() === 'location')?.[1] ?? null
+    const kind = browserWriteAnswerKind(answer.status, { location: location === null ? null : absoluteFrom(location, held.url), host: deps.host })
     if (kind === 'unknown') locked = true
     // What it made, when a later frame may write only to that (a done write of such a frame; none read → none kept) — and,
     // with the run's promise (a server that keeps ids of every frame), what any done write made: a target this run made. An

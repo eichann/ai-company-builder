@@ -1,0 +1,113 @@
+/**
+ * `acb-kit go-live <version folder> [browser.yaml...]`: what has to be done before the business plugin is used for real,
+ * and by whom, read from what the FDE made (browser design 12-22: the AI tells the admin what to do for production). Only
+ * a list: the kit changes nothing in a company, and each item is done in ACB by the person named, on the screen named.
+ * Every company step is an owner's or an admin's (the server's `requireFullAccess`); the shelf is the operator's.
+ */
+import { readFileSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
+import { browserSkillWriteLine, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS } from '../../shared/core/browser-skill'
+import { parsePluginManifest } from '../../shared/core/plugin-manifest'
+
+export type GoLiveWho = 'ACB の運用担当者' | 'オーナーか管理者' | '使う人' | 'FDE と業務を知っている人'
+export interface GoLiveItem {
+  who: GoLiveWho
+  /** What to do, one plain sentence (the screen's own name in 「」). */
+  what: string
+  /** Details under it (a Skill's write targets, say). */
+  details: string[]
+}
+export type GoLiveList = { ok: true; items: GoLiveItem[] } | { ok: false; problems: string[] }
+
+/** A host only a sample uses (a twin's `.test`, or a name reserved for examples): never one to allow for production. */
+export const isSampleHost = (host: string): boolean =>
+  /\.(?:test|example|invalid|localhost|local)$/i.test(host) || /(?:^|\.)example\.(?:com|net|org)$/i.test(host)
+/** The kit's own sample connectors (`sample-…`): never one to put a real key into. */
+const isSampleConnector = (id: string) => id.startsWith('sample-')
+
+/** A Skill by its folder's name (`.claude/skills/<name>/browser.yaml`), as 「Skill の承認」 lists it. */
+export const skillNameOf = (path: string): string => basename(dirname(path)) || path
+
+/** The list from the plugin's `plugin.yaml` text and each browser Skill's `browser.yaml` text with its Skill's name. */
+export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: string; text: string }>): GoLiveList {
+  const parsed = parsePluginManifest(manifestText)
+  if (!parsed.ok) return { ok: false, problems: parsed.errors.map(e => `plugin.yaml：${e}`) }
+  const m = parsed.value
+  if (m.role !== 'business') return { ok: false, problems: ['業務のプラグインの版のフォルダを渡してください（つなぎ先のプラグインではなく）。'] }
+  const items: GoLiveItem[] = [
+    { who: 'ACB の運用担当者', what: `業務プラグイン「${m.label}」の版 ${m.version} を、その会社で選べるようにします。`, details: [] },
+    {
+      who: 'オーナーか管理者', what: `「プラグイン」で「${m.label}」をこの版で入れ、使えるようにします。`,
+      details: ['役割に入る人（初めは部署の責任者）と、記録を見られる人を確かめます。'],
+    },
+  ]
+  if (m.uses) {
+    const id = m.uses.connector.id
+    if (isSampleConnector(id)) {
+      items.push({ who: 'FDE と業務を知っている人', what: `つなぎ先「${id}」はキットの見本です。本物のつなぎ先に置き換えてから、もう一度この一覧を出します。`, details: [] })
+    } else {
+      items.push({
+        who: 'オーナーか管理者', what: `つなぎ先「${id}」（版 ${m.uses.connector.minVersion} 以上）を使えるようにします。`,
+        details: ['先に「API キー」でそのサービスの鍵を登録します。', 'その鍵を選んでつなぎ先を入れ、使えるようにします。', `「${m.label}」の読み替え表を設定します。`],
+      })
+    }
+  }
+  const problems: string[] = []
+  const hosts = new Map<string, boolean>()
+  let sample = false
+  const approvals: GoLiveItem[] = []
+  for (const s of skills) {
+    const d = parseBrowserSkillDeclaration(s.text)
+    if (!d.ok) { problems.push(`${s.name}：${BROWSER_SKILL_PROBLEM_WORDS[d.problem]}`); continue }
+    const host = d.declaration.domain
+    if (isSampleHost(host)) { sample = true; continue }
+    // A deletion by its method or by a fixed method override (`_method: DELETE`), as the write line says it.
+    const deletes = d.declaration.writes.some(w => w.method === 'DELETE' || w.fields._method?.toUpperCase() === 'DELETE')
+    hosts.set(host, (hosts.get(host) ?? false) || deletes)
+    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。`, details: d.declaration.writes.map(browserSkillWriteLine) })
+  }
+  if (problems.length > 0) return { ok: false, problems }
+  if (sample) {
+    items.push({
+      who: 'FDE と業務を知っている人', what: '見本のサイトの手順があります。本番の前に、業務を知っている人が本物のサイトで1回記録し、Skill を作り直してから、もう一度この一覧を出します。',
+      details: [
+        '記録の前に、オーナーか管理者が「ブラウザ操作」を「使う」にし、本物のサイトを「見るだけ」以上で登録します。',
+        '記録する人は PC を申し込み、オーナーか管理者が「ブラウザ操作に使う PC」で使えるようにします。',
+      ],
+    })
+  }
+  if (hosts.size > 0) {
+    items.push({
+      who: 'オーナーか管理者', what: '「ブラウザ操作」を「使う」にし、次のサイトを登録します。',
+      details: [...hosts].map(([h, del]) => `${h}：${del ? '「消してよい」' : '「変えてよい」'}`),
+    })
+    items.push({ who: 'オーナーか管理者', what: '「ブラウザ操作を使える人」で、この手順を使う人に「変えてよい」を付けます。', details: [] })
+    items.push({ who: '使う人', what: 'ACB から、自分の PC をブラウザ操作に使う申し込みをします。', details: ['オーナーか管理者が「ブラウザ操作に使う PC」で使えるようにします。'] })
+    items.push(...approvals)
+  }
+  return { ok: true, items }
+}
+
+const readText = (path: string): string | null => { try { return readFileSync(path, 'utf8') } catch { return null } }
+
+/** The command: the plugin folder's `plugin.yaml`, then each given `browser.yaml`. */
+export function goLiveCommand(pos: string[]): number {
+  const [dir, ...skillFiles] = pos
+  if (!dir) { console.error('使い方: acb-kit go-live <版のフォルダ> [browser.yaml ...]'); return 2 }
+  const manifest = readText(`${dir.replace(/\/+$/, '')}/plugin.yaml`)
+  if (manifest === null) { console.error(`✗ ${dir} に plugin.yaml がありません。`); return 1 }
+  const skills: Array<{ name: string; text: string }> = []
+  for (const f of skillFiles) {
+    const text = readText(f)
+    if (text === null) { console.error(`✗ ${f} を読めません。`); return 1 }
+    skills.push({ name: skillNameOf(f), text })
+  }
+  const r = goLiveList(manifest, skills)
+  if (!r.ok) { for (const p of r.problems) console.error(`✗ ${p}`); return 1 }
+  console.log('本番で使う前にやること（ACB の中で、書いてある人が行います）：')
+  r.items.forEach((it, i) => {
+    console.log(`${i + 1}. 【${it.who}】${it.what}`)
+    for (const d of it.details) console.log(`     ・${d}`)
+  })
+  return 0
+}

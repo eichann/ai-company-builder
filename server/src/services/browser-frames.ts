@@ -58,6 +58,7 @@
  * another company's run is the same 404 as one that does not exist.
  */
 import { browserAiStopped, levelAllows, type BrowserOperationSettings } from '../../shared/core/browser-operation'
+import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS } from '../../shared/core/browser-press'
 import { BROWSER_PLAN_TIMES, BROWSER_REPORT_REASONS } from '../../shared/core/browser-plans'
 import { browserSkillDeclarationFrom, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { BROWSER_DEVICE_WORDS } from '../../shared/core/browser-device'
@@ -71,10 +72,10 @@ import {
   type BrowserPromiseFrame, type BrowserRunPromiseAddition, type BrowserRunPromiseInput,
 } from '../../shared/core/browser-run-promise'
 import type {
-  BrowserFrameConfirmAnswer, BrowserFrameDoubt, BrowserFramePermit, BrowserFrameReportAnswer, BrowserFrameRunStart, BrowserFrameRunView, BrowserFrameWriteResult,
+  BrowserFrameConfirmAnswer, BrowserFrameDoubt, BrowserFramePermit, BrowserFramePressed, BrowserFramePressRegistered, BrowserFrameReportAnswer, BrowserFrameRunStart, BrowserFrameRunView, BrowserFrameWriteResult,
 } from '../../shared/types/browser-frames'
 import type { TokenDigest } from '../ports/key-broker'
-import type { BrowserFrameRepository, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
+import type { BrowserFrameRepository, FramePressRow, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { Transactions } from '../ports/transactions'
@@ -154,7 +155,14 @@ export const BROWSER_FRAME_WORDS = {
   madePlan: '「この作業で作ったものにだけ書く」指定は、承認された会社の Skill でだけ使えます',
   queryPlan: '送り先のアドレスの ? のあと（query）の指定は、承認された会社の Skill でだけ使えます',
   confirmPlan: '「ACB で人が押してから送る」指定は、承認された会社の Skill でだけ使えます',
-  personPressNotYet: 'この Skill は、送る前に ACB で人が中身を見て押す形です。この ACB ではまだ使えません。管理者に相談してください',
+  personPressNotYet: 'この Skill は、送る前に ACB で人が中身を見て押す形です。アプリを新しくすると使えます',
+  pressNotPerson: 'この送り先は、ACB で人が押して送る形ではありません',
+  pressRequired: 'この書き込みは、ACB で本人が［申請する］を押してから送ります',
+  pressExpired: '押せる時間が過ぎました。もう一度確かめてください',
+  pressMismatch: '確かめた内容と、送ろうとしている内容が違います。もう一度確かめてください',
+  pressReplaced: 'あとから新しい確かめが出たので、この確かめは使えません',
+  pressUsed: 'この確かめは、もう使いました',
+  pressRefused: 'この押しは受け付けられません。カードからもう一度確かめてください',
   approvalRefused: 'この承認は受け付けられません。カードからもう一度確かめてください',
   confirmNotUnknown: 'この書き込みは、届いたか分からないものではありません',
   confirmTooEarly: 'まだ送られるかもしれないため、少し待ってから確かめてください',
@@ -162,6 +170,7 @@ export const BROWSER_FRAME_WORDS = {
   inDoubt: '前にこの送り先へ送った書き込みの結果が分からないままです。済んでいたかどうかを答えてから、もう一度頼んでください',
   promiseBroken: 'この書き込みは、この作業で約束した値と違うので送りません',
   promiseAsk: 'この書き込みには、この作業の約束にないものがあります。カードで本人に確かめてください',
+  promiseRequired: 'この Skill の書き込みは、作業の約束を先に決めてからでないと許可できません。ACB を新しくしてから、もう一度頼んでください',
   promiseMade: 'この作業の約束は、もう決まっています',
   promiseLate: 'この作業の約束は、最初の書き込みの前にだけ決められます',
   promiseMissing: 'この作業には約束がありません',
@@ -204,6 +213,11 @@ function requestOf(v: unknown): BrowserFrameRequest | null {
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 const keysWithin = (o: Record<string, unknown>, allowed: readonly string[]) => Object.keys(o).every(k => allowed.includes(k))
+/** A permit's `press: { seq, fingerprint }`, or null when malformed. */
+const pressRefOf = (v: unknown): { seq: number; fingerprint: string } | null => {
+  if (!isMap(v) || !keysWithin(v, ['seq', 'fingerprint']) || !Number.isSafeInteger(v.seq) || (v.seq as number) < 1) return null
+  return typeof v.fingerprint === 'string' && BROWSER_PRESS_FINGERPRINT_RE.test(v.fingerprint) ? { seq: v.seq as number, fingerprint: v.fingerprint } : null
+}
 const iso = (ms: number) => new Date(ms).toISOString()
 const ms = (s: string) => Date.parse(s)
 const RESULTS: readonly BrowserFrameWriteResult[] = ['done', 'not_sent', 'unknown', 'refused']
@@ -250,6 +264,9 @@ interface StartFrames {
   approval: number | null
 }
 
+/** A press id in a path: the run's confirmation number. */
+const PRESS_SEQ_RE = /^[1-9][0-9]{0,5}$/
+
 export function createBrowserFrameService(deps: BrowserFrameDeps) {
   const { companyData, transactions, clock, monotonic, ids, tokenDigest } = deps
   const repo = (companyId: string): BrowserFrameRepository => companyData.forCompany(companyId).browserFrames
@@ -271,7 +288,40 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
 
   /** `RunEnds`: the run ended, its unused frames gone (a permitted write is left to its report or time-out). */
   function endRun(companyId: string, run: FrameRunRow, reason: string, now: number): void {
-    repo(companyId).setRunState(run.id, run.state, 'ended', { endReason: reason, endedAt: iso(now) })
+    const r = repo(companyId)
+    r.setRunState(run.id, run.state, 'ended', { endReason: reason, endedAt: iso(now) })
+    // `RunEnds` (PressLife.tla): a confirmation not used yet is gone with its run.
+    for (const p of r.presses(run.id)) if (p.state === 'waiting' || p.state === 'pressed') r.setPressState(run.id, p.seq, p.state, 'gone')
+  }
+
+  /**
+   * `Expire` (PressLife.tla): a confirmation not used yet is good for `BROWSER_PRESS_HOLD_MS` from its registration, by the
+   * monotonic clock of the process that registered it (another start: gone; the wall clock turned back never extends it).
+   */
+  function pressExpired(p: FramePressRow): boolean {
+    return p.registeredBoot !== monotonic.bootId || monotonic.monoMs() - p.registeredMonoMs >= BROWSER_PRESS_HOLD_MS
+  }
+
+  /**
+   * The run's latest confirmation, judged for a press or a permit (`MayPermit`'s press half): named by `seq`, the latest of
+   * the run (`REPLACED` otherwise), not used, not expired (marked `gone` then), with the same fingerprint. `want`: the
+   * state the caller needs (`waiting` or `pressed` to press; `pressed` to permit).
+   */
+  function pressCheck(companyId: string, runId: string, seq: number, fingerprint: string, want: 'press' | 'permit'): Outcome<FramePressRow> {
+    const r = repo(companyId)
+    const all = r.presses(runId)
+    const p = all.find(x => x.seq === seq)
+    if (!p) return want === 'permit' ? refuse('conflict', W.pressRequired, { code: 'BROWSER_PRESS_REQUIRED' }) : missing()
+    if (p.seq !== all[all.length - 1].seq) return refuse('conflict', W.pressReplaced, { code: 'BROWSER_PRESS_REPLACED' })
+    if (p.state === 'used') return refuse('conflict', W.pressUsed, { code: 'BROWSER_PRESS_USED' })
+    if (p.state === 'gone') return refuse('conflict', W.pressExpired, { code: 'BROWSER_PRESS_EXPIRED' })
+    if (pressExpired(p)) {
+      r.setPressState(runId, p.seq, p.state, 'gone')
+      return refuse('conflict', W.pressExpired, { code: 'BROWSER_PRESS_EXPIRED' })
+    }
+    if (p.fingerprint !== fingerprint) return refuse('conflict', W.pressMismatch, { code: 'BROWSER_PRESS_MISMATCH' })
+    if (want === 'permit' && p.state !== 'pressed') return refuse('conflict', W.pressRequired, { code: 'BROWSER_PRESS_REQUIRED' })
+    return ok(p)
   }
 
   /**
@@ -317,6 +367,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           fields: p.fields as Record<string, string>, max: f.max, used: f.used,
           left: usable ? f.max - f.used : 0,
           ...(p.body ? { body: [...p.body] } : {}), ...(p.bind ? { bind: { ...p.bind } } : {}),
+          ...(f.confirm === 'person' ? { confirm: 'person' as const } : {}),
         }
       }),
       writes: (() => {
@@ -428,7 +479,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       const a = approved.value
       // A write the person sends from ACB (`confirm: person`) needs the server's held-write confirmation, which this server
       // does not have yet: such a Skill never starts a run (closed, not "sent without the press"; browser design 12-22 §2-3).
-      if (a.frames.writes.some(w => w.confirm === 'person')) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
+      // An app that knows the press asks with `press: 1` (only after this refusal: an older server refuses the key); an
+      // older app never does, and such a Skill never starts for it (closed, not "sent without the press").
+      if (a.frames.writes.some(w => w.confirm === 'person') && body.press !== 1) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
       // The steps the operator may be handed: exactly the text of this folder version (the app checks its copy against it).
       const steps = await deps.skills.stepsSeal(member, a.skill, a.files)
       if (!steps) return refuse('conflict', W.skillChanged, { code: 'BROWSER_SKILL_CHANGED' })
@@ -486,7 +539,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * run: a new start ends the older one (`superseded`; its card can no longer approve).
      */
     async start(member: Member, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFrameRunStart>> {
-      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'conversationId'])) return bad()
+      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'conversationId', 'press'])) return bad()
+      if (own(body, 'press') && body.press !== 1) return bad()
       if (body.conversationId !== undefined && (typeof body.conversationId !== 'string' || !CONVERSATION_RE.test(body.conversationId))) return bad()
       const framed = await framesOf(member, body)
       if (!framed.ok) return framed
@@ -527,7 +581,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           state: f.preApproved ? 'open' : 'waiting', approval: f.preApproved ? 'pre_approved' : null, approvedAt: f.preApproved ? iso(now) : null,
           endReason: null, createdAt: iso(now), expiresAt: iso(now + BROWSER_FRAME_TIMES.run), endedAt: null,
         }
-        r.insertRun(run, f.writes.map((w, i) => ({ idx: i + 1, method: w.method, path: w.path, query: w.query, fields: canonicalJson({ ...w.fields }), max: w.max, promise: framePromiseColumn(w) })))
+        r.insertRun(run, f.writes.map((w, i) => ({ idx: i + 1, method: w.method, path: w.path, query: w.query, fields: canonicalJson({ ...w.fields }), max: w.max, promise: framePromiseColumn(w), confirm: w.confirm === 'person' ? 'person' as const : null })))
         // The write ledger: earlier writes in doubt this run's frames may meet — the app asks the person before writing.
         const doubts = doubtsFor(member.companyId, f.host, member.userId, f.writes)
         return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], doubts, ...(f.steps ? { steps: f.steps } : {}) })
@@ -586,8 +640,11 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     async permit(member: Member, runId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFramePermit>> {
       const found = ownRun(member, runId)
       if (!found) return missing()
-      if (!isMap(body) || !keysWithin(body, ['frame', 'request', 'check']) || !own(body, 'request') || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
+      if (!isMap(body) || !keysWithin(body, ['frame', 'request', 'check', 'press']) || !own(body, 'request') || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
       const frameIdx = body.frame as number
+      // The person's press (`confirm: person`): its number and the fingerprint the app made just now from the write it holds.
+      const press = own(body, 'press') ? pressRefOf(body.press) : null
+      if (own(body, 'press') && !press) return bad()
       const request = requestOf(body.request)
       if (!request) return bad()
       // The promise's check (agent-browser.md "The run's promise"): read against the request's own path, segment by segment.
@@ -610,6 +667,14 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (frame.used >= frame.max) return refuse('conflict', W.usedUp, { code: 'BROWSER_FRAME_USED_UP' })
         const mismatch = browserFrameMismatch({ method: frame.method, path: frame.path, query: frame.query, max: frame.max, fields: JSON.parse(frame.fields) as Record<string, string> }, request, madeIds(r.made(run.id)))
         if (mismatch) return refuse('conflict', W.mismatch, { code: 'BROWSER_FRAME_MISMATCH', reason: mismatch })
+        // A write the person sends from ACB (`MayPermit`, PressLife.tla): only with their press of the run's latest
+        // confirmation, within its time, for a write with the very fingerprint they saw. Nothing is taken when refused.
+        if (frame.confirm === 'person') {
+          if (!press) return refuse('conflict', W.pressRequired, { code: 'BROWSER_PRESS_REQUIRED' })
+          const pressed = pressCheck(member.companyId, run.id, press.seq, press.fingerprint, 'permit')
+          if (!pressed.ok) return pressed
+          if (pressed.value.frameIdx !== frameIdx) return refuse('conflict', W.pressMismatch, { code: 'BROWSER_PRESS_MISMATCH' })
+        } else if (press) return bad()
         // The write ledger (`LedgerGuard`, LedgerLife.tla): an earlier write to this very target of this member's account,
         // in any run however old, whose result nobody knows → no permit until the person answers or the site's answer
         // comes. Nothing is taken and the run goes on (another target is not held up).
@@ -619,8 +684,11 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         }
         // The run's promise (agent-browser.md "The run's promise"): with one, every permit carries its check and the write
         // keeps it — a bound field with another value or missing is never permitted; anything not in it yet is asked of
-        // the person first (the app does it on the card). Nothing is taken either way. A run without one: not checked.
+        // the person first (the app does it on the card). Nothing is taken either way. A run whose frames declare what a write
+        // may carry (`body` / `bind`) is never permitted without one (an app that sends none is stopped, never trusted); a run
+        // whose frames declare nothing of it (an AI-written plan) has nothing to check.
         const promised = promiseOf(member.companyId, run.id)
+        if (!promised && r.frames(run.id).some(f => f.promise !== null)) return refuse('conflict', W.promiseRequired, { code: 'BROWSER_PROMISE_REQUIRED' })
         if (promised) {
           if (!check) return refuse('conflict', W.promiseAsk, { code: 'BROWSER_PROMISE_CHECK_MISSING' })
           const made = new Set(r.made(run.id).map(m => m.made))
@@ -643,7 +711,90 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         const seq = writes.length + 1
         r.insertWrite(run.id, { seq, frameIdx, state: 'permitted', permittedAt: iso(now), permittedMonoMs: monotonic.monoMs(), permittedBoot: monotonic.bootId })
         r.insertLedger({ runId: run.id, seq, userId: run.userId, host: run.host, account: ledgerAccountOf(run.userId), target }, iso(now))
+        // `Grant`: the press is used up by this permit, in the same transaction (one press, one write).
+        if (press && !r.setPressState(run.id, press.seq, 'pressed', 'used', { usedWrite: seq })) throw new Error('a press moved during its permit')
         return ok({ write: seq, frame: frameIdx, permittedAt: iso(now), validMs: BROWSER_FRAME_TIMES.permit })
+      })
+    },
+
+    /**
+     * `Register` (PressLife.tla) — POST /browser-frame-runs/:runId/presses { frame, fingerprint } with this PC's key header: a
+     * write the window holds for a `confirm: person` frame, registered for the person's press. Answers its number and the
+     * one-time `pressToken` (only here; the server keeps its sha256). A new one retires the run's older ones not used yet
+     * (the card shows the latest only). The run must be open and its gate (and Skill) still allow writing; nothing else moves.
+     */
+    async registerPress(member: Member, runId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFramePressRegistered>> {
+      const found = ownRun(member, runId)
+      if (!found) return missing()
+      if (!isMap(body) || !keysWithin(body, ['frame', 'fingerprint']) || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
+      if (typeof body.fingerprint !== 'string' || !BROWSER_PRESS_FINGERPRINT_RE.test(body.fingerprint)) return bad()
+      const frameIdx = body.frame as number
+      const fingerprint = body.fingerprint
+      const skillNow = found.source === 'skill' ? await deps.skills.approvedFrames(member, found.skill as string) : null
+      return transactions.run((): Outcome<BrowserFramePressRegistered> => {
+        const now = clock.nowMs()
+        const r = repo(member.companyId)
+        const run = settle(member.companyId, found, now)
+        if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
+        if (run.state === 'locked') return refuse('conflict', W.afterUnknown, { code: 'BROWSER_RUN_AFTER_UNKNOWN' })
+        if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
+        const frame = r.frames(run.id).find(f => f.idx === frameIdx)
+        if (!frame) return bad()
+        if (frame.confirm !== 'person') return refuse('conflict', W.pressNotPerson, { code: 'BROWSER_PRESS_NOT_PERSON' })
+        if (frame.used >= frame.max) return refuse('conflict', W.usedUp, { code: 'BROWSER_FRAME_USED_UP' })
+        const passed = gate(member, run.host, deviceKey, run)
+        const refused: Refusal | null = !passed.ok ? passed : skillNow ? sameSkill(member, run, skillNow) : null
+        if (refused) { endRun(member.companyId, run, String(refused.body.code ?? 'refused'), now); return refused }
+        const all = r.presses(run.id)
+        for (const p of all) if (p.state === 'waiting' || p.state === 'pressed') r.setPressState(run.id, p.seq, p.state, 'gone')
+        const pressToken = ids.newToken()
+        const seq = all.length + 1
+        const expiresAt = iso(now + BROWSER_PRESS_HOLD_MS)
+        r.insertPress(run.id, {
+          seq, frameIdx, fingerprint, pressTokenHash: tokenDigest.digest(pressToken), state: 'waiting', registeredAt: iso(now), expiresAt,
+          registeredMonoMs: monotonic.monoMs(), registeredBoot: monotonic.bootId, pressedBy: null, pressedAt: null, usedWrite: null,
+        })
+        return ok({ press: seq, pressToken, expiresAt })
+      })
+    },
+
+    /**
+     * `PersonPresses` (PressLife.tla) — POST /browser-frame-runs/:runId/presses/:press/press { pressToken, fingerprint }
+     * with this PC's key header: the person's ［申請する］ on the card. Only the run's own member (another's run: not
+     * found), from the run's PC, with the one-time value of that registration, for the run's latest confirmation, within its
+     * time, with the same fingerprint, while the gate still allows writing. Pressing again is the same answer (once
+     * pressed, it stays pressed until used). Never reachable with the AI's pass (not in `AI_ROUTES`).
+     */
+    async press(member: Member, runId: string, pressId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFramePressed>> {
+      const found = ownRun(member, runId)
+      if (!found || !PRESS_SEQ_RE.test(pressId)) return missing()
+      if (!isMap(body) || !keysWithin(body, ['pressToken', 'fingerprint'])) return bad()
+      if (typeof body.pressToken !== 'string' || !TOKEN_RE.test(body.pressToken)) return bad()
+      if (typeof body.fingerprint !== 'string' || !BROWSER_PRESS_FINGERPRINT_RE.test(body.fingerprint)) return bad()
+      const seq = Number(pressId)
+      const tokenHash = tokenDigest.digest(body.pressToken)
+      const fingerprint = body.fingerprint
+      const skillNow = found.source === 'skill' ? await deps.skills.approvedFrames(member, found.skill as string) : null
+      return transactions.run((): Outcome<BrowserFramePressed> => {
+        const now = clock.nowMs()
+        const r = repo(member.companyId)
+        const run = settle(member.companyId, found, now)
+        if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
+        if (run.state === 'locked') return refuse('conflict', W.afterUnknown, { code: 'BROWSER_RUN_AFTER_UNKNOWN' })
+        if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
+        const target = r.presses(run.id).find(p => p.seq === seq)
+        if (!target) return missing()
+        if (target.pressTokenHash !== tokenHash) return refuse('forbidden', W.pressRefused, { code: 'BROWSER_PRESS_REFUSED' })
+        const checked = pressCheck(member.companyId, run.id, seq, fingerprint, 'press')
+        if (!checked.ok) return checked
+        const passed = gate(member, run.host, deviceKey, run)
+        const refused: Refusal | null = !passed.ok ? passed : skillNow ? sameSkill(member, run, skillNow) : null
+        // The gate closed (stop, level, setting, PC, approval): for good in this run, as at register and permit.
+        if (refused) { endRun(member.companyId, run, String(refused.body.code ?? 'refused'), now); return refused }
+        if (checked.value.state === 'waiting' && !r.setPressState(run.id, seq, 'waiting', 'pressed', { pressedBy: member.userId, pressedAt: iso(now) })) {
+          return refuse('conflict', W.pressReplaced, { code: 'BROWSER_PRESS_REPLACED' })
+        }
+        return ok({ press: seq, expiresAt: checked.value.expiresAt })
       })
     },
 
