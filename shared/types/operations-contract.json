@@ -1853,6 +1853,53 @@
       ]
     },
     {
+      "name": "changes.since",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": { "type": "string" },
+          "cursor": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": ["type"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ changed: Array<{ id, type, version }>, cursor: string, more: boolean }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "type": { "type": "string" },
+                "version": { "type": "number" }
+              },
+              "required": ["id", "type", "version"]
+            }
+          },
+          "cursor": { "type": "string" },
+          "more": { "type": "boolean" }
+        },
+        "required": ["changed", "cursor", "more"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
       "name": "works.list",
       "kind": "read",
       "surfaces": [
