@@ -350,6 +350,21 @@ compute:
   「確かめてください」と言います（関数は1つのファイルに1行）。見本の記録を1件その値にして、答えを確かめてください。
   画面（`ui/*.js`）は見ません。表示のために状態を名指しする画面が多く、知らせが増えすぎるためです。
 
+## 橋の4版（ui.bridge: 4）: つながっている物・見ている人・承認の様子
+
+`ui` に `bridge: 4` と書いた画面だけが使えます。アプリは中身を見ずにサーバーへ渡すので、サーバーが答えれば使えます。
+
+| 操作 | 引数 | 答え |
+|---|---|---|
+| `records.linked` | `{ recordId }` | `{ items: [{ id, kind, kindLabel, title, at, state, stateLabel }], more }`。このプラグインの型の記録のうち、本人が今読める物の見出しだけ（欄の中身は出ません。開くのは `ui.open`）。`hands.bridge` を書いた画面は、渡している型だけ |
+| `me.person` | `{}` | `{ id, name }`。見ている本人 |
+| `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
+
+- `approvals.status` の `input` は `{ fields: { 欄: 頼んだ値 } }` です。`hands.bridge` を書いた画面には `null`（中身と承認した人の言葉 `note` は ACB の画面で見ます）。
+- `waitingFor` は、今それを承認できる人（役割を持ち、その場所を読める人。頼んだ本人は入りません）の名前です。
+- 承認する・送ることは、どの版でも画面からはできません（ACB の画面で本人が押します）。
+- 型が `state_labels` を書いていない状態は `stateLabel: null` です。
+
 ## 画面から人の手順を始める（橋の4版・ui.bridge: 4 と ui.app: 2）
 
 `acb.call('runs.start', { recordId, step, requestId })` は、そのプラグインの「人が始める手順」（`start: person`）を、渡された記録について

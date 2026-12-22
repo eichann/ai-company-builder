@@ -249,7 +249,7 @@ export const CONCEPTS: readonly Concept[] = [
 ]
 
 /** Where an operation's tools come from (its `source`) → the area that provides them. */
-export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', mail: 'operations', runs: 'plugins' }
+export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', approvals: 'approvals', people: 'company', mail: 'operations', runs: 'plugins' }
 
 /**
  * Files that write tables whose area is not the area of a service with the same name. Every other writer is an
