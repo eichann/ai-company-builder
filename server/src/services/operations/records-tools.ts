@@ -20,10 +20,11 @@ import type { HeldInWrite } from '../../ports/transactions'
 import { ok, type Outcome, type Refusal } from '../outcome'
 import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
+import { createRunsTools, type RunsDeps } from './runs-tools'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
 import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type OutsideWriteAnswer, type OutsideWriteTools, type ReadTools, type ToolsOf } from './operation'
 
-export interface RecordsToolsDeps extends ComputeDeps {
+export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
   listedNow: (companyId: string, pluginId: string, version: string, fingerprint: string) => boolean
   records: {
@@ -118,7 +119,7 @@ const NAMES_PER_QUERY = 50
  * by leaving a check out), and after any await asks the grant, the membership and the record again (`stillNow` /
  * `holdsNow`). `asked`: who the entrance said came; `member`: that membership as the scope read it.
  */
-export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member, plugin, grantedAgain }: RecordsScope): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> {
+export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member, plugin, grantedAgain }: RecordsScope): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> & { runs: ToolsOf['runs'] | null } {
   const caller: { member: Member; actor: ActorInput } = { member, actor: { kind: who.kind, via: { plugin: plugin.id, version: plugin.version } } }
   /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
   const recordOf = (recordId: unknown, as: Member = caller.member) => {
@@ -271,8 +272,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const items: LinkedHeading[] = []
       for (const l of detail.links) {
         const r = l.record
-        // With `hands.bridge` written, the screen is held to its handed types here too.
-        if (!r || seen.has(r.id) || (plugin.narrowed && !plugin.types.has(r.type))) continue
+        // Only the plugin's own types (owner 2026-12-22), and with `hands.bridge` written its handed ones.
+        if (!r || seen.has(r.id) || !plugin.types.has(r.type)) continue
         seen.add(r.id)
         const def = deps.records.typeOf(caller.member, r.type)
         if (!def) continue
@@ -474,5 +475,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       return answered(detail.record.id, r)
     },
   }
-  return { records: { read, 'declared-action': act, 'approval-request': ask, 'outside-write': outside }, compute: { compute }, approvals: { read: approvals } }
+  // The plugin's person steps as runs its screen starts (runs-tools.ts), on the same grant.
+  const runs = createRunsTools(deps, { member: caller.member, plugin, inScope: recordId => recordOf(recordId) !== null, stillNow })
+  return { records: { read, 'declared-action': act, 'approval-request': ask, 'outside-write': outside }, compute: { compute }, approvals: { read: approvals }, runs }
 }

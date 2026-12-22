@@ -257,7 +257,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const items: Array<{ id: string; kind: string; kindLabel: string; title: string; at: string; state: string | null; stateLabel: string | null }> = []
     for (const l of detail.links) {
       const r = l.record
-      if (!r || seen.has(r.id) || (ctx.narrowed && !ctx.pluginTypes.has(r.type))) continue
+      if (!r || seen.has(r.id) || !ctx.pluginTypes.has(r.type)) continue
       seen.add(r.id)
       const def = ctx.world.typeOf(ctx.member, r.type)
       if (!def) continue
@@ -297,6 +297,10 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const r = await computeAt(ctx, a.name, a.input)
     return r.ok ? { ok: true, value: { status: 200, value: { answer: r.value.answer } } } : r
   },
+  // A run of a person's step is the person's consultation in the app (the door only lets it start); the kit has none to
+  // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
+  'runs.start': () => refused(),
+  'runs.list': () => refused(),
   'records.create': async (ctx, withComputed) => {
     const { computed, ...a } = withComputed
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()

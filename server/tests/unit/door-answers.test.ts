@@ -210,7 +210,7 @@ const CALLS: Record<string, Call> = {
   'approval request on the old version (whole card)': { via: 'bridge', version: '0.9.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: {} } },
   'approval request, the member removed meanwhile': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_update', input: {} }, before: s => { s.demoteOnWrite = true } },
   'linked, held to the handed types (no file, no field)': { via: 'bridge', version: '1.1.0', op: 'records.linked', args: { recordId: 'deal-000001' } },
-  'linked, every type it reads (no file, no field)': { via: 'bridge', version: '1.2.0', op: 'records.linked', args: { recordId: 'deal-000001' } },
+  'linked, only the plugin types (no file, no field)': { via: 'bridge', version: '1.2.0', op: 'records.linked', args: { recordId: 'deal-000001' } },
   'linked of a record of another type': { via: 'bridge', version: '1.2.0', op: 'records.linked', args: { recordId: 'memo-000001' } },
   'linked of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.linked', args: { recordId: 'deal-000009' } },
   'linked on a bridge-2 screen': { via: 'bridge', op: 'records.linked', args: { recordId: 'deal-000001' } },

@@ -35,7 +35,7 @@ let shelfDir: string
 const owner = { companyId: CO, userId: 'ar-owner', role: 'owner' }
 const member = { companyId: CO, userId: 'ar-member', role: 'member' }
 const colleague = { companyId: CO, userId: 'ar-colleague', role: 'member' }
-let deal: string, seen: string, unseen: string
+let deal: string, seen: string, unseen: string, customer: string
 
 const bridge = (m: Json, op: string, args: Json) => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version: '0.6.0', op, args })
 
@@ -72,13 +72,17 @@ beforeAll(async () => {
   expect((await services.plugins.install(owner, 'sample-flow', { version: '0.6.0', keyId: null })).ok).toBe(true)
   expect((await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })).ok).toBe(true)
 
-  const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '見本の案件', fields: { assignee: member.userId, purpose: '見せない目的' } })
+  const c = services.recordEngine.create(member, { kind: 'human' }, { type: 'customer', title: '見本の顧客' })
+  expect(c.ok, JSON.stringify(c)).toBe(true)
+  customer = c.value.record.id
+  const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '見本の案件', fields: { assignee: member.userId, purpose: '見せない目的' }, links: { customer: [customer] } })
   expect(made.ok, JSON.stringify(made)).toBe(true)
   deal = made.value.record.id
   const t = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: '見積を送る', fields: { assignee: member.userId }, links: { bundle: [deal] } })
   expect(t.ok, JSON.stringify(t)).toBe(true)
   seen = t.value.record.id
-  const u = services.recordEngine.create(colleague, { kind: 'human' }, { type: 'task', title: '部の中だけのやること', folder: '営業部', fields: { assignee: colleague.userId }, links: { bundle: [deal] } })
+  // A deal of 営業部 for the same customer: only the colleague reads it.
+  const u = services.recordEngine.create(colleague, { kind: 'human' }, { type: 'deal', title: '部の中だけの案件', folder: '営業部', fields: { assignee: colleague.userId }, links: { customer: [customer] } })
   expect(u.ok, JSON.stringify(u)).toBe(true)
   unseen = u.value.record.id
 })
@@ -89,20 +93,26 @@ afterAll(() => {
 })
 
 describe('つながっている物は、本人が今読める物の見出しだけ（records.linked）', () => {
-  it('読めるやることは見出しだけで並び、読めないやることは出ず、その中身を変えても答えは同じ', async () => {
-    const r = await bridge(member, 'records.linked', { recordId: deal })
+  it('読める案件は見出しだけで並び、読めない案件は出ず、その中身を変えても答えは同じ', async () => {
+    const r = await bridge(member, 'records.linked', { recordId: customer })
     expect(r.ok, JSON.stringify(r)).toBe(true)
     expect(r.value.value).toEqual({
-      items: [{ id: seen, kind: 'task', kindLabel: expect.any(String), title: '見積を送る', at: expect.any(String), state: 'todo', stateLabel: null }],
-      // (A core type writes no `state_labels`: the app's own words for its states are the app's.)
+      items: [{ id: deal, kind: 'deal', kindLabel: '案件', title: '見本の案件', at: expect.any(String), state: 'open', stateLabel: null }],
+      // (A type that writes no `state_labels` has none: the words for its states are the app's.)
       more: false,
     })
     expect(Object.keys(r.value.value.items[0]).sort()).toEqual(['at', 'id', 'kind', 'kindLabel', 'state', 'stateLabel', 'title'])
     db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run('見えないはずの題', CO, unseen)
-    expect(await bridge(member, 'records.linked', { recordId: deal })).toEqual(r)
+    expect(await bridge(member, 'records.linked', { recordId: customer })).toEqual(r)
     // The colleague reads both.
-    const theirs = await bridge(colleague, 'records.linked', { recordId: deal })
-    expect(theirs.value.value.items.map((i: Json) => i.id).sort()).toEqual([seen, unseen].sort())
+    const theirs = await bridge(colleague, 'records.linked', { recordId: customer })
+    expect(theirs.value.value.items.map((i: Json) => i.id).sort()).toEqual([deal, unseen].sort())
+  })
+
+  it('プラグインの型の記録だけ：本人が読めても、本体のやること（ほかの型）は出ない（オーナー 12/22）', async () => {
+    const r = await bridge(member, 'records.linked', { recordId: deal })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.value.items.map((i: Json) => [i.kind, i.id])).toEqual([['customer', customer]])
   })
 
   it('始まりは、プラグインの型の、本人が読める記録だけ（ほかは同じ断り）', async () => {

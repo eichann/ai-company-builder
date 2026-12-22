@@ -62,3 +62,7 @@ import { BRIDGE_LOCAL_OPS as LOCAL } from '../../client/shared/plugin-bridge-ops
 import { PLUGIN_BRIDGE_OPS as SERVER } from '../../shared/types/plugin-bridge'
 /** Every op a screen may call: the server's, and the app's own. */
 export const BRIDGE_OPS: readonly string[] = [...SERVER, ...LOCAL]
+export {
+  RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
+} from '../../shared/core/run-events'
+export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'

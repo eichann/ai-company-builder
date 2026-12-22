@@ -182,7 +182,7 @@ export const CONCEPTS: readonly Concept[] = [
   },
   { id: 'plugin-roles', label: 'プラグインの役目', area: 'plugins', definition: 'プラグインの中の役目と、その割り当て。', tables: ['plugin_role_assignments', 'plugin_role_overrides', 'plugin_role_history'] },
   {
-    id: 'plugin-steps', label: 'プラグインの手順', area: 'plugins', definition: '業務プラグインの手順（AI の番）の設定・固定・頼み・相談。',
+    id: 'plugin-steps', label: 'プラグインの手順', area: 'plugins', definition: '業務プラグインの手順（AI の番）の設定・固定・頼み・相談。画面から始める回（runs）も。', ops: ['runs'],
     tables: ['plugin_step_settings', 'plugin_step_pins', 'plugin_step_requests', 'plugin_step_skills', 'plugin_step_consultations'],
   },
   { id: 'skill-shelf', label: 'Skill の棚', area: 'plugins', definition: '会社で配る Skill の棚と、その版・頼み。', tables: ['shelf_items', 'shelf_versions', 'shelf_requests', 'shelf_history'] },
@@ -249,7 +249,7 @@ export const CONCEPTS: readonly Concept[] = [
 ]
 
 /** Where an operation's tools come from (its `source`) → the area that provides them. */
-export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', approvals: 'approvals', people: 'company', mail: 'operations' }
+export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', approvals: 'approvals', people: 'company', mail: 'operations', runs: 'plugins' }
 
 /**
  * Files that write tables whose area is not the area of a service with the same name. Every other writer is an

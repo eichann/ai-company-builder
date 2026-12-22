@@ -346,7 +346,7 @@ compute:
 
 | 操作 | 引数 | 答え |
 |---|---|---|
-| `records.linked` | `{ recordId }` | `{ items: [{ id, kind, kindLabel, title, at, state, stateLabel }], more }`。本人が今読める物の見出しだけ（欄の中身は出ません。開くのは `ui.open`）。`hands.bridge` を書いた画面は、渡している型だけ |
+| `records.linked` | `{ recordId }` | `{ items: [{ id, kind, kindLabel, title, at, state, stateLabel }], more }`。このプラグインの型の記録のうち、本人が今読める物の見出しだけ（欄の中身は出ません。開くのは `ui.open`）。`hands.bridge` を書いた画面は、渡している型だけ |
 | `me.person` | `{}` | `{ id, name }`。見ている本人 |
 | `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
 | `records.correct` | `{ recordId, operation, expectedVersion, fields }` | `{ operation: { id, state, undoable } \| null, record: { id, version } }`。その場で直す。`uses.operations` の更新の操作（`via` に `plugin`）で、渡している欄を、見た版に対して。全部の欄が自動（`field_policy_defaults: auto`、お金の欄でない）のときだけすぐ書きます |
@@ -359,6 +359,18 @@ compute:
 - 練習用の会社には外の道具がありません。キットは `uses.operations` の操作を全部「更新」として扱います（読み直しの操作も書き込みになります。本物のサーバーでは断られます）。
 - 承認する・送ることは、どの版でも画面からはできません（ACB の画面で本人が押します）。
 - 型が `state_labels` を書いていない状態は `stateLabel: null` です。
+
+## 画面から人の手順を始める（橋の4版・ui.bridge: 4 と ui.app: 2）
+
+`acb.call('runs.start', { recordId, step, requestId })` は、そのプラグインの「人が始める手順」（`start: person`）を、渡された記録について
+始めます。手順はその人の PC の相談として後ろで動き、画面は `runs.events` で AI の動き（決まった言葉だけ）と質問を見て、
+`runs.answer` で答え、`runs.stop` で止めます。`runs.list` はその人が始めた回の一覧です。決まりは `shared/core/run-events.ts` の通りです。
+
+- 書くのは `ui: { bridge: 4, app: 2 }` の画面だけです。`app` が 2 より小さい画面からは、サーバーが断ります（回を預かれない古いアプリが、
+  答えをそのまま画面に渡さないため）。
+- 始められるのは、その画面のプラグインの `start: person` の手順を、その状態にある・その人が読める記録で、だけです。AI の番の手順は始められません。
+- 質問に答えられるのは、その回を始めた本人だけです。AI が自分の質問に答えることはありません。メールを読む手順の回は、画面には始まりと終わりだけが見えます。
+- 下見（preview・test-ui・デモ）には相談がないので、`runs.*` はいつも断ります。テスト会社（`acb-kit test`）とアプリで確かめてください。
 
 ## サーバーが守ること・守らないこと
 
