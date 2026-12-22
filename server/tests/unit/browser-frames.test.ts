@@ -2052,6 +2052,8 @@ describe('申請の1回: one application as one operation (services/browser-requ
     value(pressAll([ref(b)]))
     expect(value(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC)).state).toBe('handed')
     expect(code(await pagePermit(run.runId, a.id, 2, H('c')))).toBe('BROWSER_REQUEST_NOT_SENDING')
+    // Nor as a plain write of the run (the read-back and the order are never skipped by leaving the application out).
+    expect(code(await permit(run.runId, 2))).toBe('BROWSER_REQUEST_REQUIRED')
     // Its result is not known yet: the same origin's next application waits for the person's answer.
     expect(code(await frames.requestAdmit(alice, run.runId, b.id, PC))).toBe('BROWSER_REQUEST_IN_DOUBT')
     value(frames.requestSettle(alice, a.id, { result: 'done' }, PC))
@@ -2068,12 +2070,12 @@ describe('申請の1回: one application as one operation (services/browser-requ
     expect(code(await pagePermit(run.runId, b.id, 1, H('b')))).toBe('BROWSER_REQUEST_IN_DOUBT')
   })
 
-  it('pages are sent within 10 minutes of the press; past it, with nothing in flight, the application ends and the run writes on', async () => {
+  it('pages are sent within 10 minutes of the press; past it, with nothing in flight, the application ends — and the run never writes outside an application', async () => {
     const { a, run } = await sending()
     now += BROWSER_PRESS_HOLD_MS
     expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_PRESS_LATE')
     expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
-    expect(code(await permit(run.runId, 1))).toBe('ok')
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_REQUEST_REQUIRED')
   })
 
   it('a page of another member\'s application, or of one another run sends, is never permitted', async () => {

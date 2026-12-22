@@ -279,12 +279,13 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     /**
      * `MayPermit(k)` — inside the frames permit's transaction, before a unit is taken: page `page` of the application this
      * run sends, with the part the app holds now. Null when it may go; the caller then records it with `permitted`.
-     * A run that sends an application permits nothing else (`requireApplication`).
+     * A run once admitted to send an application permits nothing but application pages for the rest of its life — also
+     * after one was handed over or ended (Codex: else a plain permit would skip the read-back and the order).
      */
     pagePermitRefusal(companyId: string, run: FrameRunRow, application: { id: string; page: number; part: string } | null): Refusal | null {
       const r = repo(companyId)
       if (!application) {
-        return r.requestsSentBy(run.id).some(x => fresh(companyId, x).state === 'sending') ? refuse('conflict', W.applicationRequired, { code: 'BROWSER_REQUEST_REQUIRED' }) : null
+        return r.requestsSentBy(run.id).length > 0 ? refuse('conflict', W.applicationRequired, { code: 'BROWSER_REQUEST_REQUIRED' }) : null
       }
       const row = r.request(application.id)
       if (!row || row.sendingRunId !== run.id || row.userId !== run.userId) return refuse('conflict', W.notPressed, { code: 'BROWSER_REQUEST_NOT_ADMITTED' })
