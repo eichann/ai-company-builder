@@ -462,8 +462,10 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           }
         }
         // A `.personal` file (never synced): its current version is kept before the AI changes it, or the call is refused.
-        const kept = await keepBeforePersonalWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
-        if (kept.deny) {
+        // Asked right before the call is let through (after the member's answer to any question: they may have saved meanwhile).
+        const keepFirst = async (): Promise<ToolVerdict<object> | null> => {
+          const kept = await keepBeforePersonalWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
+          if (!kept.deny) return null
           logInfo('hooks', 'refused a write whose current version could not be kept', { tool: logCode(String(input.tool_name)) })
           return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: kept.message } }, 'guard-denied', kept.code)
         }
@@ -489,6 +491,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
                   // Stopped while the member was deciding.
                   const stoppedMeanwhile = stoppedVerdict(input.tool_name)
                   if (stoppedMeanwhile) return stoppedMeanwhile
+                  const notKept = await keepFirst()
+                  if (notKept) return notKept
                   return verdict({
                     continue: true,
                     hookSpecificOutput: {
@@ -512,6 +516,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             }
           }
         }
+        const notKept = await keepFirst()
+        if (notKept) return notKept
         // The member just confirmed this very call: do not ask twice.
         if (confirmedPrivate) {
           const stoppedMeanwhile = stoppedVerdict(String(input.tool_name))
@@ -587,6 +593,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         if (result.approved) {
           const stoppedMeanwhile = stopReason(toolName)
           if (stoppedMeanwhile) return verdict({ behavior: 'deny' as const, message: stoppedMeanwhile }, 'stopped')
+          // The member may have saved a `.personal` file while deciding: kept again right before it runs.
+          const kept = await keepBeforePersonalWrite(writeGuard, toolName, toolInput, workingDirectory)
+          if (kept.deny) return verdict({ behavior: 'deny' as const, message: kept.message }, 'guard-denied', kept.code)
           return verdict({ behavior: 'allow' as const, updatedInput: toolInput }, 'member-allowed')
         }
         return verdict({

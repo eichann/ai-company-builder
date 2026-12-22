@@ -10,7 +10,7 @@ import { claudeCode } from 'ai-sdk-provider-claude-code'
 import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
 import { createFileSystemTools } from '../electron/chat-tools'
 import { createAiWriteKeeper, MAX_KEEP_BYTES } from '../electron/features/backups/ai-write-keeper'
-import { keepBeforePersonalWrite, personalWriteTargets, type WriteGuard } from '../electron/write-guard'
+import { keepBeforePersonalWrite, notePersonalWrite, personalWriteTargets, type WriteGuard } from '../electron/write-guard'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const roots: string[] = []
@@ -29,12 +29,13 @@ const kept = (root: string) => {
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter(d => d.endsWith('_before_ai_edit')) : []
 }
 
-function hookWith(guard: WriteGuard) {
+function hookWith(guard: WriteGuard, approve?: () => Promise<boolean>) {
   const config: ClaudeConnectionConfig = {
     getPermissionMode: () => 'bypassPermissions',
     isClaudeCodeAuthenticated: () => true,
     getClaudeCodeCliPath: () => '/test/claude',
     getShellEnv: () => ({ PATH: '/test' }),
+    ...(approve ? { requestToolApproval: async () => ({ approved: await approve() }) } : {}),
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the factory's options are inspected loosely
   let options: any
@@ -141,4 +142,26 @@ test('a shell command naming a .personal file (rm, mv, sed -i…) keeps it first
   type Exec = (input: { command: string }, options: { toolCallId: string; messages: [] }) => Promise<string>
   await assert.rejects((tools.executeCommand.execute as unknown as Exec)({ command: `echo x > '${rel}'` }, { toolCallId: 't', messages: [] }), /残せなかった/)
   assert.equal(fs.readFileSync(proposal, 'utf8'), '# 架空商事さま 提案書\n本人が書いた段落\n')
+})
+
+test('the member saves while the AI\'s command waits for their OK: what they saved is kept before it runs', async () => {
+  const { root, proposal } = company()
+  const keeper = createAiWriteKeeper({ paths })
+  const hook = hookWith(guardOf(root, file => keeper.keep(root, file)), async () => {
+    fs.writeFileSync(proposal, '待っている間に本人が直した版\n')
+    return true
+  })
+  const result = await hook({ tool_name: 'Bash', tool_input: { command: `rm '${proposal}'` } })
+  assert.equal(result.hookSpecificOutput.permissionDecision, 'allow')
+  const copies = kept(root).map(d => fs.readFileSync(path.join(root, '.backups', d, '営業部', '.personal', '提案書', '架空商事_提案書.md'), 'utf8'))
+  assert.ok(copies.includes('待っている間に本人が直した版\n'), JSON.stringify(copies))
+})
+
+test('a shell command\'s end does not mark the file as the AI\'s own (it may only read while the member saves)', async () => {
+  const { root, proposal } = company()
+  const marked: string[] = []
+  const guard: WriteGuard = { ...guardOf(root, async () => true), wroteFile: f => { marked.push(f) } }
+  notePersonalWrite(guard, 'Bash', { command: `cat '${proposal}'` })
+  notePersonalWrite(guard, 'Edit', { file_path: proposal })
+  assert.deepEqual(marked, [proposal])
 })

@@ -413,7 +413,9 @@ function personalWords(command: string): string[] {
 
 /** After a call that may have changed `.personal` files: tell the keeper what is on disk now is the AI's. */
 export function notePersonalWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): void {
-  if (!guard?.wroteFile) return
+  // A shell command's end proves nothing of who wrote what is there now (it may only read, or run while the member
+  // saves): its files are kept again before the next write.
+  if (!guard?.wroteFile || toolName === 'Bash') return
   for (const file of personalWriteTargets(guard, toolName, toolInput, cwd)) {
     try { guard.wroteFile(file) } catch { /* the next write keeps once more */ }
   }
