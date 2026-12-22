@@ -45,13 +45,14 @@ fi
 jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[]' | jq -s .)
 
 # Cancelled before any runner took them: the candidates for "not acquired".
-unassigned=$(jq -r '.[] | select(.conclusion == "cancelled" and ((.runner_id // 0) == 0)) | .id' <<<"$jobs")
+# Their annotations live on each job's check run (check_run_url, an API URL).
+unassigned=$(jq -r '.[] | select(.conclusion == "cancelled" and ((.runner_id // 0) == 0)) | .check_run_url | sub("^https://[^/]+/"; "")' <<<"$jobs")
 not_acquired=0
-for id in $unassigned; do
-  if gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message' | grep -qF "$NOT_ACQUIRED"; then
+for check_run in $unassigned; do
+  if gh api "$check_run/annotations" --jq '.[].message' | grep -F "$NOT_ACQUIRED" >/dev/null; then
     not_acquired=$((not_acquired + 1))
   else
-    echo "Job $id was cancelled for another reason: not re-running."; exit 0
+    echo "${check_run##*/} was cancelled for another reason: not re-running."; exit 0
   fi
 done
 if [ "$not_acquired" -eq 0 ]; then
