@@ -20,6 +20,7 @@ import { canonicalTypeJson, RETIRED_INTERFACE_NAMES, type TypeDefinition } from 
 import { driveLinkTarget } from '../../../shared/core/records'
 import { CONTENT_REF_PREFIX } from '../../../shared/core/record-contents'
 import { sqliteContentStore } from './record-contents'
+import { sqliteUniqueKeys, UniqueKeyTaken } from './record-unique-keys'
 import { skillUsesJson } from './skill-uses'
 import { insertLedgerRow, insertMigrationLedgerRow } from './record-ledger-write'
 
@@ -403,6 +404,11 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
   // Titles, summaries, content fields, notes and reasons live in the content store
   // (./record-contents.ts): stored as references on the way in, resolved on the way out.
   const contents = sqliteContentStore(conn, companyId)
+  const keys = sqliteUniqueKeys(conn, companyId)
+  /** A state row's values as an object (an unreadable one holds nothing). */
+  const valuesOf = (json: string): Record<string, unknown> => { try { const v = JSON.parse(json) as unknown; return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {} } catch { return {} } }
+  /** The record's values now (resolved), or null when it has none yet. */
+  const valuesNow = (recordId: string): Record<string, unknown> | null => { const s = repo.states([recordId])[0]; return s ? valuesOf(s.fields) : null }
   const resolveRows = (rows: RecordRow[]): RecordRow[] => {
     const resolve = contents.resolver(rows.flatMap(r => [{ recordId: r.id, value: r.title }, { recordId: r.id, value: r.summary }]))
     return rows.map(r => ({ ...r, title: resolve(r.id, r.title), summary: resolve(r.id, r.summary) }))
@@ -481,7 +487,7 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
   const accessRow = (r: { id: string; type: string; scope_id: string | null; path: string | null; folder: string | null; personal_owner: string | null; members_json: string | null; sets_json: string | null; audience_json: string | null }): RecordAccessRow =>
     ({ id: r.id, type: r.type, scopeId: r.scope_id, path: r.path, folder: r.folder, personalOwner: ownerOf(r.personal_owner), members: membersOf(r.members_json), ...withSets(r.sets_json), audience: audienceOf(r.audience_json) })
 
-  return {
+  const repo: RecordRepository = {
     settings() {
       const r = conn.prepare('SELECT enabled, updated_at, updated_by FROM record_settings WHERE company_id = ?').get(companyId) as
         { enabled: number; updated_at: string; updated_by: string | null } | undefined
@@ -773,6 +779,10 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
 
     writeState(row, expectedVersion) {
       const type = contents.typeOfRecord(row.recordId)
+      // The type's unique keys: a write that would newly take one another live record holds is undone whole (its
+      // door asked `uniqueClash` first; this holds what did not).
+      const clashed = keys.clash(type, row.recordId, valuesOf(row.fields), () => (expectedVersion === 0 ? null : valuesNow(row.recordId)))
+      if (clashed) throw new UniqueKeyTaken(clashed)
       const b = contents.batch(row.recordId, type)
       const stored = contents.storeFields(b, type, row.fields)
       let r
@@ -783,9 +793,15 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         r = conn.prepare('UPDATE record_state SET state = ?, fields = ?, version = ?, updated_at = ? WHERE company_id = ? AND record_id = ? AND version = ?')
           .run(row.state, stored, row.version, row.updatedAt, companyId, row.recordId, expectedVersion)
       }
-      // The texts only when the write happened (a lost compare-and-set stores nothing).
-      if (r.changes === 1) b.flush(row.updatedAt)
+      // The texts and the keys only when the write happened (a lost compare-and-set stores nothing).
+      if (r.changes === 1) { b.flush(row.updatedAt); keys.hold(type, row.recordId, valuesOf(row.fields)) }
       return r.changes === 1
+    },
+    uniqueClash(type, recordId, values) {
+      return keys.clash(type, recordId, values, () => (recordId === null ? null : valuesNow(recordId)))
+    },
+    rebuildUniqueKeys(types) {
+      return keys.rebuild(types ?? keys.typesWithKeys(), ids => repo.states(ids).map(s => ({ recordId: s.recordId, fields: valuesOf(s.fields) })))
     },
 
     ledger(recordId) {
@@ -974,4 +990,5 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       for (const p of problems) insert.run(companyId, repo, p.path, p.kind, p.detail, p.foundAt)
     },
   }
+  return repo
 }

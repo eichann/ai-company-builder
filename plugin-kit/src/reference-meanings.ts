@@ -113,7 +113,13 @@ export const REFERENCE_MEANINGS = {
     auto_match: '共通の型 actor の記録を、同じ相手として自動でまとめるか',
     actions: '状態を動かす・欄を変える操作。記録を変える道はこれだけ',
     rules: '決まり。欄の値がこうなら、この欄が要る。どの道から書いても同じに見る',
+    create_who: 'この型の記録を作れる人。anyone・admin・dept_manager（置く部署の）・role:<このプラグインの役割>・ai（書いた時だけ AI も作れる）。省くと今まで通り',
+    unique: '同じ物は1つだけ、にする欄の組み合わせ（例: 案件×月）。どの道から作っても・直しても、サーバーが2つ目を断る',
     description: 'この型の説明',
+  },
+  type_unique: {
+    fields: '組み合わせる欄（1〜4個）。この型の server の欄で、choice・text・number・date・boolean・person・record。どれかが空の記録は数えない',
+    say: '2つ目を断られた人が読む文。省くと「同じ物がもうあります」',
   },
   type_rule: {
     when: 'どんな値の時の決まりか（欄: 値、{ in: [...] }、{ gte: 100 }）。並べた全部に当てはまる時',

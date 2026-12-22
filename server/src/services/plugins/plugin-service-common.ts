@@ -14,6 +14,9 @@ import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
 import type { PluginShelf } from './plugin-shelf'
 import { typeHistory } from '../record-index'
+import type { RecordRepository } from '../../ports/records'
+import { refuse, type Refusal } from '../outcome'
+import { reportUniqueOverlaps } from '../../lib/unique-key-overlaps'
 import type { Role } from '../../../shared/core/roles'
 
 export const PLUGINS_FORBIDDEN = 'つなぎ先のプラグインを設定できるのは、オーナーと管理者だけです'
@@ -120,11 +123,52 @@ export function storeBusinessTypes(
 ): string[] {
   const records = companyData.forCompany(companyId).records
   const plan = businessTypePlan(companyData, companyId, types, retiredType)
+  // What each type's `unique` was (type-create.ts): a key added or changed must not find records sharing it.
+  const uniqueBefore = new Map(plan.store.map(def => [def.name, JSON.stringify(currentUnique(records, def.name) ?? null)]))
   for (const def of plan.store) {
     records.insertTypeVersion({ name: def.name, version: def.version, definition: canonicalTypeJson(def), source: 'plugin', commitSha: null, createdAt: at })
   }
+  // The keys made again from the records' values, in the caller's transaction (every caller writes the version in one).
+  const touched = plan.store.filter(def => def.unique || uniqueBefore.get(def.name) !== 'null').map(def => def.name)
+  if (touched.length > 0) {
+    const overlaps = records.rebuildUniqueKeys(touched)
+    const fresh = overlaps.filter(o => uniqueBefore.get(o.type) !== JSON.stringify(currentUnique(records, o.type) ?? null))
+    if (fresh.length > 0) throw new TypeUniqueOverlap(fresh.map(o => ({ type: o.type, key: o.key, count: o.recordIds.length })))
+    reportUniqueOverlaps(companyId, overlaps)
+  }
   return plan.conflicts
 }
+
+const currentUnique = (records: RecordRepository, name: string) => {
+  let newest: { version: number; definition: string } | null = null
+  for (const row of records.typeVersions()) if (row.name === name && (!newest || row.version > newest.version)) newest = row
+  return newest ? storedTypeDefinition(newest.definition).unique : undefined
+}
+
+/**
+ * A version whose `unique` (added or changed) finds records already sharing the values: nothing of it is stored (thrown
+ * inside the caller's transaction, so the install or switch written with it is undone too). Counts only, never values.
+ */
+export class TypeUniqueOverlap extends Error {
+  constructor(readonly overlaps: Array<{ type: string; key: string; count: number }>) { super('unique keys overlap') }
+}
+
+export const TYPE_UNIQUE_OVERLAP = {
+  error: 'この版では「同じ物は1つだけ」の決まりが増えますが、いまの記録に同じ物が重なっているため、変えていません。重なっている記録を直してから、もう一度お試しください',
+  code: 'TYPE_UNIQUE_OVERLAP',
+} as const
+
+/** `fn` (a transaction that stores a version's types), or the refusal when a `unique` it adds finds records sharing it. */
+export function refusingUniqueOverlap<T>(fn: () => T): T | Refusal {
+  try {
+    return fn()
+  } catch (e) {
+    if (!(e instanceof TypeUniqueOverlap)) throw e
+    return refuse('conflict', TYPE_UNIQUE_OVERLAP.error, { code: TYPE_UNIQUE_OVERLAP.code, overlaps: e.overlaps })
+  }
+}
+
+
 
 /** 409 when a version's types conflict with the company's extensions (nothing changed). */
 /** The same 409 when the new version itself removes or renames something of a type in force (same code, `conflicts`). */

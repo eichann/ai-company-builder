@@ -72,6 +72,9 @@ void services.pluginShelf.load().then(({ loaded, refused }) => {
   for (const r of refused) logWarn('plugin-shelf', 'a package is not used (it does not pass the package rules)', packageIds(r.dir))
 }, (error: unknown) => logError('plugin-shelf', 'could not be read', error))
 
+// A type's `unique` keys made again (an older server may have run meanwhile): never stops the start.
+services.uniqueKeysAtStart()
+
 // Clean up expired sessions on startup (lib/auth.ts's one connection, kept open)
 
 // Ensure Better Auth tables exist (created here so a fresh install boots without

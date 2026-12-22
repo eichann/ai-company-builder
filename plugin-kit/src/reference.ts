@@ -73,6 +73,8 @@ export const EXAMPLE_TYPE: Doc = {
     files: { label: '資料', target: 'file', cardinality: 'many' },
   },
   rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin' } },
+  create_who: ['admin', 'ai'],
+  unique: { one_domain: { fields: ['counterpart_kind', 'domain'], say: '見本' } },
   states: ['open', 'drafting', 'done'], state_labels: { open: '受けた' }, initial: 'open', final: ['done'],
   create_states: ['drafting'], proposal_states: ['drafting'], place_follows: 'customer', auto_match: false,
   actions: {
@@ -137,6 +139,7 @@ export const PLACES: readonly Place[] = [
   { id: 'field', file: 'type', title: 'fields.<欄>', at: [['fields', 'counterpart_kind'], ['fields', 'customer_id'], ['fields', 'amount'], ['fields', 'ok_note']] },
   { id: 'link', file: 'type', title: 'links.<つながり>', at: [['links', 'customer'], ['links', 'bundle']] },
   { id: 'type_rule', file: 'type', title: 'rules.<決まり>', at: [['rules', 'checked']] },
+  { id: 'type_unique', file: 'type', title: 'unique.<名前>', at: [['unique', 'one_domain']] },
   { id: 'action', file: 'type', title: 'actions.<操作>', at: [['actions', 'finish']] },
   { id: 'case', file: 'case', title: 'acceptance/<ケース>.yaml', at: [[]] },
 ]

@@ -10,6 +10,7 @@ import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration
 import type { PluginManifest } from '../../../shared/core/plugins'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { offeringOnly, shownRulesOnly } from '../../../shared/core/type-rules'
+import { shownUniqueOnly } from '../../../shared/core/type-create'
 import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
@@ -254,8 +255,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const freshNow = (await stillNow(detail.record.id)) && holdsNow(detail.record.id)
       const freshRecord = freshNow?.record ?? null
       if (!freshNow || !freshRecord) return refused()
-      // A rule refusal tells of the record's own values: only of the fields the screen is handed.
-      if (!r.ok) return { ...r, body: shownRulesOnly(r.body, deps.records.typeOf(freshNow.member, freshRecord.type)?.rules, showsOf(freshRecord.type)) }
+      // A rule or duplicate refusal tells of the record's own values: only of the fields the screen is handed.
+      if (!r.ok) return { ...r, body: shownUniqueOnly(shownRulesOnly(r.body, deps.records.typeOf(freshNow.member, freshRecord.type)?.rules, showsOf(freshRecord.type)), showsOf(freshRecord.type)) }
       // The engine's answer was projected before that await: the record is the one read now, and an entry line of
       // a field the fresh record no longer shows (a source value whose source was taken away) is left out — and a
       // line of record links naming a record the person no longer reads (or one outside the screen's types, or a
@@ -322,7 +323,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       if (again) return ok({ record: handedRecord(again.record, fieldsOf(body.type)), reused: true as const })
       const made = deps.create(held.member, caller.actor, engineBody, { id }, confirmed ? compute.heldFor(confirmed.value, 'create') : undefined)
       // Already there but not the screen's to read (or removed): nothing made, nothing told.
-      if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownRulesOnly(offeringOnly(made.body, declared.fields), def.rules, showsOf(body.type)) }
+      if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownUniqueOnly(shownRulesOnly(offeringOnly(made.body, declared.fields), def.rules, showsOf(body.type)), showsOf(body.type)) }
       // Nothing was awaited since the grant and the membership were read again: the record as the person reads it now.
       const fresh = recordOf(id, held.member)
       if (!fresh) return refused()
@@ -356,7 +357,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
         // not known here, so with `hands.bridge` written none is told, only that there are some).
         const about = target === null ? null : recordOf(target, held.member)?.record.type ?? null
         const shows = about !== null ? showsOf(about) : plugin.narrowed ? () => false : null
-        return { ...r, body: shownRulesOnly(r.body, about !== null ? deps.records.typeOf(held.member, about)?.rules : undefined, shows) }
+        return { ...r, body: shownUniqueOnly(shownRulesOnly(r.body, about !== null ? deps.records.typeOf(held.member, about)?.rules : undefined, shows), shows) }
       }
       // The card in the answer was built before that await: built again for the person as they are now, then the
       // grant, the membership (same role) and the record asked once more with no await (`holdsNow`).

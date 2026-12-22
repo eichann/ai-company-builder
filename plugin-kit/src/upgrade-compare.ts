@@ -11,7 +11,8 @@
  * Narrowed `who` / `from` / `via`, or another `to`, may be meant: said (`notes`), never a stop. So is a state that
  * becomes the AI's turn (one action only the AI may do, starting there, is enough): the records the company already has
  * in it are the AI's at the change, and those of a request type (`work`) leave the 「あなたの番」 they were on. So is a
- * rule of a type (`rules`) that is gone or asks for less.
+ * rule of a type (`rules`) that is gone or asks for less; and fewer who may make a record (`create_who`), or a
+ * `unique` key added or changed (the server then refuses the version while the company's records share one).
  */
 import { aiTurnStates, compareTypeDefinitions, givesNothing, implementsInterface, loosenedRules, mayLeaveOut, viaOf, type ActionDef, type ActionVia, type PluginManifest, type TypeDefinition } from './contract'
 
@@ -74,6 +75,23 @@ function newAiTurns(name: string, before: TypeDefinition, after: TypeDefinition)
   })
 }
 
+/** `create_who` narrowed and `unique` keys added or changed (shared/core/type-create.ts): may be meant, said. */
+function createAndUnique(name: string, before: TypeDefinition, after: TypeDefinition): string[] {
+  const out: string[] = []
+  if (after.createWho) {
+    const was = before.createWho ?? null
+    const gone = was === null ? null : missing(was, after.createWho)
+    if (gone === null) out.push(`型「${name}」: 作れる人を ${after.createWho.join('、')} だけにします（前はその記録を見られる人ならだれでも作れました）`)
+    else if (gone.length) out.push(`型「${name}」: 作れる人から ${gone.join('、')} が外れます`)
+  }
+  for (const [key, k] of Object.entries(after.unique ?? {})) {
+    const was = before.unique?.[key]
+    if (was && JSON.stringify(was.fields) === JSON.stringify(k.fields)) continue
+    out.push(`型「${name}」: 「${k.fields.join('×')}」が同じ記録は1つだけ（${key}）${was ? 'に変わります' : 'になります'}。会社の記録に重なりがあると、サーバーはこの版を断ります（運用担当の rule-check で確かめられます）`)
+  }
+  return out
+}
+
 export function compareVersions(before: VersionPackage, after: VersionPackage): VersionComparison {
   const out: VersionComparison = { breaking: [], notes: [] }
   const add = (c: VersionComparison) => { out.breaking.push(...c.breaking); out.notes.push(...c.notes) }
@@ -87,6 +105,7 @@ export function compareVersions(before: VersionPackage, after: VersionPackage): 
     for (const l of loosenedRules(type, next)) {
       out.notes.push(`型「${name}」の決まり「${l.rule}」${l.gone ? 'がなくなり、守りが弱くなります（前は断られた物が通ります）' : 'が変わり、守りが弱くなることがあります（前は断られた物が通らないか、確かめてください）'}`)
     }
+    out.notes.push(...createAndUnique(name, type, next))
     for (const [action, def] of Object.entries(type.actions)) {
       const same = next.actions[action]
       if (same) add(compareAction(`型「${name}」の操作「${action}」`, def, same))

@@ -36,11 +36,14 @@ import type { ExternalRecordWriter } from '../record-engine'
 import { actorGone } from '../record-engine/types'
 import { RECORD_NOT_FOUND } from '../records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
+import { refusingUniqueOverlap } from './plugin-service-common'
 import { outsideName, outsideWords } from '../outside-words'
 
 export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
 const PAGE = 100
 const MAX_CONTACTS = 20
+/** A row skipped because a record with the same values in one of its type's `unique` keys is already here (a report's fixed word). */
+export const DUPLICATE_SKIPPED = '同じ物がもうある記録'
 
 export interface PluginImportDeps {
   companyData: CompanyDataSource
@@ -186,7 +189,11 @@ export function createPluginImportService(deps: PluginImportDeps) {
       })
       return r
     })
-    if (!result.ok) return null
+    if (!result.ok) {
+      // The same deal and month as a record already here (the type's `unique`): this one is skipped, the run goes on.
+      if (result.reason === 'duplicate' && report) report.problems[DUPLICATE_SKIPPED] = (report.problems[DUPLICATE_SKIPPED] ?? 0) + 1
+      return null
+    }
     return { recordId: result.recordId, created: result.created, changed: result.changed }
   }
 
@@ -316,14 +323,20 @@ export function createPluginImportService(deps: PluginImportDeps) {
           report.status = 'stopped'
           report.reason = stop
         } else {
-          storeBusinessTypes(companyData, companyId, plugin.types, startedAt, type => deps.retiredType?.(companyId, type) ?? false)
-          const cache = new Map<string, string | null>()
-          for (const object of Object.keys(plugin.mapping.objects)) {
-            if (!plugin.manifest.objects[object]?.endpoints.search) continue
-            const { report: r, stop } = await importObject(companyId, plugin, account.accountId, object, precheck, deadline, cache)
-            report.objects[object] = r
-            if (stop) { report.status = stop.status; report.reason = stop.reason; break }
-            if (r.truncated) report.status = 'truncated'
+          // One transaction: a version whose new `unique` finds records sharing it stores nothing, and nothing is brought in.
+          const stored = refusingUniqueOverlap(() => transactions.run(() => storeBusinessTypes(companyData, companyId, plugin.types, startedAt, type => deps.retiredType?.(companyId, type) ?? false)))
+          if (!Array.isArray(stored)) {
+            report.status = 'stopped'
+            report.reason = 'unique-overlap'
+          } else {
+            const cache = new Map<string, string | null>()
+            for (const object of Object.keys(plugin.mapping.objects)) {
+              if (!plugin.manifest.objects[object]?.endpoints.search) continue
+              const { report: r, stop } = await importObject(companyId, plugin, account.accountId, object, precheck, deadline, cache)
+              report.objects[object] = r
+              if (stop) { report.status = stop.status; report.reason = stop.reason; break }
+              if (r.truncated) report.status = 'truncated'
+            }
           }
         }
       } finally {

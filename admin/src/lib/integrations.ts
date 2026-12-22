@@ -85,6 +85,7 @@ export const REASON_TEXT: Record<string, string> = {
   'not-allowed': '権限が変わったため、途中で止めました',
   'connection-changed': 'つなぎ先が切り替わったため、途中で止めました',
   'records-off': '記録の仕組みがオフになったため、途中で止めました',
+  'unique-overlap': 'この版で増えた「同じ物は1つだけ」の決まりに、いまの記録が重なっているため、取り込んでいません',
   'practice-real-secret': '練習用の送り先には本物の鍵を送れないため、送りませんでした',
   timeout: '時間内に答えがありませんでした',
   dns: '相手のサーバーが見つかりませんでした',

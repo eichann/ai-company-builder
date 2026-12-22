@@ -391,6 +391,17 @@ export interface RecordRepository {
    * (0 = no state yet). false = someone changed it first (nothing written).
    */
   writeState(row: RecordStateRow, expectedVersion: number): boolean
+  /**
+   * The first of the type's `unique` keys (shared/core/type-create.ts) these values would newly take from another live
+   * record (`recordId` null: a record being made; else its values now are what it already held). Asked in the write's
+   * transaction before `writeState`, which refuses the same by throwing (adapters/sqlite/record-unique-keys.ts).
+   */
+  uniqueClash(type: string, recordId: string | null, values: Readonly<Record<string, unknown>>): { key: string; fields: string[]; say: string; holder: string } | null
+  /**
+   * Every key of the types with `unique` made again from the live records' values (a new version of a type, or a start
+   * after an older server ran). In the caller's transaction; returns the combinations several records share.
+   */
+  rebuildUniqueKeys(types?: readonly string[]): Array<{ type: string; key: string; recordIds: string[] }>
 
   /** The record's ledger, oldest first. */
   ledger(recordId: string): LedgerEntry[]

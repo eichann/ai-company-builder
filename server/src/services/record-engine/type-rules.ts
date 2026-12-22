@@ -8,8 +8,9 @@ import type { LedgerValue } from '../../../shared/core/record-ledger'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
 import { okByLabel, okNeededBy, ruleRefusal, rulesUnmetBy } from '../../../shared/core/type-rules'
+import { DUPLICATE_RECORD } from '../../../shared/core/type-create'
 import type { EngineContext } from './context'
-import type { RecordRepository } from '../../ports/records'
+import type { RecordRepository, RecordRow } from '../../ports/records'
 import { currentTypes } from '../record-index'
 import { conflict } from './refusals'
 
@@ -27,6 +28,21 @@ export interface RuledWrite {
   okGiven?: ReadonlySet<string>
   /** Whether the one writing is someone `ok_by` names (`writerOk`): their own write is their OK. */
   writerOks?: (by: string) => boolean
+  /** The record written; null for one being made (its type's `unique` keys are asked against the others). */
+  recordId: string | null
+  /** Whether the one asking reads a record: only then does a duplicate's refusal name the one already there. */
+  readable?: (recordId: string) => boolean
+}
+
+/** `readable` for a write's refusal: the one asking reads that record (a live one). */
+export const readsRecord = (records: RecordRepository, reader: { record(r: RecordRow): boolean }) =>
+  (id: string): boolean => records.byIds([id]).some(r => r.removedAt === null && reader.record(r))
+
+
+function uniqueRefusal(records: RecordRepository, w: RuledWrite): ReturnType<typeof conflict> | null {
+  const clash = records.uniqueClash(w.type, w.recordId, w.after)
+  if (!clash) return null
+  return conflict(clash.say, DUPLICATE_RECORD, { key: clash.key, fields: clash.fields, ...(w.readable?.(clash.holder) ? { existing: clash.holder } : {}) })
 }
 
 /**
@@ -50,6 +66,7 @@ export function writerOk(ctx: Pick<EngineContext, 'deps' | 'roles'>, member: { c
 /** The refusal of a write that breaks a rule of its type or needs an OK it does not carry, as the type is in force now; null otherwise. */
 export function rulesRefusal(records: RecordRepository, w: RuledWrite): ReturnType<typeof conflict> | null {
   const def = currentTypes(records).get(w.type)?.definition
+  if (def?.unique) { const dup = uniqueRefusal(records, w); if (dup) return dup }
   if (!def?.rules) return null
   const given = new Set([...(w.okGiven ?? []), ...okNeededBy(def, w.before, w.after).filter(o => w.writerOks?.(o.by)).map(o => o.rule)])
   const broken = rulesUnmetBy(def, w.before, w.after, given)

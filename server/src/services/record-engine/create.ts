@@ -18,9 +18,10 @@ import { DEFAULT_TASK_SETTINGS, replyTarget } from '../../../shared/core/task-se
 import { applyAcceptance } from './acceptance'
 import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
-import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
+import { AI_ASKS_BY_CARD, CREATE_NOT_ALLOWED, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import { placeFromMessageForAi, writtenPlaceOf, type AiPlacementFromMessage } from './ai-placement'
-import { rulesRefusal, writerOk } from './type-rules'
+import { readsRecord, rulesRefusal, writerOk } from './type-rules'
+import { mayAct } from './act'
 import type { ActorInput } from './types'
 import { checkValue, notOnCreate } from '../../../shared/core/record-values'
 import { provenance } from './values'
@@ -224,6 +225,18 @@ export function creating(ctx: EngineContext) {
     const at = occurred ?? clock.now()
     const due = deps.replyGuideline?.(member.companyId, at) ?? replyTarget(at, DEFAULT_TASK_SETTINGS.reply).date
     return { ...b, fields: { ...fields, due } }
+  }
+
+  /**
+   * `create_who` (type-create.ts) of a type, judged as an action's `who` on a record not made yet: `dept_manager` manages
+   * the folder it is put in; `role:<name>` is held on the まとまり it is made in (its `bundle` link), else company-wide.
+   */
+  function mayCreate(type: string, who: string[], member: Member, actor: ActorInput, folder: string | null, links: readonly RecordLinkRow[]): boolean {
+    const manages = folder !== null && deps.managedFolders(member.companyId, member.userId).some(f => isSameOrAncestorPath(f, folder))
+    // No まとまり: an id no record has, which plugin-roles reads as the company's own assignment.
+    const bundle = links.find(l => l.name === 'bundle' && l.targetId !== null)?.targetId ?? ''
+    const holds = (role: string) => ctx.roles()?.holdsOnRecord(member.companyId, type, bundle, role, member.userId) === true
+    return mayAct(who, member, actor, {}, manages, holds, false)
   }
 
   const api = {
@@ -547,6 +560,10 @@ export function creating(ctx: EngineContext) {
       // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
       const audience = personalOwner === null ? ruled : null
       const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
+      // Who may make one (`create_who`, type-create.ts), now that its place is known: an action's who, the record not made yet.
+      if (def.createWho && !mayCreate(def.name, def.createWho, member, actor, folder, links)) {
+        return refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code })
+      }
       if (typeof fields.assignee === 'string' && !canRead(member.companyId, fields.assignee, place)) {
         return bad(ASSIGNEE_CANNOT_READ, 'ASSIGNEE_CANNOT_READ')
       }
@@ -620,7 +637,7 @@ export function creating(ctx: EngineContext) {
         const gives = (f: string) => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy
         const refusal = runFenceRefusal(deps, member, actor) ?? held?.check()
           ?? rulesRefusal(records, { type: def.name, before: null, after: fields, by: actor, gives, roleLabel: r => ctx.roles()?.labelOnType(member.companyId, def.name, r) ?? null,
-            writerOks: writerOk(ctx, member, actor, null, { type: def.name, id: null, place: folder ?? '' }) })
+            writerOks: writerOk(ctx, member, actor, null, { type: def.name, id: null, place: folder ?? '' }), recordId: null, readable: readsRecord(records, reader) })
         if (refusal) return refusal
         records.upsert({
           id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,

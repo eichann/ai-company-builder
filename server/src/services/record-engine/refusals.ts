@@ -19,6 +19,13 @@ export const REVIEWER_CANNOT_READ = 'この人はこの記録を見られない�
 export const outsideTypeAudience = (label: string) =>
   refuse('forbidden', `「${label}」を見られる人に入っていないため、作れません。管理者に相談してください`, { code: 'OUTSIDE_AUDIENCE' })
 
+/** `create_who` (type-create.ts): the one asking is not among who may make a record of the type. */
+export const CREATE_NOT_ALLOWED = {
+  code: 'CREATE_NOT_ALLOWED',
+  person: 'この記録を作れるのは決まった人だけです。作れる人に頼んでください。',
+  ai: 'この記録は AI では作れません。作れる人に頼んでください。',
+} as const
+
 export const bad = (error: string, code = 'BAD_REQUEST') => refuse('bad-request', error, { code })
 
 /**

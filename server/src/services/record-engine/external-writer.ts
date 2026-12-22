@@ -52,7 +52,7 @@ export interface ExternalRecordInput {
 
 export type ExternalRecordResult =
   | { ok: true; recordId: string; version: number; created: boolean; changed: boolean; entry: LedgerEntry | null; problems: string[] }
-  | { ok: false; reason: 'records-off' | 'type-unknown' | 'type-retired' | 'type-mismatch' | 'stale' | 'not-found' }
+  | { ok: false; reason: 'records-off' | 'type-unknown' | 'type-retired' | 'type-mismatch' | 'stale' | 'not-found' | 'duplicate' }
 
 /**
  * The engine's one entry for results of an exchange with an outside system
@@ -88,11 +88,11 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
     unmetRules(companyId: string, w: Omit<RuledWrite, 'before' | 'after'> & { recordId: string | null; fields: Record<string, LedgerValue> }) {
       const records = deps.companyData.forCompany(companyId).records
       const def = currentTypes(records).get(w.type)?.definition
-      if (!def?.rules) return null
+      if (!def?.rules && !def?.unique) return null
       const stored = w.recordId === null ? undefined : records.states([w.recordId])[0]
       let before: Record<string, LedgerValue> | null = null
       if (w.recordId !== null) { try { before = stored ? JSON.parse(stored.fields) as Record<string, LedgerValue> : {} } catch { before = {} } }
-      return rulesRefusal(records, { type: w.type, before, after: { ...before, ...keptValues(companyId, def, w.fields).fields }, by: w.by, gives: w.gives })
+      return rulesRefusal(records, { type: w.type, before, after: { ...before, ...keptValues(companyId, def, w.fields).fields }, by: w.by, gives: w.gives, recordId: w.recordId })
     },
 
     apply(companyId: string, input: ExternalRecordInput): ExternalRecordResult {
@@ -151,9 +151,11 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
         }
         const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience })
-        const made = deps.transactions.run(() => {
+        const made = deps.transactions.run((): boolean | 'duplicate' => {
           // Again inside the write: a migration started in another process since the check closes the type.
           if (deps.typeRetirement?.(companyId, def.name)) return false
+          // A second record with the same values in one of the type's `unique` keys is not made (an import skips it).
+          if (records.uniqueClash(def.name, null, fields)) return 'duplicate'
           records.upsert({
             id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience,
             title: title || def.label, summary: '', createdAt: at, updatedAt: at, removedAt: null,
@@ -163,6 +165,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           records.appendLedger(entry)
           return true
         })
+        if (made === 'duplicate') return { ok: false, reason: 'duplicate' }
         if (!made) return { ok: false, reason: 'type-retired' }
         tellAbout(fields, entry)
         return { ok: true, recordId: id, version: 1, created: true, changed: true, entry, problems }
@@ -209,14 +212,16 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           proposedBy: 'proposedBy' in actor && actor.kind === 'human' && actor.proposedBy === 'ai' ? 'ai' : null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
       }
-      const written = deps.transactions.run((): boolean | 'type-retired' => {
+      const written = deps.transactions.run((): boolean | 'type-retired' | 'duplicate' => {
         if (closedNow()) return 'type-retired'
+        if (records.uniqueClash(def.name, row.id, next)) return 'duplicate'
         if (!records.writeState({ recordId: row.id, state, fields: JSON.stringify(next), version: entry.version, updatedAt: at }, version)) return false
         records.appendLedger(entry)
         sideEffects()
         return true
       })
       if (written === 'type-retired') return { ok: false, reason: 'type-retired' }
+      if (written === 'duplicate') return { ok: false, reason: 'duplicate' }
       if (!written) return { ok: false, reason: 'stale' }
       tellAbout(next, entry)
       return { ok: true, recordId: row.id, version: entry.version, created: false, changed: true, entry, problems }
