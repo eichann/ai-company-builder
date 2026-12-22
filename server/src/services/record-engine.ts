@@ -51,7 +51,6 @@ export {
 } from './record-engine/refusals'
 export { linkLedgerValue } from './record-engine/links'
 export { mayAct, NOT_VIA } from './record-engine/act'
-export { writerOk } from './record-engine/type-rules'
 export { actorGone, credentialGone } from './record-engine/types'
 export { INVITE_ACTION, REMOVE_MEMBERS_ACTION, SHARE_ACTION } from './record-engine/share'
 export { MAKE_PRIVATE_ACTION, type MakePrivatePlan } from './record-engine/make-private'

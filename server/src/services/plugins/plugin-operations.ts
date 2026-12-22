@@ -201,7 +201,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         }
         const unmet = () => checks.unmetRules(member.companyId, plugin, {
           object: op.object, recordId, asked, written: translated.properties, by: actor, gives: f => effectiveFieldPolicy(plugin, plugin.mapping, operation, f) !== 'off',
-          writer: { member, actor, place },
+          author: { member, actor, place },
         })
         const refused = unmet()
         if (refused) return refused

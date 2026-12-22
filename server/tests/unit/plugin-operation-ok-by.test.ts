@@ -7,14 +7,17 @@ import { describe, expect, it } from 'vitest'
 import type { Member } from '../../src/services/access'
 import { createOperationChecks } from '../../src/services/plugin-operation-checks'
 import type { ActivePlugin } from '../../src/services/plugins/plugins'
+import { authorOks, type WriteAuthor } from '../../src/services/record-engine/external-writer'
 
 type Asked = { writerOks?: (by: string) => boolean; roleLabel?: (role: string) => string | null }
+type Handed = Asked & { type: string; recordId: string | null; author?: WriteAuthor }
 
 function world() {
   const asked: Asked[] = []
   const checks = createOperationChecks({
     managedFolders: () => [],
-    writer: { unmetRules: (_c: string, w: Asked) => { asked.push(w); return null } },
+    // The outside writer's own reading of the one writing (as external-writer.ts `unmetRules` does).
+    writer: { unmetRules: (_c: string, w: Handed) => { asked.push({ roleLabel: w.roleLabel, writerOks: w.writerOks ?? (w.author && authorOks(w.type, w.recordId, w.author)) }); return null } },
   } as never)
   // u-delegate stands in for the absent manager: holds the role for the operation's `who`, never for the manager's own OK.
   checks.useRoles((_c, pluginId, recordId, role, userId, direct) => pluginId === 'p' && recordId === 'deal-1' && role === 'sales_manager'
@@ -27,7 +30,7 @@ function world() {
   } as unknown as ActivePlugin
   const write = (member: Member, actor: { kind: 'human' | 'ai'; via?: { plugin: string; version: string } }) => {
     asked.length = 0
-    checks.unmetRules('co', plugin, { object: 'deal', recordId: 'deal-1', asked: {}, written: {}, by: actor, writer: { member, actor, place: '営業部' } })
+    checks.unmetRules('co', plugin, { object: 'deal', recordId: 'deal-1', asked: {}, written: {}, by: actor, author: { member, actor, place: '営業部' } })
     return asked[0]
   }
   return { write }

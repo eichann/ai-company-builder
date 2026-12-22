@@ -233,7 +233,7 @@ export function createOperationApprovals(
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
         const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', true))
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
-        const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, writer: () => approverWrites(place) }, payload.accountId)
+        const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place) }, payload.accountId)
         if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
         // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
         if (!sent.ok && aiStopped()) return aiStoppedRefusal()
@@ -316,7 +316,7 @@ export function createOperationApprovals(
         const written = Object.fromEntries(payload.changes.map(c => [c.property, c.rawAfter]))
         const asked = Object.fromEntries(payload.changes.map(c => [c.field, c.after])) as Record<string, AcbValue>
         // Judged again with the record as it is now: nothing sent, and the request stays pending until the fields are there.
-        const unmet = () => checks.unmetRules(companyId, plugin, { object: link.object, recordId, asked, written, by: { kind: 'human' }, writer: approverWrites(place) })
+        const unmet = () => checks.unmetRules(companyId, plugin, { object: link.object, recordId, asked, written, by: { kind: 'human' }, author: approverWrites(place) })
         const refused = unmet()
         if (refused) return refused
         const row0 = records.newRow(member, actor, plugin, {
