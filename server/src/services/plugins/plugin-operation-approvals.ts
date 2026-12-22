@@ -7,12 +7,12 @@
  * values (never re-translated through the mapping).
  */
 import { approvalReasonProblem, type ApprovalFieldChange, type ApproverSpec, type PluginApprovalPayload } from '../../../shared/core/approvals'
-import { acbToExternal, approverFor, effectiveFieldPolicy, externalToAcb, moneyNotWholeYen, type AcbValue } from '../../../shared/core/plugins'
+import { acbToExternal, approverFor, closingFieldsOf, effectiveFieldPolicy, externalToAcb, moneyNotWholeYen, notAuto, type AcbValue } from '../../../shared/core/plugins'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../../shared/core/agent-stop'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { withNow, type Precheck } from './plugin-connector'
-import { closingFieldsOf, createPolicy, notAuto, placeOf, type OperationChecks } from '../plugin-operation-checks'
+import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
   conflict, isObj, isoOf, notActive, notFound, operationOff, rawOf, stripTitle,
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
