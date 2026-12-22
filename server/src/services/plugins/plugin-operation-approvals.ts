@@ -322,7 +322,7 @@ export function createOperationApprovals(
         const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true, sources: () => {
           // The meeting the request named (shown on the card), kept with the decision while the requester may still name it.
           const id = payload.basis?.meetingId
-          const m = typeof id === 'string' ? checks.sourceOf(member, id) : null
+          const m = typeof id === 'string' ? checks.sourceOf(member, recordId, id) : null
           return m ? [m] : []
         } })
         // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).

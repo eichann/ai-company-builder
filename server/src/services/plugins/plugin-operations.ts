@@ -154,7 +154,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const note = noted.note
       // The meeting it rests on (「元の会議」): kept with a decision (sending.ts), only while the actor reads it (asked when written).
       const basis = basisOf(b)
-      const sources = () => { const m = basis === null ? null : checks.sourceOf(member, basis); return m ? [m] : [] }
+      const sources = () => { const m = basis === null ? null : checks.sourceOf(member, recordId, basis); return m ? [m] : [] }
       const asked = b.fields as Record<string, AcbValue>
       const names = Object.keys(asked)
       // A move to or from a closing stage (won / lost) asks first even where the field is automatic.

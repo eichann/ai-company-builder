@@ -1715,6 +1715,7 @@ describe('the meeting a change rests on (「元の会議」) is kept with the de
   const materialsAt = (id: string) => JSON.parse((db.prepare('SELECT decision FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(CO, id, versionOf(id)) as Json).decision).materials
   // The meeting (as the minutes intake makes it) the member reads; narrowed in a test, put back after each.
   let meeting = ''
+  let writer: Json
   const source = () => meeting
   const narrow = (column: 'personal_owner', value: string | null) => db.prepare(`UPDATE records SET ${column} = ? WHERE company_id = ? AND id = ?`).run(value, CO, source())
   beforeAll(async () => {
@@ -1722,7 +1723,7 @@ describe('the meeting a change rests on (「元の会議」) is kept with the de
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
     const { systemClock, randomIds } = await import('../../src/adapters/system')
-    const writer = createServiceRecordWriter({
+    writer = createServiceRecordWriter({
       companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
       isMember: () => true, roleOf: () => 'member', notify: () => {},
     })
@@ -1760,15 +1761,56 @@ describe('the meeting a change rests on (「元の会議」) is kept with the de
     expect(materialsAt(id)).toEqual([])
   })
 
-  it('it is asked again when the entry is written: read no longer by then, not kept', async () => {
-    const id = await fresh('1000000002')
-    // While HubSpot is read, the source becomes the owner's alone.
-    arrival.on = (method, path) => { if (method === 'GET' && path.includes('/deals/1000000002')) { arrival.on = null; narrow('personal_owner', 'op-owner') } }
+  it('an owner demoted while it is sent: by the access they hold now', async () => {
+    const id = await fresh('1000000001')
+    // A meeting in a place nobody but owners / admins reads.
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('op-s-board', ?, '営業部/役員', 'folder', ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'op-r-board', 'op-s-board', 'everyone', NULL, 0, 0, ?)`).run(CO, ts())
+    const made = writer.create(CO, { type: 'meeting', title: '役員の打ち合わせ', folder: '営業部/役員', state: 'received', fields: {}, actor: { id: 'op-owner', kind: 'human', source: null } })
+    if (!made.ok) throw new Error(JSON.stringify(made))
+    const board = made.record.id as string
+    const kept = await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '役員会を受けて' }), basis: { meetingId: board } })
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: board, version: versionOf(board) }])
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; db.prepare("UPDATE memberships SET role = 'member' WHERE company_id = ? AND user_id = 'op-owner'").run(CO) } }
     try {
-      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '読む間に' }), basis: { meetingId: source() } })
-      expect(r.status, JSON.stringify(r.body)).toBe(200)
-    } finally { arrival.on = null }
+      const before = versionOf(id)
+      // Sent and written all the same (the answer is for whoever reads the deal now: no longer them).
+      await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '役員会をもう一度受けて' }), basis: { meetingId: board } })
+      expect(versionOf(id)).toBe(before + 1)
+    } finally {
+      arrival.answered = null
+      db.prepare("UPDATE memberships SET role = 'owner' WHERE company_id = ? AND user_id = 'op-owner'").run(CO)
+    }
     expect(materialsAt(id)).toEqual([])
+  })
+
+  it('it is asked again when the entry is written (after the send): read no longer, or no member any more, by then — not kept', async () => {
+    // Once it has been sent (the answer on its way back), the meeting becomes the owner's alone.
+    const id = await fresh('1000000002')
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; narrow('personal_owner', 'op-owner') } }
+    try {
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '送ったあとに' }), basis: { meetingId: source() } })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(r.body.data.operation.state).toBe('applied')
+    } finally { arrival.answered = null }
+    expect(materialsAt(id)).toEqual([])
+    narrow('personal_owner', null)
+    // The member is removed from the company while it is sent.
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'op-member') as Json
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; db.prepare('DELETE FROM memberships WHERE id = ?').run(row.id) } }
+    try {
+      const before = versionOf(id)
+      await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '外されたあとに' }), basis: { meetingId: source() } })
+      // Written all the same (it was sent), as its own entry.
+      expect(versionOf(id)).toBe(before + 1)
+    } finally {
+      arrival.answered = null
+      db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.user_id, row.company_id, row.role, row.created_at, row.updated_at)
+    }
+    const last = db.prepare('SELECT action, decision FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version DESC LIMIT 1').get(CO, id) as Json
+    expect(last.action).toBe('sample-sales.update_deal')
+    expect(JSON.parse(last.decision).materials).toEqual([])
   })
 })
 

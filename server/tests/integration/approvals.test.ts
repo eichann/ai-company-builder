@@ -495,8 +495,21 @@ describe('the meeting the request named (「元の会議」)', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(202)
     const approval = r.body.data.approval as Json
     expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).status).toBe(200)
-    const decision = JSON.parse((db.prepare('SELECT decision FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(CO, id, versionOf(id)) as Json).decision)
-    expect(decision.materials).toEqual([{ kind: 'record', id: meeting, version: versionOf(meeting) }])
+    const decisionNow = () => JSON.parse((db.prepare('SELECT decision FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(CO, id, versionOf(id)) as Json).decision)
+    expect(decisionNow().materials).toEqual([{ kind: 'record', id: meeting, version: versionOf(meeting) }])
+
+    // Asked again, the requester no longer reads the meeting by the time it is approved: approved without it.
+    const again = await call({
+      token: await tokenFor('ap-member'), method: 'POST', path: `/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`,
+      body: { expectedVersion: versionOf(id), fields: { amount: 1250000 }, note: '会議で予算が少し増えたため', basis: { meetingId: meeting, quote: '少し増やせます' } },
+    })
+    expect(again.status, JSON.stringify(again.body)).toBe(202)
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('ap-owner', CO, meeting)
+    try {
+      const second = again.body.data.approval as Json
+      expect((await person('ap-boss', 'POST', `/${second.id}/approve`, { hash: second.hash, reason: '妥当' })).status).toBe(200)
+      expect(decisionNow().materials).toEqual([])
+    } finally { db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, meeting) }
   })
 })
 

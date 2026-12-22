@@ -27,6 +27,7 @@ import { pluginAudience } from './plugins/plugin-audience'
 import type { ActivePlugin } from './plugins/plugins'
 import { recordReader } from './record-access'
 import { actorGone, mayAct, NOT_VIA } from './record-engine'
+import { evidenceToWrite } from './record-engine/evidence'
 import { CREATE_NOT_ALLOWED } from '../../shared/core/type-create'
 import { notInStep } from './not-in-step'
 import { RECORDS_DISABLED } from './records'
@@ -205,14 +206,21 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
   }
 
   /**
-   * The meeting a change rests on (「元の会議」, `basis.meetingId` as an approval request names it), as the
-   * ledger keeps it (a decision's material, at its version now) — only a meeting the member reads now, else null (a
-   * meeting is a record kept on the server, never a private folder's file: the link rule has nothing more to say). Asked
-   * again right before the entry is written.
+   * The meeting a change on `recordId` rests on (「元の会議」, `basis.meetingId` as an approval request names it), as
+   * the ledger keeps it (a decision's material, at its version now) — only a meeting the member may name as evidence of
+   * that record now (the one rule, record-engine/evidence.ts `evidenceToWrite`: they read it, and the record may reach
+   * it), else null. Asked again right before the entry is written.
    */
-  function sourceOf(member: Member, sourceId: string): DecisionMaterial | null {
-    const source = readable(member, sourceId)
-    if (!source || source.type !== MEETING_TYPE) return null
+  function sourceOf(member: Member, recordId: string, sourceId: string): DecisionMaterial | null {
+    // The membership as it is now (removed or demoted while the write was awaited: by what they hold now).
+    const role = deps.roleOf(member.companyId, member.userId)
+    const handle = companyData.forCompany(member.companyId)
+    const row = handle.records.byIds([recordId])[0]
+    if (role === null || !row) return null
+    const asNow = { ...member, role }
+    const scopes = handle.scopes.listWithRules()
+    const source = handle.records.byIds([sourceId])[0]
+    if (!source || source.removedAt !== null || source.type !== MEETING_TYPE || !evidenceToWrite(recordReader(asNow, scopes), scopes, handle.records, row).record(sourceId)) return null
     const version = companyData.forCompany(member.companyId).records.states([source.id])[0]?.version
     return version ? { kind: 'record', id: source.id, version } : null
   }
