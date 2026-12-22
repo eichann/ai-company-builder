@@ -2733,6 +2733,114 @@
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
+    },
+    {
+      "name": "runs.start",
+      "kind": "declared-action",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "step": { "type": "string" },
+          "requestId": { "type": "string" }
+        },
+        "required": ["recordId", "step", "requestId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ step, pin }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "pin": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "fingerprint": { "type": "string" },
+                  "pluginId": { "type": "string" },
+                  "source": { "type": "string" },
+                  "version": { "type": "string" }
+                },
+                "required": ["fingerprint", "pluginId", "source", "version"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "fingerprint": { "type": "string" },
+                  "skill": { "type": "string" },
+                  "source": { "type": "string" }
+                },
+                "required": ["fingerprint", "skill", "source"]
+              }
+            ]
+          },
+          "step": {
+            "type": "object",
+            "properties": {
+              "connectorRoles": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "deliverableFolder": { "type": "string" },
+              "label": { "type": "string" },
+              "name": { "type": "string" },
+              "procedure": { "type": "string" }
+            },
+            "required": ["connectorRoles", "label", "name", "procedure"]
+          }
+        },
+        "required": ["pin", "step"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "runs.list",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ runs }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "conversationId": { "type": "string" },
+                "step": { "type": "string" }
+              },
+              "required": ["conversationId", "step"]
+            }
+          }
+        },
+        "required": ["runs"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   ]
 }

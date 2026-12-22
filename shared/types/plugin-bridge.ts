@@ -36,11 +36,17 @@ export const PLUGIN_BRIDGE_V2_OPS = ['records.count', 'records.sum', 'people.nam
 /** Bridge 3's new op: run one of the plugin's 業務の関数. */
 export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
 /**
- * Bridge 4's new ops: what is linked to a record (headings), who is looking, how a record's approval requests stand. The
- * app relays a server op unread and shows a screen of any bridge version (client/shared/plugin-bridge-ops.ts,
- * plugin-screens.test.ts), so these need no new app; the run's ops take bridge 5.
+ * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
+ * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`);
+ * what is linked to a record (headings), who is looking, how a record's approval requests stand (server ops the app
+ * relays unread).
  */
-export const PLUGIN_BRIDGE_V4_OPS = ['records.linked', 'me.person', 'approvals.status'] as const
+export const PLUGIN_BRIDGE_V4_OPS = ['records.linked', 'me.person', 'approvals.status', 'runs.start', 'runs.list'] as const
+/**
+ * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen
+ * itself; an older one would pass the server's answer to the screen as it is (the door refuses runs to such a screen).
+ */
+export const RUNS_NEED_UI_APP = 2
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]

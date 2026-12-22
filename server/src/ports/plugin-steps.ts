@@ -37,6 +37,8 @@ export interface PluginStepRepository {
   setStepSkill(pluginId: string, step: string, skill: string | null, at: string, by: string): void
   /** The step a member's consultation was started from (a `start: person` step), or null. */
   consultationStep(userId: string, conversationId: string): { recordId: string; pluginId: string; step: string } | null
+  /** A member's consultations bound to a plugin's steps on a record, newest first (at most `limit`). */
+  consultationsOn(userId: string, recordId: string, pluginId: string, limit: number): Array<{ conversationId: string; step: string }>
   /** Bind a member's consultation to a step for good: false when it is bound already (nothing changed). */
   bindConsultation(row: { userId: string; conversationId: string; recordId: string; pluginId: string; step: string; at: string }): boolean
   /** The company's settings of a plugin's steps: step → setting (steps never set are absent). */
