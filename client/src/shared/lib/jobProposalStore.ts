@@ -1,5 +1,5 @@
 // ACB foundation (chat's job proposal card and jobs' 「出した案」): what the server last answered for each candidate, so a
-// 「取り下げる」 pressed in 「定期の仕事」 updates a card open in the chat. It cannot live in either feature (features never import
+// 「取り下げる」 pressed in 「自動の仕事」 updates a card open in the chat. It cannot live in either feature (features never import
 // each other). Read through useSyncExternalStore: the first subscriber starts the load (no effect), every card showing the
 // same candidate sees the same answer, and a read never overwrites a newer act of the member. **Never a cache across showings**: the entry is dropped when its last card goes, so a
 // reopened conversation reads the server again (an approval or return since, a candidate withheld since); a failed load is

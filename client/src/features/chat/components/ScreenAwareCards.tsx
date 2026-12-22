@@ -18,7 +18,7 @@ export function ApprovalCardView({ card }: { card: ApprovalCardRef }) {
   return <ApprovalCard card={card} onOpenLarge={canOpenRecord ? () => void runCommand('record.open', { recordId: card.approvalId }) : undefined} />
 }
 
-/** The same for a 「定期の仕事の案」 card: a tab of its own (a candidate is not a record). */
+/** The same for a 「自動の仕事の案」 card: a tab of its own (a candidate is not a record). */
 export function JobProposalCardView({ card }: { card: JobProposalCardRef }) {
   const canOpen = useCommandAvailable('jobProposal.open')
   return <JobProposalCard card={card} onOpenLarge={canOpen ? () => void runCommand('jobProposal.open', { companyId: card.companyId, candidateId: card.candidateId }) : undefined} />

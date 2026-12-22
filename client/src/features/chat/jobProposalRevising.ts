@@ -1,4 +1,4 @@
-// A change sent from a 「定期の仕事の案」 card (「その場で直す」), kept per candidate — not per card — so every card showing it (the
+// A change sent from a 「自動の仕事の案」 card (「その場で直す」), kept per candidate — not per card — so every card showing it (the
 // chat's and the ［大きく開く］ tab's) waits while it is checked, and a read after an answer that never came compares the
 // candidate with exactly what was sent (Codex review of UX 段3 #13). Memory only.
 import type { JobCandidateInput } from '../../../../shared/core/job-proposals'

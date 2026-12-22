@@ -45,13 +45,13 @@ test('a known count is shown as it is (a known 0 too)', async ({ page }) => {
   expectNoPageErrors(state)
 })
 
-test('the site\'s window not open on this PC: ［任せる］ cannot be pressed, the reason is said, 「開いてログイン」 opens it', async ({ page }) => {
+test('the site\'s window not open on this PC: ［任せる］ cannot be pressed, the reason is said, 「開いてログインする」 opens it', async ({ page }) => {
   const state = await openPreview(page, 'browser-plan-card', q({ ready: 'no-window' }))
   const card = page.getByRole('group', { name: '承認のお願い（ブラウザ操作）' })
   await expect(card.getByRole('button', { name: '任せる' })).toBeDisabled()
   await expect(card).toContainText('このパソコンではLステップの窓が開いていません。開いてログインしてから任せてください。')
   await shot(page, `draft-no-window-${process.env.THEME ?? 'light'}`)
-  await card.getByRole('button', { name: '開いてログイン' }).click()
+  await card.getByRole('button', { name: '開いてログインする' }).click()
   await expect(page.locator('#sent')).toHaveText(JSON.stringify({ open: 'manager.linestep.net' }))
   expectNoPageErrors(state)
 })
@@ -60,7 +60,7 @@ test('logged out or another account: ［任せる］ stays off with the reason; 
   const state = await openPreview(page, 'browser-plan-card', q({ ready: 'not-logged-in' }))
   const card = page.getByRole('group', { name: '承認のお願い（ブラウザ操作）' })
   await expect(card.getByRole('button', { name: '任せる' })).toBeDisabled()
-  await expect(card.getByRole('button', { name: '開いてログイン' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '開いてログインする' })).toHaveCount(0)
   await expect(card).toContainText('計画と同じアカウントにログインしていることを確かめられませんでした')
   await card.getByRole('button', { name: 'やめる' }).click()
   await expect(card).toContainText('やめました。サイトには何も送っていません。')

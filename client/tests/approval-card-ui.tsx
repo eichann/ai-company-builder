@@ -174,10 +174,10 @@ function Preview() {
     },
   })
   const ref: ApprovalCardRef = { id: 'card-1', companyId: 'co-preview', conversationId: 'conv-1', approvalId: view.id, origin: approver ? 'shown' : 'requested', at: '2026-11-05T06:41:00.000Z' }
-  // `?card=job`: a 「定期の仕事の案」 card instead (the same unknown-answer handling).
+  // `?card=job`: a 「自動の仕事の案」 card instead (the same unknown-answer handling).
   const jobRef = { id: 'jp-card-1', companyId: 'co-preview', conversationId: 'conv-1', candidateId: JOB_CANDIDATE_ID, at: '2026-11-20T01:30:00.000Z' }
   const parts = (params.get('card') === 'job'
-    ? [{ type: 'text', text: '定期の仕事の案を作りました。' }, { type: JOB_PROPOSAL_PART_TYPE, id: 'job-proposal-card-1', data: jobRef }]
+    ? [{ type: 'text', text: '自動の仕事の案を作りました。' }, { type: JOB_PROPOSAL_PART_TYPE, id: 'job-proposal-card-1', data: jobRef }]
     : [{ type: 'text', text: '承認のお願いを出しました。' }, { type: APPROVAL_PART_TYPE, id: 'approval-card-1', data: ref },
       // `&twice=1`: the same request shown by a second card (the AI showed it again).
       ...(params.get('twice') === '1' ? [{ type: APPROVAL_PART_TYPE, id: 'approval-card-2', data: { ...ref, id: 'card-2' } }] : [])]) as UIMessage['parts']

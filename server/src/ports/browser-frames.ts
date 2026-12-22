@@ -3,6 +3,8 @@
  * company handle (`CompanyData`) — every method limited to that company. The rules (which move is allowed when) are
  * services/browser-frames.ts alone; the table's CHECKs and triggers (db/schema/browser-frames.ts) are the second layer.
  */
+import type { BrowserTrialResult } from '../../shared/core/browser-trial'
+
 export type FrameRunState = 'waiting' | 'open' | 'locked' | 'ended'
 export type FrameWriteState = 'permitted' | 'done' | 'verified' | 'not_sent' | 'unknown' | 'refused'
 
@@ -120,7 +122,21 @@ export interface FramePressRow {
   usedWrite: number | null
 }
 
+/** A run under test's result as kept (shared/core/browser-trial.ts). */
+export type FrameTrialResultRow = BrowserTrialResult
+
 export interface BrowserFrameRepository {
+  /** Put a run under test (only in its start's transaction: the trigger). */
+  insertTrial(runId: string, createdAt: string): void
+  /** Whether the run is under test. */
+  isTrial(runId: string): boolean
+  /** The run under test's result, or null while it has none. */
+  trialResult(runId: string): FrameTrialResultRow | null
+  /** Keep its result (once: false when one is there already). */
+  insertTrialResult(row: FrameTrialResultRow): boolean
+  /** The latest results for a Skill (by its path), newest first; `userId`: only that member's. */
+  trialResults(skill: string, userId: string | null, limit: number): FrameTrialResultRow[]
+
   run(runId: string): FrameRunRow | null
   /** The run not ended on this domain, if any (at most one: a unique index). */
   liveRunOn(host: string): FrameRunRow | null

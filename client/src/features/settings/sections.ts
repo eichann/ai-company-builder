@@ -1,13 +1,14 @@
 // The settings' sections, ordered by what the member wants to do (UX stage 3, item 19, owner 案A):
 // AI / つないでいるサービス / 知らせ / ファイルと同期, with the rarely needed ones folded under 詳しい設定.
 // Pure data: today's panel and a later frame (段5: a destination with tabs) read the same list.
+import { AUTOMATION_NAMES } from '../../../shared/thing-words'
 
 export type SettingsSectionId =
   | 'records' | 'mine' | 'jobs' | 'input'
   | 'tools' | 'google' | 'slack' | 'browser' | 'ownkeys' | 'cloud'
   | 'absences'
   | 'sync' | 'autosync'
-  | 'gitignore' | 'envkeys' | 'aienv'
+  | 'gitignore' | 'envkeys' | 'aienv' | 'browsertools'
 
 export type SettingsGroupId = 'screen' | 'ai' | 'services' | 'notices' | 'files' | 'advanced'
 
@@ -35,7 +36,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
   ] },
   { id: 'ai', label: 'AI', items: [
     { id: 'mine', label: 'AI に任せること' },
-    { id: 'jobs', label: '定期の仕事' },
+    { id: 'jobs', label: AUTOMATION_NAMES.mine },
     { id: 'input', label: '入力（音声・候補）' },
   ] },
   { id: 'services', label: 'つないでいるサービス', items: [
@@ -57,6 +58,8 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     { id: 'gitignore', label: '同期しないファイル', needs: 'sharedFolder' },
     { id: 'envkeys', label: 'API キー・環境変数（この PC）' },
     { id: 'aienv', label: 'AIに渡す環境変数' },
+    // 「係の道具」 is for people testing how the AI is told its tools (automation words memo §6-3): out of 「ブラウザ操作」.
+    { id: 'browsertools', label: 'ブラウザ操作の道具（開発者向け）', needs: 'browserSites' },
   ] },
 ]
 

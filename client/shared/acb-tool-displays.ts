@@ -141,6 +141,8 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('records_propose_share')]: say('部署に出す案をカードにしました', '部署に出す案を用意しています', '部署に出す案を {n} 件カードにしました'),
   [records('records_propose_ask')]: say('頼む案をカードにしました', '頼む案を用意しています', '頼む案を {n} 件カードにしました'),
   [records('records_propose_hand')]: say('渡す案をカードにしました', '渡す案を用意しています', '渡す案を {n} 件カードにしました'),
+  [records('records_made_documents')]: say('手順が作った文書を読みました', '手順が作った文書を読んでいます', '手順が作った文書を {n} 回読みました'),
+  [records('records_propose_paragraph')]: say('段落の書き換え案をカードにしました', '段落の書き換え案を用意しています', '段落の書き換え案を {n} 件カードにしました'),
   [records('works_propose')]: say('任せる案をカードにしました', '任せる案を用意しています', '任せる案を {n} 件カードにしました'),
   [records('nudge_text_draft')]: say('ひとことの案をカードにしました', 'ひとことの案を用意しています', 'ひとことの案を {n} 件カードにしました'),
   [records('nudge_propose')]: say('知らせる案をカードにしました', '知らせる案を用意しています', '知らせる案を {n} 件カードにしました'),
@@ -159,8 +161,8 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('mail_draft_update')]: say('メールの下書きを直しました', 'メールの下書きを直しています', 'メールの下書きを {n} 回直しました', mailDetail),
   [records('approvals_list')]: say('承認のお願いを見ました', '承認のお願いを見ています', '承認のお願いを {n} 回見ました'),
   [records('approvals_show')]: say('承認のお願いを出しました', '承認のお願いを出しています', '承認のお願いを {n} 件出しました'),
-  [records('job_proposal_places')]: say('定期の仕事に使えるフォルダを調べました', '定期の仕事に使えるフォルダを調べています', '定期の仕事に使えるフォルダを {n} 回調べました'),
-  [records('job_proposal_create')]: say('定期の仕事の案を作りました（まだ出していません）', '定期の仕事の案を作っています', '定期の仕事の案を {n} 件作りました（まだ出していません）'),
+  [records('job_proposal_places')]: say('自動の仕事に使えるフォルダを調べました', '自動の仕事に使えるフォルダを調べています', '自動の仕事に使えるフォルダを {n} 回調べました'),
+  [records('job_proposal_create')]: say('自動の仕事の案を作りました（まだ出していません）', '自動の仕事の案を作っています', '自動の仕事の案を {n} 件作りました（まだ出していません）'),
   // Connector providers on the same server (records/tool-providers.ts).
   // While running, the member is told where to choose (owner FB 2026-11-14): the Picker is in their browser.
   [records('drive_pick_folder')]: say('Google Drive の置き場所を選んでもらいました', 'ブラウザで Google Drive の置き場所を選んでください（開いた画面で選びます）', 'Google Drive の置き場所を {n} 回選んでもらいました'),
@@ -176,7 +178,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('inbox_judge')]: say('来た連絡の判断を残しました', '来た連絡の判断を残しています', '来た連絡の判断を {n} 件残しました', input => JUDGEMENT_WORDS[String(input.outcome)]),
   // Counts only: the notes may quote the member's reply.
   // A scheduled job's run hands back its one やること's title (job-report-tool.ts).
-  [records('job_report')]: say('定期の仕事の結果を渡しました', '定期の仕事の結果を渡しています', '定期の仕事の結果を {n} 回渡しました'),
+  [records('job_report')]: say('自動の仕事の結果を渡しました', '自動の仕事の結果を渡しています', '自動の仕事の結果を {n} 回渡しました'),
   [records('job_step')]: say('会議のまとめを残しました', '会議のまとめを残しています', '会議のまとめを {n} 件残しました'),
   // A set watch's run folder (set-watch-tools.ts): no detail (the folder's name holds a customer's).
   [records('proposal_folder')]: say('この実行のフォルダを作りました', 'この実行のフォルダを作っています', 'この実行のフォルダを {n} 回作りました'),

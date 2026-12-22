@@ -64,6 +64,7 @@ import { acbToExternal, effectiveFieldPolicy, externalToAcb, notAuto, type AcbVa
 import { unsettledWrite } from '../../../shared/core/send-outcome'
 import type { SimilarRecords } from '../../../shared/types/approvals'
 import type { PluginOperationRow } from '../../ports/plugins'
+import { OUTSIDE_FALLBACK } from '../../../shared/core/outside-words'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { createOperationApprovals } from './plugin-operation-approvals'
@@ -84,6 +85,12 @@ export {
   CREATE_SEARCH_DELAY_MS, CREATE_UNDO_LABEL, UNDO_LABEL,
   type OperationActor, type OperationView, type PluginOperationDeps,
 } from './plugin-operation-common'
+
+/**
+ * How many of a record's operations are read for a reader (the newest): the reader is told of fewer (`records.history`
+ * keeps 50 after leaving out what they may not see, so what is hidden does not take a place).
+ */
+export const OPERATIONS_ON_RECORD_MAX = 1000
 
 export function createPluginOperationService(deps: PluginOperationDeps) {
   const { companyData, clock, plugins, importer } = deps
@@ -256,6 +263,18 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
     async get(member: Member, pluginId: string, operationId: string): Promise<Outcome<{ operation: OperationView }>> {
       const op = await opFor(member, pluginId, operationId)
       return op ? ok({ operation: view(member.companyId, op) }) : opNotFound()
+    },
+
+    /**
+     * The plugin's writes to the outside system on a record the member reads now (newest first, at most
+     * `OPERATIONS_ON_RECORD_MAX`), and the outside system's display name. No await: read and checked at once.
+     */
+    operationsOn(member: Member, pluginId: string, recordId: string): Outcome<{ operations: PluginOperationRow[]; outside: string }> {
+      if (!checks.readable(member, recordId)) return opNotFound()
+      return ok({
+        operations: companyData.forCompany(member.companyId).plugins.operationsOn(pluginId, recordId, OPERATIONS_ON_RECORD_MAX),
+        outside: plugins.outsideLabel(member.companyId, pluginId) ?? OUTSIDE_FALLBACK,
+      })
     },
 
 

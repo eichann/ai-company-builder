@@ -1,5 +1,5 @@
 /**
- * A member proposes a time job from the AI chat (「AIへの相談」から定期の仕事, `.claude/rules/jobs.md` "Member proposals").
+ * A member proposes a time job from the AI chat (「AIへの相談」から自動の仕事, `.claude/rules/jobs.md` "Member proposals").
  * Rules: services/job-proposals.ts (approval: services/jobs.ts).
  *
  * The member's AI — mounted at /api/records-ai/job-proposals-ai (a record token; any token bound to an execution run is refused
