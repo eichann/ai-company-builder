@@ -1287,9 +1287,9 @@ export function createJobService(deps: JobServiceDeps) {
         // A pause the server made because of the person who ran it (they left, lost their rights) ends with the next person,
         // checked just above as the approval checks them; a pause an owner, an admin or the person made stays.
         const liftsPause = handedOver && job.state === 'paused' && JOB_SYSTEM_PAUSE_REASONS.includes(job.pausedReason as JobPauseReason)
-        const state: JobState = job.state === 'draft' || liftsPause ? 'active' : job.state
-        handle.jobs.approve(id, row.version, row.fingerprint, by, now, state)
-        if (liftsPause) handle.jobs.setState(id, 'active', null, by, now)
+        handle.jobs.approve(id, row.version, row.fingerprint, by, now, job.state === 'draft' ? 'active' : job.state)
+        if (liftsPause) handle.jobs.resume(id, { pausedReason: job.pausedReason, pausedBy: job.pausedBy, pausedAt: job.pausedAt, approvedVersion: row.version }, 'active', now)
+        const state = (handle.jobs.find(id) as JobRow).state
         // What still waits for the person before is never theirs to run any more: held now, rather than left to expire and
         // tell them (and whoever chose them) that it did not run.
         if (handedOver) deps.occurrenceHolds?.holdDue(companyId, id, 'JOB_VERSION_CHANGED')
