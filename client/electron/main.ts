@@ -118,6 +118,7 @@ import { createDecideWatch } from './features/inbox/decide-watch'
 import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
+import { createAiWriteKeeper } from './features/backups/ai-write-keeper'
 import { registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
@@ -1627,6 +1628,7 @@ app.whenReady().then(async () => {
       driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
       paragraphRewrites,
       recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
+      aiWriteKeeper: createAiWriteKeeper({ paths: allowedRoots }),
       apiKey: apiKey.read,
       claudeCli,
       // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).
