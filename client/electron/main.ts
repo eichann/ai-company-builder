@@ -869,7 +869,7 @@ const pluginBridgeDeps = {
 }
 registerPluginBridgeIpc(ipc, pluginBridgeDeps)
 // The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
-const screenPluginBridge = createPluginBridgeApi(pluginBridgeDeps)
+const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutMs: 5_000 })
 // The four slots' screens (A6): only verified packages the company lists now.
 registerPluginScreensIpc(ipc, {
   listed: async companyId => (agentControl.policy.get(companyId) ?? await agentControl.policy.refresh(companyId, { timeoutMs: 5_000 }))?.plugins ?? null,

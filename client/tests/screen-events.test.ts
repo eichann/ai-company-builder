@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url'
 import { z } from 'zod'
 import { fieldsOfRecordAnswer, markFor, readConsultEventsArgs, readMarkInput, readScreenEvent, type ScreenEvent } from '../shared/screen-events'
 import { SCREEN_EVENTS_KEPT, screenEventArrived, screenEventsAfter, screenGone, screenSaid } from '../src/shared/lib/screenContext'
-import { SCREEN_MARK_TOOL, withScreenMarkTool } from '../electron/records/screen-mark'
+import { SCREEN_MARK_TOOL, SCREEN_MARKS_PER_TURN, withScreenMarkTool } from '../electron/records/screen-mark'
 import { buildChatRequestBody, type ChatRequestSources } from '../src/features/chat/chatRequestBody'
 import type { RecordTools } from '../electron/records/tools'
 
@@ -55,6 +55,8 @@ test('the mark tool emits only a decided mark, as a fixed answer; every other to
   assert.equal(await tools.execute(SCREEN_MARK_TOOL, { recordId: DEAL, fields: ['amount'], mark: 'look' }), '画面に印を出しました。')
   assert.match(await tools.execute(SCREEN_MARK_TOOL, { recordId: OTHER, fields: [], mark: 'look' }), /error/)
   assert.deepEqual(emitted, [event()])
+  for (let i = 0; i < SCREEN_MARKS_PER_TURN + 2; i++) await tools.execute(SCREEN_MARK_TOOL, { recordId: DEAL, fields: ['amount'], mark: 'look' })
+  assert.equal(emitted.length, SCREEN_MARKS_PER_TURN)
   assert.ok(tools.specs.find(s => s.name === SCREEN_MARK_TOOL)!.schema instanceof z.ZodObject)
 })
 
@@ -69,7 +71,11 @@ test('a mark goes back only to the frame the message was sent with, while it is 
   assert.equal(screenEventArrived(a, 'c1', event(OTHER)), false)
   assert.equal(screenEventArrived(null, 'c1', event()), false)
   assert.deepEqual(screenEventsAfter(b, 0), [])
+  // Each frame numbers its own marks from 1.
+  assert.equal(screenEventArrived(b, 'c1', event(OTHER)), true)
+  assert.deepEqual(screenEventsAfter(b, 0).map(e => e.seq), [1])
   const [first] = screenEventsAfter(a, 0)
+  assert.equal(first.seq, 1)
   assert.equal(first.data.recordId, DEAL)
   assert.deepEqual(screenEventsAfter(a, first.seq), [])
   // Hidden: nothing arrives, nothing is read.
@@ -101,5 +107,5 @@ test('each request names the frame its say came from (none on an unattended step
   assert.deepEqual(buildChatRequestBody(sources).screenVia, { pluginId: 'sales', version: '1.0.0' })
   assert.equal(target.current, frame)
   const server = readFileSync(fileURLToPath(new URL('../electron/chat-server.ts', import.meta.url)), 'utf8')
-  assert.match(server, /const markSaid = screenText && records && companyId && config\.pluginRecordRead && !requestedPluginStep && requestedStep === undefined/)
+  assert.match(server, /const markSaid = screenText && records && companyId && config\.pluginRecordRead && !requestedPluginStep && requestedStep === undefined\n\s*&& 'area' in stepLookup && !stepLookup\.area\n/)
 })

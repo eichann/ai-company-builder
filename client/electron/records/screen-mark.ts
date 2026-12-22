@@ -10,6 +10,8 @@ import { recordToolDisplay } from '../../shared/acb-tool-displays'
 import type { RecordToolDescriptor, RecordTools } from './tools'
 
 export const SCREEN_MARK_TOOL = 'screen_mark'
+/** The most marks one reply puts on the screen (what the AI could carry in where and how often it marks stays small). */
+export const SCREEN_MARKS_PER_TURN = 5
 
 export const SCREEN_MARK_INSTRUCTIONS = '\n\n【画面に印を出す】メンバーが業務の画面を開いています。答えの中で画面の特定の欄を見てほしい時は、screen_mark で印を出せます（recordId・fields は画面が伝えた記録と欄の名前、mark は look＝見てほしい・check＝確かめてほしい・changed＝変えた）。印に文は付けられません。説明は答えの文に書いてください。'
 
@@ -38,13 +40,16 @@ export function withScreenMarkTool(records: RecordTools, turn: {
   consultId: string
   emit: (event: ScreenEvent) => void
 }): RecordTools {
+  let marks = 0
   return {
     ...records,
     specs: [...records.specs, SPEC],
     async execute(name, input) {
       if (name !== SCREEN_MARK_TOOL) return records.execute(name, input)
+      if (marks >= SCREEN_MARKS_PER_TURN) return JSON.stringify({ error: `1回の答えで出せる印は ${SCREEN_MARKS_PER_TURN} つまでです。` })
       const r = await markFor(input, turn.said, turn.member, turn.plugin)
       if (!r.ok) return JSON.stringify({ error: r.why })
+      marks++
       turn.emit({ kind: 'consult_show', consultId: turn.consultId, shape: MARKS_SHAPE, data: r.mark })
       return '画面に印を出しました。'
     },

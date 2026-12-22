@@ -889,8 +889,9 @@ export async function startChatServer(config: ChatServerConfig) {
     // member's message only (never an unattended step's turn, whatever the request says).
     const screenText = records && !aiTurnStep ? await screenContextText(requestedScreen, id => records.readScreenRecord(id)) : null
     // The screen's marks (screen-events.ts): a tool for the member's own message about the screen on view only (never a
-    // step's run or its consultation), with the plugin's own read asked of the server before a mark goes back.
+    // step's run or its consultation, first message or later — `stepLookup` knows the consultation's step), with the plugin's own read asked of the server before a mark goes back.
     const markSaid = screenText && records && companyId && config.pluginRecordRead && !requestedPluginStep && requestedStep === undefined
+      && 'area' in stepLookup && !stepLookup.area
       ? parseScreenContext(requestedScreen) : null
     const markVia = isPluginRef(requestedScreenVia) ? requestedScreenVia : null
     const turnRecords = records && markSaid?.ok && markVia && companyId && config.pluginRecordRead

@@ -25,9 +25,8 @@ export type ScreenNow = ScreenSaid & { frame: symbol }
 export const SCREEN_EVENTS_KEPT = 200
 
 const said = new Map<symbol, ScreenSaid & { seq: number }>()
-const events = new Map<symbol, Array<ScreenEvent & { seq: number }>>()
+const events = new Map<symbol, { next: number; list: Array<ScreenEvent & { seq: number }> }>()
 let seq = 0
-let eventSeq = 0
 
 /** A frame's newer say replaces its older one. */
 export function screenSaid(frame: symbol, entry: ScreenSaid): void {
@@ -60,9 +59,10 @@ export function screenEventArrived(frame: symbol | null, companyId: string | und
   const e = frame ? said.get(frame) : undefined
   if (!frame || !e || e.companyId !== companyId || !onViewNow(e)) return false
   if (event.data.recordId !== e.context.recordId && !e.context.selected.includes(event.data.recordId)) return false
-  const list = events.get(frame) ?? []
-  list.push({ ...event, seq: ++eventSeq })
-  events.set(frame, list.slice(-SCREEN_EVENTS_KEPT))
+  // Numbered per frame: a screen learns nothing from the numbers of another frame's marks.
+  const kept = events.get(frame) ?? { next: 0, list: [] }
+  kept.next++
+  events.set(frame, { next: kept.next, list: [...kept.list, { ...event, seq: kept.next }].slice(-SCREEN_EVENTS_KEPT) })
   return true
 }
 
@@ -70,5 +70,5 @@ export function screenEventArrived(frame: symbol | null, companyId: string | und
 export function screenEventsAfter(frame: symbol, after: number): Array<ScreenEvent & { seq: number }> {
   const e = said.get(frame)
   if (!e || !onViewNow(e)) return []
-  return (events.get(frame) ?? []).filter(x => x.seq > after)
+  return (events.get(frame)?.list ?? []).filter(x => x.seq > after)
 }

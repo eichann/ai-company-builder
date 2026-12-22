@@ -46,7 +46,7 @@ export interface BridgeHostDeps {
   maxInFlight?: number
 }
 
-/** How soon a screen asks `consult.events` again (the kit's acb.consult.watch follows the answer). */
+/** How soon a screen asks `consult.events` again (a screen's watcher follows the answer). */
 export const CONSULT_EVENTS_RETRY_MS = 2000
 
 export function createBridgeHost(deps: BridgeHostDeps) {
