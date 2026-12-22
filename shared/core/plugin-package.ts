@@ -87,6 +87,9 @@ export function validatePluginPackage(input: {
           if (roleOfWho(w) !== null && !declaredRole(manifest, w)) errors.push(`型「${tname}」の操作「${aname}」の who「${w}」は、このプラグインの roles にない役割です`)
         }
       }
+      for (const w of t.createWho ?? []) {
+        if (roleOfWho(w) !== null && !declaredRole(manifest, w)) errors.push(`型「${tname}」の create_who「${w}」は、このプラグインの roles にない役割です`)
+      }
       for (const [rname, r] of Object.entries(t.rules ?? {})) {
         if (r.okBy?.startsWith('role:') && !declaredRole(manifest, r.okBy)) errors.push(`型「${tname}」の決まり「${rname}」の ok_by「${r.okBy}」は、このプラグインの roles にない役割です`)
       }

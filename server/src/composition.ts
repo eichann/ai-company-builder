@@ -145,6 +145,7 @@ import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
 import { logError, logId, logWarn, safeLog } from './lib/error-log'
+import { reportUniqueOverlaps } from './lib/unique-key-overlaps'
 import { sqliteWorks } from './adapters/sqlite/works'
 import { WORK_CLOUD_RUN_STEP } from '../shared/core/ai-runs'
 import { createWorkService } from './services/works'
@@ -1481,6 +1482,17 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     }),
     accounts: shared.accounts,
     repoStore,
+    // At start: every company's `unique` keys made again from the records' values (an older server, which does not keep
+    // them, may have run). Never stops the server: records sharing a key are said to the operator (ids and counts only).
+    uniqueKeysAtStart: () => {
+      for (const id of repos.companies.allIds()) {
+        try {
+          shared.transactions.run(() => reportUniqueOverlaps(id, shared.companyData.forCompany(id).records.rebuildUniqueKeys()))
+        } catch (error: unknown) {
+          logError('records', 'unique keys of a company could not be made again at start', error)
+        }
+      }
+    },
   }
 }
 

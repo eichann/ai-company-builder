@@ -49,7 +49,7 @@ import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'left-out-choice'
+  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -148,6 +148,18 @@ export function typeNameMatch(message: string, manifestText: string): string {
 }
 
 export function ruleFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
+  return [...typeRuleFindings(manifest, types), ...createAndUniqueFindings(types)]
+}
+
+/** What `unique` does, said once per key (shared/core/type-create.ts); a `create_who` role is the package check's. */
+function createAndUniqueFindings(types: Record<string, TypeDefinition>): Finding[] {
+  return Object.entries(types).flatMap(([name, t]) => Object.entries(t.unique ?? {}).map(([key, k]): Finding => ({
+    rule: 'unique', severity: 'info', where: `types/${name}.md: unique.${key}`,
+    message: `${k.fields.map(f => `「${t.fields[f].label}」`).join('×')}が同じ記録は、サーバーが1つだけにします（画面・AI・取り込みのどれからでも。取り込みでは2つ目を飛ばします）。どれかが空の記録は数えません`,
+  })))
+}
+
+function typeRuleFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
   return Object.entries(types).filter(([, t]) => t.rules).flatMap(([name, t]): Finding[] => {
     const where = `types/${name}.md: rules`
     return [

@@ -52,6 +52,17 @@ test('package: the core validator refuses a broken declaration', () => {
   assert.equal(r.manifest, null)
 })
 
+test('create_who と unique: 宣言のない役割は package で止め、同じ物は1つだけは info で言う', () => {
+  const at = (lines: string) => variant({ 'types/deal.md': [['actions:\n', `${lines}actions:\n`]] })
+  const undeclared = at('create_who: [role:nobody]\n')
+  assert.match(errors(undeclared.findings, 'package').map(f => f.message).join('\n'), /create_who「role:nobody」は、このプラグインの roles にない役割です/)
+  const ok = at('create_who: [role:sales_manager, ai]\nunique:\n  one_purpose: { fields: [purpose, next_step] }\n')
+  assert.deepEqual(ok.findings.filter(f => f.severity === 'error'), [])
+  assert.deepEqual(ok.findings.filter(f => f.rule === 'unique').map(f => [f.severity, f.where]), [['info', 'types/deal.md: unique.one_purpose']])
+  // A key on a field that is not the server's, or of a kind not compared by value, is the type check's refusal.
+  assert.ok(errors(at('unique:\n  by_title: { fields: [title] }\n').findings, 'package').length > 0)
+})
+
 test('package: a mapping that writes a non-money field into the outside amount the money field reads', () => {
   const r = variant({
     'mapping.yaml': [

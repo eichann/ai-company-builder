@@ -5,6 +5,7 @@
  */
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
+import { findPrivateScope } from '../../../shared/core/permissions'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
@@ -18,7 +19,7 @@ import { bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SE
 import type { ActorInput } from './types'
 import { NOTE_MAX } from '../../../shared/core/record-values'
 import { provenance } from './values'
-import { followLinkName, followWords, NAMED_PERSON_CANNOT_READ, PLACE_NOT_FOR_TYPE, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
+import { followLinkName, followWords, NAMED_PERSON_CANNOT_READ, PLACE_NOT_FOR_TYPE, placeWithin, PRIVATE_NOT_FOR_TYPE, WIDER_THAN_BUNDLE } from './bundle-place'
 import { linksNeedAudience } from './audience'
 import { placeOfRow } from './service-writer'
 import { listLedgerValue } from './members'
@@ -128,6 +129,11 @@ export function recordLinking(ctx: EngineContext) {
           // A business plugin's record is never owner-only (other records take their readers from it).
           if (!placed && 'personalOwner' in from && records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')) {
             return bad(PLACE_NOT_FOR_TYPE.error, PLACE_NOT_FOR_TYPE.code)
+          }
+          // Nor in a private folder (`PRIVATE_NOT_FOR_TYPE`): narrowed into one, it is refused the same.
+          if (!placed && 'folder' in from && from.folder && findPrivateScope(scopes, from.folder)
+            && records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')) {
+            return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
           }
           if (!placed && 'personalOwner' in from) narrowTo = { folder: null, personalOwner: from.personalOwner }
           else if (!placed && 'folder' in from) narrowTo = { folder: from.folder ?? null, personalOwner: null }

@@ -93,7 +93,7 @@ describe('the operator\'s count of records a version\'s rules would not let be',
     expect((await run(w.path, join(w.home, 'nothing@0.1.0'))).code).toBe(1)
     const plain = join(w.home, 'plain', 'sample-sales@0.1.0')
     cpSync(join(PLUGIN_FIXTURES, 'sample-sales'), plain, { recursive: true })
-    expect(await run(w.path, plain)).toEqual({ code: 0, out: ['No type of this package has rules.'] })
+    expect(await run(w.path, plain)).toEqual({ code: 0, out: ['No type of this package has rules or unique keys.'] })
     // A package with a problem is not quoted: its words may be anyone's.
     const type = join(plain, 'types', 'deal.md')
     writeFileSync(type, readFileSync(type, 'utf8').replace('states: [open', 'rules:\n  r: { when: { confidence: a }, need: { next_step: { filled: true } }, say: !社外秘の言葉 }\nstates: [open'))

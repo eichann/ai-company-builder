@@ -72,6 +72,19 @@ export const recordSchema = `
       updated_at TEXT NOT NULL,
       PRIMARY KEY (company_id, record_id)
     );
+    -- A type's \`unique\` keys (shared/core/type-create.ts): a row per record and key it has values for. Written only
+    -- with record_state, in its transaction (adapters/sqlite/record-unique-keys.ts), which refuses a second live record
+    -- taking one; made again from the values at start, so a server that does not know the table (an older one) leaves
+    -- it stale and the next start makes it whole again.
+    CREATE TABLE IF NOT EXISTS record_unique_keys (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      key_name TEXT NOT NULL,
+      key_value TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      PRIMARY KEY (company_id, type, key_name, key_value, record_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_record_unique_keys_record ON record_unique_keys(company_id, record_id);
     -- An approval request moves between its six states only as its machine allows (shared/core/approval-machine.ts
     -- approvalNext, which the service asks before every write): a decided request is never approved again in the database
     -- either. A state outside the six (a company's own type file may add one) is not judged here, and a new row is not

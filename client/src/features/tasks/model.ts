@@ -297,9 +297,12 @@ export interface BundlePlace {
 
 /**
  * Who may make a 非公開 案件・プロジェクト (records.md "Private 案件・プロジェクト"): exactly who may create a
- * private folder there today — owners / admins anywhere, a department's managers inside it.
+ * private folder there today — owners / admins anywhere, a department's managers inside it. Never where the department
+ * makes a business plugin's kind: its records are never in a private folder (the server's `PRIVATE_NOT_FOR_TYPE`), and
+ * the private folder would be made first and left empty.
  */
 export function mayMakePrivateBundle(place: BundlePlace, rights: { role: string; managedDepartmentIds: readonly string[] }): boolean {
+  if (place.kind?.source === 'plugin') return false
   if (rights.role === 'owner' || rights.role === 'admin') return true
   return place.departmentId !== null && rights.managedDepartmentIds.includes(place.departmentId)
 }

@@ -162,6 +162,8 @@ const LATER_TABLES = [
   'ai_work_conversations',
   // 「見込みの金額はまとめて承認」: a company's threshold and window per money field (services/plugins/plugin-money-batches.ts).
   'plugin_money_batches',
+  // A plugin type's `unique` keys (shared/core/type-create.ts), one per type, key and values.
+  'record_unique_keys',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

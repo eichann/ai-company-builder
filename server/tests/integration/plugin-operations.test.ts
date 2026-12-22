@@ -953,6 +953,21 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
     expect(dealPosts()).toBe(n)
   })
 
+  it('the type\'s create_who holds an operation that makes its record too (type-create.ts)', async () => {
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      const r = await (real as Json)(...args)
+      if (!r.ok) return r
+      return { ok: true, plugin: { ...r.plugin, types: { ...r.plugin.types, deal: { ...r.plugin.types.deal, createWho: ['admin'] } } } }
+    })
+    const n = dealPosts()
+    try {
+      expect(await services.pluginOperations.createRecord({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', 'create_deal', NEW_DEAL))
+        .toMatchObject({ ok: false, body: { code: 'CREATE_NOT_ALLOWED' } })
+    } finally { spy.mockRestore() }
+    expect(dealPosts()).toBe(n)
+  })
+
   it('similar deals: only records already imported that the member may read', async () => {
     const r = await services.pluginOperations.similarRecords({ companyId: CO, userId: 'op-member', role: 'member' }, 'sample-sales', 'create_deal', { title: 'リーダー研修（例示製作所）', meetingId: null })
     expect(r.ok).toBe(true)
