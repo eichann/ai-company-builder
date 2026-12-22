@@ -83,6 +83,7 @@ contract.invoke browserLines:card
 contract.invoke browserLines:confirmValue
 contract.invoke browserLines:confirmWrite
 contract.invoke browserLines:decide
+contract.invoke browserLines:pressWrite
 contract.invoke browserLines:runWrite
 contract.invoke browserLines:writeCard
 contract.invoke browserPlans:cancel
@@ -797,6 +798,7 @@ contract.type ElectronAPI.pauseJob = pauseJob: Invoke<'jobs:pause'>
 contract.type ElectronAPI.placeAskedSkill = placeAskedSkill: Invoke<'skillAsk:place'>
 contract.type ElectronAPI.playDocViewDriveVideo = playDocViewDriveVideo: Invoke<'docView:playDriveVideo'>
 contract.type ElectronAPI.playDocViewLinkedVideo = playDocViewLinkedVideo: Invoke<'docView:playLinkedVideo'>
+contract.type ElectronAPI.pressBrowserWrite = pressBrowserWrite: Invoke<'browserLines:pressWrite'>
 contract.type ElectronAPI.pressMeetingFindings = pressMeetingFindings: Invoke<'minutes:pressFindings'>
 contract.type ElectronAPI.pressRelayCard = pressRelayCard: Invoke<'relay:press'>
 contract.type ElectronAPI.pressTomariFinish = pressTomariFinish: Invoke<'tomari:finish'>
@@ -1124,6 +1126,7 @@ contract.type IpcInvokeChannels.'browserLines:card' = 'browserLines:card': { arg
 contract.type IpcInvokeChannels.'browserLines:confirmValue' = 'browserLines:confirmValue': { args: [companyId: string, cardId: string, name: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:confirmWrite' = 'browserLines:confirmWrite': { args: [companyId: string, cardId: string, result: 'done' | 'not_done']; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:decide' = 'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
+contract.type IpcInvokeChannels.'browserLines:pressWrite' = 'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:runWrite' = 'browserLines:runWrite': { args: [companyId: string, cardId: string, contentHash: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:writeCard' = 'browserLines:writeCard': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserPlans:cancel' = 'browserPlans:cancel': { args: [companyId: string, planId: string]; result: BrowserPlanActAnswer }
@@ -1583,6 +1586,7 @@ main.handle browserLines:card @ features/browser/inspect.ts (companyId, planId)
 main.handle browserLines:confirmValue @ features/browser/write-lines.ts (companyId, cardId, name)
 main.handle browserLines:confirmWrite @ features/browser/write-lines.ts (companyId, cardId, result)
 main.handle browserLines:decide @ features/browser/write-lines.ts (companyId, cardId, choice)
+main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId, cardId, seq, pressed)
 main.handle browserLines:runWrite @ features/browser/write-lines.ts (companyId, cardId, contentHash)
 main.handle browserLines:writeCard @ features/browser/write-lines.ts (companyId, cardId)
 main.handle browserPlans:cancel @ features/browser/plans-ipc.ts (companyId, planId)
@@ -2512,6 +2516,8 @@ preload playDocViewDriveVideo -> invoke docView:playDriveVideo($0, $1)
 preload playDocViewDriveVideo : (viewId: number, index: number) => Promise<void>
 preload playDocViewLinkedVideo -> invoke docView:playLinkedVideo($0, $1)
 preload playDocViewLinkedVideo : (viewId: number, videoLink: number) => Promise<void>
+preload pressBrowserWrite -> invoke browserLines:pressWrite($0, $1, $2, $3)
+preload pressBrowserWrite : (companyId: string, cardId: string, seq: number, pressed: boolean) => Promise<BrowserWriteGetResult>
 preload pressMeetingFindings -> invoke minutes:pressFindings($0, $1, $2, $3, $4)
 preload pressMeetingFindings : (companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string) => Promise<MeetingFindingsResult>
 preload pressRelayCard -> invoke relay:press($0, $1, $2, $3)

@@ -48,7 +48,7 @@ function bridgeWith(attached: boolean) {
 
 test('一覧に無い操作は、実行のときにも「知らない操作」で断る（デモの中だけで演じる操作は無い）', async () => {
   const call = await bridgeWith(true)
-  for (const op of ['records.history', 'records.linked.more', 'documents.read', 'outside.open', 'consult.open', 'ui.later']) {
+  for (const op of ['records.history', 'records.linked.more', 'outside.open', 'consult.open', 'ui.later']) {
     const r = await call(op, { recordId: 'episode-000001' })
     assert.equal(r.ok ? 'ok' : r.error.code, 'UNKNOWN_OP', op)
   }

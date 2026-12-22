@@ -51,6 +51,7 @@ export const EXAMPLE_PLUGIN: Doc = {
     record_sections: [{ type: 'order', label: '中身', entry: 'ui/order.html' }], file_actions: [{ label: '資料にする', entry: 'ui/file.html', kinds: ['pdf'] }],
   },
   upgrade: { from: '0.1.0', at: [{ type: 'order', state: 'drafting' }] },
+  sheets: { ledger: { label: '台帳', type: 'order', fields: ['amount', 'domain'] } },
 }
 
 /** A type file's frontmatter that uses every key once. */
@@ -133,6 +134,7 @@ export const PLACES: readonly Place[] = [
   { id: 'compute_table', file: 'plugin', title: 'compute.<関数>.table', at: [['compute', 'by_table', 'table']] },
   { id: 'compute_row', file: 'plugin', title: 'compute.<関数>.table.rows[]', at: [['compute', 'by_table', 'table', 'rows', 0]] },
   { id: 'compute_when', file: 'plugin', title: 'compute.<関数>.table.rows[].when.<名前>', at: [['compute', 'by_table', 'table', 'rows', 0, 'when', 'rate']] },
+  { id: 'sheet', file: 'plugin', title: 'sheets.<表>', at: [['sheets', 'ledger']] },
   { id: 'object', file: 'plugin', title: 'objects.<つなぎ先の対象>（つなぎ先があるとき）', at: [['objects', 'deal']] },
   { id: 'operation', file: 'plugin', title: 'operations.<つなぎ先の操作>（つなぎ先があるとき）', at: [['operations', 'create_deal']] },
   { id: 'operation_similar', file: 'plugin', title: 'operations.<つなぎ先の操作>.similar', at: [['operations', 'create_deal', 'similar']] },

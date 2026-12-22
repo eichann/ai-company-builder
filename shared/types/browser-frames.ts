@@ -58,6 +58,14 @@ export interface BrowserFrameView {
    * the press). Absent: no press (also from an older server, which never starts such a Skill).
    */
   confirm?: 'person'
+  /**
+   * A `confirm: person` frame's card: the body fields shown to the person under the approver's heading (`show`), and the
+   * button's words (`button`; absent: 「申請する」). Absent from an older server or a frame without them.
+   */
+  show?: Record<string, string>
+  button?: string
+  /** The `bind` / `show` fields the card shows as an amount in yen (absent: none). */
+  money?: string[]
 }
 
 export interface BrowserFrameWriteView {

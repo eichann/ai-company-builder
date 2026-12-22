@@ -165,12 +165,13 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | `approvals.request` | `{ recordId, operation, input }` | 外への操作の承認をお願いする。その操作の `via` に `plugin` が要ります。実行はしません |
 | `ui.open` | `{ target: record / consultation, recordId }`、`{ target: file, path }` | アプリの画面で開く |
 
-アプリの操作 `screen.context`・`consult.events` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
+アプリの操作 `screen.context`・`consult.events`・`documents.read` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
 
 | 操作 | 引数 | できること |
 |---|---|---|
 | `screen.context` | `{ recordId?, fields?, selected? }`（欄は名前だけ 40 まで、選んだ記録は 50 まで） | いま見せている記録・見えている欄の名前・選んでいる記録を、横の「AIへの相談」に伝える。値は渡しません（AI が本人の権利で読み直します）。答えはいつも `{ accepted: true }` |
 | `consult.events` | `{ after, version: 2 }` | 横の相談の AI が、この画面に出した印（`consult_show`、形 `acb_marks`：記録・欄の名前・`look` / `check` / `changed`）と、AI が変えた記録（`consult_changed`、`recordIds`：画面が伝えた記録だけ。読み直す合図）を、`after` より後の分だけ受け取る。問いと答えの文は来ません。答えは `{ events, retryAfterMs }` |
+| `documents.read` | `{ recordId, path }`（path は `records.made_files` の答えにある物） | このプラグインの手順がその案件で作った文書（本人の PC の `.personal/` にある md・txt・html、1MB まで）を読む。答えは `{ path, version, paragraphs: [{ id, text }] }`。段落は空行で分け、id は段落の中身から作るので、id が変わった段落が「変わった所」です。読めない時は、どの理由でも同じ断り（`NOT_AVAILABLE`）。下見では断られます |
 
 ## 画面に渡す型と欄（hands）
 
@@ -350,7 +351,7 @@ compute:
   「確かめてください」と言います（関数は1つのファイルに1行）。見本の記録を1件その値にして、答えを確かめてください。
   画面（`ui/*.js`）は見ません。表示のために状態を名指しする画面が多く、知らせが増えすぎるためです。
 
-## 橋の4版（ui.bridge: 4）: つながっている物・見ている人・承認の様子
+## 橋の4版（ui.bridge: 4）: つながっている物・見ている人・承認の様子・その場で直す
 
 `ui` に `bridge: 4` と書いた画面だけが使えます。アプリは中身を見ずにサーバーへ渡すので、サーバーが答えれば使えます。
 
@@ -359,9 +360,14 @@ compute:
 | `records.linked` | `{ recordId }` | `{ items: [{ id, kind, kindLabel, title, at, state, stateLabel }], more }`。このプラグインの型の記録のうち、本人が今読める物の見出しだけ（欄の中身は出ません。開くのは `ui.open`）。`hands.bridge` を書いた画面は、渡している型だけ |
 | `me.person` | `{}` | `{ id, name }`。見ている本人 |
 | `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
+| `records.correct` | `{ recordId, operation, expectedVersion, fields }` | `{ operation: { id, state, undoable } \| null, record: { id, version } }`。その場で直す。`uses.operations` の更新の操作（`via` に `plugin`）で、渡している欄を、見た版に対して。全部の欄が自動（`field_policy_defaults: auto`、お金の欄でない）のときだけすぐ書きます |
+| `records.undo` | `{ recordId, operationId }` | 同じ形。［元に戻す］。`records.correct` の変更と、AI がひとりでに変えた自動の欄（だれも承認していないもの。知らせ「AI が変えました」）を、その記録の最後の変更のときだけ前の値に戻します。戻すのは、画面を押した人です |
 
 - `approvals.status` の `input` は `{ fields: { 欄: 頼んだ値 } }` です。`hands.bridge` を書いた画面には `null`（中身と承認した人の言葉 `note` は ACB の画面で見ます）。
 - `waitingFor` は、今それを承認できる人（役割を持ち、その場所を読める人。頼んだ本人は入りません）の名前です。
+- `records.correct` の断り：承認が要る欄があれば `APPROVAL_REQUIRED`（`approvals.request` でお願いにします）、見た版が古ければ `VERSION_CONFLICT`。外の道具に先に書き、そのあと ACB に書きます。
+- `records.undo` の断り：あとで変わっていれば `CHANGED_SINCE`、外の道具で変わっていれば `CHANGED_OUTSIDE`。
+- 練習用の会社には外の道具がありません。キットは `uses.operations` の操作を全部「更新」として扱います（読み直しの操作も書き込みになります。本物のサーバーでは断られます）。
 - 承認する・送ることは、どの版でも画面からはできません（ACB の画面で本人が押します）。
 - 型が `state_labels` を書いていない状態は `stateLabel: null` です。
 

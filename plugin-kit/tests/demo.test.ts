@@ -98,6 +98,9 @@ test('見本にない電話番号が台本にあれば書き出さず、見本�
   assert.deepEqual(strayContacts('', [{ where: '台本', text: '090-1234-5678 と 09012345678 と +81 90 1234 5678' }]).length, 3)
   // Versions, dates, ids and amounts are not phone numbers.
   assert.deepEqual(strayContacts('', [{ where: 'ui', text: 'sample@0.1.0 2026-12-20 deal-000001 1200000 #0a0b0c' }]), [])
+  // A version's files and retina pictures are not mail addresses; a real-looking one still is, file-like parts or not.
+  assert.deepEqual(strayContacts('', [{ where: 'ui', text: 'sales-closing@0.1.0.demo.html sales-closing@0.1.0.sample.json react@18.2.0.min.js icon@2x.png' }]), [])
+  assert.equal(strayContacts('', [{ where: 'ui', text: 'sato@minato.co.jp jane.md@company.com contact@company.md a.css@company.com x@2x.com y@1.2.company.com' }]).length, 6)
 })
 
 test('台本は別のプラグインの台本・ない画面・ない人・どれか分からない画面を断る', async () => {

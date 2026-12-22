@@ -14,6 +14,13 @@
  *       shows: [進めている]                                   # seen when the step opens
  *       press: { button: 打ち合わせをした, in: みほん商事 新規導入 }   # the button the step is about
  *       then: [{ text: 打ち合わせのあと, in: みほん商事 新規導入 }]     # seen after it is pressed
+ *     - title: 朝 8 時
+ *       clock: "08:00"                                       # a step started by a time (`when:`) at that time, its run replayed
+ *       run: morning_check                                   # which one, only when several start at that time
+ *       ai: ai/morning-check.json                            # what that run did (one action it may take: its tools and actions)
+ *
+ * A `clock` step is narration plus a recorded output: the demo's own clock does not move and nothing is scheduled; it only
+ * says the output is an example of the step that starts at that time, and refuses an output that step may not write.
  *
  * A plugin whose AI works in runs adds `runs:` (each step's events) and `consult:` (the side consult's questions and
  * answers); see run-script.ts. A step may then press a button of the core's sheet (`press: { sheet: 送る }`) or ask
@@ -34,11 +41,12 @@
  */
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { parseYamlLite, type TypeDefinition } from '../contract'
+import { isTriggeredStep, parseYamlLite, stepRunMayWrite, type TypeDefinition } from '../contract'
 import type { Loaded } from '../load'
 import type { Slot } from '../preview-server'
 import type { RunScript } from '../run-player'
 import { readRunScripts, type ConsultItem } from './run-script'
+import type { DemoClock } from './clock-band'
 
 export interface DemoCheck { text: string; in?: string }
 /** `first`: a button that must be pressed for `button` to appear; `fill`: what is typed (by the field's name) before it. */
@@ -86,6 +94,8 @@ export interface DemoStep {
   /** One of the script's consult questions, asked beside the screen. */
   consult?: string
   then: DemoCheck[]
+  /** A step started by a time (`clock:`): the time, the plugin step and its label (the output is an example of its run). */
+  clock?: DemoClock
 }
 
 export interface DemoScript {
@@ -165,6 +175,29 @@ function aiOutputOf(path: string, file: string, loaded: Loaded, where: string, o
   }
 }
 
+const CLOCK_RE = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/** A `clock` step's plugin step: the one started by a time at that time (or the one `run` names), else a problem said. */
+function clockOf(s: Record<string, unknown>, loaded: Loaded, where: string, out: string[]): DemoStep['clock'] | undefined {
+  if (typeof s.clock !== 'string' || !CLOCK_RE.test(s.clock)) {
+    out.push(s.clock === undefined ? `${where}: run は clock といっしょに書きます（clock: "08:00"）` : `${where}: clock は "08:00" のように 時:分 で書いてください`)
+    return undefined
+  }
+  const at = s.clock
+  const timed = Object.entries(loaded.world.manifest.steps ?? {}).flatMap(([name, step]) => (isTriggeredStep(step) ? [{ name, step }] : []))
+  const list = timed.map(t => `${t.name}（${t.step.when.time.at}）`).join('・') || 'ありません'
+  if (s.run !== undefined) {
+    const named = timed.find(t => t.name === s.run)
+    if (!named) { out.push(`${where}: run「${String(s.run)}」は時刻で動く手順にありません（時刻で動く手順：${list}）`); return undefined }
+    if (named.step.when.time.at !== at) { out.push(`${where}: 手順「${named.name}」が動くのは ${named.step.when.time.at} です（clock は ${at}）`); return undefined }
+    return { at, step: named.name, label: named.step.label || named.name }
+  }
+  const due = timed.filter(t => t.step.when.time.at === at)
+  if (due.length === 0) { out.push(`${where}: ${at} に動く手順がありません（時刻で動く手順：${list}）`); return undefined }
+  if (due.length > 1) { out.push(`${where}: ${at} に動く手順が ${due.length} つあります。run でどれかを書いてください（${due.map(t => t.name).join('・')}）`); return undefined }
+  return { at, step: due[0].name, label: due[0].step.label || due[0].name }
+}
+
 /** The script at `path` against the loaded plugin and its sample: the steps, or every problem found (sentences for the FDE). */
 export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { ok: true; script: DemoScript } | { ok: false; problems: string[] } {
   const out: string[] = []
@@ -192,7 +225,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・shows・press・then・consult）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・shows・press・then・consult・clock・run）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -232,6 +265,18 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       if (typeof s.ai !== 'string') out.push(`${where}: ai は AI の出力の記録のファイル（台本からの相対パス）で書いてください`)
       else ai = aiOutputOf(resolve(dirname(path), s.ai), s.ai, loaded, where, out, sources)
     }
+    const clock = s.clock !== undefined || s.run !== undefined ? clockOf(s, loaded, where, out) : undefined
+    if (clock) {
+      if (press || then.length > 0) out.push(`${where}: 時刻で動く手順の場面（clock）には press・then は書けません（人が押す場面ではありません）`)
+      if (s.ai === undefined) out.push(`${where}: clock の場面には、その手順の AI の出力の記録（ai）を書いてください`)
+      else if (ai) {
+        const record = loaded.data.records.find(r => r.id === ai!.record)!
+        const step = loaded.world.manifest.steps[clock.step]
+        if (!stepRunMayWrite(step, { kind: 'action', type: record.type, action: ai.action })) {
+          out.push(`${where}: 手順「${clock.label}」では［${ai.actionLabel}］を実行できません。手順で使える道具（tools）と操作（actions）を確かめてください`)
+        }
+      }
+    }
     const person = loaded.data.people.find(p => p.id === as)!
     steps.push({
       title: stepTitle ?? '', say: typeof s.say === 'string' ? s.say : '', as, asName: person.name,
@@ -239,7 +284,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       ...(s.app === 'tasks' || s.app === 'inbox' ? { app: s.app } : {}), ...(typeof s.open === 'string' ? { open: s.open } : {}),
       ...(typeof s.at === 'string' ? { at: s.at } : {}), ...(Array.isArray(s.go) ? { go: s.go as string[] } : {}),
       ...(ai ? { ai } : {}), shows: checksOf(s.shows, where, out), ...(press ? { press } : {}), then,
-      ...(consulted ? { consult: consulted } : {}),
+      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}),
     })
   })
   return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult } }

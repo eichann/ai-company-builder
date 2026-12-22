@@ -40,6 +40,7 @@ import { createWorld } from '../../../plugin-kit/src/world'
 import { createFakeBridge } from '../../../plugin-kit/src/fake-bridge'
 import { createRunPlayer, type SheetRequest } from '../../../plugin-kit/src/run-player'
 import { pageFunctions } from '../../../plugin-kit/src/demo/page-functions'
+import { clockBandText } from '../../../plugin-kit/src/demo/clock-band'
 import { createConsultChannel } from '../../../plugin-kit/src/demo-consult'
 import { RUN_OPS } from '../../../plugin-kit/src/contract'
 import type { DemoData } from '../../../plugin-kit/src/demo/data'
@@ -778,6 +779,8 @@ function Guide() {
       <div aria-live="polite">
         <p className="demo-bar-title"><span id="step-count" className="demo-bar-small">{index + 1} / {data.steps.length}</span>{'　'}<span id="step-title">{done ? 'おしまい' : step.title}</span></p>
         <p id="step-say" className="demo-bar-say">{done ? '見てくださってありがとうございました。どの画面も、このまま触れます。' : step.say}</p>
+        {/* A step started by a time: an example of that step's run (the demo's own clock does not move). */}
+        {!done && clockBandText(step) !== null && <p id="clock" role="status" className="demo-bar-small">{clockBandText(step)}</p>}
         {step.ai && !done && (
           <div id="ai" className="demo-bar-ai">
             <b className="badge">AI の出力（記録）</b>
