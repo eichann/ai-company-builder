@@ -20,6 +20,9 @@ const JOB = `job.${'1'.repeat(32)}`
 const NEW_TABLES = ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_settings']
 /** Tables later builds add (each its own additive `CREATE TABLE IF NOT EXISTS`): expected beside the job tables. */
 const LATER_TABLES = [
+  // 事前テスト (db/schema/browser-frames.ts `migrateBrowserFrameTrials`): a run under test and its one result.
+  'browser_frame_trials',
+  'browser_frame_trial_results',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
   'compute_confirmations',
   // google-drive.md "Picker and its token": the one-time pick tickets.

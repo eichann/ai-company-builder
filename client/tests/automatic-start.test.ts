@@ -60,3 +60,10 @@ test('the list\'s preview never shows the app\'s instructions', () => {
   assert.equal(sessionPreview(session([appStart, reply])), '')
   assert.equal(sessionPreview(session([appStart, { ...reply, content: '返事の下書きを作りました。' }])), '返事の下書きを作りました。')
 })
+
+// 「定期の仕事」 became 「自動の仕事」 (2026-12-23): a job's consultation an older app kept starts with the old line and
+// is still the app's own, so the history keeps grouping and hiding it.
+test('a job consultation kept by an app before the rename is still the app\'s automatic start', () => {
+  assert.ok(isAutomaticStartText('（アプリが定期の仕事として自動で始めた相談です。私はいま画面を見ていません。）\n自動の仕事「朝」を…'))
+  assert.ok(!isAutomaticStartText('定期の仕事として自動で始めた相談です'))
+})

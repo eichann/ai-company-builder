@@ -163,6 +163,13 @@ test('ui-op: a bridge-2 op through an optional call, or in a second ops comment,
   assert.ok(errors(twice.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(twice.findings))
 })
 
+test('ui-op: an op with _ in its name (records.made_files, records.request_ok) is read whole from an ops comment', () => {
+  const r = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query, records.request_ok\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
+  const ui = errors(r.findings, 'ui-op')
+  assert.ok(ui.some(f => f.message.includes('「records.request_ok」')), JSON.stringify(ui))
+  assert.ok(!ui.some(f => f.message.includes('「records.request」')), JSON.stringify(ui))
+})
+
 test('ui-op: a screen running an action that is not via plugin', () => {
   const r = variant({ 'ui/index.js': [["action: 'meeting_held'", "action: 'reopen'"]] })
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('reopen')))

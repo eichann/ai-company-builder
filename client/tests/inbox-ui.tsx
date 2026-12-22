@@ -97,7 +97,7 @@ let state: NoticesState = MANUAL ? manualState : {
   notices: {
     available: true, unread: 5,
     items: [
-      note('n-stop', 'job_failed', '', '', '', '定期の仕事「朝の問い合わせまとめ」の 11/22 の回が、うまくできませんでした', at(0, 8)),
+      note('n-stop', 'job_failed', '', '', '', '自動の仕事「朝の問い合わせまとめ」の 11/22 の回が、うまくできませんでした', at(0, 8)),
       note('n-asked', 'asked', 'task-asked0001', 'task', '見積書を作る', '佐藤さんから「見積書を作る」を頼まれました', at(0, 9)),
       note('n-done', 'request_done', 'task-done0001', 'task', '見積書の確認', '佐藤さんが「見積書の確認」を完了にしました', at(1, 10)),
       note('n-due', 'due_changed', 'task-due00001', 'task', '請求書', '佐藤さんが「請求書」の期限を11月28日に変えました', at(2, 11)),

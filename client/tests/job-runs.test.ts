@@ -1,4 +1,4 @@
-// A scheduled job's run on this PC (定期の仕事, placement a, B PR 5a-2, jobs.md "The app's runner"):
+// A scheduled job's run on this PC (自動の仕事, placement a, B PR 5a-2, jobs.md "The app's runner"):
 // - nothing is asked of the server while this PC may not run unattended AI (window, Codex, the emergency
 //   stop, the stop policy unconfirmed) — the same refusals as a record's AI turn;
 // - the claim names the checks this app runs, and the check runs before any AI: nothing found → the run
@@ -752,7 +752,7 @@ test('a job\'s run lost while its turn was being prepared never runs: the turn, 
     })
     const text = await res.text()
     assert.ok(asked >= 2, `the ceiling is asked again after tracking (${asked})`)
-    assert.match(text, /定期の仕事/, text.slice(0, 400))
+    assert.match(text, /自動の仕事/, text.slice(0, 400))
     assert.equal(server.turns.runningCount(), 0)
   } finally {
     server.server.close()
@@ -782,7 +782,7 @@ test('a job turn gets no broker variables: no one is there, so no pass to the re
   try {
     const job = await (await post({ appSessionId: 'conv-job-00030', aiTurnStep: 'job-procedure' })).text()
     // The turn got past the point where its environment is made (it was tracked, then stopped as job-ended).
-    assert.match(job, /定期の仕事/, job.slice(0, 400))
+    assert.match(job, /自動の仕事/, job.slice(0, 400))
     assert.deepEqual(brokerAsked, [], 'a job turn never asks the key broker')
     // The control: an ordinary consultation through the same server still asks (so the check above is not vacuous).
     await (await post({ appSessionId: 'conv-chat-00031' })).text()

@@ -4,6 +4,7 @@ contract.events app:closeRequested
 contract.events appCommand:request
 contract.events appUpdate:required
 contract.events browser:changed
+contract.events browserLines:waitingChanged
 contract.events chat-server:info
 contract.events chat:hiddenStart
 contract.events chatHistory:changed
@@ -85,6 +86,7 @@ contract.invoke browserLines:confirmWrite
 contract.invoke browserLines:decide
 contract.invoke browserLines:pressWrite
 contract.invoke browserLines:runWrite
+contract.invoke browserLines:waiting
 contract.invoke browserLines:writeCard
 contract.invoke browserPlans:cancel
 contract.invoke browserPlans:confirm
@@ -736,6 +738,7 @@ contract.type ElectronAPI.listOwnBrokerKeys = listOwnBrokerKeys: Invoke<'brokerK
 contract.type ElectronAPI.listPersonSteps = listPersonSteps: Invoke<'pluginSteps:onRecord'>
 contract.type ElectronAPI.listPluginStepTurns = listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
 contract.type ElectronAPI.listSkills = listSkills: Invoke<'skills:list'>
+contract.type ElectronAPI.listWaitingBrowserCards = listWaitingBrowserCards: Invoke<'browserLines:waiting'>
 contract.type ElectronAPI.makeBundlePrivate = makeBundlePrivate: Invoke<'tasks:makeBundlePrivate'>
 contract.type ElectronAPI.makeBundlePrivatePlan = makeBundlePrivatePlan: Invoke<'tasks:makeBundlePrivatePlan'>
 contract.type ElectronAPI.makeSkillPrivate = makeSkillPrivate: Invoke<'skills:makePrivate'>
@@ -779,6 +782,7 @@ contract.type ElectronAPI.onSkillShelfChanged = onSkillShelfChanged: Subscribe<'
 contract.type ElectronAPI.onSparseProgress = onSparseProgress: Subscribe<'sparse:progress'>
 contract.type ElectronAPI.onTomariChanged = onTomariChanged: Subscribe<'tomari:changed'>
 contract.type ElectronAPI.onToolApprovalRequest = onToolApprovalRequest: Subscribe<'tool-approval-request'>
+contract.type ElectronAPI.onWaitingBrowserCardsChanged = onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>
 contract.type ElectronAPI.onWriteAccessChanged = onWriteAccessChanged: Subscribe<'writeAccess:changed'>
 contract.type ElectronAPI.openBrowserSite = openBrowserSite: Invoke<'browser:open'>
 contract.type ElectronAPI.openChatWindow = openChatWindow: Invoke<'chatWindow:open'>
@@ -1050,6 +1054,7 @@ contract.type IpcEventChannels.'app:closeRequested' = 'app:closeRequested': []
 contract.type IpcEventChannels.'appCommand:request' = 'appCommand:request': [request: AppCommandRequest]
 contract.type IpcEventChannels.'appUpdate:required' = 'appUpdate:required': [info: AppUpdateRequired]
 contract.type IpcEventChannels.'browser:changed' = 'browser:changed': [change: { companyId: string }]
+contract.type IpcEventChannels.'browserLines:waitingChanged' = 'browserLines:waitingChanged': [change: { companyId: string }]
 contract.type IpcEventChannels.'chat-server:info' = 'chat-server:info': [info: ChatServerInfo]
 contract.type IpcEventChannels.'chat:hiddenStart' = 'chat:hiddenStart': [request: HiddenStartRequest]
 contract.type IpcEventChannels.'chatHistory:changed' = 'chatHistory:changed': [data: ChatHistoryChange]
@@ -1132,6 +1137,7 @@ contract.type IpcInvokeChannels.'browserLines:confirmWrite' = 'browserLines:conf
 contract.type IpcInvokeChannels.'browserLines:decide' = 'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
 contract.type IpcInvokeChannels.'browserLines:pressWrite' = 'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:runWrite' = 'browserLines:runWrite': { args: [companyId: string, cardId: string, contentHash: string]; result: BrowserWriteGetResult }
+contract.type IpcInvokeChannels.'browserLines:waiting' = 'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
 contract.type IpcInvokeChannels.'browserLines:writeCard' = 'browserLines:writeCard': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserPlans:cancel' = 'browserPlans:cancel': { args: [companyId: string, planId: string]; result: BrowserPlanActAnswer }
 contract.type IpcInvokeChannels.'browserPlans:confirm' = 'browserPlans:confirm': { args: [companyId: string, executionId: string, result: BrowserConfirmResult]; result: BrowserPlanActAnswer }
@@ -1594,6 +1600,7 @@ main.handle browserLines:confirmWrite @ features/browser/write-lines.ts (company
 main.handle browserLines:decide @ features/browser/write-lines.ts (companyId, cardId, choice)
 main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId, cardId, seq, pressed)
 main.handle browserLines:runWrite @ features/browser/write-lines.ts (companyId, cardId, contentHash)
+main.handle browserLines:waiting @ features/browser/write-lines.ts (companyId)
 main.handle browserLines:writeCard @ features/browser/write-lines.ts (companyId, cardId)
 main.handle browserPlans:cancel @ features/browser/plans-ipc.ts (companyId, planId)
 main.handle browserPlans:confirm @ features/browser/plans-ipc.ts (companyId, executionId, result)
@@ -1940,6 +1947,7 @@ main.send app:closeRequested @ main.ts
 main.send appCommand:request @ features/app-commands/ipc.ts
 main.send appUpdate:required @ main.ts
 main.send browser:changed @ main.ts
+main.send browserLines:waitingChanged @ main.ts
 main.send chat-server:info @ main.ts
 main.send chat:hiddenStart @ main.ts
 main.send chatHistory:changed @ features/chat-history/ipc.ts
@@ -2396,6 +2404,8 @@ preload listPluginStepTurns -> invoke aiTurns:pluginTurns($0)
 preload listPluginStepTurns : (companyId: string) => Promise<QueuedPluginStep[]>
 preload listSkills -> invoke skills:list($0, $1, $2, $3, $4)
 preload listSkills : (rootPath: string, departmentFolder: string, departmentId: string, departmentName?: string | undefined, options?: { force?: boolean | undefined; } | undefined) => Promise<SkillsResult>
+preload listWaitingBrowserCards -> invoke browserLines:waiting($0)
+preload listWaitingBrowserCards : (companyId: string) => Promise<BrowserWaitingListResult>
 preload makeBundlePrivate -> invoke tasks:makeBundlePrivate($0, $1, $2, $3)
 preload makeBundlePrivate : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload makeBundlePrivatePlan -> invoke tasks:makeBundlePrivatePlan($0, $1)
@@ -2482,6 +2492,8 @@ preload onTomariChanged -> on tomari:changed(<fn>) ; removeListener tomari:chang
 preload onTomariChanged : (callback: (data: { companyId: string; }) => void) => () => void
 preload onToolApprovalRequest -> on tool-approval-request(<fn>) ; removeListener tool-approval-request(<fn>)
 preload onToolApprovalRequest : (callback: (data: ToolApprovalRequest) => void) => () => void
+preload onWaitingBrowserCardsChanged -> on browserLines:waitingChanged(<fn>) ; removeListener browserLines:waitingChanged(<fn>)
+preload onWaitingBrowserCardsChanged : (callback: (change: { companyId: string; }) => void) => () => void
 preload onWriteAccessChanged -> on writeAccess:changed(<fn>) ; removeListener writeAccess:changed(<fn>)
 preload onWriteAccessChanged : (callback: (data: { companyId: string; access: WriteAccess; }) => void) => () => void
 preload openBrowserSite -> invoke browser:open($0, $1)

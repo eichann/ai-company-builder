@@ -20,7 +20,7 @@ import { useQuery } from '@/lib/use-query'
 export const REQUIRED_WORK_HELP =
   'メンバーが「使う記録」でやることなどをオフにすると、その人のために自動で動く仕事も止まります。ここで必須にした仕事だけは、オフでも動きます。'
 
-const KIND_WORDS: Record<RequiredWorkItem['kind'], string> = { job: '定期の仕事', 'plugin-step': 'つなぎ先の手順' }
+const KIND_WORDS: Record<RequiredWorkItem['kind'], string> = { job: '自動の仕事', 'plugin-step': '自動の仕事' }
 
 export function RequiredWorkCard({ companyId }: { companyId: string }) {
   const work = useQuery(`required-work:${companyId}`, () => requiredWorkApi.get(companyId))
