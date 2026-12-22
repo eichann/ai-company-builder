@@ -14,7 +14,7 @@ import { goLiveList, isSampleHost, skillNameOf } from '../src/go-live'
 const SAMPLE = join(dirname(fileURLToPath(import.meta.url)), '..', 'sample')
 const MANIFEST = readFileSync(join(SAMPLE, 'sample-corporate-sales@0.1.0', 'plugin.yaml'), 'utf8')
 const REAL = MANIFEST.replace(/sample-hub/g, 'crm-hub')
-const skill = (domain: string, method = 'POST') => `domain: ${domain}\nwrites:\n  - method: ${method}\n    path: /requests/submit\n    max: 1\n    fields: { kind: ringi }\n`
+const skill = (domain: string, method = 'POST', fields = '{ kind: ringi }') => `domain: ${domain}\nwrites:\n  - method: ${method}\n    path: /requests/submit\n    max: 1\n    fields: ${fields}\n`
 const whats = (r: ReturnType<typeof goLiveList>) => (r.ok ? r.items.map(i => `${i.who}|${i.what}|${i.details.join('/')}`) : [])
 
 test('a real site: setting, level, people, PC and the Skill\'s approval, all an owner\'s or an admin\'s but the PC\'s request', () => {
@@ -48,4 +48,10 @@ test('a broken browser.yaml or a connector\'s own folder gives problems, no list
   const connector = goLiveList(readFileSync(join(SAMPLE, 'connectors', 'sample-hub@0.1.0', 'plugin.yaml'), 'utf8'), [])
   assert.ok(!connector.ok && /つなぎ先のプラグインではなく/.test(connector.problems.join()))
   assert.equal(skillNameOf('.claude/skills/ringi/browser.yaml'), 'ringi')
+})
+
+test('a deletion by a fixed method override needs 「消してよい」 too', () => {
+  const r = goLiveList(REAL, [{ name: 'ringi', text: skill('ringi.acme-corp.co.jp', 'POST', '{ _method: DELETE }') }])
+  assert.ok(r.ok, r.ok ? '' : r.problems.join())
+  assert.ok(whats(r).some(l => /ringi\.acme-corp\.co\.jp：「消してよい」/.test(l)))
 })

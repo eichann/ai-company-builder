@@ -61,7 +61,8 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     if (!d.ok) { problems.push(`${s.name}：${BROWSER_SKILL_PROBLEM_WORDS[d.problem]}`); continue }
     const host = d.declaration.domain
     if (isSampleHost(host)) { sample = true; continue }
-    const deletes = d.declaration.writes.some(w => w.method === 'DELETE')
+    // A deletion by its method or by a fixed method override (`_method: DELETE`), as the write line says it.
+    const deletes = d.declaration.writes.some(w => w.method === 'DELETE' || w.fields._method?.toUpperCase() === 'DELETE')
     hosts.set(host, (hosts.get(host) ?? false) || deletes)
     approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。`, details: d.declaration.writes.map(browserSkillWriteLine) })
   }
