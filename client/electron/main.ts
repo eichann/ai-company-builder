@@ -1338,6 +1338,7 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     cancel: (companyId, runId) => browserWorks.cancel(companyId, runId),
     confirm: (companyId, runId, answer) => browserWorks.confirm(companyId, runId, answer),
     allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
+    press: (companyId, runId, seq, pressed) => browserWorks.press(companyId, runId, seq, pressed),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.

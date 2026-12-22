@@ -163,6 +163,7 @@ import { createPluginAudienceService } from './services/plugins'
 import { createPluginUse, createPluginUsersService } from './services/plugins'
 import { createPluginImportService } from './services/plugins'
 import { createPluginOperationService } from './services/plugins'
+import { createSheetCopyReach, createSheetCopyService } from './services/sheet-copies'
 import { createPluginMappingCheckService } from './services/plugins'
 import { createExternalRecordWriter, createServiceRecordWriter } from './services/record-engine'
 import { createMeetingOutputService } from './services/meeting-outputs'
@@ -896,13 +897,27 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Google (composition/google.ts): the one Google client, members' own OAuth permissions, the connector,
   // the relay with the member's own permission, Drive, and a job's deliverable places outside ACB.
-  const { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces } = wireGoogle({
+  const { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces, spreadsheetCells } = wireGoogle({
     conn, shared, brokerVault, upstream, practiceList, brokerKeys: repos.brokerKeys, agentEventRows: repos.agentEvents,
     agentEvents, agentStops, pluginShelf, memberOf: access.memberOf, readIncoming, taskSettings, workSwitches, recordEngine,
     dayOf: brokerDayOf, publicUrl,
     // The execution run's fence right before a put leaves (google-drive.md; built below, called only after construction).
     runFence: (member, run) => aiRuns.writeFence(member, run),
   })
+
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts), with the actor's own
+  // Google permission through the relay (its stops, switch and cap). Called after a record changes (not yet: wired with its callers).
+  const sheetCopies = createSheetCopyService({
+    ...shared,
+    cells: spreadsheetCells,
+    sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
+    ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
+    runHolds: (companyId, userId, run) => {
+      const member = access.memberOf(companyId, userId)
+      return !!member && aiRuns.writeFence(member, run) === null
+    },
+  })
+  void sheetCopies
 
   // The core roles (connector-roles.md): Google registers as a built-in core connector; the core
   // services below ask a role (予定を読む, 会議の記録を読む, メールを送る), never Google (composition/connectors.ts).
@@ -1104,6 +1119,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       },
       act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
       requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
+      runUpdate: (m, actor, pluginId, recordId, operation, b) => pluginOperations.run(m, actor, pluginId, recordId, operation, b, 'update'),
+      undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       // v3 段15: the member's own mails about a まとまり a plugin screen reads (outbound mail's own rule of whose they are).
       mailsAbout: (m, recordId) => outboundMail.ownMailsAbout(m, recordId),

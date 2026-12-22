@@ -516,7 +516,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
    * refused from now on, and resuming or lifting the stop brings neither back. A waiting event occurrence (stage 4a) is
    * held like any other and its chain stops (owner decision ①). Every one, without a limit (stage 4b-0.5).
    */
-  function holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED'): void {
+  function holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED' | 'JOB_VERSION_CHANGED'): void {
     const handle = companyData.forCompany(companyId)
     const at = clock.now()
     // Event-triggered jobs (stage 4a, ③): what happens from now until it ends never runs (a gap from this delivery number).

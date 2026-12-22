@@ -21,7 +21,7 @@
  * version it does not know). A server answers
  * every version up to this one; an op only to a screen of its version or later. Version 3 adds `compute.run` (a
  * business plugin's 業務の関数, shared/core/plugin-compute-declaration.ts). Version 4 adds what a screen reads around a
- * record (`PLUGIN_BRIDGE_V4_OPS`), server ops that need no app release.
+ * record and correct it in place (`PLUGIN_BRIDGE_V4_OPS`), server ops that need no app release.
  *
  * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
  * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
@@ -45,6 +45,8 @@ export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
  */
 /** Bridge 4: what a screen reads around a record — linked headings, who is looking, how its approvals stand. */
 const BRIDGE_4_AROUND = ['records.linked', 'me.person', 'approvals.status'] as const
+/** Bridge 4: 「その場で直す」 and ［元に戻す］ (an update operation's own body; the server checks each field). */
+const BRIDGE_4_CORRECT = ['records.correct', 'records.undo'] as const
 const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
 /** Bridge 4: what the plugin's own step made for a record (係 C3; the app reads the files on the member's PC). */
 const BRIDGE_4_MADE = ['records.made_files'] as const
@@ -53,6 +55,7 @@ const BRIDGE_4_MAILS = ['records.mails'] as const
 /** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
 export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_AROUND,
+  ...BRIDGE_4_CORRECT,
   ...BRIDGE_4_RUNS,
   ...BRIDGE_4_MADE,
   ...BRIDGE_4_MAILS,
