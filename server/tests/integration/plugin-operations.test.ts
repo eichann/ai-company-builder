@@ -968,6 +968,39 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
     expect(dealPosts()).toBe(n)
   })
 
+  it('the type\'s create_who is asked again when the request is approved, and right before the create is sent', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const role = (r: string) => db.prepare("UPDATE memberships SET role = ? WHERE company_id = ? AND user_id = 'op-member'").run(r, CO)
+    const real = services.plugins.active.bind(services.plugins)
+    let createWho: string[] | null = null
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      const r = await (real as Json)(...args)
+      if (!r.ok || createWho === null) return r
+      return { ok: true, plugin: { ...r.plugin, types: { ...r.plugin.types, deal: { ...r.plugin.types.deal, createWho } } } }
+    })
+    const n = dealPosts()
+    try {
+      // Asked for while anyone could make a deal; the type says admins only by the time it is approved.
+      const asked = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title: '作れる人が変わった案件' })
+      expect(asked.ok, JSON.stringify(asked)).toBe(true)
+      createWho = ['admin']
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, asked.value.payload, '確認した'))
+        .toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
+      // An admin when it is approved, no longer one when it would leave: nothing is sent.
+      role('admin')
+      const again = await services.pluginOperations.prepareApproval({ ...member, role: 'admin' }, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title: '送る前に外れた案件' })
+      expect(again.ok, JSON.stringify(again)).toBe(true)
+      arrival.on = () => { arrival.on = null; role('member') }
+      const sent = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, again.value.payload, '確認した')
+      expect(sent.ok).toBe(false)
+    } finally {
+      arrival.on = null
+      role('member')
+      spy.mockRestore()
+    }
+    expect(dealPosts()).toBe(n)
+  })
+
   it('similar deals: only records already imported that the member may read', async () => {
     const r = await services.pluginOperations.similarRecords({ companyId: CO, userId: 'op-member', role: 'member' }, 'sample-sales', 'create_deal', { title: 'リーダー研修（例示製作所）', meetingId: null })
     expect(r.ok).toBe(true)
