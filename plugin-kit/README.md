@@ -165,13 +165,14 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | `approvals.request` | `{ recordId, operation, input }` | 外への操作の承認をお願いする。その操作の `via` に `plugin` が要ります。実行はしません |
 | `ui.open` | `{ target: record / consultation, recordId }`、`{ target: file, path }` | アプリの画面で開く |
 
-アプリの操作 `screen.context`・`consult.events`・`documents.read` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
+アプリの操作 `screen.context`・`consult.events`・`documents.read`・`consult.open` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
 
 | 操作 | 引数 | できること |
 |---|---|---|
 | `screen.context` | `{ recordId?, fields?, selected? }`（欄は名前だけ 40 まで、選んだ記録は 50 まで） | いま見せている記録・見えている欄の名前・選んでいる記録を、横の「AIへの相談」に伝える。値は渡しません（AI が本人の権利で読み直します）。答えはいつも `{ accepted: true }` |
 | `consult.events` | `{ after, version: 2 }` | 横の相談の AI が、この画面に出した印（`consult_show`、形 `acb_marks`：記録・欄の名前・`look` / `check` / `changed`）と、AI が変えた記録（`consult_changed`、`recordIds`：画面が伝えた記録だけ。読み直す合図）を、`after` より後の分だけ受け取る。問いと答えの文は来ません。答えは `{ events, retryAfterMs }` |
 | `documents.read` | `{ recordId, path }`（path は `records.made_files` の答えにある物） | このプラグインの手順がその案件で作った文書（本人の PC の `.personal/` にある md・txt・html、1MB まで）を読む。答えは `{ path, version, paragraphs: [{ id, text }] }`。段落は空行で分け、id は段落の中身から作るので、id が変わった段落が「変わった所」です。読めない時は、どの理由でも同じ断り（`NOT_AVAILABLE`）。下見では断られます |
+| `consult.open` | `{ recordId, path, version, paragraphId }`（`documents.read` の答えの版と段落の id） | その案件の横の「AIへの相談」を開き、その段落を出所つきの引用として入力欄の上に置く。本人が書いていた文はそのまま残り、何も送りません。画面から文は渡せません（アプリが文書を読み直して引用します）。文書が変わっていたら `DOCUMENT_CHANGED` で断ります |
 
 ## 画面に渡す型と欄（hands）
 

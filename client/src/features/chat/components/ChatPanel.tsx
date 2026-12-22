@@ -110,7 +110,7 @@ export interface PinnedConversation {
 }
 
 /** What a pinned conversation takes while it is shown; anything else is for an ordinary tab (it never starts a new chat). */
-const PINNED_TAKES: ReadonlySet<ChatInputRequest['kind']> = new Set(['insertText', 'focusInput', 'revealMessage'])
+const PINNED_TAKES: ReadonlySet<ChatInputRequest['kind']> = new Set(['insertText', 'insertQuote', 'focusInput', 'revealMessage'])
 
 export interface ConsultationListView {
   placement: 'beside' | 'over'
@@ -307,7 +307,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   }, { target: paneId })
   // ［この件を相談する］: the consultation linked to the record, else a new one about it (its topic chip by the input, linked
   // when the first message is sent); the input is focused and nothing is sent — the member writes first (decision 8).
-  useCommandHandler('chat.openAbout', ({ recordId }) => {
+  useCommandHandler('chat.openAbout', ({ recordId, quote }) => {
     // One press at a time per pane: a second press while the first still looks would otherwise open a second new one.
     const run = openAboutChain.current.then(async () => {
       let matter: Awaited<ReturnType<typeof matterOf>>
@@ -329,7 +329,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
           setStartTopics(map => ({ ...map, [tabId]: recordId }))
         }
       }
-      setInputRequest({ kind: 'focusInput' })
+      setInputRequest(quote ? { kind: 'insertQuote', quote } : { kind: 'focusInput' })
     })
     openAboutChain.current = run.catch(() => {})
     return run

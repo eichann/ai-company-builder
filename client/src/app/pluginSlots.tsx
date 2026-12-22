@@ -48,6 +48,11 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
       return OK
     }
     if (target.target === 'consultation') {
+      // A paragraph quoted (consult.open): the consultation about it opens and waits for the person's words, nothing sent.
+      if (target.quote) {
+        void runCommand('chat.openAbout', { recordId: target.recordId, quote: target.quote }).catch(() => {})
+        return OK
+      }
       const title = taskItems.find(i => i.id === target.recordId)?.title
       void (title
         ? runCommand('chat.consultAbout', { recordId: target.recordId, title })
