@@ -109,6 +109,8 @@ type SourceTools = { [S in keyof ToolsOf]: ToolsOf[S] | null }
 function runWith<S extends OperationSource, K extends KindOf<S>>(op: Operation<S, K, ZodType>, tools: ToolsOf[S], input: unknown) {
   return op.run(tools[op.kind], input)
 }
+/** The same person of the same company (the role may have changed meanwhile). */
+const sameMember = (asked: Member, now: Member | null): now is Member => now !== null && now.companyId === asked.companyId && now.userId === asked.userId
 const unreachable = (x: never): never => { throw new Error(`unknown source: ${String((x as { source?: unknown }).source)}`) }
 
 
@@ -169,7 +171,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     if (g !== null && (!g.speaks(op) || !deps.listedNow(caller.member.companyId, g.id, g.version, g.fingerprint))) return null
     // The AI's entrance reads its token again (a member gone, a token revoked, a run fenced or stopped); the others, the membership.
     const member = caller.surface === 'ai' ? caller.now() : deps.memberNow(caller.member.companyId, caller.member.userId)
-    if (!member || member.companyId !== caller.member.companyId || member.userId !== caller.member.userId) return null
+    if (!member || !sameMember(caller.member, member)) return null
     return { member, records: grant.records, workSource: WORK_SOURCE_OF[caller.surface] }
   }
 
@@ -229,20 +231,22 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
 
   /** The AI's call, traced once whatever its outcome: who, which AI and run, which operation — never its arguments or answer. */
   async function callAi(caller: Extract<Caller, { surface: 'ai' }>, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+    // The operation's name only when it is one of the list: the name comes from the AI, which outside text may steer.
+    const fields = {
+      op: logCode(listedFor('ai', name)?.name ?? 'unlisted'), company: logId(caller.member.companyId), user: logId(caller.member.userId),
+      agent: logCode(caller.who.agent), conversation: logId(caller.who.conversationId), run: logId(caller.who.runId),
+    }
     let outcome: Outcome<{ status: 200 | 202; value: unknown }>
     try {
       outcome = await callOnce(caller, name, args)
-      // Right before the answer leaves: the token as it is now (taken away while the operation awaited → nothing leaves).
-      if (outcome.ok && !caller.now()) outcome = refused()
+      // Right before the answer leaves: the token as it is now, for the same member (taken away meanwhile → nothing leaves).
+      if (outcome.ok && !sameMember(caller.member, caller.now())) outcome = refused()
     } catch (err) {
-      log().warn('door', 'ai call failed', { op: logCode(name), company: logId(caller.member.companyId), user: logId(caller.member.userId), agent: logCode(caller.who.agent), run: logId(caller.who.runId) })
+      log().warn('door', 'ai call failed', fields)
       throw err
     }
     const code = outcome.ok ? 'ok' : (outcome.body as { code?: unknown } | undefined)?.code
-    log().info('door', 'ai call', {
-      op: logCode(name), company: logId(caller.member.companyId), user: logId(caller.member.userId), agent: logCode(caller.who.agent),
-      conversation: logId(caller.who.conversationId), run: logId(caller.who.runId), outcome: logCode(typeof code === 'string' ? code : 'refused'),
-    })
+    log().info('door', 'ai call', { ...fields, outcome: logCode(typeof code === 'string' ? code : 'refused') })
     return outcome
   }
 

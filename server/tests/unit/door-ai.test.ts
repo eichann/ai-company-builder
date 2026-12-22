@@ -19,6 +19,7 @@ const aiRead = operation({
   input: z.object({}).strict(), output: { status: 200, shape: 'X' },
   run: tools => tools.list('mine'),
 })
+// @ts-expect-error -- an operation open to the AI must name its role (the type says so; the door refuses one that does not, too)
 const noRole = operation({
   name: 'test.no-role', source: 'works', kind: 'read', surfaces: ['ai'],
   input: z.object({}).strict(), output: { status: 200, shape: 'X' },
@@ -75,6 +76,16 @@ describe('AI の呼び出しは、口の1か所で守られる（どの中身の
     expect(w.asked).toEqual(['gate u1 run-1 mail.read conv-1'])
   })
 
+  it('鍵を読み直したら別の人・別の会社だった、は通さない（待つ前も、答える直前も）', async () => {
+    const other = { ...member, userId: 'u2' } as Member
+    const before = world({ now: () => other })
+    expect(await before.call('test.read')).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
+    expect(before.asked).toEqual(['gate u1 run-1 mail.read conv-1'])
+    let calls = 0
+    const after = world({ now: () => (++calls > 1 ? { ...member, companyId: 'c2' } as Member : member) })
+    expect(await after.call('test.read')).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
+  })
+
   it('読み終えた後、答える直前に鍵が取り消されていたら、答えは出ていかない', async () => {
     let calls = 0
     const w = world({ now: () => (++calls > 1 ? null : member) })
@@ -96,5 +107,11 @@ describe('AI の呼び出しは、口の1か所で守られる（どの中身の
     expect([...w.lines, ...ok.lines].map(l => l.what)).toEqual(['ai call', 'ai call'])
     expect(w.lines[0].fields).toEqual({ op: 'test.read', company: 'c1', user: 'u1', agent: 'claude', conversation: 'conv-1', run: 'run-1', outcome: 'NOT_IN_STEP' })
     expect(ok.lines[0].fields.outcome).toBe('ok')
+  })
+
+  it('一覧に無い名前は、AI が送った文字のまま跡に残さない', async () => {
+    const w = world()
+    await w.call('Secret-folder-name')
+    expect(w.lines.map(l => l.fields.op)).toEqual(['unlisted'])
   })
 })
