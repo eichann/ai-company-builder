@@ -339,8 +339,9 @@ the card (it only asks the person earlier than the permit's refusal would), more
 A `browser.yaml` write target with `confirm: person` (browser design 12-22 §2) is never sent on the operator's word: the
 window holds the page's write, the app registers it with the server as the run's **confirmation** (its fingerprint — the
 method, address and body the window holds), the person sees it on ACB's card and presses ［申請する］ in their own session,
-and the server permits that very write once against the pressed confirmation, using it up in the same transaction. A held
-write waits for the press at most 10 minutes (owner decision D2). `PressLife.tla` adds only that to FramesLife's frame (one
+and the server permits that very write once against the pressed confirmation, using it up in the same transaction. A
+confirmation waits for its press at most 10 minutes by the server's clock (owner decision D2); registering the same write
+again is a new confirmation the person presses again (the held write's own wait is the app's timer). `PressLife.tla` adds only that to FramesLife's frame (one
 unit per press here). The app is not trusted: it may ask for a permit at any moment for any write it holds, and the page may
 make another write after the press (another fingerprint).
 

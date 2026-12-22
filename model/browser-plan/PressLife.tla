@@ -3,7 +3,10 @@
 \* the window holds the page's write, the app registers it with the server as one confirmation (its fingerprint: the
 \* method, address and body the window holds), the person sees it on ACB's card and presses ［申請する］ in their own
 \* session — never the AI's pass —, and the server permits that very write once against the pressed confirmation, using
-\* it up in the same transaction. A ph write waits for the press at most 10 minutes (owner decision D2).
+\* it up in the same transaction. A confirmation waits for its press at most 10 minutes, by the server's clock (owner
+\* decision D2). The held write's own wait is the app's timer (it fails the page's write then); an app that registers the
+\* same write again makes a NEW confirmation, which the person has to press again — so no press is older than 10 minutes
+\* when it is used, whatever the app does (P3 is about the confirmation, the thing the server can know).
 \* FramesLife.tla stays the model of the frames themselves (units, one in flight, unknown, the promise); this model adds
 \* only what a confirmation changes, on one frame with one unit per press.
 \*
@@ -14,7 +17,7 @@ EXTENDS Naturals
 
 Fps == {"x", "y"}
 WRITES == 2
-HOLD == 2           \* a ph write's 10 minutes waiting for the press
+HOLD == 2           \* a confirmation's 10 minutes waiting for the press
 
 VARIABLES
     \* ---- server ----
@@ -63,7 +66,7 @@ PersonPresses ==
 \* The AI's pass calls the press: refused (the route is not one an AI's pass may call). Nothing changes.
 AiPressRefused == conf = "waiting" /\ UNCHANGED vars
 
-\* The 10 minutes pass: the confirmation goes (the ph write is then failed by the app: never sent).
+\* The 10 minutes pass: the confirmation goes (the held write is then failed by the app: never sent).
 Tick == Live /\ age < HOLD /\ age' = age + 1 /\ UNCHANGED <<exSt, conf, confFp, onConf, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, gate, sends>>
 Expire == Live /\ age = HOLD /\ conf' = "gone" /\ UNCHANGED <<exSt, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, ph, writes, lock, gate, sends>>
 
@@ -82,7 +85,7 @@ Grant(fp, used) ==
     /\ UNCHANGED <<exSt, confFp, age, aiPressed, ph, writes, gate, sends>>
 ServerPermits == ph # "idle" /\ lock = "none" /\ MayPermit(ph) /\ Grant(ph, "used")
 
-\* The exSt ends (its hour, the member left, the gate closed): a confirmation not used goes with it.
+\* The run ends (its hour, the member left, the gate closed): a confirmation not used goes with it.
 RunEnds ==
     /\ exSt = "open"
     /\ exSt' = "ended" /\ conf' = IF Live THEN "gone" ELSE conf
@@ -99,13 +102,13 @@ PageWrites ==
     /\ writes' = writes + 1
     /\ UNCHANGED <<exSt, conf, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, lock, gate, sends>>
 
-\* The app sends the ph write once under its live permit, checking the AI stop right before it leaves.
+\* The app sends the held write once under its live permit, checking the AI stop right before it leaves.
 AppSends ==
     /\ lock = "held" /\ gate = "open"
     /\ sends' = sends + 1 /\ lock' = "none" /\ ph' = "idle"
     /\ UNCHANGED <<exSt, conf, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, writes, gate>>
 
-\* The app fails the ph write (refused, the 10 minutes over, the stop): never sent; a live permit unused lapses.
+\* The app fails the held write (refused, the 10 minutes over, the stop): never sent; a live permit unused lapses.
 AppDrops ==
     /\ ph # "idle"
     /\ ph' = "idle" /\ lock' = "none"
@@ -134,7 +137,7 @@ TypeOK ==
 P1_NoPermitWithoutPress == ~unpressed
 \* P2 One press permits one write: the confirmation is used up by its permit
 P2_OnePermitPerPress == onConf <= 1
-\* P3 No permit once the ph write's 10 minutes are over
+\* P3 No permit against a confirmation older than its 10 minutes (registering again needs a new press: P1)
 P3_NoPermitAfterTenMinutes == ~expired
 \* P4 The permitted write is the one the person saw (the same fingerprint); a changed page asks again
 P4_TheWritePressed == ~mismatch
