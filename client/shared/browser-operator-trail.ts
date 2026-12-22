@@ -271,10 +271,13 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
  *   to the site: the consultation AI asks again, and the new run starts from its own read as every run does.
  * - `question`: the same question after the run already held a write: shown first, without the two answers (they start the
  *   work over as a new run, and the once-rules hold within a run only); the member asks again having seen what was written.
- * - `login`: the site showed its login (`need-login`): ［開いてログイン］, the window's existing 「開いてログイン」.
+ * - `login`: the site showed its login (`need-login`): ［開いてログインする］, the window's existing 「開いてログイン」. `resume`
+ *   (only a run that wrote nothing): after the press, the member coming back to ACB's window sends the consultation fixed words
+ *   and the card's id once (`loginResumeMessage`), so the AI asks again and the work goes on — the member's own act, never
+ *   a sign from the page (design memo 「ログインで止まったら続きから」 12-23, Codex review 2 and 5).
  * Any other stop asks nothing: its fixed words are the first line, and there is no button.
  */
-export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login' }
+export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login'; resume?: true }
 
 /**
  * The screen at the moment a write task stopped to ask (agent-browser.md "The stopped card shows the screen"): the image the
@@ -307,7 +310,15 @@ export const BROWSER_STOP_WORDS = {
   screen: '止まったときの画面（ブラウザ操作の係の AI が見ていたもの）',
   proceed: 'そのまま進める',
   cancel: 'やめる',
-  openSite: '開いてログイン',
+  openSite: '開いてログインする',
+  /** Under ［開いてログインする］ of a run that wrote nothing (`resume`): what happens after the login. */
+  loginNote: 'ログインしたら ACB の画面に戻ってください。続きから再開します。',
+  /** Under ［開いてログインする］ of a run that already wrote: no going on by itself. */
+  loginAskAgain: 'ログインしてから、相談でもう一度頼んでください。',
+  /** Sent the continuation (never "ログインできました": the app cannot know, Codex review 2). */
+  loginResuming: '続きから再開しています。',
+  /** The wait ended (time, the card gone, already sent once): the member asks again. */
+  loginGone: 'ログインの待ちが終わりました。ログインしてから、相談でもう一度頼んでください。',
   /** Under the two buttons: what they do (fixed words; the question itself is above). */
   /** Only under a run that wrote nothing (`decide`): the answer starts the work over from the site's own state. */
   sendsNote: '押すと、決まった言葉で相談に返事を送ります（問いの文は送りません）。この作業ではサイトにまだ何も書いていないので、続きは AI がサイトを読み直して最初から始めます。',
@@ -329,6 +340,15 @@ export function stopAnswerMessage(answer: 'proceed' | 'cancel', cardId: string):
   return `ブラウザ操作のカード（${cardId}）で［そのまま進める］を押しました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`
 }
 
+/**
+ * The member's message when they come back to ACB after ［開いてログインする］ on a card of a run that wrote nothing: fixed
+ * words and the card's id only. It does not say the login worked (the app cannot know: a run that still finds the login page
+ * stops again, and that card never goes on by itself).
+ */
+export function loginResumeMessage(cardId: string): string {
+  return `ブラウザ操作のカード（${cardId}）の［開いてログインする］から ACB に戻りました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`
+}
+
 /** The operator's question as the card may show it: one line, NFC, no control / bidirectional / zero-width character, ≤ 300; none → null. */
 export function stopQuestion(v: unknown): string | null {
   return trailLine(v, L.question)
@@ -338,6 +358,7 @@ export function stopQuestion(v: unknown): string | null {
 export function readBrowserStopNext(v: unknown): BrowserStopNext | null {
   if (!isMap(v)) return null
   if (v.kind === 'login' && Object.keys(v).length === 1) return { kind: 'login' }
+  if (v.kind === 'login' && Object.keys(v).length === 2 && v.resume === true) return { kind: 'login', resume: true }
   if ((v.kind === 'decide' || v.kind === 'question') && Object.keys(v).length === 2 && typeof v.question === 'string' && stopQuestion(v.question) === v.question) {
     return { kind: v.kind, question: v.question }
   }

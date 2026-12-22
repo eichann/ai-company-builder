@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { Question } from '@phosphor-icons/react'
 import { Button } from '../../../shared/ui/primitives'
-import { BROWSER_STOP_WORDS as W, stopAnswerMessage, type BrowserStopNext, type BrowserStopScreen } from '../../../../shared/browser-operator-trail'
+import { BROWSER_STOP_WORDS as W, loginResumeMessage, stopAnswerMessage, type BrowserStopNext, type BrowserStopScreen } from '../../../../shared/browser-operator-trail'
 import { decideBrowserStop, openBrowserSite, type BrowserStopDecisions } from '../api'
 
 /**
  * What a stopped write task asks the member, first on its card (agent-browser.md "The stopped card asks one thing"):
- * 「決めてほしいこと：…」 with ［そのまま進める］［やめる］, or ［開いてログイン］. An answer is kept in main bound to this card
+ * 「決めてほしいこと：…」 with ［そのまま進める］［やめる］, or ［開いてログインする］ (`LoginAsk`). An answer is kept in main bound to this card
  * (`browserLines:decide`, agent-browser.md "The stopped card's answer"), then the member's message — fixed words and the
  * card's id, **never the question** (a page could have shaped it) — goes through the chat's ordinary send (`say`): nothing
  * here reaches the site, and the run that continues takes the answer into its promise. The question is the operator's words
@@ -20,12 +21,7 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions 
   const [sent, setSent] = useState<'no' | 'pending' | 'sent' | 'failed'>('no')
   const shot = screen ? <StopScreen screen={screen} /> : null
   if (next.kind === 'login') {
-    return (
-      <div className="mt-2">
-        <Button size="sm" onClick={() => { void openBrowserSite(companyId, host) }}>{W.openSite}</Button>
-        {shot}
-      </div>
-    )
+    return <LoginAsk resume={next.resume === true} companyId={companyId} cardId={cardId} host={host} say={say} decisions={decisions} shot={shot} />
   }
   const answer = (a: 'proceed' | 'cancel') => {
     if (!say || !cardId || sent !== 'no') return
@@ -59,6 +55,60 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions 
               <p className="mt-1 text-small text-text-muted">{W.sendsNote}</p>
             </>
           ))}
+      {shot}
+    </div>
+  )
+}
+
+/**
+ * ［開いてログインする］ (design memo 「ログインで止まったら続きから」 12-23, choice A): opens the site's window; on a card of a run
+ * that wrote nothing (`resume`), main keeps the card waiting, and when the member comes back to this window (it takes the
+ * focus again after losing it) main answers `returned` once and the member's fixed message goes to the consultation, so the
+ * AI asks again. The sign is the member's own act: a page cannot move ACB's window focus, and no cookie or load of the page
+ * counts (Codex review 2, 5). Only the first `returned` main answers ok sends anything (another window, a late focus: none).
+ */
+function decideLogin(companyId: string, cardId: string, choice: 'login' | 'returned', decisions?: BrowserStopDecisions) {
+  return (decisions ? decideBrowserStop(companyId, cardId, choice, decisions) : decideBrowserStop(companyId, cardId, choice))
+    .catch(() => ({ ok: false as const, message: W.loginGone }))
+}
+
+function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
+  resume: boolean; companyId: string; cardId?: string; host: string; say?: (text: string) => void
+  decisions?: BrowserStopDecisions; shot: ReactNode
+}) {
+  const [state, setState] = useState<'idle' | 'waiting' | 'sent' | 'gone'>('idle')
+  const [gone, setGone] = useState<string | null>(null)
+  const goesOn = resume && !!cardId && !!say
+  // Left (the site's window took the focus) and came back: the member's own act, answered by main once.
+  const left = useRef(false)
+  const waiting = state === 'waiting' && !!cardId && !!say
+  useEventListener(window, 'blur', () => { left.current = true }, { enabled: waiting })
+  useEventListener(window, 'focus', () => {
+    if (!left.current || !cardId || !say) return
+    left.current = false
+    void decideLogin(companyId, cardId, 'returned', decisions).then((r) => {
+      if (r.ok) { setState('sent'); say(loginResumeMessage(cardId)); return }
+      setGone(r.message)
+      setState('gone')
+    })
+  }, { enabled: waiting })
+  const open = () => {
+    void openBrowserSite(companyId, host)
+    if (!goesOn || state !== 'idle') return
+    void decideLogin(companyId, cardId as string, 'login', decisions).then((r) => {
+      if (r.ok) { setState('waiting'); return }
+      setGone(r.message)
+      setState('gone')
+    })
+  }
+  return (
+    <div data-login-ask className="mt-2">
+      {state !== 'sent' && <Button size="sm" onClick={open}>{W.openSite}</Button>}
+      {state === 'sent'
+        ? <p role="status" className="mt-1 text-small text-text-muted">{W.loginResuming}</p>
+        : state === 'gone'
+          ? <p role="status" className="mt-1 text-small text-text-muted">{gone ?? W.loginGone}</p>
+          : <p className="mt-1 text-small text-text-muted">{goesOn ? W.loginNote : W.loginAskAgain}</p>}
       {shot}
     </div>
   )

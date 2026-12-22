@@ -37,7 +37,7 @@ import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
 import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import type { BrowserWriteGetResult, BrowserWriteResultView, BrowserWriteView } from '../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
-import { answerProblemOf, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
+import { answerProblemOf, BROWSER_STOP_WORDS, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
@@ -119,6 +119,8 @@ const STOP_CHECK_MS = 500
 const KEPT_CARDS = 100
 /** How long a stopped card's answer may be continued (the member's ［そのまま進める］ → the AI's new request). */
 const DECISION_MS = 30 * 60_000
+/** How long a login card waits, after ［開いてログインする］, for the member to come back to ACB (then they ask again). */
+const LOGIN_WAIT_MS = 10 * 60_000
 /** How long the card waits for the person's ［書いてよい］／［書かない］ about a write outside the promise (never past the run). */
 const ASK_MS = 10 * 60_000
 const IDLE_MAX_MS = 45_000
@@ -188,7 +190,15 @@ const PRESS_TRIES = 3
  * match to continue it — the site, the Skill as the AI named it, the consultation — and the operator's question, which goes
  * back only to the next run's operator (never to the consultation AI). `choice` once the member pressed.
  */
-interface Decidable { host: string; skill: string | null; conversationId: string | null; question: string; choice: 'proceed' | 'stop' | null; at: number; used: boolean }
+interface Decidable {
+  host: string; skill: string | null; conversationId: string | null; question: string; choice: 'proceed' | 'stop' | null; at: number; used: boolean
+  /**
+   * A login card (`need-login` of a run that wrote nothing; design memo 「ログインで止まったら続きから」 12-23): `waiting` once
+   * the member pressed ［開いてログインする］, `returned` once they came back to ACB (the one continuation, sent once), then
+   * `used` when the new run starts. It never carries a decision: the next run gets no 「そのまま進める」 (Codex review 1).
+   */
+  login?: 'shown' | 'waiting' | 'returned'
+}
 
 /** A server refusal → the consultation AI's fixed words (busy: with roughly when the domain frees up, when the server said). */
 function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: number): string {
@@ -275,7 +285,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
 
   /** Stopped cards that ask the member to decide, and their answers (main's memory, per member; agent-browser.md "The stopped card's answer"). */
   const decidables = new Map<string, Decidable>()
-  const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used'>) => {
+  const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used' | 'login'> & { login?: 'shown' }) => {
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
     decidables.set(k, { ...d, choice: null, at: now(), used: false })
@@ -555,11 +565,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     let decision: Decidable | null = null
     if (input.decision !== undefined && input.decision !== null) {
       const d = decidables.get(key(userId, companyId, input.decision))
-      if (!d || d.used || d.choice !== 'proceed' || d.host !== host || d.skill !== input.skill || now() - d.at > DECISION_MS
+      // A login card continues only after the member came back to ACB from its ［開いてログインする］; a decide card only
+      // after ［そのまま進める］. The AI naming a card is never enough.
+      const pressed = d ? (d.login !== undefined ? d.login === 'returned' : d.choice === 'proceed') : false
+      if (!d || d.used || !pressed || d.host !== host || d.skill !== input.skill || now() - d.at > DECISION_MS
         || (d.conversationId !== null && d.conversationId !== input.conversationId)) return said(W.badDecision)
       // Used once the run really starts (below): a refusal before that (no window, busy, the Skill) keeps the answer.
       decision = d
-      decided = { question: d.question, answer: 'proceed' }
+      // A login carries no decision of the person's (Codex review 1): nothing goes to the operator or into the promise.
+      if (d.login === undefined) decided = { question: d.question, answer: 'proceed' }
     }
     const operator = deps.operator()
     if (!operator) return said(W.noOperator)
@@ -715,13 +729,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const shot = previewed.kind === 'answer' ? stopScreen(previewed.screen) : null
           keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot))
           if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: previewNext.question })
+          if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown' })
           input.onCard(previewRan.runId)
-          asked = previewNext?.kind === 'decide'
+          asked = previewNext?.kind === 'decide' || (previewNext?.kind === 'login' && previewNext.resume === true)
         }
         // The preview's run must have let the domain go before the frames run starts (one lock across both, Codex review).
         if (!previewFinished.ok) return said(W.offline)
         if (previewed.kind === 'end') return said(workWordsForAi(previewed.end, input.items, []))
-        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked))
+        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked && previewed.answer.why === 'need-login' ? 'login' : asked))
         if (previewed.answer.do !== 'plan') return said(W.failed)
         plan = previewed.answer
         // [ad hoc] the frames from the plan, checked by the server with the declaration's rules; never pre-approvable.
@@ -998,6 +1013,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       e.next = workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
       if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: e.next.question })
+      if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown' })
       // The screen it stopped on goes beside what the card asks (memory only, this member's card).
       e.screen = e.next && worked.kind === 'answer' ? stopScreen(worked.screen) : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
@@ -1007,7 +1023,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The server's own time for the answer (and whatever it already knows of that write) drives the card's buttons.
       if (e.inDoubt) await syncDoubt(e)
       const unread = answer && answer.do !== 'plan' ? answer.unread : []
-      return said(worked.kind === 'refused' ? worked.words : workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide'))
+      return said(worked.kind === 'refused' ? worked.words : workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false))
     } finally {
       clearInterval(watchStop)
       input.signal.removeEventListener('abort', onTurn)
@@ -1329,12 +1345,31 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
      * ［そのまま進める］／［やめる］ on a stopped card that asks the member to decide (agent-browser.md "The stopped card's answer"):
      * kept as the card's fixed answer, once. Only a later request that names this card (`decision`) continues it; nothing here
      * reaches the site or an AI.
+     *
+     * A login card instead takes `login` (［開いてログインする］ pressed: it waits) and then `returned` (the member came back to
+     * ACB's window): `returned` is answered ok **once**, within the wait, and only that answer lets the renderer send the
+     * continuation — a second window, a second focus or a late one gets the gone words (Codex review 7).
      */
     decide(companyId: string, cardId: string, choice: unknown): { ok: true } | { ok: false; message: string } | null {
       const userId = deps.userId()
       if (!userId) return null
       const d = decidables.get(key(userId, companyId, cardId))
       if (!d) return null
+      if (d.login !== undefined) {
+        if (d.used) return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
+        if (choice === 'login') {
+          if (d.login === 'returned') return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
+          d.login = 'waiting'
+          d.at = now()
+          return { ok: true }
+        }
+        if (choice === 'returned' && d.login === 'waiting' && now() - d.at <= LOGIN_WAIT_MS) {
+          d.login = 'returned'
+          d.at = now()
+          return { ok: true }
+        }
+        return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
+      }
       if (choice !== 'proceed' && choice !== 'stop') return { ok: false, message: CW.askGone }
       if (d.choice !== null && d.choice !== choice) return { ok: false, message: CW.askGone }
       d.choice = choice

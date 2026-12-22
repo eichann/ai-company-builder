@@ -1156,7 +1156,7 @@ export interface IpcInvokeChannels {
   'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
   'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
-  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
+  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned']; result: { ok: true } | { ok: false; message: string } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
   'browserDevice:get': { args: [companyId: string]; result: BrowserPcResult }
   /** 「この PC を登録する」: main makes the key (OS keychain) and registers it; answers the new state only. */

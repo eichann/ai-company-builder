@@ -906,7 +906,7 @@ export const BROWSER_WORK_WORDS = {
   unknown: '分からない書き込みがあります（送ったあと、サイトから答えが来ませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
   stoppedBy: {
     'not-found': '止まりました：頼まれたものがサイトで見つかりませんでした。',
-    'need-login': '止まりました：サイトのログインが必要です。開いた窓でログインしてから、もう一度頼んでください。',
+    'need-login': '止まりました：サイトのログインが切れていました。',
     'need-person': '止まりました：本人に決めてほしいことがあるので、ブラウザ操作の係の AI が止まりました。',
     blocked: '止まりました：画面が先に進めませんでした。',
     refused: '止まりました：書き込みが承認した範囲に合わなかったため、送らずに止めました。',
@@ -934,8 +934,10 @@ export const BROWSER_WORK_WORDS = {
    * run that wrote nothing (`workStopNext`): a new request starts that work over from the site's own state.
    */
   askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことと［そのまま進める］［やめる］を出しました。ユーザーの返事を待ってください。ユーザーが［そのまま進める］を押すと、決まった言葉とカードの番号（bo_… か bf_…）が届きます。そのときは同じ頼みをもう一度、decision にそのカードの番号を入れて頼んでください。［やめる］なら、続けないでください。',
+  /** In place of the footer when the card offers ［開いてログインする］ and goes on after it (`resume`: a run that wrote nothing). */
+  loginFooter: 'この作業では、サイトにまだ何も書いていません。カードに［開いてログインする］を出しました。ユーザーの返事を待ってください。ユーザーがログインして ACB の画面に戻ると、決まった言葉とカードの番号（bo_… か bf_…）が届きます。そのときは同じ頼みをもう一度、decision にそのカードの番号を入れて頼んでください。',
   /** A `decision` that names no stopped card the member answered here (or one already used, or of another site or Skill). */
-  badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押したカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
+  badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
 } as const
 const WW = BROWSER_WORK_WORDS
@@ -945,10 +947,10 @@ const WW = BROWSER_WORK_WORDS
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
  */
-export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked = false): string {
+export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
   const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : WW.doneUnconfirmed) : ''
-  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked ? WW.askedFooter : WW.stoppedFooter]
+  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : WW.stoppedFooter]
   if (headings.length > 0) lines.push(WW.unread(headings))
   return lines.join('\n')
 }
@@ -1071,7 +1073,8 @@ const CW = BROWSER_WORK_CARD_WORDS
  */
 export function workStopNext(end: WorkEnd, question: string | null, held = 0): BrowserStopNext | null {
   if (end.kind !== 'stopped') return null
-  if (end.why === 'need-login') return { kind: 'login' }
+  // Only a run that wrote nothing goes on after the login: a new run starts the work over from the site's own state.
+  if (end.why === 'need-login') return held === 0 ? { kind: 'login', resume: true } : { kind: 'login' }
   const q = end.why === 'need-person' ? stopQuestion(question) : null
   if (q === null) return null
   return held === 0 ? { kind: 'decide', question: q } : { kind: 'question', question: q }

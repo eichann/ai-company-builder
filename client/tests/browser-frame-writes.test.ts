@@ -23,7 +23,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
-  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workWordsForAi,
+  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
 } from '../shared/browser-frame-writes'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot } from '../shared/browser-browse'
@@ -1897,6 +1897,53 @@ test('the stopped card\'s answer: only a ［そのまま進める］ the member 
   assert.deepEqual((world.w.promises.at(-1) as { decisions: string[] }).decisions, ['proceed'])
   // Used once.
   assert.equal((await again(PREVIEW_CARD)).words, W.badDecision)
+})
+
+// ログインで止まったら続きから (design memo 12-23, choice A; Codex review 1, 7, 8).
+const STOP_LOGIN = JSON.stringify({ do: 'stop', why: 'need-login', unread: [], question: null })
+
+test('a login stop of a run that wrote nothing goes on once the member came back to ACB from ［開いてログインする］: never on the AI naming the card, once, and with no decision of the person\'s', async () => {
+  let t = 1_000_000
+  const world = workWorld({ now: () => t, promise: true, answers: [STOP_LOGIN, SKILL_PLAN, CLICK_SAVE, DONE_PLAIN] })
+  const first = await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  assert.ok(first.includes(W.loginFooter), first)
+  assert.deepEqual(world.wiring.previewCard('u-1', COMPANY, PREVIEW_CARD)?.next, { kind: 'login', resume: true })
+  const again = () => world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'タグを作って', skill: 'coupons', items: [], decision: PREVIEW_CARD, signal: new AbortController().signal, onCard: () => {} })
+  // The AI naming the card before the member came back: nothing.
+  assert.equal((await again()).words, W.badDecision)
+  // A decide card's answers are not a login card's; coming back before pressing is nothing either.
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'proceed')?.ok, false)
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned')?.ok, false)
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  assert.equal((await again()).words, W.badDecision)
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned'), { ok: true })
+  // Answered ok once only: a second window or a second focus sends nothing.
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned')?.ok, false)
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login')?.ok, false)
+  const going = again()
+  for (let i = 0; i < 100 && viewOf(world.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await going
+  // No 「そのまま進める」 the person never said: not to the operator, not in the promise.
+  const material = world.w.materials.at(-1) as { person: { decided?: unknown } }
+  assert.equal(material.person.decided, undefined)
+  assert.deepEqual((world.w.promises.at(-1) as { decisions: string[] }).decisions, [])
+  assert.equal((await again()).words, W.badDecision)
+})
+
+test('a login card waits for the member ten minutes after the press; past that, coming back sends nothing', async () => {
+  let t = 1_000_000
+  const world = workWorld({ now: () => t, promise: true, answers: [STOP_LOGIN] })
+  await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  t += 10 * 60_000 + 1
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned')?.ok, false)
+})
+
+test('a login stop after a write was held never goes on by itself: the card offers the window only, and the AI is told to ask again', () => {
+  assert.deepEqual(workStopNext({ kind: 'stopped', why: 'need-login' }, null, 1), { kind: 'login' })
+  assert.deepEqual(workStopNext({ kind: 'stopped', why: 'need-login' }, null, 0), { kind: 'login', resume: true })
+  assert.equal(workWordsForAi({ kind: 'stopped', why: 'need-login' }, [], [], [], false).includes(W.loginFooter), false)
 })
 
 test('sent is not done: a refused write is compared with its address as it read right before that very write, not the run\'s first look (Codex review)', async () => {
