@@ -85,7 +85,6 @@ import { BROWSER_SKILL_NOTICE_PREFIX, createBrowserSkillService } from './servic
 import { browserSkillSource } from './adapters/browser-skill-source'
 import { createBrowserRunService } from './services/browser-runs'
 import { createBrowserFrameService } from './services/browser-frames'
-import { createBrowserReadinessService } from './services/browser-readiness'
 import type { BrowserConnectorCatalog } from './ports/browser-plans'
 import type { BrowserOpenedListSource } from './ports/browser-lines'
 import { createTaskSettingsService } from './services/task-settings'
@@ -415,11 +414,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     operatorRunOn: (companyId, host) => browserRuns.runningOn(companyId, host),
     // A Skill run whose one work run is over lets the domain go at once (agent-browser.md "Letting a domain go").
     workRunOver: (companyId, frameRunId) => browserRuns.workRunOver(companyId, frameRunId),
-  })
-  // 「ブラウザ操作」's 準備の1枚 (UX check 12-23): the write gate's facts told apart, the one next thing to do.
-  const browserReadiness = createBrowserReadinessService({
-    clock: shared.clock, browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
-    devices: browserDevices.gate, siteGrants: browserSiteGrants, skills: browserSkills,
   })
   const browserPlans = createBrowserPlanService({
     ...shared, memberships: repos.memberships, tokenDigest: sha256TokenDigest, monotonic: systemMonotonicClock,
@@ -1450,7 +1444,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserSkills,
     browserRuns,
     browserFrames,
-    browserReadiness,
     agentStops,
     agentPolicy,
     secondOpinion,
