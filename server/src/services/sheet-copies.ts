@@ -392,9 +392,10 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return sheets.flatMap(d => {
       const destination = repo.liveDestination(d.pluginId, d.name)
       if (!destination) return []
+      // The open copy is read for this sheet itself (at most one per record): never lost among other sheets' copies.
+      const open = repo.openCopy(destination.id, recordId)
       const mine = copies.filter(c => c.destinationId === destination.id)
-      const latest = mine[0]
-      const status: SheetCopyStatus = (latest && STILL_OPEN[latest.state]) ?? (mine.some(c => (c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')
+      const status: SheetCopyStatus = (open && STILL_OPEN[open.state]) ?? (mine.some(c => (c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')
         && c.reason !== 'cleared' && (c.recordVersion ?? -1) >= record.version) ? 'copied' : 'behind')
       return [{ label: d.sheet.label, status }]
     })
