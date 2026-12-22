@@ -9,7 +9,7 @@
 \*
 \* The app is not trusted here (the server is the authority): it may ask for a permit at any moment, for any write it
 \* holds, with or without a confirmation, and the page may make another write after the press (another fingerprint).
-\* No site is named. Two fingerprints ("x", "y"), at most two ph writes per exSt. Abstract time: the 10 minutes = 2.
+\* No site is named. Two fingerprints ("x", "y"), at most two held writes per run. Abstract time: the 10 minutes = 2.
 EXTENDS Naturals
 
 Fps == {"x", "y"}
@@ -31,7 +31,7 @@ VARIABLES
     afterStop,      \* a permit given after the AI was stopped or the run ended
     \* ---- app ----
     ph,             \* the write the window holds now: idle (none), or its fingerprint
-    writes,         \* page writes ph so far
+    writes,         \* page writes held so far
     lock,           \* the permit: none, held (live, for `ph`)
     gate,           \* open, stopped (the AI stop: app and server both see it)
     \* ---- the site ----
@@ -99,7 +99,7 @@ PageWrites ==
     /\ writes' = writes + 1
     /\ UNCHANGED <<exSt, conf, confFp, age, onConf, unpressed, mismatch, expired, aiPressed, afterStop, lock, gate, sends>>
 
-\* The app sends the ph write once under its live lock, checking the AI stop right before it leaves.
+\* The app sends the ph write once under its live permit, checking the AI stop right before it leaves.
 AppSends ==
     /\ lock = "held" /\ gate = "open"
     /\ sends' = sends + 1 /\ lock' = "none" /\ ph' = "idle"
