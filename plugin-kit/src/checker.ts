@@ -37,7 +37,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, TYPE_LAYER_WORDS, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  APP_UI_VERSION, BRIDGE_OPS, TYPE_LAYER_WORDS, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename } from 'node:path'
@@ -480,8 +480,14 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
+  // The app's own part a screen needs (`ui.app`): up to the app's number (the one copy, client/shared/plugin-bridge-ops.ts),
+  // which the app reads to show the screen (screens.ts) and the server's runs.* ask for (RUNS_NEED_UI_APP). A later number
+  // is shown by no app; any number is not shown by an app from before it, so it is told until every member has a new one.
   if (manifest.ui && manifest.ui.app !== null) {
-    out.push({ rule: 'ui-app', severity: manifest.ui.app > 1 ? 'error' : 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app は、まだ書かないでください。今配られているアプリは、app と書いてある版（1 でも）の画面を出しません' })
+    const app = manifest.ui.app
+    out.push(app > APP_UI_VERSION
+      ? { rule: 'ui-app', severity: 'error', where: 'plugin.yaml: ui.app', message: `ui の app は ${APP_UI_VERSION} までです。${app} の画面を出せるアプリはまだありません` }
+      : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください` })
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
