@@ -24,7 +24,7 @@ import { installsAsPrepared, withNow } from './plugins/plugin-connector'
 import { pluginAudience } from './plugins/plugin-audience'
 import type { ActivePlugin } from './plugins/plugins'
 import { recordReader } from './record-access'
-import { actorGone, mayAct, NOT_VIA } from './record-engine'
+import { actorGone, mayAct, NOT_VIA, writerOk } from './record-engine'
 import { CREATE_NOT_ALLOWED } from '../../shared/core/type-create'
 import { notInStep } from './not-in-step'
 import { RECORDS_DISABLED } from './records'
@@ -45,6 +45,11 @@ export interface OperationWrite {
   by: { kind: string }
   /** Whether the same call may carry this field too; absent: what it writes is fixed (an approved request, an undo). */
   gives?: (field: string) => boolean
+  /**
+   * A person's own write, as the engine's (record-engine/type-rules.ts `writerOk`): one `ok_by` names gives their OK by
+   * writing it themselves. Absent: no write here is anyone's OK.
+   */
+  writer?: { member: Member; actor: Pick<OperationActor, 'kind' | 'via'>; place: string }
 }
 
 /** The fields of this write that move to or from a closing stage, under the plugin's mapping now. */
@@ -424,8 +429,14 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const mapped = plugin.mapping.objects[w.object]?.fields ?? {}
     const read = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, w.object, w.written).values
     const unreadable = Object.keys(mapped).filter(f => Object.prototype.hasOwnProperty.call(w.written, mapped[f].from) && !(f in read))
+    // Who must say OK, by the label the plugin gives the role; and the writer's own OK, by the engine's one rule.
+    const roleLabel = (role: string) => (Object.prototype.hasOwnProperty.call(plugin.manifest.roles, role) ? plugin.manifest.roles[role].label : null)
+    const writerOks = w.writer === undefined ? undefined : writerOk({
+      deps: { managedFolders: deps.managedFolders },
+      roles: () => ({ holdsOnRecord: (c, _type, recordId, role, userId) => roleHolds?.(c, plugin.pluginId, recordId, role, userId) === true }),
+    }, w.writer.member, w.writer.actor, null, { type, id: w.recordId, place: w.writer.place })
     const judge = (fields: Record<string, AcbValue>) => deps.writer.unmetRules(companyId, {
-      type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false),
+      type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false), roleLabel, writerOks,
     })
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }

@@ -10,6 +10,7 @@ import { isSameOrAncestorPath } from '../../../shared/core/paths'
 import { okByLabel, okNeededBy, ruleRefusal, rulesUnmetBy } from '../../../shared/core/type-rules'
 import { DUPLICATE_RECORD } from '../../../shared/core/type-create'
 import type { EngineContext } from './context'
+import type { RoleHolders } from './types'
 import type { RecordRepository, RecordRow } from '../../ports/records'
 import { currentTypes } from '../record-index'
 import { conflict } from './refusals'
@@ -51,7 +52,7 @@ function uniqueRefusal(records: RecordRepository, w: RuledWrite): ReturnType<typ
  * the record's department for `dept_manager`, a holder of the role on this record for `role:<name>` (a record not made
  * yet: none).
  */
-export function writerOk(ctx: Pick<EngineContext, 'deps' | 'roles'>, member: { companyId: string; userId: string; role: string }, actor: { kind: string; via?: unknown }, onBehalfOf: string | null,
+export function writerOk(ctx: { deps: Pick<EngineContext['deps'], 'managedFolders'>; roles(): Pick<RoleHolders, 'holdsOnRecord'> | null }, member: { companyId: string; userId: string; role: string }, actor: { kind: string; via?: unknown }, onBehalfOf: string | null,
   row: { type: string; id: string | null; place: string }): (by: string) => boolean {
   return by => {
     // Pressed on ACB's own screen only: a business plugin's screen (`via`) may write without a press of theirs.

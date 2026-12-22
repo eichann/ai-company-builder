@@ -1,0 +1,50 @@
+/**
+ * A plugin write's type rules (`ok_by`) are judged as the engine judges ACB's own writes: the person `ok_by` names,
+ * pressing on ACB's own screen, gives their OK by writing it themselves; their AI, a plugin's screen or anyone else does
+ * not; and the refusal names the role by the plugin's own label.
+ */
+import { describe, expect, it } from 'vitest'
+import type { Member } from '../../src/services/access'
+import { createOperationChecks } from '../../src/services/plugin-operation-checks'
+import type { ActivePlugin } from '../../src/services/plugins/plugins'
+
+type Asked = { writerOks?: (by: string) => boolean; roleLabel?: (role: string) => string | null }
+
+function world() {
+  const asked: Asked[] = []
+  const checks = createOperationChecks({
+    managedFolders: () => [],
+    writer: { unmetRules: (_c: string, w: Asked) => { asked.push(w); return null } },
+  } as never)
+  checks.useRoles((_c, pluginId, recordId, role, userId) => pluginId === 'p' && recordId === 'deal-1' && role === 'sales_manager' && userId === 'u-manager')
+  const plugin = {
+    pluginId: 'p',
+    manifest: { objects: { deal: { recordType: 'deal' } }, roles: { sales_manager: { label: '営業の責任者' } } },
+    mapping: { objects: { deal: { fields: {} } }, people: {} },
+    types: { deal: { fields: {} } },
+  } as unknown as ActivePlugin
+  const write = (member: Member, actor: { kind: 'human' | 'ai'; via?: { plugin: string; version: string } }) => {
+    asked.length = 0
+    checks.unmetRules('co', plugin, { object: 'deal', recordId: 'deal-1', asked: {}, written: {}, by: actor, writer: { member, actor, place: '営業部' } })
+    return asked[0]
+  }
+  return { write }
+}
+
+const as = (userId: string, role = 'member') => ({ companyId: 'co', userId, role }) as Member
+
+describe('プラグインの操作も、ok_by に名指しされた人が自分で書けばその人の OK になる（本体と同じ1つの決まり）', () => {
+  it('役割を持つ人・管理者が ACB の画面で書く時だけ OK。AI・プラグインの画面・ほかの人は OK にならない', () => {
+    const { write } = world()
+    expect(write(as('u-manager'), { kind: 'human' }).writerOks?.('role:sales_manager')).toBe(true)
+    expect(write(as('u-admin', 'admin'), { kind: 'human' }).writerOks?.('role:sales_manager')).toBe(true)
+    expect(write(as('u-other'), { kind: 'human' }).writerOks?.('role:sales_manager')).toBe(false)
+    expect(write(as('u-manager'), { kind: 'ai' }).writerOks?.('role:sales_manager')).toBe(false)
+    expect(write(as('u-manager'), { kind: 'human', via: { plugin: 'p', version: '1.0.0' } }).writerOks?.('role:sales_manager')).toBe(false)
+  })
+
+  it('断りでは、OK が要る役割をプラグインの付けた名前で言う', () => {
+    const { write } = world()
+    expect(write(as('u-other'), { kind: 'human' }).roleLabel?.('sales_manager')).toBe('営業の責任者')
+  })
+})

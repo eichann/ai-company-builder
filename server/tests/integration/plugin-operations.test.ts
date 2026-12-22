@@ -1184,6 +1184,19 @@ describe('a write outside that breaks a rule of the record\'s type (shared/core/
     expect(sent()).toBe(n + 1)
   })
 
+  it('a rule that needs someone\'s OK (ok_by): the one it names writes it themselves on ACB\'s screen, others are told whose OK', async () => {
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    rule('{ when: { confidence: a }, ok_by: role:sales_manager, say: 確度 A には責任者の OK が要ります }')
+    const n = sent()
+    const refused = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))
+    expect(refused).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET', unmet: [{ rule: 'first', ok: { by: 'role:sales_manager' } }] } })
+    expect(await ai(await tokenFor('op-owner'), 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
+    expect(sent()).toBe(n)
+    expect((await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).status).toBe(200)
+    expect(sent()).toBe(n + 1)
+  })
+
   it('writing back the previous value, when what stands on it would no longer meet the rule', async () => {
     fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
     await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
