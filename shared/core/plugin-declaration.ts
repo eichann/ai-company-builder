@@ -733,6 +733,8 @@ export interface PluginManifest {
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }
 
 export const PLUGIN_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
+/** The longest `<pluginId>__<step>` a step runs under (the app's run step and the AI's turn); a longer one never runs. */
+export const PLUGIN_RUN_STEP_MAX = 40
 export const PLUGIN_VERSION_RE = /^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,5})$/
 
 /** Compare two `PLUGIN_VERSION_RE` versions numerically (negative: a is older). */

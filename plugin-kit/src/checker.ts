@@ -10,6 +10,7 @@
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
  *                       is never the AI's turn (it would never start).
+ * - `step-name`         a step whose run name (`<plugin id>__<step>`) is longer than the app runs: it never runs.
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
  *                       (a notice only); an action it says that the AI of such a run cannot take.
  * - `role-unassigned`   a role the flow uses that nobody in the sample company holds (approvals and turns
@@ -36,7 +37,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  BRIDGE_OPS, PLUGIN_RUN_STEP_MAX, TYPE_LAYER_WORDS, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename } from 'node:path'
@@ -49,7 +50,7 @@ import { waitingFindings } from './waiting-states'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'procedure-tool' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -216,6 +217,10 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
   const all = typesWithCore(types)
   for (const [sname, step] of Object.entries(manifest.steps)) {
     const where = `plugin.yaml: steps.${sname}`
+    const runName = `${manifest.id}__${sname}`
+    if (runName.length > PLUGIN_RUN_STEP_MAX) {
+      out.push({ rule: 'step-name', severity: 'error', where, message: `手順「${step.label}」の名前が長すぎます。プラグインの id とつないだ「${runName}」が ${runName.length} 文字で、${PLUGIN_RUN_STEP_MAX} 文字を超えると、アプリはこの手順を動かしません（何も言わずに飛ばします）。手順の名前（steps の見出し）を短くしてください` })
+    }
     const unsaid = step.tools.includes('records') ? (['actions', 'creates'] as const).filter(k => step[k] === undefined) : []
     if (unsaid.length > 0) {
       out.push({ rule: 'step-records', severity: 'info', where, message: `手順「${step.label}」が自動で進む時に、AI が使える操作（actions）と作ってよい型（creates）のうち、${unsaid.join(' と ')} が書かれていません。書くと、AI はその分だけに限られます（画面 ui のあるプラグインは、README の注意を見てください）` })
