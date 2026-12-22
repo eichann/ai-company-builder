@@ -207,7 +207,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
-export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind'> & {
+export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'button' | 'money'> & {
   /** The exact query (null: none; the server's view leaves it out then). Required here so no copy of a frame drops it. */
   query: string | null
 }
@@ -219,7 +219,49 @@ const frameWrite = (f: WorkFrame): BrowserSkillWrite => ({ method: f.method, pat
 export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
   frame: f.frame, method: f.method, path: f.path, query: typeof f.query === 'string' ? f.query : null, fields: { ...f.fields }, max: f.max, left: f.left,
   ...(Array.isArray(f.body) ? { body: [...f.body] } : {}), ...(f.bind && typeof f.bind === 'object' ? { bind: { ...f.bind } } : {}),
+  // A write the person sends from ACB, and its card's words (an older server's view has no `show`: every body field it
+  // carries is then unexplained, so the write is refused, never sent without the person seeing it).
+  ...(f.confirm === 'person' ? {
+    confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}),
+    ...(typeof f.button === 'string' ? { button: f.button } : {}), ...(Array.isArray(f.money) ? { money: [...f.money] } : {}),
+  } : {}),
 })
+
+/** One row of the person's card before they send (`confirm: person`): the approver's heading, the value as sent, who chose it. */
+export interface PressCardItem {
+  label: string
+  /** What is sent, as text (several values of one field joined with 「、」; an amount in yen grouped, the value sent unchanged). */
+  value: string
+  /** A value the person did not give themselves (a `show` field: the AI entered it on the page): the card marks it. */
+  byAi: boolean
+}
+
+/** A whole number of yen as the card shows it (「1,200 円」); anything else as sent. Never through a float. */
+export function pressMoneyText(value: string): string {
+  const m = /^(-?)(\d{1,18})$/.exec(value)
+  if (!m) return value
+  return `${m[1]}${m[2].replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')} 円`
+}
+
+/**
+ * What the person's card shows of a held write to a `confirm: person` frame: every body field it carries that is bound
+ * or shown, in the order the page sent them, with the value as sent (several values joined; an empty one said so). Fixed
+ * fields (the Skill's own) and the frameworks' anti-forgery fields are left out; a field nobody can explain never gets here
+ * (the promise refused it first).
+ */
+export function pressCardItems(frame: Pick<WorkFrame, 'bind' | 'show' | 'money'>, shape: HeldWriteShape): PressCardItem[] {
+  const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
+  const money = new Set(frame.money ?? [])
+  const items: PressCardItem[] = []
+  for (const [k, values] of shape.fields) {
+    const bound = own(frame.bind, k)
+    if (!bound && !own(frame.show, k)) continue
+    const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
+    const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
+    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound })
+  }
+  return items
+}
 
 /**
  * What a permit carries for the run's promise (agent-browser.md "The run's promise"; the core's `browserPromiseVerdict`
@@ -673,6 +715,7 @@ export const WORK_WRITE_WHY_WORDS = {
   'stopped-before-send': '送る直前の確かめで止めました（送っていません）',
   'outside-promise': 'この作業で約束した値と違う書き込みでした（送っていません）',
   'not-allowed': '約束にない書き込みを、本人が「書かない」と答えました（送っていません）',
+  'not-pressed': '人が ACB で押して送る書き込みを、本人が押しませんでした（送っていません）',
 } as const
 export type WorkWriteWhy = keyof typeof WORK_WRITE_WHY_WORDS
 
@@ -942,6 +985,15 @@ export const BROWSER_WORK_CARD_WORDS = {
   askAllow: '書いてよい',
   askDeny: '書かない',
   askGone: '答えを受け取れませんでした（作業が終わったか、時間が過ぎました）。',
+  /** The person's card before a write they send from ACB (`confirm: person`). */
+  pressHeadline: (verb: string) => `この中身で${verb}前に、確かめてください。押すまで送りません。`,
+  pressByAi: 'AI が入れた値',
+  pressEmpty: '（空）',
+  pressConfirmTitle: (verb: string) => `この中身で${verb}？`,
+  pressConfirmBody: '押すと、この中身のままサイトに送ります。送ったあとは、ACB からは取り消せません。',
+  pressCancel: 'やめる',
+  pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
+  pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。',
   unknown: '分からない書き込みがあります。もう一度は送りません。下の「手でやること」を見て、サイトの画面で確かめてください。',
   /** After a stop's fixed reason: what the card then shows (nothing sent at all, or the sent and not sent apart). */
   stoppedNothingSent: 'サイトには何も書いていません。',

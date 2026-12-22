@@ -103,6 +103,8 @@ export interface BrowserWriteLinesDeps {
     confirm?(companyId: string, runId: string, answer: unknown): Promise<BrowserWriteGetResult | null>
     /** ［書いてよい］／［書かない］ about a write outside the run's promise (absent: none asked). */
     allow?(companyId: string, runId: string, allow: unknown): BrowserWriteGetResult | null
+    /** ［申請する］／［やめる］ for a write the person sends from ACB, naming the registration the card showed (absent: none asked). */
+    press?(companyId: string, runId: string, seq: unknown, pressed: unknown): Promise<BrowserWriteGetResult | null>
   }
   /**
    * A stopped card's fixed answer (`bo_` / `bf_`, agent-browser.md "The stopped card's answer"): ［そのまま進める］ or ［やめる］,
@@ -447,6 +449,15 @@ export function wireBrowserWriteLines<E extends IpcInvokeEvent>(ipc: IpcRegistra
     if (!framed) return { ok: false, message: MESSAGES.badInput }
     if ('message' in framed) return { ok: false, message: framed.message }
     return deps.frameCards!.allow ? gone(deps.frameCards!.allow(framed.companyId, framed.runId, allow)) : { ok: false, message: MESSAGES.badInput }
+  })
+
+  // ［申請する］［やめる］ on a write run's card: a write the person sends from ACB waits for it (the page's request held). Only
+  // a window showing the card's consultation presses it; no AI tool reaches this channel.
+  ipc.handle('browserLines:pressWrite', async (event, companyId, cardId, seq, pressed): Promise<BrowserWriteGetResult> => {
+    const framed = frameCard(event, companyId, cardId)
+    if (!framed) return { ok: false, message: MESSAGES.badInput }
+    if ('message' in framed) return { ok: false, message: framed.message }
+    return deps.frameCards!.press ? gone(await deps.frameCards!.press(framed.companyId, framed.runId, seq, pressed)) : { ok: false, message: MESSAGES.badInput }
   })
 
   // ［そのまま進める］［やめる］ on a stopped card that asks to decide (a `bo_` or `bf_` card): its fixed answer, from a window

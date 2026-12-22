@@ -649,6 +649,7 @@ const api: ElectronAPI = {
   confirmBrowserWrite: (companyId: string, cardId: string, result: 'done' | 'not_done') => invoke('browserLines:confirmWrite', companyId, cardId, result),
   cancelBrowserWrite: (companyId: string, cardId: string) => invoke('browserLines:cancelWrite', companyId, cardId),
   allowBrowserWrite: (companyId: string, cardId: string, allow: boolean) => invoke('browserLines:allowWrite', companyId, cardId, allow),
+  pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed),
   decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop') => invoke('browserLines:decide', companyId, cardId, choice),
   getBrowserPc: (companyId: string) => invoke('browserDevice:get', companyId),
   registerBrowserPc: (companyId: string, label: string) => invoke('browserDevice:register', companyId, label),

@@ -326,6 +326,12 @@ export interface BrowserWriteView {
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.
    */
   ask?: { line: string; items: string[] }
+  /**
+   * A write the person sends from ACB (`confirm: person`) waiting for their ［申請する］ (or the target's own words, `verb`):
+   * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
+   * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
+   */
+  press?: { seq: number; line: string; verb: string; items: Array<{ label: string; value: string; byAi: boolean }> }
 }
 
 export type BrowserWriteGetResult = { ok: true; view: BrowserWriteView } | { ok: false; message: string }

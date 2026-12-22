@@ -1,13 +1,14 @@
 import { memo, useState, type ReactNode } from 'react'
 import { CheckCircle, Globe, PencilSimple, WarningCircle } from '@phosphor-icons/react'
 import { Button, Callout } from '../../../shared/ui/primitives'
+import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
 import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteGetResult, type BrowserWriteView } from '../../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../../shared/browser-inspection'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
-import { allowBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
+import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
 import { putWrite } from '../writeStore'
 import { writeCardRefreshMs } from '../model'
@@ -58,6 +59,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
 }) {
   const { view, message, key } = useBrowserWrite(companyId, cardId, ports.reads)
   const [busy, setBusy] = useState(false)
+  /** The registration the confirm dialog was opened for (a card replaced meanwhile is never pressed: the press names it). */
+  const [pressing, setPressing] = useState<{ seq: number; verb: string } | null>(null)
   // Read again while a run goes on or answer buttons are up (an answer given in the card's other window shows here too),
   // backing off; the window coming to the front starts the count again.
   const [reads, setReads] = useState(0)
@@ -74,6 +77,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       .then(r => putWrite(key, r, WRITE_CARD_UNREADABLE))
       .finally(() => setBusy(false))
   }
+  const sendPress = (seq: number, pressed: boolean) =>
+    press(() => (ports.answers ? pressBrowserWrite(companyId, cardId, seq, pressed, ports.answers) : pressBrowserWrite(companyId, cardId, seq, pressed)))
   if (!view) {
     return (
       <section role="group" aria-label="書き込みのカード" className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
@@ -105,6 +110,41 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           </div>
         </div>
       )}
+
+      {/* A write the person sends from ACB (confirm: person): what will be sent, row by row as the page holds it, the
+          AI-entered rows marked; nothing is sent until they press, and the press goes through one more confirm. */}
+      {view.press && (
+        <div data-press-card className="mt-2">
+          <Callout tone="warning">
+            <p className="text-body font-strong text-text">{WW.pressHeadline(view.press.verb)}</p>
+            <p className="mt-1 text-small text-text-muted">{view.press.line}</p>
+            <dl className="mt-2 text-body">
+              {view.press.items.map((item, i) => (
+                <div key={i} data-press-item data-by-ai={item.byAi ? 'true' : undefined} className="mt-1 flex flex-wrap gap-x-3">
+                  <dt className="text-text-muted">{item.label}</dt>
+                  <dd className={`break-words ${item.byAi ? 'rounded-control border border-warning-border bg-warning-bg px-1 text-warning-text' : 'text-text'}`}>
+                    {item.value}{item.byAi && <span className="ml-2 text-small">{WW.pressByAi}</span>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </Callout>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button variant="danger" size="sm" disabled={busy} onClick={() => setPressing({ seq: view.press!.seq, verb: view.press!.verb })}>{view.press.verb}</Button>
+            <Button size="sm" disabled={busy} onClick={() => sendPress(view.press!.seq, false)}>{WW.pressCancel}</Button>
+          </div>
+        </div>
+      )}
+      <ConfirmDialog
+        isOpen={pressing !== null}
+        danger
+        title={pressing ? WW.pressConfirmTitle(pressing.verb) : ''}
+        message={WW.pressConfirmBody}
+        confirmText={pressing?.verb ?? ''}
+        cancelText={WW.pressCancel}
+        onConfirm={() => { const p = pressing; setPressing(null); if (p) sendPress(p.seq, true) }}
+        onCancel={() => setPressing(null)}
+      />
 
       {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
       {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
