@@ -283,7 +283,7 @@ export interface JobTurnView {
    * do — the app reads the step's file from the installed plugin and checks its fingerprint before the AI starts. Only to an
    * app that names `plugin_step`.
    */
-  step?: JobStepRun
+  step?: JobStepRun & { version: string; file: string }
   grant: JobGrant
   /**
    * The deliverable place outside the responsible person chose (`grant.deliverTo` with its `ref`): the one place

@@ -141,7 +141,7 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     expect((await call('sr-alice', 'GET', '/me/job-turns?checks=new_files,new_meetings')).body.data.turns).toEqual([])
     const listed = (await call('sr-alice', 'GET', '/me/job-turns?checks=plugin_step')).body.data.turns
     expect(listed.map((t: Json) => t.occurrenceId)).toEqual([occId])
-    expect(listed[0].step).toMatchObject({ kind: 'plugin_step', plugin: 'sample-sales', step: 'morning', creates: ['task'] })
+    expect(listed[0].step).toMatchObject({ kind: 'plugin_step', plugin: 'sample-sales', step: 'morning', creates: ['task'], version: '0.1.0', file: 'steps/morning.md' })
     expect(listed[0].procedure).toBeUndefined()
     const old = await call('sr-alice', 'POST', '/job-run-claims', { occurrenceId: occId, deviceId: 'device-sr-0001', conversationId: 'conv-sr-1', checks: ['new_files', 'new_meetings'] })
     expect(old.body.code).toBe('JOB_CHECK_NOT_SUPPORTED')

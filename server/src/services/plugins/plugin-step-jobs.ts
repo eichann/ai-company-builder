@@ -101,6 +101,11 @@ export function createStepJobs(deps: StepJobDeps) {
    * its procedure's text not the one the person accepted (a resync that never ran leaves nothing stale running).
    */
   function stepNow(companyId: string, definition: JobDefinition): PluginStep | null {
+    return stepAt(companyId, definition)?.step ?? null
+  }
+
+  /** `stepNow` with where its procedure's text is: the installed version and the step's file (the app reads it there). */
+  function stepAt(companyId: string, definition: JobDefinition): { step: PluginStep; version: string; file: string } | null {
     if (definition.run.kind !== 'plugin_step') return null
     const { plugin, step: stepName, procedure } = definition.run
     const handle = companyData.forCompany(companyId)
@@ -111,7 +116,7 @@ export function createStepJobs(deps: StepJobDeps) {
     if (!inst || !step || Object.prototype.hasOwnProperty.call(inst.skills, stepName) || procedure.source !== 'plugin') return null
     const text = Object.prototype.hasOwnProperty.call(inst.files, step.procedure.default) ? inst.files[step.procedure.default] : null
     if (text === null || sha256(text) !== procedure.fingerprint) return null
-    return jobStepCeiling(step, definition.run)
+    return { step: jobStepCeiling(step, definition.run), version: install.version, file: step.procedure.default }
   }
 
   /**
@@ -124,6 +129,11 @@ export function createStepJobs(deps: StepJobDeps) {
 
   return {
     stepNow,
+    /** Where a timed step's procedure text is now (its turn names it; the app checks the text against the fingerprint). */
+    procedureOf(companyId: string, definition: JobDefinition): { version: string; file: string } | null {
+      const at = stepAt(companyId, definition)
+      return at ? { version: at.version, file: at.file } : null
+    },
     refreshStops,
 
     /**
