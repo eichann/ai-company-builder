@@ -652,6 +652,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
+    // 「AI が変えました」 says where the AI wrote (outside-words.ts); bound late too.
+    outsideLabelOf: (companyId, pluginId) => plugins.outsideLabel(companyId, pluginId),
     // A refused push's notice says the limits in force (push-check.md "Limits on receiving").
     pushLimits: () => pushLimits(),
   })
@@ -1082,6 +1084,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       shelf: pluginShelf,
       records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), typeOf: (m, t) => records.typeOf(m, t) },
       names: (m, ids) => peopleNames.namesIn(m, ids),
+      // Lane C's steps (built below; called only after construction): what a plugin's step made for a record (係 C3).
+      madeFiles: (m, recordId, pluginId) => pluginsLane.pluginSteps.madeFiles(m, recordId, pluginId),
       // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
       holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
       checkPlace: (m, b) => recordEngine.checkPlace(m, b),

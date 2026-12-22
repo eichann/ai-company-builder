@@ -9,7 +9,7 @@
  * - Nor in the thread around it: the worker starts with an empty environment, so the server's keys are not there either.
  * - Off the request thread: each run is in a worker thread of its own (a run computes synchronously for up to its
  *   time limit; on the server's thread that would stop every company's requests — tests/security/no-exec-sync.test.ts
- *   is the same rule). At most `MAX_RUNNING` at once; more wait their turn.
+ *   is the same rule). At most `SANDBOX_LINE_LIMITS.running` at once (lib/compute-line.ts); more wait their turn.
  * - Always ends: the interrupt handler stops it at its deadline, the runtime's memory and stack limits stop it before
  *   it can grow, and a worker that still has not answered a little after the deadline is terminated.
  * - The script (shared/core/plugin-compute-run.ts) has no clock or random; what it answers is only text, held to the
@@ -21,12 +21,15 @@ import { createRequire } from 'module'
 import { pathToFileURL } from 'url'
 import { Worker } from 'worker_threads'
 import type { ComputeEngineLimits, ComputeEngineResult } from '../../shared/core/plugin-compute-run'
+import { createComputeLine, type ComputeLine } from '../lib/compute-line'
 import type { ComputeSandbox } from '../ports/compute'
 
-const MAX_RUNNING = 4
-/** Runs waiting their turn, and how long one may wait: past either, the run is refused as busy (nothing kept waiting). */
-const MAX_WAITING = 16
-const MAX_WAIT_MS = 10_000
+/**
+ * At most 4 workers at once; 16 runs may wait their turn, 10 s each: past either, the run is refused as busy (nothing
+ * kept waiting). One line for every company (the port is not told whose run it is); a run always gives its turn back
+ * (`runInWorker` always ends), so nothing is taken back after a while.
+ */
+export const SANDBOX_LINE_LIMITS = { running: 4, perCompany: 4, waiting: 16, perCompanyWaiting: 16, waitMs: 10_000, holdMs: null } as const
 const BUSY: ComputeEngineResult = { ok: false, reason: 'error', message: 'いま計算が混み合っています。少し待ってからもう一度お試しください' }
 /** After the deadline, how long a worker may take to say it stopped before it is terminated. */
 const GRACE_MS = 2000
@@ -67,23 +70,6 @@ const pick = (m, k) => m[k] ?? m.default?.[k]
 )
 `
 
-let running = 0
-const waiting: Array<() => void> = []
-/** A slot to run in (call the answer to give it back), or null when too many wait or the wait was too long. */
-async function turn(): Promise<(() => void) | null> {
-  if (running >= MAX_RUNNING) {
-    if (waiting.length >= MAX_WAITING) return null
-    const got = await new Promise<boolean>(go => {
-      const wake = () => { clearTimeout(timer); go(true) }
-      const timer = setTimeout(() => { const i = waiting.indexOf(wake); if (i >= 0) waiting.splice(i, 1); go(false) }, MAX_WAIT_MS)
-      waiting.push(wake)
-    })
-    if (!got) return null
-  }
-  running++
-  return () => { running--; waiting.shift()?.() }
-}
-
 function runInWorker(script: string, limits: ComputeEngineLimits): Promise<ComputeEngineResult> {
   return new Promise(done => {
     let settled = false
@@ -108,14 +94,19 @@ function runInWorker(script: string, limits: ComputeEngineLimits): Promise<Compu
   })
 }
 
-export const quickJsSandbox: ComputeSandbox = {
-  async run(script, limits) {
-    const release = await turn()
-    if (release === null) return BUSY
-    try {
-      return await runInWorker(script, limits)
-    } finally {
-      release()
-    }
-  },
+/** The sandbox over its line (the server's one is `quickJsSandbox`; a test hands its own line and worker). */
+export function createQuickJsSandbox(line: ComputeLine = createComputeLine(SANDBOX_LINE_LIMITS), run: typeof runInWorker = runInWorker): ComputeSandbox {
+  return {
+    async run(script, limits) {
+      const turn = await line.enter('sandbox')
+      if (turn === null) return BUSY
+      try {
+        return await run(script, limits)
+      } finally {
+        turn.giveBack()
+      }
+    },
+  }
 }
+
+export const quickJsSandbox: ComputeSandbox = createQuickJsSandbox()
