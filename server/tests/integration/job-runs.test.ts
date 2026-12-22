@@ -578,13 +578,20 @@ describe('names, the clock and the runner', () => {
     expect(textFor(alice(), silent)).toContain('この時刻にあなたの ACB が動いていた記録がありません')
     // Anyone else reads whose ACB (its person's name; 「責任者の」 when no name is known, as here).
     expect(textFor(owner(), silent)).toContain('この時刻に責任者の ACB が動いていた記録がありません')
-    // Heard from after its time, yet it never claimed it: said so, and not as 「動いていなかった」.
+    // Heard from within its window, yet it never claimed it: said so, and not as 「動いていなかった」.
+    const heard = (at: number) => db.prepare('INSERT OR REPLACE INTO client_activity (user_id, company_id, client_version, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('jr-alice', CO, '0.8.14', new Date(at).toISOString(), new Date(at).toISOString())
     const seen = (await runnable()).occ
-    db.prepare('INSERT OR REPLACE INTO client_activity (user_id, company_id, client_version, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('jr-alice', CO, '0.8.14', new Date().toISOString(), new Date().toISOString())
+    heard(Date.now() - MINUTE / 2)
     waited(seen)
     services.jobOccurrences.makeOccurrences(CO)
     expect(keyOf(seen)).toMatch(/:APP_NOT_TAKEN$/)
     expect(textFor(alice(), seen)).toContain('この時刻にあなたの ACB は動いていましたが、この仕事は始まりませんでした')
+    // Heard from only after its window closed (opened late, before the clock got to it): nothing known of the window, no cause.
+    const after = (await runnable()).occ
+    waited(after)
+    heard(Date.now())
+    services.jobOccurrences.makeOccurrences(CO)
+    expect(keyOf(after)).toMatch(/:EXPIRED$/)
     // Made already out of time (the server was down over it): no cause — its person's ACB is not what failed.
     const late = (await runnable()).occ
     db.prepare("DELETE FROM client_activity WHERE company_id = ? AND user_id = 'jr-alice'").run(CO)

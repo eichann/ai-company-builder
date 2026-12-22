@@ -230,8 +230,12 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     }
     // Never claimed: only for one that was waiting to be claimed (not made already out of time, while the server was down).
     if (occ.state !== 'expired' || occ.createdAt >= occ.expiresAt || !actingUserId || !deps.lastSeenAt) return null
+    // Only the newest sign of the app is kept: inside the window it was there to claim; before it, none since; after it (opened
+    // once the time had passed), nothing is known of the window — no cause rather than a guess.
     const seen = deps.lastSeenAt(companyId, actingUserId)
-    return seen !== null && Date.parse(seen) >= Date.parse(occ.dueAt) ? 'APP_NOT_TAKEN' : 'NO_APP_ACTIVITY'
+    const seenMs = seen === null ? null : Date.parse(seen)
+    if (seenMs === null || seenMs < Date.parse(occ.dueAt)) return 'NO_APP_ACTIVITY'
+    return seenMs <= Date.parse(occ.expiresAt) ? 'APP_NOT_TAKEN' : null
   }
 
   function tell(companyId: string, told: Set<string>) {
