@@ -228,4 +228,77 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
       .toMatchObject({ ok: false, body: { code: 'OK_REQUEST_PRIVATE' } })
     expect(db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval' AND title LIKE '%自分だけ%'").get(CO).n).toBe(0)
   })
+
+  it('two approvals at once write once: one approves, the other is told it is decided, and the record moves one version', async () => {
+    const deal = makeDeal('同時に承認する案件')
+    const id = asked(await ask(deal, 22))
+    const before = stateOf(deal)
+    const both = await Promise.all([approve(manager, id), approve(manager, id)])
+    expect(both.filter((r: Json) => r.ok)).toHaveLength(1)
+    expect(stateOf(deal).version).toBe(before.version + 1)
+    const writes = db.prepare("SELECT COUNT(*) AS n FROM record_ledger WHERE company_id = ? AND record_id = ? AND action = 'set_discount'").get(CO, deal).n
+    expect(writes).toBe(1)
+  })
+
+  it('the plugin or the rule changed after the request (the record untouched): stale, nothing written', async () => {
+    // The plugin's install moved on (another package of the same name).
+    const first = makeDeal('プラグインが変わった案件')
+    const id1 = asked(await ask(first, 26))
+    const fp = db.prepare('SELECT fingerprint FROM plugin_installs WHERE company_id = ? AND plugin_id = ?').get(CO, 'sample-flow').fingerprint
+    db.prepare('UPDATE plugin_installs SET fingerprint = ? WHERE company_id = ? AND plugin_id = ?').run('f'.repeat(64), CO, 'sample-flow')
+    try {
+      const before = stateOf(first)
+      expect(await approve(manager, id1)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE' } })
+      expect(stateOf(first)).toEqual(before)
+    } finally {
+      db.prepare('UPDATE plugin_installs SET fingerprint = ? WHERE company_id = ? AND plugin_id = ?').run(fp, CO, 'sample-flow')
+    }
+    // The rule the OK was asked under changed (its words, the same type version).
+    const second = makeDeal('決まりが変わった案件')
+    const id2 = asked(await ask(second, 27))
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO)
+    const def = JSON.parse(row.definition)
+    def.rules.discount_ok.say = '割引を 15% より大きくするには、部長の OK が要ります'
+    db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(JSON.stringify(def), CO, row.version)
+    try {
+      const before = stateOf(second)
+      expect(await approve(manager, id2)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE' } })
+      expect(stateOf(second)).toEqual(before)
+    } finally {
+      db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(row.definition, CO, row.version)
+    }
+  })
+
+  it('an OK request is never approved in a batch: no batch card holds it, and the batch route is refused', async () => {
+    const deal = makeDeal('まとめて承認しない案件')
+    const id = asked(await ask(deal, 23))
+    const cards = await services.approvalBatches.cards(manager)
+    expect(cards.ok).toBe(true)
+    expect(JSON.stringify(cards.value)).not.toContain(id)
+    const card = await services.approvals.get(manager, id)
+    const before = stateOf(deal)
+    expect(await services.approvals.approve(manager, id, { hash: card.value.approval.hash, reason: 'まとめて' }, { batch: () => true }))
+      .toMatchObject({ ok: false, body: { code: 'CONTENT_CHANGED' } })
+    expect(stateOf(deal)).toEqual(before)
+  })
+
+  it('the request moved on while the approval was on its way: the write is rolled back with the mark that lost (one request, one write)', async () => {
+    const deal = makeDeal('途中で取り下げた案件')
+    const id = asked(await ask(deal, 24))
+    const before = stateOf(deal)
+    const real = services.recordEngine.act
+    const spy = vi.spyOn(services.recordEngine, 'act').mockImplementation(async (...args: Json[]) => {
+      // The request moved on meanwhile while still waiting (as a change of who approves leaves it): the version the
+      // approval read is no longer its version (a settled one is refused earlier, by the approver's check in the write).
+      db.prepare('UPDATE record_state SET version = version + 1 WHERE company_id = ? AND record_id = ?').run(CO, id)
+      return real.apply(services.recordEngine, args)
+    })
+    try {
+      expect(await approve(manager, id)).toMatchObject({ ok: false, body: { code: 'NOT_PENDING' } })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(stateOf(deal)).toEqual(before)
+    expect((await bridge(seller, 'records.ok_status', { approvalId: id })).value.value).toEqual({ state: 'pending' })
+  })
 })

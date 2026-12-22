@@ -1360,8 +1360,9 @@ export function createApprovalService(deps: ApprovalDeps) {
     if (!readsNow(member, handle, payload.record.id)) return refuse('forbidden', TARGET_UNREADABLE.error, { code: TARGET_UNREADABLE.code })
     const asAsked = (): boolean => {
       const row = handle.records.byIds([payload.record.id])[0]
-      const version = handle.records.states([payload.record.id])[0]?.version
-      if (!row || row.removedAt !== null || version !== payload.record.version || row.type !== payload.record.type || (row.typeVersion ?? null) !== payload.record.typeVersion) return false
+      // The record's version is not asked here: the write's `expectedVersion` (the version asked about) is the one check of
+      // it, and its conflict marks the request stale as this does.
+      if (!row || row.removedAt !== null || row.type !== payload.record.type || (row.typeVersion ?? null) !== payload.record.typeVersion) return false
       const install = handle.plugins.install(payload.plugin.id)
       if (!install || !install.enabled || install.version !== payload.plugin.version || install.fingerprint !== payload.plugin.fingerprint) return false
       const def = currentTypes(handle.records).get(row.type)?.definition

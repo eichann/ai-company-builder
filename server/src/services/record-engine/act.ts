@@ -780,15 +780,9 @@ export function acting(ctx: EngineContext) {
           if (checksFiles && !readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
           // The member's setting again, after those awaits: turned off meanwhile, nothing is written.
           if (askedNeedsSetting && deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
-          // An approved OK request's write: who may run the action asked again here, as the requester is now (their role,
-          // what they read, the business roles they hold), with no await before the write.
-          if (approved) {
-            const role = deps.roleOf(member.companyId, member.userId)
-            const now = role === null ? null : readsNow()
-            if (!now || role === null || !decideWho({ ...member, role }, actor, now.records, now.reader, row, def, action, current.fields).byWho) {
-              return refuse('forbidden', 'この操作をする権限がありません', { code: 'NOT_ALLOWED' })
-            }
-          }
+          // An approved OK request's write needs no second `who` here: `approveAction` reads the requester's role and calls
+          // `act`, and `prepare` decides `who` with it, with no await between that and this write (an OK request has no
+          // files to fetch: `waits` refuses it), so nothing can change in between (ok-requests.test.ts).
           const unmet = rulesRefusal(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f), roleLabel: r => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null,
             okGiven: approved?.okGiven,
             writerOks: writerOk(ctx, member, actor, onBehalfOf, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' }), recordId: row.id, readable: readsRecord(records, reader) })
