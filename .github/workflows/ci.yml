@@ -571,12 +571,14 @@ jobs:
       # prevent; the lint rule against casting into a checked type works (fixture) and is wired into the
       # server's and the app's configs; the counts of old, unguarded ways in (unguarded-calls-baseline.txt)
       # have not grown and the committed baseline has not been raised against the base commit's; the business
-      # operations' released contract (shared/types/operations-contract.json) only grows in ways released apps read. Seconds.
+      # operations' released contract (shared/types/operations-contract.json) and the run-event contract (shared/types/
+      # run-events-contract.json) only grow in ways released apps, screens and demos read. Seconds.
       - name: Guardrails (gate headers, checked types, unguarded calls ratchet, operations contract)
         run: |
           node --test shared/guardrails/guardrails-checks.mjs
           node shared/guardrails/unguarded-calls.mjs --base "${{ steps.base.outputs.sha }}"
           node shared/guardrails/operations-contract.mjs --base "${{ steps.base.outputs.sha }}"
+          node shared/guardrails/run-events-contract.mjs --base "${{ steps.base.outputs.sha }}"
       # The map "rule → what enforces it" (shared/guardrails/rule-map.mjs), made from the code and written to this
       # job's summary (the repository keeps no rules document). Fails when a gate file no test reaches, or an
       # exception to a guard lacks `理由: … 期限: YYYY-MM-DD 承認: …` or is past its date.
