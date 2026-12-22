@@ -307,6 +307,7 @@ async function main(): Promise<number> {
       try {
         const r = await (await import('./demo/beside')).besideDemos(pos[0], pos[1], out)
         console.log(`手順ごとに並べた写真を ${r.rows.length} 段残しました: ${r.index}\n良し悪しは判定していません。見劣りする所を目で挙げて、直してから人に見せてください`)
+        if (r.problems.length) { console.error(r.problems.join('\n')); return 1 }
       } catch (err) { console.error((err as Error).message); return 1 }
       return 0
     }
