@@ -227,7 +227,8 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
         out.push({ rule: 'step-records', severity: 'error', where, message: `手順「${step.label}」の actions「${name}」は、自動で進む AI には動かせません（型の who に ai、via があれば run を足すか、actions から外してください）` })
       }
     }
-    if (step.start !== 'ai_turn') continue
+    // A step started by `when` runs for its one responsible person, chosen once the plugin is in: no record's person to find.
+    if (step.start !== 'ai_turn' || !step.for) continue
     const t = Object.prototype.hasOwnProperty.call(types, step.for.type) ? types[step.for.type] : null
     if (t && !TURN_FIELDS.some(f => t.fields[f]?.kind === 'person')) {
       out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `plugin.yaml: steps.${sname}`, message: `手順「${step.label}」は AI の番で始まりますが、型「${step.for.type}」に担当（assignee）も次に動く人（next_actor）の欄もありません。だれの PC の AI も始めません` })
