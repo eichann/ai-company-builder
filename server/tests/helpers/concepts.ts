@@ -50,7 +50,7 @@ export const CONCEPTS: readonly Concept[] = [
   },
   // ── 記録 ──
   {
-    id: 'records', label: '記録', area: 'records', ops: ['records'],
+    id: 'records', label: '記録', area: 'records', ops: ['records', 'changes'],
     definition: '会社の型に沿った1件（案件・やること・承認のお願い…）。書くのは record-engine。',
     tables: ['records', 'record_state', 'record_links', 'record_ledger', 'record_ledger_seq', 'record_settings', 'record_types',
       'record_viewers', 'record_viewer_sets', 'record_audiences', 'record_audience_subjects', 'record_index_heads',
@@ -227,7 +227,7 @@ export const CONCEPTS: readonly Concept[] = [
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
       'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_frame_trials', 'browser_frame_trial_results', 'browser_requests', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
       'browser_recordings', 'browser_skill_drafts', 'browser_skill_approvals', 'agent_browser_settings', 'agent_browser_overrides',
-      'agent_browser_history', 'agent_browser_site_parts'],
+      'agent_browser_history', 'agent_browser_site_parts', 'browser_blocked_hosts'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },
   },
   // ── 業務の操作の口 ──

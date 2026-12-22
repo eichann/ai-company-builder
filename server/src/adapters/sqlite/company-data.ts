@@ -109,6 +109,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         tasks: sqliteTaskSettingsRepository(conn, companyId),
         aiRuns: sqliteAiRunRepository(conn, companyId),
         jobs: sqliteJobRepository(conn, companyId, sqliteRecordLedgerReader(conn, companyId)),
+        ledger: sqliteRecordLedgerReader(conn, companyId),
         skillUses: sqliteSkillUseRepository(conn, companyId),
         insights: sqliteInsightRepository(conn, companyId),
         tomariCounts: sqliteTomariCountRepository(conn, companyId),

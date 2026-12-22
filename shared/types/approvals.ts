@@ -8,12 +8,16 @@
 import type { SendState } from '../core/send-outcome'
 import type { ApproverRule } from '../core/approvals'
 import type { PluginFieldValue } from './plugins'
+import type { GlanceMark } from '../core/approval-glance'
 
 /** The request's state: the closed set of shared/core/approval-machine.ts (where it moves, and only there). */
 export type { ApprovalState } from '../core/approval-machine'
 import type { ApprovalState } from '../core/approval-machine'
 
 /** One field of the fixed content, in ACB's words (labels and shown values from the record's type). */
+/** A state change's shown value when the type names that state nowhere: the app puts its own word for it, if any (thing-words). */
+export const STATE_UNNAMED = '（名前のない状態）'
+
 export interface ApprovalFieldView {
   field: string
   label: string
@@ -24,6 +28,13 @@ export interface ApprovalFieldView {
   afterShown: string
   /** For two numbers with a non-zero before: the change in percent, rounded to one decimal (+25, -12.5). */
   changePercent: number | null
+  /**
+   * Why the card puts it on top (shared/core/approval-glance.ts): a rule asking the OK speaks of it, money, the state, a
+   * link; absent or null: it folds below with the other changes (absent from an older server: nothing folds).
+   */
+  mark?: GlanceMark | null
+  /** Money with a number before and after: the difference as money (「+150,000円」「−150,000円」); else absent. */
+  diffShown?: string | null
 }
 
 /** An earlier approval of the same kind in the same department (前例), as far as the viewer may read. */
@@ -106,6 +117,14 @@ export interface ApprovalView {
    * the action once, as the one who asked (absent for the other kinds and from an older server).
    */
   okRequest?: { says: string[] } | null
+  /**
+   * What the card puts on top (an OK asked for an action on a record; absent for the other kinds and from an older
+   * server): the reasons are the rules' own words, each once, of the rules as written when it was asked; `rulesChanged`
+   * — a rule was written otherwise since (its words are not told: they may no longer be why); `steady` — a field a rule
+   * speaks of that the request does not change, with its value now (while pending), so a rule is never shown by half.
+   * Empty for a viewer who does not read the record now.
+   */
+  glance?: { reasons: string[]; rulesChanged: boolean; steady: Array<{ field: string; label: string; shown: string }> } | null
 }
 
 /** One existing record that looks like the one a create would make (never one the viewer cannot read). */

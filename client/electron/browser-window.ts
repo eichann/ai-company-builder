@@ -27,7 +27,7 @@ import { BrowserWindow, nativeImage, net as electronNet, session, type Session, 
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
-  BROWSER_WORDS, browserProxyScript, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
+  BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
   foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, proxyHelperHosts, windowNavigationAllowed,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWindowState, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
@@ -49,6 +49,7 @@ import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, wri
 import type { BrowserWorkHooks, HeldBody, HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { appLog } from './app-log'
+import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 
 /** What `ai` mode needs: the approved step's decider (none = no write) and the emergency stop. */
 export interface BrowserAiGate {
@@ -197,6 +198,10 @@ interface SessionState extends BrowserWindowState {
   contentsId: number | null
   tally: ReturnType<typeof createRefusalTally>
   flushTimer: ReturnType<typeof setTimeout> | null
+  /** 「外部の読み込み先」 refused since the last flush (`blockedLoadOf`). */
+  blocked: ReturnType<typeof createBlockedCollector>
+  /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
+  onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -252,6 +257,11 @@ export function createBrowserWindowShell(options: {
   const flush = (state: SessionState) => {
     if (state.flushTimer) { clearTimeout(state.flushTimer); state.flushTimer = null }
     for (const line of state.tally.drain()) log.warn(`[browser] ${line}`)
+    // What the window refused that the admin could add, told with the log's rhythm (never per request).
+    const found = state.blocked.drain()
+    if (found.length > 0) {
+      try { state.onBlocked?.(found) } catch { /* the controller's report never breaks the window */ }
+    }
   }
   const refuse = (state: SessionState, host: string, reason: string) => {
     state.tally.add(host, reason)
@@ -275,20 +285,29 @@ export function createBrowserWindowShell(options: {
     const ses = session.fromPartition(partition)
     let state = states.get(partition)
     if (state) return { ses, state }
-    const created: SessionState = { site: null, mode: 'human', aiGateReady: false, helpers: [], contentsId: null, tally: createRefusalTally(), flushTimer: null }
+    const created: SessionState = {
+      site: null, mode: 'human', aiGateReady: false, helpers: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
+      blocked: createBlockedCollector(), onBlocked: null,
+    }
     states.set(partition, created)
     state = created
     // The one request hook of this session. With no window (site null) it refuses everything:
     // a service worker left running must not reach anywhere.
     ses.webRequest.onBeforeRequest((details, callback) => {
-      const decision = decideWindowRequest(created, {
+      const request = {
         url: details.url, method: details.method, resourceType: details.resourceType,
         fromWindow: details.webContentsId !== undefined && details.webContentsId === created.contentsId,
         // Only `ai` mode asks it (another frame's request is not the gate's to see then).
         pageFrame: created.mode === 'ai' ? fromPageFrame(created, details.webContents, details.frame) : true,
         body: uploadBody(details.uploadData),
-      })
-      if (!decision.allow) refuse(created, hostForLog(details.url), decision.reason)
+      }
+      const decision = decideWindowRequest(created, request)
+      if (!decision.allow) {
+        // Collected only: the request is refused all the same (nothing is ever allowed from here).
+        const found = blockedLoadOf(decision, request)
+        if (found) created.blocked.add(found)
+        refuse(created, hostForLog(details.url), decision.reason)
+      }
       callback({ cancel: !decision.allow })
     })
     // The one response header hook: no reporting endpoints, no DNS prefetch of a page's links.
@@ -768,6 +787,8 @@ export function createBrowserWindowShell(options: {
       const { ses, state } = guarded(spec.partition)
       state.site = spec.site
       state.helpers = helpersOf(spec.site)
+      state.blocked.drain()
+      state.onBlocked = spec.onBlocked ?? null
       state.mode = 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
@@ -907,6 +928,7 @@ export function createBrowserWindowShell(options: {
         pageDebugger.windowClosed()
         revoke()
         flush(state)
+        state.onBlocked = null
         spec.onClosed()
       })
       // Nothing loads before the session's connections are routed: the site's hosts or the refusing proxy.

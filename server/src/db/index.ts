@@ -51,6 +51,7 @@ import { pluginRoleSchema } from './schema/plugin-roles'
 import { browserPlanSchema, migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 import { browserLineSchema } from './schema/browser-lines'
 import { browserDeviceSchema } from './schema/browser-devices'
+import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftSchema } from './schema/browser-skill-drafts'
 import { browserSkillSchema } from './schema/browser-skills'
@@ -173,6 +174,8 @@ const SCHEMA = [
   browserRunSchema,
   // Writes within frames (agent-browser.md "Writes within frames"): new tables only.
   browserFrameSchema,
+  // 「外部の読み込み先」 the members' windows refused, for an owner / admin to decide: a new table only.
+  browserBlockedHostSchema,
   // Outside works: one work about one outside subject, and its writes (outside-works.md).
   outsideWorkSchema,
   // lane C ▲

@@ -40,7 +40,7 @@ import type { OrphanedScopeReader } from './orphaned-scopes'
 import type { OutboundMailRepository } from './outbound-mail'
 import type { PluginRepository } from './plugins'
 import type { PrivateFolderRepository } from './private-folders'
-import type { RecordRepository } from './records'
+import type { RecordLedgerReader, RecordRepository } from './records'
 import type { RecordMigrationRepository } from './record-migrations'
 import type { ScopeRepository } from './scopes'
 import type { SecondOpinionSettingRepository } from './second-opinion'
@@ -120,6 +120,8 @@ export interface CompanyData {
   readonly aiRuns: AiRunRepository
   /** Scheduled jobs: definitions, their append-only versions, the company's stop switch (ports/jobs.ts, jobs.md). */
   readonly jobs: JobRepository
+  /** The ledger's rows by delivery number, read only (ports/records.ts `RecordLedgerReader`). */
+  readonly ledger: RecordLedgerReader
   /** Which company Skills members' consultations used (ports/skill-uses.ts, records.md "Which Skill"). */
   readonly skillUses: SkillUseRepository
   /** 気づき: each member's marks on insights and their reviews; never a title or a name (ports/insights.ts, notifications.md "気づき"). */
