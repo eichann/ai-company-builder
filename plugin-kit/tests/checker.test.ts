@@ -140,6 +140,8 @@ test('ui-app: up to the app\'s own number is told (an older app shows no screen 
     assert.equal(errors(r, 'ui-app').length, 0, `app: ${n}`)
     assert.equal(warnings(r, 'ui-app').length, 1, `app: ${n}`)
   }
+  // 1 is the unwritten default: the way out is to leave it out.
+  assert.match(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app')[0].message, /消してください/)
   assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${APP_UI_VERSION + 1}`]] }).findings, 'ui-app').length, 1)
 })
 

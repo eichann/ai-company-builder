@@ -487,7 +487,10 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     const app = manifest.ui.app
     out.push(app > APP_UI_VERSION
       ? { rule: 'ui-app', severity: 'error', where: 'plugin.yaml: ui.app', message: `ui の app は ${APP_UI_VERSION} までです。${app} の画面を出せるアプリはまだありません` }
-      : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください` })
+      : app === 1
+        // 1 is what an unwritten app means, but an app from before `ui.app` shows no screen that writes it.
+        ? { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app: 1 は書かないのと同じです。書くと、古いアプリの人には画面が出ません。消してください' }
+        : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください` })
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
