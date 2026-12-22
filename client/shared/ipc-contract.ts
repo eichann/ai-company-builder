@@ -1155,6 +1155,7 @@ export interface IpcInvokeChannels {
   'browserLines:cancelWrite': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
   'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
+  'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
   'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
@@ -1773,6 +1774,7 @@ export interface ElectronAPI {
   confirmBrowserWrite: Invoke<'browserLines:confirmWrite'>
   cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
   allowBrowserWrite: Invoke<'browserLines:allowWrite'>
+  pressBrowserWrite: Invoke<'browserLines:pressWrite'>
   decideBrowserStop: Invoke<'browserLines:decide'>
   getBrowserPc: Invoke<'browserDevice:get'>
   registerBrowserPc: Invoke<'browserDevice:register'>

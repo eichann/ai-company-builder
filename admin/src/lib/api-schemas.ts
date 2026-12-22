@@ -52,6 +52,8 @@ import type {
   PluginMoneyBatchesView,
   PluginRolesView,
   PluginStepSkillsView,
+  PluginStepJobsView,
+  StepJobView,
 } from '../../../shared/types/plugins'
 import type {
   HoldingDiscardResult,
@@ -511,6 +513,13 @@ export const connectionRenewSchema = topLevel<{ connectionId: string }>({ connec
 export const pluginRolesSchema = topLevel<PluginRolesView>({ pluginId: str, label: str, roles: list, overrides: list, history: list })
 export const pluginMoneyBatchesSchema = topLevel<PluginMoneyBatchesView>({ pluginId: str, fields: list })
 export const pluginStepSkillsSchema = topLevel<PluginStepSkillsView>({ steps: list })
+/** A plugin's timed steps and who runs each: each row checked (a row the screen cannot read refuses the answer). */
+export const stepJobSchema = topLevel<StepJobView>({
+  step: str, label: str, responsible: nullableStr, jobId: nullableStr,
+  state: z.nullable(z.enum(['draft', 'active', 'paused', 'retired'])),
+})
+export const pluginStepJobsSchema = topLevel<PluginStepJobsView>({ steps: z.array(stepJobSchema) })
+export const stepJobClearedSchema = topLevel<{ cleared: boolean }>({ cleared: bool })
 export const googleSchema = topLevel<GoogleAdminView>({
   vaultEnabled: bool, configured: bool, clientId: nullableStr, secretLast4: nullableStr, domain: nullableStr,
   enabled: bool, redirectUri: str, practice: bool, operatorStopped: bool, updatedAt: nullableStr,

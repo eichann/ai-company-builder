@@ -163,6 +163,7 @@ import { createPluginAudienceService } from './services/plugins'
 import { createPluginUse, createPluginUsersService } from './services/plugins'
 import { createPluginImportService } from './services/plugins'
 import { createPluginOperationService } from './services/plugins'
+import { createSheetCopyReach, createSheetCopyService } from './services/sheet-copies'
 import { createPluginMappingCheckService } from './services/plugins'
 import { createExternalRecordWriter, createServiceRecordWriter } from './services/record-engine'
 import { createMeetingOutputService } from './services/meeting-outputs'
@@ -754,6 +755,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Connector plugins (milestone 3): the shelf is shared and read only; installs are behind the company handle.
   const pluginShelf = createPluginShelf(diskPluginShelf(options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR))
+  // The operator's stop list kept fresh for the synchronous checks (`stoppedNow`; unwatched, they fail closed once it ages).
+  pluginShelf.watchStops()
   const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
   const plugins = createPluginService({
     ...shared,
@@ -894,13 +897,27 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Google (composition/google.ts): the one Google client, members' own OAuth permissions, the connector,
   // the relay with the member's own permission, Drive, and a job's deliverable places outside ACB.
-  const { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces } = wireGoogle({
+  const { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces, spreadsheetCells } = wireGoogle({
     conn, shared, brokerVault, upstream, practiceList, brokerKeys: repos.brokerKeys, agentEventRows: repos.agentEvents,
     agentEvents, agentStops, pluginShelf, memberOf: access.memberOf, readIncoming, taskSettings, workSwitches, recordEngine,
     dayOf: brokerDayOf, publicUrl,
     // The execution run's fence right before a put leaves (google-drive.md; built below, called only after construction).
     runFence: (member, run) => aiRuns.writeFence(member, run),
   })
+
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts), with the actor's own
+  // Google permission through the relay (its stops, switch and cap). Called after a record changes (not yet: wired with its callers).
+  const sheetCopies = createSheetCopyService({
+    ...shared,
+    cells: spreadsheetCells,
+    sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
+    ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
+    runHolds: (companyId, userId, run) => {
+      const member = access.memberOf(companyId, userId)
+      return !!member && aiRuns.writeFence(member, run) === null
+    },
+  })
+  void sheetCopies
 
   // The core roles (connector-roles.md): Google registers as a built-in core connector; the core
   // services below ask a role (予定を読む, 会議の記録を読む, メールを送る), never Google (composition/connectors.ts).
@@ -969,7 +986,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const jobRuns = createJobRuns({
     ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
     // A timed plugin step's job (bound late: the step jobs are built below, asked only per claim and call).
-    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition) },
+    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition), procedureOf: (companyId, definition) => stepJobs.procedureOf(companyId, definition) },
     // クラウド実行 Level 2–3: a run's confirmed steps, and whether the cloud continues an occurrence (bound late: the dispatch
     // is built below, called only after construction).
     steps: sqliteJobRunSteps(conn),
@@ -1102,6 +1119,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       },
       act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
       requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
+      runUpdate: (m, actor, pluginId, recordId, operation, b) => pluginOperations.run(m, actor, pluginId, recordId, operation, b, 'update'),
+      undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       approvalsOn: (m, pluginId, operations, recordId) => approvals.onRecord(m, pluginId, operations, recordId),
       // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
