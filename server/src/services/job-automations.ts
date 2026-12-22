@@ -26,8 +26,8 @@ export interface AutomationStepFact {
 
 export function automationList(input: {
   viewer: { userId: string; isAdmin: boolean }
-  /** The viewer's jobs as `GET /jobs` answers them. */
-  views: readonly JobView[]
+  /** The viewer's jobs as `GET /jobs` answers them, with whether the viewer may lift a pause (jobs.ts `mayResume`). */
+  views: ReadonlyArray<JobView & { mayResume: boolean; pausedBy: string | null }>
   companyStopped: boolean
   steps: readonly AutomationStepFact[]
   /** The display name of a member of the company, or null. */
@@ -45,6 +45,9 @@ export function automationList(input: {
     const readiness = automationReadiness({
       viewerIsAdmin: viewer.isAdmin,
       viewerIsResponsible: responsible === viewer.userId,
+      viewerMayResume: v.mayResume,
+      pausedByViewer: v.pausedBy === viewer.userId,
+      pauserName: v.pausedBy ? input.nameOf(v.pausedBy) : null,
       responsibleName: input.nameOf(responsible),
       noResponsible: false,
       stepRuns: step ? step.runs : null,
@@ -71,7 +74,7 @@ export function automationList(input: {
         id: `step:${s.pluginId}:${s.step}`, jobId: null, name: s.label,
         origin: { pluginId: s.pluginId, pluginLabel: s.pluginLabel, step: s.step },
         readiness: automationReadiness({
-          viewerIsAdmin: true, viewerIsResponsible: false, responsibleName: null, noResponsible: true, stepRuns: null,
+          viewerIsAdmin: true, viewerIsResponsible: false, viewerMayResume: true, pausedByViewer: false, pauserName: null, responsibleName: null, noResponsible: true, stepRuns: s.runs,
           paused: false, pausedReason: null, companyStopped: input.companyStopped, approved: false, accepted: false, chainStopped: null,
         }, checkedAt),
         nextSlot: null, last: null,

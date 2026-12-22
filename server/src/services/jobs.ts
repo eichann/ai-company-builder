@@ -388,6 +388,15 @@ export function createJobService(deps: JobServiceDeps) {
     return job.actingUserId === userId || responsibleOf(handle, job) === userId
   }
   /** Does the member control the job (pause / resume)? Only the approved version's responsible person — never someone a draft names. */
+  /**
+   * Whether `member` may lift the job's pause (`resume`; 「自動の仕事」's 準備の答え asks the same): an owner / admin, or a
+   * pause the member made themselves while they are still the approved version's responsible person (someone a later draft
+   * names may see the job, not lift another's pause).
+   */
+  function mayResume(handle: CompanyData, job: JobRow, member: Pick<Member, 'userId' | 'role'>): boolean {
+    return hasFullAccess(member.role) || (job.pausedReason === 'BY_RESPONSIBLE' && job.pausedBy === member.userId && controls(handle, job, member.userId))
+  }
+
   function controls(handle: CompanyData, job: JobRow, userId: string): boolean {
     return responsibleOf(handle, job) === userId
   }
@@ -711,15 +720,16 @@ export function createJobService(deps: JobServiceDeps) {
       const full = hasFullAccess(member.role)
       const rows = (full ? handle.jobs.list() : handle.jobs.listFor(member.userId)).filter(j => j.state !== 'retired')
       const reader = readerOf(member, handle)
-      const views = rows.map(j => view(member, handle, j, false, deps.knownSchemas ?? JOB_SCHEMAS, reader))
+      const views = rows.map(j => ({ ...view(member, handle, j, false, deps.knownSchemas ?? JOB_SCHEMAS, reader), mayResume: mayResume(handle, j, member), pausedBy: j.pausedBy }))
       const companyMembers = new Set(memberships.listByCompany(member.companyId).map(m => m.user_id))
-      const wanted = [...new Set(views.map(v => v.approved?.responsibleUserId ?? v.actingUserId))].filter(id => companyMembers.has(id))
+      const wanted = [...new Set(views.flatMap(v => [v.approved?.responsibleUserId ?? v.actingUserId, ...(v.pausedBy ? [v.pausedBy] : [])]))].filter(id => companyMembers.has(id))
       const accounts = wanted.length > 0 && deps.accounts ? deps.accounts.byIds(wanted) : new Map()
       return ok(automationList({
         viewer: { userId: member.userId, isAdmin: full },
         views,
         companyStopped: handle.jobs.stopped(),
-        steps: deps.automationSteps?.(member.companyId) ?? [],
+        // The steps are an owner / admin's list, or what a member's own jobs are (none: nothing to read).
+        steps: full || rows.length > 0 ? deps.automationSteps?.(member.companyId) ?? [] : [],
         nameOf: id => (companyMembers.has(id) ? accounts.get(id)?.name?.trim() || null : null),
         hiddenName: HIDDEN_JOB_NAME,
         checkedAt: clock.now(),
@@ -972,11 +982,7 @@ export function createJobService(deps: JobServiceDeps) {
       if (!found) return NOT_FOUND()
       const { handle, job } = found
       if (job.state !== 'paused') return ok(view(member, handle, job, true, reads))
-      // A non-admin resumes only a pause they made themselves, while still the approved version's
-      // responsible person (someone a later draft names may see the job, not lift another's pause).
-      const mayResume = (j: JobRow, role: string) => hasFullAccess(role)
-        || (j.pausedReason === 'BY_RESPONSIBLE' && j.pausedBy === member.userId && controls(handle, j, member.userId))
-      if (!mayResume(job, member.role)) return PAUSED_BY_OTHER()
+      if (!mayResume(handle, job, member)) return PAUSED_BY_OTHER()
       // The pause this press lifts, as read now: the write below happens only while the job still holds exactly it.
       const from: JobPauseSnapshot = { pausedReason: job.pausedReason, pausedBy: job.pausedBy, pausedAt: job.pausedAt, approvedVersion: job.approvedVersion }
       if (job.approvedVersion !== null) {
@@ -997,7 +1003,7 @@ export function createJobService(deps: JobServiceDeps) {
         const current = handle.jobs.find(jobId) as JobRow
         if (now === null || (!hasFullAccess(now.role) && !isResponsible(handle, current, member.userId))) return NOT_FOUND()
         if (current.state !== 'paused') return ok(now)
-        if (!mayResume(current, now.role)) return PAUSED_BY_OTHER()
+        if (!mayResume(handle, current, { userId: member.userId, role: now.role })) return PAUSED_BY_OTHER()
         if (!samePause(current, from)) return PAUSE_CHANGED()
         if (current.approvedVersion !== null) {
           const approved = handle.jobs.version(jobId, current.approvedVersion) as JobVersionRow
