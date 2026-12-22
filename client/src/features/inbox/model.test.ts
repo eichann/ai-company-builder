@@ -350,3 +350,41 @@ test('as お知らせ, a notice the server settled leaves 新着 (and a stop あ
   const off = inboxView(s)
   assert.equal(off.news.find(i => i.key === 'record:task-over')?.badge.word, '片付きました')
 })
+
+test('one deal row moves on from 「AI が始めました」 to 「Nか所直しました（where）」 and opens the plugin’s screen at the deal', () => {
+  const T1 = '2026-11-26T01:00:00Z', T2 = '2026-11-26T01:04:00Z', T3 = '2026-11-26T01:05:00Z'
+  const started = notice('ai_started', 'deal-1', T1, false, { text: 'AI が「deal-1」の「商談のあとを反映する」を始めました' })
+  const first = inboxView(state([], [started])).news
+  assert.deepEqual(first.map(r => [r.key, r.badge.word, r.line, r.action.kind]), [['record:deal-1', 'AI が始めました', started.text, 'openRecord']])
+  const hs = notice('ai_changed', 'deal-1', T2, false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-1', undone: false, changed: ['金額', '確度'], place: '顧客の台帳' } })
+  const sheet = notice('ai_changed', 'deal-1', T3, false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-2', undone: false, changed: ['確度', '次のアクション'], place: '係数表' } })
+  const rows = inboxView(state([], [started, hs, sheet])).news
+  // Still one row (the same place in the list), now saying what the AI changed — each field once — and where it wrote, in that order.
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].line, '3か所直しました（顧客の台帳・係数表）')
+  assert.deepEqual(rows[0].action, { kind: 'openPluginScreen', pluginId: 'corporate-sales', recordId: 'deal-1', title: '「deal-1」' })
+  assert.equal(rows[0].unreadNoticeIds.length, 3)
+  // ［元に戻す］ here would write back only the newest change: the summed-up row offers none (the screen does, per change).
+  assert.equal(rows[0].undo, undefined)
+  // A row waiting for the member keeps what it asks for.
+  const waiting = inboxView(state([turn('deal-1', 'approval', 'pending')], [hs])).waiting
+  assert.equal(waiting[0].action.kind, 'openApprovalCard')
+})
+
+test('the AI-change summary steps aside: a newer other notice, a change written back, or a server that names no fields keep the notice’s own line', () => {
+  const change = (extra: Partial<NonNullable<NotificationItem['aiChange']>>, at = AFTER) =>
+    notice('ai_changed', 'deal-2', at, false, { text: '自動で変えました：確度 B → A', aiChange: { pluginId: 'p', operationId: `op-${++n}`, undone: false, changed: ['確度'], ...extra } })
+  const newerOther = notice('nudged', 'deal-2', LATER, false, { text: '催促が届きました' })
+  assert.equal(inboxView(state([], [change({}), newerOther])).news[0].line, '催促が届きました')
+  assert.equal(inboxView(state([], [change({ undone: true })])).news[0].line, '自動で変えました：確度 B → A')
+  assert.equal(inboxView(state([], [change({ changed: undefined })])).news[0].action.kind, 'openRecord')
+  // No place known: the count alone.
+  assert.equal(inboxView(state([], [change({})])).news[0].line, '1か所直しました')
+})
+
+test('an AI turn that ended with nothing changed is a looked-at row saying so, never 新着 nor counted', () => {
+  const over = notice('ai_started', 'deal-3', AFTER, true, { aiTurnOver: true, text: 'AI が「deal-3」を読みました。直す所はありませんでした' })
+  const v = inboxView(state([], [over]))
+  assert.deepEqual(v.seen.map(r => [r.key, r.badge.word, r.line]), [['record:deal-3', '読みました', over.text]])
+  assert.equal(v.counts.news, 0)
+})

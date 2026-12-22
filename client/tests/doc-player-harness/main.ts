@@ -28,14 +28,20 @@ if (process.env.PLAYER_TEST_SCHEME) {
 }
 registerLocalFileScheme()
 
-const result: Record<string, unknown> = {}
+const startedAt = Date.now()
+/** When each measurement was taken (ms since the start): a run that times out says how far it got and how long each part took. */
+const steps: Array<[string, number]> = []
+const result: Record<string, unknown> = new Proxy({}, {
+  set(target: Record<string, unknown>, key: string, value: unknown) { if (!(key in target)) steps.push([key, Date.now() - startedAt]); target[key] = value; return true },
+})
 const writeResult = (value: unknown) => {
   const file = path.join(dir, 'result.json')
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
 const fail = (error: unknown) => {
-  writeResult({ error: error instanceof Error ? error.stack : String(error), partial: result })
+  const last = steps.slice(-3).map(([k, ms]) => `${k} at ${ms} ms`).join(', ')
+  writeResult({ error: `${error instanceof Error ? error.stack : String(error)}\n(after ${Date.now() - startedAt} ms; last measured: ${last || 'nothing yet'})`, partial: { ...result }, steps })
   app.exit(1)
 }
 setTimeout(() => fail(new Error('the harness timed out')), 100_000)
@@ -261,6 +267,14 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
     if (v.readyState >= 1) seek(); else { v.onloadedmetadata = seek; v.onerror = () => done({ ok: false, code: v.error && v.error.code }) }
   })`, true).catch(() => 'threw')
   result.streamRequests = fake.requests.filter(r => r.path.endsWith(A)).map(r => ({ range: r.range, status: r.status, cookie: r.cookie }))
+  // A mutation run (the scheme's privileges changed) is asked one thing, whether the video played: it ends here. Its
+  // player cannot play, so every later wait would run to its bound (CI's macOS runners passed the harness's time then).
+  if (process.env.PLAYER_TEST_SCHEME) {
+    fake.close()
+    writeResult({ ...result, steps })
+    app.exit(0)
+    return
+  }
   // Hidden while it plays (an overlay of the app): paused and stopped; ［続きから再生］ goes on from where it was.
   // Paused at 0.5 s (it was sought to 0.8 s above): where it is when it is hidden.
   await pa.executeJavaScript('new Promise(r => { const v = document.querySelector("video"); v.onseeked = () => r(0); v.currentTime = 0.5; setTimeout(r, 3000) })', true).catch(() => {})
@@ -387,7 +401,7 @@ const d = document.createElement('iframe'); d.src = ${JSON.stringify(drive(SCRIP
   result.playersAfterClose = playerViews().length
   result.countsAfterClose = players.counts()
   fake.close()
-  writeResult(result)
+  writeResult({ ...result, steps })
   app.exit(0)
 }
 

@@ -382,6 +382,12 @@ export interface JobRepository {
   /** The content of every candidate of the company past its time is deleted (the proposal records stay). How many. */
   dropExpiredCandidates(now: string): number
   proposal(proposalId: string): JobProposalRow | null
+  /** The job the server made for a business plugin's step started by `when:` (schema 7), or null. */
+  stepJob(pluginId: string, step: string): string | null
+  /** Point a plugin's step at its job (a retired one is replaced by the new job). */
+  setStepJob(pluginId: string, step: string, jobId: string): void
+  /** Every plugin step with its job. */
+  stepJobs(): Array<{ pluginId: string; step: string; jobId: string }>
   /** The proposal a job was made from, or null (a job an owner / admin made). */
   proposalOfJob(jobId: string): JobProposalRow | null
   /** The proposal `proposerId` made of `candidateId`, or null: a submit's idempotency. */

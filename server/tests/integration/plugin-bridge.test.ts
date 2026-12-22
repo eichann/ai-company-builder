@@ -171,6 +171,7 @@ describe('a screen of bridge 1', () => {
     for (const [op, args] of [
       ['records.count', { type: 'deal' }], ['records.sum', { type: 'deal', field: 'amount' }], ['people.names', { ids: [member.userId] }],
       ['me.roles', {}], ['records.create', { type: 'deal', title: '作らない', requestId: 'req-bridge1-0001' }],
+      ['records.made_files', { recordId: deal }],
     ] as const) expect(await bridge(member, op, args), op).toEqual(REFUSED)
     expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n).toBe(before)
   })
