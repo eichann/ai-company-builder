@@ -29,7 +29,7 @@ export const KNOWN_ENTRANCES: { readonly [K in EntranceKind]: Readonly<Record<st
     'browser-skill-drafts.ts browserSkillDraftsRoute': { endpoints: ['DELETE /browser-skill-drafts/:draftId', 'GET /browser-skill-drafts', 'GET /browser-skill-drafts/:draftId', 'POST /browser-skill-drafts', 'PUT /browser-skill-drafts/:draftId'] },
     'browser-skills.ts browserSkillsRoute': { endpoints: ['GET /browser-skill-approvals', 'POST /browser-skill-approvals', 'POST /browser-skill-approvals/revoke'] },
     'calendar.ts calendarRoute': { endpoints: ['GET /me/calendar/today', 'GET /me/calendar/upcoming'] },
-    'companies.ts companiesRoute': { endpoints: ['DELETE /:companyId/members/:userId', 'GET /', 'GET /:companyId', 'GET /:companyId/client-activity', 'GET /:companyId/members', 'PATCH /:companyId', 'POST /', 'POST /:companyId/members', 'PUT /:companyId/members/:userId/role'] },
+    'companies.ts companiesRoute': { why: "the company and its members; GET /:companyId/shape is an owner's / admin's export of the company's shape for an FDE (services/plugins/company-shape.ts), not a business operation, so not the door's", endpoints: ['DELETE /:companyId/members/:userId', 'GET /', 'GET /:companyId', 'GET /:companyId/client-activity', 'GET /:companyId/members', 'GET /:companyId/shape', 'PATCH /:companyId', 'POST /', 'POST /:companyId/members', 'PUT /:companyId/members/:userId/role'] },
     'company-files.ts companyFilesRoute': { endpoints: ['GET /content', 'GET /search', 'GET /tree'] },
     'core-connectors.ts coreConnectorsRoute': { endpoints: ['GET /connectors', 'PUT /connector-roles/:role', 'PUT /connectors/:connectorId/enabled'] },
     'decide.ts decideRoute': { endpoints: ['GET /me/decide', 'GET /me/decide/ai-done'] },
