@@ -100,6 +100,9 @@ describe('a step started by when: (the time)', () => {
     expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, web_research]'))).toMatch(/「web_research」: when の手順には書けません/)
     expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, plugin_operations]'))).toMatch(/「plugin_operations」: when の手順には書けません/)
     expect(errorsOf(`${MORNING}\nconnector_roles: [mail.read]`)).toMatch(/connector_roles: when の手順には書けません/)
+    // The PC's run is given no file tool: declared, they would pass here and then do nothing.
+    expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, files_read]'))).toMatch(/「files_read」: when の手順には書けません/)
+    expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, files_write]'))).toMatch(/「files_write」: when の手順には書けません/)
     expect(errorsOf(swap('actions: []\n', ''))).toMatch(/actions）と作ってよい型（creates）を書いてください/)
     expect(errorsOf(swap('creates: [task]', ''))).toMatch(/actions）と作ってよい型（creates）を書いてください/)
     // Without records there is nothing to say.
