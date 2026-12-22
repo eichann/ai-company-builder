@@ -46,5 +46,7 @@ function withConnector(check: CheckResult, samplePath: string): PluginManifest {
   const connector = checkFolder(dir).manifest
   if (!connector) return manifest
   const used = combineUse({ manifest, types: check.types }, connector)
-  return used.ok ? { ...manifest, objects: used.value.manifest.objects, operations: used.value.manifest.operations } : manifest
+  // As the core: a use that does not fit its connector is not put in at all (said, not run without its operations).
+  if (!used.ok) throw new Error([`見本のつなぎ先（${at}）と、このプラグインの使い方が合いません:`, ...used.errors.map(e => `- ${e}`)].join('\n'))
+  return { ...manifest, objects: used.value.manifest.objects, operations: used.value.manifest.operations }
 }

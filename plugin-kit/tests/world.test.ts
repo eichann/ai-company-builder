@@ -140,3 +140,13 @@ test('記録を作るつなぎ先の操作も、その型の create_who で断�
     assert.equal(code(await ask('u-ogawa')), 'ok')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('見本のつなぎ先と使い方が合わなければ、操作なしで動かさずに、合わないことを言う（本体はその包みを入れない）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-world-'))
+  try {
+    cpSync(dirname(SAMPLE_DIR), root, { recursive: true })
+    const yaml = join(root, basename(SAMPLE_DIR), 'plugin.yaml')
+    writeFileSync(yaml, readFileSync(yaml, 'utf8').replace('operations:\n', 'operations:\n  no_such_op:\n    who: [viewer]\n'))
+    assert.throws(() => loadPlugin(join(root, basename(SAMPLE_DIR)), join(root, basename(SAMPLE_DATA))), /使い方が合いません[\s\S]*no_such_op/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
