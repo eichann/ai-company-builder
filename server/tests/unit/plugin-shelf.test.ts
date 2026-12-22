@@ -205,6 +205,20 @@ describe('plugin shelf: the synchronous stop needs no read before it (inspection
     expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
   })
 
+  it('a read that never ends is given up, so a later read can still land', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let reads = 0
+    const shelf = createPluginShelf({ scan: async () => ({ packages: [], problems: [] }), stopped: () => (++reads === 1 ? new Promise<string[]>(() => {}) : Promise.resolve([])), files: async () => null } as never)
+    try {
+      expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
+      vi.advanceTimersByTime(STOP_LIST_MAX_AGE_MS)
+      await vi.waitFor(() => expect(shelf.stoppedNow('p', '1.0.0')).toBe(false))
+      expect(reads).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a watched shelf reads its list again on its own, without any caller asking', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     let reads = 0
@@ -217,7 +231,9 @@ describe('plugin shelf: the synchronous stop needs no read before it (inspection
       list = ['p']
       vi.advanceTimersByTime(STOP_LIST_MAX_AGE_MS / 3)
       await vi.waitFor(() => expect(reads).toBe(2))
-      expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
+      // The fixed clock never ages the list, so only the watch's own read can make this answer change.
+      await vi.waitFor(() => expect(shelf.stoppedNow('p', '1.0.0')).toBe(true))
+      expect(reads).toBe(2)
     } finally {
       stop()
       vi.useRealTimers()

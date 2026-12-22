@@ -103,7 +103,14 @@ export function createPluginShelf(source: PluginShelfSource, options: { monotoni
   async function readStops(): Promise<readonly string[]> {
     const asked = ++stopReads
     const startedAt = nowMs()
-    const list = await source.stopped()
+    // A read that never ends is given up after the list's allowed age: the list then expires (stopped), and the next read
+    // can start — never a background read stuck forever.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const gaveUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the stop list read did not end')), STOP_LIST_MAX_AGE_MS)
+      timer.unref?.()
+    })
+    const list = await Promise.race([source.stopped(), gaveUp]).finally(() => clearTimeout(timer))
     if (asked > stopSeenAt) { stopSeenAt = asked; lastStopped = list; lastStoppedAt = startedAt }
     return list
   }
