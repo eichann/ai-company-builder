@@ -48,7 +48,7 @@ describe('the AI routes', () => {
       expect(r.path.startsWith('/api/companies/:companyId/'), r.path).toBe(true)
     }
     expect(pressRoutes.some(r => guardKind(r.handler) === 'company')).toBe(true)
-    expect(AI_ROUTES.filter(r => /press/i.test(r))).toEqual([])
+    expect(app.routes.filter(r => r.path.startsWith('/api/records-ai/') && /browser-frame|press/.test(r.path)).map(r => r.path)).toEqual([])
   })
 
   it('every built-in step is scoped, and each grant names a listed route', () => {

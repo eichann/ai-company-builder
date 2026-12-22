@@ -1821,22 +1821,32 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     expect(code(await permitPressed(run.runId, b.press, FP(2)))).toBe('ok')
   })
 
-  it('only the run\'s member, from the run\'s PC, presses; another member does not even find it', async () => {
+  it('only the run\'s member, from the run\'s PC, presses; another member does not even find it, another PC ends the run', async () => {
     const run = await openPersonRun()
     const reg = value(await register(run.runId, FP(1)))
     expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), bob))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
     expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), owner))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
-    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), alice, 'pc-2'))).toBe('BROWSER_DEVICE_ELSEWHERE')
     expect(code(await register(run.runId, FP(1), 1, bob))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
     expect(pressRows()[0].state).toBe('waiting')
+    // From another PC: refused, and the run ends (as a permit from there does).
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), alice, 'pc-2'))).toBe('BROWSER_DEVICE_ELSEWHERE')
+    expect([value(frames.get(alice, run.runId)).state, pressRows()[0].state]).toEqual(['ended', 'gone'])
   })
 
-  it('P6: after the AI stop or the person lowered to 見るだけ, no press and no permit; the run ends and its presses are gone', async () => {
+  it('P6: with the person lowered to 見るだけ, no press; the run ends and its presses are gone', async () => {
     const run = await openPersonRun()
     const reg = value(await register(run.runId, FP(1)))
     level[alice.userId] = 'read'
     expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('BROWSER_TYPE_NOT_GRANTED')
     level[alice.userId] = 'write'
+    expect(value(frames.get(alice, run.runId)).state).toBe('ended')
+    expect(pressRows()[0].state).toBe('gone')
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('BROWSER_RUN_ENDED')
+  })
+
+  it('P6: after the AI stop, no permit for a pressed write; the run ends and its presses are gone', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
     value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
     stopped = true
     expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_AI_STOPPED')
@@ -1858,6 +1868,10 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     expect(() => conn.prepare("UPDATE browser_frame_presses SET state = 'waiting'").run()).toThrow(/only moves forward/)
     expect(() => conn.prepare("UPDATE browser_frame_presses SET pressed_by = 'u-bob'").run()).toThrow(/only moves forward/)
     expect(() => conn.prepare('DELETE FROM browser_frame_presses').run()).toThrow(/kept as made/)
+    const born = (state: string, by: string | null) => () => conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at,
+      expires_at, registered_mono_ms, registered_boot, pressed_by) VALUES (?, ?, 9, 1, ?, 'h', ?, 't', 't', 0, 'boot-1', ?)`).run(CO, run.runId, FP(3), state, by)
+    expect(born('pressed', 'u-alice')).toThrow(/starts waiting/)
+    expect(born('waiting', 'u-alice')).toThrow(/starts waiting/)
     expect(() => conn.prepare("UPDATE browser_frames SET confirm = NULL").run()).toThrow(/confirm never changes/)
     conn.prepare('DELETE FROM companies WHERE id = ?').run(CO)
     expect(pressRows()).toEqual([])

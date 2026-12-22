@@ -785,7 +785,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (!checked.ok) return checked
         const passed = gate(member, run.host, deviceKey, run)
         const refused: Refusal | null = !passed.ok ? passed : skillNow ? sameSkill(member, run, skillNow) : null
-        if (refused) return refused
+        // The gate closed (stop, level, setting, PC, approval): for good in this run, as at register and permit.
+        if (refused) { endRun(member.companyId, run, String(refused.body.code ?? 'refused'), now); return refused }
         if (checked.value.state === 'waiting' && !r.setPressState(run.id, seq, 'waiting', 'pressed', { pressedBy: member.userId, pressedAt: iso(now) })) {
           return refuse('conflict', W.pressReplaced, { code: 'BROWSER_PRESS_REPLACED' })
         }

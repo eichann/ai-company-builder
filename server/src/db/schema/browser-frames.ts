@@ -400,6 +400,12 @@ export function migrateBrowserFramePresses(conn: Database.Database): void {
     BEGIN
       SELECT RAISE(ABORT, 'a press only moves forward');
     END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_presses_born_waiting BEFORE INSERT ON browser_frame_presses
+      WHEN NEW.state IS NOT 'waiting' OR NEW.pressed_by IS NOT NULL OR NEW.pressed_at IS NOT NULL OR NEW.used_write IS NOT NULL
+    BEGIN
+      SELECT RAISE(ABORT, 'a press starts waiting');
+    END;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_frame_presses_one_write ON browser_frame_presses(company_id, run_id, used_write) WHERE used_write IS NOT NULL;
     CREATE TRIGGER IF NOT EXISTS browser_frame_presses_no_delete BEFORE DELETE ON browser_frame_presses
       WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
     BEGIN
