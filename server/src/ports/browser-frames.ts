@@ -167,6 +167,9 @@ export interface BrowserFrameRepository {
   /** Which application's page a frames write is (none: not an application's write). */
   requestWrite(runId: string, seq: number): { requestId: string; page: number } | null
   insertRequestWrite(runId: string, seq: number, requestId: string, page: number): void
+  /** A press card's registration (its one-time value's digest, when and in which process it was made). */
+  requestCard(tokenHash: string): { userId: string; registeredMonoMs: number; registeredBoot: string } | null
+  insertRequestCard(card: { tokenHash: string; userId: string; registeredMonoMs: number; registeredBoot: string; createdAt: string }): void
 
   run(runId: string): FrameRunRow | null
   /** The run not ended on this domain, if any (at most one: a unique index). */

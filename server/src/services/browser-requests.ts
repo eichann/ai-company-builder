@@ -24,8 +24,8 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 export const BROWSER_REQUEST_WORDS = {
   badRequest: '申請の中身を読み取れませんでした。アプリを新しくしてからもう一度試してください',
   notFound: 'この申請は見つかりませんでした',
-  taken: 'この申請は、ほかの人が作っています',
-  sent: 'この申請はもう送り始めたので、中身を変えられません',
+  taken: 'この申請は作れません。作業をはじめからやり直してください',
+  sent: 'この申請は送り始めたか、もう終わっているので、中身を変えられません',
   shapeChanged: '申請の送り先か画面の数が変わりました。新しい申請として作り直してください',
   tooMany: '一度に押せる申請は 5 件までです。分けて確かめてください',
   notTogether: '一緒に押せるのは、同じ作業の申請だけです',
@@ -42,6 +42,7 @@ export const BROWSER_REQUEST_WORDS = {
   applicationRequired: 'この作業は申請を送っているので、申請の画面としてだけ書き込めます',
   notSettleable: 'この申請は、送れたか分からない状態ではありません',
   notSending: 'この申請は、いま送れる状態ではありません（送っていません）',
+  cardLate: 'このカードは、出てから 10 分が過ぎました。カードからもう一度確かめてください',
 } as const
 const W = BROWSER_REQUEST_WORDS
 
@@ -94,12 +95,29 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
    * longer counts — the application goes back to `drafted` at the same version, its press cleared (pressed again on the card).
    */
   function fresh(companyId: string, row: BrowserRequestRow): BrowserRequestRow {
-    if (row.state !== 'approved') return row
-    const age = monotonic.monoMs() - (row.pressedMonoMs as number)
-    if (row.pressedBoot === monotonic.bootId && age >= 0 && age < BROWSER_REQUEST_HOLD_MS) return row
+    if (row.state !== 'approved' && row.state !== 'sending') return row
+    if (!pressPast(row)) return row
     const r = repo(companyId)
-    r.updateRequest(row.id, 'approved', row.version, { state: 'drafted', ...PRESS_CLEARED })
+    if (row.state === 'approved') r.updateRequest(row.id, 'approved', row.version, { state: 'drafted', ...PRESS_CLEARED })
+    // `SendingEnds` at the deadline (or after a restart): with no page in flight, nothing more of it is sent.
+    else if (!row.pageStates.includes('permitted')) {
+      r.updateRequest(row.id, 'sending', row.version, { state: row.pageStates.includes('done') ? 'partial' : 'not_sent', endReason: 'late', endedAt: iso(clock.nowMs()) })
+    }
     return r.request(row.id) as BrowserRequestRow
+  }
+
+  /** Past the press's 10 minutes, or the press made by another start of the server. */
+  function pressPast(row: BrowserRequestRow): boolean {
+    const age = monotonic.monoMs() - (row.pressedMonoMs as number)
+    return row.pressedBoot !== monotonic.bootId || !(age >= 0 && age < BROWSER_REQUEST_HOLD_MS)
+  }
+
+  /** Why a press no longer counts, judged before it is cleared (the member reads the true reason). */
+  function pressPastWhy(member: Member, id: string): 'press-late' | 'restarted' | null {
+    if (!ID_RE.test(id)) return null
+    const raw = repo(member.companyId).request(id)
+    if (!raw || raw.userId !== member.userId || raw.state !== 'approved' || !pressPast(raw)) return null
+    return raw.pressedBoot !== monotonic.bootId ? 'restarted' : 'press-late'
   }
 
   /** `[{ id, version }]` of a press or its registration (1 to the batch's most, no repeats), or null. */
@@ -126,8 +144,9 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     return ok(rows)
   }
 
-  /** `DoubtBlocks`: an application of the same origin whose result is not known. */
-  const doubtIn = (companyId: string, origin: string) => repo(companyId).requestsOfOrigin(origin).some(x => x.state === 'unknown' || x.state === 'handed')
+  /** `DoubtBlocks`: an application of this member's, of the same origin, whose result is not known (`except` itself). */
+  const doubtIn = (member: Member, origin: string, except?: string) => repo(member.companyId).requestsOfOrigin(origin)
+    .some(x => x.userId === member.userId && x.id !== except && (x.state === 'unknown' || x.state === 'handed'))
 
   return {
     /**
@@ -186,6 +205,7 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       const pressToken = ids.newToken()
       const hash = tokenDigest.digest(pressToken)
       const r = repo(member.companyId)
+      r.insertRequestCard({ tokenHash: hash, userId: member.userId, registeredMonoMs: monotonic.monoMs(), registeredBoot: monotonic.bootId, createdAt: iso(clock.nowMs()) })
       for (const row of batch.value) {
         if (!r.updateRequest(row.id, 'drafted', row.version, { pressTokenHash: hash })) return refuse('conflict', W.versionChanged, { code: 'BROWSER_REQUEST_VERSION_CHANGED' })
       }
@@ -210,6 +230,12 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
         const batches = new Set(batch.value.map(row => row.pressBatch))
         if (batches.size === 1) return ok({ requests: batch.value.map(view) })
       }
+      // The card is good for 10 minutes from its registration, in the process that registered it (an old card: register again).
+      const card = repo(member.companyId).requestCard(hash)
+      const cardAge = card ? monotonic.monoMs() - card.registeredMonoMs : -1
+      if (!card || card.userId !== member.userId || card.registeredBoot !== monotonic.bootId || !(cardAge >= 0 && cardAge < BROWSER_REQUEST_HOLD_MS)) {
+        return refuse('conflict', W.cardLate, { code: 'BROWSER_REQUEST_CARD_LATE' })
+      }
       for (const row of batch.value) {
         if (row.state !== 'drafted') return refuse('conflict', W.versionChanged, { code: 'BROWSER_REQUEST_NOT_DRAFTED' })
         const passed = deps.gate(member, row.host, deviceKey)
@@ -220,7 +246,7 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       const at = { pressedBy: member.userId, pressedAt: iso(clock.nowMs()), pressedMonoMs: monotonic.monoMs(), pressedBoot: monotonic.bootId, pressBatch }
       for (const row of batch.value) {
         if (!r.updateRequest(row.id, 'drafted', row.version, { state: 'approved', pressedVersion: row.version, ...at })) {
-          // Another move came first: the transaction the route runs this in is rolled back by the caller's refusal.
+          // Cannot happen inside the one synchronous transaction; if it did, the throw rolls every press of the card back.
           throw new Error('an application moved during its press')
         }
       }
@@ -232,13 +258,15 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
      * and host moves approved → sending, named with this run, once. `gateOpen` is the frames' gate just asked.
      */
     admit(member: Member, run: FrameRunRow, id: string, gateOpen: boolean): Outcome<BrowserRequestView> {
+      const past = pressPastWhy(member, id)
       const row = own(member, id)
+      if (row && past) return admitRefusal(past)
       if (!row) return missing()
       if (row.host !== run.host) return refuse('conflict', W.otherHost, { code: 'BROWSER_REQUEST_OTHER_HOST' })
       if (row.state === 'sending' && row.sendingRunId === run.id) return ok(view(row))
       const why = browserRequestAdmitRefusal({
         state: row.state, pressedVersion: row.pressedVersion, version: row.version, pressedMonoMs: row.pressedMonoMs, pressedBoot: row.pressedBoot,
-        nowMonoMs: monotonic.monoMs(), bootId: monotonic.bootId, gateOpen, doubtInOrigin: doubtIn(member.companyId, row.origin),
+        nowMonoMs: monotonic.monoMs(), bootId: monotonic.bootId, gateOpen, doubtInOrigin: doubtIn(member, row.origin),
       })
       if (why) return admitRefusal(why)
       const r = repo(member.companyId)
@@ -256,10 +284,14 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     pagePermitRefusal(companyId: string, run: FrameRunRow, application: { id: string; page: number; part: string } | null): Refusal | null {
       const r = repo(companyId)
       if (!application) {
-        return r.requestsSentBy(run.id).some(x => x.state === 'sending') ? refuse('conflict', W.applicationRequired, { code: 'BROWSER_REQUEST_REQUIRED' }) : null
+        return r.requestsSentBy(run.id).some(x => fresh(companyId, x).state === 'sending') ? refuse('conflict', W.applicationRequired, { code: 'BROWSER_REQUEST_REQUIRED' }) : null
       }
       const row = r.request(application.id)
       if (!row || row.sendingRunId !== run.id || row.userId !== run.userId) return refuse('conflict', W.notPressed, { code: 'BROWSER_REQUEST_NOT_ADMITTED' })
+      // Another application of the same origin whose result is not known: this one waits too (as a new admission would).
+      if (r.requestsOfOrigin(row.origin).some(x => x.userId === row.userId && x.id !== row.id && (x.state === 'unknown' || x.state === 'handed'))) {
+        return refuse('conflict', W.inDoubt, { code: 'BROWSER_REQUEST_IN_DOUBT' })
+      }
       const why = browserRequestPermitRefusal({
         state: row.state, page: application.page, pages: row.pageStates, expectedPart: row.parts[application.page - 1] ?? '', heldPart: application.part,
         readBack: row.readBack, pressedMonoMs: row.pressedMonoMs as number, pressedBoot: row.pressedBoot as string,
@@ -331,7 +363,8 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       const row = own(member, id)
       if (!row || row.sendingRunId !== run.id) return missing()
       if (row.readBack === body.result) return ok(view(row))
-      if (row.state !== 'sending' || row.readBack !== 'none' || row.pageStates.slice(0, -1).some(p => p !== 'done')) {
+      // Only an application of several pages, every page before the last done, none in flight (the model's `HandOver`).
+      if (row.state !== 'sending' || row.pages < 2 || row.readBack !== 'none' || row.pageStates.slice(0, -1).some(p => p !== 'done') || row.pageStates.includes('permitted')) {
         return refuse('conflict', W.order, { code: 'BROWSER_REQUEST_ORDER', reason: 'read-back' })
       }
       const r = repo(member.companyId)

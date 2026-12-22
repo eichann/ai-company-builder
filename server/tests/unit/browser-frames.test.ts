@@ -1981,6 +1981,12 @@ describe('申請の1回: one application as one operation (services/browser-requ
     expect(pressed.requests.map(r => r.state)).toEqual(['approved', 'approved'])
     const batches = conn.prepare('SELECT DISTINCT press_batch FROM browser_requests WHERE id IN (?, ?)').all(a.id, b.id)
     expect(batches).toHaveLength(1)
+    // A card left open past its 10 minutes no longer presses (register again).
+    const d = value(draft(alice, { item: 'line-4' }))
+    const late = value(frames.requestRegisterPress(alice, { requests: [ref(d)] }, PC))
+    now += BROWSER_PRESS_HOLD_MS
+    expect(code(frames.requestPress(alice, { pressToken: late.pressToken, requests: [ref(d)] }, PC))).toBe('BROWSER_REQUEST_CARD_LATE')
+    value(pressAll([ref(d)]))
     // The AI stop closes the gate: nothing is pressed.
     const c = value(draft(alice, { item: 'line-3' }))
     const cardC = value(frames.requestRegisterPress(alice, { requests: [ref(c)] }, PC))
@@ -1994,7 +2000,7 @@ describe('申請の1回: one application as one operation (services/browser-requ
     expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_NOT_PRESSED')
     value(pressAll([ref(a)]))
     now += BROWSER_PRESS_HOLD_MS
-    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_NOT_PRESSED')
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_PRESS_LATE')
     expect(value(frames.requestGet(alice, a.id))).toMatchObject({ state: 'drafted', version: 1 })
     value(pressAll([ref(a)]))
     expect(value(await frames.requestAdmit(alice, run.runId, a.id, PC)).state).toBe('sending')
@@ -2010,7 +2016,7 @@ describe('申請の1回: one application as one operation (services/browser-requ
     value(pressAll([ref(a)]))
     frames = makeFrames({ monotonic: { bootId: 'boot-2', monoMs: () => now - monoBase } })
     const run = await openAdhoc()
-    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_NOT_PRESSED')
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_RESTARTED')
     expect(value(frames.requestGet(alice, a.id)).state).toBe('drafted')
   })
 
@@ -2034,7 +2040,14 @@ describe('申請の1回: one application as one operation (services/browser-requ
 
   it('a draft read back different hands the final page to the person; nothing more is sent', async () => {
     const { a, run } = await sending()
-    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'done'))
+    const w1 = value(await pagePermit(run.runId, a.id, 1, H('b')))
+    // Never while a page is in flight (its result would be lost), never for a one-page application.
+    expect(code(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC))).toBe('BROWSER_REQUEST_ORDER')
+    value(report(run.runId, w1.write, 'done'))
+    const one = value(draft(alice, { item: 'single', pages: 1, parts: [H('b')] }))
+    value(pressAll([ref(one)]))
+    value(await frames.requestAdmit(alice, run.runId, one.id, PC))
+    expect(code(frames.requestReadBack(alice, run.runId, one.id, { result: 'differ' }, PC))).toBe('BROWSER_REQUEST_ORDER')
     const b = value(draft(alice, { item: 'line-2' }))
     value(pressAll([ref(b)]))
     expect(value(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC)).state).toBe('handed')
@@ -2045,10 +2058,53 @@ describe('申請の1回: one application as one operation (services/browser-requ
     expect(value(await frames.requestAdmit(alice, run.runId, b.id, PC)).state).toBe('sending')
   })
 
-  it('pages are sent within 10 minutes of the press', async () => {
+  it('an application already admitted waits too when another of its origin turns doubtful', async () => {
+    const { a, run } = await sending()
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    value(await frames.requestAdmit(alice, run.runId, b.id, PC))
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'done'))
+    value(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC))
+    expect(code(await pagePermit(run.runId, b.id, 1, H('b')))).toBe('BROWSER_REQUEST_IN_DOUBT')
+  })
+
+  it('pages are sent within 10 minutes of the press; past it, with nothing in flight, the application ends and the run writes on', async () => {
     const { a, run } = await sending()
     now += BROWSER_PRESS_HOLD_MS
     expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_PRESS_LATE')
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
+    expect(code(await permit(run.runId, 1))).toBe('ok')
+  })
+
+  it('a page of another member\'s application, or of one another run sends, is never permitted', async () => {
+    const { a } = await sending()
+    value(frames.end(alice, (conn.prepare('SELECT sending_run_id AS r FROM browser_requests WHERE id = ?').get(a.id) as { r: string }).r))
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const run = await openAdhoc()
+    value(await frames.requestAdmit(alice, run.runId, b.id, PC))
+    expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_NOT_ADMITTED')
+    value(frames.end(alice, run.runId))
+    const bobs = value(draft(bob, { origin: 'step-bob' }))
+    value(pressAll([ref(bobs)], bob))
+    const bobRun = await openAdhoc(bob)
+    expect(code(await frames.requestAdmit(alice, bobRun.runId, bobs.id, PC))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(code(await frames.permit(bob, bobRun.runId, { frame: 1, request: FITS[1], application: { id: b.id, page: 1, part: H('b') } }, PC))).toBe('BROWSER_REQUEST_NOT_ADMITTED')
+  })
+
+  it('a page the site refused ends the application (not sent before any page went); a page with no answer by its time is unknown', async () => {
+    const { a, run } = await sending()
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'refused'))
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
+    value(frames.end(alice, run.runId))
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const run2 = await openAdhoc()
+    value(await frames.requestAdmit(alice, run2.runId, b.id, PC))
+    value(await pagePermit(run2.runId, b.id, 1, H('b')))
+    now += BROWSER_FRAME_TIMES.permit + BROWSER_FRAME_TIMES.grace
+    value(frames.get(alice, run2.runId))
+    expect(value(frames.requestGet(alice, b.id))).toMatchObject({ state: 'unknown', pages: ['unknown', 'none'] })
   })
 
   it('a page not known locks the run until the person answers; unknown never goes back to sending', async () => {

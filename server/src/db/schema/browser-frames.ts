@@ -533,6 +533,21 @@ export function migrateBrowserRequests(conn: Database.Database): void {
     BEGIN
       SELECT RAISE(ABORT, 'a page only moves forward');
     END;
+    -- A press card (one registration for 1 to 5 applications): its one-time value's digest, good for 10 minutes by the
+    -- monotonic clock of the process that registered it (another start: gone). Kept as made.
+    CREATE TABLE IF NOT EXISTS browser_request_cards (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      registered_mono_ms REAL NOT NULL,
+      registered_boot TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, token_hash)
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_request_cards_fixed BEFORE UPDATE ON browser_request_cards
+    BEGIN
+      SELECT RAISE(ABORT, 'a press card is kept as made');
+    END;
     -- Which application's page a frames write was (one row per write, kept as made): the report of the write moves the page.
     CREATE TABLE IF NOT EXISTS browser_request_writes (
       company_id TEXT NOT NULL,
