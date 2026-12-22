@@ -230,22 +230,26 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     expect(occurrences(jobId).filter(o => o.id !== occId)).toEqual([expect.objectContaining({ state: 'held', outcome_code: 'STEP_UNAVAILABLE' })])
     expect(told().map(t => t.user_id)).toEqual(['sr-alice', 'sr-owner'])
     expect(told()[0].dedupe_key).toContain(':STEP_UNAVAILABLE')
-    expect((await call('sr-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
-    // On, but stopped by the operator in a list read too long ago (or never): held again, reading nothing first — and not
-    // told again while it stays so.
+    // Off on the next day too: held, and not told again while it stays so.
     vi.setSystemTime(nextMorning() + 2 * 24 * 3_600_000)
+    await services.jobOccurrences.makeOccurrences(CO)
+    expect(occurrences(jobId).filter(o => o.state === 'held')).toHaveLength(2)
+    expect(told()).toHaveLength(2)
+    expect((await call('sr-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
+    // On, but stopped by the operator in a list read too long ago (or never) — maybe only a read not done yet: nothing is
+    // made (and nobody told), reading nothing first; once read, the slot is made due in time.
+    vi.setSystemTime(nextMorning() + 3 * 24 * 3_600_000)
     writeFileSync(join(shelfDir, 'stopped'), 'sample-sales\n')
     const aged = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + STOP_LIST_MAX_AGE_MS + 1_000)
     try {
       await services.jobOccurrences.makeOccurrences(CO)
-      expect(occurrences(jobId).filter(o => o.state === 'held')).toHaveLength(2)
+      expect(occurrences(jobId)).toHaveLength(3)
       expect(told()).toHaveLength(2)
     } finally {
       aged.mockRestore()
       rmSync(join(shelfDir, 'stopped'))
       await services.pluginShelf.refreshStops()
     }
-    vi.setSystemTime(nextMorning() + 3 * 24 * 3_600_000)
     await services.jobOccurrences.makeOccurrences(CO)
     expect(occurrences(jobId).filter(o => o.state === 'due')).toHaveLength(1)
   })

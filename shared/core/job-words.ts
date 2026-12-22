@@ -265,7 +265,7 @@ const OUTCOME_WORDS: Record<string, string> = {
   RUN_FAILED: 'AI がこの回を終えられなかったため、人が確かめる必要があります',
   TIME_LIMIT: '承認された時間を過ぎたため AI を止めました。人が確かめる必要があります',
   RESULT_UNKNOWN: '外への操作が済んだか分からないまま時間が来ました。人が確かめる必要があります',
-  STEP_UNAVAILABLE: '業務が止まっているか、手順が変わったため、始めませんでした。業務を動かすか、手順を確かめると次から動きます',
+  STEP_UNAVAILABLE: '業務が止まっているか、手順が変わったため、始めませんでした。続けるには管理者に相談してください',
   PLACE_NOT_USABLE: '責任者が選んだ置き先が使えなくなっていました（使える期間が過ぎたか、消されました）。責任者が「受け取る」から選び直してください',
   EVENT_RECORD_GONE: 'きっかけの記録が見られなくなっていたため見送りました',
   EVENT_NOT_ASSIGNEE: 'きっかけの記録の担当が、責任者ではなくなっていたため見送りました',
@@ -544,7 +544,7 @@ export function setWatchJudgementText(report: { decision: string; confidence: nu
 export function jobStopCauseText(cause: JobStopCause, whose: string): string {
   switch (cause) {
     case 'NO_APP_ACTIVITY': return `この時刻に${whose} ACB が動いていた記録がありません。`
-    case 'APP_NOT_TAKEN': return `この時刻に${whose} ACB は動いていましたが、この仕事を始めませんでした。ACB を新しくすると始められることがあります。`
+    case 'APP_NOT_TAKEN': return `この時刻に${whose} ACB は動いていましたが、この仕事は始まりませんでした。`
     case 'PROCEDURE_NOT_HERE': return `${whose} PC に、この仕事の手順がまだ届いていませんでした。`
     case 'NOT_SYNCED': return `${whose} PC で、同期がまだ終わっていませんでした。`
     case 'OFFLINE': return `${whose} ACB が、サーバーにつながっていませんでした。`

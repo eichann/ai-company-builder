@@ -53,6 +53,9 @@ import { madeBefore } from './job-retry'
 import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 import type { Role } from '../../shared/core/roles'
 
+/** The codes the server writes on a PC run as it ends it (`endPcRun` at expiry, the machine after repeated failures). */
+const SERVER_ENDINGS = new Set(['EXPIRED', 'REPEATED_TEMPORARY'])
+
 /** Per company and run: occurrences the runner takes at most. */
 export const JOB_RUNNER_LIMIT = 50
 /**
@@ -72,7 +75,11 @@ export interface JobOccurrenceDeps {
   roleOf: (companyId: string, userId: string) => Role | null
   jobs: Pick<JobService, 'runnerRefusal' | 'pauseBySystem'>
   /** A timed plugin step as it may run now (services/plugins/plugin-step-jobs.ts `stepNow`): null = not now. */
-  timedSteps?: { stepNow(companyId: string, definition: JobDefinition): unknown }
+  timedSteps?: {
+    stepNow(companyId: string, definition: JobDefinition): unknown
+    /** It may not run for a reason the company made (plugin off, step changed): its slot is held and told (`blockedByCompany`). */
+    blockedByCompany?(companyId: string, definition: JobDefinition): boolean
+  }
   writer: Pick<ServiceRecordWriter, 'check' | 'create'>
   /** Tell these members their notices changed (push signal; never fails the change). */
   noticesChanged?: (companyId: string, userIds: string[]) => void
@@ -215,10 +222,14 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     const definition = version ? definitionOf(version) : null
     if (definition === null || definition.placement !== 'a') return null
     if (occ.runId) {
-      const said = handle.aiRuns.lastEventCode(occ.runId, JOB_RUN_APP_CAUSES)
-      return isJobStopCause(said) ? said : null
+      // The run's last word, past what the server wrote ending it (its expiry, or the third temporary failure in a row): a
+      // hand-back the app said is the cause; anything after it (a new claim, a time limit, another failure) is not.
+      const said = handle.aiRuns.recentEvents(occ.runId, 4).find(e => !SERVER_ENDINGS.has(e.code ?? ''))
+      const code = said?.code ?? null
+      return (JOB_RUN_APP_CAUSES as readonly string[]).includes(code ?? '') && isJobStopCause(code) ? code : null
     }
-    if (occ.state !== 'expired' || !actingUserId || !deps.lastSeenAt) return null
+    // Never claimed: only for one that was waiting to be claimed (not made already out of time, while the server was down).
+    if (occ.state !== 'expired' || occ.createdAt >= occ.expiresAt || !actingUserId || !deps.lastSeenAt) return null
     const seen = deps.lastSeenAt(companyId, actingUserId)
     return seen !== null && Date.parse(seen) >= Date.parse(occ.dueAt) ? 'APP_NOT_TAKEN' : 'NO_APP_ACTIVITY'
   }
@@ -263,10 +274,12 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     // A stored version this build cannot read (fail closed): no occurrence.
     // A cloud job's (schema 6) too: its responsible person's cloud runner claims it (services/jobs/cloud-dispatch.ts).
     if (definition === null || !(JOB_PLACEMENTS as readonly string[]).includes(definition.placement)) return null
-    // A business plugin's step started by `when:` (schema 7) that may not run now (its plugin off or stopped, its procedure
-    // changed, a company Skill given to it): its slot is made held and told (UX review 12/23: never unmade and silent).
-    // Unwired: the same (fail closed: it never runs).
+    // A business plugin's step started by `when:` (schema 7) that may not run now. For a reason the company made (its plugin
+    // off, its procedure changed, a company Skill given to it): its slot is made held and told (UX review 12/23: never
+    // unmade and silent). Else (the operator's stop, or a read not done yet): no occurrence yet, so a fresh read makes it in
+    // time. Unwired: none (fail closed).
     const stepUnavailable = definition.run.kind === 'plugin_step' && !deps.timedSteps?.stepNow(companyId, definition)
+    if (stepUnavailable && !deps.timedSteps?.blockedByCompany?.(companyId, definition)) return null
     // An event-triggered job has no slots: its occurrences come from the ledger (`events.scan`).
     if (!isTimeTrigger(definition.trigger)) return null
     const zone = deps.timeZoneOf(companyId)

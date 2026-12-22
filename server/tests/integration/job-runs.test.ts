@@ -569,7 +569,9 @@ describe('names, the clock and the runner', () => {
     const textFor = (member: Json, occ: string) => (services.notifications.list(member).value.items as Json[]).find(i => i.kind === 'job_expired' && i.id === (db.prepare("SELECT id FROM notifications WHERE company_id = ? AND user_id = ? AND dedupe_key LIKE ?").get(CO, member.userId, `%${occ}%`) as Json).id).text
     const silent = (await runnable()).occ
     db.prepare("DELETE FROM client_activity WHERE company_id = ? AND user_id = 'jr-alice'").run(CO)
-    db.prepare('UPDATE ai_job_occurrences SET expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1).toISOString(), CO, silent)
+    // It waited to be claimed (made before it ran out), and ran out.
+    const waited = (occ: string) => db.prepare('UPDATE ai_job_occurrences SET created_at = ?, expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 2 * 60 * MINUTE).toISOString(), new Date(Date.now() - 1).toISOString(), CO, occ)
+    waited(silent)
     services.jobOccurrences.makeOccurrences(CO)
     expect(occOf(silent).state).toBe('expired')
     expect(keyOf(silent)).toMatch(/:NO_APP_ACTIVITY$/)
@@ -579,10 +581,16 @@ describe('names, the clock and the runner', () => {
     // Heard from after its time, yet it never claimed it: said so, and not as 「動いていなかった」.
     const seen = (await runnable()).occ
     db.prepare('INSERT OR REPLACE INTO client_activity (user_id, company_id, client_version, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('jr-alice', CO, '0.8.14', new Date().toISOString(), new Date().toISOString())
-    db.prepare('UPDATE ai_job_occurrences SET expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1).toISOString(), CO, seen)
+    waited(seen)
     services.jobOccurrences.makeOccurrences(CO)
     expect(keyOf(seen)).toMatch(/:APP_NOT_TAKEN$/)
-    expect(textFor(alice(), seen)).toContain('この時刻にあなたの ACB は動いていましたが、この仕事を始めませんでした')
+    expect(textFor(alice(), seen)).toContain('この時刻にあなたの ACB は動いていましたが、この仕事は始まりませんでした')
+    // Made already out of time (the server was down over it): no cause — its person's ACB is not what failed.
+    const late = (await runnable()).occ
+    db.prepare("DELETE FROM client_activity WHERE company_id = ? AND user_id = 'jr-alice'").run(CO)
+    db.prepare('UPDATE ai_job_occurrences SET expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1).toISOString(), CO, late)
+    services.jobOccurrences.makeOccurrences(CO)
+    expect(keyOf(late)).toMatch(/:EXPIRED$/)
   })
 
   it('an occurrence whose run the app gave back says what the app said, after the run was ended', async () => {
@@ -592,8 +600,23 @@ describe('names, the clock and the runner', () => {
     db.prepare('UPDATE ai_job_occurrences SET expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1).toISOString(), CO, occ)
     services.jobOccurrences.makeOccurrences(CO)
     expect(occOf(occ).state).toBe('expired')
+    const key = () => (db.prepare("SELECT dedupe_key FROM notifications WHERE company_id = ? AND kind = 'job_expired' AND user_id = 'jr-alice' ORDER BY created_at DESC").get(CO) as Json).dedupe_key
+    expect(key()).toMatch(/:PROCEDURE_NOT_HERE$/)
+  })
+
+  it('a hand-back followed by a later claim is not the cause any more', async () => {
+    const { occ } = await runnable()
+    const first = (await claim(occ)).body.data.run
+    expect((await finish(first, { outcome: 'failed', failure: { class: 'temporary', code: 'OFFLINE' } })).status).toBe(200)
+    db.prepare('UPDATE ai_runs SET retry_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1).toISOString(), CO, first.id)
+    const again = await claim(occ, 'jr-alice', 'device-alice-2')
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    db.prepare('UPDATE ai_job_occurrences SET expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1).toISOString(), CO, occ)
+    db.prepare('UPDATE ai_runs SET claim_expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1).toISOString(), CO, first.id)
+    services.jobOccurrences.makeOccurrences(CO)
+    expect(occOf(occ).state).toBe('expired')
     const key = (db.prepare("SELECT dedupe_key FROM notifications WHERE company_id = ? AND kind = 'job_expired' AND user_id = 'jr-alice'").get(CO) as Json).dedupe_key
-    expect(key).toMatch(/:PROCEDURE_NOT_HERE$/)
+    expect(key).toMatch(/:EXPIRED$/)
   })
 
   it('a run whose occurrence ended (expired by the clock while its run still says running) reaches nothing', async () => {
