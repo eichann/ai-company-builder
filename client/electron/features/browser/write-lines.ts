@@ -153,7 +153,7 @@ const MESSAGES = {
   readFailed: 'サイトを読み切れなかったので、計画を作りませんでした（サイトは何も変えていません）。',
   plan: 'この値では計画を作れません（複製元と同じ値になるなど）。相談で頼み直してください。',
   server: (code: string | null) => code === 'BROWSER_TYPE_NOT_GRANTED' ? 'この操作は、管理者からまだ任されていません。'
-    : code === 'BROWSER_NOT_ALLOWED' ? 'この会社では、いまこのサイトに書き込めません（設定の段階が「入力・保存まで」ではないなど）。'
+    : code === 'BROWSER_NOT_ALLOWED' ? 'この会社では、いまこのサイトに書き込めません（サイトの段階が「変えてよい」以上ではないなど）。'
       : code === 'BROWSER_AI_STOPPED' ? 'AI の動きが止められているため、計画を作りませんでした。'
         : code === 'BROWSER_LINE_NOT_APPROVED' || code === 'BROWSER_LINE_RETIRED' ? 'この操作は、いまは使えません（まだ許可されていない、または取り下げられています）。'
           : 'サーバーが計画を受け付けませんでした。少し待ってから、相談で頼み直してください。',

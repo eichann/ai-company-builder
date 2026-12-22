@@ -281,7 +281,7 @@ const MATRIX: Row[] = [
   r('PATCH /api/companies/:companyId/groups/:groupId', w => ({ path: `${C(w)}/groups/no-such-group`, body: { name: 'x' } }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/groups/:groupId/members', w => ({ path: `${C(w)}/groups/no-such-group/members`, body: { userIds: [] } }), [404, 404, 403, 403, 404, 401]),
   r('DELETE /api/companies/:companyId/groups/:groupId', w => ({ path: `${C(w)}/groups/no-such-group` }), [404, 404, 403, 403, 404, 401]),
-  // 定期の仕事 (jobs.md): owner/admin manage; a member lists the jobs they are responsible for (none here), and
+  // 自動の仕事 (jobs.md): owner/admin manage; a member lists the jobs they are responsible for (none here), and
   // anyone else's job answers like a missing one; accept is the responsible person's only.
   r('GET /api/companies/:companyId/jobs', w => ({ path: `${C(w)}/jobs` }), MEMBERS),
   r('GET /api/companies/:companyId/jobs/:jobId', w => ({ path: `${C(w)}/jobs/${NO_SUCH_JOB}` }), [404, 404, 404, 404, 404, 401]),
@@ -1604,7 +1604,7 @@ async function seed(): Promise<World> {
     VALUES (?, 'shelf-other-1', ?, '[]', 0, 0, 0, ?, ?)`).run(other, 'a'.repeat(64), expires, otherMember)
   // A scheduled job of the other company, approved and accepted, its member responsible (rows as adapters/sqlite/jobs.ts writes them).
   db.prepare(`INSERT INTO ai_jobs (company_id, id, name, state, acting_user_id, latest_version, approved_version, approved_fingerprint, accepted_version, accepted_consent,
-    created_by, created_at, updated_at) VALUES (?, ?, '他社の定期の仕事', 'active', ?, 1, 1, 'sha256:f', 1, 'sha256:c', ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, expires)
+    created_by, created_at, updated_at) VALUES (?, ?, '他社の自動の仕事', 'active', ?, 1, 1, 'sha256:f', 1, 'sha256:c', ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, expires)
   db.prepare(`INSERT INTO ai_job_versions (company_id, job_id, version, schema, definition, fingerprint, consent_fingerprint, acting_user_id, created_by, created_at, approved_by, approved_at)
     VALUES (?, ?, 1, 1, '{}', 'sha256:f', 'sha256:c', ?, ?, ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, USER.outsider, expires)
   // One of its occurrences (rows as adapters/sqlite/jobs.ts writes them, B PR 3b).

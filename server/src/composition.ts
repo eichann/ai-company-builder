@@ -555,7 +555,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     emailOf: userId => shared.accounts.byIds([userId]).get(userId)?.email ?? null,
   })
   const peopleNames = createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts })
-  // The Skill shelf and 定期の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
+  // The Skill shelf and 自動の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
   // occurrences and the server's operation below (PR 3b).
   // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in; the member's session only.
   // The cloud is not offered to works until the dispatch's contract is wired (a work then runs on the PC only). Built below
@@ -1184,7 +1184,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     members: companyId => repos.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role })),
   })
 
-  // 定期の仕事の回 (jobs.md "The clock" / "The runner"): occurrences and the runner (composition/jobs.ts).
+  // 自動の仕事の回 (jobs.md "The clock" / "The runner"): occurrences and the runner (composition/jobs.ts).
   const { jobOccurrences, jobRunner } = wireJobOccurrences({
     shared, companies: repos.companies, jobs, serviceRecords, push, taskSettings,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,

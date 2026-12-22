@@ -9,7 +9,7 @@ export type BrowserPlanReads = ElectronPort<'getBrowserPlan' | 'listBrowserPlans
 export type BrowserPlanOutbound = ElectronPort<'runBrowserPlan'>
 /** ［やめる］ and the confirm: change the plan's state on the server only. */
 export type BrowserPlanWrites = ElectronPort<'cancelBrowserPlan' | 'confirmBrowserExecution'>
-/** 「開いてログイン」: the site's window on this computer. */
+/** 「開いてログインする」: the site's window on this computer. */
 export type BrowserSiteWindow = ElectronPort<'openBrowserSite'>
 
 export function getBrowserPlan(companyId: string, planId: string, reads: BrowserPlanReads = window.electronAPI) {

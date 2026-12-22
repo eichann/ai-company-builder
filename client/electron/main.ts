@@ -700,7 +700,7 @@ registerWorksIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // 「毎週同じ時間にやりましょうか？」 (features/jobs/repeat-asks): this PC's count of the Skills a member's AI used, never sent anywhere.
 const jobRepeatAsks = createJobRepeatAsks({ file: () => path.join(userDataDir(), 'job-repeat-asks.json'), userId: session.userId, home: os.homedir(), log: safeLog })
 registerJobRepeatAsksIpc(ipc, jobRepeatAsks)
-// Settings → 「定期の仕事」 (features/jobs): the jobs the member is responsible for, with the session.
+// Settings → 「自動の仕事」 (features/jobs): the jobs the member is responsible for, with the session.
 registerJobsIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
   // A job's deliverable place outside (jobs.md): Google's kind is a Drive folder the member picks in Google Picker.
@@ -786,7 +786,7 @@ const aiTurnClaims = createAiTurnClaims({
   // Another PC (or a person) moved the record on: read the notices again rather than in 10 minutes.
   recordMovedOn: companyId => minutes.recheck(companyId),
   readProcedure: readPluginProcedure,
-  // 定期の仕事 on this PC (jobs.md "The app's runner"): a shelf Skill's pinned version, checked; new files of a
+  // 自動の仕事 on this PC (jobs.md "The app's runner"): a shelf Skill's pinned version, checked; new files of a
   // place (a working folder by time, the shared folder by git's history); its AI stopped before the time runs out.
   jobs: {
     readShelfSkill: async (companyId, item, skill, version) => {

@@ -19,7 +19,7 @@ export interface OriginEntry {
 
 /**
  * Whether one of `people` (the member, or whom they cover) made the task: in person, or by their own AI in a
- * conversation. Not theirs: another member's, the server's own (定期の仕事, 「議事録を確認する」, a plugin), and an AI **run**'s
+ * conversation. Not theirs: another member's, the server's own (自動の仕事, 「議事録を確認する」, a plugin), and an AI **run**'s
  * (it works by itself, whoever's PC it is on). Judged from the ledger: `requested_by` is a field any creator may fill in
  * with anyone's name, so it is asked only of a record without an origin entry.
  */

@@ -168,9 +168,9 @@ export const COMMANDS = defineCommands([
     }),
   },
   {
-    // Shows a 「定期の仕事の案」 (not a record: the candidate the chat's card reads) as a tab in the middle, read with the member's
+    // Shows a 「自動の仕事の案」 (not a record: the candidate the chat's card reads) as a tab in the middle, read with the member's
     // session like the card (jobs.md "Member proposals" "Opened large"). Only a view: every press there is the card's own.
-    id: 'jobProposal.open', title: '定期の仕事の案を大きく開く', class: 'view',
+    id: 'jobProposal.open', title: '自動の仕事の案を大きく開く', class: 'view',
     args: z.object({ companyId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), candidateId: z.string().regex(/^jc\.[0-9a-f]{32}$/) }),
   },
   {

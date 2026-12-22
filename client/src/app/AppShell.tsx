@@ -189,7 +189,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const seenTasks = useSeenTasks(currentCompany?.id)
   // A business plugin's steps that start as an AI turn (plugin-steps.md): the server lists the member's records at one.
   const pluginTurns = usePluginStepTurns(currentCompany?.id)
-  // 定期の仕事 that run on this PC (jobs.md "The app's runner"): the server lists the member's occurrences to claim.
+  // 自動の仕事 that run on this PC (jobs.md "The app's runner"): the server lists the member's occurrences to claim.
   const jobTurns = useJobTurns(currentCompany?.id)
   const outsideWorkTurns = useOutsideWorkTurns(currentCompany?.id)
   const { isReadOnly } = useWriteAccess()
@@ -423,7 +423,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     setManualTarget(t => ({ page: page ?? 'index', anchor: anchor ?? null, request: t.request + 1 }))
     openTab(viewTabKey(MANUAL_VIEW))
   })
-  // ［大きく開く（タブ）］ on a consultation's 「定期の仕事の案」: the same card as a tab (features/chat/jobProposalTab).
+  // ［大きく開く（タブ）］ on a consultation's 「自動の仕事の案」: the same card as a tab (features/chat/jobProposalTab).
   const [jobProposalTarget, setJobProposalTarget] = useState<JobProposalTabTarget | null>(null)
   useCommandHandler('jobProposal.open', ({ companyId, candidateId }) => {
     setJobProposalTarget({ companyId, candidateId })
@@ -492,7 +492,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     companyId: currentCompany?.id, store: localStore(),
     // Opened from 決めること: today's 受け箱 reads that record's notices too (it leaves the row out of お知らせ meanwhile).
     onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
-    // What the AI does with outside notices, where members look (usability memo 67); 設定 → 定期の仕事 keeps the full list.
+    // What the AI does with outside notices, where members look (usability memo 67); 設定 → 自動の仕事 keeps the full list.
     belowList: () => currentCompany ? <Suspense fallback={null}><OutsideWorks key={currentCompany.id} companyId={currentCompany.id} inMotionOnly /></Suspense> : null,
     tasksOff: !recordSwitches.shows('tasks'),
   })

@@ -234,7 +234,7 @@ async function run() {
   result.cookiesAfter = (await ses.cookies.get({})).length
 
   // A window a run opens again is shown without taking the keyboard from the app's window (agent-browser.md "The window a
-  // run needs"); 「開いてログイン」's window takes it.
+  // run needs"); 「開いてログインする」's window takes it.
   // A shell that shows its windows (the main one here keeps them hidden).
   result.focus = await focusScenario(createBrowserWindowShell({ log: { warn() {} }, loginHelpers }), site)
 

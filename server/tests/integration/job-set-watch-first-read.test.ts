@@ -244,7 +244,7 @@ describe('the event: the first reading of her meeting by her own AI', () => {
     asWritten(counted, 'run_id = ?', aiRun('run-own', { subject: counted }))
     const others: Array<[string, Parameters<typeof aiRun>[1]]> = [
       ['別の手順', { step: 'inbox-triage' }], ['別の会議', { subject: 'meeting-elsewhere' }], ['bob の回', { userId: BOB }],
-      ['定期の仕事の回', { kind: 'occurrence' }], ['ない回', {}],
+      ['自動の仕事の回', { kind: 'occurrence' }], ['ない回', {}],
     ]
     const notCounted: string[] = []
     for (const [title, opts] of others) {

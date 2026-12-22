@@ -70,7 +70,7 @@ export interface BrowserPlanCardData {
   stoppedHere: boolean
   /** This PC is running it right now (the card's 「送っています…」). */
   runningHere: boolean
-  /** The site's operated host as this build's declaration names it (「開いてログイン」), or null. */
+  /** The site's operated host as this build's declaration names it (「開いてログインする」), or null. */
   siteHost: string | null
 }
 

@@ -71,7 +71,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       if (reason === 'job-ended') {
         const id = `turn-stopped-${crypto.randomUUID()}`
         turn.inject?.push({ type: 'text-start', id })
-        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 定期の仕事の時間が来たか、仕事が止められたため、AI を止めました。' })
+        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 自動の仕事の時間が来たか、仕事が止められたため、AI を止めました。' })
         turn.inject?.push({ type: 'text-end', id })
       }
       // A hand-off とまり had given up on (its AI began too late): said in the reply, and the member may go on here.

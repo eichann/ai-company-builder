@@ -1,5 +1,5 @@
 /**
- * Integration Test: a PC job's claim and the grant at every call (定期の仕事, placement `a`, B PR 5a; jobs.md
+ * Integration Test: a PC job's claim and the grant at every call (自動の仕事, placement `a`, B PR 5a; jobs.md
  * "The PC's claim"). The AI never runs here (nor on any server): the responsible person's app claims the
  * occurrence's run, its record token is scoped to the job's grant at every call, and the finish makes the one
  * やること. The company has no shared folder, so its Skill is pinned from the Skill shelf.
@@ -533,13 +533,13 @@ describe('the finish', () => {
 })
 
 describe('names, the clock and the runner', () => {
-  it('the turn’s name is 「定期の仕事」 while the newest version names a place alice cannot read', async () => {
+  it('the turn’s name is 「自動の仕事」 while the newest version names a place alice cannot read', async () => {
     const { job, item } = await (async () => { const r = await runnable(); return { ...r, item: JSON.parse((db.prepare('SELECT definition FROM ai_job_versions WHERE company_id = ?').get(CO) as Json).definition).run.procedure.item } })()
     const edited = await services.jobs.update(owner(), job, { definition: pcJob(item, { name: '経理部の面談', check: { kind: 'new_files', path: '経理部' }, grant: { ...pcJob(item).grant, reads: { paths: ['経理部'], calls: [] } } }) })
     expect(edited.ok).toBe(true)
     const r = await as('jr-owner', 'PUT', '/permissions/scopes/by-path', { path: '経理部', rules: [{ subjectType: 'everyone', canRead: false, canWrite: false }] })
     expect(r.status).toBe(200)
-    expect((await as('jr-alice', 'GET', '/me/job-turns')).body.data.turns.map((t: Json) => t.name)).toEqual(['定期の仕事'])
+    expect((await as('jr-alice', 'GET', '/me/job-turns')).body.data.turns.map((t: Json) => t.name)).toEqual(['自動の仕事'])
   })
 
   it('the clock expires a run left unfinished past its time (not one still held), and tells', async () => {
@@ -705,7 +705,7 @@ describe('a Skill pinned from the Skill shelf (a company without the shared fold
     expect((await restrict(false)).status).toBe(200)
     const seen = services.jobs.get({ companyId: CO, userId: 'jr-bob', role: 'member' }, bobs.value.id)
     expect(seen.ok && seen.value.versions?.map(v => v.definition)).toEqual([null])
-    expect(seen.ok && seen.value.name).toBe('定期の仕事')
+    expect(seen.ok && seen.value.name).toBe('自動の仕事')
   })
 
   it('approval refuses a shelf Skill changed since the version was made', async () => {

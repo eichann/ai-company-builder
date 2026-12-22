@@ -141,7 +141,7 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   job_accept_needed: { tone: 'neutral', word: '受け取ってください' },
   job_proposal_returned: { tone: 'neutral', word: '差し戻されました' },
   job_proposal: { tone: 'info', word: '案が届きました' },
-  // A set watch's 見送る (4b-4 PR6): opens 「定期の仕事」, where its ［作ってもらう］ is.
+  // A set watch's 見送る (4b-4 PR6): opens 「自動の仕事」, where its ［作ってもらう］ is.
   job_set_declined: { tone: 'neutral', word: 'AI は作りませんでした' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
@@ -269,7 +269,7 @@ function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem[
   return {
     key: n.recordId ? `record:${n.recordId}` : `notice:${n.id}`, section, rank: section === 'waiting' ? RANK.stopped : RANK.other,
     thing: n.recordId ? thingKindOf({ type: n.recordType }) : 'notice',
-    title: n.recordTitle || (n.kind.startsWith('job_') ? '定期の仕事' : '知らせ'),
+    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : '知らせ'),
     line: n.text, badge, source: '知らせ', due: null, at: n.createdAt, unreadNoticeIds: n.read ? [] : [n.id],
     action, actionLabel: action.kind === 'none' ? '確認した' : '開く',
     ...(undo ? { undo } : {}),
