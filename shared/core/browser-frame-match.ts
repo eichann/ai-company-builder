@@ -109,9 +109,12 @@ export function browserFrameMismatch(frame: BrowserSkillWrite, request: BrowserF
  * begin with a literal segment, so a frame can never be "any path" (`/{x}`, `/{n}/{x}`, `/`); and no `{made}` target
  * (`made`: "only what this run made" is a reviewed company Skill's — its parsed place is no wire format either); and no
  * query (`query`: a write with an exact query is a reviewed company Skill's too — a query can change what a write does, and
- * an AI-written plan has nobody but the card to review it). Null when it is.
+ * an AI-written plan has nobody but the card to review it); and no `confirm` / `show` (`confirm`: a write the person sends
+ * from ACB is a reviewed company Skill's too). Null when it is.
  */
-export function browserAdhocWritesProblem(writes: readonly BrowserSkillWrite[]): 'wide-path' | 'made' | 'query' | null {
+export function browserAdhocWritesProblem(writes: readonly BrowserSkillWrite[]): 'wide-path' | 'made' | 'query' | 'confirm' | null {
+  // A write the person sends from ACB (`confirm` / `show`) is a reviewed company Skill's: an AI-written plan cannot ask for one.
+  if (writes.some(w => w.confirm !== undefined || w.show !== undefined)) return 'confirm'
   if (writes.some(w => w.path.split('/').some(seg => browserMadeSegmentPlace(seg) !== null))) return 'made'
   if (writes.some(w => w.query !== null)) return 'query'
   return writes.every((w) => {
