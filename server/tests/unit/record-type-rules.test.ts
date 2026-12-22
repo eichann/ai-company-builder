@@ -31,7 +31,7 @@ fields:
 states: [open]
 initial: open
 actions:
-  move:  { label: 確度を変える, who: [anyone, ai], args: { probability: choice, next_step: text }, optional: [probability, next_step] }
+  move:  { label: 確度を変える, who: [anyone, ai], via: [screen, plugin], args: { probability: choice, next_step: text }, optional: [probability, next_step] }
   ask:   { label: 予算を聞いた, who: [anyone], args: { budget_known: boolean } }
   write: { label: メモを書く, who: [anyone], args: { memo: text } }
 ${rules}
@@ -210,6 +210,9 @@ describe('a write that needs someone\'s OK (ok_by)', () => {
     const id = made({ probability: 'p30' })
     engine.useRoles({ holdsOnRecord: (_c, _t, _r, role, userId) => role === 'sales_manager' && userId === 'u-alice', labelOnType: () => '営業の責任者' })
     expect(await act(id, 'move', { probability: 'p80' }, AI)).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    // The same person through a business plugin's screen: the screen may write without their press, so it is not their OK.
+    const onScreen = { kind: 'human' as const, via: { plugin: 'sample-sales', version: '0.1.0' } }
+    expect(await engine.act(alice, onScreen, id, 'move', { expectedVersion: now(id).version, args: { probability: 'p80' } })).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
     expect((await act(id, 'move', { probability: 'p80' })).ok).toBe(true)
     engine.useRoles({ holdsOnRecord: () => false, labelOnType: () => '営業の責任者' })
     expect((await act(id, 'move', { probability: 'p30' })).ok).toBe(true)
@@ -242,5 +245,6 @@ describe('who gives their OK by writing it themselves (writerOk)', () => {
     expect(writerOk(ctx([], false), { ...bob, role: 'admin' }, PERSON, null, row)('role:sales_manager')).toBe(true)
     expect(writerOk(ctx(['営業部'], true), { ...bob, role: 'owner' }, AI, null, row)('dept_manager')).toBe(false)
     expect(writerOk(ctx(['営業部'], true), bob, PERSON, 'u-absent', row)('role:sales_manager')).toBe(false)
+    expect(writerOk(ctx(['営業部'], true), { ...bob, role: 'owner' }, { kind: 'human', via: { plugin: 'sample-sales', version: '0.1.0' } }, null, row)('dept_manager')).toBe(false)
   })
 })

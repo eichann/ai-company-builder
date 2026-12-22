@@ -31,14 +31,15 @@ export interface RuledWrite {
 
 /**
  * Whether the one writing is who `ok_by` names, so that their own write is their OK (owner decision B: the person, never
- * their AI): a person acting as themselves (not as an absent member's delegate), an owner / admin for any, a manager of
+ * their AI, nor a business plugin's screen): a person acting as themselves on ACB's own screen (not as an absent member's delegate), an owner / admin for any, a manager of
  * the record's department for `dept_manager`, a holder of the role on this record for `role:<name>` (a record not made
  * yet: none).
  */
-export function writerOk(ctx: Pick<EngineContext, 'deps' | 'roles'>, member: { companyId: string; userId: string; role: string }, actor: { kind: string }, onBehalfOf: string | null,
+export function writerOk(ctx: Pick<EngineContext, 'deps' | 'roles'>, member: { companyId: string; userId: string; role: string }, actor: { kind: string; via?: unknown }, onBehalfOf: string | null,
   row: { type: string; id: string | null; place: string }): (by: string) => boolean {
   return by => {
-    if (actor.kind !== 'human' || onBehalfOf !== null) return false
+    // Pressed on ACB's own screen only: a business plugin's screen (`via`) may write without a press of theirs.
+    if (actor.kind !== 'human' || (actor.via !== undefined && actor.via !== null) || onBehalfOf !== null) return false
     if (FULL_ACCESS_ROLES.has(member.role)) return true
     if (by === 'dept_manager') return ctx.deps.managedFolders(member.companyId, member.userId).some(f => isSameOrAncestorPath(f, row.place))
     if (!by.startsWith('role:') || row.id === null) return false
