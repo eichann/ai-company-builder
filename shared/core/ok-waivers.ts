@@ -114,10 +114,11 @@ export function waiverCandidate(samples: readonly WaiverSample[], now: string, r
   const sorted = [...samples].sort((a, b) => a.decidedAt.localeCompare(b.decidedAt))
   // Since the last refusal or correction, whenever it was (watched or not).
   const lastBad = sorted.map(s => s.outcome !== 'approved' || s.correctedAfter).lastIndexOf(true)
-  const watched = sorted.slice(lastBad + 1).filter(s => nowMs - Date.parse(s.decidedAt) >= WAIVER_ASK.watchDays * DAY_MS)
+  // Each record's latest OK first, then only those watched long enough: an older OK never stands in for a newer one still watched.
   const latest = new Map<string, WaiverSample>()
-  for (const s of watched) latest.set(s.recordId, s)
-  const oks = [...latest.values()].sort((a, b) => a.decidedAt.localeCompare(b.decidedAt))
+  for (const s of sorted.slice(lastBad + 1)) latest.set(s.recordId, s)
+  const oks = [...latest.values()].filter(s => nowMs - Date.parse(s.decidedAt) >= WAIVER_ASK.watchDays * DAY_MS)
+    .sort((a, b) => a.decidedAt.localeCompare(b.decidedAt))
   if (oks.length < WAIVER_ASK.minOks) return null
   const firstAt = oks[0].decidedAt
   const lastAt = oks[oks.length - 1].decidedAt

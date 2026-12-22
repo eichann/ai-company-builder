@@ -139,6 +139,10 @@ describe('when the count asks', () => {
     expect(waiverCandidate([...eight.slice(1), { ...eight[1], decidedAt: daysAgo(9), day: daysAgo(9).slice(0, 10) }], NOW, rule)).toBeNull()
   })
 
+  it('a record counts by its latest OK: an older one does not stand in while the latest is still watched', () => {
+    expect(waiverCandidate([...eight, { ...eight[7], decidedAt: daysAgo(2), day: daysAgo(2).slice(0, 10) }], NOW, rule)).toBeNull()
+  })
+
   it('a refusal or a correction starts the count again from after it', () => {
     expect(waiverCandidate([...eight, ok(50, 15, 17, { outcome: 'sent_back' })], NOW, rule)).toBeNull()
     expect(waiverCandidate([...eight.slice(0, 7), ok(7, 16, 18, { correctedAfter: true })], NOW, rule)).toBeNull()
