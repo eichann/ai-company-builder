@@ -9,7 +9,7 @@ import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../sha
 import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import type { PluginManifest } from '../../../shared/core/plugins'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
-import { offeringOnly } from '../../../shared/core/type-rules'
+import { offeringOnly, shownRulesOnly } from '../../../shared/core/type-rules'
 import { newRecordId } from '../../../shared/core/records'
 import { sha256Hex } from '../../lib/content-hash'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
@@ -134,6 +134,11 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     const f = plugin.fields.get(type)
     return f === undefined ? new Set() : f
   }
+  /** Whether a refusal may tell of a field of the type (null: of every field, as without `hands`). */
+  const showsOf = (type: string): ((field: string) => boolean) | null => {
+    const fields = fieldsOf(type)
+    return fields === null ? null : f => fields.has(f)
+  }
   /**
    * A query names only handed fields: to filter by, or to sort by (else its matches or their order would tell). With
    * `hands.bridge` written, it starts only from a record the screen may read (`linkedTo`, `link`), one step away:
@@ -249,7 +254,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const freshNow = (await stillNow(detail.record.id)) && holdsNow(detail.record.id)
       const freshRecord = freshNow?.record ?? null
       if (!freshNow || !freshRecord) return refused()
-      if (!r.ok) return r
+      // A rule refusal tells of the record's own values: only of the fields the screen is handed.
+      if (!r.ok) return { ...r, body: shownRulesOnly(r.body, deps.records.typeOf(freshNow.member, freshRecord.type)?.rules, showsOf(freshRecord.type)) }
       // The engine's answer was projected before that await: the record is the one read now, and an entry line of
       // a field the fresh record no longer shows (a source value whose source was taken away) is left out — and a
       // line of record links naming a record the person no longer reads (or one outside the screen's types, or a
@@ -316,7 +322,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       if (again) return ok({ record: handedRecord(again.record, fieldsOf(body.type)), reused: true as const })
       const made = deps.create(held.member, caller.actor, engineBody, { id }, confirmed ? compute.heldFor(confirmed.value, 'create') : undefined)
       // Already there but not the screen's to read (or removed): nothing made, nothing told.
-      if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: offeringOnly(made.body, declared.fields) }
+      if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownRulesOnly(offeringOnly(made.body, declared.fields), def.rules, showsOf(body.type)) }
       // Nothing was awaited since the grant and the membership were read again: the record as the person reads it now.
       const fresh = recordOf(id, held.member)
       if (!fresh) return refused()
@@ -335,13 +341,23 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
         const detail = recordOf(recordId)
         if (!detail) return refused()
         target = detail.record.id
+        // A change of a field the screen is not handed: its answers (the value there now, after a change outside) would tell it.
+        const asked = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as { fields?: unknown }).fields : undefined
+        const fields = fieldsOf(detail.record.type)
+        if (asked !== null && typeof asked === 'object' && !Object.keys(asked).every(f => isHanded(fields, f))) return refused()
       }
       // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
       const r = await deps.requestApproval(caller.member, caller.actor, plugin.id, target, operation, input, confirmed ? compute.heldFor(confirmed.value, 'approval') : undefined)
       if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
       const held = await stillNow(target)
       if (!held) return refused()
-      if (!r.ok) return r
+      if (!r.ok) {
+        // The rules of the record it is about, told as on an action (a record it would make: its type is the operation's,
+        // not known here, so with `hands.bridge` written none is told, only that there are some).
+        const about = target === null ? null : recordOf(target, held.member)?.record.type ?? null
+        const shows = about !== null ? showsOf(about) : plugin.narrowed ? () => false : null
+        return { ...r, body: shownRulesOnly(r.body, about !== null ? deps.records.typeOf(held.member, about)?.rules : undefined, shows) }
+      }
       // The card in the answer was built before that await: built again for the person as they are now, then the
       // grant, the membership (same role) and the record asked once more with no await (`holdsNow`).
       const made = r.value

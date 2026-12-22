@@ -163,6 +163,10 @@ const GATE: Record<PluginBridgeOp, Handler> = {
       const detail = recordOf(ctx, recordId)
       if (!detail) return refused()
       target = detail.record.id
+      // A change of a field the screen is not handed is refused before anything (door.ts: its answers would tell the value).
+      const asked = isObj(input) ? input.fields : undefined
+      const fields = ctx.fieldsOf(detail.record.type)
+      if (isObj(asked) && fields !== null && !Object.keys(asked).every(f => fields.has(f))) return refused()
     }
     const r = await ctx.world.requestApproval(ctx.member, ctx.actor, ctx.pluginId, target, operation, input ?? {})
     if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
