@@ -24,6 +24,7 @@ import {
   pcStopTitle,
   pcsBatchSentence,
 } from '@/lib/agent-browser-people'
+import { BROWSER_DEVICE_LIMITS } from '../../../../../../../../../shared/core/browser-device'
 import { browserPcsApi, companiesApi, type BrowserDevicesList } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
 import { describeError } from '@/lib/errors'
@@ -72,7 +73,8 @@ export default function BrowserPcsPage() {
 
   // 「まとめて使えるようにする」 (screen words 12-23 §6): two or more waiting — the confirmation lists every one of them, and the
   // server makes them usable only if every one is still waiting (else nothing changes and the list is read again).
-  const waiting = (list.data?.items ?? []).filter((pc) => pc.state === 'pending')
+  // At most the server's limit at once; the rest come back on this card after the press.
+  const waiting = (list.data?.items ?? []).filter((pc) => pc.state === 'pending').slice(0, BROWSER_DEVICE_LIMITS.enableAtOnce)
   const enableAll = async (pcs: Pc[]) => {
     try {
       await browserPcsApi.enableMany(companyId, pcs.map((pc) => pc.id))

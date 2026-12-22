@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/page'
+import { BROWSER_DEVICE_LIMITS } from '../../shared/core/browser-device'
 import BrowserPcsPage from '@/app/companies/[id]/advanced/ai-safety/browser/pcs/page'
 import BrowserPeoplePage from '@/app/companies/[id]/advanced/ai-safety/browser/people/page'
 import {
@@ -153,6 +154,20 @@ describe('ブラウザ操作に使う PC', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'まとめて使えるようにする' }))
     await waitFor(() => expect(writes(calls)).toHaveLength(1))
     expect(writes(calls)[0]).toMatchObject({ method: 'POST', url: `${base}/browser-devices-enable`, body: { deviceIds: ['bd_pending', 'bd_pending2'] } })
+  })
+
+  it('まとめて使えるようにする sends at most what the server takes at once; the rest stay for the next press', async () => {
+    const many = Array.from({ length: BROWSER_DEVICE_LIMITS.enableAtOnce + 3 }, (_, i) => pc(`bd_w${i}`, 'u_member', `PC ${i}`, 'pending'))
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/browser-devices`]: { body: ok({ ...devices, items: many }) },
+      [`POST ${base}/browser-devices-enable`]: { body: ok({ devices: [] }) },
+    })
+    renderInCompany(<BrowserPcsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'まとめて使えるようにする' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'まとめて使えるようにする' }))
+    await waitFor(() => expect(writes(calls)).toHaveLength(1))
+    expect((writes(calls)[0].body as { deviceIds: string[] }).deviceIds).toEqual(many.slice(0, BROWSER_DEVICE_LIMITS.enableAtOnce).map((p) => p.id))
   })
 
   it('止める says plainly what stops; キャンセル sends nothing, 止める stops exactly that PC', async () => {
