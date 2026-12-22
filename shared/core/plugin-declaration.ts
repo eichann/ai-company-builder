@@ -619,6 +619,11 @@ export interface PluginStepCommon {
    */
   actions?: string[]
   creates?: string[]
+  /**
+   * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
+   * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
+   */
+  browserSkills?: string[]
 }
 
 /**
