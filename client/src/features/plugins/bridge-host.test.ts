@@ -79,3 +79,40 @@ test('a server op goes to main as it was asked; an op of the app is never sent t
     host.close()
   }
 })
+
+test('screen.context stays in the app: kept as read, answered the same whatever the person can read; never sent to main', async () => {
+  const sent: string[] = []
+  const kept: unknown[] = []
+  const host = createBridgeHost({
+    call: async op => { sent.push(op); return { ok: true, data: null } },
+    open: () => ({ ok: true, data: null }),
+    screenContext: c => { kept.push(c) },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'screen.context', args: { recordId: REC, fields: ['title'] } }), { id: 1, ok: true, data: { accepted: true } })
+    assert.deepEqual(kept, [{ recordId: REC, fields: ['title'], selected: [] }])
+    assert.equal(((await ask(port, { id: 2, op: 'screen.context', args: { recordId: REC, values: { title: 'x' } } })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+    assert.equal(kept.length, 1)
+    assert.deepEqual(sent, [])
+  } finally {
+    port.close()
+    host.close()
+  }
+  // A screen with no consultation beside it (no keeper): the op is not there.
+  const missing: string[] = []
+  const sentBare: string[] = []
+  const bare = createBridgeHost({ call: async op => { sentBare.push(op); return { ok: true, data: null } }, open: () => ({ ok: true, data: null }), onMissing: w => { missing.push(w) } })
+  const g = frame()
+  bare.handOver(g.target)
+  try {
+    assert.equal(((await ask(g.posts[0].ports[0], { id: 3, op: 'screen.context', args: {} })) as { error: { code: string } }).error.code, 'UNKNOWN_OP')
+    assert.deepEqual(sentBare, [])
+    assert.deepEqual(missing, ['app'])
+  } finally {
+    g.posts[0].ports[0].close()
+    bare.close()
+  }
+})
