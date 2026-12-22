@@ -165,7 +165,8 @@ export const placeOf = (row: RecordRow) => row.path ?? row.folder ?? ''
  * Bound once by the plugins lane (plan C3, `composition/plugins.ts`); until
  * then a `role:` entry in an operation's `who` matches no one.
  */
-export type OperationRoleHolds = (companyId: string, pluginId: string, recordId: string | null, role: string, userId: string) => boolean
+/** `direct`: the holder themselves only, never a delegate standing in for an absent one (a writer's own OK, `ok_by`). */
+export type OperationRoleHolds = (companyId: string, pluginId: string, recordId: string | null, role: string, userId: string, direct?: boolean) => boolean
 
 /**
  * The step a run may use (plan C5, services/plugins/plugin-steps.ts `stepOfRun`): the
@@ -433,7 +434,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const roleLabel = (role: string) => (Object.prototype.hasOwnProperty.call(plugin.manifest.roles, role) ? plugin.manifest.roles[role].label : null)
     const writerOks = w.writer === undefined ? undefined : writerOk({
       deps: { managedFolders: deps.managedFolders },
-      roles: () => ({ holdsOnRecord: (c, _type, recordId, role, userId) => roleHolds?.(c, plugin.pluginId, recordId, role, userId) === true }),
+      roles: () => ({ holdsOnRecord: (c, _type, recordId, role, userId) => roleHolds?.(c, plugin.pluginId, recordId, role, userId, true) === true }),
     }, w.writer.member, w.writer.actor, null, { type, id: w.recordId, place: w.writer.place })
     const judge = (fields: Record<string, AcbValue>) => deps.writer.unmetRules(companyId, {
       type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false), roleLabel, writerOks,

@@ -16,7 +16,9 @@ function world() {
     managedFolders: () => [],
     writer: { unmetRules: (_c: string, w: Asked) => { asked.push(w); return null } },
   } as never)
-  checks.useRoles((_c, pluginId, recordId, role, userId) => pluginId === 'p' && recordId === 'deal-1' && role === 'sales_manager' && userId === 'u-manager')
+  // u-delegate stands in for the absent manager: holds the role for the operation's `who`, never for the manager's own OK.
+  checks.useRoles((_c, pluginId, recordId, role, userId, direct) => pluginId === 'p' && recordId === 'deal-1' && role === 'sales_manager'
+    && (userId === 'u-manager' || (userId === 'u-delegate' && direct !== true)))
   const plugin = {
     pluginId: 'p',
     manifest: { objects: { deal: { recordType: 'deal' } }, roles: { sales_manager: { label: '営業の責任者' } } },
@@ -39,6 +41,7 @@ describe('プラグインの操作も、ok_by に名指しされた人が自分�
     expect(write(as('u-manager'), { kind: 'human' }).writerOks?.('role:sales_manager')).toBe(true)
     expect(write(as('u-admin', 'admin'), { kind: 'human' }).writerOks?.('role:sales_manager')).toBe(true)
     expect(write(as('u-other'), { kind: 'human' }).writerOks?.('role:sales_manager')).toBe(false)
+    expect(write(as('u-delegate'), { kind: 'human' }).writerOks?.('role:sales_manager')).toBe(false)
     expect(write(as('u-manager'), { kind: 'ai' }).writerOks?.('role:sales_manager')).toBe(false)
     expect(write(as('u-manager'), { kind: 'human', via: { plugin: 'p', version: '1.0.0' } }).writerOks?.('role:sales_manager')).toBe(false)
   })

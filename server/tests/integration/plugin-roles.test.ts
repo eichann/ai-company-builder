@@ -110,7 +110,9 @@ beforeAll(async () => {
   putSampleHub(shelfDir)
   // The business plugin as contract 2 with a declared role, and a deal action only the role (or the assignee) may do.
   const manifest = join(shelfDir, 'sample-sales@0.1.0', 'plugin.yaml')
-  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('contract: 1', 'contract: 2') + '\nroles:\n  sales_manager: { label: 営業の責任者 }\n')
+  // update_deal is the role's too (so a delegate may run it: the ok_by test at the end).
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('contract: 1', 'contract: 2')
+    .replace('who: [assignee, dept_manager, admin, ai]', 'who: [assignee, dept_manager, admin, role:sales_manager, ai]') + '\nroles:\n  sales_manager: { label: 営業の責任者 }\n')
   const deal = join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md')
   writeFileSync(deal, readFileSync(deal, 'utf8').replace('final: [won, lost]\n', 'final: [won, lost]\nactions:\n  close_won: { label: 受注にする, from: [open], to: won, who: [role:sales_manager], note: optional }\n'))
   Object.assign(process.env, {
@@ -250,5 +252,32 @@ describe('the engine\'s who: role:<name>', () => {
     const done = await act('ro-lead')
     expect(done.ok, JSON.stringify(done)).toBe(true)
     expect(done.value.record.state).toBe('won')
+  })
+})
+
+describe('a plugin write\'s ok_by: the holder\'s own write is their OK, never their delegate\'s', () => {
+  it('the delegate of an absent holder may run the operation, but is told the holder\'s OK is needed; the holder\'s own write goes', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const deal = recordOf('1000000001')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+      .replace('states: [open', 'rules:\n  first: { when: { confidence: a }, ok_by: role:sales_manager, say: 確度 A には責任者の OK が要ります }\nstates: [open')
+    const parsed = parseTypeFile('deal', text, { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+    expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    const today = services.absences.view(owner, 'ro-lead').value.today as string
+    const absence = services.absences.create(owner, { userId: 'ro-lead', from: today, until: today, delegateId: 'ro-cover' }).value.absence.id as string
+    const write = (userId: string) => services.pluginOperations.run(m(userId), { kind: 'human' }, 'sample-sales', deal, 'update_deal',
+      { expectedVersion: versionOf(deal), fields: { confidence: 'a' }, note: '確度を上げる' })
+    try {
+      expect(await write('ro-cover')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET', unmet: [{ rule: 'first', ok: { by: 'role:sales_manager', label: '営業の責任者' } }] } })
+      const own = await write('ro-lead')
+      expect(own.ok, JSON.stringify(own)).toBe(true)
+    } finally {
+      expect(services.absences.remove(owner, absence).ok).toBe(true)
+      store(row.definition)
+    }
   })
 })
