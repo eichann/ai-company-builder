@@ -286,7 +286,7 @@ export function setWatchFirstMessage(input: SetWatchMessageInput): string {
   return [
     JOB_START_LINE,
     '',
-    `定期の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
+    `自動の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
     '',
     // The server's second line (4b-4 A3) names the meeting itself as the record: the trigger was its first reading by the AI.
     input.recordId === input.meetingId

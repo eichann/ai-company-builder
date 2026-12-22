@@ -18,9 +18,16 @@ import type { AgentSandboxMode } from './agent-sandbox'
 import { normalizeSandboxDomain } from './agent-sandbox'
 import { aiStopCovers } from './agent-stop'
 
-/** - `read`: 見るだけ, - `write`: 入力・保存まで, - `delete`: 削除も. */
+/** - `read`: 見るだけ, - `write`: 変えてよい, - `delete`: 消してよい. */
 export type BrowserOperationLevel = 'read' | 'write' | 'delete'
 export const BROWSER_OPERATION_LEVELS: readonly BrowserOperationLevel[] = ['read', 'write', 'delete']
+
+/** A site's level as every screen and list names it (the admin page, the kit's go-live list): one copy. */
+export const BROWSER_LEVEL_WORDS: Readonly<Record<BrowserOperationLevel, string>> = Object.freeze({
+  read: '見るだけ',
+  write: '変えてよい',
+  delete: '消してよい',
+})
 
 /** What one step of an operation type does to the site. */
 export type BrowserOperationEffect = 'read' | 'write' | 'delete'

@@ -149,7 +149,7 @@ test('a run that opened the window waits until its first page has loaded (not pa
   assert.equal(result.whenLoadedUrl, 'https://op.test/', 'the site\'s page is there when it answers')
 })
 
-test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログイン」 takes it', { skip }, () => {
+test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログインする」 takes it', { skip }, () => {
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
   assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true })
   assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false })

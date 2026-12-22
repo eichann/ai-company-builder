@@ -20,7 +20,7 @@ test('a site the company allowed: open it; the line says the login lasts until t
   await expect(page.getByText('manager.example.net', { exact: true })).toBeVisible()
   await expect(page.getByText(/AI はまだこの窓を操作しません/)).toHaveCount(0)
   await expect(page.getByText(/ログインはアプリを閉じるまで覚えています。アプリを開き直すと、もう一度ログインが必要です。/)).toBeVisible()
-  await page.getByRole('button', { name: '開いてログイン' }).click()
+  await page.getByRole('button', { name: '開いてログインする' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { browserOpened?: string[] }).browserOpened)).toEqual(['manager.example.net'])
   await page.getByRole('button', { name: 'ログインを消す' }).click()
   await expect(page.getByRole('status')).toHaveText('このサイトのログインを消しました。')
@@ -107,7 +107,7 @@ test('この PC: a refused registration shows the server\'s sentence and keeps t
 const toolsetSection = (page: import('@playwright/test').Page) => page.getByRole('region', { name: '係の道具' })
 
 test('係の道具: いまの形 by default, まとめた形 saved for this PC when chosen; a failed save says so and the choice stays', async ({ page }) => {
-  const { errors } = await openPreview(page, 'download-folders', { tab: 'browser', browser: '1' })
+  const { errors } = await openPreview(page, 'download-folders', { tab: 'browsertools', browser: '1' })
   const section = toolsetSection(page)
   await expect(section.getByRole('radio', { name: /いまの形/ })).toBeChecked()
   await expect(section.getByText(/AI ができることと、アプリの守りは同じです/)).toBeVisible()
@@ -120,7 +120,7 @@ test('係の道具: いまの形 by default, まとめた形 saved for this PC w
   await expect.poll(() => page.evaluate(() => (window as unknown as { browserToolset?: string }).browserToolset)).toBe('compact')
   await expect(section.getByRole('radio', { name: /まとめた形/ })).toBeChecked()
   expect(errors).toEqual([])
-  await openPreview(page, 'download-folders', { tab: 'browser', browser: '1', toolsetFails: '1' })
+  await openPreview(page, 'download-folders', { tab: 'browsertools', browser: '1', toolsetFails: '1' })
   await toolsetSection(page).getByRole('radio', { name: /まとめた形/ }).click()
   await expect(toolsetSection(page).getByRole('alert')).toHaveText('保存できませんでした。もう一度お試しください。')
   await expect(toolsetSection(page).getByRole('radio', { name: /いまの形/ })).toBeChecked()

@@ -114,7 +114,7 @@ const entries = (conflict ? [{ version: 4, action: 'set_due', actorId: 'u-abe', 
 const shownEntries = MANUAL && !OWN
   ? [{ version: 1, action: 'create', actorId: 'ai', actorKind: 'ai', at: '2026-11-19T06:00:00.000Z', note: '「見積は150万円で作り直して、来週の火曜までにお送りします」（山田さんの発言）', fromState: null, toState: 'todo', changes: [] } as unknown as LedgerEntry, ...entries]
   // A set watch's やること: made by the job (the time 「この作業をする」 fixes).
-  : SETWATCH ? [{ version: 1, action: 'create', actorId: 'acb:job', actorKind: 'external', at: '2026-11-24T06:10:00.000Z', note: '定期の仕事から作りました', fromState: null, toState: 'todo', changes: [] } as unknown as LedgerEntry, ...entries]
+  : SETWATCH ? [{ version: 1, action: 'create', actorId: 'acb:job', actorKind: 'external', at: '2026-11-24T06:10:00.000Z', note: '自動の仕事から作りました', fromState: null, toState: 'todo', changes: [] } as unknown as LedgerEntry, ...entries]
   : entries
 const runs = [{ id: 'run-1', recordId: 'task-0000aa', needsPerson: true, label: '外への操作の結果が分かりません。相手先で確かめてから続きを進めます', operations: [{ key: 'mail-send-1', kind: 'outbound', state: 'unknown', ref: null, updatedAt: '' }] }] as unknown as AiRunView[]
 const meeting = rec('meeting-0000mm', 'meeting', 'A社 研修導入のお打ち合わせ', 'read', { summary_text: '窓口を3つに増やす方向で合意。' })
@@ -211,7 +211,7 @@ installElectronAPI({
   // `&refuse=1`: the server refuses the correction (the occurrence is no longer the member's to see).
   sendJobFeedback: async (_c, occurrenceId, kind) => {
     show('acted', `feedback ${occurrenceId} ${kind}`)
-    return params.get('refuse') === '1' ? { success: false, offline: false, code: 'JOB_NOT_FOUND', error: '定期の仕事が見つかりません。' } : { success: true, recorded: true }
+    return params.get('refuse') === '1' ? { success: false, offline: false, code: 'JOB_NOT_FOUND', error: '自動の仕事が見つかりません。' } : { success: true, recorded: true }
   },
   dropLinkOnRecord: fakeDropLink(line => show('acted', line)),
   // This PC's consultations as the store keeps them (s-9 is about task-0000bb): topic and links, with its compare-and-change.

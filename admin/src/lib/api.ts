@@ -1672,10 +1672,10 @@ export const pluginsApi = {
     getData(`${pluginPath(companyId, pluginId)}/step-settings/${enc(step)}`, pluginStepSkillsSchema, { method: 'PUT', body }),
   /** A business's steps started by a time (`when:`) and who runs each (null = nobody: it never runs). */
   stepJobs: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/step-jobs`, pluginStepJobsSchema),
-  /** Who runs a timed step (they accept it on 「定期の仕事」); the server refuses one who cannot see the business's records. */
+  /** Who runs a timed step (they accept it on 「自動の仕事」); the server refuses one who cannot see the business's records. */
   chooseStepJob: (companyId: string, pluginId: string, step: string, userId: string) =>
     getData(`${pluginPath(companyId, pluginId)}/step-jobs/${enc(step)}`, stepJobSchema, { method: 'PUT', body: { userId } }),
-  /** Nobody runs it any more (its 定期の仕事 is retired). */
+  /** Nobody runs it any more (its 自動の仕事 is retired). */
   clearStepJob: (companyId: string, pluginId: string, step: string) =>
     getData(`${pluginPath(companyId, pluginId)}/step-jobs/${enc(step)}`, stepJobClearedSchema, { method: 'DELETE' }),
 }
@@ -1799,7 +1799,7 @@ export const minutesApi = {
 }
 
 // ---------------------------------------------------------------------------
-// 「定期の仕事」 (jobs.md "The screens", PR 4): owners/admins create, edit, approve, pause and stop the
+// 「自動の仕事」 (jobs.md "The screens", PR 4): owners/admins create, edit, approve, pause and stop the
 // company's scheduled jobs; each job's occurrences. Shapes from shared/types/jobs.ts; the definition
 // is shared/core/jobs.ts's (the server parses it again, strictly).
 // ---------------------------------------------------------------------------

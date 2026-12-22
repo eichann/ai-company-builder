@@ -372,6 +372,21 @@ compute:
 - 承認する・送ることは、どの版でも画面からはできません（ACB の画面で本人が押します）。
 - 型が `state_labels` を書いていない状態は `stateLabel: null` です。
 
+## 上の人の OK をお願いする（橋の4版・ui.bridge: 4）
+
+型の決まりに `ok_by` があり（例：割引を 15% より大きくするには、営業の責任者の OK が要る）、`records.act` が `RULE_NOT_MET` で
+`unmet[].ok` を返した時は、`acb.call('records.request_ok', { recordId, action, input })` で、その同じ操作の OK をお願いできます。
+`input` は `records.act` に渡す物と同じ（`{ expectedVersion, args, note }`）です。
+
+- 書く前に `acb.call('records.ok_needed', { recordId, action, input })` で、その変更にだれの OK が要るかを聞けます（何も書きません）。
+  答えは `{ oks: [{ rule, label, say }], more }` で、`oks` が空なら OK は要りません。割引の何%からといった線は画面に書かず、これで聞いてください（決まりは型の1か所だけにします）。
+  画面に渡していない欄の決まりは名指しせず、`more: true` で「ほかにも要る」とだけ伝えます。
+- お願いできるのは、その型を持つプラグインの画面からだけで、値の変更だけです（つながり・ファイルは付けられません）。持ち主だけ・この人たちだけの記録ではお願いできません。足りない欄が残っている時は、先にそれを埋めるよう同じ形で断られます。OK が要らない変更は断られます（`OK_NOT_NEEDED`）。
+- 記録はまだ変わりません。決まりが名指しする人が ACB の画面で承認した時に、その操作がお願いした人として1回だけ行われます。
+- お願いの後に記録や決まりが変わると、そのお願いは使えなくなります（もう一度お願いします）。
+- `acb.call('records.ok_status', { approvalId })` で、その人がこの画面のプラグインから出したお願いの今の状態（`pending`・`approved` など）だけが分かります。
+- 下見（preview・test-ui・デモ）には承認がないので、どちらもいつも断ります。テスト会社とアプリで確かめてください。
+
 ## 画面から人の手順を始める（橋の4版・ui.bridge: 4 と ui.app: 2）
 
 `acb.call('runs.start', { recordId, step, requestId })` は、そのプラグインの「人が始める手順」（`start: person`）を、渡された記録について
@@ -387,6 +402,23 @@ compute:
   （受け箱の「確かめて送る」と同じカード）が開き、答えは `{ opened }` だけです。送る・捨てるはその窓で本人が押した時だけで、
   結果はサーバーの下書きの状態から `confirmed`（送った）・`cancelled`（捨てた）・`confirm_unsure`（送れたか分からない）として届きます。
 - 下見（preview・test-ui・デモ）には相談がないので、`runs.*` と `ui.confirm` はいつも断ります。テスト会社（`acb-kit test`）とアプリで確かめてください。
+
+## 外の道具に書いた控え（橋の4版・ui.bridge: 4）
+
+`acb.call('records.history', { recordId })` は、そのプラグインがその記録について外の道具に書いた控えを、新しい順に（最大50件）返します。
+
+| 操作 | 引数 | 答え |
+|---|---|---|
+| `records.history` | `{ recordId }` | `{ entries: [{ id, at, operation, by, byName, fields, changes: [{ field, before, after }], note, from, targets: [{ place: 'outside', label, result }, { place: 'acb', result }], undoable }] }` |
+
+- 1件ごとに、書き込み先を2つ（外の道具・ACB の記録）並べ、それぞれの結果を `done`（できた）・`failed`（できなかった）・`unknown`（届いたか分からない）・`waiting`（途中）・`skipped`（前が失敗したのでしていない）で返します。
+- `fields` は画面に渡している欄の名前だけです。渡していない欄だけを書いた控えは出ません。
+- `changes` は、ACB の記録の「前 → 後」です。画面に渡している欄だけを、記録の経緯がその人に見せるとおりに返します。まだ ACB の記録に入っていない控えは `[]` です。
+- `note` は、その変更につけた理由です（経緯の理由と同じ）。理由の文はどの欄のことも書けるので、その変更が画面に渡していない欄も変えた（頼んだ）ときは `null` です。ACB の記録に入っていない控えも `null` です。
+- `from` は、その変更が出どころとして名前を挙げた記録（会議など）の id です。その人が今読めて、この画面が開ける種類のものだけを返します。押すと `ui.open` の `record` で開けます。
+- `byName` は、その人が今その記録を読めるときだけ名前、ほかは `null` です。`by` は `person`（人）か `ai`（その人の AI）です。
+- 記録の経緯でこの人に見せない版の控えは出ません。
+- 練習用の会社には外の道具がないので、いつも `{ entries: [] }` です。
 
 ## 手順が作った物（橋の4版・ui.bridge: 4）
 
@@ -558,7 +590,10 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference blocks     # 使える部品�
 - **塊は「意味のまとまり」の参考です。使えるなら使い、合わなければ独自に作ります。塊に無理に合わせません**（デモを作る時も同じ）。
   独自の部品は、`ui-src/<版のフォルダ>/` の中の自分の `.tsx`（例 `parts/stat.tsx`。page.tsx の無いフォルダは画面になりません）に、
   `@acb/ui` の部品の組み合わせとトークンのクラス（`bg-ai-bg`・`text-muted-foreground`・`rounded-control`…）、`cn` で書き、page.tsx から import します。
-  shadcn の部品で `@acb/ui` に無い物（カレンダー・タブなど）を、その部品のソースごと足す道は、次の PR で入ります。
+  shadcn の部品で `@acb/ui` に無い物は、`acb-kit ui add <版のフォルダ> <部品…>` でソースへ写します（shadcn と同じく、写した物は
+  あなたの物で、自由に直せます。もう一度 add しても上書きしません）。今あるのは tabs・dialog・popover・command・calendar です。
+  その部品が使うライブラリ（Radix・cmdk・react-day-picker）だけは、ソースから import できます。外へつなぐ・色や値を直に書くの
+  断りはそのままです（`data-[state=active]:` のような状態の印は値ではないので書けます）。キットに無い部品は、自分の `.tsx` で作ります。
 - `ui/<画面>.html` が無ければ、`build-ui` が1枚書きます。その後は書き手の物で、上書きしません。`plugin.yaml` の `entry` に書きます。
 - 画面が読む橋とトークン（`ui/acb-bridge.js`・`ui/acb-tokens.css`）が無ければ、`build-ui` が置きます。画面が読むファイルが包みに無いと、check が `ui-file` で止め、`test-ui` も待たずに止まります。
 - **ソースで断る物**: 外へつなぐ（fetch・WebSocket・URL）、色や決まった段に無い値を直に書く（`#fff`・`p-[13px]`）、
@@ -591,6 +626,16 @@ node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --shots .acb-kit/shot
 並べて残します。`.acb-kit/shots/index.html` を開くと、まとめて見られます。
 良し悪しは判定しません。グラフの線や目盛りが消えても、ほかの試験は通ります。出す前に、写真を開いて目で確かめてください（AI にも見せられます）。
 撮るたびに日付で変わらないように、見本に `today` を書いておくと見比べやすくなります。
+
+## 前のデモと並べて見比べる（beside）
+
+```bash
+node ../core/plugin-kit/bin/acb-kit.mjs beside demo.html 見本のデモ.html --out .acb-kit/beside
+```
+
+2つのデモ（export-demo で書いた1枚の HTML）を、同じ窓の大きさ（1600×950）で［次へ］を押しながら手順ごとに撮り、
+左右に並べます。`.acb-kit/beside/index.html` を開くと、手順ごとに見比べられます。見本には、前にオーナーやお客さんが
+良いと言ったデモを置きます。良し悪しは判定しません。見劣りする所を目で挙げて、直してから人に見せます。
 
 ## 見本の会社の「きょう」を決める（today）
 
