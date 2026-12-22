@@ -10,6 +10,7 @@
  * After the start's await the grant, the membership and the record are asked again (`stillNow`), as for every write.
  */
 import { RUNS_NEED_UI_APP } from '../../../shared/types/plugin-bridge'
+import { RUN_OPS } from '../../../shared/core/run-events'
 import type { PluginStepStartView } from '../../../shared/types/plugins'
 import { ok, refused, type Outcome, type RunReadTools, type RunStartTools } from './operation'
 
@@ -35,8 +36,8 @@ export interface RunsScope<Member extends Person> {
   stillNow(recordId: string): Promise<unknown>
 }
 
-/** Most runs a screen is told of one record (the contract's list holds 50). */
-const RUNS_LISTED = 50
+/** Most runs a screen is told of one record: the run contract's list (shared/core/run-events.ts `RUN_OPS`). */
+const RUNS_LISTED = RUN_OPS['runs.list'].answer.runs.max
 
 export function createRunsTools<Member extends Person>(deps: RunsDeps<Member>, scope: RunsScope<Member>): { read: RunReadTools; 'declared-action': RunStartTools } | null {
   // A screen an older app may show: no runs at all (the one refusal).
