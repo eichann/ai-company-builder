@@ -50,6 +50,11 @@ export interface OperationWrite {
    * writing it themselves. Absent: no write here is anyone's OK.
    */
   writer?: { member: Member; actor: Pick<OperationActor, 'kind' | 'via'>; place: string }
+  /**
+   * A request that goes to an approval: an `ok_by` rule is the approver's to give by approving (owner decision
+   * 2026-12-22), asked when it is approved (`writer`: the approver) — not refused when the request is made.
+   */
+  okAtApproval?: true
 }
 
 /** The fields of this write that move to or from a closing stage, under the plugin's mapping now. */
@@ -432,7 +437,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const unreadable = Object.keys(mapped).filter(f => Object.prototype.hasOwnProperty.call(w.written, mapped[f].from) && !(f in read))
     // Who must say OK, by the label the plugin gives the role; and the writer's own OK, by the engine's one rule.
     const roleLabel = (role: string) => (Object.prototype.hasOwnProperty.call(plugin.manifest.roles, role) ? plugin.manifest.roles[role].label : null)
-    const writerOks = w.writer === undefined ? undefined : writerOk({
+    const writerOks = w.okAtApproval ? () => true : w.writer === undefined ? undefined : writerOk({
       deps: { managedFolders: deps.managedFolders },
       roles: () => ({ holdsOnRecord: (c, _type, recordId, role, userId) => roleHolds?.(c, plugin.pluginId, recordId, role, userId, true) === true }),
     }, w.writer.member, w.writer.actor, null, { type, id: w.recordId, place: w.writer.place })

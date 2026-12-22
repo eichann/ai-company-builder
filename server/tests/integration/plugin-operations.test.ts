@@ -1255,6 +1255,31 @@ describe('a write outside that breaks a rule of the record\'s type (shared/core/
     expect(sent()).toBe(n)
   })
 
+  it('a record made outside whose type needs an OK (ok_by): asked for without it; the approver\'s press is the OK only when it names them', async () => {
+    const NEW = { title: '見本の OK の要る案件', fields: { stage: 'final' }, folder: '営業部' }
+    rule('{ when: { stage: final }, ok_by: dept_manager, say: 決着には部署の責任者の OK が要ります }')
+    const n = sent()
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW)
+    expect(prepared).toMatchObject({ ok: true })
+    // An owner's own press is the OK (as on ACB's own writes): it is made outside.
+    const made = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    expect(sent()).toBe(n + 1)
+    // The approver no longer has the role they pressed with by the time it would leave: not their OK, nothing sent.
+    const again = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW, title: '送る前に OK が消えた案件' })
+    expect(again).toMatchObject({ ok: true })
+    const ownerRole = (r: string) => db.prepare("UPDATE memberships SET role = ? WHERE company_id = ? AND user_id = 'op-owner'").run(r, CO)
+    arrival.on = () => { arrival.on = null; ownerRole('member') }
+    try {
+      const r = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, again.value.payload, '確かめた')
+      expect(r.ok).toBe(false)
+    } finally {
+      arrival.on = null
+      ownerRole('owner')
+    }
+    expect(sent()).toBe(n + 1)
+  })
+
   it('the record changed while the write waited to leave: asked once more, nothing sent, an approved request stays', async () => {
     fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
     await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})

@@ -281,3 +281,43 @@ describe('a plugin write\'s ok_by: the holder\'s own write is their OK, never th
     }
   })
 })
+
+describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is the OK (owner decision 2026-12-22)', () => {
+  it('asked for without the OK; approved by one holding the role it goes; by a delegate, or one the rule does not name, it is not sent', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const rule = (okBy: string) => {
+      const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+        .replace('states: [open', `rules:\n  first: { when: { amount: { gte: 1 } }, ok_by: ${okBy}, say: 金額には OK が要ります }\nstates: [open`)
+      const parsed = parseTypeFile('deal', text, { rules: true })
+      if (!parsed.ok) throw new Error(parsed.errors.join())
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+    }
+    const amountOf = (externalId: string) => fake.deal(externalId)!.properties.amount
+    expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead', 'ro-lead2'] } })).status).toBe(200)
+    const today = services.absences.view(owner, 'ro-lead2').value.today as string
+    let absence: string | null = null
+    try {
+      rule('role:sales_manager')
+      // The holder approves: their press is the OK, and it is sent.
+      const a = await aiAsksAmount('1000000001', 1310000)
+      expect((await approve('ro-lead', a)).status).toBe(200)
+      expect(amountOf('1000000001')).toBe('1310000')
+      // A rule naming someone the approver is not (the department's manager): the press is not that OK; nothing sent.
+      rule('dept_manager')
+      const c = await aiAsksAmount('1000000002', 1330000)
+      expect(await approve('ro-lead', c)).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
+      expect(amountOf('1000000002')).not.toBe('1330000')
+      // The department's manager approving as the delegate of an absent holder: a delegate's press is never the OK,
+      // whoever they are; nothing sent, the request stays.
+      absence = services.absences.create(owner, { userId: 'ro-lead2', from: today, until: today, delegateId: 'ro-boss' }).value.absence.id as string
+      expect(await approve('ro-boss', c)).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
+      expect(amountOf('1000000002')).not.toBe('1330000')
+    } finally {
+      if (absence) expect(services.absences.remove(owner, absence).ok).toBe(true)
+      store(row.definition)
+      expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    }
+  })
+})
