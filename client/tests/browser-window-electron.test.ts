@@ -55,6 +55,7 @@ interface Result {
   urlDuringClicks: string
   runner: Record<string, unknown>
   helpers: Record<string, unknown>
+  signIns: Record<string, unknown>
   recording: Record<string, unknown>
   browse: Record<string, unknown>
   work: Record<string, unknown>
@@ -706,4 +707,21 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   // The read page's own confirm (「消す」) is told too, and typing into its search field holds what was typed.
   assert.deepEqual((result.browse.confirmResult as { dialogs?: unknown }).dialogs, [{ kind: 'confirm', text: '消しますか？' }])
   assert.deepEqual((result.browse.typedResult as { typed?: unknown }).typed, { result: 'value-same' })
+})
+
+test('a sign-in page (「ログインの時に移る先」): the person moves there and back; the AI never starts there nor reaches it; a recording is discarded before it', { skip }, () => {
+  const s = result.signIns
+  assert.equal(s.humanOnIdp, 'https://idp.test/login/start', 'the main page moved to the sign-in page while the person operates')
+  assert.equal(s.signingIn, true)
+  assert.equal(s.enterOnIdp, false, 'no AI on a sign-in page')
+  assert.equal(s.humanFetch, 'idp-ok', 'the sign-in page works for the person')
+  assert.equal(s.backOnSite, 'https://op.test/after-login', 'its form sends, and the site takes the window back')
+  assert.equal(s.enterOnSite, true)
+  assert.equal(s.aiUrl, 'https://op.test/after-login', 'in ai mode the main page never moves to it')
+  assert.equal(s.outsidePathUrl, 'https://op.test/after-login', 'outside the written paths: refused for the person too')
+  assert.deepEqual(hitsTo('idp.test').filter(h => /ai=1|outside=1/.test(h.path)), [], 'nothing reached it in ai mode or outside its paths')
+  assert.deepEqual(s.recordingEnded, ['sign-in'])
+  assert.equal(s.recordingActive, false)
+  assert.equal(JSON.stringify(s.recorded).includes('idp.test'), false, 'the recording observed nothing of the sign-in page')
+  assert.equal(JSON.stringify(s.recorded).includes('secret-pw-9999'), false)
 })

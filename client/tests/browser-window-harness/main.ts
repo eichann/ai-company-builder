@@ -40,9 +40,9 @@ import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../../sh
 
 const dir = process.env.BROWSER_TEST_DIR!
 const [port, evilPort, udpPort] = (process.env.BROWSER_TEST_PORTS ?? '').split(',').map(Number)
-const TRUSTED = ['op.test', 'assets.test', 'evil.test', 'helper.test', 'helper-parts.test']
+const TRUSTED = ['op.test', 'assets.test', 'evil.test', 'helper.test', 'helper-parts.test', 'idp.test']
 app.commandLine.appendSwitch('host-rules', [
-  ...['op.test', 'assets.test', 'untrusted.test', 'helper.test', 'helper-parts.test'].map(h => `MAP ${h} 127.0.0.1:${port}`),
+  ...['op.test', 'assets.test', 'untrusted.test', 'helper.test', 'helper-parts.test', 'idp.test'].map(h => `MAP ${h} 127.0.0.1:${port}`),
   `MAP evil.test 127.0.0.1:${evilPort}`,
 ].join(', '))
 app.setPath('userData', path.join(dir, 'userData'))
@@ -203,6 +203,7 @@ async function run() {
   result.humanAgain = await js(`fetch('/human-again', { method: 'POST', body: 'h' }).then(r => r.status, () => 'refused')`)
 
   result.helpers = await helperScenarios(win, js)
+  result.signIns = await signInScenarios(win, site, js)
   result.runner = await runnerScenarios(win, site, sites, js, partition)
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
@@ -1074,6 +1075,56 @@ async function helperScenarios(win: BrowserShellWindow, js: (code: string) => Pr
   await js(`(() => { const f = document.createElement('iframe'); f.src = 'https://helper.test/recaptcha/anchor?again=1'; document.body.append(f); return 1 })()`)
   await wait(1500)
   out.againFrames = subframes()
+  await page.loadURL('https://op.test/').catch(() => {})
+  await wait(300)
+  return out
+}
+
+/**
+ * A site's sign-in page (「ログインの時に移る先」): in `human` mode the main page moves there under its paths and the site
+ * takes it back; the AI does not start while the window is there; in `ai` mode nothing reaches it; a recording ends
+ * before the window reaches it, having observed nothing of it.
+ */
+async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, js: (code: string) => Promise<unknown>) {
+  const out: Record<string, unknown> = {}
+  const page = win.webContents
+  const hooks = { stopped: () => false, pageRead: () => true, sessionRequest: () => ({ allow: false as const, reason: 'none' }) }
+  win.updateSite({ ...site, signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] } as BrowserSiteSetting)
+  await wait(300)
+  await page.loadURL('https://op.test/after-login').catch(() => {})
+  await wait(300)
+  await js(`location.href = 'https://idp.test/login/start'; 1`)
+  await wait(1500)
+  out.humanOnIdp = page.getURL()
+  out.signingIn = win.run.signingIn?.() ?? null
+  out.enterOnIdp = await win.run.enterAi(hooks)
+  out.humanFetch = await js(`fetch('/login/api').then(r => r.text(), () => 'refused')`)
+  await js(`document.forms[0].submit(); 1`).catch(() => {})
+  await wait(1500)
+  out.backOnSite = page.getURL()
+  out.enterOnSite = await win.run.enterAi(hooks)
+  await js(`location.href = 'https://idp.test/login/again?ai=1'; 1`)
+  await wait(1200)
+  out.aiUrl = page.getURL()
+  await js(`fetch('https://idp.test/login/api?ai=1', { mode: 'no-cors' }).catch(() => {}); 1`)
+  await wait(500)
+  await win.run.leaveAi()
+  await js(`location.href = 'https://idp.test/other/?outside=1'; 1`)
+  await wait(1200)
+  out.outsidePathUrl = page.getURL()
+  // A recording on the site, then the move to the sign-in page.
+  const recorded: unknown[] = []
+  const ended: string[] = []
+  await win.record.start({ observe: o => recorded.push(o), ended: r => ended.push(r) })
+  await js(`location.href = 'https://idp.test/login/rec'; 1`)
+  await wait(1500)
+  await js(`document.forms[0].submit(); 1`).catch(() => {})
+  await wait(1500)
+  out.recordingEnded = ended
+  out.recordingActive = win.record.active()
+  out.recorded = recorded
+  await win.record.stop()
+  win.updateSite(site)
   await page.loadURL('https://op.test/').catch(() => {})
   await wait(300)
   return out
