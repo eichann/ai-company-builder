@@ -1278,6 +1278,24 @@ describe('a write outside that breaks a rule of the record\'s type (shared/core/
       ownerRole('owner')
     }
     expect(sent()).toBe(n + 1)
+    // A change approved the same way: the approver's role is asked again right before the change leaves too.
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    const change = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { stage: 'final' } })
+    expect(change).toMatchObject({ ok: true })
+    // The approver loses the role after the change was judged and while it waits to leave (it is on its way: pending).
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      if (db.prepare("SELECT 1 FROM plugin_operations WHERE company_id = ? AND record_id = ? AND state = 'pending'").get(CO, id)) ownerRole('member')
+      return (real as Json)(...args)
+    })
+    try {
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, change.value.payload, '確かめた')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    } finally {
+      spy.mockRestore()
+      ownerRole('owner')
+    }
+    expect(fake.deal('1000000010')!.properties.juchu_kakudo).toBe('medium')
   })
 
   it('the record changed while the write waited to leave: asked once more, nothing sent, an approved request stays', async () => {
