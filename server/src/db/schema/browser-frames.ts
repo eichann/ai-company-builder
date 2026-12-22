@@ -417,14 +417,20 @@ export function migrateBrowserFramePresses(conn: Database.Database): void {
 /**
  * One application as one operation (shared/core/browser-request.ts; RequestLife.tla): the approved contents as digests
  * only (the payload's and each page's part, keyed by the app's run key — never a value), its version (a new version goes
- * back to `drafted` and the press of the old one no longer counts), the person's press (the one-time value's digest, the
+ * back to `drafted`; the press of the old one no longer counts), the person's press (the one-time value's digest, the
  * version it was for, the server's monotonic time and boot id), the one admission (the frames run that sends it), each
  * page's state and the final page's read-back. One per origin (the step run or the consultation) × capability × item (the
  * application's key in that run: several applications of one run are several operations). One press may cover several
- * operations of the same person in the same run (`press_batch`, owner 12-23: 「1回の押しでまとめて」). An
- * operation outlives a frames run (plan A: contents made in one run, sent in another after the press), so it names its
- * sending run only once admitted. The trigger keeps the fixed columns and lets the state move only forward
- * (`BROWSER_REQUEST_MOVES`; unknown never goes back to sending). Idempotent.
+ * operations of the same person in the same run (`press_batch`, owner 12-23: 「1回の押しでまとめて」). An operation
+ * outlives a frames run (plan A: contents made in one run, sent in another after the press), so it names its sending run
+ * only once admitted.
+ *
+ * Held by the table (each mutation-tested in browser-requests-schema.test.ts): born drafted; fixed columns; the state moves
+ * only forward (`BROWSER_REQUEST_MOVES`; unknown never back to sending; a press that lapsed goes back to drafted at the same
+ * version with the press cleared, as the model's `Lapse`); a new version only before admission and one up; the contents
+ * change only with it; a press only in `approved` and later, by the row's own person, fixed once made; the sending run only
+ * from admission on; every page `none` until sending, then forward only (none → permitted → done | unknown), a page unknown
+ * never with `sending`; the read-back once, only while sending, after every page before the last is done. Idempotent.
  */
 export function migrateBrowserRequests(conn: Database.Database): void {
   conn.exec(`
@@ -438,9 +444,9 @@ export function migrateBrowserRequests(conn: Database.Database): void {
       host TEXT NOT NULL,
       pages INTEGER NOT NULL CHECK (pages BETWEEN 1 AND 8),
       version INTEGER NOT NULL CHECK (version >= 1),
-      payload_digest TEXT NOT NULL,
-      parts TEXT NOT NULL,
-      state TEXT NOT NULL CHECK (state IN ('drafted', 'approved', 'sending', 'done', 'not_sent', 'unknown', 'handed', 'lapsed')),
+      payload_digest TEXT NOT NULL CHECK (payload_digest GLOB 'hmac:*' AND length(payload_digest) = 69 AND substr(payload_digest, 6) NOT GLOB '*[^0-9a-f]*'),
+      parts TEXT NOT NULL CHECK (json_valid(parts) AND json_type(parts) = 'array' AND json_array_length(parts) = pages),
+      state TEXT NOT NULL CHECK (state IN ('drafted', 'approved', 'sending', 'done', 'not_sent', 'partial', 'unknown', 'handed', 'lapsed')),
       press_token_hash TEXT,
       pressed_version INTEGER,
       pressed_by TEXT,
@@ -450,47 +456,82 @@ export function migrateBrowserRequests(conn: Database.Database): void {
       press_batch TEXT,
       sending_run_id TEXT,
       admitted_at TEXT,
-      page_states TEXT NOT NULL,
+      page_states TEXT NOT NULL CHECK (json_valid(page_states) AND json_type(page_states) = 'array' AND json_array_length(page_states) = pages),
       read_back TEXT NOT NULL DEFAULT 'none' CHECK (read_back IN ('none', 'same', 'differ')),
-      end_reason TEXT,
+      end_reason TEXT CHECK (end_reason IS NULL OR (length(end_reason) BETWEEN 1 AND 40 AND end_reason NOT GLOB '*[^a-z-]*')),
       created_at TEXT NOT NULL,
       ended_at TEXT,
       PRIMARY KEY (company_id, id),
+      -- The press: all of it or none of it; only in approved and later; by the row's own person (IS NOT NULL: a NULL
+      -- comparison would pass a CHECK).
       CHECK ((pressed_version IS NULL) = (pressed_by IS NULL) AND (pressed_by IS NULL) = (pressed_at IS NULL)
         AND (pressed_at IS NULL) = (pressed_mono_ms IS NULL) AND (pressed_mono_ms IS NULL) = (pressed_boot IS NULL)),
-      -- Approved: pressed, for its own version (IS NOT NULL: a NULL comparison would pass a CHECK); admitted or later: pressed.
+      CHECK ((state IN ('drafted', 'lapsed')) = (pressed_version IS NULL) OR state = 'lapsed'),
+      CHECK (pressed_by IS NULL OR pressed_by = user_id),
       CHECK (state <> 'approved' OR (pressed_version IS NOT NULL AND pressed_version = version)),
-      CHECK (state IN ('drafted', 'lapsed') OR pressed_version IS NOT NULL),
-      CHECK ((state IN ('drafted', 'approved', 'lapsed')) OR (sending_run_id IS NOT NULL AND admitted_at IS NOT NULL)),
-      CHECK ((state IN ('done', 'not_sent', 'lapsed')) = (ended_at IS NOT NULL))
+      CHECK (press_batch IS NULL OR pressed_version IS NOT NULL),
+      -- Admitted once: the sending run exactly from sending on.
+      CHECK ((state IN ('drafted', 'approved', 'lapsed')) = (sending_run_id IS NULL) AND (sending_run_id IS NULL) = (admitted_at IS NULL)),
+      CHECK (read_back = 'none' OR state IN ('sending', 'handed', 'unknown', 'done', 'not_sent', 'partial')),
+      CHECK ((state IN ('done', 'not_sent', 'partial', 'lapsed')) = (ended_at IS NOT NULL))
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_requests_origin ON browser_requests(company_id, origin, capability, item);
     CREATE INDEX IF NOT EXISTS idx_browser_requests_batch ON browser_requests(company_id, press_batch) WHERE press_batch IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_browser_requests_user ON browser_requests(company_id, user_id, state);
     CREATE TRIGGER IF NOT EXISTS browser_requests_born_drafted BEFORE INSERT ON browser_requests
-      WHEN NEW.state IS NOT 'drafted' OR NEW.version IS NOT 1 OR NEW.pressed_version IS NOT NULL OR NEW.sending_run_id IS NOT NULL OR NEW.read_back IS NOT 'none'
+      WHEN NEW.state IS NOT 'drafted' OR NEW.version IS NOT 1 OR NEW.read_back IS NOT 'none' OR NEW.press_token_hash IS NOT NULL
+        OR EXISTS (SELECT 1 FROM json_each(NEW.page_states) WHERE value IS NOT 'none')
     BEGIN
       SELECT RAISE(ABORT, 'an application starts drafted');
     END;
+    CREATE TRIGGER IF NOT EXISTS browser_requests_parts BEFORE INSERT ON browser_requests
+      WHEN EXISTS (SELECT 1 FROM json_each(NEW.parts) WHERE type IS NOT 'text' OR value NOT GLOB 'hmac:*' OR length(value) <> 69 OR substr(value, 6) GLOB '*[^0-9a-f]*')
+    BEGIN
+      SELECT RAISE(ABORT, 'an application keeps digests only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_requests_parts_update BEFORE UPDATE OF parts ON browser_requests
+      WHEN EXISTS (SELECT 1 FROM json_each(NEW.parts) WHERE type IS NOT 'text' OR value NOT GLOB 'hmac:*' OR length(value) <> 69 OR substr(value, 6) GLOB '*[^0-9a-f]*')
+    BEGIN
+      SELECT RAISE(ABORT, 'an application keeps digests only');
+    END;
     CREATE TRIGGER IF NOT EXISTS browser_requests_moves BEFORE UPDATE ON browser_requests
       WHEN NEW.company_id IS NOT OLD.company_id OR NEW.id IS NOT OLD.id OR NEW.user_id IS NOT OLD.user_id OR NEW.origin IS NOT OLD.origin
-        OR NEW.capability IS NOT OLD.capability OR NEW.item IS NOT OLD.item OR NEW.host IS NOT OLD.host OR NEW.pages IS NOT OLD.pages OR NEW.created_at IS NOT OLD.created_at
+        OR NEW.capability IS NOT OLD.capability OR NEW.item IS NOT OLD.item OR NEW.host IS NOT OLD.host OR NEW.pages IS NOT OLD.pages
+        OR NEW.created_at IS NOT OLD.created_at
         OR NOT (
-          (OLD.state = NEW.state AND OLD.state NOT IN ('done', 'not_sent', 'lapsed'))
+          (OLD.state = NEW.state AND OLD.state NOT IN ('done', 'not_sent', 'partial', 'lapsed'))
           OR (OLD.state = 'drafted' AND NEW.state IN ('approved', 'lapsed'))
           OR (OLD.state = 'approved' AND NEW.state IN ('drafted', 'sending', 'lapsed'))
-          OR (OLD.state = 'sending' AND NEW.state IN ('done', 'not_sent', 'unknown', 'handed'))
-          OR (OLD.state = 'unknown' AND NEW.state IN ('done', 'not_sent'))
-          OR (OLD.state = 'handed' AND NEW.state IN ('done', 'unknown', 'not_sent')))
+          OR (OLD.state = 'sending' AND NEW.state IN ('done', 'not_sent', 'partial', 'unknown', 'handed'))
+          OR (OLD.state = 'unknown' AND NEW.state IN ('done', 'not_sent', 'partial'))
+          OR (OLD.state = 'handed' AND NEW.state IN ('done', 'unknown', 'not_sent', 'partial')))
         -- A new version only before admission, one up, back to drafted; the contents change only with it.
         OR (NEW.version IS NOT OLD.version AND (NEW.version IS NOT OLD.version + 1 OR NEW.state IS NOT 'drafted' OR OLD.state NOT IN ('drafted', 'approved')))
         OR (NEW.version IS OLD.version AND (NEW.payload_digest IS NOT OLD.payload_digest OR NEW.parts IS NOT OLD.parts))
-        OR (OLD.state = 'approved' AND NEW.state = 'drafted' AND NEW.version IS OLD.version)
+        -- The press is made once (drafted → approved) and then fixed; back to drafted (a lapse or a new version) clears it.
+        OR (NEW.state = 'approved' AND OLD.state = 'drafted' AND (NEW.press_token_hash IS NULL OR NEW.press_token_hash IS NOT OLD.press_token_hash))
+        OR (OLD.state NOT IN ('drafted') AND NEW.state NOT IN ('drafted', 'lapsed') AND (NEW.pressed_version IS NOT OLD.pressed_version OR NEW.pressed_by IS NOT OLD.pressed_by
+          OR NEW.pressed_at IS NOT OLD.pressed_at OR NEW.pressed_mono_ms IS NOT OLD.pressed_mono_ms OR NEW.pressed_boot IS NOT OLD.pressed_boot
+          OR NEW.press_token_hash IS NOT OLD.press_token_hash OR NEW.press_batch IS NOT OLD.press_batch))
+        OR (NEW.state = 'drafted' AND (NEW.pressed_version IS NOT NULL OR NEW.press_batch IS NOT NULL OR (OLD.state = 'approved' AND NEW.press_token_hash IS NOT NULL)))
+        -- A registration is for one version: a new version clears it (a value registered for the old one never presses the new).
+        OR (NEW.version IS NOT OLD.version AND NEW.press_token_hash IS NOT NULL)
         -- Admitted once: the sending run and its time never change after.
         OR (OLD.sending_run_id IS NOT NULL AND (NEW.sending_run_id IS NOT OLD.sending_run_id OR NEW.admitted_at IS NOT OLD.admitted_at))
-        OR (OLD.state IN ('sending', 'unknown', 'handed') AND (NEW.pressed_version IS NOT OLD.pressed_version OR NEW.pressed_mono_ms IS NOT OLD.pressed_mono_ms OR NEW.pressed_boot IS NOT OLD.pressed_boot OR NEW.press_batch IS NOT OLD.press_batch))
+        -- The read-back: once, while sending, after every page before the last is done.
+        OR (NEW.read_back IS NOT OLD.read_back AND (OLD.read_back IS NOT 'none' OR OLD.state IS NOT 'sending'
+          OR EXISTS (SELECT 1 FROM json_each(OLD.page_states) WHERE key < OLD.pages - 1 AND value IS NOT 'done')))
     BEGIN
       SELECT RAISE(ABORT, 'an application only moves forward');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_requests_pages BEFORE UPDATE OF page_states, state ON browser_requests
+      WHEN (NEW.state IN ('drafted', 'approved', 'lapsed') AND EXISTS (SELECT 1 FROM json_each(NEW.page_states) WHERE value IS NOT 'none'))
+        OR EXISTS (SELECT 1 FROM json_each(NEW.page_states) WHERE type IS NOT 'text' OR value NOT IN ('none', 'permitted', 'done', 'unknown'))
+        OR EXISTS (SELECT 1 FROM json_each(NEW.page_states) n JOIN json_each(OLD.page_states) o ON n.key = o.key
+          WHERE NOT (n.value = o.value OR (o.value = 'none' AND n.value = 'permitted') OR (o.value = 'permitted' AND n.value IN ('done', 'unknown'))))
+        OR (NEW.state = 'sending' AND EXISTS (SELECT 1 FROM json_each(NEW.page_states) WHERE value = 'unknown'))
+    BEGIN
+      SELECT RAISE(ABORT, 'a page only moves forward');
     END;
     CREATE TRIGGER IF NOT EXISTS browser_requests_no_delete BEFORE DELETE ON browser_requests
       WHEN EXISTS (SELECT 1 FROM companies WHERE id = OLD.company_id)

@@ -57,7 +57,7 @@ describe('the state moves forward only; unknown never goes back to sending', () 
   it('lists every state, and the final ones move nowhere', () => {
     const all = Object.keys(BROWSER_REQUEST_MOVES) as BrowserRequestState[]
     for (const from of all) for (const to of BROWSER_REQUEST_MOVES[from]) expect(all).toContain(to)
-    expect(all.filter(browserRequestFinal).sort()).toEqual(['done', 'lapsed', 'not_sent'])
+    expect(all.filter(browserRequestFinal).sort()).toEqual(['done', 'lapsed', 'not_sent', 'partial'])
   })
   it('unknown and handed reach sending again by no path (Q7: reconciliation only)', () => {
     const reach = (from: BrowserRequestState): Set<BrowserRequestState> => {

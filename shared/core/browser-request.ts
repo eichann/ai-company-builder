@@ -14,22 +14,25 @@ import { canonicalJson } from './fixed-content'
 
 /**
  * Where an operation stands. `drafted`: contents made, not pressed (a new version starts here again); `approved`: the
- * latest version pressed; `sending`: admitted once; `done` / `not_sent`: the result known; `unknown`: a page's result not
- * known (reconciled to done / not_sent, never back to sending); `handed`: the final page handed to the person on the site
- * (the draft read back different); `lapsed`: not admitted in time, stopped, or the server restarted before admission.
+ * latest version pressed (a press not admitted in time, or before a restart, goes back to `drafted` at the same version,
+ * as the model's `Lapse`); `sending`: admitted once; `done`: submitted; `not_sent`: nothing reached the site; `partial`:
+ * an earlier page (a draft) reached it, the final one did not; `unknown`: a page's result not known (reconciled, never back
+ * to sending); `handed`: the final page handed to the person on the site (the draft read back different); `lapsed`: the
+ * AI stop or the end of its run before admission (final).
  */
-export type BrowserRequestState = 'drafted' | 'approved' | 'sending' | 'done' | 'not_sent' | 'unknown' | 'handed' | 'lapsed'
+export type BrowserRequestState = 'drafted' | 'approved' | 'sending' | 'done' | 'not_sent' | 'partial' | 'unknown' | 'handed' | 'lapsed'
 
 /** Every move an operation may make (forward only; the server's trigger holds the same list). */
 export const BROWSER_REQUEST_MOVES: Readonly<Record<BrowserRequestState, readonly BrowserRequestState[]>> = Object.freeze({
   // A new version of the contents goes back to `drafted` (the press of the old one no longer counts).
   drafted: ['drafted', 'approved', 'lapsed'],
   approved: ['drafted', 'sending', 'lapsed'],
-  sending: ['done', 'not_sent', 'unknown', 'handed'],
-  unknown: ['done', 'not_sent'],
-  handed: ['done', 'unknown', 'not_sent'],
+  sending: ['done', 'not_sent', 'partial', 'unknown', 'handed'],
+  unknown: ['done', 'not_sent', 'partial'],
+  handed: ['done', 'unknown', 'not_sent', 'partial'],
   done: [],
   not_sent: [],
+  partial: [],
   lapsed: [],
 })
 
