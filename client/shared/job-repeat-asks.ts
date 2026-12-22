@@ -28,7 +28,7 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 export type RepeatSkill = { days: string[] } | { asked: string }
 
 export interface RepeatMember {
-  /** 「AI から定期の仕事を提案してもらう」 turned off: nothing is counted or asked. */
+  /** 「AI から自動の仕事を提案してもらう」 turned off: nothing is counted or asked. */
   off?: true
   skills: Record<string, RepeatSkill>
 }
@@ -39,7 +39,7 @@ export interface RepeatFile {
   members: Record<string, RepeatMember>
 }
 
-/** 「AI から定期の仕事を提案してもらう」 as main answers it (IPC `jobRepeatAsks:get` / `set`); false = not known / not saved. */
+/** 「AI から自動の仕事を提案してもらう」 as main answers it (IPC `jobRepeatAsks:get` / `set`); false = not known / not saved. */
 export type JobRepeatAskSetting = { success: true; on: boolean } | { success: false }
 
 export const emptyRepeatFile = (): RepeatFile => ({ version: 1, members: {} })
@@ -135,20 +135,20 @@ export function repeatAskable(member: RepeatMember | undefined, day: string, usa
 }
 
 /** The question the member reads (the owner's wording, memo 例2; owner decision pending on changes). */
-export const JOB_REPEAT_ASK_QUESTION = 'この仕事は、これまでにも何度か同じように頼まれています。毎週（または毎日・毎月）同じ時間に、定期の仕事としてやりましょうか？'
+export const JOB_REPEAT_ASK_QUESTION = 'この仕事は、これまでにも何度か同じように頼まれています。毎週（または毎日・毎月）同じ時間に、自動の仕事としてやりましょうか？'
 
 /** The turn's instruction for the Skills `repeatAskable` named (empty for none). Names are Skill folder names only. */
 export function repeatAskInstructions(skills: readonly string[]): string {
   const named = skills.filter(isSkillUseName)
   if (named.length === 0) return ''
   const list = named.map(s => `「${s}」`).join('・')
-  return '\n\n【定期の仕事にするか、1回だけ聞く】' +
+  return '\n\n【自動の仕事にするか、1回だけ聞く】' +
     `この返事の中で、メンバーに頼まれた仕事のために Skill ツールで ${list} のどれかを使い、その仕事を終えたときだけ、` +
     '返事の最後に1回だけ、使った Skill について' +
     `「${JOB_REPEAT_ASK_QUESTION}」と短く聞いてください。` +
     'この指示のために Skill を使わないでください。この返事でそれらの Skill を使わなかったときは、このことに一切ふれないでください。' +
     '聞くのはこの返事だけで、二度と同じことは聞きません。' +
-    'メンバーが「はい」と言ったら、いつ・何があったら動くかを確かめてから job_proposal_places と job_proposal_create で定期の仕事の案を作ってください（出すのはメンバーがカードで押したときだけ）。' +
+    'メンバーが「はい」と言ったら、いつ・何があったら動くかを確かめてから job_proposal_places と job_proposal_create で自動の仕事の案を作ってください（出すのはメンバーがカードで押したときだけ）。' +
     '「いいえ」や、ほかの話を続けたときは、それ以上すすめないでください。' +
     '\n[Ask once] Only if, for the work the member asked for, you load one of these Skills with the Skill tool in this reply and finish that work: ' +
     'at the end of the reply, ask once, briefly, ' +

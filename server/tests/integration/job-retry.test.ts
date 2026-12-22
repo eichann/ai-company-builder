@@ -1,5 +1,5 @@
 /**
- * Integration Test: 「もう一度」 of a scheduled job's occurrence (定期の仕事, B PR 5b; jobs.md "「もう一度」").
+ * Integration Test: 「もう一度」 of a scheduled job's occurrence (自動の仕事, B PR 5b; jobs.md "「もう一度」").
  *
  * Guards (each mutation-checked, listed in jobs.md "Tests"):
  * - only an owner / admin presses it (the responsible person who is a member, another member: 403, nothing written);

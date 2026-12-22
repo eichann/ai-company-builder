@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
-// Preview of the 「定期の仕事の案」 card changed in place (UX 段3 #13; jobs.md "Member proposals" "The card changed in place"):
+// Preview of the 「自動の仕事の案」 card changed in place (UX 段3 #13; jobs.md "Member proposals" "The card changed in place"):
 // the real AssistantMessageParts with a `data-job-proposal` reference, the preload API faked as the server would answer.
 // Fictional data only. What the page offers the spec:
 //   ?hold=1                     a change's answer waits until `window.__acbRelease()` (the 「確かめています」 state)
@@ -85,7 +85,7 @@ installElectronAPI({
 })
 
 const ref = { id: 'jp-card-1', companyId: COMPANY, conversationId: 'conv-1', candidateId: CANDIDATE, at: '2026-11-20T01:30:00.000Z' }
-const parts = [{ type: 'text', text: '定期の仕事の案を作りました。内容を確かめて、よければ管理者に出してください。' }, { type: JOB_PROPOSAL_PART_TYPE, id: 'job-proposal-card-1', data: ref }] as UIMessage['parts']
+const parts = [{ type: 'text', text: '自動の仕事の案を作りました。内容を確かめて、よければ管理者に出してください。' }, { type: JOB_PROPOSAL_PART_TYPE, id: 'job-proposal-card-1', data: ref }] as UIMessage['parts']
 
 function Preview() {
   const [tab, setTab] = useState<JobProposalTabTarget | null>(null)

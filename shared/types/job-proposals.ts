@@ -1,5 +1,5 @@
 /**
- * API contract of member proposals (「AIへの相談」から定期の仕事, `.claude/rules/jobs.md` "Member proposals").
+ * API contract of member proposals (「AIへの相談」から自動の仕事, `.claude/rules/jobs.md` "Member proposals").
  *
  *   The member's AI (record token on /api/records-ai; refused for a token bound to any execution run):
  *   GET  /api/records-ai/job-proposals-ai/places?under=<path>   the existing folders under `under` the member reads (and whether they write)

@@ -336,7 +336,7 @@ Object.assign(window, {
       autoRead = { mode, chosen: true }
       return { success: true, setting: autoRead }
     },
-    // 「AI から定期の仕事を提案してもらう」: this PC's own setting (on).
+    // 「AI から自動の仕事を提案してもらう」: this PC's own setting (on).
     getJobRepeatAsk: async () => ({ success: true, on: repeatAskOn }),
     setJobRepeatAsk: async (_companyId: string, on: boolean) => { repeatAskOn = on; return { success: true, on } },
     setWorkSwitch: async (_companyId: string, which: 'readIncoming' | 'autoRun' | 'aiCompletes' | 'insights', on: boolean) => {
@@ -363,7 +363,7 @@ Object.assign(window, {
     getAgentEnvPassthrough: async () => ['CRM_BASE_URL'],
     // As main does: a secret-looking name (…_TOKEN) is refused, the others kept.
     setAgentEnvPassthrough: async (names: string[]) => ({ names: names.filter(n => !n.endsWith('_TOKEN')), invalid: [], denied: names.filter(n => n.endsWith('_TOKEN')) }),
-    // ?manual=1: settings →「定期の仕事」 (chapter 26).
+    // ?manual=1: settings →「自動の仕事」 (chapter 26).
     ...(MANUAL ? {
       getMyJobs: async () => ({ success: true, jobs: manualJobs() }),
       getMyJobProposals: async () => ({ success: true, supported: true, proposals: [{
