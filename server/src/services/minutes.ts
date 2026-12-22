@@ -1107,16 +1107,17 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     putBackFindings: findings.putBack,
     /**
      * 「会議で分かったこと」 beside a record the member's AI reads (`GET /records-ai/item/:recordId`): for a consultation's AI
-     * (no run) and a business plugin's step — not for another run, which was given only what it
-     * reads (a scheduled job, the app's own steps). `run`: the token's run, null for a consultation.
+     * (no run) and a business plugin's step, every meeting `view` shows them; for any other run (a scheduled job, the app's own
+     * steps) only the meetings whose minutes that run may read now (`minutesReadable`: its route grant, e.g. a PC job's check
+     * found the meeting and the grant names the minutes route) — findings are less than the minutes. `run`: the token's run.
      */
-    findingsBeside(member: Member, detail: Parameters<typeof findings.besideRecord>[1], run: { id: string } | null): MeetingFindingsForAi | null {
-      if (run !== null) {
-        // A business plugin's step: a record's run whose step is `<pluginId>__<step>` (checked one when it was claimed).
-        const row = companyData.forCompany(member.companyId).aiRuns.byId(run.id)
-        if (!row || row.subject.kind !== 'record' || !row.step.includes('__')) return null
-      }
-      return findings.besideRecord(member, detail)
+    findingsBeside(member: Member, detail: Parameters<typeof findings.besideRecord>[1], run: { id: string } | null, minutesReadable: (meetingId: string) => boolean): MeetingFindingsForAi | null {
+      if (run === null) return findings.besideRecord(member, detail)
+      // A business plugin's step: a record's run whose step is `<pluginId>__<step>` (checked one when it was claimed).
+      const row = companyData.forCompany(member.companyId).aiRuns.byId(run.id)
+      if (!row) return null
+      const pluginStep = row.subject.kind === 'record' && row.step.includes('__')
+      return findings.besideRecord(member, detail, pluginStep ? undefined : minutesReadable)
     },
 
     /**
@@ -1845,9 +1846,12 @@ export function createMeetingFindings(deps: MeetingFindingsDeps) {
    * a word; nothing at all → null (the answer then says nothing of findings). At most `FINDINGS_FOR_AI_MEETINGS` meetings
    * and `FINDINGS_FOR_AI_CHARS` characters, cut between findings (`more`). No minutes text is read.
    */
-  function besideRecord(member: Member, detail: { record: { id: string; type: string }; links: ReadonlyArray<{ record?: { id: string; type: string } }> }): MeetingFindingsForAi | null {
+  function besideRecord(
+    member: Member, detail: { record: { id: string; type: string }; links: ReadonlyArray<{ record?: { id: string; type: string } }> },
+    meetingAllowed: (meetingId: string) => boolean = () => true,
+  ): MeetingFindingsForAi | null {
     const candidates = [detail.record, ...detail.links.flatMap(l => (l.record ? [l.record] : []))]
-    const ids = [...new Set(candidates.filter(r => r.type === MEETING_TYPE).map(r => r.id))]
+    const ids = [...new Set(candidates.filter(r => r.type === MEETING_TYPE).map(r => r.id))].filter(meetingAllowed)
     const meetings: MeetingFindingsForAi['meetings'] = []
     const texts: string[] = []
     let chars = 0

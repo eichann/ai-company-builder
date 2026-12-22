@@ -68,7 +68,7 @@ import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/appro
 import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
-const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames } = services
+const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns } = services
 
 /** A look-up's answer with `people` (id → name) for the company members it names (services/people-names.ts). */
 function named<T>(c: Context, member: Member, result: Outcome<T>) {
@@ -144,7 +144,9 @@ recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {
   // ever in this answer to their AI, never stored by a cache (minutes.ts `findingsBeside`).
   const now = holderAgain(c, h, 'read')
   if (now instanceof Response) return now
-  const findings = minutes.findingsBeside(now.member, got.value, now.run)
+  const run = now.run
+  const findings = minutes.findingsBeside(now.member, got.value, run,
+    meetingId => run !== null && aiRuns.routeRefusal(now.member, run.id, 'GET /minutes/:recordId/text', { recordId: meetingId }) === null)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: { ...peopleNames.withPeople(now.member, got.value), ...(findings ? { meetingFindings: findings } : {}) } }, 200)
 })
