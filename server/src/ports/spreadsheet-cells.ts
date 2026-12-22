@@ -5,6 +5,7 @@
  * a member's own permission (services/google-relay.ts `coreCall`: the admin's stops, the AI emergency stop, the cap).
  */
 import type { FileAudienceVerdict } from '../../shared/core/google-relay'
+import type { SendFailureKind } from '../../shared/core/send-outcome'
 import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'
 
 export interface SheetCaller {
@@ -16,13 +17,14 @@ export interface SheetCaller {
 }
 
 /**
- * Why a call did not go as asked. not-sent: nothing left ACB (a switch is off, no permission, stopped); refused: the
- * outside said no; failed: busy or unreachable, nothing written; unknown: a write whose answer was lost — it may have
- * been applied (never re-sent blindly).
+ * Why a call did not go as asked, in the one set of words for a send (shared/core/send-outcome.ts): not-sent — nothing
+ * left ACB (a switch is off, no permission, stopped); refused / rate-limited — the outside said no or not now;
+ * server-error / unknown — it may have reached the outside (a write is then never re-sent blindly: ask
+ * `mayHaveLeft(sendOutcomeOf(f))`).
  */
 export interface SheetCallFailure {
   ok: false
-  kind: 'not-sent' | 'refused' | 'failed' | 'unknown'
+  kind: SendFailureKind
   /** A code for the record and the log, never a value. */
   reason: string
 }

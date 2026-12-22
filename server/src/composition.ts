@@ -911,7 +911,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     cells: spreadsheetCells,
     sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
-    ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null }),
+    ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
     runHolds: (companyId, userId, run) => {
       const member = access.memberOf(companyId, userId)
       return !!member && aiRuns.writeFence(member, run) === null

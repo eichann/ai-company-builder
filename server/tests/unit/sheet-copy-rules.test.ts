@@ -5,6 +5,7 @@
  * through the relay's own entry (services/google-relay.ts `coreCall`) against a fake Google answering like a shared drive does.
  */
 import { describe, expect, it } from 'vitest'
+import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { fileAudience } from '../../../shared/core/google-relay'
 import { DRIVE_OWNER_FIELDS, DRIVE_PERMISSIONS_FIELDS, GOOGLE_SCOPE, driveMetadataCallAllowed } from '../../../shared/core/google'
 import { parseSheets, sheetCell, sheetsProblems } from '../../../shared/core/plugin-sheets-declaration'
@@ -184,9 +185,11 @@ describe('the Google cells', () => {
     expect(late.sent).toHaveLength(0)
   })
 
-  it('a write answered 5xx is unknown (it may have been applied), never failed', async () => {
+  it('a write answered 5xx is told as it is: it may have been applied', async () => {
     const { cells } = world([{ ok: false, kind: 'server-error', reason: 'server-error', status: 503 }])
-    expect(await cells.writeCells(who, FILE, 9, [{ at: 'append', cells: [{ number: 1 }] }], () => true)).toEqual({ ok: false, kind: 'unknown', reason: 'server-error' })
+    const r = await cells.writeCells(who, FILE, 9, [{ at: 'append', cells: [{ number: 1 }] }], () => true)
+    expect(r).toEqual({ ok: false, kind: 'server-error', reason: 'server-error' })
+    expect(!r.ok && mayHaveLeft(sendOutcomeOf(r))).toBe(true)
   })
 
   it('the caller\'s last check saying no sends nothing', async () => {

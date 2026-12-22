@@ -74,8 +74,7 @@ export function createGoogleSheetCells(deps: {
         },
         operation: 'sheets.copy.read',
       })
-      // A read whose answer was lost wrote nothing: failed, asked again later.
-      if (!r.ok) return r.kind === 'unknown' ? { ok: false, kind: 'failed', reason: 'read-lost' } : r
+      if (!r.ok) return r
       const ranges = (r.json as { valueRanges?: unknown } | null)?.valueRanges
       if (!Array.isArray(ranges) || ranges.length === 0) return { ok: true, rows: null }
       const values = (ranges[0] as { valueRange?: { values?: unknown } })?.valueRange?.values

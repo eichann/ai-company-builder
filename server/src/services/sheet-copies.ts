@@ -32,6 +32,7 @@ import { logCode, logId, logInfo, logWarn } from '../lib/error-log'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Role } from '../../shared/core/roles'
 import { readsRecordNow, recordReaders } from './record-access'
+import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
 
 /** Who the copy is for: a person's own change, or an AI's run (its owner's permission, while the run still holds). */
 export type SheetCopyActor =
@@ -105,6 +106,8 @@ export function createSheetCopyReach(deps: {
   companyData: CompanyDataSource
   memberships: Pick<MembershipRepository, 'listByCompany'>
   roleOf(companyId: string, userId: string): Role | null
+  /** The member as access.ts reads them now (null: not in the company). */
+  memberOf(companyId: string, userId: string): Parameters<typeof readsRecordNow>[1] | null
 }): Pick<SheetCopyDeps, 'recordNow' | 'everyoneReads' | 'actorReads'> {
   return {
     recordNow(companyId, recordId) {
@@ -128,8 +131,8 @@ export function createSheetCopyReach(deps: {
       return members.length > 0 && recordReaders(companyId, row, members, handle.scopes.listWithRules()).length === members.length
     },
     actorReads(companyId, userId, recordId) {
-      // The role is read again inside (`roleOf`): the one given here is not used.
-      return readsRecordNow(deps.companyData.forCompany(companyId), { companyId, userId, role: 'member' }, recordId, deps.roleOf)
+      const member = deps.memberOf(companyId, userId)
+      return member !== null && readsRecordNow(deps.companyData.forCompany(companyId), member, recordId, deps.roleOf)
     },
   }
 }
@@ -193,8 +196,9 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       }
       return out('refused', reason)
     }
-    const failed = (f: SheetCallFailure, from: SheetCopyState = 'pending'): SheetCopyResult => {
-      const state: SheetCopyState = f.kind === 'unknown' ? 'unknown' : f.kind === 'not-sent' ? 'refused' : 'failed'
+    /** A call that did not go: a write that may have reached the sheet stays unknown (never re-sent); a read only failed. */
+    const failed = (f: SheetCallFailure, from: SheetCopyState = 'pending', write = false): SheetCopyResult => {
+      const state: SheetCopyState = write && mayHaveLeft(sendOutcomeOf(f)) ? 'unknown' : f.kind === 'not-sent' ? 'refused' : 'failed'
       repo.moveCopy(id, from, { state, reason: f.reason.slice(0, 60), settledAt: now() })
       logInfo('sheet-copy', 'not written', { company: logId(companyId), destination: logId(destination.id), kind: logCode(f.kind), reason: logCode(f.reason.slice(0, 60)) })
       return out(state, f.reason.slice(0, 60))
@@ -263,7 +267,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
         repo.moveCopy(id, 'sending', { state: 'refused', reason: lastCheck, settledAt: now() })
         return out('refused', lastCheck)
       }
-      return failed(sent, 'sending')
+      return failed(sent, 'sending', true)
     }
     repo.moveCopy(id, 'sending', { state: 'applied', settledAt: now() })
     return out('applied', null)

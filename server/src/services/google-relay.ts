@@ -22,7 +22,7 @@
  *
  * Also the admin's settings (owner/admin) and the member's own view (records of their own calls).
  */
-import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
+import { mayHaveLeft, sendOutcomeOf, type SendFailureKind } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
@@ -89,7 +89,8 @@ export interface RelayCoreRequest {
 }
 export type RelayCoreResult =
   | { ok: true; json: unknown }
-  | { ok: false; kind: 'not-sent' | 'refused' | 'failed' | 'unknown'; reason: string }
+  /** The Google client's own words (shared/core/send-outcome.ts): the caller asks `mayHaveLeft` of a write. */
+  | { ok: false; kind: SendFailureKind; reason: string }
 
 const CORE_FILE_ID = /^[A-Za-z0-9_-]{10,200}$/
 const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -612,10 +613,7 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       }
       return { ok: false, kind: 'not-sent', reason: String(result.reason) }
     }
-    if (result.kind === 'refused') return { ok: false, kind: 'refused', reason: result.googleReason ? result.googleReason.slice(0, 60) : `status-${result.status ?? 0}` }
-    // A write Google may have applied (its answer lost, or a 5xx) is not known: never sent again blindly.
-    if (write && mayHaveLeft(sendOutcomeOf(result))) return { ok: false, kind: 'unknown', reason: String(result.reason) }
-    return { ok: false, kind: 'failed', reason: result.kind }
+    return { ok: false, kind: result.kind, reason: result.googleReason ? result.googleReason.slice(0, 60) : String(result.reason) }
   }
 
   return {

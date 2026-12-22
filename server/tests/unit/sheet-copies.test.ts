@@ -35,6 +35,7 @@ let verdict: FileAudienceVerdict
 let calls: { audience: number; read: number; write: number }
 let written: Array<Array<{ at: number | 'append'; cells: readonly SheetCell[] }>>
 let writeAnswer: { ok: true } | SheetCallFailure
+let readAnswer: SheetCallFailure | null
 let duringWrite: (() => void) | null
 let duringAudience: (() => void) | null
 let record: { type: string; title: string; version: number; fields: Record<string, unknown> } | null
@@ -56,7 +57,7 @@ function fakeCells(): SheetCells {
       duringAudience?.()
       return audienceAnswer ?? { ok: true, verdict, groups: [] }
     },
-    async readCells() { calls.read++; return { ok: true, rows: tab ? tab.rows.map(r => [...r]) : null } },
+    async readCells() { calls.read++; return readAnswer ?? { ok: true, rows: tab ? tab.rows.map(r => [...r]) : null } },
     async writeCells(_c, _id, tabId, rows, beforeSend) {
       expect(tabId).toBe(TAB)
       duringWrite?.()
@@ -106,6 +107,7 @@ beforeEach(() => {
   record = { type: 'deal', title: '架空商事の研修', version: 3, fields: { confidence: 'B', amount: 1200000 } }
   everyone = true
   actorReads = true
+  readAnswer = null
   callers = []
   seenGroups = []
   const deps: SheetCopyDeps = {
@@ -344,6 +346,19 @@ describe('copying a record into ACB\'s own tab', () => {
     expect(copies().map(c => c.state)).toEqual(['unknown'])
   })
 
+  it('a write answered 5xx may have been applied: unknown, never re-sent', async () => {
+    approve()
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'server-error' }
+    expect((await copy())[0].state).toBe('unknown')
+  })
+
+  it('a read that failed only failed (nothing written, the next copy may go)', async () => {
+    approve()
+    readAnswer = { ok: false, kind: 'server-error', reason: 'server-error' }
+    expect((await copy())[0].state).toBe('failed')
+    expect(calls.write).toBe(0)
+  })
+
   it('a refused or failed write leaves no open copy (the next one may go)', async () => {
     approve()
     writeAnswer = { ok: false, kind: 'refused', reason: 'PERMISSION_DENIED' }
@@ -418,10 +433,16 @@ describe('who reads the record (createSheetCopyReach)', () => {
       companyData: { forCompany: () => handle } as unknown as CompanyDataSource,
       memberships: { listByCompany: () => members } as never,
       roleOf: () => 'owner',
+      memberOf: (companyId, userId) => (members.some(m => m.user_id === userId) ? { companyId, userId, role: 'owner' } : null),
     })
   }
   it('a plain record everyone reads', () => {
     expect(reach(ROW).everyoneReads(CO, 'rec-1')).toBe(true)
+  })
+
+  it('someone no longer in the company does not read it (the member is read from access, not put together)', () => {
+    expect(reach(ROW).actorReads(CO, 'u-owner', 'rec-1')).toBe(true)
+    expect(reach(ROW).actorReads(CO, 'u-gone', 'rec-1')).toBe(false)
   })
   it('never a record with a narrower place of its own, even when today\'s members are all on it', () => {
     expect(reach({ ...ROW, personalOwner: 'u-owner' }).everyoneReads(CO, 'rec-1')).toBe(false)
