@@ -4,6 +4,7 @@
  * the server's own copy.
  */
 import {
+  BROWSER_LEVEL_WORDS,
   BROWSER_OPERATION_LEVELS,
   BROWSER_OPERATION_LIMITS,
   normalizeBrowserHost,
@@ -19,8 +20,8 @@ export const BROWSER_TITLE = 'ブラウザ操作'
 export const BROWSER_INTRO =
   'AI への相談の中で、AI が会社の決めたサイトを操作できるようにします。AI が触れるのは下の一覧のサイトだけで、サイトごとに用意された決まった操作の手順だけを使います（自由にクリックして回ることはしません）。'
 
-/** Shown by the mode choice until the AI operates sites (then removed: agent-browser.md). */
-export const BROWSER_NOT_YET_NOTE = '今「使う」にすると、メンバーはアプリの設定から一覧のサイトを開いてログインできます。AI がサイトを操作する機能は準備中です。'
+/** Shown by the mode choice: where the AI's operation runs (the PCs an owner or admin made usable; agent-browser.md "This PC's registration"). */
+export const BROWSER_WHERE_AI_RUNS_NOTE = 'AI がサイトを操作するのは、「ブラウザ操作に使う PC」で使えるようにした PC からだけです。どこまで任せるかは、「ブラウザ操作を使える人」で人ごとに決めます。'
 
 export const BROWSER_MODES: BrowserOperationMode[] = ['off', 'on']
 
@@ -36,11 +37,7 @@ export const BROWSER_MODE_HELP: Record<BrowserOperationMode, string> = {
 
 export const BROWSER_LEVELS: readonly BrowserOperationLevel[] = BROWSER_OPERATION_LEVELS
 
-export const BROWSER_LEVEL_LABELS: Record<BrowserOperationLevel, string> = {
-  read: '見るだけ',
-  write: '入力・保存まで',
-  delete: '削除も',
-}
+export const BROWSER_LEVEL_LABELS: Readonly<Record<BrowserOperationLevel, string>> = BROWSER_LEVEL_WORDS
 
 export const BROWSER_LEVEL_HELP: Record<BrowserOperationLevel, string> = {
   read: '閲覧のみです。画面を開いて読み、何も変えません。',

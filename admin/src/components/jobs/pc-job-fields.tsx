@@ -1,6 +1,6 @@
 'use client'
 
-// A PC job's choices in 「定期の仕事」's form (jobs.md "The screens", B PR 5a-2), beside job-dialogs.tsx.
+// A PC job's choices in 「自動の仕事」's form (jobs.md "The screens", B PR 5a-2), beside job-dialogs.tsx.
 import type { ReactNode } from 'react'
 
 import { Input } from '@/components/ui/input'

@@ -25,8 +25,8 @@
  *
  * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
  * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
- * them, with `records.made_files` (係 C3) and what a screen reads around a record; their run events carry their own
- * `RUN_EVENTS_VERSION`, not this one.
+ * them, with `records.made_files` (係 C3), what a screen reads around a record and `records.history`; their run events
+ * carry their own `RUN_EVENTS_VERSION`, not this one.
  */
 export const PLUGIN_BRIDGE_VERSION = 4
 
@@ -40,12 +40,14 @@ export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
  * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
  * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`);
  * what is linked to a record (headings), who is looking, how a record's approval requests stand (server ops the app
- * relays unread).
+ * relays unread); the plugin's writes on a record (`records.history`, server-answered).
  */
 /** Bridge 4: what a screen reads around a record — linked headings, who is looking, how its approvals stand. */
 const BRIDGE_4_AROUND = ['records.linked', 'me.person', 'approvals.status'] as const
 /** Bridge 4: 「その場で直す」 and ［元に戻す］ (an update operation's own body; the server checks each field). */
 const BRIDGE_4_CORRECT = ['records.correct', 'records.undo'] as const
+/** Bridge 4: where the plugin's writes on a record went (`records.history`). */
+const BRIDGE_4_HISTORY = ['records.history'] as const
 const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
 /** Bridge 4: which records changed since a screen last looked (`changes.since`). */
 const BRIDGE_4_CHANGES = ['changes.since'] as const
@@ -57,6 +59,7 @@ const BRIDGE_4_OK = ['records.ok_needed', 'records.request_ok', 'records.ok_stat
 export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_AROUND,
   ...BRIDGE_4_CORRECT,
+  ...BRIDGE_4_HISTORY,
   ...BRIDGE_4_CHANGES,
   ...BRIDGE_4_RUNS,
   ...BRIDGE_4_MADE,

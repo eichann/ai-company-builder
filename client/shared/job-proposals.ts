@@ -10,7 +10,7 @@ import type { JobProposalView } from '../../shared/types/job-proposals'
 import { WORK_SWITCH_NAMES } from './work-switches'
 
 /**
- * A member proposes a time job from the AI chat (「AIへの相談」から定期の仕事, PR C: the app; `.claude/rules/jobs.md` "Member
+ * A member proposes a time job from the AI chat (「AIへの相談」から自動の仕事, PR C: the app; `.claude/rules/jobs.md` "Member
  * proposals" "The app (PR C)"). The AI's tool makes a **candidate** on the server (`job_proposal_create`); the reply then holds
  * only a reference to it (data part `data-job-proposal`, stored with the message as `jobProposals`), and the card reads the
  * candidate by id with the member's **session** (IPC `jobProposals:candidate`) each time it is shown — never from the AI's
@@ -153,17 +153,17 @@ export function jobCandidateLines(d: JobDefinition, timeZone: string | null = nu
 
 /** The card's fixed notes: nothing runs before two presses, what may stop it, and what an admin may still change. */
 export const JOB_CANDIDATE_NOTES: readonly string[] = [
-  '出しても、管理者が承認し、あなたが「定期の仕事」で「受け取る」を押すまでは何も動きません。',
+  '出しても、管理者が承認し、あなたが「自分の自動の仕事」で「受け取る」を押すまでは何も動きません。',
   '確かめて新しいものが無い回は、AI は動きません（毎回かならず動くわけではありません）。',
   `会社の設定で AI が止められているとき、あなたの「${WORK_SWITCH_NAMES.autoRun}」がオフのとき、このアプリが開いていないときなどは、動かないことがあります。`,
   '名前・時刻・確かめ方は、管理者が直すことがあります。読む場所やできることが変わるときは、もう一度「受け取る」が要ります。',
 ]
 
-/** A proposal's state in the proposer's words (the card and 「定期の仕事」). */
+/** A proposal's state in the proposer's words (the card and 「自動の仕事」). */
 export function jobProposalStateLine(p: Pick<JobProposalView, 'state' | 'returnReason'>): string {
   switch (p.state) {
     case 'submitted': return '管理者の確認待ちです。まだ何も動いていません。'
-    case 'approved': return '承認されました。設定の「定期の仕事」で内容を確かめて「受け取る」を押すと、動き始めます。'
+    case 'approved': return '承認されました。設定の「自分の自動の仕事」で内容を確かめて「受け取る」を押すと、動き始めます。'
     case 'returned': return `差し戻されました（理由：${jobProposalReturnReasonText(p.returnReason ?? 'OTHER')}）。`
     case 'withdrawn': return '取り下げました。'
     default: return 'この案の状態は、このアプリでは表示できません。アプリを新しくしてください。'
@@ -207,7 +207,7 @@ export const JOB_CANDIDATE_GONE_TEXT = 'この案はもう見られません（�
 /** The card of a candidate its member discarded (「やめる」, kept on the server until its 24 hours; after them it is gone). */
 export const JOB_CANDIDATE_DISCARDED_TEXT = 'この案はやめました。出したいときは、もう一度 AI に頼んでください。'
 
-export const JOB_PROPOSALS_OFFLINE_TEXT = 'サーバーに接続できないため、いまは定期の仕事の案を読み込めません（オフラインの可能性があります）。'
+export const JOB_PROPOSALS_OFFLINE_TEXT = 'サーバーに接続できないため、いまは自動の仕事の案を読み込めません（オフラインの可能性があります）。'
 
 /**
  * The refusals of member proposals (#751's codes) in fixed plain Japanese: never a place, a name or a fingerprint, and
@@ -224,7 +224,7 @@ const REFUSAL_TEXT: Record<string, string> = {
   JOB_GRANT_EXCEEDS: 'あなたの今の権限では、この案の範囲に足りません。もう一度 AI に頼んでください。',
   JOB_PROPOSALS_WAITING_LIMIT: `管理者の確認を待っている案が${JOB_PROPOSALS_WAITING_MAX}つあります。どれかが決まるか、取り下げてから出してください。`,
   JOB_PROPOSALS_DAY_LIMIT: `今日はもう${JOB_PROPOSALS_PER_DAY}回出しました。あした、もう一度出してください。`,
-  JOB_PROPOSAL_NOT_FOUND: '定期の仕事の案が見つかりません。',
+  JOB_PROPOSAL_NOT_FOUND: '自動の仕事の案が見つかりません。',
   JOB_PROPOSAL_DECIDED: 'この案はもう決まっています（承認・差し戻しなど）。いまの状態を出しました。',
   JOB_NEEDS_NEWER_SCREEN: 'このアプリでは扱えない案です。アプリを新しくしてください。',
   JOB_NEEDS_NEWER_APP: 'このアプリでは扱えない案です。アプリを新しくしてください。',
@@ -266,7 +266,7 @@ export const JOB_REVISE_READ_AGAIN_CODES: readonly string[] = ['JOB_VERSION_FING
 
 
 /*
- * 「見張りを足す」 (4b-4 PR6b, jobs.md "Member proposals" "A set watch from the app"): in Settings → 「定期の仕事」 the member
+ * 「見張りを足す」 (4b-4 PR6b, jobs.md "Member proposals" "A set watch from the app"): in Settings → 「自動の仕事」 the member
  * chooses one of the opened combinations, the department Skill it runs (one with its `decision.json`) and the Skills it
  * reads; main asks the server with the session for the candidate (`POST /me/job-candidates`) — the server builds everything
  * else. Then the same 「これで管理者に出す」 / 「やめる」 as a chat card (`jobProposals:submit` / `jobProposals:discard`).
@@ -324,7 +324,7 @@ export function readSetWatchChoice(v: unknown): SetWatchChoice | null {
 }
 
 /**
- * A member's 「定期の仕事の案」. The app's card kind (app-card.ts). Mirrorable (とまり's 「頼んだこと」, stage 2c, owner
+ * A member's 「自動の仕事の案」. The app's card kind (app-card.ts). Mirrorable (とまり's 「頼んだこと」, stage 2c, owner
  * 2026-12-04 夜): the card reads the candidate from the server whenever shown (one store per window, jobProposalStore.ts),
  * an answer that did not come is read again, never sent again (unknownResult.ts); submit is answered once and revise is a
  * compare-and-set on the fingerprint, inside the write (server/tests/integration/job-proposals.test.ts 「the same

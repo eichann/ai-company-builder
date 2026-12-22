@@ -74,7 +74,7 @@ test('opening a 新着 row marks exactly its notice; it stays in its place (no d
 
   const stop = page.locator('[data-inbox-row="notice:n-stop"]')
   await expect(stop.getByRole('button', { name: '確認した' })).toHaveCount(0)
-  await stop.getByRole('button', { name: /定期の仕事/ }).click()
+  await stop.getByRole('button', { name: /自動の仕事/ }).click()
   await expect(read(page)).toHaveText('n-asked')
   await stop.getByRole('button', { name: '済んだ' }).click()
   await expect(read(page)).toHaveText('n-asked|n-stop')

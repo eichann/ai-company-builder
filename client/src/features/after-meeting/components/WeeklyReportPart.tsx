@@ -22,7 +22,7 @@ export function WeeklyReportPart({ task, busy, onComplete }: { task: CardTask; b
       </div>
       {message && <Callout tone="danger">{message}</Callout>}
       <ConfirmDialog isOpen={ask === 'skip'} title="今週は作りませんか？" confirmOnEnter={false}
-        message="このやることを完了にします。ドキュメントには何も書きません。長く休むときは、管理者に定期の仕事を止めてもらってください。"
+        message="このやることを完了にします。ドキュメントには何も書きません。長く休むときは、管理者に自動の仕事を止めてもらってください。"
         confirmText="今週は作らない" onCancel={() => setAsk(null)}
         onConfirm={() => { setAsk(null); void onComplete?.().then(failure => setMessage(failure)) }} />
       <ConfirmDialog isOpen={ask === 'redo'} title="作り直す前に" confirmOnEnter={false}

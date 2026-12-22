@@ -542,7 +542,7 @@ export interface PluginMoneyBatchesView {
 /**
  * A business plugin's step started by a time (`when:`) and who runs it (`GET /plugins/:id/step-jobs`, owner / admin): the
  * responsible person or null (nobody chosen: it never runs), and its job's state. The state says nothing of whether the
- * person accepted it (that is on 「定期の仕事」).
+ * person accepted it (that is on 「自動の仕事」).
  */
 export interface StepJobView {
   step: string

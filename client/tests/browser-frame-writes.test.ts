@@ -481,6 +481,8 @@ function snapshot(extra = '', signIn = false): BrowserPageSnapshot {
 }
 
 interface WorkWorld {
+  /** Told when a card of the company began or stopped waiting for the person. */
+  onWaiting?: (companyId: string) => void
   calls: string[]
   answers: string[]
   frameStart: (body: unknown) => BrowserLinesAnswer
@@ -673,6 +675,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     pressGapMs: w.pressGapMs ?? 50,
     ...(w.now ? { now: w.now } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
+    ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
     ...(w.skillSteps ? { skillSteps: async (_root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
   })
   const cards: string[] = []
@@ -2023,4 +2026,40 @@ test('a Skill\'s account marker: a write is sent only while the site has the acc
     assert.equal(w.calls.includes('framePermit'), false, JSON.stringify(accounts))
     assert.equal(w.site.requests.length, 0)
   }
+})
+
+test('a card waiting for the person is listed for 受け箱 and the business screen — its site, its button word and its time, none of what is sent — and leaves the list once pressed; the window is told each time', async () => {
+  const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {} }
+  const told: string[] = []
+  const { w, wiring, tool } = workWorld({
+    promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], onWaiting: companyId => told.push(companyId),
+    frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND(PERSON_FRAME as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+  })
+  assert.deepEqual(wiring.waiting(COMPANY), [])
+  const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  for (let i = 0; i < 400 && wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  const listed = wiring.waiting(COMPANY)
+  assert.equal(listed.length, 1)
+  assert.deepEqual({ ...listed[0], until: typeof listed[0].until, since: typeof listed[0].since }, { cardId: FRAME_RUN, kind: 'press', host: HOST, verb: '申請する', until: 'string', since: 'string' })
+  assert.ok(Date.parse(listed[0].until!) > Date.now(), 'listed until its time')
+  assert.ok(!JSON.stringify(listed).includes('冬のクーポン'), 'none of what is sent is listed')
+  assert.ok(!JSON.stringify(listed).includes(PRESS_TOKEN))
+  assert.deepEqual(wiring.waiting('other-company'), [], 'another company lists none')
+  assert.deepEqual(told, [COMPANY])
+  await wiring.press(COMPANY, FRAME_RUN, 3, true)
+  await words
+  assert.deepEqual(wiring.waiting(COMPANY), [], 'gone once pressed')
+  assert.deepEqual(told, [COMPANY, COMPANY])
+  assert.equal(w.site.requests.length, 1)
+})
+
+test('a plan card waiting for ［任せる］ is listed until its answer; ［やめる］ takes it off the list', async () => {
+  const { wiring, tool, cards } = workWorld({ answers: [PLAN] })
+  const words = tool.execute({ site: HOST, task: 'クーポンを作って', items: ['名前'] })
+  for (let i = 0; i < 200 && wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.deepEqual(cards, [FRAME_RUN])
+  assert.deepEqual(wiring.waiting(COMPANY).map(c => [c.kind, c.verb]), [['approve', null]])
+  wiring.cancel(COMPANY, FRAME_RUN)
+  await words
+  assert.deepEqual(wiring.waiting(COMPANY), [])
 })

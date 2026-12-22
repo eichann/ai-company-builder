@@ -1,7 +1,7 @@
 // The set watch in the app (4b-4 PR6, owner memo 「4b-4 挟む部分」 H-10 / S11; jobs.md "The set watch (schema 5)" "The app
 // (PR6)"): what a judgement offers (never done for the member, a correction only where the server takes it), which やること
 // is a set watch's, 「議事録が直された」 never said as unchanged when unknown, the 受け取る words only once 5 is announced, the
-// meeting's name only from what the card's read answered, the 見送る notice leading to 「定期の仕事」, and main keeping only
+// meeting's name only from what the card's read answered, the 見送る notice leading to 「自動の仕事」, and main keeping only
 // the judgement's fixed kinds and sending only a known correction for a well-formed occurrence.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -83,7 +83,7 @@ test('the meeting\'s name beside a date-only title comes only from a linked meet
   assert.equal(linkedMeetingTitle([{ label: '案件', record: { ...meeting, type: 'deal' } }] as unknown as TaskCardData['links']), null)
 })
 
-test('a set watch\'s 見送る notice opens 「定期の仕事」, where its ［作ってもらう］ is', () => {
+test('a set watch\'s 見送る notice opens 「自動の仕事」, where its ［作ってもらう］ is', () => {
   assert.equal(jobNoticeTarget('job_set_declined'), 'jobs')
 })
 

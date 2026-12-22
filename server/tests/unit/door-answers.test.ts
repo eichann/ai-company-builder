@@ -121,7 +121,8 @@ function world() {
       return { ok: true, value: { record: r } }
     },
     memberNow: (_c, userId) => {
-      if (userId !== me.userId) return userId.startsWith('u-') ? { ...me, userId } as Member : null
+      // Anyone `u-…` is a member (u-stranger one who reads no record here), but u-gone, who left; anyone else is no member.
+      if (userId !== me.userId) return userId.startsWith('u-') && userId !== 'u-gone' ? { ...me, userId } as Member : null
       state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null
     },
     act: async (_m, actor, id, action, body) => {
@@ -155,6 +156,33 @@ function world() {
       if (operationId === 'op-not-here') return { ok: false, kind: 'not-found', body: { error: 'その操作はありません', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
       return { ok: true, value: { operation: { id: 'op-00000002', state: 'applied', undoable: false, changes: [] }, record: { id: last.recordId, version: 9 } } } as never
     },
+    operationsOn: (m, pluginId, recordId) => {
+      fresh('operations')
+      if (!readable(m, recordId)) return { ok: false, kind: 'not-found', body: { error: 'ない', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
+      const op = (id: string, actorId: string, fields: Record<string, unknown>, state: string, recordVersion: number | null, more: Record<string, unknown> = {}) =>
+        ({ id, pluginId, operation: 'svc_update', recordId, actorId, actorKind: 'human', fields: JSON.stringify(fields), state, reason: null, recordVersion, undoneBy: null, createdAt: `2026-12-2${id.slice(-1)}T00:00:00.000Z`, ...more })
+      return { ok: true, value: { outside: '外の道具', operations: [
+        // Newer than all of them: 60 writes of a field the screen is not handed (they must not take the places shown).
+        ...Array.from({ length: 60 }, (_, i) => op(`hidden-${i}9`, 'u-me', { secret: i }, 'applied', null)),
+        // It asked a field the screen is not handed too (unchanged there): its reason is not told.
+        op('op7', 'u-me', { stage: 'a', secret: 's1' }, 'applied', 1),
+        // Another person's (a member who does not read this record), applied: not this member's to write back.
+        op('op6', 'u-stranger', { score: 3 }, 'applied', 2),
+        op('op5', 'u-gone', { amount: 1 }, 'failed', null),
+        op('op4', 'u-me', { stage: 'c' }, 'applied', 3),
+        op('op3', 'u-me', { secret: 'x' }, 'applied', 2, { actorKind: 'ai' }),
+        op('op2', 'u-stranger', { stage: 'b', secret: 'y' }, 'external-ok', null, { reason: 'records-off' }),
+        op('op1', 'u-me', { stage: 'a' }, 'applied', 1, { actorKind: 'ai' }),
+      ] } } as never
+    },
+    // Version 3's entry is hidden from this reader (a link into another member's .personal/, say).
+    // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
+    shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([
+      // A source the screen may open (a deal), one of a type it is not given (a memo), one it cannot read.
+      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'] }],
+      // Its reason may speak of the field the screen is not handed.
+      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [] }],
+    ]) : null),
     // The requests about a record the member reads (services/approvals.ts `onRecord`): one decided, one waiting.
     approvalsOn: (m, pluginId, operations, recordId) => {
       fresh('approvals')
@@ -220,6 +248,10 @@ const CALLS: Record<string, Call> = {
   'approval request for a gone operation': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_gone', input: {} } },
   'approval request on the old version (whole card)': { via: 'bridge', version: '0.9.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: {} } },
   'approval request, the member removed meanwhile': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_update', input: {} }, before: s => { s.demoteOnWrite = true } },
+  'history of a handed record': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'deal-000001' } },
+  'history of a record of another type': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'memo-000001' } },
+  'history of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'deal-000009' } },
+  'history on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'records.history', args: { recordId: 'deal-000001' } },
   'changes, first call (only where to start)': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal' } },
   'changes since a cursor': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-me/deal' } },
   'changes, more left': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '1@co/p/u-me/deal' } },

@@ -227,7 +227,7 @@ describe('任せた仕事は、クラウドへ配る仕組みに乗って本人�
     for (const s of (ok(services.agentStops.get(owner) as never) as Json).active) services.agentStops.release(owner, s.id)
   })
 
-  it('仕事の配る予約では、定期の仕事の道（Skill・議事録・段）は通らない', async () => {
+  it('仕事の配る予約では、自動の仕事の道（Skill・議事録・段）は通らない', async () => {
     await work()
     await works.sweep(CO)
     const claim = ok(await runs.claim(creds(starter.asked[0].pass)) as never) as Json

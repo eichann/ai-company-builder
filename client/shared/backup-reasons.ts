@@ -26,6 +26,7 @@ export const BACKUP_REASONS = [
   'skill_outputs',
   'skill_ask_replaced',
   'skill_ask_superseded',
+  'paragraph_rewrite',
   /** A `.personal` file's version before the AI changed it (never synced, so this is its only other copy). */
   'before_ai_edit',
   /** backup:list's answer for a backup without metadata (an older app's, or one cut off). */
@@ -35,6 +36,7 @@ export const BACKUP_REASONS = [
 export type BackupReason = typeof BACKUP_REASONS[number]
 
 const LABELS: Record<BackupReason, string> = {
+  paragraph_rewrite: '段落を書き換える（または元に戻す）前の内容',
   conflict: 'ほかの人も同じところを変えていたため、サーバーの版を残したときのあなたの版',
   protected_config: '管理者だけが変更できるファイルを戻す前の、あなたの版',
   write_denied: '編集する権限がないフォルダのファイルを戻す前の、あなたの版',

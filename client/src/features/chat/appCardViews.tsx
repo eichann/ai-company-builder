@@ -17,6 +17,7 @@ import { ASK_PROPOSAL_CARD, type AskProposalCardRef } from '../../../shared/ask-
 import { NUDGE_TEXT_CARD, type NudgeTextCardRef } from '../../../shared/nudge-texts'
 import { NUDGE_PROPOSAL_CARD, type NudgeProposalCardRef } from '../../../shared/nudge-proposals'
 import { HAND_PROPOSAL_CARD, type HandProposalCardRef } from '../../../shared/hand-proposals'
+import { PARAGRAPH_PROPOSAL_CARD, type ParagraphProposalCardRef } from '../../../shared/paragraph-proposals'
 import { WORK_PROPOSAL_CARD, type WorkProposalCardRef } from '../../../shared/work-proposals'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
@@ -52,6 +53,7 @@ const AskProposalCard = lazyCard<AskProposalCardRef>(() => import('./components/
 const NudgeTextCard = lazyCard<NudgeTextCardRef>(() => import('./components/NudgeTextCard').then(m => m.NudgeTextCard))
 const NudgeProposalCard = lazyCard<NudgeProposalCardRef>(() => import('./components/NudgeProposalCard').then(m => m.NudgeProposalCard))
 const HandProposalCard = lazyCard<HandProposalCardRef>(() => import('./components/HandProposalCard').then(m => m.HandProposalCard))
+const ParagraphProposalCard = lazyCard<ParagraphProposalCardRef>(() => import('./components/ParagraphProposalCard').then(m => m.ParagraphProposalCard))
 const WorkProposalCard = lazyCard<WorkProposalCardRef>(() => import('./components/WorkProposalCard').then(m => m.WorkProposalCard))
 const SettleProposalCard = lazyCard<SettleProposalCardRef>(() => import('./components/SettleProposalCard').then(m => m.SettleProposalCard))
 const MinutesBundleChoiceCard = lazyCard<MinutesBundleChoiceCardRef>(() => import('./components/MinutesBundleChoiceCard').then(m => m.MinutesBundleChoiceCard))
@@ -81,6 +83,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(NUDGE_PROPOSAL_CARD, NudgeProposalCard),
   view(HAND_PROPOSAL_CARD, HandProposalCard),
   view(WORK_PROPOSAL_CARD, WorkProposalCard),
+  view(PARAGRAPH_PROPOSAL_CARD, ParagraphProposalCard),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))

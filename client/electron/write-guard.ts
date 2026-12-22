@@ -227,11 +227,11 @@ export const RUN_FOLDER_MARK = '.acb-job.json'
  * made for this run, `<place>/.personal/<folder>/<run>/` — null until it is made (nothing is written before). `readOutside`: the
  * one folder outside the company folder its file tools may read — the pinned Skills' copy the app made for this run.
  */
-export const RUN_FOLDER_FIRST_MESSAGE = 'この定期の仕事では、先に proposal_folder でこの実行だけのフォルダを作ってください。書けるのはそのフォルダの中だけです。'
+export const RUN_FOLDER_FIRST_MESSAGE = 'この自動の仕事では、先に proposal_folder でこの実行だけのフォルダを作ってください。書けるのはそのフォルダの中だけです。'
 
 /** The message the AI sees when a set watch's write lands outside its run folder. */
 export function runFolderMessage(place: string, folder: string, run: string): string {
-  return `この定期の仕事で AI がファイルを保存できるのは「${place}/.personal/${folder}/${run}/」の中だけです（この実行のフォルダ。ほかの提案書のフォルダは書き換えられません）。`
+  return `この自動の仕事で AI がファイルを保存できるのは「${place}/.personal/${folder}/${run}/」の中だけです（この実行のフォルダ。ほかの提案書のフォルダは書き換えられません）。`
 }
 
 /** A search pattern that names an agent folder (`.claude`, `.agents`) anywhere. */
@@ -279,11 +279,11 @@ function insideRunFolder(rel: string, place: string | null, folder: string, run:
 }
 
 /** The message the AI sees when a scheduled job that writes nothing tries to write. */
-export const NOWHERE_TO_WRITE_MESSAGE = 'この定期の仕事では、AI はファイルを保存できません。作ったものは、最後のやることの説明に書いてください。'
+export const NOWHERE_TO_WRITE_MESSAGE = 'この自動の仕事では、AI はファイルを保存できません。作ったものは、最後のやることの説明に書いてください。'
 
 /** The message the AI sees when a step's write lands outside its deliverable folder. */
 export function deliverableFolderMessage(folder: string, place?: string): string {
-  if (place !== undefined) return `この定期の仕事では、AI がファイルを保存できるのは「${place}/.personal/${folder}/」の中だけです（責任者だけのフォルダで、ほかの人には共有されません）。ほかの場所には保存できません。`
+  if (place !== undefined) return `この自動の仕事では、AI がファイルを保存できるのは「${place}/.personal/${folder}/」の中だけです（責任者だけのフォルダで、ほかの人には共有されません）。ほかの場所には保存できません。`
   return `この手順では、AI がファイルを保存できるのは「（部署のフォルダ）/.personal/${folder}/」の中だけです（あなただけのフォルダで、ほかの人には共有されません）。たとえば「営業部/.personal/${folder}/2026-11-06_相手の名前/」のように、その中に保存してください。ほかの場所には保存できません。`
 }
 
@@ -716,8 +716,8 @@ export function decideRecordEdit(
 /** The message the AI sees when a scheduled job's run reads outside its places. */
 export function readAreaMessage(places: readonly string[]): string {
   return places.length > 0
-    ? `この定期の仕事で読めるのは ${places.map(p => `「${p}」`).join('・')} の中だけです。Glob と Grep には、その中の path を必ず付けてください。`
-    : 'この定期の仕事では、ファイルを読めません。'
+    ? `この自動の仕事で読めるのは ${places.map(p => `「${p}」`).join('・')} の中だけです。Glob と Grep には、その中の path を必ず付けてください。`
+    : 'この自動の仕事では、ファイルを読めません。'
 }
 
 /** Read / Glob / Grep: the place a call reads (`path`, Read's `file_path`); Glob and Grep must name one. */

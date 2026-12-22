@@ -93,6 +93,8 @@ export interface BrowserFrameRunView {
   host: string
   /** `skill`: frames from a company Skill's approved declaration; `adhoc`: from the plan the person approves on the card. */
   source: 'skill' | 'adhoc'
+  /** A run under test (事前テスト, shared/core/browser-trial.ts): nothing is ever permitted in it. Absent otherwise. */
+  trial?: true
   /**
    * A Skill run's Skill, by its path (`.claude/skills/<name>` or `<department>/.claude/skills/<name>`): the one the server
    * resolved a name to. A run started before department Skills holds the bare name (the company's).

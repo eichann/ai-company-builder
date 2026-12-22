@@ -650,6 +650,8 @@ const api: ElectronAPI = {
   cancelBrowserWrite: (companyId: string, cardId: string) => invoke('browserLines:cancelWrite', companyId, cardId),
   allowBrowserWrite: (companyId: string, cardId: string, allow: boolean) => invoke('browserLines:allowWrite', companyId, cardId, allow),
   pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed),
+  listWaitingBrowserCards: (companyId: string) => invoke('browserLines:waiting', companyId),
+  onWaitingBrowserCardsChanged: callback => subscribe('browserLines:waitingChanged', callback),
   decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop') => invoke('browserLines:decide', companyId, cardId, choice),
   getBrowserPc: (companyId: string) => invoke('browserDevice:get', companyId),
   registerBrowserPc: (companyId: string, label: string) => invoke('browserDevice:register', companyId, label),
@@ -664,6 +666,8 @@ const api: ElectronAPI = {
   listPersonSteps: (companyId: string, recordId: string) => invoke('pluginSteps:onRecord', companyId, recordId),
   startPersonStep: (companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string) => invoke('pluginSteps:start', companyId, recordId, pluginId, step, companyRoot),
   readStepDeliverables: (companyId: string, recordId: string) => invoke('pluginSteps:deliverables', companyId, recordId),
+  rewriteParagraph: (companyId: string, cardId: string) => invoke('documents:rewriteParagraph', companyId, cardId),
+  undoParagraph: (companyId: string, cardId: string) => invoke('documents:undoParagraph', companyId, cardId),
   readStepContinuation: (companyId: string, recordId: string) => invoke('pluginSteps:continuation', companyId, recordId),
   continueStep: (companyId: string, recordId: string, companyRoot?: string) => invoke('pluginSteps:continue', companyId, recordId, companyRoot),
   // lane C ▲
