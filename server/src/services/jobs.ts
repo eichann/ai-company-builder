@@ -293,8 +293,11 @@ export function createJobService(deps: JobServiceDeps) {
     // A set watch's (4b-4 PR2): only while the viewer is also one of its meeting's people and reads that meeting (§2-5) — left
     // out here, before the limit, as the rest.
     const meetings = [...new Set(records.flatMap(r => (r.meetingId && readable.has(r.recordId) ? [r.meetingId] : [])))]
+    // A plugin step's (schema 7, started by a meeting's minutes): whoever reads the meeting, as `eventShown` (independent review L3).
+    const job = handle.jobs.find(jobId)
+    const stepJob = !!job && handle.jobs.version(jobId, job.latestVersion)?.schema === JOB_PLUGIN_STEP_SCHEMA
     const attended = new Set(meetings.length === 0 ? [] : handle.records.byIds(meetings)
-      .filter(m => m.removedAt === null && m.type === 'meeting' && reader.record(m) && isMeetingPerson(m, fieldsNow(handle, m.id).fields, member.userId)).map(m => m.id))
+      .filter(m => m.removedAt === null && m.type === 'meeting' && reader.record(m) && (stepJob || isMeetingPerson(m, fieldsNow(handle, m.id).fields, member.userId))).map(m => m.id))
     const shown = records.filter(r => readable.has(r.recordId) && (r.meetingId === null || attended.has(r.meetingId))).map(r => r.recordId)
     return handle.jobs.occurrencesOf(jobId, shown, limit)
   }

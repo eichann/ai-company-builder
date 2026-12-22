@@ -212,6 +212,13 @@ export function createJobRuns(deps: JobRunDeps) {
     return null
   }
 
+  /**
+   * A step started by a meeting's minutes (2c) whose plugin is off or stopped, or whose step or procedure changed: refused as a
+   * timed step's (`STEP_UNAVAILABLE`, nothing stored), at the claim, every call and the renew — never only at the scan.
+   */
+  const stepEventGone = (f: Found): boolean =>
+    isStepEventDefinition(f.definition) && !deps.timedSteps?.stepNow(f.handle.companyId, f.definition)
+
   /** A running occurrence's run is past its hard deadline (first claim + the approved minutes, `pcRunDeadlineMs`). */
   function overdue(f: Found, nowMs: number): boolean {
     const run = f.occ.state === 'running' && f.occ.runId ? f.handle.aiRuns.byId(f.occ.runId) : null
@@ -234,6 +241,7 @@ export function createJobRuns(deps: JobRunDeps) {
       // C1–C9 (and D5 before it starts), the source record's included: never the time job's pause for lost rights (⑥).
       const code = eventWhy(f, f.occ.state === 'due')
       if (code) return { why: 'EVENT', code }
+      if (stepEventGone(f)) return { why: 'STEP_UNAVAILABLE' }
     } else {
       const why = runnable(f)
       if (why) return { why }
@@ -258,7 +266,8 @@ export function createJobRuns(deps: JobRunDeps) {
   function stillRuns(f: Found): { why: Why; code?: JobOutcomeCode } | null {
     if (f.event) {
       const code = eventWhy(f, false)
-      return code ? { why: 'EVENT', code } : null
+      if (code) return { why: 'EVENT', code }
+      return stepEventGone(f) ? { why: 'STEP_UNAVAILABLE' } : null
     }
     const why = runnable(f)
     return why ? { why } : null
@@ -613,7 +622,7 @@ export function createJobRuns(deps: JobRunDeps) {
       if (result === null) return refuse('bad-request', 'jobResult is "nothing" or { title, summary? }', { code: 'JOB_RESULT_REQUIRED' })
       // An event occurrence (stage 4b-1): whether it is still needed is the server's conditions' to say, never the AI's —
       // `nothing` is refused and the whole finish rolls back (the run stays running, as for a missing result).
-      if (f.event && result === 'nothing') return refuse('bad-request', 'この定期の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
+      if (f.event && result === 'nothing' && !isStepEventDefinition(f.definition)) return refuse('bad-request', 'この定期の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
       // Checked again: what changed while it ran makes nothing (the occurrence is held with its reason). An event
       // occurrence's conditions were checked by `beforeFinish` in the same synchronous stretch: a failure here is a race —
       // the whole finish rolls back (nothing made), and the next call, renew or the clock ends it.
@@ -702,6 +711,7 @@ export function createJobRuns(deps: JobRunDeps) {
       const f = held(member, run)
       // A timed plugin step's run stops at the next renew once its plugin is off or its step changed (nothing written).
       if (f && !f.event && f.definition.run.kind === 'plugin_step' && runnable(f) === 'STEP_UNAVAILABLE') return REFUSALS.STEP_UNAVAILABLE()
+      if (f && stepEventGone(f)) return REFUSALS.STEP_UNAVAILABLE()
       if (!f || !f.event) return null
       if (overdue(f, clock.nowMs())) {
         record(f, 'TIME_LIMIT')

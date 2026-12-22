@@ -161,4 +161,23 @@ describe('a step started by a meeting\'s minutes runs on her PC, for that meetin
     expect(services.aiRuns.routeRefusal(alice(), run.id, 'POST /query', {})).toBeNull()
     expect(services.aiRuns.routeRefusal(alice(), run.id, 'GET /approvals', {})?.body.code).toBe('NOT_IN_STEP')
   })
+
+  it('stops while its plugin is off — no claim, no call, no renew, nothing stored — and goes on once it is on again', async () => {
+    const state = () => db.prepare('SELECT state, outcome_code FROM ai_job_occurrences WHERE id = ?').get(occId) as Json
+    const claimAgain = () => call(ALICE, 'POST', '/job-run-claims', { occurrenceId: occId, deviceId: 'device-sv-0002', conversationId: 'conv-sv-2', checks: ['plugin_step', 'plugin_step_event'], kinds: ['time', 'event'] })
+    expect((await call('sv-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: false })).status).toBe(200)
+    expect((await claimAgain()).body.code).toBe('JOB_STEP_UNAVAILABLE')
+    expect(services.aiRuns.routeRefusal(alice(), run.id, 'POST /query', {})?.body.code).toBe('NOT_IN_STEP')
+    const renewed = services.aiRuns.renew(alice(), run.id, { generation: run.generation })
+    expect(renewed.ok ? null : renewed.body.code).toBe('JOB_STEP_UNAVAILABLE')
+    expect(state()).toEqual({ state: 'running', outcome_code: null })
+    expect((await call('sv-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
+    expect(services.aiRuns.routeRefusal(alice(), run.id, 'POST /query', {})).toBeNull()
+  })
+
+  it('may finish with nothing to do (what it wrote went through its step\'s gate)', () => {
+    const finished = services.aiRuns.finish(alice(), run.id, { generation: run.generation, outcome: 'done', jobResult: 'nothing' })
+    expect(finished.ok, JSON.stringify(finished)).toBe(true)
+    expect((db.prepare('SELECT state FROM ai_job_occurrences WHERE id = ?').get(occId) as Json).state).toBe('nothing')
+  })
 })

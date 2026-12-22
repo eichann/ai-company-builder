@@ -180,6 +180,8 @@ describe('the scan', () => {
     // Not even that its record was unclear: she is never told of a meeting she does not read.
     await read(meeting([], [BOB]), member(BOB, 'member'))
     await read(meeting([(await project([BOB]))]))
+    // One she reads and one hidden from her: not 「unclear」 either — what happens never depends on a hidden record.
+    await read(meeting([(await project()), (await project([BOB]))]))
     tick()
     expect(occurrences(job)).toEqual([])
     expect(notices('job_skipped')).toEqual([])
@@ -225,6 +227,8 @@ describe('its occurrence afterwards', () => {
     expect(occ.eventRecordId).not.toBe(m)
     const owner = member('se-owner', 'owner')
     expect(eventShown(handle(), owner, occ)).toBe(true)
+    // The job's own list says the same (not only the meeting's people).
+    expect(ok(services.jobs.occurrences(owner, job)).occurrences.map((o: Json) => o.id)).toEqual([occurrences(job)[0].id])
     // Without its job, the set watch's stricter rule applies (fails closed).
     expect(eventShown(handle(), owner, { eventRecordId: occ.eventRecordId, eventMeetingId: m })).toBe(false)
   })

@@ -35,13 +35,18 @@ export function stepEventAppLock(definition: JobDefinition): string | null {
  * whose state is not one of the type's final states. null when there is none or more than one (whose it is is unclear).
  */
 export function aboutRecordOf(handle: CompanyData, meetingId: string, about: string): string | null {
+  const open = openAboutRecordsOf(handle, meetingId, about)
+  return open.length === 1 ? open[0] : null
+}
+
+/** Every live, open record of type `about` the meeting links to, whoever reads them (the scan asks whether all are readable). */
+export function openAboutRecordsOf(handle: CompanyData, meetingId: string, about: string): string[] {
   const targets = [...new Set(handle.records.linksFrom([meetingId]).map(l => l.targetId).filter((id): id is string => !!id && id !== meetingId))]
-  if (targets.length === 0) return null
+  if (targets.length === 0) return []
   const final = finalStatesOf(handle, about)
   const live = handle.records.byIds(targets).filter(r => r.type === about && r.removedAt === null).map(r => r.id)
   const states = new Map(handle.records.states(live).map(s => [s.recordId, s.state]))
-  const open = live.filter(id => !final.has(states.get(id) ?? ''))
-  return open.length === 1 ? open[0] : null
+  return live.filter(id => !final.has(states.get(id) ?? ''))
 }
 
 /** Whether `member` sees a step event's occurrence: they read its meeting and its record now. */

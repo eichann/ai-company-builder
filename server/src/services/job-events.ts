@@ -40,7 +40,7 @@ import { memberNow, type Member } from './access'
 import { CHAIN_STOP_REMINDED, companyNow } from './notifications'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
-import { aboutRecordOf, isStepEventDefinition, stepEventShown } from './job-step-events'
+import { isStepEventDefinition, openAboutRecordsOf, stepEventShown } from './job-step-events'
 import { MEETING_TYPE } from '../../shared/core/minutes'
 import { isSetWatchDefinition, meetingFirstReadEvent, setGuardRefusal, setOccurrenceShown, setWatchEvent, setWatchKindKnown, setWatchMarkKey, setWatchMarked, setWatchReviewKeyToo, setWatchRowsOf, type MinutesReviewId } from './job-set-watch'
 import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
@@ -523,7 +523,11 @@ export function createJobEvents(deps: JobEventDeps) {
         if (!stepEventShown(handle, responsible, event.meetingId, event.meetingId)) continue
         const expiresMs = Date.parse(row.at) + definition.missed.expiresAfterMinutes * 60_000
         if (!(expiresMs > t.nowMs)) continue
-        const recordId = aboutRecordOf(handle, event.meetingId, definition.trigger.about)
+        const open = openAboutRecordsOf(handle, event.meetingId, definition.trigger.about)
+        // One of them they do not read: nothing made, nobody told — whether it ran, or was unclear, never depends on a record
+        // hidden from them (independent review L1: an 「unclear」 notice would say a hidden one is linked).
+        if (open.some(id => !stepEventShown(handle, responsible, id, event.meetingId))) continue
+        const recordId = open.length === 1 ? open[0] : null
         const base = (id: string) => ({
           id, jobId: job.id, jobVersion: version.version, dueSlot: eventDueSlot(row.seq), timeZone: t.zone,
           dueAt: new Date(Date.parse(row.at)).toISOString(), expiresAt: new Date(expiresMs).toISOString(),
@@ -542,7 +546,6 @@ export function createJobEvents(deps: JobEventDeps) {
           if (inserted) aboutUnclearNotice(handle, job.id, id, responsible.userId, t.stamp, told)
           continue
         }
-        if (!stepEventShown(handle, responsible, recordId, event.meetingId)) continue
         // The day's limit (company time, the day the occurrence is made): its one notice a day; nothing else made today.
         if (today >= definition.grant.limits.runsPerDay) { dayLimitNotice(handle, job.id, definition.actingUser, t.day, t.stamp, told); continue }
         const recordVersion = handle.records.states([recordId])[0]?.version ?? null
