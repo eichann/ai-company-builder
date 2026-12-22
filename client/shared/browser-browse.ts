@@ -305,6 +305,12 @@ export interface BrowserBrowseSurface {
   act(action: BrowserBrowseAction, signal: AbortSignal): Promise<BrowserActResult>
   /** The page settles again (the same rule as after an action: a moment, then until it stops loading, ≤ `settleMs`). */
   settled?(signal: AbortSignal): Promise<void>
+  /**
+   * Which account the site has signed in, as the content of the page's `<meta name="<meta>">` (a Skill's `account_marker`):
+   * a digest of it, never the value itself; null when the page has none or cannot be read. Optional: a surface without it
+   * cannot tell, and a run whose Skill declares a marker then sends nothing.
+   */
+  accountMarker?(meta: string): Promise<string | null>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
   closed(): boolean
@@ -757,3 +763,10 @@ export function browseCard(input: {
     notes: [C.note],
   }
 }
+
+/**
+ * The isolated-world script that reads a Skill's account marker: the content of the first `<meta name="<meta>">` in the
+ * page (the name is the approved declaration's, already a plain name), as a string; null when none, empty or too long.
+ */
+export const browserAccountMarkerScript = (meta: string): string =>
+  `(() => { for (const e of document.querySelectorAll('meta[name]')) { if (e.getAttribute('name') !== ${JSON.stringify(meta)}) continue; const c = e.getAttribute('content'); return typeof c === 'string' && c !== '' && c.length <= 512 ? c : null } return null })()`

@@ -21,6 +21,7 @@
 // frame of another origin is still in the page (agent-browser.md "Login helpers").
 // The window's DevTools connection has one holder at a time (`createPageDebugger`): the `ai`-mode gate, or a recording
 // the person makes (agent-browser.md "Recording": observe only, the person's requests go out as in `human` mode).
+import { createHash } from 'node:crypto'
 import net from 'node:net'
 import { BrowserWindow, nativeImage, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
@@ -37,7 +38,7 @@ import {
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
 import {
-  browserDialog, readBrowserAim, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
@@ -1051,6 +1052,11 @@ export function createBrowserWindowShell(options: {
           browsing = false
           if (!contents.isDestroyed()) contents.setBackgroundThrottling(true)
           if (state.contentsId === contentsId) await setMode('human')
+        },
+        // The account marker's content, digested here (never kept, logged or sent as itself).
+        async accountMarker(meta: string) {
+          const v = await inWorld(browserAccountMarkerScript(meta))
+          return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
         },
         async snapshot() {
           const text = await inWorld(BROWSER_SNAPSHOT_SCRIPT)
