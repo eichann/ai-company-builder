@@ -186,6 +186,10 @@ function parseMissedWords(where: string, v: YamlValue | undefined, err: (m: stri
 const WHEN_STEP_TOOLS_REFUSED: Record<string, string> = {
   web_research: '人がいない回は外へ調べに出ません',
   plugin_operations: '人がいない回はつなぎ先の操作をしません（鍵を使いません）',
+  // The PC's run of a timed step is given no file tool (client ai-turns job.ts `jobStepToolAccess`): declared, it would pass
+  // the check and then silently do nothing.
+  files_read: '人がいない回は会社のフォルダを読みません。記録から読みます',
+  files_write: '人がいない回はファイルを保存しません。記録に残します',
 }
 
 function parseRoles(v: YamlValue | undefined, err: (m: string) => void): Record<string, PluginRoleDeclaration> {

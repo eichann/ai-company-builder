@@ -142,7 +142,7 @@ export interface JobServiceDeps {
    * is written held. `jobId` null: every job of the company. Absent → nothing (3a's tests).
    */
   occurrenceHolds?: {
-    holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED'): void
+    holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED' | 'JOB_VERSION_CHANGED'): void
     holdPassedSlot(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED'): void
   }
   /** The company's zone and days off, for a view's `nextSlot` (the clock's own: job-occurrences.ts). Absent → no `nextSlot`. */
@@ -1262,6 +1262,8 @@ export function createJobService(deps: JobServiceDeps) {
         const now = clock.now()
         const mapped = handle.jobs.stepJob(at.pluginId, at.step)
         const current = mapped ? handle.jobs.find(mapped) : null
+        // Who ran it until now (the approved version's person), to tell a hand-over from a new version for the same person.
+        const before = current && current.state !== 'retired' && current.approvedVersion !== null ? handle.jobs.version(current.id, current.approvedVersion) : null
         let id: string
         let row: JobVersionRow
         if (!current || current.state === 'retired') {
@@ -1281,8 +1283,16 @@ export function createJobService(deps: JobServiceDeps) {
           handle.jobs.addVersion(row, now)
         }
         const job = handle.jobs.find(id) as JobRow
-        const state: JobState = job.state === 'draft' ? 'active' : job.state
+        const handedOver = before !== null && before.actingUserId !== definition.actingUser
+        // A pause the server made because of the person who ran it (they left, lost their rights) ends with the next person,
+        // checked just above as the approval checks them; a pause an owner, an admin or the person made stays.
+        const liftsPause = handedOver && job.state === 'paused' && JOB_SYSTEM_PAUSE_REASONS.includes(job.pausedReason as JobPauseReason)
+        const state: JobState = job.state === 'draft' || liftsPause ? 'active' : job.state
         handle.jobs.approve(id, row.version, row.fingerprint, by, now, state)
+        if (liftsPause) handle.jobs.setState(id, 'active', null, by, now)
+        // What still waits for the person before is never theirs to run any more: held now, rather than left to expire and
+        // tell them (and whoever chose them) that it did not run.
+        if (handedOver) deps.occurrenceHolds?.holdDue(companyId, id, 'JOB_VERSION_CHANGED')
         if (row.consentFingerprint !== job.acceptedConsent) {
           const inserted = handle.notifications.insert([{
             id: ids.newId(), userId: row.actingUserId, kind: 'job_accept_needed', recordId: '', recordVersion: 0, action: '', actorId: by, actorKind: 'human',
@@ -1305,6 +1315,8 @@ export function createJobService(deps: JobServiceDeps) {
         const job = jobId ? handle.jobs.find(jobId) : null
         if (!job || !jobId || job.state === 'retired') return false
         handle.jobs.setState(jobId, 'retired', null, by, clock.now())
+        // Nothing of it runs any more: what still waits or runs is held now, not left to expire and be told as not run.
+        deps.occurrenceHolds?.holdDue(companyId, jobId, 'JOB_VERSION_CHANGED')
         return true
       })
     },
