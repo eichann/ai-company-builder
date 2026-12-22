@@ -35,8 +35,13 @@
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit beside <demo.html> <model.html> [--out dir]   two demos pictured step by step side by side (judges nothing)
+ *   acb-kit browser replica|try <site folder> [--skill f] [--values f] [--out d] [--words-ok] [--press]
+ *                                                    the site sample (見本の画面) of a browser step and one run against it
+ *                                                    with the core's rules, nothing sent outside (src/browser/)
  *   acb-kit reference [plugin|type|case|screen|step|sample]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
+ *   acb-kit go-live <version folder> [browser.yaml...]  what is done, and by whom, before the plugin is used for real
+ *                                                    (src/go-live.ts; a list only)
  *   acb-kit sync-parts <version folder> [part...] [--replace part] [--rest]
  *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
  *                                                    a part you changed is never written over unless named (src/parts.ts)
@@ -47,7 +52,9 @@ import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { browserCommand } from './browser/command'
 import { checkFolder, type Finding } from './checker'
+import { goLiveCommand } from './go-live'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
@@ -82,7 +89,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -431,6 +438,8 @@ async function main(): Promise<number> {
       console.log(parts.map(renderReference).join('\n\n\n'))
       return 0
     }
+    case 'go-live':
+      return goLiveCommand(pos)
     case 'sync-parts': {
       if (!pos[0] || flags.replace === true) { console.error(`使い方: acb-kit sync-parts <版のフォルダ> [足す部品（${partNames().join(' / ')}）] [--replace 部品] [--rest]`); return 2 }
       const r = syncParts(pos[0], { add: pos.slice(1), replace: typeof flags.replace === 'string' ? flags.replace.split(',') : [], rest: flags.rest === true })
@@ -445,6 +454,8 @@ async function main(): Promise<number> {
       if (r.written.length === 0) console.log('もう新しくなっています')
       return 0
     }
+    case 'browser':
+      return browserCommand(pos, flags)
     default:
       console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | beside | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0

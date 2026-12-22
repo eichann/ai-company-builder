@@ -5,7 +5,8 @@ confirm — written in TLA+ (`PlanLife.tla`), with the rules it must keep. A sec
 `StepsLife.tla`, is the **several-writes design** (generalization PR 1, below: "StepsLife"), kept as the
 model of the safe pattern. A third, `FramesLife.tla`, is **writes within frames** (redesign step ⑤a, below:
 "FramesLife"): free operation where only an upper bound per write target is known. A fourth, `LedgerLife.tla`, is
-**the write ledger across requests** (below: "LedgerLife"): a write in doubt holds its target for every later run. The checker
+**the write ledger across requests** (below: "LedgerLife"): a write in doubt holds its target for every later run. A fifth,
+`PressLife.tla`, is **a write the person sends** (below: "PressLife"): one press permits that very write once. The checker
 [tla-ts](https://www.npmjs.com/package/tla-ts) explores **every** reachable state and checks the
 rules in each. It catches what example-based tests miss: interleavings of two PCs, late network
 answers, crashes at any step, and clocks.
@@ -59,11 +60,11 @@ reachability rule, not a state formula: `reach.mjs` checks it on the checker's s
 
 ## What `check` verifies (numbers in `expected.txt`)
 
-1. Each real model (`model` lines: PlanLife, StepsLife, FramesLife, LedgerLife) keeps every INVARIANT and has no dead
+1. Each real model (`model` lines: PlanLife, StepsLife, FramesLife, LedgerLife, PressLife) keeps every INVARIANT and has no dead
    end; the rules checked are exactly `expected.txt`'s `rule <model>` lines (dropping one fails); a
    `CHECK_DEADLOCK` line is refused.
 2. Its distinct state count equals `states <model>` (today PlanLife **57,618**, StepsLife **28,320**,
-   FramesLife **264,492**, LedgerLife **214,447**): a guard against a checker that explores less than it should. **A ceiling**: the
+   FramesLife **264,492**, LedgerLife **214,447**, PressLife **3,620**): a guard against a checker that explores less than it should. **A ceiling**: the
    checker writes the whole state graph out as one string for `reach.mjs`, and a string cannot pass ~512 MB — about
    1,750 bytes a state, so roughly **290,000 states** (FramesLife's graph is 463 MB). A change that grows a model past
    that fails with `RangeError: Invalid string length`: narrow the model (as FramesLife's `RefusedOrNot`) rather than
@@ -334,6 +335,37 @@ other targets and other accounts (they never meet the ledger's key), the start's
 the card (it only asks the person earlier than the permit's refusal would), more than one write per run and the operator
 (FramesLife), real durations.
 
+## PressLife: a write the person sends (design ahead of code)
+
+A `browser.yaml` write target with `confirm: person` (browser design 12-22 §2) is never sent on the operator's word: the
+window holds the page's write, the app registers it with the server as a **confirmation** (its id and fingerprint — the
+method, address and body the window holds), the person sees that confirmation on ACB's card and presses ［申請する］ in
+their own session (the press names the card's confirmation id; the AI's pass cannot call it), and the server permits a
+write once against the latest pressed confirmation of the same fingerprint, using it up in the same transaction. A
+confirmation waits at most 10 minutes by the server's clock (owner decision D2); registering again is a new confirmation
+(the earlier one goes) that the person presses again. The AI stop is final for the run. `PressLife.tla` is a separate
+model of only that, on one frame with one unit per press. The app is not trusted with permits: it registers and asks at
+any moment, with any fingerprint. It is trusted to send the very request its permit names — the server cannot see the
+bytes — which the accepted limit `LimitPressAppSendsOther` keeps visible (it fails P9).
+
+Rules: **P1 `P1_NoPermitWithoutPress`**, **P2 `P2_OnePermitPerPress`** (a confirmation is used up by its permit),
+**P3 `P3_NoPermitAfterTenMinutes`**, **P4 `P4_TheWritePressed`** (the permitted write has the pressed fingerprint: a changed
+page asks again), **P5 `P5_OnlyThePersonPresses`** (who pressed is a ghost variable the server cannot see; a permit against
+the AI's press fails it), **P6 `P6_NothingAfterStop`**, **P8 `P8_OnlyTheCurrentCard`** (a replaced card's press is never
+used), **P9 `P9_SentIsPermitted`**, R7. Variants, one guard removed each: `BrokenPressNoPressCheck` → P1,
+`BrokenPressNotUsedUp` → P2, `BrokenPressNoExpiry` → P3 (it races the expiry), `BrokenPressNoFingerprint` → P4,
+`BrokenPressByAi` → P5, `BrokenPressAfterStop` → P6 (the run's end is guarded twice — the permit's check and the end
+retiring every confirmation — so only the stop has a variant), `BrokenPressReplacedCard` → P8 (both of its guards removed:
+the registration retiring the earlier confirmation, and the permit taking only the latest). 3,620 states.
+
+Decided here: the fingerprint is the write's identity — a pressed confirmation not used yet may permit a later held write
+with the same fingerprint (still one send per press: P2).
+
+Left out (FramesLife's, and the code's tests to come): the permit's own 5 s and a send after the run's end (FramesLife's
+`BrokenFramesUsedAfterEnd`), units beyond one per press, one in flight, unknown and the ledger, the run's promise (a
+confirmation target carries only fields the card explains: `browserConfirmUnexplained`), the causes only the server sees
+(FramesLife's `closed`), real durations, the dialog (folded into the press).
+
 ## Drift: the model is copied by hand
 
 Nothing compares the model with the code mechanically: change the code and the model stays as it
@@ -363,6 +395,7 @@ was. What keeps them together:
 | `StepsLife.tla` / `StepsLife.cfg` | The several-writes design (generalization PR 1), the same way |
 | `FramesLife.tla` / `FramesLife.cfg` | Writes within frames (redesign step ⑤a), the same way |
 | `LedgerLife.tla` / `LedgerLife.cfg` | The write ledger across requests, the same way |
+| `PressLife.tla` / `PressLife.cfg` | A write the person sends (`confirm: person`), the same way |
 | `reach.mjs` | R7 on the state graph |
 | `expected.txt` | Rules, state count, each variant's expected result |
 | `broken/`, `limits/`, `holes/`, `proposals/` | The variants |
