@@ -92,6 +92,23 @@ export interface JobOccurrenceDeps {
    * server makes it and before a PC run starts (`eventCondition` with `absentToo`). Absent → never stopped.
    */
   tasksStopFor?: (companyId: string, userId: string, jobId: string) => boolean
+  /**
+   * Schema 7 (きっかけ ③a): make the job's record as its responsible person — the record engine's own create, as they could
+   * make it themselves now, with this run (its id in the ledger, so the row is never an event) — or say it was not made.
+   * Called inside the occurrence's transaction. Absent → never made.
+   */
+  recordForRun?: (companyId: string, made: RecordForRun) => { ok: true; recordId: string } | { ok: false }
+}
+
+/** What a schema 7 occurrence makes (きっかけ ③a): `id` from the occurrence, so a second try never makes a second one. */
+export interface RecordForRun {
+  userId: string
+  type: string
+  folder: string
+  title: string
+  due: string | null
+  id: string
+  runId: string
 }
 
 /** Company time `YYYY-MM-DDTHH:MM` in `timeZone` → the UTC instant (ISO). Two passes settle a zone's offset. */
@@ -106,7 +123,7 @@ export function companyTimeToUtc(local: string, timeZone: string): string {
 }
 
 class TaskNotCreated extends Error {
-  constructor() { super('task not created'); this.name = 'TaskNotCreated' }
+  constructor(readonly code: 'TASK_NOT_CREATED' | 'RECORD_NOT_CREATED' = 'TASK_NOT_CREATED') { super('task not created'); this.name = 'TaskNotCreated' }
 }
 
 /** The stored definition, or null for a shape this build does not know (jobs.md "Shapes this build does not know"): never run. */
@@ -390,6 +407,32 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     }
   }
 
+  /** The server's run of an occurrence, opened (claimed by the server) with its one operation `key` in progress. */
+  function openServerRun(handle: CompanyData, occ: JobOccurrenceRow, userId: string, runId: string, key: string, fingerprint: string, at: string): void {
+    const runs = handle.aiRuns
+    runs.insert(startRun<AiRunRow>({
+      id: runId, subject: { kind: 'occurrence' as const, id: occ.id }, step: JOB_SERVER_STEP, userId,
+      conversationId: null, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at,
+    }, { deviceId: 'server', expiresAt: null }, at))
+    runs.appendEvent({ runId, event: 'claimed', generation: 1, stateAfter: 'running', code: null, at })
+    runs.insertOperation({
+      runId, key, fingerprint, kind: 'record-create', state: 'in_progress', generation: 1,
+      refKind: null, refId: null, status: null, reconciledBy: null, createdAt: at, updatedAt: at,
+    })
+  }
+
+  /** The record it made recorded under `key`, the run finished and the occurrence done (throws if either moved meanwhile). */
+  function closeServerRun(handle: CompanyData, occ: JobOccurrenceRow, runId: string, key: string, recordId: string, at: string): 'done' {
+    const runs = handle.aiRuns
+    runs.updateOperation(runId, key, ['in_progress'], { state: 'done', refKind: 'record', refId: recordId }, at)
+    const run = runs.byId(runId)
+    const done = run ? nextRun(run, { kind: 'server_done', at }) : null
+    if (!done?.ok || !runs.update(done.move)) throw new Error('run changed')
+    runs.appendEvent({ runId, event: 'finished', generation: 1, stateAfter: 'done', code: 'DONE', at })
+    if (!handle.jobs.moveOccurrence(occ.id, ['due'], 'done', { runId, outcomeCode: null }, at)) throw new Error('occurrence changed')
+    return 'done'
+  }
+
   /**
    * Run one `due` occurrence (placement `e`) exactly once. The state it ended in, or null when it was
    * not `due` (another runner took it, or it is not the server's).
@@ -443,34 +486,32 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
         }
         // 「使う記録」 (F20): the responsible person turned やること off and the job is not required — skipped, no occurrence
         // notice (an event job's chain stops once and is told, as for an absence: they choose the next watched やること).
-        if (deps.tasksStopFor?.(companyId, definition.actingUser, job.id)) return end('skipped', 'RECORD_SWITCH_OFF', null, job, acting)
+        if (definition.run.operation === 'create_task' && deps.tasksStopFor?.(companyId, definition.actingUser, job.id)) return end('skipped', 'RECORD_SWITCH_OFF', null, job, acting)
         // Absent that day (D5): nobody runs it for them.
         const day = dayOf(occ)
         if (handle.tasks.absencesFrom(day).some(a => a.userId === definition.actingUser && a.from <= day && day <= a.until)) {
           return end('skipped', 'OWNER_ABSENT', 'job_skipped', job, acting)
         }
         const runId = ids.newId()
+        if (definition.run.operation === 'create_record') {
+          const run = definition.run
+          const due = run.dueBusinessDays === null ? null : run.dueBusinessDays === 0 ? day : addBusinessDays(day, run.dueBusinessDays, deps.holidaysOf(companyId))
+          openServerRun(handle, occ, definition.actingUser, runId, 'create_record', `${job.id}:${version.version}:${version.fingerprint}`, at)
+          const made = deps.recordForRun?.(companyId, {
+            userId: definition.actingUser, type: run.type, folder: run.folder, title: run.title, due, id: occurrenceRecordId(run.type, occ.id), runId,
+          })
+          // Rolled back whole (no run, no key, no record), then marked for a person below.
+          if (!made?.ok) throw new TaskNotCreated('RECORD_NOT_CREATED')
+          return closeServerRun(handle, occ, runId, 'create_record', made.recordId, at)
+        }
         const input = taskInput(companyId, occ, definition, runId) as ServiceCreateInput
         const refused = deps.writer.check(companyId, input)
         if (refused) return end('needs_person', refused.reason === 'records-off' ? 'RECORDS_OFF' : 'TASK_NOT_CREATED', 'job_failed', job, acting)
         // The run: opened and closed here, with its events and the operation by its key.
-        const runs = handle.aiRuns
-        const started = startRun<AiRunRow>({
-          id: runId, subject: { kind: 'occurrence' as const, id: occ.id }, step: JOB_SERVER_STEP, userId: definition.actingUser,
-          conversationId: null, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at,
-        }, { deviceId: 'server', expiresAt: null }, at)
-        runs.insert(started)
-        const run = started.after
-        runs.appendEvent({ runId, event: 'claimed', generation: 1, stateAfter: 'running', code: null, at })
-        const key = 'create_task'
-        runs.insertOperation({
-          runId, key, fingerprint: `${job.id}:${version.version}:${version.fingerprint}`, kind: 'record-create', state: 'in_progress', generation: 1,
-          refKind: null, refId: null, status: null, reconciledBy: null, createdAt: at, updatedAt: at,
-        })
+        openServerRun(handle, occ, definition.actingUser, runId, 'create_task', `${job.id}:${version.version}:${version.fingerprint}`, at)
         const made = deps.writer.create(companyId, input)
         // Rolled back whole: no run, no key, no やること; the occurrence is then marked below.
         if (!made.ok) throw new TaskNotCreated()
-        runs.updateOperation(runId, key, ['in_progress'], { state: 'done', refKind: 'record', refId: made.record.id }, at)
         // An event job that follows what it made (stage 4a): this やること is the record it watches next — set here, by the
         // server, in the same transaction (a duplicate, a tag or an edit of anything never moves it). Either way a chain
         // that had stopped on this record goes on (it ran after 「もう一度」).
@@ -479,11 +520,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
           if (isRecordTrigger(definition.trigger) && definition.trigger.followMadeTask) handle.jobs.moveWatch(job.id, occ.eventRecordId, made.record.id, at, occ.watchGeneration ?? null)
           else handle.jobs.clearChainStop(job.id, occ.eventRecordId, occ.watchGeneration ?? null)
         }
-        const done = nextRun(run, { kind: 'server_done', at })
-        if (!done.ok || !runs.update(done.move)) throw new Error('run changed')
-        runs.appendEvent({ runId, event: 'finished', generation: 1, stateAfter: 'done', code: 'DONE', at })
-        if (!handle.jobs.moveOccurrence(occ.id, ['due'], 'done', { runId, outcomeCode: null }, at)) throw new Error('occurrence changed')
-        return 'done'
+        return closeServerRun(handle, occ, runId, 'create_task', made.record.id, at)
       })
     } catch (error) {
       if (!(error instanceof TaskNotCreated)) {
@@ -491,12 +528,13 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
         log('job-runner', 'occurrence failed', { company: logId(companyId), error: logErrorName(error) })
         return null
       }
+      const code = error.code
       outcome = transactions.run(() => {
         const occ = handle.jobs.occurrence(occurrenceId)
-        if (!occ || !handle.jobs.moveOccurrence(occ.id, ['due'], 'needs_person', { outcomeCode: 'TASK_NOT_CREATED' }, clock.now())) return null
+        if (!occ || !handle.jobs.moveOccurrence(occ.id, ['due'], 'needs_person', { outcomeCode: code }, clock.now())) return null
         notice(companyId, handle, 'job_failed', occ, handle.jobs.find(occ.jobId), handle.jobs.version(occ.jobId, occ.jobVersion)?.actingUserId ?? null, told)
         // Its やること was not made: the chain stops there too (owner decision ①; Codex review of #700).
-        if (occ.eventRecordId && ownsWatch(handle, occ)) events.chainStopped(handle, occ.jobId, 'TASK_NOT_CREATED', occ.eventRecordId, told)
+        if (occ.eventRecordId && ownsWatch(handle, occ)) events.chainStopped(handle, occ.jobId, code, occ.eventRecordId, told)
         return 'needs_person' as const
       })
     }

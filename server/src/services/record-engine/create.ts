@@ -284,8 +284,12 @@ export function creating(ctx: EngineContext) {
      * `chosen.id` (a plugin screen's declared create, services/operations): the record's id, derived from the screen's
      * own request id so that the same request again finds this record instead of making a second one. An id already
      * taken makes nothing (`ID_TAKEN`): the write's transaction refuses it.
+     *
+     * `chosen.run` (a scheduled job's run on the server, schema 7 — never from a body): the record is made as the person
+     * `member` is, by no press of theirs: the ledger keeps the run (`runId`, so it is never an event) and says so, and none of
+     * what only a person's own press may do is done (a private まとまり's own folder).
      */
-    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string; run?: { id: string; note: string } }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { records, reader } = opened
@@ -349,7 +353,7 @@ export function creating(ctx: EngineContext) {
         // private folder — exactly that folder, by someone who may manage it (owner/admin, the
         // department's manager: who may create a private folder there). Anything else stays refused.
         const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
-        const ownPrivate = (f: string) => actor.kind === 'human' && implementsInterface(def, 'bundle')
+        const ownPrivate = (f: string) => actor.kind === 'human' && !chosen?.run && implementsInterface(def, 'bundle')
           && scopes.some(s => s.repoId !== null && pathKey(s.path) === pathKey(f))
           && (FULL_ACCESS_ROLES.has(member.role) || deps.managedFolders(member.companyId, member.userId).some(d => isSameOrAncestorPath(d, f) && pathKey(d) !== pathKey(f)))
         const f = placeFolder(member, def.name, b.folder, reader, ownPrivate)
@@ -609,8 +613,8 @@ export function creating(ctx: EngineContext) {
       ]
       const entry: LedgerEntry = {
         recordId: id, version: 1, action: 'create', fromState: null, toState: initial, actorId: member.userId, actorKind: actor.kind,
-        actorSource: actor.source ?? null, at, note: '', changes, attachments: [], decision: null, isDecision: false,
-        typeVersion: def.version, reversesVersion: null, ...provenance(actor),
+        actorSource: actor.source ?? null, at, note: chosen?.run?.note ?? '', changes, attachments: [], decision: null, isDecision: false,
+        typeVersion: def.version, reversesVersion: null, ...provenance(actor), ...(chosen?.run ? { runId: chosen.run.id } : {}),
         // Made from a plugin's screen (its declared create, services/operations): the ledger names the plugin, as for an action.
         ...(actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
       }

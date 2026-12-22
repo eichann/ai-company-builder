@@ -507,6 +507,21 @@ export function createPluginService(deps: PluginServiceDeps) {
       return ok({ folders: mappingFolders(companyId, pluginId, install.mappingVersion), types: pkg?.manifest.types ?? [], onShelf: pkg !== undefined })
     },
 
+    /**
+     * Whether `type` is a business plugin's that runs now (きっかけ ③a, a scheduled job making its record): installed and on,
+     * the very package the company chose, declaring the type, not stopped by the operator (the last list read: this is asked
+     * inside a write's transaction, where nothing awaits). Its types stay registered when a plugin is turned off, so a type
+     * being there says nothing.
+     */
+    typeRunning(companyId: string, type: string): boolean {
+      const pluginId = this.typeOwner(companyId, type)
+      const install = pluginId === null ? null : companyData.forCompany(companyId).plugins.install(pluginId)
+      if (!install?.enabled || !isBusinessInstall(companyId, install)) return false
+      const found = shelf.find(companyId, install.pluginId, install.version)
+      if (!found || found.fingerprint !== install.fingerprint || !found.pkg.manifest.types.includes(type)) return false
+      return !shelf.stoppedNow(install.pluginId, install.version)
+    },
+
     /** The installed business plugin a type is of, on or off; null when none on the shelf declares it. One type has one owner. */
     typeOwner(companyId: string, type: string): string | null {
       return companyData.forCompany(companyId).plugins.installs().find(i => {

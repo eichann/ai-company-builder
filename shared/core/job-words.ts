@@ -86,9 +86,11 @@ export function jobPausedText(trigger: JobTrigger | null): string {
 }
 
 /** What runs, in one sentence (a cloud job's Skill is run by the responsible person's cloud runner, not their PC). */
-export function jobRunText(run: JobRun, placement?: JobDefinition['placement']): string {
+export function jobRunText(run: JobRun, placement?: JobDefinition['placement'], typeLabel?: string | null): string {
   if (run.kind === 'operation') {
     const due = run.dueBusinessDays === null ? '期限なし' : run.dueBusinessDays === 0 ? '期限はその日' : `期限は${run.dueBusinessDays}営業日後`
+    // Schema 7: a business plugin's record, called by its type's label (never its name); 「記録」 when the caller has none.
+    if (run.operation === 'create_record') return `「${run.folder}」に、責任者が担当の${typeLabel || '記録'}「${run.title}」を作ります（${due}）。AI は使いません`
     return `責任者に、やること「${run.title}」を作ります（${due}）。AI は使いません`
   }
   const p = run.procedure
@@ -273,6 +275,7 @@ const OUTCOME_WORDS: Record<string, string> = {
   SET_WATCH_NOT_OPENED: 'この定期の仕事の条件が、いまのサーバーで使える組み合わせではなくなったため、動かしませんでした',
   SET_WATCH_MEETING_CHANGED: 'きっかけのやることにつながる会議が変わったため、この回は見送りました',
   RECORD_SWITCH_OFF: '責任者が「使う記録」でやることをオフにしていたため見送りました（会社が必須にした仕事はオフでも動きます）',
+  RECORD_NOT_CREATED: '記録を作れませんでした。責任者がその部署にその記録を作れるか、業務プラグインが止まっていないかを確かめてください',
 }
 
 /**

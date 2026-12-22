@@ -23,6 +23,7 @@ import { canonicalJson } from './fixed-content'
 import { isValidFolderName, isValidSkillName } from './names'
 import { PLUGIN_STEP_TOOLS } from './plugin-flow-declaration'
 import { deliverableFolderProblem } from './plugin-step-runs'
+import { ONTOLOGY_NAME_RE, type TypeDefinition } from './record-types'
 import { RECORD_ID_RE } from './records'
 
 /**
@@ -37,7 +38,7 @@ import { RECORD_ID_RE } from './records'
  * that announced it reads that schema (`JOB_SCHEMAS_HEADER`): the screens announce what they can show (`ADMIN_JOB_SCHEMAS` /
  * `APP_JOB_SCHEMAS`), never this list.
  */
-export const JOB_SCHEMAS = [1, 2, 3, 4, 5, 6] as const
+export const JOB_SCHEMAS = [1, 2, 3, 4, 5, 6, 7] as const
 export type JobSchema = typeof JOB_SCHEMAS[number]
 /** The schema of a job a member proposed (jobs.md "Member proposals"): schema 1's content plus `origin`. */
 export const JOB_PROPOSAL_SCHEMA = 4
@@ -54,6 +55,13 @@ export const JOB_SET_WATCH_SCHEMA = 5
  * schema never runs in the cloud (its placement stays what it was: `a` is the member's PC).
  */
 export const JOB_CLOUD_SCHEMA = 6
+/**
+ * Schema 7 (きっかけ ③a, design memo 「決まった日に記録を作る」 12-22): at a time of day the server, with no AI, makes one record of
+ * a business plugin's type (`run.operation: 'create_record'`) in a department, as the responsible person — only what they could
+ * make themselves then, the record's assignee being them. A step that starts in the record's first state picks it up the usual
+ * way. Its only shape: the server's operation, a time of day, no check, `grant.creates` exactly that type.
+ */
+export const JOB_CREATE_RECORD_SCHEMA = 7
 /**
  * Whose subscription a cloud run uses (part of what the responsible person consents to): `member` — their own (ACB never
  * collects or sees its login; the runner holds it). When it runs out, the run waits for it to come back: it never moves to a
@@ -361,6 +369,8 @@ export function departmentSkillPath(pin: { place: string; skill: string }): stri
  */
 export type JobRun =
   | { kind: 'operation'; operation: 'create_task'; title: string; dueBusinessDays: number | null }
+  /** Schema 7 only: a record of `type` (a business plugin's) titled `title`, in the department `folder`. */
+  | { kind: 'operation'; operation: 'create_record'; type: string; folder: string; title: string; dueBusinessDays: number | null }
   | { kind: 'procedure'; procedure: JobProcedure }
 
 /**
@@ -715,8 +725,22 @@ function parseSkillPin(p: Obj, where: string, problems: string[]): JobSkillPin |
   return problems.length > start ? null : { place: p.place as string, skill: p.skill as string, fingerprint: p.fingerprint as string }
 }
 
-function parseRun(v: unknown, problems: string[]): JobRun | null {
+function parseRun(v: unknown, schema: unknown, problems: string[]): JobRun | null {
   if (!isObj(v)) { problems.push('run.BAD'); return null }
+  // Schema 7's operation, and only schema 7's: a record of a business plugin's type in a department.
+  if (schema === JOB_CREATE_RECORD_SCHEMA) {
+    if (v.kind !== 'operation' || v.operation !== 'create_record') { problems.push('run.CREATE_RECORD_ONLY'); return null }
+    if (!keysExactly(v, ['kind', 'operation', 'type', 'folder', 'title', 'dueBusinessDays'], 'run', problems)) return null
+    const start = problems.length
+    if (typeof v.type !== 'string' || !ONTOLOGY_NAME_RE.test(v.type) || v.type === 'task') problems.push('run.type.BAD')
+    if (jobPathProblem(v.folder) !== null || !isValidFolderName(v.folder as string)) problems.push('run.folder.BAD')
+    const title = typeof v.title === 'string' ? v.title.normalize('NFC').trim() : ''
+    // eslint-disable-next-line no-control-regex
+    if (title.length === 0 || title.length > JOB_TASK_TITLE_MAX || /[\u0000-\u001f\u007f]/.test(title) || title !== v.title) problems.push('run.title.BAD')
+    if (!(v.dueBusinessDays === null || isInt(v.dueBusinessDays, 0, 20))) problems.push('run.dueBusinessDays.BAD')
+    if (problems.length > start) return null
+    return { kind: 'operation', operation: 'create_record', type: v.type as string, folder: v.folder as string, title, dueBusinessDays: v.dueBusinessDays as number | null }
+  }
   if (v.kind === 'operation') {
     if (!keysExactly(v, ['kind', 'operation', 'title', 'dueBusinessDays'], 'run', problems)) return null
     const start = problems.length
@@ -839,7 +863,7 @@ function parseReadSkills(v: unknown, problems: string[]): JobSkillPin[] | null {
   return pins
 }
 
-function parseGrant(v: unknown, problems: string[]): JobGrant | null {
+function parseGrant(v: unknown, schema: unknown, problems: string[]): JobGrant | null {
   // `deliverTo` is optional (absent = none): a definition without it is exactly what it was before.
   const grantKeys = ['tools', 'creates', 'routes', 'reads', 'writes', 'outbound', 'limits', ...(isObj(v) && Object.prototype.hasOwnProperty.call(v, 'deliverTo') ? ['deliverTo'] : [])]
   if (!isObj(v) || !keysExactly(v, grantKeys, 'grant', problems)) {
@@ -849,7 +873,10 @@ function parseGrant(v: unknown, problems: string[]): JobGrant | null {
   const start = problems.length
   const tools = uniqueStrings(v.tools, s => JOB_GRANT_TOOLS.includes(s), JOB_GRANT_TOOLS.length)
   if (!tools) problems.push('grant.tools.BAD')
-  const creates = uniqueStrings(v.creates, s => JOB_CREATABLE_TYPES.includes(s), JOB_CREATABLE_TYPES.length)
+  // Schema 7 creates one business plugin's type (checked against its run below); every other schema a やること only.
+  const creates = schema === JOB_CREATE_RECORD_SCHEMA
+    ? uniqueStrings(v.creates, s => ONTOLOGY_NAME_RE.test(s) && s !== 'task', 1)
+    : uniqueStrings(v.creates, s => JOB_CREATABLE_TYPES.includes(s), JOB_CREATABLE_TYPES.length)
   if (!creates) problems.push('grant.creates.BAD')
   const routes = uniqueStrings(v.routes, s => (AI_ROUTES as readonly string[]).includes(s), MAX_ROUTES)
   if (!routes) problems.push('grant.routes.BAD')
@@ -926,10 +953,10 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   if (typeof input.actingUser !== 'string' || !USER_ID_RE.test(input.actingUser)) problems.push('actingUser.BAD')
   const trigger = parseTrigger(input.trigger, input.schema, problems)
   const check = parseCheck(input.check, problems)
-  const run = parseRun(input.run, problems)
+  const run = parseRun(input.run, input.schema, problems)
   if (!(JOB_PLACEMENTS as readonly unknown[]).includes(input.placement)) problems.push('placement.BAD')
   const missed = parseMissed(input.missed, problems)
-  const grant = parseGrant(input.grant, problems)
+  const grant = parseGrant(input.grant, input.schema, problems)
   if (problems.length > 0 || !trigger || !check || !run || !missed || !grant) return { ok: false, problems: problems.length ? problems : ['BAD'] }
   const placement = input.placement as JobPlacement
   // What runs where: a server operation on the server, a procedure on the PC — or, in schema 6 only, in the cloud.
@@ -944,7 +971,11 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   if (run.kind === 'operation' && (grant.tools.length > 0 || grant.routes.length > 0 || grant.reads.paths.length > 0 || check.kind !== 'none')) {
     problems.push('grant.OPERATION_TAKES_NO_AI_POWERS')
   }
-  if (run.kind === 'operation' && !grant.creates.includes('task')) problems.push('grant.creates.OPERATION_NEEDS_TASK')
+  if (run.kind === 'operation' && run.operation === 'create_task' && !grant.creates.includes('task')) problems.push('grant.creates.OPERATION_NEEDS_TASK')
+  // Schema 7: exactly its record's type, made by the server at a time of day.
+  if (run.kind === 'operation' && run.operation === 'create_record' && (grant.creates.length !== 1 || grant.creates[0] !== run.type)) problems.push('grant.creates.CREATE_RECORD_ITS_TYPE')
+  if (input.schema === JOB_CREATE_RECORD_SCHEMA && !isTimeTrigger(trigger)) problems.push('trigger.CREATE_RECORD_TIME_ONLY')
+  if (input.schema === JOB_CREATE_RECORD_SCHEMA && grant.deliverTo) problems.push('grant.deliverTo.CREATE_RECORD_NONE')
   // The AI creates through its record tools.
   if (run.kind === 'procedure' && grant.creates.length > 0 && !grant.tools.includes('records')) problems.push('grant.creates.NEEDS_RECORDS')
   if (check.kind === 'new_files' && !grant.reads.paths.includes(check.path)) problems.push('check.path.NOT_IN_READS')
@@ -1241,6 +1272,8 @@ export function jobDefinitionPaths(definition: JobDefinition): string[] {
   const paths = [...definition.grant.reads.paths]
   if (definition.check.kind === 'new_files') paths.push(definition.check.path)
   if (definition.grant.writes.area === 'deliverable') paths.push(definition.grant.writes.place)
+  // Schema 7: the department its record is made in — the responsible person must read it.
+  if (definition.run.kind === 'operation' && definition.run.operation === 'create_record') paths.push(definition.run.folder)
   // A set watch's department Skills (schema 5): the one it runs and the ones it reads — the responsible person must read each.
   if (definition.run.kind === 'procedure' && definition.run.procedure.source === 'department_skill') paths.push(departmentSkillPath(definition.run.procedure))
   for (const pin of definition.grant.reads.skills ?? []) paths.push(departmentSkillPath(pin))
@@ -1302,6 +1335,8 @@ export const JOB_OUTCOME_CODES = [
   // 「使う記録」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
   // company did not mark the job as required (record-switches.ts `automaticWorkAnswer`).
   'RECORD_SWITCH_OFF',
+  // Schema 7 (きっかけ ③a): its record was not made — what the responsible person could make there now did not allow it.
+  'RECORD_NOT_CREATED',
 ] as const
 export type JobOutcomeCode = typeof JOB_OUTCOME_CODES[number]
 
@@ -1469,4 +1504,19 @@ export function parseJobRunResult(v: unknown): JobRunResult | null {
   if (v.summary !== undefined && v.summary !== null && (typeof v.summary !== 'string' || v.summary.length > JOB_TASK_SUMMARY_MAX)) return null
   const summary = typeof v.summary === 'string' && v.summary.trim() !== '' ? v.summary.normalize('NFC') : null
   return { title, summary }
+}
+
+/**
+ * Whether a schema 7 job's record can be made of this type as the job says (きっかけ ③a): its assignee is a person a create
+ * may name (the responsible person: else no step's turn ever comes, as nobody is its assignee), and its due a date a create
+ * may give when the job sets one. A problem code, or null. The type being a running business plugin's is the server's.
+ */
+export function jobRecordTypeProblem(def: Pick<TypeDefinition, 'fields'>, run: { dueBusinessDays: number | null }): string | null {
+  const givable = (name: string, kind: string) => {
+    const f = Object.prototype.hasOwnProperty.call(def.fields, name) ? def.fields[name] : undefined
+    return !!f && f.kind === kind && f.source === 'server' && !f.onCreate && !f.money
+  }
+  if (!givable('assignee', 'person')) return 'run.type.NO_ASSIGNEE'
+  if (run.dueBusinessDays !== null && !givable('due', 'date')) return 'run.type.NO_DUE'
+  return null
 }
