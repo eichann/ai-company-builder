@@ -850,6 +850,9 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/plugins/:pluginId/package/:version', w => ({ path: `${C(w)}/plugins/no-such-plugin/package/0.1.0` }), [404, 404, 404, 404, 404, 401]),
   // Business roles (plan C3, plugin-roles.md): the company's assignment is owner/admin; a まとまり's override
   // also its department's manager (the plugin and the まとまり are looked up first: 404 for everyone here).
+  r('GET /api/companies/:companyId/plugins/:pluginId/step-jobs', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs` }), [404, 404, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs/morning`, body: { userId: 'u' } }), [404, 404, 403, 403, 404, 401]),
+  r('DELETE /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs/morning` }), [404, 404, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/plugins/:pluginId/roles', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles` }), [404, 404, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/plugins/:pluginId/money-batches', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches` }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches/amount`, body: {} }), [404, 404, 403, 403, 404, 401]),
@@ -1185,6 +1188,9 @@ const CROSS: CrossRow[] = [
   // lane B ▲
   // lane C ▼
   x('GET /api/companies/:companyId/plugins/:pluginId/package/:version', (w, id) => ({ path: `${C(w)}/plugins/${id}/package/0.1.0` }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/step-jobs', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs` }), w => w.other.plugin, 'no-such-plugin'),
+  x('PUT /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs/morning`, body: { userId: 'u' } }), w => w.other.plugin, 'no-such-plugin'),
+  x('DELETE /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs/morning` }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/plugins/:pluginId/roles', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles` }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/plugins/:pluginId/money-batches', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches` }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches/amount`, body: { thresholdYen: 1000, window: 'day' } }), w => w.other.plugin, 'no-such-plugin'),

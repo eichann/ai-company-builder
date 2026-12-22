@@ -1238,6 +1238,63 @@ export function createJobService(deps: JobServiceDeps) {
       return acting !== null && readsAll(companyData.forCompany(companyId), acting, definition)
     },
 
+    /**
+     * A job the server makes itself (a business plugin's step started by `when:`, schema 7: services/jobs/step-jobs.ts),
+     * written and approved in one step by the owner / admin `by` who chose its responsible person — never through
+     * `create` / `update`, which refuse schema 7. `jobId` null makes the job; else a new version is added only when the
+     * definition differs from the newest one (the same one changes nothing, so a run going on is never stopped by it). A
+     * version whose consent differs from what the responsible person accepted asks them to accept again, as an approval does.
+     */
+    saveServerMade(companyId: string, by: string, jobId: string | null, definition: JobDefinition): Outcome<{ jobId: string; changed: boolean }> {
+      const handle = companyData.forCompany(companyId)
+      const canonical = jobDefinitionCanonical(definition)
+      let told: { userId: string } | null = null
+      const result = transactions.run((): Outcome<{ jobId: string; changed: boolean }> => {
+        const rights = withinRights(handle, definition)
+        if (!rights.ok) return rights
+        const at = clock.now()
+        let id = jobId
+        let row: JobVersionRow
+        if (id === null) {
+          id = newJobId(ids.newId().replace(/-/g, '').toLowerCase())
+          row = versionRow(id, 1, definition, canonical, by, at)
+          handle.jobs.create({
+            id, name: definition.name, state: 'draft', actingUserId: definition.actingUser, latestVersion: 1, approvedVersion: null,
+            approvedFingerprint: null, acceptedVersion: null, acceptedConsent: null, acceptedPlace: null, pausedReason: null, pausedBy: null, pausedAt: null,
+            createdBy: by, createdAt: at, updatedAt: at,
+          }, row)
+        } else {
+          const job = handle.jobs.find(id)
+          if (!job) return NOT_FOUND()
+          if (job.state === 'retired') return RETIRED()
+          const newest = handle.jobs.version(id, job.latestVersion)
+          if (newest && newest.fingerprint === sha256(canonical) && job.approvedVersion === newest.version) return ok({ jobId: id, changed: false })
+          row = versionRow(id, job.latestVersion + 1, definition, canonical, by, at)
+          handle.jobs.addVersion(row, at)
+        }
+        const job = handle.jobs.find(id) as JobRow
+        handle.jobs.approve(id, row.version, row.fingerprint, by, at, job.state === 'draft' ? 'active' : job.state)
+        if (row.consentFingerprint !== job.acceptedConsent) {
+          const inserted = handle.notifications.insert([{
+            id: ids.newId(), userId: row.actingUserId, kind: 'job_accept_needed', recordId: '', recordVersion: 0, action: '', actorId: by, actorKind: 'human',
+            dedupeKey: `job_accept_needed:${id}:${row.version}`, createdAt: at, readAt: null,
+          }]).length > 0
+          if (inserted) told = { userId: row.actingUserId }
+        }
+        return ok({ jobId: id, changed: true })
+      })
+      const t = told as { userId: string } | null
+      if (result.ok && t) { try { deps.noticesChanged?.(companyId, [t.userId]) } catch { /* their own check catches up */ } }
+      return result
+    },
+
+    /** Retire a job the server made (its step gone, or no one responsible any more): it never runs again. */
+    retireServerMade(companyId: string, by: string, jobId: string): void {
+      const handle = companyData.forCompany(companyId)
+      const job = handle.jobs.find(jobId)
+      if (job && job.state !== 'retired') handle.jobs.setState(jobId, 'retired', null, by, clock.now())
+    },
+
     /** The job's name and state now for a notice the member may read now (owner/admin only), or null. */
     noticeJob(member: Member, jobId: string): { name: string; state: JobRow['state'] } | null {
       if (!hasFullAccess(member.role) || !isJobId(jobId)) return null

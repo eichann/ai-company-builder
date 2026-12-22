@@ -23,14 +23,18 @@ import { companyMember, serviceBody } from './guards'
 import { answerNoStore } from './respond'
 
 export const pluginStepsRoute = new Hono()
-const { pluginSteps } = services
+const { pluginSteps, stepJobs } = services
 
 pluginStepsRoute.get('/plugins/:pluginId/step-skills', companyMember, (c) =>
   answerNoStore(c, pluginSteps.stepSkills(c.var.member, c.req.param('pluginId'))))
 
 // The role is checked before the body (a member's 403, not 400): the service reads its own input.
-pluginStepsRoute.put('/plugins/:pluginId/step-skills/:step', companyMember, serviceBody, async (c) =>
-  answerNoStore(c, await pluginSteps.setStepSkill(c.var.member, c.req.param('pluginId'), c.req.param('step'), c.var.body)))
+pluginStepsRoute.put('/plugins/:pluginId/step-skills/:step', companyMember, serviceBody, async (c) => {
+  const result = await pluginSteps.setStepSkill(c.var.member, c.req.param('pluginId'), c.req.param('step'), c.var.body)
+  // A step started by `when:` given a company Skill stops running until it is taken off (step-jobs.ts: not offered yet).
+  if (result.ok) stepJobs.refresh(c.var.member)
+  return answerNoStore(c, result)
+})
 
 pluginStepsRoute.put('/plugins/:pluginId/step-settings/:step', companyMember, serviceBody, (c) =>
   answerNoStore(c, pluginSteps.setStepSettings(c.var.member, c.req.param('pluginId'), c.req.param('step'), c.var.body)))

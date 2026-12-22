@@ -9,6 +9,8 @@
  *   GET  /plugins/:pluginId                    one plugin: install, mapping in force, versions, policies, history
  *   PUT  /plugins/:pluginId                    { version, keyId } install / choose version or key
  *   PUT  /plugins/:pluginId/enabled            { enabled } on / off
+ *   GET  /plugins/:pluginId/step-jobs          the steps started by `when:` and who runs each (owner / admin)
+ *   PUT  /plugins/:pluginId/step-jobs/:step    { userId } who runs it (they accept it); DELETE: nobody (its job retired)
  *   PUT  /plugins/:pluginId/read-scope         { departmentIds, userIds } who may read it through the relay
  *   PUT  /plugins/:pluginId/mapping            { text } a new mapping version
  *   GET  /plugins/:pluginId/audience           who sees its records (a business plugin; owner / admin)
@@ -59,7 +61,7 @@ import { answerNoStore, refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const pluginsRoute = new Hono()
-const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers, pluginMoneyBatches } = services
+const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers, pluginMoneyBatches, stepJobs } = services
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
 const HUMAN = { kind: 'human' } as const
 
@@ -84,17 +86,24 @@ pluginsRoute.get('/plugins/:pluginId', companyMember, async (c) => {
 pluginsRoute.put('/plugins/:pluginId', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   const result = await plugins.install(member, c.req.param('pluginId'), c.var.body)
-  // Another version changes what the members' apps keep (their agent policy, plan C2).
-  if (result.ok) agentPolicy.announce(member.companyId)
+  // Another version changes what the members' apps keep (their agent policy, plan C2), and the jobs of its timed steps.
+  if (result.ok) { agentPolicy.announce(member.companyId); stepJobs.refresh(member) }
   return answerNoStore(c, result)
 })
 
 pluginsRoute.put('/plugins/:pluginId/enabled', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   const result = await plugins.setEnabled(member, c.req.param('pluginId'), c.var.body)
-  if (result.ok) agentPolicy.announce(member.companyId)
+  if (result.ok) { agentPolicy.announce(member.companyId); stepJobs.refresh(member) }
   return answerNoStore(c, result)
 })
+
+// A step started by `when:` (owner / admin): who runs it (services/jobs/step-jobs.ts); the chosen person accepts it.
+pluginsRoute.get('/plugins/:pluginId/step-jobs', companyMember, async (c) => answerNoStore(c, stepJobs.list(c.var.member, c.req.param('pluginId'))))
+pluginsRoute.put('/plugins/:pluginId/step-jobs/:step', companyMember, serviceBody, async (c) => {
+  return answerNoStore(c, stepJobs.choose(c.var.member, c.req.param('pluginId'), c.req.param('step'), c.var.body))
+})
+pluginsRoute.delete('/plugins/:pluginId/step-jobs/:step', companyMember, async (c) => answerNoStore(c, stepJobs.clear(c.var.member, c.req.param('pluginId'), c.req.param('step'))))
 
 pluginsRoute.get('/plugins/:pluginId/roles', companyMember, async (c) => {
   const member = c.var.member
