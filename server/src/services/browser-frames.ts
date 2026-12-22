@@ -221,13 +221,22 @@ const pressRefOf = (v: unknown): { seq: number; fingerprint: string } | null => 
 const iso = (ms: number) => new Date(ms).toISOString()
 const ms = (s: string) => Date.parse(s)
 const RESULTS: readonly BrowserFrameWriteResult[] = ['done', 'not_sent', 'unknown', 'refused']
-/** A frame's promise fields as the frames table keeps them (`{ body?, bind? }`), or null when none were declared. */
+/**
+ * A frame's promise fields as the frames table keeps them (`{ body?, bind?, show?, button? }`), or null when none were
+ * declared. `show` and `button` (a `confirm: person` target's card) are kept beside them; a row written before has neither.
+ */
 const framePromiseColumn = (w: BrowserSkillWrite): string | null =>
-  (w.body || w.bind ? canonicalJson({ ...(w.body ? { body: [...w.body] } : {}), ...(w.bind ? { bind: { ...w.bind } } : {}) }) : null)
-/** A frame row as the promise reads it. */
-const promiseFrameOf = (f: { path: string; fields: string; promise: string | null }): BrowserPromiseFrame => {
-  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string> }
-  return { path: f.path, fields: JSON.parse(f.fields) as Record<string, string>, ...(p.body ? { body: p.body } : {}), ...(p.bind ? { bind: p.bind } : {}) }
+  (w.body || w.bind ? canonicalJson({
+    ...(w.body ? { body: [...w.body] } : {}), ...(w.bind ? { bind: { ...w.bind } } : {}),
+    ...(w.show ? { show: { ...w.show } } : {}), ...(w.button !== undefined ? { button: w.button } : {}), ...(w.money ? { money: [...w.money] } : {}),
+  }) : null)
+/** A frame row as the promise reads it (a `confirm: person` frame's `show` too: a field it cannot explain is refused). */
+const promiseFrameOf = (f: { path: string; fields: string; promise: string | null; confirm: 'person' | null }): BrowserPromiseFrame & { button?: string; money?: string[] } => {
+  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string>; show?: Record<string, string>; button?: string; money?: string[] }
+  return {
+    path: f.path, fields: JSON.parse(f.fields) as Record<string, string>, ...(p.body ? { body: p.body } : {}), ...(p.bind ? { bind: p.bind } : {}),
+    ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: p.show } : {}), ...(typeof p.button === 'string' ? { button: p.button } : {}), ...(Array.isArray(p.money) ? { money: p.money } : {}) } : {}),
+  }
 }
 const CONFIRM_ANSWERS: readonly BrowserFrameConfirmAnswer[] = ['done', 'not_done']
 
@@ -367,7 +376,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           fields: p.fields as Record<string, string>, max: f.max, used: f.used,
           left: usable ? f.max - f.used : 0,
           ...(p.body ? { body: [...p.body] } : {}), ...(p.bind ? { bind: { ...p.bind } } : {}),
-          ...(f.confirm === 'person' ? { confirm: 'person' as const } : {}),
+          ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: { ...p.show } } : {}), ...(p.button !== undefined ? { button: p.button } : {}), ...(p.money ? { money: [...p.money] } : {}) } : {}),
         }
       }),
       writes: (() => {
