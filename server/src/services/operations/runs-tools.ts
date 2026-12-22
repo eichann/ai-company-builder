@@ -21,7 +21,7 @@ export interface RunsDeps<Member extends Person = Person> {
     /** A person's start of a `start: person` step (services/plugins/plugin-steps.ts `startPerson`): readable, at its state; pins the work. */
     start(member: Member, recordId: string, pluginId: string, step: string): Promise<Outcome<PluginStepStartView>>
     /** The member's own consultations bound to `pluginId`'s steps on the record, newest first (`personRunsOn`). */
-    runsOn(member: Member, recordId: string, pluginId: string): Array<{ conversationId: string; step: string }>
+    runsOn(member: Member, recordId: string, pluginId: string, limit: number): Array<{ conversationId: string; step: string }>
   }
 }
 
@@ -46,7 +46,7 @@ export function createRunsTools<Member extends Person>(deps: RunsDeps<Member>, s
     read: {
       list(recordId) {
         if (!scope.inScope(recordId)) return refused()
-        return ok({ runs: deps.steps.runsOn(member, recordId, plugin.id).slice(0, RUNS_LISTED) })
+        return ok({ runs: deps.steps.runsOn(member, recordId, plugin.id, RUNS_LISTED) })
       },
     },
     'declared-action': {

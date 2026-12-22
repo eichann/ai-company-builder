@@ -1089,7 +1089,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // A plugin's person steps as runs its screen starts (lane C's steps, built below; called only after construction).
       steps: {
         start: (m, recordId, pluginId, step) => pluginsLane.pluginSteps.startPerson(m, recordId, pluginId, step),
-        runsOn: (m, recordId, pluginId) => pluginsLane.pluginSteps.personRunsOn(m, recordId, pluginId),
+        runsOn: (m, recordId, pluginId, limit) => pluginsLane.pluginSteps.personRunsOn(m, recordId, pluginId, limit),
       },
       // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
       works: {

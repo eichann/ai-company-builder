@@ -589,8 +589,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * The member's own consultations bound to `pluginId`'s steps on a record (the door's `runs.list`: a screen's runs),
      * newest first. Only their own: another member's consultation on the same record is never listed.
      */
-    personRunsOn(member: Member, recordId: string, pluginId: string): Array<{ conversationId: string; step: string }> {
-      return repo(member.companyId).consultationsOn(member.userId, recordId, pluginId, 50)
+    personRunsOn(member: Member, recordId: string, pluginId: string, limit: number): Array<{ conversationId: string; step: string }> {
+      return repo(member.companyId).consultationsOn(member.userId, recordId, pluginId, limit)
     },
 
     /**
