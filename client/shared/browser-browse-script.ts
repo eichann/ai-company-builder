@@ -26,6 +26,13 @@ import { BROWSER_BROWSE_LIMITS as L } from './browser-browse'
 /** The isolated world the window's scripts run in (one number, never the page's own world 0). */
 export const BROWSER_BROWSE_WORLD = 1207
 
+/**
+ * The words of a one-time-code field (a sign-in's second step) in its name, label or placeholder: the snapshot stops the
+ * operator on a page with a visible numeric field named so (`browserPageAsksSignIn`). Not a card's security code
+ * (セキュリティコード), an order's confirmation code without digits only, or an id that happens to contain 2fa.
+ */
+export const BROWSER_ONE_TIME_CODE_WORDS = /認証コード|確認コード|検証コード|ワンタイム|one[-_ ]?time[-_ ]?(?:code|pass)|(?<![a-z])otp(?![a-z])|verification[-_ ]?code|(?<![a-z0-9])(?:2fa|mfa|totp)(?![a-z0-9])/i
+
 export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const MAX_TEXT = ${L.pageText + 1}, MAX_EL = ${L.elements}, MAX_NAME = ${L.name}, MAX_OPTIONS = ${L.options}
   const MAX_CLICKABLE = ${L.clickables}, MAX_SCAN = ${L.clickableScan}, MAX_POOL = ${L.elementPool}, SCAN_TAIL = ${L.scanTail}
@@ -518,16 +525,20 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
   // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
   // A one-time-code field (a sign-in's second step): marked as one, or a short numeric field named or labelled as a code.
-  const OTP_WORD = /認証コード|確認コード|検証コード|ワンタイム|セキュリティコード|one[-_ ]?time|\\botp\\b|verification[-_ ]?code|2fa|mfa|totp/i
+  const OTP_WORD = ${BROWSER_ONE_TIME_CODE_WORDS}
   const oneTimeCode = root => {
-    if (root.querySelector('input[autocomplete~="one-time-code" i]')) return true
     for (const el of root.querySelectorAll('input')) {
+      // Visible only (a sign-in dialog kept hidden in every page is not a sign-in page).
+      if (el.getClientRects().length === 0) continue
+      if (/(^|\\s)one-time-code(\\s|$)/i.test(el.getAttribute('autocomplete') || '')) return true
       const type = (el.getAttribute('type') || 'text').toLowerCase()
-      if (!['text', 'tel', 'number', ''].includes(type)) continue
+      if (!['text', 'tel', 'number'].includes(type)) continue
       const max = Number(el.getAttribute('maxlength') || '0')
-      const numeric = (el.getAttribute('inputmode') || '').toLowerCase() === 'numeric' || type === 'number' || type === 'tel'
-      const words = [el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), ...(el.labels ? Array.from(el.labels, l => l.textContent) : [])].filter(Boolean).join(' ')
-      if (OTP_WORD.test(words) && (numeric || (max > 0 && max <= 10))) return true
+      const digits = /\\d|0-9/.test(el.getAttribute('pattern') || '')
+      const numeric = (el.getAttribute('inputmode') || '').toLowerCase() === 'numeric' || type === 'number' || type === 'tel' || (digits && max >= 4 && max <= 8)
+      // Its name, label and placeholder only (never a generated id).
+      const words = [el.getAttribute('name'), el.getAttribute('aria-label'), el.getAttribute('placeholder'), ...(el.labels ? Array.from(el.labels, l => l.textContent) : [])].filter(Boolean).join(' ')
+      if (numeric && OTP_WORD.test(words)) return true
     }
     return false
   }

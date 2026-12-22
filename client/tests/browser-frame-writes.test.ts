@@ -2017,7 +2017,8 @@ test('a Skill\'s account marker: a write is sent only while the site has the acc
   assert.equal(same.calls.includes('framePermit'), true)
   assert.equal(same.site.requests.length, 1)
   // Another account by the write, a page without the marker, a window that cannot read it: nothing is asked or sent.
-  for (const accounts of [['d-1', 'd-2'], [null, null], undefined]) {
+  // (The first reading missing and a later one present is never 'the same' either.)
+  for (const accounts of [['d-1', 'd-2'], [null, null], [null, 'd-1'], undefined]) {
     const w = await run(accounts)
     assert.equal(w.calls.includes('framePermit'), false, JSON.stringify(accounts))
     assert.equal(w.site.requests.length, 0)
