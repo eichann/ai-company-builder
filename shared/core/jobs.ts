@@ -184,6 +184,12 @@ export const JOB_SET_CHECK_KIND = 'matched_record'
  */
 export const JOB_SET_FIRST_READ_LOCK = 'set_first_read'
 /**
+ * The app's lock for a business plugin's step started by a meeting's minutes (2c, design memo 「when 2b」 §8-5): an app names it
+ * beside `plugin_step` only when it reads that kind of turn (the meeting and the record in its first message). An app that names
+ * only `plugin_step` (the timed steps of 0.9.0) is never listed or handed such a turn.
+ */
+export const JOB_STEP_EVENT_LOCK = 'plugin_step_event'
+/**
  * How long an event occurrence run by the PC waits for the responsible person's app by default (owner memo D6: one day;
  * `missed.expiresAfterMinutes`). The admin form's default (stage 4b-3); the parser keeps the range of every job.
  */

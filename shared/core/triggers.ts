@@ -123,7 +123,10 @@ export interface JobMissed { policy: 'latest_only' | 'skip'; expiresAfterMinutes
  * §1). One kind today, a time of day in the company's time (the same `JobTimeTrigger` a scheduled job holds); the events
  * (minutes read, a mail from the counterpart, an outside signal) are added beside it as their own kinds, never by changing it.
  */
-export type PluginStepWhen = { kind: 'time'; time: JobTimeTrigger }
+export type PluginStepWhen =
+  | { kind: 'time'; time: JobTimeTrigger }
+  /** 2c: a meeting's minutes first read, about the one open record of the plugin's type `about` it is linked to. */
+  | { kind: 'event'; event: JobStepEvent; about: string }
 
 /**
  * How long a step's time occurrence waits for the responsible person's PC by default (design §4, owner decision 2026-12-22):

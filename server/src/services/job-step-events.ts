@@ -11,7 +11,7 @@
  * - **Whether it may still act** (`stepEventCondition`): the responsible person still sees it, and the meeting is still linked
  *   to exactly that record and no other (§15-1: also when another one was added).
  */
-import { isStepEventTrigger, JOB_PLUGIN_STEP_SCHEMA, type JobDefinition, type JobOutcomeCode, type JobStepEventTrigger } from '../../shared/core/jobs'
+import { isStepEventTrigger, JOB_PLUGIN_STEP_SCHEMA, JOB_STEP_EVENT_LOCK, type JobDefinition, type JobOutcomeCode, type JobStepEventTrigger } from '../../shared/core/jobs'
 import { MEETING_TYPE } from '../../shared/core/minutes'
 import type { CompanyData } from '../ports/company-data'
 import type { JobOccurrenceRow } from '../ports/jobs'
@@ -23,6 +23,11 @@ export type StepEventDefinition = JobDefinition & { trigger: JobStepEventTrigger
 /** A business plugin's step started by an event (schema 7 with a `step_event` trigger). */
 export function isStepEventDefinition(d: JobDefinition | null | undefined): d is StepEventDefinition {
   return !!d && d.schema === JOB_PLUGIN_STEP_SCHEMA && d.run.kind === 'plugin_step' && isStepEventTrigger(d.trigger)
+}
+
+/** The lock an app must name to be listed or handed this job's turn (`JOB_STEP_EVENT_LOCK`), or null. */
+export function stepEventAppLock(definition: JobDefinition): string | null {
+  return isStepEventDefinition(definition) ? JOB_STEP_EVENT_LOCK : null
 }
 
 /**

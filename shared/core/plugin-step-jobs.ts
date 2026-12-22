@@ -59,7 +59,7 @@ export function triggeredStepJob(input: {
     schema: JOB_PLUGIN_STEP_SCHEMA,
     name: jobName(step.label),
     actingUser: input.actingUser,
-    trigger: step.when.time,
+    trigger: step.when.kind === 'time' ? step.when.time : { kind: 'step_event', event: step.when.event, about: step.when.about },
     check: { kind: JOB_STEP_CHECK_KIND },
     run: {
       kind: 'plugin_step', plugin: input.pluginId, step: input.stepName, procedure: input.procedure,
