@@ -9,6 +9,7 @@ import { createOperationsDoor, type AiWho } from '../../src/services/operations/
 import { operation, type AnyOperation } from '../../src/services/operations/operation'
 import type { Member } from '../../src/services/access'
 import type { SafeLog } from '../../src/lib/error-log'
+import { notInStep } from '../../src/services/not-in-step'
 
 const member = { companyId: 'c1', userId: 'u1', role: 'member' } as Member
 const who: AiWho = { kind: 'ai', agent: 'claude', conversationId: 'conv-1', runId: 'run-1' }
@@ -40,9 +41,9 @@ function world(opts: { gate?: boolean; now?: () => Member | null } = {}) {
     warn: (_t, what, fields) => { lines.push({ what, fields: { ...(fields ?? {}) } }) },
   }
   const deps = {
-    runAllowsRole: async (m: Member, runId: string | null, role: string, conversationId: string | null) => {
+    runRoleRefusal: async (m: Member, runId: string | null, role: string, conversationId: string | null) => {
       asked.push(`gate ${m.userId} ${runId} ${role} ${conversationId}`)
-      return opts.gate ?? true
+      return (opts.gate ?? true) ? null : notInStep()
     },
     works: {
       list: (m: Member) => { asked.push(`list ${m.role}`); return { ok: true, value: { works: [], as: m.role } } },

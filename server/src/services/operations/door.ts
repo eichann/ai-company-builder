@@ -38,14 +38,13 @@ import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hand
 import type { WorkSource } from '../../../shared/core/works'
 import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 import type { Member } from '../access'
-import { ok, type Outcome } from '../outcome'
+import { ok, type Outcome, type Refusal } from '../outcome'
 import type { PluginShelf } from '../plugins'
 import type { HandedFields } from './handed'
 import { createComputeLine } from './compute-line'
 import { createRecordsTools, type RecordsToolsDeps } from './records-tools'
 import type { ZodType } from 'zod'
 import { logCode, logId, safeLog, type SafeLog } from '../../lib/error-log'
-import { notInStep } from '../not-in-step'
 import { refused, unknownOp, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
@@ -63,10 +62,11 @@ export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
     followUp(member: Member, workId: string, body: unknown): Promise<Outcome<WorkView>>
   }
   /**
-   * The C4 gate (services/plugins/plugin-ai-tools.ts `allowsConnectorRole`): whether the member's AI may read with `role`
-   * now — always outside a run of a business plugin's step, inside one only when the step declares it.
+   * The C4 gate (services/plugins/plugin-ai-tools.ts `allowsConnectorRole`): null when the member's AI may read with `role`
+   * now — always outside a run of a business plugin's step, inside one only when the step declares it; else the gate's
+   * own refusal (`NOT_IN_STEP`).
    */
-  runAllowsRole(member: Member, runId: string | null, role: string, conversationId: string | null): Promise<boolean>
+  runRoleRefusal(member: Member, runId: string | null, role: string, conversationId: string | null): Promise<Refusal | null>
   /** Where the trace of the AI's calls goes (the server's log by default; never an argument or an answer). */
   log?: SafeLog
 }
@@ -226,7 +226,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
    */
   async function aiMay(caller: Extract<Caller, { surface: 'ai' }>, op: AnyOperation): Promise<Outcome<true>> {
     if (op.kind !== 'read' || !op.role) return refused()
-    return (await deps.runAllowsRole(caller.member, caller.who.runId, op.role, caller.who.conversationId)) ? ok(true) : notInStep()
+    return (await deps.runRoleRefusal(caller.member, caller.who.runId, op.role, caller.who.conversationId)) ?? ok(true)
   }
 
   /** The AI's call, traced once whatever its outcome: who, which AI and run, which operation — never its arguments or answer. */
