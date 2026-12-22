@@ -33,7 +33,8 @@ import type { HiddenFrom } from './record-switch-notices'
 import { isNotificationKind, JOB_OCCURRENCE_NOTIFICATION_KINDS, NOTIFICATION_DEFAULTS, NOTIFICATION_KINDS, NOTIFICATION_LIST_MAX, NUDGE_REFUSALS, RECORDLESS_NOTIFICATION_KINDS } from '../../shared/types/notifications'
 import type { NotificationItem, NotificationKind, NotificationList, NotificationSettings, NudgeResult } from '../../shared/types/notifications'
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
-import { jobOutcomeWords } from '../../shared/core/job-words'
+import { jobOutcomeWords, jobStopCauseText } from '../../shared/core/job-words'
+import { isJobStopCause } from '../../shared/core/jobs'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import { addDays, isBusinessDay, nextBusinessDay } from '../../shared/core/business-days'
@@ -88,7 +89,7 @@ export interface NotificationServiceDeps {
    * names is not theirs to read), the occurrence's slot and code — null when the member may not see the
    * job now. Absent → never shown. `state`: the occurrence's now (settled once it ran afterwards; absent → never settled).
    */
-  jobOccurrenceNoticeOf?: (member: Member, jobId: string, occurrenceId: string) => { name: string; dueSlot: string; outcomeCode: string | null; state?: string } | null
+  jobOccurrenceNoticeOf?: (member: Member, jobId: string, occurrenceId: string) => { name: string; dueSlot: string; outcomeCode: string | null; state?: string; actingUserId?: string | null } | null
   /** 「止まっています」 (`job_chain_stopped`, stage 4a ①): the job's name and the cause as the member may read it, while that stop stands; else null — also for anyone but the responsible person who does not read the stop's record now (D7 = A). */
   jobChainStoppedOf?: (member: Member, jobId: string, at: string) => { name: string; why: string } | null
   /** 「1日の上限を超えた」 (`job_day_limit`, 4b-4 PR2): the set watch's name while the member is its approved version's responsible person; else null. */
@@ -1246,12 +1247,19 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
         }
         if (jobOccurrenceKinds.has(r.kind)) {
-          const occ = occurrenceNotice(r) as { name: string; dueSlot: string; outcomeCode: string | null; state?: string }
-          // The reason it was written with (key `<kind>:<job>:<occurrence>:<retries>:<code>`, B PR 5b): a later
+          const occ = occurrenceNotice(r) as { name: string; dueSlot: string; outcomeCode: string | null; state?: string; actingUserId?: string | null }
+          // The reason it was written with (key `<kind>:<job>:<occurrence>:<retries>:<code>[:<cause>]`, B PR 5b): a later
           // 「もう一度」 clears the occurrence's own code. A key without one (written before) reads the occurrence's.
-          const written = (r.dedupeKey ?? '').split(':')[4]
+          const parts = (r.dedupeKey ?? '').split(':')
+          const written = parts[4]
           const outcomeCode = written && /^[A-Z_]{1,40}$/.test(written) ? written : occ.outcomeCode
-          return { id: r.id, kind: r.kind as NotificationKind, recordId: '', recordType: '', recordTitle: '', version: 0, text: jobOccurrenceText(r.kind, { ...occ, outcomeCode }), createdAt: r.createdAt, read, ...settledMark(r, { occurrenceState: occ.state ?? null }) }
+          // Why, as known when it was written (UX review 12/23): whose ACB, named to anyone else, 「あなたの」 to that person.
+          const cause = isJobStopCause(parts[5]) ? parts[5] : null
+          const acting = occ.actingUserId ?? null
+          const named = acting !== null && acting !== member.userId ? deps.accounts.byIds([acting]).get(acting) : undefined
+          const whose = acting === null ? null : acting === member.userId ? 'あなたの' : named ? `${named.name || named.email}さんの` : '責任者の'
+          const text = jobOccurrenceText(r.kind, { ...occ, outcomeCode }) + (cause && whose ? `。${jobStopCauseText(cause, whose)}` : '')
+          return { id: r.id, kind: r.kind as NotificationKind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read, ...settledMark(r, { occurrenceState: occ.state ?? null }) }
         }
         const rec = recs.get(r.recordId) as RecordRow
         const def = types.get(rec.type)?.definition

@@ -98,4 +98,6 @@ export interface AiRunRepository {
   appendEvent(e: AiRunEventRow): void
   /** The run's latest state change, if any. */
   lastEvent(runId: string): AiRunEventRow | null
+  /** The code of the run's latest state change that carried one of `codes` (a finish's or a hand-back's), or null. */
+  lastEventCode(runId: string, codes: readonly string[]): string | null
 }

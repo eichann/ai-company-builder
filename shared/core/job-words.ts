@@ -7,7 +7,7 @@
  * (server/tests/unit/core-purity.test.ts).
  */
 import { CLOUD_NIGHT, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER } from './cloud-run-limits'
-import { JOB_MINUTES_ROUTE, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
+import { JOB_MINUTES_ROUTE, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobStopCause, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
 
 /** A weekday as people say it (also the card's choices, UX 段3 #13). */
 export const JOB_WEEKDAY_WORDS: Record<JobWeekday, string> = { mon: '月曜', tue: '火曜', wed: '水曜', thu: '木曜', fri: '金曜', sat: '土曜', sun: '日曜' }
@@ -265,6 +265,7 @@ const OUTCOME_WORDS: Record<string, string> = {
   RUN_FAILED: 'AI がこの回を終えられなかったため、人が確かめる必要があります',
   TIME_LIMIT: '承認された時間を過ぎたため AI を止めました。人が確かめる必要があります',
   RESULT_UNKNOWN: '外への操作が済んだか分からないまま時間が来ました。人が確かめる必要があります',
+  STEP_UNAVAILABLE: '業務が止まっているか、手順が変わったため、始めませんでした。業務を動かすか、手順を確かめると次から動きます',
   PLACE_NOT_USABLE: '責任者が選んだ置き先が使えなくなっていました（使える期間が過ぎたか、消されました）。責任者が「受け取る」から選び直してください',
   EVENT_RECORD_GONE: 'きっかけの記録が見られなくなっていたため見送りました',
   EVENT_NOT_ASSIGNEE: 'きっかけの記録の担当が、責任者ではなくなっていたため見送りました',
@@ -532,5 +533,21 @@ export function setWatchJudgementText(report: { decision: string; confidence: nu
     case 'decline': return `AI はたたき台を作りませんでした${unsure}${updates}`
     case 'gate_failed': return 'AI が判断できなかったため、たたき台は作っていません'
     default: return 'このアプリでは表示できない判断です'
+  }
+}
+
+/**
+ * The sentence a stop's cause adds to its notice (`JOB_STOP_CAUSES`; words from the owner's list 「自動の仕事_画面の言葉の正」 §5):
+ * what was recorded, never a machine's guess said as fact (「PC が閉じていた」 is never said). `whose`: 「あなたの」 for the
+ * responsible person, 「佐藤さんの」 for anyone else.
+ */
+export function jobStopCauseText(cause: JobStopCause, whose: string): string {
+  switch (cause) {
+    case 'NO_APP_ACTIVITY': return `この時刻に${whose} ACB が動いていた記録がありません。`
+    case 'APP_NOT_TAKEN': return `この時刻に${whose} ACB は動いていましたが、この仕事を始めませんでした。ACB を新しくすると始められることがあります。`
+    case 'PROCEDURE_NOT_HERE': return `${whose} PC に、この仕事の手順がまだ届いていませんでした。`
+    case 'NOT_SYNCED': return `${whose} PC で、同期がまだ終わっていませんでした。`
+    case 'OFFLINE': return `${whose} ACB が、サーバーにつながっていませんでした。`
+    case 'CLOCK_NOT_TRUSTED': return `${whose} PC の時計がずれていたため、始めませんでした。`
   }
 }

@@ -9,7 +9,7 @@
  * - turns and claims of a timed step's occurrence only for an app naming `plugin_step`; the turn names the step;
  * - the run's routes: its tools' only; the gate: creates and actions the intersection, never a connector role or own-gate;
  * - the plugin off or stopped by the operator (read now): not listed, the claim refused, a call and a renew refused, nothing
- *   stored for it, and no occurrence made while it lasts; a stop list read too long ago or never (a restart) is a stop at
+ *   stored for it; while it lasts its slot is made held (`STEP_UNAVAILABLE`) and told once, not at each slot; a stop list read too long ago or never (a restart) is a stop at
  *   every one of those entrances, none of which reads it first;
  * - only the procedure text the person accepted runs (its fingerprint, live);
  * - a done finish ends the occurrence without a task of its own, even once the step may no longer run;
@@ -222,28 +222,36 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'task'").get(CO) as Json).n).toBe(0)
   })
 
-  it('makes no occurrence while the plugin is off, and makes the next once it is on', async () => {
+  it('while it may not run, its slot is made held and told once (not silent); the next is made once it may run again', async () => {
+    const told = () => (db.prepare("SELECT user_id, dedupe_key FROM notifications WHERE company_id = ? AND kind = 'job_failed' ORDER BY user_id").all(CO) as Json[])
+    // The plugin off: the slot is held with its reason, and its person and whoever chose them are told.
     vi.setSystemTime(nextMorning() + 24 * 3_600_000)
     await services.jobOccurrences.makeOccurrences(CO)
-    expect(occurrences(jobId)).toHaveLength(1)
+    expect(occurrences(jobId).filter(o => o.id !== occId)).toEqual([expect.objectContaining({ state: 'held', outcome_code: 'STEP_UNAVAILABLE' })])
+    expect(told().map(t => t.user_id)).toEqual(['sr-alice', 'sr-owner'])
+    expect(told()[0].dedupe_key).toContain(':STEP_UNAVAILABLE')
     expect((await call('sr-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: true })).status).toBe(200)
-    // On, but stopped by the operator in a list read too long ago (or never): the clock makes none, reading nothing first.
+    // On, but stopped by the operator in a list read too long ago (or never): held again, reading nothing first — and not
+    // told again while it stays so.
+    vi.setSystemTime(nextMorning() + 2 * 24 * 3_600_000)
     writeFileSync(join(shelfDir, 'stopped'), 'sample-sales\n')
     const aged = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + STOP_LIST_MAX_AGE_MS + 1_000)
     try {
       await services.jobOccurrences.makeOccurrences(CO)
-      expect(occurrences(jobId)).toHaveLength(1)
+      expect(occurrences(jobId).filter(o => o.state === 'held')).toHaveLength(2)
+      expect(told()).toHaveLength(2)
     } finally {
       aged.mockRestore()
       rmSync(join(shelfDir, 'stopped'))
       await services.pluginShelf.refreshStops()
     }
+    vi.setSystemTime(nextMorning() + 3 * 24 * 3_600_000)
     await services.jobOccurrences.makeOccurrences(CO)
-    expect(occurrences(jobId)).toHaveLength(2)
+    expect(occurrences(jobId).filter(o => o.state === 'due')).toHaveLength(1)
   })
 
   it('is never sent back by 「もう一度」: a second run could make again what the first made', async () => {
-    const other = occurrences(jobId).find(o => o.id !== occId)?.id
+    const other = occurrences(jobId).find(o => o.state === 'due')?.id
     db.prepare("UPDATE ai_job_occurrences SET state = 'expired' WHERE company_id = ? AND id = ?").run(CO, other)
     try {
       const listed = (await call('sr-owner', 'GET', `/jobs/${jobId}/occurrences`)).body.data.occurrences.find((o: Json) => o.id === other)
@@ -257,7 +265,7 @@ describe('a timed step runs on its person\'s PC within its step', () => {
   })
 
   it('runs only the procedure text the person accepted: another version that changed it stops the accepted one', async () => {
-    const pending = occurrences(jobId).find(o => o.id !== occId)?.id
+    const pending = occurrences(jobId).find(o => o.state === 'due')?.id
     expect((await call('sr-owner', 'PUT', '/plugins/sample-sales', { version: '0.2.0', keyId: null })).status).toBe(200)
     expect(await turnsNow()).toEqual([])
     const r = await call('sr-alice', 'POST', '/job-run-claims', { occurrenceId: pending, deviceId: 'device-sr-0003', conversationId: 'conv-sr-3', checks: ['plugin_step'] })

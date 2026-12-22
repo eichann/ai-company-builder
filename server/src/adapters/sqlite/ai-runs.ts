@@ -144,5 +144,11 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
         .get(companyId, runId) as { run_id: string; event: AiRunEventRow['event']; generation: number; state_after: AiRunEventRow['stateAfter']; code: string | null; at: string } | undefined
       return r ? { runId: r.run_id, event: r.event, generation: r.generation, stateAfter: r.state_after, code: r.code, at: r.at } : null
     },
+    lastEventCode(runId, codes) {
+      if (codes.length === 0) return null
+      const r = conn.prepare(`SELECT code FROM ai_run_events WHERE company_id = ? AND run_id = ? AND code IN (${codes.map(() => '?').join(', ')}) ORDER BY seq DESC LIMIT 1`)
+        .get(companyId, runId, ...codes) as { code: string } | undefined
+      return r ? r.code : null
+    },
   }
 }
