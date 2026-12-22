@@ -41,6 +41,7 @@
 import type { PluginPackage } from '../../../shared/core/plugins'
 import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../../shared/core/plugin-mapping'
 import { normalizeRepoPath } from '../../../shared/core/paths'
+import { stepRunNameProblems } from '../../../shared/core/plugin-step-runs'
 import { isYamlMap, parseYamlLite } from '../../../shared/core/yaml-lite'
 import type { PluginDetail, PluginListItem, PluginProblem } from '../../../shared/types/plugins'
 import type { PluginInstallRow, PluginInstallSeen, PluginHistoryRow } from '../../ports/plugins'
@@ -307,6 +308,11 @@ export function createPluginService(deps: PluginServiceDeps) {
         return refuse('conflict', 'この版は別のサービスにつなぐため、選べません', { code: 'SERVICE_CHANGED' })
       }
       if (manifest.role === 'business') {
+        // A step whose run name would not fit is refused here, by name, rather than left out later without a word.
+        const longSteps = stepRunNameProblems(manifest)
+        if (longSteps.length > 0) {
+          return refuse('bad-request', `この版は入れられません。${longSteps.join('、')}。プラグインを作った人に、手順の名前を短くしてもらってください`, { code: 'STEP_NAME_TOO_LONG' })
+        }
         const conflict = typeOwnerConflict(member.companyId, pluginId, found.pkg)
         if (conflict) return refuse('conflict', conflict, { code: 'TYPE_OWNED_ELSEWHERE' })
       }
