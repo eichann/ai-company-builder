@@ -161,9 +161,8 @@ describe('the outside-systems record writer never writes a file', () => {
     expect(pick, 'createExternalRecordWriter takes a Pick of RecordEngineDeps').not.toBeNull()
     const keys = [...pick![1].matchAll(/'([^']+)'/g)].map(m => m[1]).sort()
     // `files` (RecordFileWriter), `folderExists`, `hasCompanyFolder` are the engine's file side: never here.
-    // `typeRetirement` only answers whether a type is closed (a migration keeps it 「見るだけ」); `recordWritten` only tells
-    // a change's followers (a copy into a company spreadsheet), like `recordChanged`.
-    expect(keys).toEqual(['clock', 'companyData', 'ids', 'isMember', 'notify', 'recordChanged', 'recordWritten', 'roleOf', 'transactions', 'typeRetirement'])
+    // `typeRetirement` only answers whether a type is closed (a migration keeps it 「見るだけ」).
+    expect(keys).toEqual(['clock', 'companyData', 'ids', 'isMember', 'notify', 'recordChanged', 'roleOf', 'transactions', 'typeRetirement'])
   })
 
   it('imports nothing that reaches the file system, git or an adapter, however indirectly', () => {

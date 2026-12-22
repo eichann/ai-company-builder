@@ -1,6 +1,6 @@
 'use client'
 
-// 「定期の仕事」 (jobs.md "The screens", PR 4; owners and admins): the company's scheduled jobs — when each
+// 「自動の仕事」 (jobs.md "The screens", PR 4; owners and admins): the company's scheduled jobs — when each
 // runs, whether it would, its next and last occurrence — with 作る・直す・承認・止める and the company-wide
 // stop. The server decides every rule; the words come from shared/core/job-words.ts.
 import { useState } from 'react'
@@ -68,7 +68,7 @@ export function JobsPage() {
   if (role !== null && !isAdmin) {
     return (
       <div className="mx-auto w-full max-w-4xl">
-        <PageHeader title="定期の仕事" />
+        <PageHeader title="自動の仕事" />
         <p className="text-sm text-muted-foreground">このページはオーナーと管理者だけが使えます。</p>
       </div>
     )
@@ -90,7 +90,7 @@ export function JobsPage() {
     try {
       await jobsApi.setStopped(companyId, stopped)
       jobs.reload()
-      toast.success(stopped ? '定期の仕事をすべて止めました' : '定期の仕事を動かせるようにしました')
+      toast.success(stopped ? '自動の仕事をすべて止めました' : '自動の仕事を動かせるようにしました')
     } catch (err) {
       toast.error('できませんでした', { description: describeJobError(err) })
       throw err
@@ -101,22 +101,22 @@ export function JobsPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <PageHeader
-        title="定期の仕事"
+        title="自動の仕事"
         description={JOBS_INTRO}
         actions={
           <Button onClick={() => setEditing({ job: null })} disabled={!members.data}>
             <Plus />
-            定期の仕事を作る
+            自動の仕事を作る
           </Button>
         }
       />
       {jobs.data && (
-        <Card className="mb-6 flex flex-wrap items-center gap-3 px-5 py-4" aria-label="定期の仕事をすべて止める">
+        <Card className="mb-6 flex flex-wrap items-center gap-3 px-5 py-4" aria-label="自動の仕事をすべて止める">
           <div className="min-w-0 flex-1 text-sm">
             {jobs.data.stopped ? (
-              <Callout variant="paused" role="status">いま、この会社の定期の仕事はすべて止めています。止めていた間の回は、再開しても動きません。</Callout>
+              <Callout variant="paused" role="status">いま、この会社の自動の仕事はすべて止めています。止めていた間の回は、再開しても動きません。</Callout>
             ) : (
-              <p className="text-muted-foreground">困ったときは、この会社の定期の仕事をまとめて止められます。止めている間の回は、あとで再開しても動きません。</p>
+              <p className="text-muted-foreground">困ったときは、この会社の自動の仕事をまとめて止められます。止めている間の回は、あとで再開しても動きません。</p>
             )}
           </div>
           {jobs.data.stopped ? (
@@ -135,10 +135,10 @@ export function JobsPage() {
       ) : jobs.loading || !jobs.data ? (
         <ListSkeleton rows={3} />
       ) : list.length === 0 ? (
-        <EmptyState icon={ClockCounterClockwise} title="まだ定期の仕事がありません" description="「定期の仕事を作る」から、いつ・だれに・何を作るかを決めてください。" />
+        <EmptyState icon={ClockCounterClockwise} title="まだ自動の仕事がありません" description="「自動の仕事を作る」から、いつ・だれに・何を作るかを決めてください。" />
       ) : (
         <Card className="p-0">
-          <ul aria-label="定期の仕事" className="divide-y">
+          <ul aria-label="自動の仕事" className="divide-y">
             {list.map((job) => {
               const badge = jobBadge(job)
               const newerDraft = job.approvedVersion !== null && job.latestVersion > job.approvedVersion
@@ -176,9 +176,9 @@ export function JobsPage() {
                       {job.you?.mustAccept === true && (
                         <p role="status" className="text-sm">
                           {job.deliverTo
-                            ? 'あなたが責任者です。あなたのアプリの「設定」→「仕事」→「定期の仕事」で置き先を選んで受け取るまで動きません。'
+                            ? 'あなたが責任者です。あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で置き先を選んで受け取るまで動きません。'
                             : job.proposal
-                            ? 'あなたが出した案です。あなたのアプリの「設定」→「仕事」→「定期の仕事」で受け取るまで動きません。'
+                            ? 'あなたが出した案です。あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取るまで動きません。'
                             : 'あなたが責任者です。内容を確かめて「責任者として受け取る」を押すまで動きません。'}
                         </p>
                       )}
@@ -259,8 +259,8 @@ export function JobsPage() {
       <ConfirmDialog
         open={confirmStop}
         onOpenChange={setConfirmStop}
-        title="定期の仕事をすべて止めますか？"
-        description="この会社のすべての定期の仕事が動かなくなります。止めている間に来た回は、あとで動かせるようにしても動きません。"
+        title="自動の仕事をすべて止めますか？"
+        description="この会社のすべての自動の仕事が動かなくなります。止めている間に来た回は、あとで動かせるようにしても動きません。"
         confirmLabel="すべて止める"
         onConfirm={() => setStopped(true)}
       />

@@ -94,7 +94,6 @@ export const GUARD_REASON_LABELS: Record<GuardReason, string> = {
   'agent-config': 'AI の設定ファイル（管理者だけ）',
   'record-file': '記録のファイルの状態・id の書き換え',
   'deliverable-folder': '手順の成果物の置き場所の外への保存',
-  'not-kept': '個人用フォルダのファイルを、今の内容を残せずに書き換えること',
 }
 
 /** The AI sandbox's mark on a call (「AI の囲い」). */

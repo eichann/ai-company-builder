@@ -65,7 +65,6 @@ import { diskKey, isSameOrAncestorPath, lookalikeKey, pathKey } from '../../shar
 import { recordFileEditProblem } from '../../shared/core/records'
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { insideDeliverableAt } from '../../shared/core/plugin-step-runs'
-import { isPersonalFolderPath } from '../../shared/core/local-folders'
 import { managedShelfPath } from '../shared/skill-shelf'
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, type Dirent } from 'node:fs'
 import path from 'node:path'
@@ -120,14 +119,6 @@ export interface WriteGuard {
    * outside the company folder included, is refused. Absent: an ordinary consultation.
    */
   writeArea?: WriteArea
-  /**
-   * Keep a `.personal` file's current version before the AI changes it (features/backups/ai-write-keeper.ts): such a file
-   * is never synced, so without this an overwrite or an edit gone wrong could not be undone. Resolves true when kept or
-   * there was nothing to keep, false when it could not be kept (the write is then refused). Absent: nothing is kept.
-   */
-  keepBeforeWrite?: (absolutePath: string) => Promise<boolean>
-  /** The AI's write to that file ended: what is on disk now is its own draft (not kept again until someone else changes it). */
-  wroteFile?: (absolutePath: string) => void
   /**
    * A scheduled job's run (`jobs.md`): Claude Code's file reads (Read, Glob, Grep) only inside these company
    * paths — its grant's read paths — or its own write area, both as written and where they resolve on disk.
@@ -227,11 +218,11 @@ export const RUN_FOLDER_MARK = '.acb-job.json'
  * made for this run, `<place>/.personal/<folder>/<run>/` — null until it is made (nothing is written before). `readOutside`: the
  * one folder outside the company folder its file tools may read — the pinned Skills' copy the app made for this run.
  */
-export const RUN_FOLDER_FIRST_MESSAGE = 'この定期の仕事では、先に proposal_folder でこの実行だけのフォルダを作ってください。書けるのはそのフォルダの中だけです。'
+export const RUN_FOLDER_FIRST_MESSAGE = 'この自動の仕事では、先に proposal_folder でこの実行だけのフォルダを作ってください。書けるのはそのフォルダの中だけです。'
 
 /** The message the AI sees when a set watch's write lands outside its run folder. */
 export function runFolderMessage(place: string, folder: string, run: string): string {
-  return `この定期の仕事で AI がファイルを保存できるのは「${place}/.personal/${folder}/${run}/」の中だけです（この実行のフォルダ。ほかの提案書のフォルダは書き換えられません）。`
+  return `この自動の仕事で AI がファイルを保存できるのは「${place}/.personal/${folder}/${run}/」の中だけです（この実行のフォルダ。ほかの提案書のフォルダは書き換えられません）。`
 }
 
 /** A search pattern that names an agent folder (`.claude`, `.agents`) anywhere. */
@@ -279,11 +270,11 @@ function insideRunFolder(rel: string, place: string | null, folder: string, run:
 }
 
 /** The message the AI sees when a scheduled job that writes nothing tries to write. */
-export const NOWHERE_TO_WRITE_MESSAGE = 'この定期の仕事では、AI はファイルを保存できません。作ったものは、最後のやることの説明に書いてください。'
+export const NOWHERE_TO_WRITE_MESSAGE = 'この自動の仕事では、AI はファイルを保存できません。作ったものは、最後のやることの説明に書いてください。'
 
 /** The message the AI sees when a step's write lands outside its deliverable folder. */
 export function deliverableFolderMessage(folder: string, place?: string): string {
-  if (place !== undefined) return `この定期の仕事では、AI がファイルを保存できるのは「${place}/.personal/${folder}/」の中だけです（責任者だけのフォルダで、ほかの人には共有されません）。ほかの場所には保存できません。`
+  if (place !== undefined) return `この自動の仕事では、AI がファイルを保存できるのは「${place}/.personal/${folder}/」の中だけです（責任者だけのフォルダで、ほかの人には共有されません）。ほかの場所には保存できません。`
   return `この手順では、AI がファイルを保存できるのは「（部署のフォルダ）/.personal/${folder}/」の中だけです（あなただけのフォルダで、ほかの人には共有されません）。たとえば「営業部/.personal/${folder}/2026-11-06_相手の名前/」のように、その中に保存してください。ほかの場所には保存できません。`
 }
 
@@ -373,73 +364,6 @@ const FILE_TOOLS: Record<string, string> = {
   Edit: 'file_path',
   MultiEdit: 'file_path',
   NotebookEdit: 'notebook_path',
-}
-
-/** Inside a `.personal` folder at any depth (company-relative; shared/core/local-folders.ts, the one copy of that rule). */
-const inPersonalFolder = (rel: string): boolean => isPersonalFolderPath(rel)
-
-/**
- * The `.personal` files this call would change, absolute: a file tool's target (Write, Edit, MultiEdit, NotebookEdit),
- * or a shell redirect's (best effort, as the rest of this guard). Other shell writes (rm, mv, sed -i…) are not seen.
- */
-export function personalWriteTargets(guard: Pick<WriteGuard, 'root'>, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): string[] {
-  const key = FILE_TOOLS[toolName]
-  const command = toolInput?.command
-  // A shell command: its redirects, and every literal word that names something under `.personal` (rm, mv, cp, sed -i…
-  // name the file; one that does not exist keeps nothing). Not seen: a path built at run time, or one after a `cd`.
-  const targets: unknown[] = key ? [toolInput?.[key]] : toolName === 'Bash' && typeof command === 'string' ? [...bashWriteTargets(command), ...personalWords(command)] : []
-  const out: string[] = []
-  for (const target of targets) {
-    if (typeof target !== 'string' || target === '') continue
-    // As written, and where it resolves on disk (a folder link may lead into `.personal` under another name): the file
-    // kept is the one on disk.
-    const rel = repoRelativePath(guard.root, target, cwd)
-    const real = realRelativePath(guard.root, target, cwd)
-    if (!(rel !== null && inPersonalFolder(rel)) && !(real !== null && inPersonalFolder(real))) continue
-    const file = path.join(guard.root, ...(real ?? rel ?? '').split('/'))
-    if (!out.includes(file)) out.push(file)
-  }
-  return out
-}
-
-/** The words of a command that name a `.personal` path, quotes removed (`a/.personal/b.md`, `'x/.PERSONAL/y'`). */
-function personalWords(command: string): string[] {
-  const out: string[] = []
-  for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+)/g)) {
-    const word = m[1] ?? m[2] ?? m[3] ?? ''
-    if (isPersonalFolderPath(word)) out.push(word)
-  }
-  return out
-}
-
-/** After a call that may have changed `.personal` files: tell the keeper what is on disk now is the AI's. */
-export function notePersonalWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): void {
-  // A shell command's end proves nothing of who wrote what is there now (it may only read, or run while the member
-  // saves): its files are kept again before the next write.
-  if (!guard?.wroteFile || toolName === 'Bash') return
-  for (const file of personalWriteTargets(guard, toolName, toolInput, cwd)) {
-    try { guard.wroteFile(file) } catch { /* the next write keeps once more */ }
-  }
-}
-
-export function notKeptMessage(rel: string): string {
-  return `このファイル（${rel}）の今の内容を残せなかったため、書き換えていません。個人用フォルダ（.personal）のファイルはほかに写しがないので、今の内容を残してから書き換えます。PC の空き容量を確かめてから、もう一度ためしてください。`
-}
-
-/**
- * Before a call changes a `.personal` file: its current version kept (backup history, 「AI が書き換える前の内容」), or the
- * call refused. Run after the guards' own refusals, before the tool runs (a call the member then declines may leave one
- * copy more: harmless).
- */
-export async function keepBeforePersonalWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): Promise<GuardDecision> {
-  if (!guard?.keepBeforeWrite) return { deny: false }
-  for (const file of personalWriteTargets(guard, toolName, toolInput, cwd)) {
-    const kept = await guard.keepBeforeWrite(file).catch(() => false)
-    if (kept) continue
-    const rel = path.relative(guard.root, file).split(path.sep).join('/')
-    return { deny: true, path: rel, folder: rel.split('/').slice(0, -1).join('/'), message: notKeptMessage(rel), code: 'not-kept' }
-  }
-  return { deny: false }
 }
 
 /**
@@ -716,8 +640,8 @@ export function decideRecordEdit(
 /** The message the AI sees when a scheduled job's run reads outside its places. */
 export function readAreaMessage(places: readonly string[]): string {
   return places.length > 0
-    ? `この定期の仕事で読めるのは ${places.map(p => `「${p}」`).join('・')} の中だけです。Glob と Grep には、その中の path を必ず付けてください。`
-    : 'この定期の仕事では、ファイルを読めません。'
+    ? `この自動の仕事で読めるのは ${places.map(p => `「${p}」`).join('・')} の中だけです。Glob と Grep には、その中の path を必ず付けてください。`
+    : 'この自動の仕事では、ファイルを読めません。'
 }
 
 /** Read / Glob / Grep: the place a call reads (`path`, Read's `file_path`); Glob and Grep must name one. */

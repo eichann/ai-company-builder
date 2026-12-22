@@ -66,7 +66,7 @@ export const STEP_SKILL_MISSING = {
 } as const
 /** 4b-4 §3 ④: a set watch runs this Skill, so no business plugin step is set to run it (only one of them makes the proposal). */
 export const STEP_SKILL_TAKEN_BY_JOB = {
-  error: 'この Skill は定期の仕事が受け持っています。手順にこの Skill を使うには、その定期の仕事をやめてからにしてください', code: 'STEP_SKILL_TAKEN_BY_JOB',
+  error: 'この Skill は自動の仕事が受け持っています。手順にこの Skill を使うには、その自動の仕事をやめてからにしてください', code: 'STEP_SKILL_TAKEN_BY_JOB',
 } as const
 const NOT_AI_TURN = { error: 'この記録はいま AI の番ではありません', code: 'NOT_AI_TURN' } as const
 const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' } as const

@@ -405,7 +405,7 @@ const FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'tasks -> records/components/RecordRows.tsx': 'the task card\'s 「つながっているもの」 follows records and files with the record card\'s own rows (one look, record.open / file.open)',
   'tasks -> records/components/linkRows.tsx': 'the task card\'s 「つながっているもの」 rows are the record card\'s own (a record opens with record.open, a file with file.open; one look)',
   'settings -> absences/components/AbsenceSection.tsx': 'the settings panel shows 「不在と代わりの人」, owned by the absences feature (like the voice settings)',
-  'settings -> jobs/components/JobsSection.tsx': 'the settings panel shows 「定期の仕事」, owned by the jobs feature (like 「不在と代わりの人」)',
+  'settings -> jobs/components/JobsSection.tsx': 'the settings panel shows 「自動の仕事」, owned by the jobs feature (like 「不在と代わりの人」)',
   'tomari -> chat/components/AskProposalCard.tsx': 'the review\'s 「人に見てもらう…」 (とまり design N19, piece U5) draws the same 「頼む案」 card as the chat, carrying the document: one card, one press (records.md "Asking someone else from a card")',
   'chat -> voice/components/VoiceShortcutSettings.tsx': 'the chat\'s agent settings show the voice key with the other input settings',
   'chat -> voice/api.ts': 'the composer\'s microphone button (VoiceInputControl) records and transcribes through the voice ports',

@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs (定期の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): the definition a
+ * Scheduled jobs (自動の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): the definition a
  * job's version holds, one strict parser for it, and the ids of jobs and their occurrences.
  *
  * A definition is data an owner / admin picks from lists — never a cron string, an expression or a
@@ -43,7 +43,7 @@ export {
  * The definition shapes this build reads: `1` — a time of day (`JobTimeTrigger`); `2` (stage 4a of event-triggered
  * jobs) — a record's event (`JobRecordTrigger`), run by the server's operation; `3` (stage 4b-1, owner memo 「段4b 設計メモ」
  * D2) — a record's event run by the responsible person's PC AI (a procedure, placement `a`, the check
- * `source_record`); `4` (member proposals, owner memo 「AIへの相談から定期の仕事」 第4版 §10-3) — schema 1's content (a time of day,
+ * `source_record`); `4` (member proposals, owner memo 「AIへの相談から自動の仕事」 第4版 §10-3) — schema 1's content (a time of day,
  * a Skill run by the responsible person's PC AI) with the mark `origin: 'member_proposal'`: a job a member proposed from the AI
  * chat. Every version of such a job stays schema 4 and only the proposal entrance makes one (jobs.md "Member proposals"); `5` (4b-4 PR1, owner memo 「4b-4 商談から提案書」 第6版 §2-1) — the set
  * watch 「これから来る、条件に合うもの全部」 (`JobSetTrigger`): a combination of fixed words that must be one of
@@ -979,7 +979,7 @@ export const JOB_ACCEPT_SEPARATELY = '承認はできました。この仕事を
 /** What a screen says where a job's definition is of a shape it cannot show (the admin console, stage 4-0). */
 export const JOB_NEEDS_NEWER_SCREEN = 'この画面では編集できません。画面を新しくしてください'
 /** The same refusal to the desktop app (stage 4a): there the app must be updated, not a screen reloaded. */
-export const JOB_NEEDS_NEWER_APP = 'このアプリでは扱えない定期の仕事です。アプリを新しくしてください'
+export const JOB_NEEDS_NEWER_APP = 'このアプリでは扱えない自動の仕事です。アプリを新しくしてください'
 
 /**
  * A definition as an answer carried it, when this build knows its shape (the app and the admin console); else null. A set
@@ -1183,7 +1183,7 @@ export const JOB_ON_TIME_MS = 10 * 60_000
  * (`CLOCK_ACTOR`) — kind `external`, an `acb:` id, so the cause is `system` (`ledgerCause`), with the
  * run's id beside it.
  */
-export const JOB_ACTOR = Object.freeze({ id: 'acb:job', kind: 'external' as const, source: '定期の仕事' })
+export const JOB_ACTOR = Object.freeze({ id: 'acb:job', kind: 'external' as const, source: '自動の仕事' })
 
 /** The step name of a job's server run (`ai_runs.step`): the server's own operation (placement `e`). */
 export const JOB_SERVER_STEP = 'job-operation'

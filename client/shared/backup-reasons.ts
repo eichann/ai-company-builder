@@ -26,8 +26,6 @@ export const BACKUP_REASONS = [
   'skill_outputs',
   'skill_ask_replaced',
   'skill_ask_superseded',
-  /** A `.personal` file's version before the AI changed it (never synced, so this is its only other copy). */
-  'before_ai_edit',
   /** backup:list's answer for a backup without metadata (an older app's, or one cut off). */
   'unknown',
 ] as const
@@ -43,7 +41,6 @@ const LABELS: Record<BackupReason, string> = {
   editor_left_unsaved: '保存できないまま進んだときの、あなたの編集',
   before_restore: '復元の前の内容',
   before_revert: '「元に戻す」の前の内容',
-  before_ai_edit: 'AI が書き換える前の内容（個人用フォルダのファイル）',
   before_recovery: '同期が途中で止まっていた間の内容',
   nested_repo_overwrite: '共有していないフォルダに、ほかの人が同じ名前のファイルを共有したときのこのPCの版',
   large_file_overwrite: 'このPCだけに置いていた大きなファイル（ほかの人が同じ場所に共有したため）',

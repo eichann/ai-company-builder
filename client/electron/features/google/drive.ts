@@ -246,7 +246,7 @@ export interface LocalFileDeps {
 }
 
 const PRIVATE_REFUSAL = 'この場所のファイルは Google Drive に置けません（限られた人だけのフォルダの中です）。'
-const JOB_AREA_REFUSAL = 'この定期の仕事が Google Drive に置けるのは、この仕事の保存場所（.personal の中の決まったフォルダ）で作ったファイルだけです。'
+const JOB_AREA_REFUSAL = 'この自動の仕事が Google Drive に置けるのは、この仕事の保存場所（.personal の中の決まったフォルダ）で作ったファイルだけです。'
 
 /** The file to put, read once: the company folder only, PDF / HTML / Markdown / text / JSON, ≤ 10 MB. */
 export function readLocalFileForDrive(input: unknown, root: string, deps: LocalFileDeps): { bytes: Uint8Array; kind: DrivePutKind; name: string; privateSource: boolean } | { error: string } {

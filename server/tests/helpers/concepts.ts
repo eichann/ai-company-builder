@@ -70,7 +70,7 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'record-switches', label: '使う機能', area: 'records',
     definition: '記録の種類ごとの「使う・使わない」（会社・人）と、必須にした仕事。',
     tables: ['company_record_switches', 'member_record_switches', 'required_work'],
-    differsFrom: { works: '「必須にした仕事」は定期の仕事・手順を止めさせない印。任せた仕事とは別。' },
+    differsFrom: { works: '「必須にした仕事」は自動の仕事・手順を止めさせない印。任せた仕事とは別。' },
   },
   {
     id: 'skill-uses', label: '相談で使った Skill', area: 'records',
@@ -81,7 +81,7 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'approvals', label: '承認のお願い', area: 'approvals', ops: ['approvals'], tables: [],
     definition: '人が［承認］を押すまで外へ何も出さないお願い（記録の型 approval、表は records）。',
     differsFrom: {
-      jobs: '定期の仕事の版の「承認」と担当者の同意は設定の OK。メンバーが「承認」と読むのはこちらだけ。',
+      jobs: '自動の仕事の版の「承認」と担当者の同意は設定の OK。メンバーが「承認」と読むのはこちらだけ。',
       'plugin-operations': 'プラグインの操作の approved_by は、承認された後に実行した記録。',
     },
   },
@@ -101,10 +101,10 @@ export const CONCEPTS: readonly Concept[] = [
   },
   // ── 知らせ ──
   { id: 'notifications', label: '知らせ', area: 'notices', definition: 'メンバーへの知らせと、その受け取り方。', tables: ['notifications', 'notification_settings'] },
-  // ── 定期の仕事と AI の実行 ──
+  // ── 自動の仕事と AI の実行 ──
   {
     id: 'ai-runs', label: '実行（AIの番の実行）', area: 'jobs',
-    definition: 'AI が1回実行する単位。対象は記録の手順・定期の仕事の回・外の仕事・任せた仕事。預かり（世代）・二重防止・失敗の行き先。',
+    definition: 'AI が1回実行する単位。対象は記録の手順・自動の仕事の回・外の仕事・任せた仕事。預かり（世代）・二重防止・失敗の行き先。',
     tables: ['ai_runs', 'ai_run_operations', 'ai_run_events'],
     differsFrom: {
       works: '任せた仕事は頼みごと。その実行は ai_runs の対象 work（棚卸し 2-1）。lease_id は前の版が預かった仕事が終わるまでだけ残る。',
@@ -113,11 +113,11 @@ export const CONCEPTS: readonly Concept[] = [
     },
   },
   {
-    id: 'jobs', label: '定期の仕事と回', area: 'jobs',
+    id: 'jobs', label: '自動の仕事と回', area: 'jobs',
     definition: '決まった時刻（や出来事）で動く仕事の定義（版つき）と、その1回ぶん（回）。回の実行は ai_runs。',
     tables: ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_run_steps', 'ai_job_event_cursors', 'ai_job_event_gaps',
       'ai_job_meeting_reviews', 'ai_job_set_reports', 'ai_job_set_feedback', 'ai_job_candidates', 'ai_job_proposals', 'ai_job_settings', 'ai_job_plugin_steps'],
-    differsFrom: { works: '定期の仕事は決まった時に繰り返す。任せた仕事は1回きりの頼みごと。' },
+    differsFrom: { works: '自動の仕事は決まった時に繰り返す。任せた仕事は1回きりの頼みごと。' },
   },
   {
     id: 'cloud-deliveries', label: 'クラウドへの受け渡し', area: 'jobs',

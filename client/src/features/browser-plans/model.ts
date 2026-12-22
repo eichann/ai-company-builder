@@ -40,7 +40,7 @@ export const PLAN_WORDS = {
   stoppedHere: 'このパソコンの記録では、送る前に止めています（参考です。確かめた結果は、ご自身で押してください）。',
   run: '任せる',
   cancel: 'やめる',
-  openSite: '開いてログイン',
+  openSite: '開いてログインする',
   done: '済んでいた',
   notDone: 'されていなかった',
 } as const

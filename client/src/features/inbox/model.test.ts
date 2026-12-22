@@ -188,8 +188,8 @@ test('counts stop at 99+', () => {
   assert.equal(countText(100), '99+')
 })
 
-test('a returned proposal\'s notice shows its words and opens 「定期の仕事」; an arrived one opens nothing in the app', () => {
-  const returned = notice('job_proposal_returned', '', AFTER, false, { text: '出した定期の仕事の案「議事録まとめ」は差し戻されました（理由：先に話をしたい）' })
+test('a returned proposal\'s notice shows its words and opens 「自動の仕事」; an arrived one opens nothing in the app', () => {
+  const returned = notice('job_proposal_returned', '', AFTER, false, { text: '出した自動の仕事の案「議事録まとめ」は差し戻されました（理由：先に話をしたい）' })
   const arrived = notice('job_proposal', '')
   const v = inboxView(state([], [returned, arrived]))
   const row = (id: string) => v.news.find(i => i.key === `notice:${id}`)

@@ -236,7 +236,7 @@ export function listReadsSources(
  * members it names told (kind + version only). Whether that actor may do it
  * (an approver approving, the author sending) is the calling service's rule.
  */
-export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'featureOff'>) {
+export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'featureOff'>) {
   const { companyData } = deps
 
   /** Every person value can read a record at `place` (a private folder's name is never said). */
@@ -272,7 +272,6 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
   function tell(companyId: string, actorId: string, userIds: Array<LedgerValue | undefined>, change: RecordChange, quiet = false, alsoActor = false) {
     // Every reader hears that it changed (the app refetches); quiet: that signal only, no notice.
     try { deps.recordChanged?.(companyId, change.entry.recordId) } catch { /* the app's own check catches up */ }
-    try { deps.recordWritten?.(companyId, change) } catch { /* a follower's own failure is its own */ }
     if (quiet) return
     const to = [...new Set(userIds.filter((u): u is string => typeof u === 'string' && (alsoActor || u !== actorId)))]
     if (to.length > 0) { try { deps.notify(companyId, to, change) } catch { /* the app's own check catches up */ } }

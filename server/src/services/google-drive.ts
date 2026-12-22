@@ -362,7 +362,7 @@ const CONFIRMATIONS_KEPT_AFTER_MS = 7 * 24 * 60 * 60 * 1000
  */
 export const PUT_INTERRUPTED_AFTER_MS = 15 * 60_000
 /** A scheduled job's run found its folder pick gone (it renews with every put; 90 days without one end it). */
-const JOB_FOLDER_LAPSED = '責任者が選んだ置き先のフォルダが使えなくなっています（90日のあいだ何も置かれなかったか、選び直しが要ります）。この回では置けません。もう一度置こうとせず、置けなかったことを報告してください。責任者が「定期の仕事」の「置き先を選び直す」で選び直すと、次の回から置けます。'
+const JOB_FOLDER_LAPSED = '責任者が選んだ置き先のフォルダが使えなくなっています（90日のあいだ何も置かれなかったか、選び直しが要ります）。この回では置けません。もう一度置こうとせず、置けなかったことを報告してください。責任者が「自動の仕事」の「置き先を選び直す」で選び直すと、次の回から置けます。'
 /** No live view pick of this video for this member and Google account (google-drive.md "Viewing a video"). */
 const VIEW_NOT_PICKED = 'この動画は、まだ ACB で再生できるよう選ばれていません（最後に再生してから90日たったときも、選び直しが要ります）。資料の動画のところから、もう一度選んでください。'
 const VIEW_TICKET_BAD = 'purpose view needs mode files and exactly one Drive id in fileIds'
@@ -1371,7 +1371,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       }
       // A scheduled job's run: the one folder its responsible person chose, nothing else.
       if (scope && body.folderId !== scope.folderId) {
-        return refuse('forbidden', 'この定期の仕事が置けるのは、責任者が選んだフォルダだけです。', { code: 'DRIVE_FOLDER_NOT_GRANTED' })
+        return refuse('forbidden', 'この自動の仕事が置けるのは、責任者が選んだフォルダだけです。', { code: 'DRIVE_FOLDER_NOT_GRANTED' })
       }
 
       const h = handle(member.companyId)
@@ -1397,7 +1397,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         }
         // A job's run updates only what runs of the same job made (never a file of a consultation or another job).
         if (scope && (!target.runId || !scope.sameJob(target.runId))) {
-          return refuse('forbidden', 'この定期の仕事が上書きできるのは、この仕事が前に置いたファイルだけです。新しいファイルとして置いてください。', { code: 'DRIVE_FILE_NOT_THIS_JOB' })
+          return refuse('forbidden', 'この自動の仕事が上書きできるのは、この仕事が前に置いたファイルだけです。新しいファイルとして置いてください。', { code: 'DRIVE_FILE_NOT_THIS_JOB' })
         }
         // A file a decision or an attachment rests on keeps its revision: never overwritten (Drive may drop old revisions).
         if (h.records.driveFileFixed(updateFileId as string)) {

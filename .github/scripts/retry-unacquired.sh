@@ -26,9 +26,9 @@ set -euo pipefail
 MAX_ATTEMPTS=3
 NOT_ACQUIRED='was not acquired by Runner'
 # The ubuntu jobs that only report on other jobs, the macOS ones among them (ci.yml: test-client,
-# sync-harness, test-server, merge-gate; ci-mac.yml: mac-gate): each fails when a macOS job it waits for got no
+# sync-harness, merge-gate; ci-mac.yml: mac-gate): each fails when a macOS job it waits for got no
 # runner. Another job that really failed is not listed here, so it still stops the re-run.
-AGGREGATES='["Client tests (macOS)","Sync harness (macOS)","Merge gate (Linux)","Mac gate (macOS)","Server tests"]'
+AGGREGATES='["Client tests (macOS)","Sync harness (macOS)","Merge gate (Linux)","Mac gate (macOS)"]'
 
 if [ "$RUN_ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
   echo "Attempt $RUN_ATTEMPT: no more automatic re-runs."; exit 0

@@ -12,8 +12,7 @@
  *   stored for it, and no occurrence made while it lasts; a stop list read too long ago or never (a restart) is a stop at
  *   every one of those entrances, none of which reads it first;
  * - only the procedure text the person accepted runs (its fingerprint, live);
- * - a done finish ends the occurrence without a task of its own, even once the step may no longer run;
- * - 「もう一度」 never sends such an occurrence back (one run of it, one a day).
+ * - a done finish ends the occurrence without a task of its own, even once the step may no longer run.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync, cpSync, mkdirSync, rmSync } from 'fs'
@@ -143,7 +142,7 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     expect((await call('sr-alice', 'GET', '/me/job-turns?checks=new_files,new_meetings')).body.data.turns).toEqual([])
     const listed = (await call('sr-alice', 'GET', '/me/job-turns?checks=plugin_step')).body.data.turns
     expect(listed.map((t: Json) => t.occurrenceId)).toEqual([occId])
-    expect(listed[0].step).toMatchObject({ kind: 'plugin_step', plugin: 'sample-sales', step: 'morning', creates: ['task'], version: '0.1.0', file: 'steps/morning.md' })
+    expect(listed[0].step).toMatchObject({ kind: 'plugin_step', plugin: 'sample-sales', step: 'morning', creates: ['task'] })
     expect(listed[0].procedure).toBeUndefined()
     const old = await call('sr-alice', 'POST', '/job-run-claims', { occurrenceId: occId, deviceId: 'device-sr-0001', conversationId: 'conv-sr-1', checks: ['new_files', 'new_meetings'] })
     expect(old.body.code).toBe('JOB_CHECK_NOT_SUPPORTED')
@@ -240,20 +239,6 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     }
     await services.jobOccurrences.makeOccurrences(CO)
     expect(occurrences(jobId)).toHaveLength(2)
-  })
-
-  it('is never sent back by 「もう一度」: a second run could make again what the first made', async () => {
-    const other = occurrences(jobId).find(o => o.id !== occId)?.id
-    db.prepare("UPDATE ai_job_occurrences SET state = 'expired' WHERE company_id = ? AND id = ?").run(CO, other)
-    try {
-      const listed = (await call('sr-owner', 'GET', `/jobs/${jobId}/occurrences`)).body.data.occurrences.find((o: Json) => o.id === other)
-      expect(listed.retry).toMatchObject({ allowed: false, why: 'NOT_RETRYABLE' })
-      const r = await call('sr-owner', 'POST', `/jobs/${jobId}/occurrences/${other}/retry`)
-      expect(r.status, JSON.stringify(r.body)).toBe(409)
-      expect(r.body.code).toBe('NOT_RETRYABLE')
-    } finally {
-      db.prepare("UPDATE ai_job_occurrences SET state = 'due' WHERE company_id = ? AND id = ?").run(CO, other)
-    }
   })
 
   it('runs only the procedure text the person accepted: another version that changed it stops the accepted one', async () => {

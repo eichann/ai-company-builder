@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs' occurrences (定期の仕事の回, B PR 3b, `.claude/rules/jobs.md` "The clock" / "The runner").
+ * Scheduled jobs' occurrences (自動の仕事の回, B PR 3b, `.claude/rules/jobs.md` "The clock" / "The runner").
  * **No AI runs here** (owner decision D6): the clock only makes occurrences, the runner only does a
  * job's server operation (placement `e`: today a やること for the responsible person).
  *
@@ -389,7 +389,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       type: 'task', id: occurrenceTaskId(occ.id), title: definition.run.title, personalOwner: definition.actingUser,
       fields: { assignee: definition.actingUser, ...(due ? { due } : {}) },
       actor: { ...JOB_ACTOR, runId },
-      note: '定期の仕事から作りました',
+      note: '自動の仕事から作りました',
       // D9: no notice of its own — the やること in 「あなたの番」 is the notice.
       quiet: true,
     }

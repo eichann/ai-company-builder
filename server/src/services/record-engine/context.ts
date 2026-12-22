@@ -105,19 +105,8 @@ export function engineContext(deps: RecordEngineDeps) {
     try { deps.recordChanged?.(companyId, recordId) } catch { /* the app's own check catches up */ }
   }
 
-  /** A ledger entry was written: its followers hear it (`recordWritten`; never throws into the engine). */
-  function wrote(companyId: string, change: RecordChange) {
-    try { deps.recordWritten?.(companyId, change) } catch { /* a follower's own failure is its own */ }
-  }
-
-  /** An entry written that tells nobody: its readers' signal and its followers only (`tell` adds the notices). */
-  function quietly(companyId: string, change: RecordChange) {
-    changed(companyId, change.entry.recordId)
-    wrote(companyId, change)
-  }
-
   function tell(member: Member, userIds: Array<LedgerValue | undefined>, change: RecordChange) {
-    quietly(member.companyId, change)
+    changed(member.companyId, change.entry.recordId)
     // The member's own AI acting: the member did not do it, so they are told too — the notices
     // then keep only what someone else asked of them (`asked`, notifications.md); a person never hears their own act.
     const self = change.entry.actorKind === 'ai'
@@ -130,7 +119,7 @@ export function engineContext(deps: RecordEngineDeps) {
   /** The record as answered to the one acting: their reader decides what of a source they see (source-fields.ts); none = none of it. */
   const summaryOf = (records: RecordRepository, id: string, reader: RecordReader | null = null) => recordSummaries(records, records.byIds([id]), undefined, undefined, reader).get(id) as RecordSummary
 
-  return { deps, companyData, transactions, clock, open, fileOf, canRead, placeFolder, stateOf, historyLine, changed, wrote, quietly, tell, summaryOf, roles, useRoles, afterAction, useAfterAction }
+  return { deps, companyData, transactions, clock, open, fileOf, canRead, placeFolder, stateOf, historyLine, changed, tell, summaryOf, roles, useRoles, afterAction, useAfterAction }
 }
 
 export type EngineContext = ReturnType<typeof engineContext>

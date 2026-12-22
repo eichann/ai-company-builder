@@ -76,8 +76,6 @@ export const GUARD_REASONS = [
   'agent-config',
   // A business plugin step's write outside its deliverable folder (<department>/.personal/<folder>/, plugin-steps.md).
   'deliverable-folder',
-  // A write that would change a `.personal` file whose current version could not be kept first (never synced: no other copy).
-  'not-kept',
 ] as const
 export type GuardReason = typeof GUARD_REASONS[number]
 

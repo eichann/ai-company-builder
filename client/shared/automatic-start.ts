@@ -9,7 +9,7 @@
 /** The first line of an automatic 「AI の番」's first message (every built-in step and a business plugin's step). */
 export const AI_TURN_START_LINE = '（アプリが AI の番として自動で始めた相談です。私はいま画面を見ていません。）'
 /** The first line of a scheduled job's first message. */
-export const JOB_START_LINE = '（アプリが定期の仕事として自動で始めた相談です。私はいま画面を見ていません。）'
+export const JOB_START_LINE = '（アプリが自動の仕事として自動で始めた相談です。私はいま画面を見ていません。）'
 
 /** The words of the app's automatic start (only when the app sent it: `appSent`; a member typing them is the member's). */
 export function isAutomaticStartText(text: string): boolean {

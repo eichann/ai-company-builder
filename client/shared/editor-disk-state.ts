@@ -153,7 +153,7 @@ export const EDITOR_EDITS_REASONS: readonly EditorEditsReason[] = [EDITOR_EDITS_
  * that arrived or left them unsaved (［保存せずに進む］), a backup was restored over it, or 「元に戻す」 in the sync
  * preview undid it. Also the backup folder's suffix.
  */
-export type KeepCurrentReason = Extract<BackupReason, typeof EDITOR_OVERWRITE_REASON | EditorEditsReason | 'before_restore' | 'before_revert' | 'before_ai_edit'>
+export type KeepCurrentReason = Extract<BackupReason, typeof EDITOR_OVERWRITE_REASON | EditorEditsReason | 'before_restore' | 'before_revert'>
 
 export interface EditorOverwriteBackupMetadata {
   timestamp: string

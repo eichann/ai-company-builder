@@ -87,3 +87,26 @@ test('a decision not confirmed yet is 「決めたことの案」 on every scree
 test('the empty やること says what will come there in the inbox\'s words (「動かすもの」, never 「押すもの」; 20番-8)', () => {
   assert.equal(CALM.emptyTasks, 'まだやることはありません。ここに、あなたが動かすものが並びます')
 })
+
+// 「自動の仕事」画面の言葉の正 (2026-12-23) §1: one name for work the AI does on a trigger, and one set of site levels —
+// the names they replaced appear in no source a screen, a notice or the AI's words are made from (comments included, so
+// the old name does not creep back by copy).
+test('the retired automation names (定期の仕事, 時刻で動く手順, 入力・保存まで …) are gone from every source', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs')
+  const { join, relative } = await import('node:path')
+  const { RETIRED_AUTOMATION_NAMES } = await import('../shared/thing-words')
+  const root = join(import.meta.dirname, '..', '..')
+  const dirs = ['client/src', 'client/shared', 'client/electron', 'admin/src', 'shared', 'server/src', 'plugin-kit/src']
+  const found: string[] = []
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name)
+      if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== 'dist') walk(p); continue }
+      if (!/\.(ts|tsx|json)$/.test(e.name) || /\.test\.tsx?$/.test(e.name) || p.endsWith('thing-words.ts')) continue
+      const text = readFileSync(p, 'utf8')
+      for (const name of RETIRED_AUTOMATION_NAMES) if (text.includes(name)) found.push(`${relative(root, p)}: ${name}`)
+    }
+  }
+  for (const d of dirs) walk(join(root, d))
+  assert.deepEqual(found, [])
+})

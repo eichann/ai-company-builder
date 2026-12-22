@@ -291,7 +291,7 @@ export const LSTEP_MAP_READS = {
 /**
  * The page whose `lm-account-id` marker is read right before and right after a line's reads (1.0.4; the must-hold
  * `account`, §15 C5), with the old path's reader (`accountFromMeta`, unchanged). The site's start page: the very address
- * the app's window opens on every 「開いてログイン」 (browser-window.ts), so reading it changes nothing the member's own
+ * the app's window opens on every 「開いてログインする」 (browser-window.ts), so reading it changes nothing the member's own
  * opening does not; every page of the site carries the marker (design memo §34). A fixed path, no query. If the site
  * answers it with anything but a page (a redirect, an error), the account is unknown and no read counts — never a guess.
  */

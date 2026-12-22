@@ -41,7 +41,7 @@ const STALE = 'ほかの人が先に変えました。最新の状態を見て�
 const setsOf = (row: { memberSets?: readonly RecordSetSubject[] }): RecordSetSubject[] => (row.memberSets ?? []).map(s => ({ type: s.type, id: s.id }))
 
 export function sharing(ctx: EngineContext) {
-  const { deps, companyData, transactions, clock, open, canRead, placeFolder, stateOf, summaryOf, changed, wrote } = ctx
+  const { deps, companyData, transactions, clock, open, canRead, placeFolder, stateOf, summaryOf, changed } = ctx
 
   /** The record as the member reads it (else the answer for a record that does not exist). */
   function readable(member: Member, recordId: string) {
@@ -211,8 +211,6 @@ export function sharing(ctx: EngineContext) {
         throw err
       }
       changed(member.companyId, row.id)
-      // Who reads it changed: its followers hear it too (a copy in a company spreadsheet is cleared when it narrows).
-      wrote(member.companyId, { type: row.type, entry, fields: current.fields })
       const meetingId = def.links.meeting?.target === 'meeting' ? records.linksFrom([row.id]).find(l => l.name === 'meeting' && l.targetId)?.targetId ?? null : null
       const similar = meetingId ? similarInSlot(records, r => reader.record(r), { slot: { sourceId: meetingId, linkName: 'meeting', kind: row.type }, title: row.title, self: row.id }) : null
       return ok({ record: summaryOf(records, row.id, reader), entry, ...(similar ? { similar } : {}) })
@@ -286,8 +284,6 @@ export function sharing(ctx: EngineContext) {
         throw err
       }
       changed(member.companyId, row.id)
-      // Who reads it changed: its followers hear it too (a copy in a company spreadsheet is cleared when it narrows).
-      wrote(member.companyId, { type: row.type, entry, fields: current.fields })
       return ok({ record: summaryOf(records, row.id, recordReader(member, handle.scopes.listWithRules(), deps.concerned)), entry, added, addedSets })
     },
 
@@ -352,8 +348,6 @@ export function sharing(ctx: EngineContext) {
       })
       if (!written) return conflict(STALE, 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
-      // Who reads it changed: its followers hear it too (a copy in a company spreadsheet is cleared when it narrows).
-      wrote(member.companyId, { type: row.type, entry, fields: current.fields })
       const still = records.byIds([row.id]).find(r => recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(r))
       return ok({ record: still ? summaryOf(records, row.id, recordReader(member, handle.scopes.listWithRules(), deps.concerned)) : null, entry, removed: removed.users, removedSets: removed.sets })
     },
