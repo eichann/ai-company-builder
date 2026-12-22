@@ -499,6 +499,18 @@ export function sqliteJobRepository(conn: Database.Database, companyId: string, 
       const r = conn.prepare(`SELECT ${PROPOSAL_COLUMNS} FROM ai_job_proposals WHERE company_id = ? AND id = ?`).get(companyId, proposalId) as ProposalDbRow | undefined
       return r ? proposalOf(r) : null
     },
+    stepJob(pluginId, step) {
+      const r = conn.prepare('SELECT job_id FROM ai_job_plugin_steps WHERE company_id = ? AND plugin_id = ? AND step = ?').get(companyId, pluginId, step) as { job_id: string } | undefined
+      return r ? r.job_id : null
+    },
+    setStepJob(pluginId, step, jobId) {
+      conn.prepare(`INSERT INTO ai_job_plugin_steps (company_id, plugin_id, step, job_id) VALUES (?, ?, ?, ?)
+        ON CONFLICT (company_id, plugin_id, step) DO UPDATE SET job_id = excluded.job_id`).run(companyId, pluginId, step, jobId)
+    },
+    stepJobs() {
+      return (conn.prepare('SELECT plugin_id, step, job_id FROM ai_job_plugin_steps WHERE company_id = ? ORDER BY plugin_id, step').all(companyId) as Array<{ plugin_id: string; step: string; job_id: string }>)
+        .map(r => ({ pluginId: r.plugin_id, step: r.step, jobId: r.job_id }))
+    },
     proposalOfJob(jobId) {
       const r = conn.prepare(`SELECT ${PROPOSAL_COLUMNS} FROM ai_job_proposals WHERE company_id = ? AND job_id = ?`).get(companyId, jobId) as ProposalDbRow | undefined
       return r ? proposalOf(r) : null
