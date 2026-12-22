@@ -16,11 +16,16 @@
  */
 import {
   offeringOnly,
+  shownRulesOnly,
   shownUniqueOnly,
   BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, Member, Outcome, Refusal, World } from './world'
+
+/** A refusal passed on to a screen as the server passes it (records-tools.ts): rules and duplicates told only of the fields handed. */
+const shownOnly = <B extends { error: string; code?: string } & Record<string, unknown>>(ctx: { world: World }, body: B, type: string | null, shows: ((field: string) => boolean) | null) =>
+  shownUniqueOnly(shownRulesOnly(body, type !== null ? ctx.world.types.get(type)?.rules : undefined, shows), shows)
 
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
@@ -160,7 +165,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const fresh = recordOf(ctx, detail.record.id)
     if (!fresh) return refused()
     // A duplicate is told only of the fields the screen is handed, never naming the record already there.
-    if (!r.ok) return { ...r, body: shownUniqueOnly(r.body, showsOf(ctx.fieldsOf(fresh.record.type))) }
+    if (!r.ok) return { ...r, body: shownOnly(ctx, r.body, fresh.record.type, showsOf(ctx.fieldsOf(fresh.record.type))) }
     const fields = ctx.fieldsOf(fresh.record.type)
     const v = r.value as { entry?: { changes?: Array<{ field: string }> } }
     const entry = v.entry && Array.isArray(v.entry.changes)
@@ -178,10 +183,12 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (!use || !reaches(use, { from: 'plugin', by: 'person' })) return refused()
     let target: string | null = null
     let shows: ((field: string) => boolean) | null = ctx.narrowed ? () => false : null
+    let about: string | null = null
     if (recordId !== null && recordId !== undefined) {
       const detail = recordOf(ctx, recordId)
       if (!detail) return refused()
       target = detail.record.id
+      about = detail.record.type
       shows = showsOf(ctx.fieldsOf(detail.record.type))
       // A change of a field the screen is not handed is refused before anything (door.ts: its answers would tell the value).
       const asked = isObj(input) ? input.fields : undefined
@@ -190,7 +197,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     }
     const r = await ctx.world.requestApproval(ctx.member, ctx.actor, ctx.pluginId, target, operation, input ?? {})
     if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
-    if (!r.ok) return { ...r, body: shownUniqueOnly(r.body, shows) }
+    if (!r.ok) return { ...r, body: shownOnly(ctx, r.body, about, shows) }
     const made = r.value as { approval?: { id?: unknown } }
     if (!made.approval || typeof made.approval.id !== 'string') return refused()
     const card = await ctx.world.approvalCard(ctx.member, made.approval.id)
@@ -348,7 +355,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const stop = await confirmAt(ctx, computed)
     if (stop) return stop
     const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
-    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownUniqueOnly(offeringOnly(made.body, declared.fields), showsOf(ctx.fieldsOf(a.type))) }
+    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownOnly(ctx, offeringOnly(made.body, declared.fields), a.type, showsOf(ctx.fieldsOf(a.type))) }
     const fresh = recordOf(ctx, id)
     return fresh ? { ok: true, value: { status: 200, value: { record: handed(fresh.record, ctx.fieldsOf(a.type)) } } } : refused()
   },
