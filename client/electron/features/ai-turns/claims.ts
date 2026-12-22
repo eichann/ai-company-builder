@@ -93,7 +93,7 @@ export interface AiTurnClaimsDeps {
    * pinned version, the new files under a place, and stopping a consultation's AI.
    * Absent: no job runs.
    */
-  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate'>
+  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate' | 'keepAwake'>
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/

@@ -37,6 +37,11 @@ export type InboxAction =
   | { kind: 'openPluginScreen'; pluginId: string; recordId: string; title: string }
   | { kind: 'openTasks' }
   | { kind: 'openJobs' }
+  /**
+   * 「受け取ってください」 (UX check 12-23 ★4): the card beside the list with the member's jobs waiting for them, each with its
+   * lines and ［この内容で引き受ける］ — never the settings screen. Only the card's own button accepts.
+   */
+  | { kind: 'openJobAccept' }
   /** A notice about nothing that can be opened: its text says it all. */
   | { kind: 'none' }
 
@@ -232,6 +237,7 @@ function meetingRow(m: MeetingNews): InboxItem {
 
 function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
+    if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
     const job = jobNoticeTarget(n.kind)
     if (job === 'jobs') return { kind: 'openJobs' }
     if (job === 'none') return { kind: 'none' }
@@ -271,7 +277,7 @@ function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem[
     thing: n.recordId ? thingKindOf({ type: n.recordType }) : 'notice',
     title: n.recordTitle || (n.kind.startsWith('job_') ? '定期の仕事' : '知らせ'),
     line: n.text, badge, source: '知らせ', due: null, at: n.createdAt, unreadNoticeIds: n.read ? [] : [n.id],
-    action, actionLabel: action.kind === 'none' ? '確認した' : '開く',
+    action, actionLabel: action.kind === 'none' ? '確認した' : action.kind === 'openJobAccept' ? '確かめて引き受ける…' : '開く',
     ...(undo ? { undo } : {}),
   }
 }

@@ -5,6 +5,7 @@ import type { NotificationItem } from '../../../../shared/types/notifications'
 import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
 import type { ContactView } from '../../../shared/contact-card'
+import { besideCardOf } from './workModel'
 import { contactsToRead, countText, inboxView, INBOX_NEWS_SINCE, noticeKindsForRole, settingsAfterSwitch, type InboxAction } from './model'
 
 // Type-level guard (`pnpm typecheck`): no row action may approve, send, run or confirm (a browser plan's ［任せる］ and
@@ -387,4 +388,11 @@ test('an AI turn that ended with nothing changed is a looked-at row saying so, n
   const v = inboxView(state([], [over]))
   assert.deepEqual(v.seen.map(r => [r.key, r.badge.word, r.line]), [['record:deal-3', '読みました', over.text]])
   assert.equal(v.counts.news, 0)
+})
+
+test('「受け取ってください」 opens the acceptance card beside the list, never the settings screen (UX check 12-23 ★4)', () => {
+  const n = notice('job_accept_needed', '', AFTER, false, { text: '定期の仕事「朝の確かめ」の責任者になりました。' })
+  const row = inboxView(state([], [n])).news.find(i => i.key === `notice:${n.id}`)
+  assert.deepEqual(row?.action, { kind: 'openJobAccept' })
+  assert.deepEqual(row && besideCardOf(row), { kind: 'job', id: 'waiting' })
 })

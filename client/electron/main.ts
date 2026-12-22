@@ -3,7 +3,7 @@
 import { AgentInteractions } from './agent-interactions'
 import { getCodexStatus } from './agents/codex'
 import { registerVoiceInput } from './voice-input'
-import { app, BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
 import { existsSync } from 'node:fs'
@@ -786,6 +786,11 @@ const aiTurnClaims = createAiTurnClaims({
   // 定期の仕事 on this PC (jobs.md "The app's runner"): a shelf Skill's pinned version, checked; new files of a
   // place (a working folder by time, the shared folder by git's history); its AI stopped before the time runs out.
   jobs: {
+    // A held run keeps the PC from sleeping (the display may still sleep); its release is the runner's, once.
+    keepAwake: () => {
+      const id = powerSaveBlocker.start('prevent-app-suspension')
+      return () => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id) }
+    },
     readShelfSkill: async (companyId, item, skill, version) => {
       const got = await shelfClient.content(companyId, { id: item, kind: 'skill', name: skill, department: null, version })
       const file = got.ok ? got.files.find(f => f.path === 'SKILL.md') : undefined

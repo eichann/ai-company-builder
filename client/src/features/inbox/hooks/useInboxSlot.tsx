@@ -51,6 +51,11 @@ interface InboxSlotInput {
    * press on the card finished it there (approved, sent…), so the inbox goes on to the next row.
    */
   renderApprovalCard: (approvalId: string, onDone: () => void) => ReactNode
+  /**
+   * The member's jobs waiting for their 「受け取る」 (jobs feature, handed in like the approval card): the card stays open
+   * after a press (several may wait), the member closes it.
+   */
+  renderJobAccept: (readKey: string) => ReactNode
   renderMailDraft: (messageId: string, onDone: () => void) => ReactNode
   /**
    * 「連絡」1枚's top and its reply box (small-fix memo 51), composed by AppShell: the message that came, read now and never
@@ -158,6 +163,7 @@ const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> 
   browser: { title: '承認のお願い（ブラウザ操作）', note: '一覧からは任せられません。サイトから読み取った中身と届く時を、カードで確かめてから押してください。' },
   contact: { title: CONTACT_NAME, note: '来た連絡と、その返事・生まれたやることを一緒に見られます。' },
   mail: { title: '送るメールの下書き', note: '一覧からは送れません。宛先と中身を確かめてから送ってください。' },
+  job: { title: '定期の仕事の受け取り', note: '中身を確かめてから引き受けてください。引き受けるまで動きません。' },
 }
 
 const NO_MEETINGS: readonly MeetingNewsRow[] = []
@@ -171,7 +177,7 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * has no notices (no place, no button, ⌘J declined: never an empty frame). The chosen chip lives here, so moving between
  * the places keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderJobAccept, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
   InboxSlot | undefined {
   // Which of the inbox's places is on screen (none: another destination), and whether its list shows.
   const available = !!companyId && notices.available
@@ -305,7 +311,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
       case 'openTasks': onOpenTasks(); break
       case 'openJobs': onOpenJobs(); break
       // Beside the list (`besideCardOf`): only the card's own buttons act.
-      case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': break
+      case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': case 'openJobAccept': break
       case 'none': break
       // Every kind is handled here; a new one (never an approve or a send: model.ts) must be added on purpose.
       default: { const unhandled: never = a; return unhandled }
@@ -378,6 +384,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const onDone = card && doneOf(card)
   const besideCard = card && onDone && (card.kind === 'approval'
     ? renderApprovalCard(card.id, () => onDone())
+    : card.kind === 'job'
+    ? renderJobAccept(card.readKey)
     : card.kind === 'browser'
     ? browserPlans?.renderCard(card.id, () => onDone())
     : card.kind === 'contact'

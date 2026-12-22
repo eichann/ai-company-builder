@@ -129,6 +129,8 @@ import { Tray } from '@phosphor-icons/react'
 
 // The member's outside works under 決めること (usability memo 67): loaded only when drawn (the startup bundle).
 const OutsideWorks = lazy(() => import('../features/jobs/components/OutsideWorks'))
+// Loaded when the 受け箱 opens its card (the startup bundle stays as it was).
+const JobAcceptCard = lazy(() => import('../features/jobs/components/JobAcceptCard'))
 
 // The destination frame's one tab for the inbox's card (a screen tab: never kept across a restart).
 const INBOX_VIEW = 'inbox'
@@ -813,6 +815,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     onOpenTasks: openTasks,
     onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
+    renderJobAccept: readKey => currentCompany ? <Suspense fallback={null}><JobAcceptCard key={readKey} companyId={currentCompany.id} /></Suspense> : null,
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
     // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
     // never kept, and the reply box under it (`renderContactReply`, above).

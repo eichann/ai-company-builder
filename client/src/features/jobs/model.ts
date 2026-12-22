@@ -7,7 +7,7 @@ import { JOB_SET_WATCH_OPENED, isAutoJob, isCloudJob, isRecordTrigger, isSetTrig
 import {
   JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, jobCloudGrantLines, jobCloudLines, SET_WATCH_SEEN_NOTE, jobCheckText, jobGrantLines, jobStepLines, jobMadeBeforeText, jobMissedText, jobOccurrenceText, jobOperationKindText,
   jobPlacementText, jobRetryBlockText, jobRunText, jobRunsText, jobSetTriggerText, jobSlotText, jobTriggerText, setWatchConditionLines, setWatchGrantLines,
-  setWatchJudgementText, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels,
+  setWatchJudgementText, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels, setWatchSummaryLines,
 } from '../../../../shared/core/job-words'
 
 export const runsLine = (job: MyJob) => `いまは「${jobRunsText(job.waiting, job.pausedReason, job.placement)}」です。`
@@ -100,6 +100,21 @@ export function proposalRows(proposals: readonly JobProposalView[], jobs: readon
  * by line — the trigger, for a set watch the records it takes and never takes, when it does not run, the Skills it reads and
  * the reasons it judges by, what runs, on whose rights, the grant, the wait and who sees its occurrences.
  */
+/**
+ * The few lines 受け取る says first, the rest behind ［くわしく］ (owner FB #37; UX check 12-23 ★4): a set watch's three, a
+ * business plugin's timed step's three (when, what, what leaves); none for any other job (every line is shown).
+ */
+export function acceptSummaryLines(d: JobDefinition): string[] {
+  const set = setWatchSummaryLines(d, 'responsible')
+  if (set.length > 0) return set
+  if (d.run.kind !== 'plugin_step') return []
+  return [
+    `いつ：${jobTriggerText(d.trigger)}`,
+    `すること：業務の手順を、あなたの PC の AI が進めます${d.run.creates.length > 0 || d.run.actions.length > 0 ? '（手順が決めた記録だけを作り・進めます）' : ''}`,
+    d.run.tools.includes('outbound_draft') ? '外に送るもの：メールの下書きまで（送るのは人）' : '外に送るもの：なし',
+  ]
+}
+
 export function acceptanceLines(d: JobDefinition): string[] {
   const rights = `だれの権限で：あなた（動く場所：${jobPlacementText(d.placement)}）`
   const check = jobCheckText(d.check)

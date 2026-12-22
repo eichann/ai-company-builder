@@ -12,6 +12,7 @@ import { APP_JOB_SCHEMAS, appReadsJobDefinition } from '../shared/jobs'
 import { jobCheckText, jobGrantLines, jobMissedText, jobStepLines, jobPlacementText, jobRunText, jobTriggerText } from '../../shared/core/job-words'
 import { JOB_SET_WATCH_OPENED, parseJobDefinition, type JobDefinition } from '../../shared/core/jobs'
 import { proposalDefinition, setWatchProposalDefinition } from '../../shared/core/job-proposals'
+import { acceptSummaryLines } from '../src/features/jobs/model'
 
 const J1 = 'job.' + '1'.repeat(32)
 const FP = 'sha256:' + 'a'.repeat(64)
@@ -61,6 +62,18 @@ const SAMPLES: Record<number, unknown[]> = {
     grant: { ...NONE_GRANT, creates: [], limits: { minutes: 30, runsPerDay: 20 } },
   }],
 }
+
+test('a timed step says three lines first — when, what, what leaves — and the rest behind ［くわしく］ (UX check 12-23 ★4)', () => {
+  const step = SAMPLES[7][0] as JobDefinition
+  const lines = acceptSummaryLines(step)
+  assert.equal(lines.length, 3)
+  assert.match(lines[0], /^いつ：/)
+  assert.match(lines[2], /下書きまで/)
+  const noMail = { ...step, run: { ...(step.run as Extract<JobDefinition['run'], { kind: 'plugin_step' }>), tools: ['records'] } } as JobDefinition
+  assert.equal(acceptSummaryLines(noMail)[2], '外に送るもの：なし')
+  // Any other job but a set watch shows every line (no summary).
+  assert.deepEqual(acceptSummaryLines(SAMPLES[1][0] as JobDefinition), [])
+})
 
 test('every schema this app announces has definitions it shows in words', () => {
   assert.ok(APP_JOB_SCHEMAS.length > 0)

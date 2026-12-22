@@ -51,7 +51,7 @@ function fakeServer(over: Record<string, unknown> = {}, claimed: Record<string, 
   return { calls, fetch }
 }
 
-function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT, reads = true) {
+function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT, reads = true, awake?: { held: number; released: number }) {
   const base = { baseUrl: () => 'https://acb.example', cookies: () => ['s=1'] }
   const runs = createRunRegistry()
   const read: unknown[] = []
@@ -59,7 +59,8 @@ function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = 
     ...base, records: createRecordsApi({ ...base, fetch: server.fetch, runOf: runs.runOf }), runs, deviceId: 'device-step-1',
     renewEveryMs: 3_600_000, fetch: server.fetch, agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true,
     log: { warn: () => {} }, ...(reads ? { readProcedure: async (_c: string, pin: unknown, file: string) => { read.push({ pin, file }); return text } } : {}),
-    jobs: { readShelfSkill: async () => null, fetchMark: async () => 'mark-0', checkPoint: async () => ({ commit: 'c'.repeat(40) }), newFiles: async () => [], stopTurn: () => {} } as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
+    jobs: { readShelfSkill: async () => null, fetchMark: async () => 'mark-0', checkPoint: async () => ({ commit: 'c'.repeat(40) }), newFiles: async () => [], stopTurn: () => {},
+      ...(awake ? { keepAwake: () => { awake.held += 1; return () => { awake.released += 1 } } } : {}) } as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
   })
   return { claims, read }
 }
@@ -156,4 +157,22 @@ test('a claim answering another kind of turn than the one listed (a Skill run fo
   assert.equal(r.claimed, false)
   assert.equal(claims.jobTools('conv-step-0004', 'job-procedure'), null)
   assert.match(JSON.stringify(server.calls.find(c => c.path === '/ai-runs/run-s1/finish')?.body), /TURN_NOT_READABLE/)
+})
+
+test('the PC is kept awake while a run is held here, released once at its end; a run never started keeps nothing (★4)', async () => {
+  const awake = { held: 0, released: 0 }
+  const server = fakeServer()
+  const { claims } = claimsFor(server, TEXT, true, awake)
+  await claims.jobTurns(COMPANY)
+  assert.ok((await claims.claim(COMPANY, OCC, 1, 'conv-step-0005')).claimed)
+  assert.deepEqual(awake, { held: 1, released: 0 })
+  await claims.settle(COMPANY, OCC)
+  await claims.settle(COMPANY, OCC)
+  assert.deepEqual(awake, { held: 1, released: 1 })
+  // Given back before it started (another text than the one accepted): never kept awake.
+  const none = { held: 0, released: 0 }
+  const other = claimsFor(fakeServer(), '# 書き換えた\n', true, none)
+  await other.claims.jobTurns(COMPANY)
+  assert.equal((await other.claims.claim(COMPANY, OCC, 1, 'conv-step-0006')).claimed, false)
+  assert.deepEqual(none, { held: 0, released: 0 })
 })

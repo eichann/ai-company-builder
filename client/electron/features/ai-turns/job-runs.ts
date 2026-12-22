@@ -64,6 +64,12 @@ export interface JobRunDeps {
    * not here. Absent: this app runs no timed plugin step (it names no `plugin_step` on its list or claim).
    */
   readStepProcedure?: (companyId: string, pluginId: string, version: string, file: string) => Promise<string | null>
+  /**
+   * Keeps this PC from sleeping while a job run is held here (UX check 12-23 ★4; main.ts: Electron's power-save blocker,
+   * `prevent-app-suspension` — the display may still sleep). Returns its release, which may be called more than once (a
+   * hand-over, then the settle). Absent: nothing kept awake.
+   */
+  keepAwake?: () => () => void
   /** A shelf Skill's SKILL.md at the pinned version, fetched and checked against it; null = not readable. */
   readShelfSkill: (companyId: string, item: string, skill: string, version: string) => Promise<string | null>
   /**
@@ -189,6 +195,8 @@ interface Held {
   hold: HoldHandle | null
   /** A set watch's run (4b-4 PR5); absent for every other job. */
   /** A timed plugin step's run (schema 7): its `job_report` ends the occurrence and makes no やること. */
+  /** Releases this run's keep-awake (set while the run is registered). */
+  awake?: () => void
   step?: true
   set?: HeldSet
   /** The connector of the deliverable place outside its responsible person chose; null: none (its token reaches no connector). */
@@ -246,6 +254,7 @@ export function createJobRuns(deps: JobRunDeps) {
     const h = byConversation.get(conversationId)
     if (!h) return
     if (h.timer) clearTimeout(h.timer)
+    h.awake?.()
     byConversation.delete(conversationId)
     byOccurrence.delete(keyOf(h.companyId, h.occurrenceId))
   }
@@ -547,6 +556,8 @@ export function createJobRuns(deps: JobRunDeps) {
       }
       byConversation.set(conversationId, held)
       byOccurrence.set(key, conversationId)
+      // The PC stays awake while the run is held here: released once, at its end (`forget`) or its hand-over to the cloud.
+      if (deps.keepAwake) held.awake = deps.keepAwake()
       const deadline = new Date(deadlineMs - JOB_STOP_BEFORE_MS)
       const deadlineText = `${deadline.getHours()}:${String(deadline.getMinutes()).padStart(2, '0')}`
       if (set && turn.source?.meetingId) {
@@ -627,6 +638,7 @@ export function createJobRuns(deps: JobRunDeps) {
       }
       h.handedOver = true
       if (h.timer) clearTimeout(h.timer)
+      h.awake?.()
       deps.stopTurn(conversationId)
       return { ok: true }
     },

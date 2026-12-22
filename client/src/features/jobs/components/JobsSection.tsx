@@ -13,7 +13,7 @@ import { JOB_CHAIN_STOPPED_ASK, JOB_GOOGLE_ADDRESS_NOTE, jobPausedText, jobRunsT
 import { isSetTrigger } from '../../../../../shared/core/jobs'
 import { useMyJobs } from '../hooks/useMyJobs'
 import { hasSetWatch, placeLine } from '../model'
-import { JobWordsList } from './JobWordsList'
+import { JobAcceptance } from './JobAcceptance'
 
 // Loaded only when this section opens (the startup bundle stays as it was).
 const OutsideWorks = lazy(() => import('./OutsideWorks'))
@@ -41,25 +41,7 @@ export function JobsSection({ companyId }: { companyId: string }) {
       ) : (
         <>
           {waiting.map(job => (
-            <Card key={job.id} className="space-y-3 p-5">
-              <SubHeading>{job.toAccept?.why === 'place' ? 'できたものを置く先を選び直してください' : '受け取りを待っています'}：{job.name}</SubHeading>
-              {placeLine(job) && <p className="text-body text-zinc-700 dark:text-zinc-200">{placeLine(job)}</p>}
-              {job.toAccept?.definition ? (
-                <>
-                  <JobWordsList definition={job.toAccept.definition} label={`「${job.name}」の内容`} />
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" variant="primary" disabled={busy || !job.toAccept.fingerprint} onClick={() => void accept(job)}>
-                      {job.toAccept.why === 'place' ? '置き先を選び直す' : job.deliverTo ? '置き先を選んで受け取る' : '受け取る'}
-                    </Button>
-                    <span className="text-small text-zinc-500">
-                      {job.deliverTo ? '押すと、置き先を選ぶ画面が開きます。選んだ1か所だけに、あなたの名前で置きます。' : '受け取ると、この内容のとおりにあなたの名前で動きます。違うときは管理者に知らせてください。'}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <p className="text-body text-zinc-600 dark:text-zinc-300">この仕事には、あなたが今は見られない場所が含まれているため、内容を表示できません。管理者に確かめてください。</p>
-              )}
-            </Card>
+            <Card key={job.id} className="p-5"><JobAcceptance job={job} busy={busy} onAccept={j => void accept(j)} /></Card>
           ))}
           {others.length > 0 && (
             <Card className="space-y-2 p-5">
