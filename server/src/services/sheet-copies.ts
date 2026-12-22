@@ -64,7 +64,7 @@ export interface SheetCopyDeps {
 
 /** Why a copy was not made, or ended an approval: codes for the record's history and the admin's screen. */
 export const SHEET_COPY_REASONS = [
-  'shape-changed', 'plugin-off', 'narrow-record', 'not-readable', 'run-ended', 'waiting-check', 'value-too-long',
+  'shape-changed', 'plugin-off', 'narrow-record', 'not-readable', 'run-ended', 'waiting-check', 'superseded', 'value-too-long',
   'audience-outside', 'audience-link', 'audience-new-group', 'audience-unknown', 'audience-unreadable',
   'tab-gone', 'tab-changed', 'two-rows', 'changed-before-send', 'approval-ended',
 ] as const
@@ -152,7 +152,6 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const r = deps.recordNow(companyId, recordId)
     return r ? { version: r.version, cells: [{ text: recordId }, { text: r.title }, ...sheet.fields.map(f => sheetCell(r.fields[f]))] } : null
   }
-  const versionNow = (companyId: string, recordId: string) => deps.recordNow(companyId, recordId)?.version ?? null
 
   async function copyInto(companyId: string, recordId: string, actor: SheetCopyActor, cause: string, d: DeclaredSheet): Promise<SheetCopyResult | null> {
     const repo: SheetCopyRepository = companyData.forCompany(companyId).sheetCopies
@@ -162,20 +161,31 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const caller: SheetCaller = { companyId, userId: actor.userId, ai: actor.kind === 'ai' }
     const now = () => clock.now()
 
-    // Take the open copy, or start one. A lost write stays as it is until a person checks it.
+    // Take the open copy, or start one. A lost write stays as it is until a person checks it. A pending copy left by
+    // someone else (or another run) is settled, not taken over: the control record names who sent what.
+    const runId = actor.kind === 'ai' ? actor.run.id : null
     let copy: SheetCopyRow | null = repo.openCopy(destination.id, recordId)
     if (copy && copy.state !== 'pending') {
       if (copy.state === 'sending') repo.moveCopy(copy.id, 'sending', { state: 'unknown', reason: 'interrupted', settledAt: now() })
       return out('refused', 'waiting-check')
     }
+    if (copy && (copy.actorKind !== actor.kind || copy.actorId !== actor.userId || copy.runId !== runId)) {
+      repo.moveCopy(copy.id, 'pending', { state: 'refused', reason: 'superseded', settledAt: now() })
+      copy = null
+    }
     if (!copy) {
       copy = {
         id: ids.newId(), destinationId: destination.id, recordId, recordVersion: null, state: 'pending', reason: null, cause,
-        actorKind: actor.kind, actorId: actor.userId, runId: actor.kind === 'ai' ? actor.run.id : null, rowNumber: null, written: null, createdAt: now(), settledAt: null,
+        actorKind: actor.kind, actorId: actor.userId, runId, rowNumber: null, written: null, createdAt: now(), settledAt: null,
       }
       if (!repo.insertCopy(copy)) return out('refused', 'waiting-check')
     }
     const id = copy.id
+    /** The record's row is still what was read (its version and every cell, the title included: it changes apart). */
+    const sameAsNow = (want: { version: number; cells: SheetCell[] }) => {
+      const fresh = rowOf(companyId, recordId, d.sheet)
+      return !!fresh && fresh.version === want.version && JSON.stringify(fresh.cells) === JSON.stringify(want.cells)
+    }
     const refuse = (reason: SheetCopyReason): SheetCopyResult => {
       repo.moveCopy(id, 'pending', { state: 'refused', reason, settledAt: now() })
       if (ENDS_APPROVAL.includes(reason) && repo.endDestination(destination.id, 'acb', reason, now())) {
@@ -217,18 +227,23 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const want = rowOf(companyId, recordId, d.sheet)
     if (!want) return refuse('not-readable')
     if (want.cells.some(c => 'text' in c && c.text.length > SHEET_TEXT_MAX)) return refuse('value-too-long')
-    if (at.length === 1 && sameRow(rows[at[0]], want.cells)) {
-      repo.moveCopy(id, 'pending', { state: 'unchanged', recordVersion: want.version, rowNumber: at[0], settledAt: now() })
-      return out('unchanged', null)
-    }
-    // Who can open the file, asked last before the write (the closest to it an outside read can be; sharing changed
-    // after this is not seen — stated, not promised).
+    // Who can open the file, asked on every copy (an unchanged one too: a file shared outside since ends the approval)
+    // and last before the write, the closest to it an outside read can be; sharing changed after this is not seen —
+    // stated, not promised.
     const audience = await cells.audience(caller, destination.spreadsheetId, approvedGroupsOf(destination))
     if (!audience.ok) return audience.kind === 'refused' ? refuse('audience-unreadable') : failed(audience)
     if (audience.verdict !== 'company') return refuse(`audience-${audience.verdict}` as SheetCopyReason)
     const again = holds()
     if (again) return refuse(again)
-    if (versionNow(companyId, recordId) !== want.version) return refuse('changed-before-send')
+    if (!sameAsNow(want)) return refuse('changed-before-send')
+    if (at.length === 1 && sameRow(rows[at[0]], want.cells)) {
+      repo.moveCopy(id, 'pending', { state: 'unchanged', recordVersion: want.version, rowNumber: at[0], settledAt: now() })
+      return out('unchanged', null)
+    }
+    // The row is addressed by its place as read above: the spreadsheet has no conditional write. Someone sorting ACB's
+    // tab in between could have it overwrite another record's row; the record's id is written with it, so that record
+    // is then found twice and refused (`two-rows`), never guessed. Accepted: the tab is ACB's alone (protected by the
+    // approval's screen), and nothing narrower than the whole company is ever in it.
     const writes = [
       ...(freshTab ? [{ at: 0, cells: headerCells }] : []),
       { at: at.length === 1 ? at[0] : 'append' as const, cells: want.cells },
@@ -240,7 +255,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const sent = await cells.write(caller, destination.spreadsheetId, destination.tabId, writes, () => {
       // Right before the call leaves (nothing awaited after this): the approval, the record and the actor as they are now.
       const live = repo.liveDestination(d.pluginId, d.name)
-      lastCheck = live?.id !== destination.id ? 'approval-ended' : holds() ?? (versionNow(companyId, recordId) !== want.version ? 'changed-before-send' : null)
+      lastCheck = live?.id !== destination.id ? 'approval-ended' : holds() ?? (sameAsNow(want) ? null : 'changed-before-send')
       return lastCheck === null
     })
     if (!sent.ok) {

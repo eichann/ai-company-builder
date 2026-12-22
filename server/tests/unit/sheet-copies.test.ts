@@ -165,6 +165,43 @@ describe('copying a record into ACB\'s own tab', () => {
     expect(calls.write).toBe(0)
   })
 
+  it('an unchanged copy still asks who opens the file: shared outside since, the approval ends', async () => {
+    const d = approve()
+    tab!.rows = [HEADER, ['rec-1', '架空商事の研修', 'B', 1200000]]
+    verdict = 'link'
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'audience-link' })
+    expect(source.forCompany(CO).sheetCopies.destination(d.id)?.endReason).toBe('audience-link')
+  })
+
+  it('a title changed while the copy waited outside is not sent with the old one', async () => {
+    approve()
+    duringWrite = () => { record!.title = '架空商事の研修（改）' }
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'changed-before-send' })
+    expect(calls.write).toBe(0)
+  })
+
+  it('a pending copy left by someone else is settled, not sent in their name', async () => {
+    const d = approve()
+    source.forCompany(CO).sheetCopies.insertCopy({
+      id: 'c-left', destinationId: d.id, recordId: 'rec-1', recordVersion: null, state: 'pending', reason: null, cause: 'undo',
+      actorKind: 'human', actorId: 'u-tanaka', runId: null, rowNumber: null, written: null, createdAt: TS, settledAt: null,
+    })
+    expect((await copy())[0].state).toBe('applied')
+    const all = copies()
+    expect(all.find(c => c.id === 'c-left')).toMatchObject({ state: 'refused', reason: 'superseded' })
+    expect(all.find(c => c.state === 'applied')).toMatchObject({ actorId: 'u-sato', cause: 'correct' })
+  })
+
+  it('a pending copy of the same person is taken over (one control record)', async () => {
+    const d = approve()
+    source.forCompany(CO).sheetCopies.insertCopy({
+      id: 'c-mine', destinationId: d.id, recordId: 'rec-1', recordVersion: null, state: 'pending', reason: null, cause: 'correct',
+      actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: null, written: null, createdAt: TS, settledAt: null,
+    })
+    await copy()
+    expect(copies().map(c => [c.id, c.state])).toEqual([['c-mine', 'applied']])
+  })
+
   it('a record not every member reads is never copied: nothing is read outside', async () => {
     approve()
     everyone = false
