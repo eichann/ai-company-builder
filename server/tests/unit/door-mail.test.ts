@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createOperationsDoor, type AiWho } from '../../src/services/operations/door'
-import { MAIL_PAGE_MAX, type RecordContacts } from '../../src/services/operations/mail-tools'
+import { MAIL_DAYS_MAX, MAIL_PAGE_MAX, type RecordContacts } from '../../src/services/operations/mail-tools'
 import type { MailListQuery, MailMessage, MailReader, MailReadFailure, MailSummary } from '../../src/ports/mail'
 import type { Member } from '../../src/services/access'
 import type { SafeLog } from '../../src/lib/error-log'
@@ -93,6 +93,14 @@ describe('メールを読む：受信箱を丸ごとは読まない', () => {
     expect(w.asked.filter(a => !a.startsWith('contacts'))).toEqual([])
   })
 
+  it('記録は読めるが相手を読めない時は、理由の分かる一言で、メールは読まない', async () => {
+    for (const [reason, code] of [['not-linked', 'MAIL_NO_COUNTERPART'], ['read-not-allowed', 'MAIL_COUNTERPARTS_NOT_ALLOWED'], ['unavailable', 'MAIL_COUNTERPARTS_UNAVAILABLE']]) {
+      const w = world({ contacts: { ok: false, reason } })
+      expect(await w.messages({ recordId: DEAL, days: 7 })).toMatchObject({ ok: false, body: { code } })
+      expect(w.queries).toEqual([])
+    }
+  })
+
   it('読めない記録（無い・見られない）は、ほかの断りと同じ答えで、メールは読まない', async () => {
     const w = world({ contacts: { ok: false, reason: 'not-found' } })
     expect(await w.messages({ recordId: DEAL, days: 7 })).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
@@ -152,6 +160,17 @@ describe('メールを読む：続きのページ', () => {
     expect(await forged.messages({ recordId: DEAL, days: 7, cursor: 'bm90LWEtY3Vyc29y' })).toMatchObject({ ok: false })
     expect([...other.queries, ...moved.queries, ...forged.queries]).toEqual([])
   })
+
+  it('続きの時刻を書き換えて、読める日数（90日）より前や先を読ませることはできない', async () => {
+    const first = world({ inbox: [], pages: { inbox: 'p2', sent: null } })
+    const cursor = valueOf(await first.messages({ recordId: DEAL, days: 7 })).cursor!
+    const made = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
+    for (const t of [0, NOW - 200 * DAY, NOW + DAY]) {
+      const w = world()
+      expect(await w.messages({ recordId: DEAL, days: 7, cursor: Buffer.from(JSON.stringify({ ...made, t })).toString('base64url') })).toMatchObject({ ok: false })
+      expect(w.queries).toEqual([])
+    }
+  })
 })
 
 describe('メールを読む：読んでいる間に取り上げられたら、何も出ていかない', () => {
@@ -185,7 +204,8 @@ describe('メールを読む：スレッド', () => {
       ],
     })
     const v = valueOf(await w.thread({ recordId: DEAL, threadId: 't1' }))
-    expect(v.messages.map(m => [m.id, m.direction, m.text])).toEqual([['m1', 'received', 'from the client'], ['m3', 'sent', 'reply with cc']])
+    expect(v.messages.map(m => [m.id, m.fromCounterpart, m.text])).toEqual([['m1', true, 'from the client'], ['m3', false, 'reply with cc']])
+    expect(v.messages.every(m => !('direction' in m))).toBe(true)
     expect(v.more).toBe(true)
   })
 
@@ -196,6 +216,12 @@ describe('メールを読む：スレッド', () => {
 })
 
 describe('メールを読む：そのほか', () => {
+  it('頼める日数の上限は、続きの時刻を確かめる上限と同じ', async () => {
+    const w = world()
+    expect(await w.messages({ recordId: DEAL, days: MAIL_DAYS_MAX })).toMatchObject({ ok: true })
+    expect(await w.messages({ recordId: DEAL, days: MAIL_DAYS_MAX + 1 })).toMatchObject({ ok: false })
+  })
+
   it('読めない理由は、メンバーに分かる一言で返す', async () => {
     expect(await world({ failure: 'not-connected' }).messages({ recordId: DEAL, days: 7 })).toMatchObject({ ok: false, body: { code: 'MAIL_READ_OFF' } })
     expect(await world({ failure: 'stopped' }).messages({ recordId: DEAL, days: 7 })).toMatchObject({ ok: false, body: { code: 'MAIL_READ_STOPPED' } })

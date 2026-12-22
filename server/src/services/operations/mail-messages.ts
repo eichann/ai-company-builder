@@ -15,7 +15,7 @@ export default operation({
   role: 'mail.read',
   input: z.object({
     recordId: z.string().regex(RECORD_ID_RE),
-    days: z.number().int().min(1).max(90),
+    days: z.number().int().min(1).max(90) /* mail-tools.ts MAIL_DAYS_MAX */,
     cursor: z.string().min(1).max(2000).optional(),
   }).strict(),
   output: { status: 200, shape: 'DoorMailMessages' },

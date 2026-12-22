@@ -2524,7 +2524,6 @@
                     "required": ["email", "name"]
                   }
                 },
-                "direction": { "type": "string" },
                 "from": {
                   "anyOf": [
                     { "type": "null" },
@@ -2538,6 +2537,7 @@
                     }
                   ]
                 },
+                "fromCounterpart": { "type": "boolean" },
                 "id": { "type": "string" },
                 "receivedAt": {
                   "anyOf": [
@@ -2561,7 +2561,7 @@
                 },
                 "truncated": { "type": "boolean" }
               },
-              "required": ["cc", "direction", "from", "id", "receivedAt", "subject", "text", "threadId", "to", "truncated"]
+              "required": ["cc", "from", "fromCounterpart", "id", "receivedAt", "subject", "text", "threadId", "to", "truncated"]
             }
           },
           "more": { "type": "boolean" }

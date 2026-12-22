@@ -26,14 +26,21 @@ export interface DoorMailSummary {
 }
 
 export interface DoorMailMessages {
-  /** Newest first. */
+  /**
+   * Newest first within the page. The received and the sent lists are read side by side, so a later page may still
+   * hold a message newer than some on an earlier one: read every page before telling what came last.
+   */
   messages: DoorMailSummary[]
   /** For the next page (the same record and days); null: no more. */
   cursor: string | null
 }
 
-/** A message of a thread, with its text. */
-export interface DoorMailMessage extends DoorMailSummary {
+/**
+ * A message of a thread, with its text. A thread is read as one conversation, so whether the member sent a message is
+ * not known here: `fromCounterpart` says whether one of the record's counterparts wrote it.
+ */
+export interface DoorMailMessage extends Omit<DoorMailSummary, 'direction'> {
+  fromCounterpart: boolean
   text: string
   /** True when the text was cut at the reader's limit. */
   truncated: boolean

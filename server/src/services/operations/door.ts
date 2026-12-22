@@ -281,7 +281,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
       ...(scope.records && caller.surface === 'bridge' ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null }),
       works: worksTools(scope.member, scope.workSource),
       // The member's own mail, for their AI only (a screen gets it when a plugin can declare it: design §4-1).
-      mail: caller.surface === 'ai' ? { read: createMailTools(deps.mail, scope.member, () => sameMember(caller.member, caller.now())) } : null,
+      mail: caller.surface === 'ai' ? { read: createMailTools(deps.mail, scope.member) } : null,
     })
   }
 
