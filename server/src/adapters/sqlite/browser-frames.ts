@@ -4,7 +4,7 @@
  * compare-and-set; the CHECKs and triggers of db/schema/browser-frames.ts refuse anything else.
  */
 import type Database from 'better-sqlite3'
-import type { BrowserFrameRepository, FramePressRow, FrameRow, FrameRunRow, FrameWriteRow } from '../../ports/browser-frames'
+import type { BrowserFrameRepository, FramePressRow, FrameRow, FrameRunRow, FrameTrialResultRow, FrameWriteRow } from '../../ports/browser-frames'
 
 type RunDb = {
   id: string; user_id: string; host: string; device_id: string | null; conversation_id: string | null; source: string
@@ -50,8 +50,37 @@ const toPress = (r: PressDb): FramePressRow => ({
   pressedBy: r.pressed_by, pressedAt: r.pressed_at, usedWrite: r.used_write,
 })
 
+type TrialDb = {
+  run_id: string; user_id: string; device_id: string | null; skill: string; declaration_hash: string; files: string; approval_seq: number
+  outcome: string; code: string | null; frame_idx: number | null; card: string | null; at: string
+}
+const TRIAL_COLUMNS = 'run_id, user_id, device_id, skill, declaration_hash, files, approval_seq, outcome, code, frame_idx, card, at'
+const toTrial = (r: TrialDb): FrameTrialResultRow => ({
+  runId: r.run_id, userId: r.user_id, deviceId: r.device_id, skill: r.skill, declarationHash: r.declaration_hash, files: r.files,
+  approvalSeq: r.approval_seq, outcome: r.outcome as FrameTrialResultRow['outcome'], code: r.code, frame: r.frame_idx,
+  card: r.card === null ? null : JSON.parse(r.card) as string[], at: r.at,
+})
+
 export function sqliteBrowserFrameRepository(conn: Database.Database, companyId: string): BrowserFrameRepository {
   return {
+    insertTrial(runId, createdAt) {
+      conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(companyId, runId, createdAt)
+    },
+    isTrial(runId) {
+      return conn.prepare('SELECT 1 FROM browser_frame_trials WHERE company_id = ? AND run_id = ?').get(companyId, runId) !== undefined
+    },
+    trialResult(runId) {
+      const r = conn.prepare(`SELECT ${TRIAL_COLUMNS} FROM browser_frame_trial_results WHERE company_id = ? AND run_id = ?`).get(companyId, runId) as TrialDb | undefined
+      return r ? toTrial(r) : null
+    },
+    insertTrialResult(t) {
+      return conn.prepare(`INSERT OR IGNORE INTO browser_frame_trial_results (company_id, ${TRIAL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, t.runId, t.userId, t.deviceId, t.skill, t.declarationHash, t.files, t.approvalSeq, t.outcome, t.code, t.frame, t.card === null ? null : JSON.stringify(t.card), t.at).changes === 1
+    },
+    trialResults(skill, userId, limit) {
+      return (conn.prepare(`SELECT ${TRIAL_COLUMNS} FROM browser_frame_trial_results WHERE company_id = ? AND skill = ? AND (? IS NULL OR user_id = ?)
+        ORDER BY at DESC, rowid DESC LIMIT ?`).all(companyId, skill, userId, userId, limit) as TrialDb[]).map(toTrial)
+    },
     presses(runId) {
       return (conn.prepare(`SELECT seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at, registered_mono_ms, registered_boot,
         pressed_by, pressed_at, used_write FROM browser_frame_presses WHERE company_id = ? AND run_id = ? ORDER BY seq`).all(companyId, runId) as PressDb[]).map(toPress)
