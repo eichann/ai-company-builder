@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Re-runs a finished CI run whose only problem is that GitHub never gave a
+# Re-runs a finished CI or CI (macOS) run whose only problem is that GitHub never gave a
 # macOS job a runner (workflow ci-runner-retry.yml).
 #
 #   RUN_ID=<id> RUN_ATTEMPT=<n> GH_REPO=<owner/repo> [DRY_RUN=1] .github/scripts/retry-unacquired.sh
@@ -25,8 +25,10 @@ set -euo pipefail
 : "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${GH_REPO:?}"
 MAX_ATTEMPTS=3
 NOT_ACQUIRED='was not acquired by Runner'
-# The ubuntu jobs that only report on the macOS jobs (ci.yml: test-client, sync-harness).
-AGGREGATES='["Client tests (macOS)","Sync harness (macOS)"]'
+# The ubuntu jobs that only report on other jobs, the macOS ones among them (ci.yml: test-client,
+# sync-harness, merge-gate; ci-mac.yml: mac-gate): each fails when a macOS job it waits for got no
+# runner. Another job that really failed is not listed here, so it still stops the re-run.
+AGGREGATES='["Client tests (macOS)","Sync harness (macOS)","Merge gate (Linux)","Mac gate (macOS)"]'
 
 if [ "$RUN_ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
   echo "Attempt $RUN_ATTEMPT: no more automatic re-runs."; exit 0

@@ -42,6 +42,7 @@ node plugin-kit/bin/acb-kit.mjs create <id> --kind connector --label 名前 --di
 
 見本の記録が、見本に書いた状態まで動かせないときは、`test` と `preview --real` が、見本の id・操作の名前・断られた理由を出します。
 AI だけの操作と、プラグインの画面だけの操作では動かせません（人が本体の画面から押せる操作だけを使います）。
+テスト会社の見本の記録は、キットのオーナーが作ります。型の `create_who` が役割だけ（`anyone`・`admin` なし）のときは、見本の `roles` のその役割の人（担当がその人ならその人）が作ります。その役割の人が見本にいないと、テスト会社は始まらず、そう言います。
 
 ### 「N日動いていない」を見本で作る（movedDaysAgo）
 
@@ -164,11 +165,14 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | `approvals.request` | `{ recordId, operation, input }` | 外への操作の承認をお願いする。その操作の `via` に `plugin` が要ります。実行はしません |
 | `ui.open` | `{ target: record / consultation, recordId }`、`{ target: file, path }` | アプリの画面で開く |
 
-アプリの操作 `screen.context` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
+アプリの操作 `screen.context`・`consult.events`・`documents.read`・`consult.open` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
 
 | 操作 | 引数 | できること |
 |---|---|---|
 | `screen.context` | `{ recordId?, fields?, selected? }`（欄は名前だけ 40 まで、選んだ記録は 50 まで） | いま見せている記録・見えている欄の名前・選んでいる記録を、横の「AIへの相談」に伝える。値は渡しません（AI が本人の権利で読み直します）。答えはいつも `{ accepted: true }` |
+| `consult.events` | `{ after, version: 2 }` | 横の相談の AI が、この画面に出した印（`consult_show`、形 `acb_marks`：記録・欄の名前・`look` / `check` / `changed`）と、AI が変えた記録（`consult_changed`、`recordIds`：画面が伝えた記録だけ。読み直す合図）を、`after` より後の分だけ受け取る。問いと答えの文は来ません。答えは `{ events, retryAfterMs }` |
+| `documents.read` | `{ recordId, path }`（path は `records.made_files` の答えにある物） | このプラグインの手順がその案件で作った文書（本人の PC の `.personal/` にある md・txt・html、1MB まで）を読む。答えは `{ path, version, paragraphs: [{ id, text }] }`。段落は空行で分け、id は段落の中身から作るので、id が変わった段落が「変わった所」です。読めない時は、どの理由でも同じ断り（`NOT_AVAILABLE`）。下見では断られます |
+| `consult.open` | `{ recordId, path, version, paragraphId }`（`documents.read` の答えの版と段落の id） | その案件の横の「AIへの相談」を開き、その段落を出所つきの引用として入力欄の上に置く。本人が書いていた文はそのまま残り、何も送りません。画面から文は渡せません（アプリが文書を読み直して引用します）。文書が変わっていたら `DOCUMENT_CHANGED` で断ります |
 
 ## 画面に渡す型と欄（hands）
 
@@ -241,6 +245,7 @@ fields:
 - `hands` の `create` の `fields` には書けません。
 - 役割の人だけが進める状態は、`create_states` に入れません。入れると、だれでも最初からその状態で作れます。
 - どちらも、check が `open-create` で知らせます。最初の値をだれでも入れてよい欄なら、理由を書いて通します（acb-kit.waivers.json）。
+- 型の `create_who` で、記録を作れる人を「後からその欄を入れられる人」だけに絞っているときは、知らせません。
 - 使われているプラグインに後から付けると、前の版の画面がその欄を入れて作る呼び出しも断られます。一度付けた印は外せません。
 - 外の道具に新しく作る操作（承認を通る物）でも、その欄は渡せません。
 - 外の道具から取り込む値と、本体が自分で入れる欄（責任者・頼んだ人・次に動く人）は、止まりません。お金の欄（`money: true`）には要りません（もともと作る時に入れられません）。
@@ -346,6 +351,26 @@ compute:
   足した選択肢の行がなければ「確かめる」で知らせます（その選択肢は `otherwise` の答えになります）。関数や、そう言い切れない表は「参考」で
   「確かめてください」と言います（関数は1つのファイルに1行）。見本の記録を1件その値にして、答えを確かめてください。
   画面（`ui/*.js`）は見ません。表示のために状態を名指しする画面が多く、知らせが増えすぎるためです。
+
+## 橋の4版（ui.bridge: 4）: つながっている物・見ている人・承認の様子・その場で直す
+
+`ui` に `bridge: 4` と書いた画面だけが使えます。アプリは中身を見ずにサーバーへ渡すので、サーバーが答えれば使えます。
+
+| 操作 | 引数 | 答え |
+|---|---|---|
+| `records.linked` | `{ recordId }` | `{ items: [{ id, kind, kindLabel, title, at, state, stateLabel }], more }`。このプラグインの型の記録のうち、本人が今読める物の見出しだけ（欄の中身は出ません。開くのは `ui.open`）。`hands.bridge` を書いた画面は、渡している型だけ |
+| `me.person` | `{}` | `{ id, name }`。見ている本人 |
+| `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
+| `records.correct` | `{ recordId, operation, expectedVersion, fields }` | `{ operation: { id, state, undoable } \| null, record: { id, version } }`。その場で直す。`uses.operations` の更新の操作（`via` に `plugin`）で、渡している欄を、見た版に対して。全部の欄が自動（`field_policy_defaults: auto`、お金の欄でない）のときだけすぐ書きます |
+| `records.undo` | `{ recordId, operationId }` | 同じ形。［元に戻す］。`records.correct` の変更と、AI がひとりでに変えた自動の欄（だれも承認していないもの。知らせ「AI が変えました」）を、その記録の最後の変更のときだけ前の値に戻します。戻すのは、画面を押した人です |
+
+- `approvals.status` の `input` は `{ fields: { 欄: 頼んだ値 } }` です。`hands.bridge` を書いた画面には `null`（中身と承認した人の言葉 `note` は ACB の画面で見ます）。
+- `waitingFor` は、今それを承認できる人（役割を持ち、その場所を読める人。頼んだ本人は入りません）の名前です。
+- `records.correct` の断り：承認が要る欄があれば `APPROVAL_REQUIRED`（`approvals.request` でお願いにします）、見た版が古ければ `VERSION_CONFLICT`。外の道具に先に書き、そのあと ACB に書きます。
+- `records.undo` の断り：あとで変わっていれば `CHANGED_SINCE`、外の道具で変わっていれば `CHANGED_OUTSIDE`。
+- 練習用の会社には外の道具がありません。キットは `uses.operations` の操作を全部「更新」として扱います（読み直しの操作も書き込みになります。本物のサーバーでは断られます）。
+- 承認する・送ることは、どの版でも画面からはできません（ACB の画面で本人が押します）。
+- 型が `state_labels` を書いていない状態は `stateLabel: null` です。
 
 ## 画面から人の手順を始める（橋の4版・ui.bridge: 4 と ui.app: 2）
 
@@ -507,6 +532,39 @@ node plugin-kit/bin/acb-kit.mjs sync-parts <版のフォルダ> table
 | `print()` | 部品の `copy` で表をコピーし、文書や表計算に貼ってから印刷する |
 | ファイルの保存（`<a download>`） | 部品の `copy` でコピーして、表計算に貼って保存する |
 | `navigator.clipboard` | 押した時に、`copy` のイベントで中身を入れて `document.execCommand('copy')` を呼ぶ |
+
+## 画面を部品と塊で書く（build-ui。試し）
+
+素の HTML・JS で書く代わりに、React で、キットの部品（`@acb/ui`。shadcn の形を ACB のトークンで）と意味の塊
+（`@acb/blocks`。AI の案の帯・その場で直す値・前→後・たたむ・貼る文のコピー・待ち/空/失敗の一言…）を import して書けます。
+並べ方・文字の大きさ・押した後のふるまいが、AI が作るたびにぶれません。
+
+```
+ui-src/<版のフォルダ>/<画面の名前>/page.tsx   ← 書くのはここ（版のフォルダの外。包みには入らない）
+<版のフォルダ>/ui/<画面の名前>.js・.css       ← build-ui が書く（入口ごとに1本。React も中に入る）
+<版のフォルダ>/ui/acb-ui.json                 ← 何から組んだか（キットの部品・トークン・ライブラリの版）
+```
+
+```bash
+node ../core/plugin-kit/bin/acb-kit.mjs build-ui <id>@0.1.0
+node ../core/plugin-kit/bin/acb-kit.mjs reference blocks     # 使える部品と塊
+```
+
+- 見本は雛形の `examples/deal-board/page.tsx`（見本の法人営業の「案件」）。写して、型・欄・操作を入れ替えます。
+- **塊は「意味のまとまり」の参考です。使えるなら使い、合わなければ独自に作ります。塊に無理に合わせません**（デモを作る時も同じ）。
+  独自の部品は、`ui-src/<版のフォルダ>/` の中の自分の `.tsx`（例 `parts/stat.tsx`。page.tsx の無いフォルダは画面になりません）に、
+  `@acb/ui` の部品の組み合わせとトークンのクラス（`bg-ai-bg`・`text-muted-foreground`・`rounded-control`…）、`cn` で書き、page.tsx から import します。
+  shadcn の部品で `@acb/ui` に無い物（カレンダー・タブなど）を、その部品のソースごと足す道は、次の PR で入ります。
+- `ui/<画面>.html` が無ければ、`build-ui` が1枚書きます。その後は書き手の物で、上書きしません。`plugin.yaml` の `entry` に書きます。
+- 画面が読む橋とトークン（`ui/acb-bridge.js`・`ui/acb-tokens.css`）が無ければ、`build-ui` が置きます。画面が読むファイルが包みに無いと、check が `ui-file` で止め、`test-ui` も待たずに止まります。
+- **ソースで断る物**: 外へつなぐ（fetch・WebSocket・URL）、色や決まった段に無い値を直に書く（`#fff`・`p-[13px]`）、
+  React とキットの部品・塊と自分のファイル以外の import。組み立てる前に断ります。
+- **check は組み立てません**。ソースから組み直した物と `ui/` を比べ、違えば「組み立て直して」と言います（`ui/` を手で直さない）。
+  組み立てた `ui/` には、素の画面と同じ確かめ（操作・橋の版・外へつながない…）をかけます。
+- キットを上げても、`build-ui` をやり直すまで `ui/` は変わりません（`.acb-core-ref` がキットの版を決めます）。上げた後に check が
+  「組み立て直して」と言ったら、組み直して画面を見直し、プラグインの新しい版にします。
+- 塊は試しです。2つの画面で同じ形と分かるまで、名前と受け取る値が変わることがあります。
+- 画面が大きくなります（React の分。見本で約 190 KB）。包みの上限（1ファイル 2 MB）の手前です。
 
 ## 画面のテスト
 

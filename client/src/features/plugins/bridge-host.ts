@@ -17,7 +17,7 @@
  *   (`onMissing`), so the person reads that an update is needed.
  * - At most `maxInFlight` calls at once (`BUSY` beyond).
  */
-import { BRIDGE_ERROR, isAppOp, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, isAppOp, type BridgeConsultOpenArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 
 /** What the host needs of the frame's window: only `postMessage`. */
@@ -37,6 +37,8 @@ export interface BridgeHostDeps {
    * whatever is kept (the screen never learns what the person can read: main checks that when it is used).
    */
   screenContext?: (context: BridgeScreenContext) => void
+  /** `consult.events`: this frame's marks from the consultation's AI after `after` (screenContext.ts). */
+  consultEvents?: (after: number) => unknown[]
   /** Where the frame is shown, handed once in the hello (A6). */
   context?: BridgeFrameContext
   /** The screen called an op this app (a `ui.*` one) or the server does not have. */
@@ -44,8 +46,38 @@ export interface BridgeHostDeps {
   maxInFlight?: number
 }
 
-export function createBridgeHost(deps: BridgeHostDeps) {
+/** How soon a screen asks `consult.events` again (a screen's watcher follows the answer). */
+export const CONSULT_EVENTS_RETRY_MS = 2000
+
+/** The most of a paragraph quoted in the composer (the rest is cut, said with 「…」). */
+export const CONSULT_QUOTE_MAX = 2000
+const DOCUMENT_CHANGED: PluginBridgeAnswer = { ok: false, error: { code: 'DOCUMENT_CHANGED', message: '文書が変わりました。読み直してから、もう一度お試しください。' } }
+
+/**
+ * `consult.open`: the document read again through main (`documents.read`: every check of that read again, and its one
+ * refusal as it is), the paragraph taken as it is now — only when the version is the one the screen showed — and the
+ * consultation about the record opened with it quoted. The screen's words never reach the composer.
+ */
+export async function consultOpen(args: BridgeConsultOpenArgs, deps: Pick<BridgeHostDeps, 'call' | 'open'>): Promise<PluginBridgeAnswer> {
+  const read = await deps.call('documents.read', { recordId: args.recordId, path: args.path })
+  if (!read.ok) return read
+  const doc = read.data as { version?: unknown; paragraphs?: unknown } | null
+  if (doc?.version !== args.version || !Array.isArray(doc.paragraphs)) return DOCUMENT_CHANGED
+  const paragraph = (doc.paragraphs as Array<{ id?: unknown; text?: unknown }>).find(p => p?.id === args.paragraphId)
+  if (!paragraph || typeof paragraph.text !== 'string') return DOCUMENT_CHANGED
+  const text = paragraph.text.length > CONSULT_QUOTE_MAX ? `${paragraph.text.slice(0, CONSULT_QUOTE_MAX)}…` : paragraph.text
+  const source = args.path.split('/').pop() ?? args.path
+  return deps.open({ target: 'consultation', recordId: args.recordId, quote: { source, text } })
+}
+
+/** One `consult.open` per frame within this time: a screen calling it over and over does not keep taking the person's tab. */
+export const CONSULT_OPEN_GAP_MS = 3000
+const CONSULT_OPEN_BUSY: PluginBridgeAnswer = { ok: false, error: { code: BRIDGE_ERROR.busy, message: '少し待ってから、もう一度お試しください。' } }
+
+export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) {
   const maxInFlight = deps.maxInFlight ?? 8
+  const now = deps.now ?? Date.now
+  let lastConsultOpen = -Infinity
   let port: MessagePort | null = null
   let handed = false
   let closed = false
@@ -66,6 +98,11 @@ export function createBridgeHost(deps: BridgeHostDeps) {
     return { ok: true, data: { accepted: true } }
   }
 
+  function consultEvents(after: number): PluginBridgeAnswer {
+    if (!deps.consultEvents) return { ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'not on this screen' } }
+    return { ok: true, data: { events: deps.consultEvents(after), retryAfterMs: CONSULT_EVENTS_RETRY_MS } }
+  }
+
   async function onMessage(data: unknown): Promise<void> {
     const envelope = parseBridgeMessage(data)
     if (!envelope.ok) {
@@ -83,7 +120,9 @@ export function createBridgeHost(deps: BridgeHostDeps) {
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
         : call.op === 'ui.open' ? await deps.open(call.args)
-          : screenContext(call.args)
+          : call.op === 'screen.context' ? screenContext(call.args)
+            : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? CONSULT_OPEN_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))
+              : consultEvents(call.args.after)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
       reply(envelope.id, answer)
     } catch {

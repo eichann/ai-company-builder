@@ -11,6 +11,9 @@
  * Not read this way: a value the check does not refuse, contract 3's keys (`calls`, `events`, `works`), a connector's
  * own declaration, and the demo's script (its sample is `sample/demo/sample-corporate-sales/script.yaml`).
  */
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   ACTION_ACTORS, ACTION_VIA, BRIDGE_LOCAL_OPS, FIELD_KINDS, PLUGIN_BRIDGE_OPS, PLUGIN_STEP_TOOLS, bridgeArgKeys, bridgeVersionOf, interfaceDef, interfaceNames, parsePluginManifest, validateTypeDefinition,
 } from './contract'
@@ -48,6 +51,7 @@ export const EXAMPLE_PLUGIN: Doc = {
     record_sections: [{ type: 'order', label: '中身', entry: 'ui/order.html' }], file_actions: [{ label: '資料にする', entry: 'ui/file.html', kinds: ['pdf'] }],
   },
   upgrade: { from: '0.1.0', at: [{ type: 'order', state: 'drafting' }] },
+  sheets: { ledger: { label: '台帳', type: 'order', fields: ['amount', 'domain'] } },
 }
 
 /** A type file's frontmatter that uses every key once. */
@@ -130,6 +134,7 @@ export const PLACES: readonly Place[] = [
   { id: 'compute_table', file: 'plugin', title: 'compute.<関数>.table', at: [['compute', 'by_table', 'table']] },
   { id: 'compute_row', file: 'plugin', title: 'compute.<関数>.table.rows[]', at: [['compute', 'by_table', 'table', 'rows', 0]] },
   { id: 'compute_when', file: 'plugin', title: 'compute.<関数>.table.rows[].when.<名前>', at: [['compute', 'by_table', 'table', 'rows', 0, 'when', 'rate']] },
+  { id: 'sheet', file: 'plugin', title: 'sheets.<表>', at: [['sheets', 'ledger']] },
   { id: 'object', file: 'plugin', title: 'objects.<つなぎ先の対象>（つなぎ先があるとき）', at: [['objects', 'deal']] },
   { id: 'operation', file: 'plugin', title: 'operations.<つなぎ先の操作>（つなぎ先があるとき）', at: [['operations', 'create_deal']] },
   { id: 'operation_similar', file: 'plugin', title: 'operations.<つなぎ先の操作>.similar', at: [['operations', 'create_deal', 'similar']] },
@@ -240,7 +245,7 @@ export const caseExpects = (): Array<{ key: string; means: string }> => {
 const row = (name: string, text: string, rule: string | null = null) => `  ${name}: ${text}${rule ? `\n      書き方: ${rule}` : ''}`
 
 /** The parts of the list, by the word given to `acb-kit reference <part>`. */
-export const PARTS = { plugin: 'plugin.yaml', type: '型（types/<型>.md）', case: '受け入れのケース', screen: '画面から呼べる操作（橋）', step: '手順の AI の道具', sample: '見本の会社（<id>.sample.json）' } as const
+export const PARTS = { plugin: 'plugin.yaml', type: '型（types/<型>.md）', case: '受け入れのケース', screen: '画面から呼べる操作（橋）', step: '手順の AI の道具', sample: '見本の会社（<id>.sample.json）', blocks: '画面の部品と意味の塊（build-ui で組み立てる画面）' } as const
 export type Part = keyof typeof PARTS
 
 function placesText(file: FileKind): string[] {
@@ -272,6 +277,20 @@ export function renderReference(part: Part): string {
       head, 'plugin.yaml の steps.<手順>.tools に書く名前と、手順の AI が本当に持つ道具',
       ...PLUGIN_STEP_TOOLS.map(t => row(t, `${STEP_TOOL_MEANINGS[t].means}${STEP_TOOL_MEANINGS[t].tools.length ? `\n      道具: ${STEP_TOOL_MEANINGS[t].tools.join('、')}` : ''}`)),
     ].join('\n\n')
+    case 'blocks': return [
+      head, '画面のソース ui-src/<版のフォルダ>/<画面>/page.tsx から import する（直さない・写さない）。組み立ては acb-kit build-ui。見本は雛形の examples/',
+      ['■ @acb/blocks（意味の塊。試し：2つの画面で同じ形と分かるまで、名前と受け取る値は変わることがある）', ...uiKitExports('blocks/index.tsx').map(([n, m]) => row(n, m))].join('\n'),
+      ['■ @acb/ui（shadcn の形をトークンで）', ...uiKitExports('ui/index.ts').map(([n]) => row(n, ''))].join('\n'),
+    ].join('\n\n')
     case 'sample': return [head, ...Object.entries(SAMPLE_MEANINGS).map(([at, keys]) => [`■ ${at}`, ...Object.entries(keys).map(([k, m]) => row(k, m))].join('\n'))].join('\n\n')
   }
+}
+
+/** What a kit file of ui-kit/ exports, with the comment above each (a block's promise to the screen that uses it). */
+export function uiKitExports(file: string): Array<[string, string]> {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'ui-kit', file), 'utf8')
+  const out: Array<[string, string]> = []
+  for (const m of text.matchAll(/(?:\/\*\* ((?:(?!\*\/)[\s\S])*?) \*\/\n)?export (?:function|const) ([A-Z]\w*)/g)) out.push([m[2], (m[1] ?? '').replace(/\s+/g, ' ')])
+  for (const m of text.matchAll(/export \{([^}]+)\} from/g)) for (const n of m[1].split(',').map(x => x.trim())) if (/^[A-Z]/.test(n)) out.push([n, ''])
+  return out
 }

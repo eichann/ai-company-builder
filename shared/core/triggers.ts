@@ -248,33 +248,39 @@ export function parseSetTrigger(v: Obj, problems: string[]): JobSetTrigger | nul
 
 /** A time of day (schema 1's trigger): `every` day / week / month, each with exactly its own keys. */
 export function parseTimeTrigger(v: Obj, problems: string[]): JobTimeTrigger | null {
+  // Only this trigger's own problems count: a caller may pass a list that holds others already.
+  const start = problems.length
   if (v.every === 'day') {
     if (!keysExactly(v, ['every', 'at', 'businessDaysOnly'], 'trigger', problems)) return null
     if (typeof v.at !== 'string' || !AT_RE.test(v.at)) problems.push('trigger.at.BAD')
     if (typeof v.businessDaysOnly !== 'boolean') problems.push('trigger.businessDaysOnly.BAD')
-    return problems.length ? null : { every: 'day', at: v.at as string, businessDaysOnly: v.businessDaysOnly as boolean }
+    return problems.length > start ? null : { every: 'day', at: v.at as string, businessDaysOnly: v.businessDaysOnly as boolean }
   }
   if (v.every === 'week') {
     if (!keysExactly(v, ['every', 'weekday', 'at', 'businessDaysBefore'], 'trigger', problems)) return null
     if (!(JOB_WEEKDAYS as readonly unknown[]).includes(v.weekday)) problems.push('trigger.weekday.BAD')
     if (typeof v.at !== 'string' || !AT_RE.test(v.at)) problems.push('trigger.at.BAD')
     if (!isInt(v.businessDaysBefore, 0, 5)) problems.push('trigger.businessDaysBefore.BAD')
-    return problems.length ? null : { every: 'week', weekday: v.weekday as JobWeekday, at: v.at as string, businessDaysBefore: v.businessDaysBefore as number }
+    return problems.length > start ? null : { every: 'week', weekday: v.weekday as JobWeekday, at: v.at as string, businessDaysBefore: v.businessDaysBefore as number }
   }
   if (v.every === 'month') {
     if (!keysExactly(v, ['every', 'day', 'at', 'ifHoliday'], 'trigger', problems)) return null
     if (!(v.day === 'last' || isInt(v.day, 1, 28))) problems.push('trigger.day.BAD')
     if (typeof v.at !== 'string' || !AT_RE.test(v.at)) problems.push('trigger.at.BAD')
     if (!['as_is', 'before', 'after'].includes(v.ifHoliday as string)) problems.push('trigger.ifHoliday.BAD')
-    return problems.length ? null : { every: 'month', day: v.day as number | 'last', at: v.at as string, ifHoliday: v.ifHoliday as 'as_is' | 'before' | 'after' }
+    return problems.length > start ? null : { every: 'month', day: v.day as number | 'last', at: v.at as string, ifHoliday: v.ifHoliday as 'as_is' | 'before' | 'after' }
   }
   problems.push('trigger.every.BAD')
   return null
 }
 
-/** A trigger of a shape this build knows: a time of day (every day / week / month) or, since 4a, a record's event. */
+/**
+ * A trigger of a shape this build knows: a time of day (every day / week / month), since 4a a record's event, since 4b-4 a set
+ * watch (its words; whether the combination is opened is `parseJobDefinition`'s).
+ */
 export function isKnownJobTrigger(t: unknown): t is JobTrigger {
   if (!t || typeof t !== 'object') return false
+  if (isSetTrigger(t)) return true
   if (isRecordTrigger(t)) return JOB_EVENT_TYPES.includes(t.type) && t.event === 'state' && typeof t.to === 'string'
   return isTimeTrigger(t)
 }

@@ -8,10 +8,27 @@
  */
 import {
   JOB_NAME_MAX, JOB_PLUGIN_STEP_SCHEMA, JOB_STEP_CHECK_KIND, parseJobDefinition,
-  type JobDefinitionResult, type JobStepProcedure,
+  type JobDefinitionResult, type JobStepProcedure, type JobStepRun,
 } from './jobs'
 import type { PluginStep } from './plugin-declaration'
 import { STEP_RUNS_PER_DAY_DEFAULT } from './triggers'
+
+/**
+ * The most a run of a triggered step's job may do (the C4 gate's step): the installed step narrowed by what its responsible
+ * person accepted (`run`) — tools, actions and creates each the two lists' common part (`[]` stays nothing, never "any"), and
+ * no connector role (no person is there to use a key). A step with no `actions` / `creates` gives none here: a timed step
+ * declares both (plugin-flow-declaration.ts).
+ */
+export function jobStepCeiling(installed: PluginStep, run: Pick<JobStepRun, 'tools' | 'actions' | 'creates'>): PluginStep {
+  const both = (a: readonly string[] | undefined, b: readonly string[]) => (a ?? []).filter(x => b.includes(x))
+  return {
+    ...installed,
+    tools: both(installed.tools, run.tools),
+    actions: both(installed.actions, run.actions),
+    creates: both(installed.creates, run.creates),
+    connectorRoles: [],
+  }
+}
 
 /** How long one run of a triggered step may take (the job's `limits.minutes`). */
 export const STEP_RUN_MINUTES = 30

@@ -156,6 +156,12 @@ export const CONCEPTS: readonly Concept[] = [
     tables: ['google_drive_picks', 'google_drive_pick_tickets', 'google_drive_view_picks', 'google_drive_doc_reads', 'google_drive_folder_trust',
       'google_drive_overwrite_confirmations', 'google_drive_puts'],
   },
+  {
+    id: 'sheet-copies', label: '表への写し', area: 'connectors',
+    definition: '業務プラグインが宣言した欄の、記録の今の値を、会社の表の ACB 専用のタブに写すこと。写す先は管理者が認めたものだけ、控えは1回ずつ。',
+    tables: ['sheet_destinations', 'sheet_copies'],
+    differsFrom: { 'google-drive': 'ドライブに置くのはファイルそのもの。表への写しは、決まったタブの決まった行のセルだけを書く。' },
+  },
   { id: 'slack', label: 'Slack', area: 'connectors', definition: 'Slack のつなぎと届いた出来事。', tables: ['slack_apps', 'slack_accounts', 'slack_events_seen', 'slack_history'] },
   {
     id: 'outside-works', label: '外の仕事', area: 'connectors',
@@ -211,7 +217,7 @@ export const CONCEPTS: readonly Concept[] = [
       'browser_target_locks', 'browser_type_grants', 'browser_line_plans', 'browser_line_executions', 'browser_execution_steps', 'browser_line_grants',
       'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
-      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
+      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_requests', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
       'browser_recordings', 'browser_skill_drafts', 'browser_skill_approvals', 'agent_browser_settings', 'agent_browser_overrides',
       'agent_browser_history', 'agent_browser_site_parts'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },
@@ -249,7 +255,7 @@ export const CONCEPTS: readonly Concept[] = [
 ]
 
 /** Where an operation's tools come from (its `source`) → the area that provides them. */
-export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', mail: 'operations', runs: 'plugins' }
+export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', approvals: 'approvals', people: 'company', mail: 'operations', runs: 'plugins' }
 
 /**
  * Files that write tables whose area is not the area of a service with the same name. Every other writer is an

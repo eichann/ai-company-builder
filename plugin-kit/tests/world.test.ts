@@ -4,6 +4,9 @@
  * sides read this world. Each expectation is the engine's answer, written down here.
  */
 import { strict as assert } from 'node:assert'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { loadPlugin } from '../src/load'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
@@ -118,17 +121,32 @@ test('create_who と unique は、サーバーと同じに断る（作れる人�
   assert.equal(code(await w.act(w.memberOf('u-tamura')!, screen, 'deal-000001', 'set_confidence', { expectedVersion: 1, args: { confidence: 'a' } })), 'ok')
 })
 
-test('記録を作るつなぎ先の操作も、その型の create_who で断る', async () => {
-  const { check, data, world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
-  const deal = world.types.get('deal')!
-  const manifest = {
-    ...check.manifest!,
-    uses: { ...check.manifest!.uses!, operations: { ...check.manifest!.uses!.operations, make_deal: { who: ['anyone'] } } },
-    operations: { make_deal: { kind: 'create', object: 'deal' } },
-    objects: { deal: { recordType: 'deal' } },
-  } as unknown as NonNullable<typeof check.manifest>
-  const w = createWorld({ manifest, data, types: new Map([...world.types, ['deal', { ...deal, createWho: ['role:sales_manager'] }]]) })
-  const ask = (who: string) => w.requestApproval(w.memberOf(who)!, screen, 'sample-corporate-sales', null, 'make_deal', { fields: {} })
-  assert.equal(code(await ask('u-tamura')), 'CREATE_NOT_ALLOWED')
-  assert.equal(code(await ask('u-ogawa')), 'ok')
+test('記録を作るつなぎ先の操作も、その型の create_who で断る（操作は、見本のつなぎ先の宣言と合わせて読む）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-world-'))
+  try {
+    cpSync(dirname(SAMPLE_DIR), root, { recursive: true })
+    const dir = join(root, basename(SAMPLE_DIR))
+    const edit = (file: string, from: string, to: string) => {
+      const text = readFileSync(join(dir, file), 'utf8')
+      assert.ok(text.includes(from), file)
+      writeFileSync(join(dir, file), text.replace(from, to))
+    }
+    edit('plugin.yaml', 'operations:\n', 'operations:\n  create_deal:\n    who: [viewer, role:sales_manager]\n')
+    edit('types/deal.md', 'storage: server\n', 'storage: server\ncreate_who: [role:sales_manager]\n')
+    const w = loadPlugin(dir, join(root, basename(SAMPLE_DATA))).world
+    assert.equal(w.manifest.operations.create_deal?.kind, 'create', 'つなぎ先の宣言の操作が世界に入っている')
+    const ask = (who: string) => w.requestApproval(w.memberOf(who)!, screen, 'sample-corporate-sales', null, 'create_deal', { fields: {} })
+    assert.equal(code(await ask('u-tamura')), 'CREATE_NOT_ALLOWED')
+    assert.equal(code(await ask('u-ogawa')), 'ok')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('見本のつなぎ先と使い方が合わなければ、操作なしで動かさずに、合わないことを言う（本体はその包みを入れない）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-world-'))
+  try {
+    cpSync(dirname(SAMPLE_DIR), root, { recursive: true })
+    const yaml = join(root, basename(SAMPLE_DIR), 'plugin.yaml')
+    writeFileSync(yaml, readFileSync(yaml, 'utf8').replace('operations:\n', 'operations:\n  no_such_op:\n    who: [viewer]\n'))
+    assert.throws(() => loadPlugin(join(root, basename(SAMPLE_DIR)), join(root, basename(SAMPLE_DATA))), /使い方が合いません[\s\S]*no_such_op/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

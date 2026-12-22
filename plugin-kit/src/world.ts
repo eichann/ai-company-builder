@@ -30,7 +30,7 @@ const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (
 /** `touched`: the order records were changed in (0: as the sample has them) — the latest first, as the server lists them. */
 interface Row { rec: SampleRecord; version: number; updatedAt: string; touched: number }
 
-export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; state: 'pending' }
+export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; requestedAt: string; state: 'pending' }
 
 /** As the engine's `bad` (record-engine/refusals.ts). */
 const bad = (error: string, code = 'BAD_REQUEST') => refuse('bad-request', error, code)
@@ -40,6 +40,8 @@ const bad = (error: string, code = 'BAD_REQUEST') => refuse('bad-request', error
  */
 export const KIT_NOT_REPRODUCED = 'KIT_NOT_REPRODUCED'
 const notReproduced = (what: string) => refuse('conflict', `下見では${what}を再現できません。テスト会社（acb-kit preview --real）で確かめてください`, KIT_NOT_REPRODUCED)
+
+const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 export const SAMPLE_COMPANY = 'sample-company'
 
@@ -295,9 +297,58 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
     const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
-    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, state: 'pending' }
+    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, requestedAt: now(), state: 'pending' }
     approvals.set(id, a)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
+  }
+  /** The practice company's typed writes (no outside tool here): the core's run of an update and its undo, as they answer. */
+  const operations = new Map<string, { recordId: string; operation: string; previous: Record<string, unknown>; recordVersion: number; undone: boolean }>()
+  let operationSeq = 0
+  /**
+   * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
+   * automatic (`field_policy_defaults: auto`, never money) — else `APPROVAL_REQUIRED` — and the values are written.
+   */
+  async function runUpdate(member: Member, actor: Actor, _pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
+    const use = own(manifest.uses?.operations, operation)
+    if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
+    // Where it may be called from (the core's run checks `via`: plugin-operation-checks.ts); a read operation is not told apart here.
+    if (!reaches(use, callOf(actor))) return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
+    const row = rows.get(recordId)
+    if (!row) return refuse('not-found', '記録が見つかりません', 'RECORD_NOT_FOUND')
+    if (!use.who.some(w => holdersOf(w, row.rec, data).includes(member.userId))) return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
+    const b = (body ?? {}) as { expectedVersion?: unknown; fields?: Record<string, unknown> }
+    const asked = b.fields ?? {}
+    const def = types.get(row.rec.type)
+    const prior = Object.keys(asked).filter(f => manifest.fieldPolicyDefaults[f] !== 'auto' || def?.fields[f]?.money === true)
+    if (prior.length > 0) return refuse('conflict', '承認が要る欄があります', 'APPROVAL_REQUIRED', { fields: prior })
+    if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
+    const previous = Object.fromEntries(Object.keys(asked).map(f => [f, row.rec.fields?.[f] ?? null]))
+    row.rec = { ...row.rec, fields: { ...row.rec.fields, ...asked as Record<string, string | number | boolean | null> } }
+    row.version++
+    row.updatedAt = now()
+    row.touched = ++touches
+    const id = `op-${String(++operationSeq).padStart(8, '0')}`
+    operations.set(id, { recordId, operation, previous, recordVersion: row.version, undone: false })
+    return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
+  }
+  /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, and its last. */
+  async function undoLast(_member: Member, _pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
+    const op = operations.get(operationId)
+    const use = op ? own(manifest.uses?.operations, op.operation) : undefined
+    if (!op || op.recordId !== last.recordId || !use || !reaches(use, last.call as never) || !Object.keys(op.previous).every(f => last.handed(f))) {
+      return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
+    }
+    if (op.undone) return refuse('conflict', 'この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
+    const row = rows.get(op.recordId)!
+    if (row.version !== op.recordVersion) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')
+    row.rec = { ...row.rec, fields: { ...row.rec.fields, ...op.previous as Record<string, string | number | boolean | null> } }
+    row.version++
+    row.updatedAt = now()
+    row.touched = ++touches
+    op.undone = true
+    const id = `op-${String(++operationSeq).padStart(8, '0')}`
+    operations.set(id, { recordId: op.recordId, operation: 'undo', previous: {}, recordVersion: row.version, undone: true })
+    return { ok: true, value: { operation: { id, state: 'applied', undoable: false }, record: { id: op.recordId, version: row.version } } }
   }
   function mayCreate(who: string[], member: Member, actor: Actor): boolean {
     if (actor.kind === 'ai' && !who.includes('ai')) return false
@@ -360,7 +411,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   }
 
   return {
-    manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create,
+    manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create, runUpdate, undoLast,
     /** The id of the record a screen's create makes for this request key (one per key, never one already taken). */
     madeFor: (key: string, type: string): string => {
       const known = madeIds.get(key)
@@ -383,6 +434,21 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       Object.fromEntries(ids.flatMap(id => { const p = data.people.find(x => x.id === id); return p ? [[id, p.name]] : [] })),
     holdsRole: (_companyId: string, _pluginId: string, role: string, userId: string): boolean => (data.roles?.[role] ?? []).includes(userId),
     approvals: () => [...approvals.values()],
+    /**
+     * The requests of these operations about one record, newest first (services/approvals.ts `onRecord`). The practice
+     * company keeps no mapping: a request waits for the department managers (the core's rule when nothing names one).
+     */
+    approvalsOn: (member: Member, _pluginId: string, operations: readonly string[], recordId: string) => [...approvals.values()]
+      .filter(a => a.recordId === recordId && operations.includes(a.operation))
+      .map(a => ({
+        id: a.id, operation: a.operation, state: a.state, askedAt: a.requestedAt, requestedBy: a.requestedBy,
+        asked: Object.entries(isPlain(a.input.fields) ? a.input.fields : {}).map(([field, after]) => ({ field, after: after as string | number | boolean | null })),
+        waitingFor: holdersOf('dept_manager', null, data).filter(id => id !== a.requestedBy).sort(),
+        outcome: null as { by: string; at: string; note: string | null } | null,
+      }))
+      // Only to the request's people, as the core's card (approval-access.ts `involvedIn`): who asked, who may approve, an owner / admin.
+      .filter(a => a.requestedBy === member.userId || a.waitingFor.includes(member.userId) || member.role === 'owner' || member.role === 'admin')
+      .reverse(),
     record: (id: string) => rows.get(id)?.rec ?? null,
     setting: (name: string) => settingValue(data, manifest, name),
   }
