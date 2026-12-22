@@ -34,13 +34,19 @@ export interface PluginBridgeDeps {
   timeoutMs?: number
   /** The browser, through the app's one outside-link guard (external-url.ts `openAllowedLink`); only a page `outside.page` answered, https. */
   openExternal?: (url: string) => Promise<void>
+  /** Milliseconds since some start (Date.now): one page a screen's plugin opens per `OUTSIDE_OPEN_GAP_MS`. */
+  now?: () => number
 }
+
+/** A screen opens at most one outside page this often: browser tabs are the person's, not the screen's to fill. */
+export const OUTSIDE_OPEN_GAP_MS = 2_000
 
 const OFFLINE_TEXT = 'サーバーにつながっていません。つながってから、もう一度お試しください。'
 const NOT_AVAILABLE_TEXT = 'この画面は、いまは使えません。'
 
 const refuse = (code: string, message: string): PluginBridgeAnswer => ({ ok: false, error: { code, message } })
 const NO_PAGE_TEXT = 'この記録は、つなぎ先の画面では開けません。'
+const TOO_SOON_TEXT = 'いま開いたところです。少し待ってから、もう一度お試しください。'
 
 /** The page `outside.page` answered, as main opens it: a string, https (the opener's guard then checks it again). */
 function outsidePageOf(data: unknown): string | null {
@@ -56,6 +62,9 @@ function outsidePageOf(data: unknown): string | null {
 export function createPluginBridgeApi(deps: PluginBridgeDeps) {
   const doFetch = deps.fetch ?? fetch
   const log = deps.log ?? safeLog
+  const now = deps.now ?? Date.now
+  /** When each plugin's screen last had an outside page opened (per company and plugin). */
+  const lastOpened = new Map<string, number>()
 
   return {
     async call(companyId: unknown, plugin: unknown, op: unknown, args: unknown): Promise<PluginBridgeAnswer> {
@@ -77,8 +86,13 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
       if (!ref || typeof ref.id !== 'string' || typeof ref.version !== 'string') return refuse(BRIDGE_ERROR.badRequest, 'plugin')
       if (!isRecordId(recordId)) return refuse(BRIDGE_ERROR.badRequest, 'recordId')
       if (!deps.openExternal) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+      const key = `${companyId}\n${ref.id}`
+      const last = lastOpened.get(key)
+      if (last !== undefined && now() - last < OUTSIDE_OPEN_GAP_MS) return refuse(BRIDGE_ERROR.busy, TOO_SOON_TEXT)
+      lastOpened.set(key, now())
       const answer = await post(companyId, { id: ref.id, version: ref.version }, 'outside.page', { recordId })
-      if (!answer.ok) return answer
+      // The server's own words never reach the screen here: only fixed ones (nothing of the page can ride on them).
+      if (!answer.ok) return refuse(answer.error.code, answer.error.code === BRIDGE_ERROR.offline ? OFFLINE_TEXT : NO_PAGE_TEXT)
       const url = outsidePageOf(answer.data)
       if (url === null) {
         log.warn('[plugins] bridge: the outside page was not one to open')

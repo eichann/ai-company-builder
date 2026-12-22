@@ -5,14 +5,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBridgeMessage } from '../shared/plugin-bridge'
-import { createPluginBridgeApi } from '../electron/features/plugins/bridge-ipc'
+import { OUTSIDE_OPEN_GAP_MS, createPluginBridgeApi, registerPluginBridgeIpc } from '../electron/features/plugins/bridge-ipc'
+import type { IpcRegistrar } from '../electron/ipc/registrar'
 import { createBridgeHost } from '../src/features/plugins/bridge-host'
 
 const REC = 'deal-abc123'
 const PAGE = 'https://app.example.com/contacts/123/record/0-3/9'
 const PLUGIN = { id: 'planning', version: '0.1.0' }
+let clock = 0
 
-function main(answer: { status: number; body: unknown }, opts: { kept?: boolean; opens?: 'fail' } = {}) {
+function main(answer: { status: number; body: unknown }, opts: { kept?: boolean; opens?: 'fail'; now?: () => number } = {}) {
   const sent: Array<{ url: string; body: unknown }> = []
   const opened: string[] = []
   const lines: string[] = []
@@ -24,7 +26,8 @@ function main(answer: { status: number; body: unknown }, opts: { kept?: boolean;
       sent.push({ url, body: JSON.parse(String(init.body)) })
       return new Response(JSON.stringify(answer.body), { status: answer.status })
     }) as unknown as typeof fetch,
-    openExternal: async url => { if (opts.opens === 'fail') throw new Error('no browser'); opened.push(url) },
+    openExternal: async url => { if (opts.opens === 'fail') throw new Error(`no browser for ${url}`); opened.push(url) },
+    now: opts.now ?? (() => { clock += OUTSIDE_OPEN_GAP_MS; return clock }),
   })
   return { api, sent, opened, lines }
 }
@@ -44,8 +47,9 @@ test('nothing opens unless the server answered an https page; the server\'s refu
     assert.deepEqual(m.opened, [], String(url))
     assert.ok(!JSON.stringify(answer).includes('app.example.com'), 'no URL in the answer')
   }
-  const refused = main({ status: 403, body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } })
-  assert.deepEqual(await refused.api.openOutside('c1', PLUGIN, REC), { ok: false, error: { code: 'PLUGIN_BRIDGE_REFUSED', message: 'この画面からはできない操作です' } })
+  // The server's words never ride along (whatever they hold), only its code and a fixed sentence.
+  const refused = main({ status: 403, body: { error: `見られません ${PAGE}`, code: 'PLUGIN_BRIDGE_REFUSED' } })
+  assert.deepEqual(await refused.api.openOutside('c1', PLUGIN, REC), { ok: false, error: { code: 'PLUGIN_BRIDGE_REFUSED', message: 'この記録は、つなぎ先の画面では開けません。' } })
   assert.deepEqual(refused.opened, [])
   const noBrowser = main({ status: 200, body: { success: true, data: { url: PAGE } } }, { opens: 'fail' })
   assert.equal((await noBrowser.api.openOutside('c1', PLUGIN, REC)).ok, false)
@@ -73,12 +77,47 @@ test('a screen cannot ask outside.page itself: neither the app\'s reading of its
 })
 
 test('the page is never logged', async () => {
-  for (const body of [{ success: true, data: { url: 'http://app.example.com/contacts/123/record/0-3/9' } }]) {
-    const m = main({ status: 200, body })
+  const cases: Array<[{ status: number; body: unknown }, { opens?: 'fail' }]> = [
+    [{ status: 200, body: { success: true, data: { url: 'http://app.example.com/contacts/123/record/0-3/9' } } }, {}],
+    [{ status: 200, body: { success: true, data: { url: PAGE } } }, { opens: 'fail' }],
+  ]
+  for (const [answer, opts] of cases) {
+    const m = main(answer, opts)
     await m.api.openOutside('c1', PLUGIN, REC)
     assert.ok(m.lines.length > 0)
     assert.ok(!m.lines.join().includes('app.example.com') && !m.lines.join().includes('123'), m.lines.join())
   }
+})
+
+test('a screen opens one page at a time: another within the gap is refused, and nothing is asked for it', async () => {
+  let t = 1_000_000
+  const m = main({ status: 200, body: { success: true, data: { url: PAGE } } }, { now: () => t })
+  assert.equal((await m.api.openOutside('c1', PLUGIN, REC)).ok, true)
+  const again = await m.api.openOutside('c1', PLUGIN, REC)
+  assert.equal(again.ok, false)
+  assert.equal((again as { error: { code: string } }).error.code, 'BUSY')
+  assert.equal(m.sent.length, 1)
+  t += OUTSIDE_OPEN_GAP_MS
+  assert.equal((await m.api.openOutside('c1', PLUGIN, REC)).ok, true)
+  assert.deepEqual(m.opened, [PAGE, PAGE])
+})
+
+test('only the main window may ask: another window gets nothing sent and nothing opened, on both of the bridge\'s channels', async () => {
+  const handlers = new Map<string, (event: { sender: { id: number } }, ...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, h: never) => { handlers.set(channel, h) }, on: () => {} } as unknown as IpcRegistrar
+  const sent: string[] = []
+  const opened: string[] = []
+  registerPluginBridgeIpc(ipc, {
+    baseUrl: () => 'https://acb.example', cookies: () => ['session=s1'], keeps: () => true, isMainWindow: id => id === 1, log: { warn: () => {} },
+    fetch: (async (url: string) => { sent.push(url); return new Response(JSON.stringify({ success: true, data: { url: PAGE } }), { status: 200 }) }) as unknown as typeof fetch,
+    openExternal: async url => { opened.push(url) },
+  })
+  const other = { sender: { id: 2 } }
+  assert.equal(((await handlers.get('plugins:openOutside')!(other, 'c1', PLUGIN, REC)) as { ok: boolean }).ok, false)
+  assert.equal(((await handlers.get('plugins:bridge')!(other, 'c1', PLUGIN, 'records.get', { recordId: REC })) as { ok: boolean }).ok, false)
+  assert.deepEqual([sent, opened], [[], []])
+  assert.equal(((await handlers.get('plugins:openOutside')!({ sender: { id: 1 } }, 'c1', PLUGIN, REC)) as { ok: boolean }).ok, true)
+  assert.deepEqual(opened, [PAGE])
 })
 
 test('the frame\'s ui.open { target: \'outside\' } goes to main\'s opener with the record only; an unknown target opens nothing', async () => {
@@ -103,4 +142,13 @@ test('the frame\'s ui.open { target: \'outside\' } goes to main\'s opener with t
     assert.deepEqual(asked, [REC])
     assert.deepEqual(opened, [])
   } finally { host.close() }
+})
+
+test('the one outside-link guard main opens the page through hands the OS only a link the app opens at all', async () => {
+  const { openAllowedLink } = await import('../electron/external-url')
+  const opened: string[] = []
+  const open = async (u: string) => { opened.push(u) }
+  for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', 'acb-plugin://planning/0.1.0/ui/index.html', 1]) assert.equal((await openAllowedLink(open, bad)).success, false, String(bad))
+  assert.deepEqual(await openAllowedLink(open, PAGE), { success: true })
+  assert.deepEqual(opened, [PAGE])
 })

@@ -70,7 +70,7 @@ export function createBridgeHost(deps: BridgeHostDeps) {
 
   function openOn(target: BridgeUiOpenArgs): PluginBridgeAnswer | Promise<PluginBridgeAnswer> {
     if (target.target !== 'outside') return deps.open(target)
-    return deps.openOutside ? deps.openOutside(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: 'not on this screen' } }
+    return deps.openOutside ? deps.openOutside(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: 'この画面からは、つなぎ先の画面を開けません。' } }
   }
 
   async function onMessage(data: unknown): Promise<void> {
