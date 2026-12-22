@@ -116,7 +116,7 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'jobs', label: '定期の仕事と回', area: 'jobs',
     definition: '決まった時刻（や出来事）で動く仕事の定義（版つき）と、その1回ぶん（回）。回の実行は ai_runs。',
     tables: ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_run_steps', 'ai_job_event_cursors', 'ai_job_event_gaps',
-      'ai_job_meeting_reviews', 'ai_job_set_reports', 'ai_job_set_feedback', 'ai_job_candidates', 'ai_job_proposals', 'ai_job_settings'],
+      'ai_job_meeting_reviews', 'ai_job_set_reports', 'ai_job_set_feedback', 'ai_job_candidates', 'ai_job_proposals', 'ai_job_settings', 'ai_job_plugin_steps'],
     differsFrom: { works: '定期の仕事は決まった時に繰り返す。任せた仕事は1回きりの頼みごと。' },
   },
   {
