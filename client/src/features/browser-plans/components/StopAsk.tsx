@@ -6,7 +6,7 @@ import { decideBrowserStop, openBrowserSite, type BrowserStopDecisions } from '.
 
 /**
  * What a stopped write task asks the member, first on its card (agent-browser.md "The stopped card asks one thing"):
- * 「決めてほしいこと：…」 with ［そのまま進める］［やめる］, or ［開いてログイン］. An answer is kept in main bound to this card
+ * 「決めてほしいこと：…」 with ［そのまま進める］［やめる］, or ［開いてログインする］. An answer is kept in main bound to this card
  * (`browserLines:decide`, agent-browser.md "The stopped card's answer"), then the member's message — fixed words and the
  * card's id, **never the question** (a page could have shaped it) — goes through the chat's ordinary send (`say`): nothing
  * here reaches the site, and the run that continues takes the answer into its promise. The question is the operator's words

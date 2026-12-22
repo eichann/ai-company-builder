@@ -63,7 +63,7 @@ test('出した案: the state in the proposer\'s words, 取り下げる only whi
   ], [job({ name: '議事録まとめ（毎週月曜 09:00）' })])
   assert.deepEqual(rows.map(r => r.withdraw), [true, false, false, false])
   assert.equal(rows[0].name, '議事録まとめ（毎週月曜 09:00）')
-  assert.equal(rows[2].name, '定期の仕事')
+  assert.equal(rows[2].name, '自動の仕事')
   assert.match(rows[2].line, /差し戻されました（理由：先に話をしたい）/)
   assert.match(rows[1].line, /「受け取る」/)
 })

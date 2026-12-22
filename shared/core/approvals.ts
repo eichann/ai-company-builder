@@ -11,6 +11,7 @@
  *   over `canonicalJson` (fixed-content.ts). It is used once.
  */
 import { canonicalJson } from './fixed-content'
+import type { LedgerValue } from './record-ledger'
 
 /** Who approves (design §9 q3): the member the request is for, a manager of the record's department, or an owner / admin. */
 export const APPROVER_RULES = ['self', 'dept_manager', 'admin'] as const
@@ -124,7 +125,46 @@ export interface SkillShareApprovalPayload {
   files: Array<{ path: string; sha256: string; size: number; base64: string }>
 }
 
-export type ApprovalPayload = PluginApprovalPayload | SkillShareApprovalPayload
+/**
+ * An OK asked for an action on a record of an ACB type (a type's rule with `ok_by`, shared/core/type-rules.ts), from
+ * the screen of the business plugin that owns the type. Everything the write depends on is inside: the record's
+ * version (any later change of the record makes the request stale), the type's version, the plugin as installed, the
+ * action with its arguments, the values it writes, and each rule whose OK it asks with the rule's own content.
+ */
+export interface RecordActionApprovalPayload {
+  v: 1
+  kind: 'record_action'
+  plugin: { id: string; version: string; fingerprint: string }
+  record: { id: string; version: number; type: string; typeVersion: number | null }
+  action: string
+  /** The action's arguments and note as asked (`expectedVersion` is `record.version`). */
+  args: Record<string, LedgerValue>
+  note: string
+  /** What the action writes: each field (or `state`, `links.<name>`) before → after. */
+  changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
+  /** The rules whose OK is asked: name, who says it, and the rule as written (`ruleHash`). */
+  rules: Array<{ rule: string; by: string; hash: string }>
+}
+
+export type ApprovalPayload = PluginApprovalPayload | SkillShareApprovalPayload | RecordActionApprovalPayload
+
+/** A connector plugin's operation (the kind every approval had before the others). */
+export const isPluginOperationPayload = (p: ApprovalPayload | null | undefined): p is PluginApprovalPayload =>
+  !!p && (p as { kind?: unknown }).kind === 'plugin_operation'
+
+export const isRecordActionPayload = (p: ApprovalPayload | null | undefined): p is RecordActionApprovalPayload =>
+  !!p && (p as { kind?: unknown }).kind === 'record_action'
+
+/**
+ * Who says the OK of an action needing several (`ok_by` of each rule): the one when they are all the same, else an
+ * owner / admin — never the stricter of two, since a holder of one role is not the one the other names.
+ */
+export function okApprover(bys: readonly string[]): ApproverSpec {
+  const distinct = [...new Set(bys)]
+  if (distinct.length !== 1) return 'admin'
+  const [by] = distinct
+  return by === 'admin' || by === 'dept_manager' || by.startsWith('role:') ? by as ApproverSpec : 'admin'
+}
 
 /** The approval record's `operation` for 「管理する人に頼む」 (a plugin's is `<plugin>.<operation>`). */
 export const SKILL_SHARE_OPERATION = 'skill.share'

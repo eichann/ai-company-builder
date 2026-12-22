@@ -93,6 +93,8 @@ export interface BrowserFrameRunView {
   host: string
   /** `skill`: frames from a company Skill's approved declaration; `adhoc`: from the plan the person approves on the card. */
   source: 'skill' | 'adhoc'
+  /** A run under test (事前テスト, shared/core/browser-trial.ts): nothing is ever permitted in it. Absent otherwise. */
+  trial?: true
   /**
    * A Skill run's Skill, by its path (`.claude/skills/<name>` or `<department>/.claude/skills/<name>`): the one the server
    * resolved a name to. A run started before department Skills holds the bare name (the company's).
@@ -125,6 +127,13 @@ export interface BrowserFrameRunStart extends BrowserFrameRunView {
    */
   afterRead?: string[]
   neverRead?: string[]
+  /**
+   * A Skill run's account marker (`account_marker.meta` of the approved declaration): the name of the site's
+   * `<meta name="…">` whose content tells which account is signed in. The app reads it when the run's work begins and
+   * again right before each write's permit, and sends nothing when it is missing or changed. Absent: none declared (or an
+   * older server).
+   */
+  accountMarker?: string
   /**
    * The write ledger (agent-browser.md "The write ledger across requests"): earlier writes of this member on this domain
    * whose result nobody knows (`unknown`, or still `permitted`, and not answered), of any earlier run however old, whose

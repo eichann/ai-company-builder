@@ -17,12 +17,12 @@ export function createJobReportTools(report: (result: unknown) => Promise<string
       title: z.string().min(1).max(JOB_TASK_TITLE_MAX).describe(`私へのやることの名前（1行、${JOB_TASK_TITLE_MAX}文字まで）`),
       summary: z.string().max(JOB_TASK_SUMMARY_MAX).optional().describe(`作ったもの・確かめてほしいことの短い説明（${JOB_TASK_SUMMARY_MAX}文字まで）`),
     }).strict(),
-    description: '定期の仕事の最後に1回だけ呼ぶ：私へのやることの名前と説明を渡す（やることはアプリが作る。自分で records_create はしない）。\n' +
+    description: '自動の仕事の最後に1回だけ呼ぶ：私へのやることの名前と説明を渡す（やることはアプリが作る。自分で records_create はしない）。\n' +
       'Call once at the end of a scheduled job: the title (and a short summary) of the one task the app makes for the member.',
   }
   return {
     specs: [spec],
-    instructions: `定期の仕事は、最後に ${JOB_REPORT_TOOL} でやることの名前を渡して終える。`,
+    instructions: `自動の仕事は、最後に ${JOB_REPORT_TOOL} でやることの名前を渡して終える。`,
     async execute(name, input) {
       if (name !== spec.name) return JSON.stringify({ error: 'この道具はありません。' })
       const parsed = spec.schema.safeParse(input ?? {})

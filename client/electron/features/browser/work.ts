@@ -44,6 +44,7 @@ import type { BrowserContext } from './context'
 import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import type { PressCardItem } from '../../../shared/browser-frame-writes'
+import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
@@ -92,6 +93,11 @@ export interface BrowserWorkDeps {
   toolset?: () => BrowserOperatorToolset
   /** This PC's log (which tool set each operator run used; agent-browser.md "The operator's tool sets"); absent: the console. */
   log?: Pick<SafeLog, 'info'>
+  /**
+   * A card of this company began or stopped waiting for the person (`waiting` lists them): main.ts tells the app's window,
+   * so 受け箱 and a business plugin's screen show it at once. Absent: nobody is told.
+   */
+  onWaiting?(companyId: string): void
 }
 
 export interface BrowserWorkInput {
@@ -157,6 +163,8 @@ interface Entry {
   trails: OperatorTrailRecorder[]
   /** What the stopped card asks of the member first (its question, or the window), or null. */
   next: BrowserStopNext | null
+  /** Since when, and until when (ms), the card waits for the person now (a press, ［任せる］ or an ask); null: it does not. */
+  waits?: { since: number; until: number } | null
   /** The screen the operator last looked at when it stopped to ask (beside `next` only; memory only). */
   screen: BrowserStopScreen | null
   /** A write outside the run's promise the card asks about now (its line and items; the person's card only), or null. */
@@ -257,6 +265,19 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     entries.delete(k)
     entries.set(k, e)
     while (entries.size > KEPT_CARDS) entries.delete(entries.keys().next().value as string)
+  }
+
+  /** The card waits for the person from now until `until` (ms): the app's window is told (受け箱, a plugin's screen). */
+  const waitFrom = (e: Entry, until: number) => {
+    e.waits = { since: now(), until }
+    deps.onWaiting?.(e.companyId)
+  }
+  /** It no longer waits (pressed, answered, its time, the run cut). */
+  const waitEnds = (e: Entry) => {
+    // Another wait of the same card still open (a press while an ask is up): it stays listed.
+    if (!e.waits || (e.press && e.answerPress) || (e.ask && e.answerAsk) || e.decide) return
+    e.waits = null
+    deps.onWaiting?.(e.companyId)
   }
 
   function viewOf(e: Entry): BrowserWriteView {
@@ -778,12 +799,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const until = Math.min(now() + ASK_MS, Date.parse(run.expiresAt) || now() + ASK_MS, workUntil.at)
           let timer: ReturnType<typeof setTimeout> | undefined
           let onCut = () => {}
-          const done = (a: boolean) => { clearTimeout(timer); cut.signal.removeEventListener('abort', onCut); e.ask = null; e.answerAsk = null; resolve(a) }
+          const done = (a: boolean) => { clearTimeout(timer); cut.signal.removeEventListener('abort', onCut); e.ask = null; e.answerAsk = null; waitEnds(e); resolve(a) }
           timer = setTimeout(() => done(false), Math.max(0, until - now()))
           onCut = () => done(false)
           cut.signal.addEventListener('abort', onCut, { once: true })
           e.ask = { line: q.line, items: q.items }
           e.answerAsk = done
+          waitFrom(e, until)
           if (cut.signal.aborted) done(false)
         })
         if (!allowed) return 'denied'
@@ -817,12 +839,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
             cut.signal.removeEventListener('abort', onCut)
             e.press = null
             e.answerPress = null
+            waitEnds(e)
             resolve(a)
           }
           timer = setTimeout(() => finish({ kind: 'denied' }), Math.max(0, until - now()))
           onCut = () => finish({ kind: 'denied' })
           cut.signal.addEventListener('abort', onCut, { once: true })
           e.press = { seq: r.press, line: q.line, verb: q.verb, items: q.items }
+          waitFrom(e, until)
           e.answerPress = async (pressed) => {
             if (!open) return 'gone'
             if (!pressed) { finish({ kind: 'denied' }); return 'denied' }
@@ -847,12 +871,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The plan card: ［任せる］ (the one-time value, from here only) or ［やめる］, the turn's stop, or the server's 10 minutes.
       if (run.needsApproval) {
         const decision = await new Promise<'approved' | 'cancelled'>((resolve) => {
-          const timer = setTimeout(() => resolve('cancelled'), Math.max(0, frameAskedAt + browserFrameApproveMs(input.skill !== null ? 'skill' : 'adhoc') - now()))
+          const until = frameAskedAt + browserFrameApproveMs(input.skill !== null ? 'skill' : 'adhoc')
+          let timer: ReturnType<typeof setTimeout> | undefined
           let onCut = () => {}
-          const done = (d: 'approved' | 'cancelled') => { clearTimeout(timer); cut.signal.removeEventListener('abort', onCut); e.decide = null; resolve(d) }
+          const done = (d: 'approved' | 'cancelled') => { clearTimeout(timer); cut.signal.removeEventListener('abort', onCut); e.decide = null; waitEnds(e); resolve(d) }
+          timer = setTimeout(() => done('cancelled'), Math.max(0, until - now()))
           onCut = () => done('cancelled')
           cut.signal.addEventListener('abort', onCut, { once: true })
           e.decide = done
+          waitFrom(e, until)
           if (cut.signal.aborted) done('cancelled')
         })
         e.approvalToken = null
@@ -898,6 +925,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const workLog: BrowserRunLogStep[] = []
       const actions = { n: 0 }
+      // The Skill's account marker: read when the work enters the window, then before each permit; a write is sent only
+      // while it reads the same (a window without the reader, a page without the marker: nothing is sent).
+      const marker = typeof run.accountMarker === 'string' && run.accountMarker !== '' ? run.accountMarker : null
+      const account: { first: string | null | undefined } = { first: undefined }
+      const readAccount = async () => (marker && win.accountMarker ? await win.accountMarker(marker).catch(() => null) : null)
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
@@ -921,6 +953,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        ...(marker ? { sameAccount: async () => { const now = await readAccount(); return now !== null && account.first !== undefined && now === account.first } } : {}),
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
@@ -928,6 +961,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
+        ...(marker ? { onEntered: async () => { if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
       const held = writer.records()
       /**
@@ -1039,6 +1073,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     frameRunId: string | null
     /** Told when the app stops operating this run (its deadline), once it started. */
     onDeadline?: (at: number) => void
+    /** Awaited once the window is entered, before the operator's first look (the work reads the account marker here). */
+    onEntered?: () => Promise<void>
     cut: AbortController
     current: () => boolean
     whyNot: () => WorkStopReason
@@ -1090,6 +1126,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         reason = 'refused'
         return { kind: 'end', reason, end: { kind: 'stopped', why: 'blocked' } }
       }
+      if (o.onEntered) await o.onEntered().catch(() => {})
       const got = await operate({
         phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),
         task: o.task, person: o.person, skill: o.skill, plan: o.plan, items: o.items, steps: o.steps, adhoc: o.adhoc,
@@ -1343,6 +1380,26 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (!e) return null
       if (e.phase === 'ready' && e.decide) e.decide('cancelled')
       return { ok: true, view: viewOf(e) }
+    },
+    /**
+     * The signed-in member's cards of the company that wait for them now (受け箱 and a business plugin's screen list them):
+     * the site, what it waits for and until when — never what the site showed or what is sent. Oldest first.
+     */
+    waiting(companyId: string): BrowserWaitingCard[] {
+      const userId = deps.userId()
+      if (!userId) return []
+      const at = now()
+      const out: BrowserWaitingCard[] = []
+      for (const e of entries.values()) {
+        if (e.userId !== userId || e.companyId !== companyId || !e.waits || e.waits.until <= at) continue
+        const kind = e.press && e.answerPress ? 'press' : e.ask && e.answerAsk ? 'ask' : e.phase === 'ready' && e.decide ? 'approve' : null
+        if (!kind) continue
+        out.push({
+          cardId: e.runId, kind, host: e.host, verb: kind === 'press' ? e.press!.verb : null,
+          until: new Date(e.waits.until).toISOString(), since: new Date(e.waits.since).toISOString(),
+        })
+      }
+      return out.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
     },
     /** The card's consultation (the caller lets only a window showing it read or press the card). */
     placeOf(companyId: string, runId: string): { conversationId: string | null } | null {

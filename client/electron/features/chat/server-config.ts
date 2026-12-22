@@ -162,6 +162,7 @@ export interface ChatServerConfigDeps {
   madeFiles?: { note(companyId: string, conversationId: string, companyPath: string): void }
   /** A Drive put of a consultation made a new file (records/tool-providers.ts): とまり's 「作ったもの」. */
   driveMade?: RecordToolProviderDeps['driveMade']
+  paragraphRewrites?: RecordToolProviderDeps['paragraphRewrites']
   /** The records tool created a record in a consultation (its success, by id): とまり's 「作ったもの」 (owner 2026-12-17 B). */
   recordMade?: (companyId: string, conversationId: string, recordId: unknown) => void
   /** Keep a `.personal` file's current version before the AI changes it (features/backups/ai-write-keeper.ts); false: not kept. */

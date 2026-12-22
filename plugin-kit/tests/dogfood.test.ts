@@ -69,12 +69,12 @@ test('create は知らない --kind を断る', () => {
 
 // 2. which part of a type name matched
 
-test('型の名前がプラグインの名前を含んで断られたとき、どの部分が当たったかを言う', () => {
-  const r = acbOnlyVariant({
-    'plugin.yaml': [['types: [request]', 'types: [team_request]']],
-  })
-  const msg = r.findings.find(f => f.rule === 'package' && f.message.includes('team_request'))?.message ?? ''
-  assert.match(msg, /当たったところ: 「team」がプラグインの id「sample-team-requests」の一部です/)
+test('型の名前がプラグインの id を丸ごと含んで断られたとき、そう言う（単語が1つ同じなだけなら通る）', () => {
+  const whole = acbOnlyVariant({ 'plugin.yaml': [['types: [request]', 'types: [sample_team_requests_log]']] })
+  const msg = whole.findings.find(f => f.rule === 'package' && f.message.includes('sample_team_requests_log'))?.message ?? ''
+  assert.match(msg, /当たったところ: プラグインの id「sample-team-requests」がそのまま入っています/)
+  const one = acbOnlyVariant({ 'plugin.yaml': [['types: [request]', 'types: [team_request]']] })
+  assert.equal(one.findings.some(f => f.rule === 'package' && f.message.includes('team_request') && f.message.includes('プラグインの名前')), false)
 })
 
 test('型の名前が置き場所の言葉で断られたとき、その言葉を言う', () => {

@@ -342,7 +342,7 @@ describe('頼まれごと (`handed`): only for an app that asks', () => {
     expect(JSON.stringify(service.list(m('u-alice'), { handed: false }))).toBe(before)
   })
 
-  it('her turn in a task someone else, a 定期の仕事 or an AI run made, with its due; not what she or her AI in a conversation made', () => {
+  it('her turn in a task someone else, a 自動の仕事 or an AI run made, with its due; not what she or her AI in a conversation made', () => {
     const bobs = put('task', 'in_progress', { assignee: 'u-alice', requested_by: 'u-bob', due: '2026-12-09' }, { entries: [made('u-bob')] })
     const job = put('task', 'todo', { assignee: 'u-alice' }, { entries: [made('acb:job', 'external')], place: { owner: 'u-alice' } })
     const byRun = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice' }, { entries: [made('u-alice', 'ai')] })
