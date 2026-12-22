@@ -31,7 +31,7 @@ const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (
 /** `touched`: the order records were changed in (0: as the sample has them) — the latest first, as the server lists them. */
 interface Row { rec: SampleRecord; version: number; updatedAt: string; touched: number }
 
-export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; state: 'pending' }
+export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; requestedAt: string; state: 'pending' }
 
 /** As the engine's `bad` (record-engine/refusals.ts). */
 const bad = (error: string, code = 'BAD_REQUEST') => refuse('bad-request', error, code)
@@ -41,6 +41,8 @@ const bad = (error: string, code = 'BAD_REQUEST') => refuse('bad-request', error
  */
 export const KIT_NOT_REPRODUCED = 'KIT_NOT_REPRODUCED'
 const notReproduced = (what: string) => refuse('conflict', `下見では${what}を再現できません。テスト会社（acb-kit preview --real）で確かめてください`, KIT_NOT_REPRODUCED)
+
+const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 export const SAMPLE_COMPANY = 'sample-company'
 
@@ -296,7 +298,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
     const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
-    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, state: 'pending' }
+    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, requestedAt: now(), state: 'pending' }
     approvals.set(id, a)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
   }
@@ -384,6 +386,21 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       Object.fromEntries(ids.flatMap(id => { const p = data.people.find(x => x.id === id); return p ? [[id, p.name]] : [] })),
     holdsRole: (_companyId: string, _pluginId: string, role: string, userId: string): boolean => (data.roles?.[role] ?? []).includes(userId),
     approvals: () => [...approvals.values()],
+    /**
+     * The requests of these operations about one record, newest first (services/approvals.ts `onRecord`). The practice
+     * company keeps no mapping: a request waits for the department managers (the core's rule when nothing names one).
+     */
+    approvalsOn: (member: Member, _pluginId: string, operations: readonly string[], recordId: string) => [...approvals.values()]
+      .filter(a => a.recordId === recordId && operations.includes(a.operation))
+      .map(a => ({
+        id: a.id, operation: a.operation, state: a.state, askedAt: a.requestedAt, requestedBy: a.requestedBy,
+        asked: Object.entries(isPlain(a.input.fields) ? a.input.fields : {}).map(([field, after]) => ({ field, after: after as string | number | boolean | null })),
+        waitingFor: holdersOf('dept_manager', null, data).filter(id => id !== a.requestedBy).sort(),
+        outcome: null as { by: string; at: string; note: string | null } | null,
+      }))
+      // Only to the request's people, as the core's card (approval-access.ts `involvedIn`): who asked, who may approve, an owner / admin.
+      .filter(a => a.requestedBy === member.userId || a.waitingFor.includes(member.userId) || member.role === 'owner' || member.role === 'admin')
+      .reverse(),
     record: (id: string) => rows.get(id)?.rec ?? null,
     setting: (name: string) => settingValue(data, manifest, name),
   }
