@@ -7,7 +7,7 @@ import { MAX_COMPANY_NAME_LENGTH } from '../services/companies'
 import type { CompanyRow } from '../ports/companies'
 import { DEFAULT_COMPANY_FOLDER_KIND, parseCompanyFolderKind, storedCompanyFolderKind } from '../../shared/core/company-folder'
 import { isStartingShape, STARTING_SHAPE_IDS } from '../../shared/core/record-use'
-import { refusal } from './respond'
+import { answerNoStore, refusal } from './respond'
 import { changedOwnStanding, companyAdmin, companyMember, serviceBody, signedIn } from './guards'
 import { ROLES } from '../../shared/core/roles'
 
@@ -35,6 +35,10 @@ companiesRoute.get('/', signedIn, (c) => {
     data: companies.listForUser(user.id).map(row => ({ ...companyView(row), role: row.role })),
   })
 })
+
+// The company's shape for an FDE (会社の形): owners and admins; no names, ids of the outside or keys
+// (services/plugins/company-shape.ts, shared/types/company-shape.ts).
+companiesRoute.get('/:companyId/shape', companyMember, (c) => answerNoStore(c, services.plugins.shape(c.var.member)))
 
 // Get a specific company
 companiesRoute.get('/:companyId', companyMember, (c) => {
