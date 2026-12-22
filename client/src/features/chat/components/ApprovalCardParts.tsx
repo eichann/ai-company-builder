@@ -6,7 +6,7 @@ import { Button, StatusBadge } from '../../../shared/ui/primitives'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf, percentText } from '../../../../shared/approvals'
 import type { ApprovalFieldView, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
-import { basisSummary, changeShown, dayText, glanceSplit } from '../approvalCard'
+import { basisSummary, changeShown, dayText, foldsRest, glanceSplit, rulesChangedText } from '../approvalCard'
 
 /** One change: the value before struck through, the value after, the change in percent and, for money, the difference. */
 function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
@@ -31,7 +31,7 @@ function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
  * Nothing on top is left out of what the request changes, and nothing it changes is hidden: the fold opens to all.
  */
 export function ChangeSection({ view }: { view: ApprovalView }) {
-  const { top, rest } = glanceSplit(view.changes)
+  const { top, rest } = glanceSplit(view.changes, foldsRest(view))
   const glance = view.glance
   return (
     <section aria-label="何がどう変わるか" className="mt-2">
@@ -45,7 +45,7 @@ export function ChangeSection({ view }: { view: ApprovalView }) {
         <ul aria-label="OK が要る理由" className="mt-0.5 list-disc pl-4 text-text">{glance.reasons.map(r => <li key={r}>{r}</li>)}</ul>
       </div>}
       {glance?.rulesChanged && view.state === 'pending' && <p role="note" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>
-        お願いの後で決まりが書き換わりました。このお願いはもう承認できません。お願いした人に、もう一度お願いしてもらってください。
+        {rulesChangedText(view.viewerIsRequester)}
       </p>}
       {rest.length > 0 && <details className="group mt-2">
         <summary className="flex cursor-pointer list-none items-center gap-1 rounded-small py-1 text-small text-text-muted hover:text-text [&::-webkit-details-marker]:hidden">

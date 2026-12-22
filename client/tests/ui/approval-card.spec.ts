@@ -135,11 +135,14 @@ test('an OK for an action: the rule\'s field, money and the state on top with th
   expectNoPageErrors(state)
 })
 
-test('an OK whose rule was written otherwise since: no reason is told, and the card says it can no longer be approved', async ({ page }) => {
+test('an OK whose rule was written otherwise since: no reason is told, it cannot be approved, and the card says so', async ({ page }) => {
   const state = await openPreview(page, 'approval-card', { kind: 'ok', ruleChanged: '1' })
   const card = page.getByRole('group', { name: '承認のお願い' })
   await expect(card.getByRole('list', { name: 'OK が要る理由' })).toHaveCount(0)
   await expect(card.getByRole('note')).toContainText('お願いの後で決まりが書き換わりました')
+  // The server would refuse it: the button cannot be pressed, and sending back stays.
+  await expect(card.getByRole('button', { name: '承認する', exact: true })).toBeDisabled()
+  await expect(card.getByRole('button', { name: '差し戻す', exact: true })).toBeEnabled()
   expectNoPageErrors(state)
 })
 

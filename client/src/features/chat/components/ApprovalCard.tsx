@@ -9,7 +9,7 @@ import { approveApproval, getApproval, placeAskedSkill, sameAsApproval, sendBack
 import { useAppStore } from '../../../stores/appStore'
 import { SKILL_PLACED } from '../../../../shared/skill-asks'
 import { putApproval } from '../approvalStore'
-import { answerHint, dayText, pressFinished, type ApprovalPress } from '../approvalCard'
+import { answerHint, approvable, dayText, pressFinished, type ApprovalPress } from '../approvalCard'
 import { useApproval } from '../hooks/useApproval'
 import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
@@ -226,10 +226,10 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
           <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void placeSkill(view)}>{busy ? '置いています…' : '承認して置く'}</Button>
           <Button aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>断る</Button>
         </> : <>
-          <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty || mustChoose} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
+          <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty || mustChoose || !approvable(view)} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
           <Button aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>差し戻す</Button>
         </>}
-        <span id={hintId} className="text-caption font-normal text-text-subtle">{answerHint({ mustChoose, reasonEmpty })}</span>
+        <span id={hintId} className="text-caption font-normal text-text-subtle">{answerHint({ mustChoose, reasonEmpty, rulesChanged: !approvable(view) })}</span>
       </div>}
     </div>
   )

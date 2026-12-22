@@ -49,7 +49,7 @@ export { selfReportedProvenance } from './record-engine/values'
 export {
   ASSIGNEE_CANNOT_READ, FILE_NOT_LINKABLE, LINK_TARGET_NOT_FOUND, OK_BY_CANNOT_READ, STATE_CHANGED_BY_SERVICE, TYPE_CREATED_BY_SERVICE,
 } from './record-engine/refusals'
-export { linkLedgerValue, linkTargetsOf } from './record-engine/links'
+export { linkLedgerValue } from './record-engine/links'
 export { mayAct, NOT_VIA } from './record-engine/act'
 export { actorGone, credentialGone } from './record-engine/types'
 export { INVITE_ACTION, REMOVE_MEMBERS_ACTION, SHARE_ACTION } from './record-engine/share'

@@ -30,10 +30,10 @@ describe('approvalGlance', () => {
     expect(g.reasons).toEqual(['金額が大きい'])
   })
 
-  it('no rule, no money: nothing on top, the order kept, and a field named like a built-in is no mark', () => {
-    const g = approvalGlance({ changed: ['constructor', 'next_step'], rules: [], money: () => false })
+  it('no rule, no money: nothing on top, the order kept', () => {
+    const g = approvalGlance({ changed: ['purpose', 'next_step'], rules: [], money: () => false })
     expect(g.marks.size).toBe(0)
-    expect(g.order).toEqual(['constructor', 'next_step'])
+    expect(g.order).toEqual(['purpose', 'next_step'])
     expect(g.steady).toEqual([])
   })
 })

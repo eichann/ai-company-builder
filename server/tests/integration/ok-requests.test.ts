@@ -41,7 +41,7 @@ const RULES = `rules:
     say: 割引を 15% より大きくするには、営業の責任者の OK が要ります
   big_ok:
     when: { discount: { gt: 40 } }
-    need: { purpose: { filled: true } }
+    need: { purpose: { filled: true }, owner: { filled: true } }
     ok_by: admin
     say: 割引を 40% より大きくするには、目的を書いて管理者の OK をもらってください
 actions:
@@ -276,7 +276,7 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
   })
 
   it('the card puts on top what the rules speak of and the state, in the rules\' own words; the rest follows; nothing to one who cannot read the record', async () => {
-    const made = services.recordEngine.create(seller, { kind: 'human' }, { type: 'deal', title: '大きな割引で受注', fields: { assignee: seller.userId, stage: 'proposal', purpose: '新規の導入' } })
+    const made = services.recordEngine.create(seller, { kind: 'human' }, { type: 'deal', title: '大きな割引で受注', fields: { assignee: seller.userId, stage: 'proposal', purpose: '新規の導入', owner: manager.userId } })
     expect(made.ok, JSON.stringify(made)).toBe(true)
     const deal = made.value.record.id
     const id = asked(await bridge(seller, 'records.request_ok', { recordId: deal, action: 'win', input: { expectedVersion: stateOf(deal).version, args: { next_step: '契約書を送る', discount: 45 } } }))
@@ -290,7 +290,8 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
     expect(card.glance).toEqual({
       reasons: ['割引を 40% より大きくするには、目的を書いて管理者の OK をもらってください', '割引を 15% より大きくするには、営業の責任者の OK が要ります'],
       rulesChanged: false,
-      steady: [{ field: 'purpose', label: 'なんのため', shown: '新規の導入' }],
+      // A person is told only as filled, never by id.
+      steady: [{ field: 'purpose', label: 'なんのため', shown: '新規の導入' }, { field: 'owner', label: '責任者', shown: '入っています' }],
     })
     // Gone from the viewer's reach: no change, no reason, no value.
     db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(ts(), CO, deal)

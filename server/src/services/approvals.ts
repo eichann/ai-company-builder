@@ -64,7 +64,7 @@ import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
 import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
-import { actorGone, audienceOfSources, credentialGone, linkTargetsOf, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
+import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 import { titleWords } from './plugins'
@@ -231,6 +231,9 @@ export function shownValue(v: PluginFieldValue | undefined, def?: FieldDef): str
   if (typeof v === 'number') return v.toLocaleString('ja-JP')
   return String(v)
 }
+
+/** The kinds whose value the card shows as it is when a rule speaks of it unchanged (type-rules.ts compares only these). */
+const STEADY_SHOWN_KINDS: readonly FieldDef['kind'][] = ['number', 'boolean', 'choice', 'date', 'text']
 
 /** Money with a number before and after: the difference as money with its sign (「+150,000円」「−150,000円」), else null. */
 export function moneyDiffShown(before: PluginFieldValue, after: PluginFieldValue, def?: FieldDef): string | null {
@@ -597,9 +600,18 @@ export function createApprovalService(deps: ApprovalDeps) {
       okRequest: { says: glance?.reasons ?? [] },
       glance: glance ? {
         reasons: glance.reasons, rulesChanged: current.length < asked.length,
-        steady: pending ? glance.steady.map(field => ({ field, label: def?.fields[field]?.label ?? field, shown: shownValue((values[field] ?? null) as PluginFieldValue, def?.fields[field]) })) : [],
+        steady: pending ? glance.steady.map(field => ({ field, label: def?.fields[field]?.label ?? field, shown: steadyShown(values[field] ?? null, def?.fields[field]) })) : [],
       } : { reasons: [], rulesChanged: false, steady: [] },
     }
+  }
+
+  /**
+   * A value a rule speaks of, as the card shows it unchanged: a kind a rule can compare (number, choice, date, …) as
+   * shown; another (a person, a record, tags — a rule only asks that it is filled) only whether it is, never its id.
+   */
+  function steadyShown(v: LedgerValue, f: FieldDef | undefined): string {
+    if (f && STEADY_SHOWN_KINDS.includes(f.kind)) return shownValue(v as PluginFieldValue, f)
+    return v === null || v === '' || (Array.isArray(v) && v.length === 0) ? '（空）' : '入っています'
   }
 
   /** A record's server values now (its state row), or none when it cannot be read. */
@@ -610,7 +622,7 @@ export function createApprovalService(deps: ApprovalDeps) {
 
   /**
    * One change of an action as the viewer reads it: a field by its label and shown value; the state by its label; a link
-   * by how many it names (never which); the title as 題名. A link's `before` / `after` carry what is shown, never an id.
+   * only as changing (never what or how many); the title as 題名. A link's `before` / `after` carry what is shown, never an id.
    */
   function actionChange(def: TypeDefinition | null, c: { field: string; before: LedgerValue; after: LedgerValue }): ApprovalFieldView {
     const base = (label: string, beforeShown: string, afterShown: string): ApprovalFieldView =>
@@ -622,13 +634,8 @@ export function createApprovalService(deps: ApprovalDeps) {
       return { ...base('状態', state(c.before), state(c.after)), before: raw(c.before), after: raw(c.after) }
     }
     if (isLinkChange(c.field)) {
-      // How many it names, never which: a record the viewer cannot read must not be named, and a count says enough here.
-      const link = def?.links[c.field.slice('links.'.length)]
-      const shown = (v: LedgerValue): string => {
-        const targets = link ? linkTargetsOf(link.target, v) : null
-        return targets === null ? '（読めません）' : targets.length === 0 ? '（なし）' : `${targets.length} 件`
-      }
-      return base(link?.label ?? 'つながり', shown(c.before), shown(c.after))
+      // That it changes, never what or how many: a record or file the viewer cannot read must not show, not even as a count.
+      return base(def?.links[c.field.slice('links.'.length)]?.label ?? 'つながり', '—', '変わります')
     }
     if (c.field === RECORD_TITLE_CHANGE) return base('題名', shownValue(c.before as PluginFieldValue), shownValue(c.after as PluginFieldValue))
     const f = def?.fields[c.field]
