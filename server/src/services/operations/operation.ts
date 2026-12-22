@@ -64,6 +64,8 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
+  madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
   /**
    * The headings of what is linked to a record of the scope the caller reads now — each a record they read now, as the
    * core shows it (no files); with `hands.bridge` written, only those of a handed type. Never a field: the content

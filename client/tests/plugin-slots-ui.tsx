@@ -13,7 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { FolderSimple } from '@phosphor-icons/react'
 import i18n from '../src/i18n'
 import '../src/index.css'
-import { pluginSlots, type FileActionOpen } from '../src/app/pluginSlots'
+import { pluginSlots, type FileActionOpen, type PluginTabAt } from '../src/app/pluginSlots'
 import { DestinationStrip } from '../src/features/workspace/components/DestinationStrip'
 import { LeftPanelScreens } from '../src/features/workspace/components/LeftPanelScreens'
 import { resolveLeftPanel } from '../src/features/workspace/leftPanels'
@@ -117,12 +117,20 @@ function Preview() {
   const [menu, setMenu] = useState<{ entry: typeof ENTRIES[number]; x: number; y: number } | null>(null)
   const [fileAction, setFileAction] = useState<FileActionOpen | null>(null)
   const screens = usePluginScreens(COMPANY)
+  // An inbox row of the AI's changes opening the plugin's screen at its record (AppShell `openPluginScreen`).
+  const [at, setAt] = useState<PluginTabAt | null>(null)
   useCommandHandler('record.open', ({ recordId }) => report(`open record ${recordId}`))
   useCommandHandler('file.open', ({ path }) => report(`open file ${path}`))
   const plugins = pluginSlots({
     companyId: COMPANY, rootPath: ROOT, plugins: screens, taskItems: TASKS, onFileAction: setFileAction,
-    frameUrl: src => src.replace('acb-plugin://', '/__plugin/'),
+    frameUrl: src => src.replace('acb-plugin://', '/__plugin/'), at,
   })
+  const openAt = (recordId: string, companyId = COMPANY) => {
+    const id = plugins.tabIdOf(REF.id)
+    if (!id) return
+    setAt(a => ({ companyId, pluginId: REF.id, recordId, visit: (a?.visit ?? 0) + 1 }))
+    setTab(id)
+  }
   const panels = [
     {
       id: 'files', title: 'ファイル', icon: FolderSimple, kind: 'list' as const, mount: 'always' as const,
@@ -149,6 +157,9 @@ function Preview() {
           <StepDeliverables companyId={COMPANY} recordId={DEAL} renderPrepared={() => null} renderFile={f => <FileLinkRow rootPath={ROOT} path={f.path} broken={f.broken} />} />
         </div>}
         <RecordCard companyId={COMPANY} rootPath={ROOT} recordId={MANUAL ? DEAL : 'program_plan-abc123'} renderSections={plugins.renderSections} />
+        <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => openAt('program_plan-abc123')}>受け箱から記録つきで開く</button>
+        <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => openAt('program_plan-other999', 'co-other')}>別の会社で記録つきで開いた</button>
+        <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => setAt(null)}>記録を手放す</button>
         <ul aria-label="本体が受け取ったもの" className="p-4 text-xs">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
       </div>
       {menu && (

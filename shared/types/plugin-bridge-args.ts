@@ -122,6 +122,8 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   'records.linked': { required: ['recordId'], checks: { recordId: isRecordId } },
   'me.person': { required: [], checks: {} },
   'approvals.status': { required: ['recordId'], checks: { recordId: isRecordId } },
+  // Bridge 4: what the plugin's own step made for a record.
+  'records.made_files': { required: ['recordId'], checks: { recordId: isRecordId } },
 }
 
 /** A server op's argument keys and which are required, compared with the contract's in tests. */

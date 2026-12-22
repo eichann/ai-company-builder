@@ -153,6 +153,8 @@ export const BROWSER_FRAME_WORDS = {
   widePlan: '計画の送り先が広すぎます。送り先は決まった言葉で始まるアドレスにしてください',
   madePlan: '「この作業で作ったものにだけ書く」指定は、承認された会社の Skill でだけ使えます',
   queryPlan: '送り先のアドレスの ? のあと（query）の指定は、承認された会社の Skill でだけ使えます',
+  confirmPlan: '「ACB で人が押してから送る」指定は、承認された会社の Skill でだけ使えます',
+  personPressNotYet: 'この Skill は、送る前に ACB で人が中身を見て押す形です。この ACB ではまだ使えません。管理者に相談してください',
   approvalRefused: 'この承認は受け付けられません。カードからもう一度確かめてください',
   confirmNotUnknown: 'この書き込みは、届いたか分からないものではありません',
   confirmTooEarly: 'まだ送られるかもしれないため、少し待ってから確かめてください',
@@ -160,6 +162,7 @@ export const BROWSER_FRAME_WORDS = {
   inDoubt: '前にこの送り先へ送った書き込みの結果が分からないままです。済んでいたかどうかを答えてから、もう一度頼んでください',
   promiseBroken: 'この書き込みは、この作業で約束した値と違うので送りません',
   promiseAsk: 'この書き込みには、この作業の約束にないものがあります。カードで本人に確かめてください',
+  promiseRequired: 'この Skill の書き込みは、作業の約束を先に決めてからでないと許可できません。ACB を新しくしてから、もう一度頼んでください',
   promiseMade: 'この作業の約束は、もう決まっています',
   promiseLate: 'この作業の約束は、最初の書き込みの前にだけ決められます',
   promiseMissing: 'この作業には約束がありません',
@@ -424,6 +427,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       const approved = await deps.skills.approvedFrames(member, which.value)
       if (!approved.ok) return approved
       const a = approved.value
+      // A write the person sends from ACB (`confirm: person`) needs the server's held-write confirmation, which this server
+      // does not have yet: such a Skill never starts a run (closed, not "sent without the press"; browser design 12-22 §2-3).
+      if (a.frames.writes.some(w => w.confirm === 'person')) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
       // The steps the operator may be handed: exactly the text of this folder version (the app checks its copy against it).
       const steps = await deps.skills.stepsSeal(member, a.skill, a.files)
       if (!steps) return refuse('conflict', W.skillChanged, { code: 'BROWSER_SKILL_CHANGED' })
@@ -441,7 +447,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     // The AI wrote it: narrower than a reviewed declaration — every path begins with a literal segment (never "any path").
     // And never `{made}` (only a reviewed company Skill's declaration says "only what this run made").
     const adhoc = browserAdhocWritesProblem(parsed.declaration.writes)
-    if (adhoc) return refuse('bad-request', adhoc === 'made' ? W.madePlan : adhoc === 'query' ? W.queryPlan : W.widePlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
+    if (adhoc) return refuse('bad-request', adhoc === 'made' ? W.madePlan : adhoc === 'query' ? W.queryPlan : adhoc === 'confirm' ? W.confirmPlan : W.widePlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
     // Its domain must be a registered one with writes allowed: the gate below (the same check as every permit's).
     // An ad-hoc plan is never pre-approvable: the person approves it on the card.
     // An AI-written plan binds nothing: its frames carry no promise fields (only a reviewed Skill's do).
@@ -614,8 +620,11 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         }
         // The run's promise (agent-browser.md "The run's promise"): with one, every permit carries its check and the write
         // keeps it — a bound field with another value or missing is never permitted; anything not in it yet is asked of
-        // the person first (the app does it on the card). Nothing is taken either way. A run without one: not checked.
+        // the person first (the app does it on the card). Nothing is taken either way. A run whose frames declare what a write
+        // may carry (`body` / `bind`) is never permitted without one (an app that sends none is stopped, never trusted); a run
+        // whose frames declare nothing of it (an AI-written plan) has nothing to check.
         const promised = promiseOf(member.companyId, run.id)
+        if (!promised && r.frames(run.id).some(f => f.promise !== null)) return refuse('conflict', W.promiseRequired, { code: 'BROWSER_PROMISE_REQUIRED' })
         if (promised) {
           if (!check) return refuse('conflict', W.promiseAsk, { code: 'BROWSER_PROMISE_CHECK_MISSING' })
           const made = new Set(r.made(run.id).map(m => m.made))
