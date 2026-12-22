@@ -16,6 +16,10 @@ name: CI
 # on GitHub's macos-latest. Pull requests from forks always go to macos-latest,
 # never to the self-hosted Mac (setup and the runner-side guard:
 # .claude/rules/deployment.md "Self-hosted Mac runner").
+#
+# A macOS job that GitHub never gives a runner (hosted capacity) ends cancelled
+# and fails the aggregate check without a test having run; ci-runner-retry.yml
+# re-runs such a run's failed jobs (at most twice, newest run of a branch only).
 on:
   pull_request:
     # next/** are integration branches (e.g. next/sales-meeting): their PRs get the same checks.
