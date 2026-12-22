@@ -67,6 +67,8 @@ export interface ReadTools {
   roles(): Outcome<{ roles: string[] }>
   /** The plugin's writes to the outside system on a record of the scope: where each went, when, and how it ended. */
   history(recordId: string): Outcome<RecordHistoryAnswer>
+  /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
+  madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
 }
 /** How one write ended at one place: done, failed, not known, still on its way, or not tried (the one before failed). */
 export type WriteResult = 'done' | 'failed' | 'unknown' | 'waiting' | 'skipped'

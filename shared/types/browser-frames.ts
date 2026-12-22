@@ -52,6 +52,12 @@ export interface BrowserFrameView {
    */
   body?: string[]
   bind?: Record<string, string>
+  /**
+   * `person`: a write the person sends from ACB (`confirm: person`): its permit needs their press on the card (register the
+   * held write with `POST …/presses`, the person's ［申請する］ sends `POST …/presses/:press/press`, then the permit names
+   * the press). Absent: no press (also from an older server, which never starts such a Skill).
+   */
+  confirm?: 'person'
 }
 
 export interface BrowserFrameWriteView {
@@ -165,6 +171,23 @@ export interface BrowserFramePermit {
   frame: number
   permittedAt: string
   validMs: number
+}
+
+/**
+ * A held write registered for the person's press (`POST …/browser-frame-runs/:runId/presses { frame, fingerprint }`): its
+ * number in the run and the one-time `pressToken` the card's ［申請する］ sends back — answered here only, never again (the
+ * app's main process keeps it for the card; never in an AI tool's answer or a log) — and until when it can be pressed.
+ */
+export interface BrowserFramePressRegistered {
+  press: number
+  pressToken: string
+  expiresAt: string
+}
+
+/** The answer to the person's press (`POST …/presses/:press/press { pressToken, fingerprint }`; pressing again: the same). */
+export interface BrowserFramePressed {
+  press: number
+  expiresAt: string
 }
 
 export interface BrowserFrameReportAnswer {
