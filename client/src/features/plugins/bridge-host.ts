@@ -106,7 +106,8 @@ export function createBridgeHost(deps: BridgeHostDeps) {
     inFlight++
     try {
       const { call } = envelope
-      const answer = call.to === 'server' ? await deps.call(call.op, call.args)
+      // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
+      const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
         : call.op === 'ui.open' ? await deps.open(call.args)
           : screenContext(call.args)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')

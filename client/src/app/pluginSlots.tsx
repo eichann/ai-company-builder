@@ -33,12 +33,17 @@ interface Args {
   frameUrl?: (src: string) => string
   /** Preview pages only: ops the app does not have yet, answered by the page (bridge-host.ts `demoStandIns`). */
   demoStandIns?: DemoStandIns
+  /** The plugin tab last opened at a record, told to its frame — only in the company it was opened in. */
+  at?: PluginTabAt | null
 }
+
+/** A plugin's tab opened at a record (an inbox row of the AI's changes); `visit` is one per opening. */
+export interface PluginTabAt { companyId: string; pluginId: string; recordId: string; visit: number }
 
 const OK: PluginBridgeAnswer = { ok: true, data: null }
 const refuse = (message: string): PluginBridgeAnswer => ({ ok: false, error: { code: 'NOT_AVAILABLE', message } })
 
-export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl, demoStandIns }: Args) {
+export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl, demoStandIns, at }: Args) {
   // `ui.open` from a frame: the core opens it where it would open it anyway, with the member's own rights.
   const openFromPlugin = (target: BridgeUiOpenArgs): PluginBridgeAnswer => {
     if (target.target === 'record') {
@@ -64,7 +69,8 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
     return leftPanel(destination, {
       className: 'flex',
       badgeCount: peeked && screen.peek?.stateGroup === 'mine' ? peeked.length : null,
-      render: () => <Suspense fallback={null}><PluginTabPanel companyId={companyId} screen={screen} failed={plugins.failed} onOpen={openFromPlugin} frameUrl={frameUrl} demoStandIns={demoStandIns} /></Suspense>,
+      render: () => <Suspense fallback={null}><PluginTabPanel companyId={companyId} screen={screen} failed={plugins.failed} onOpen={openFromPlugin} frameUrl={frameUrl} demoStandIns={demoStandIns}
+        at={at?.companyId === companyId && at.pluginId === screen.plugin.id ? { recordId: at.recordId, visit: at.visit } : undefined} /></Suspense>,
       peek: peeked ? () => <Suspense fallback={null}><PluginPeek screen={screen} items={peeked} onOpenRecord={recordId => { void runCommand('record.open', { recordId }).catch(() => {}) }} /></Suspense> : undefined,
     })
   })
@@ -82,5 +88,11 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
       .map(action => ({ label: action.label, run: () => onFileAction({ action, companyPath, isFolder: entry.isDirectory }) }))
   }
 
-  return { tabs, renderSections, fileMenuItems, openFromPlugin }
+  /** The left tab of a plugin's screen, or null when this app shows none for it. */
+  const tabIdOf = (pluginId: string): string | null => {
+    const screen = companyId ? pluginTabs(plugins.screens).find(s => s.plugin.id === pluginId) : undefined
+    return screen ? pluginTabId(screen.plugin) : null
+  }
+
+  return { tabs, renderSections, fileMenuItems, openFromPlugin, tabIdOf }
 }

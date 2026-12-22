@@ -56,7 +56,9 @@ export const REFERENCE_MEANINGS = {
   ui_peek: { implements: '出す記録の共通の型', state_group: '出すもの。mine 自分の番／waiting 待ち／ai_turn AI の番' },
   step: {
     label: '画面に出す手順の名前',
-    for: 'どの型の、どの状態のときの手順か',
+    for: 'どの型の、どの状態のときの手順か（when と一方だけ）',
+    when: '時刻で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。動かす人は入れたあとに会社が決める',
+    missed: 'when の手順で、PC が閉じていて遅れた回の扱い。省くと2時間以内なら一番新しい回だけ始める。skip は遅れた回を始めない。{ expires_after: 6h } で待つ長さ',
     start: 'ai_turn は、記録の担当（assignee か next_actor）の PC のアプリが自動で始める。person は人が始める',
     procedure: 'AI が読む手順書',
     tools: 'AI に渡す道具。書いていない道具は使えない（一覧は下の「手順の道具」）',

@@ -218,6 +218,8 @@ export function readRunScripts(y: Record<string, unknown>, scriptPath: string, l
       const decl = Object.prototype.hasOwnProperty.call(manifest.steps, step) ? manifest.steps[step] : undefined
       if (!decl) { problems.push(`runs の「${step}」は plugin.yaml の steps にありません（${Object.keys(manifest.steps).join(' / ') || '手順がありません'}）`); continue }
       if (typeof rel !== 'string') { problems.push(`runs の「${step}」は実行の台本のファイル（台本からの相対パス）です`); continue }
+      // A step started at a time of day (`when:`) has no record to play it on in the demo.
+      if (!decl.for) { problems.push(`runs の「${step}」は時刻がきっかけの手順です。デモの実行の台本には、記録の状態がきっかけ（for）の手順だけを書けます`); continue }
       const path = resolve(dirname(scriptPath), rel)
       let text: string
       try { text = readFileSync(path, 'utf8') } catch { problems.push(`実行の台本「${rel}」が読めません`); continue }

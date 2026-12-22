@@ -148,6 +148,12 @@ const GATE: Record<PluginBridgeOp, Handler> = {
       ? [{ name: l.name, direction: l.direction, record: handed(l.record, ctx.fieldsOf(l.record.type)), ...(l.fixed ? { fixed: true } : {}), ...(l.origin ? { origin: true } : {}) }] : []))
     return { ok: true, value: { status: 200, value: { record: handed(detail.record, ctx.fieldsOf(detail.record.type)), links } } }
   },
+  // No step runs in the kit: a record the screen reads has nothing made yet (the server's answer then).
+  'records.made_files': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    if (!recordOf(ctx, a.recordId)) return refused()
+    return { ok: true, value: { status: 200, value: { files: [] } } }
+  },
   'records.act': async (ctx, a) => {
     const { recordId, action, computed, ...body } = a
     if (typeof action !== 'string' || Object.keys(body).some(k => !ACT_KEYS.has(k))) return refused()
@@ -395,7 +401,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
         const step = Object.prototype.hasOwnProperty.call(manifest.steps, a.step as string) ? manifest.steps[a.step as string] : undefined
         // A declared step a person starts (never one the AI's turn runs by itself), of this record's type, in the state
         // the step is for (the engine does not run a record that left it).
-        if (!record || !step || step.start !== 'person' || step.for.type !== record.type || step.for.state !== record.state || !player.has(a.step as string)) return refuse
+        if (!record || !step || step.start !== 'person' || !step.for || step.for.type !== record.type || step.for.state !== record.state || !player.has(a.step as string)) return refuse
         const r = await player.start(record.id, a.step as string, a.requestId as string, viewer)
         return r.ok ? { ok: true, data: { runId: r.runId, ...(r.reused ? { reused: true } : {}) } } : refuse
       }

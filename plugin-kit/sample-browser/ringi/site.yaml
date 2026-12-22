@@ -1,0 +1,15 @@
+# A fictional application site (no real service): the shape a hearing gave, for the demo and `acb-kit browser try`.
+label: 稟議の申請（見本）
+host: ringi.acb-twin.test
+from: hearing
+login: shared
+pages:
+  - path: /requests/new
+    title: 稟議を申請する
+    fields:
+      - { name: title, label: 件名, kind: text }
+      - { name: amount, label: 金額, kind: number }
+      - { name: route, label: 承認経路, kind: select, options: [部長まで, 役員まで] }
+      - { name: contract, label: 契約書, kind: file }
+    submit: { label: 申請する, method: POST, path: /requests/submit }
+    done: { title: 申請しました（見本）, number: "R-{n}" }

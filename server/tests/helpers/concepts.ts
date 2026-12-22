@@ -116,7 +116,7 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'jobs', label: '定期の仕事と回', area: 'jobs',
     definition: '決まった時刻（や出来事）で動く仕事の定義（版つき）と、その1回ぶん（回）。回の実行は ai_runs。',
     tables: ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_run_steps', 'ai_job_event_cursors', 'ai_job_event_gaps',
-      'ai_job_meeting_reviews', 'ai_job_set_reports', 'ai_job_set_feedback', 'ai_job_candidates', 'ai_job_proposals', 'ai_job_settings'],
+      'ai_job_meeting_reviews', 'ai_job_set_reports', 'ai_job_set_feedback', 'ai_job_candidates', 'ai_job_proposals', 'ai_job_settings', 'ai_job_plugin_steps'],
     differsFrom: { works: '定期の仕事は決まった時に繰り返す。任せた仕事は1回きりの頼みごと。' },
   },
   {
@@ -211,7 +211,7 @@ export const CONCEPTS: readonly Concept[] = [
       'browser_target_locks', 'browser_type_grants', 'browser_line_plans', 'browser_line_executions', 'browser_execution_steps', 'browser_line_grants',
       'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
-      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
+      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
       'browser_recordings', 'browser_skill_drafts', 'browser_skill_approvals', 'agent_browser_settings', 'agent_browser_overrides',
       'agent_browser_history', 'agent_browser_site_parts'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },
