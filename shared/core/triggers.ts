@@ -100,6 +100,25 @@ export interface JobSetTrigger {
 
 export type JobTrigger = JobTimeTrigger | JobRecordTrigger | JobSetTrigger
 
+/** A missed occurrence: only the latest one runs (`latest_only`), or none (`skip`); either expires. */
+export interface JobMissed { policy: 'latest_only' | 'skip'; expiresAfterMinutes: number }
+
+/**
+ * What starts a business plugin's step instead of a record's state (`when:` in its declaration, design memo 「きっかけで動く手順」
+ * §1). One kind today, a time of day in the company's time (the same `JobTimeTrigger` a scheduled job holds); the events
+ * (minutes read, a mail from the counterpart, an outside signal) are added beside it as their own kinds, never by changing it.
+ */
+export type PluginStepWhen = { kind: 'time'; time: JobTimeTrigger }
+
+/**
+ * How long a step's time occurrence waits for the responsible person's PC by default (design §4, owner decision 2026-12-22):
+ * two hours, then it is not started and they are told. Only the latest missed occurrence runs.
+ */
+export const STEP_TIME_MISSED_DEFAULT: Readonly<JobMissed> = Object.freeze({ policy: 'latest_only', expiresAfterMinutes: 120 })
+
+/** At most this many occurrences of one triggered step a day (design §5, owner decision 2026-12-22; the job's `runsPerDay`). */
+export const STEP_RUNS_PER_DAY_DEFAULT = 20
+
 /** A trigger of schema 2 / 3 (one watched record's event). */
 export function isRecordTrigger(t: unknown): t is JobRecordTrigger {
   return !!t && typeof t === 'object' && (t as { kind?: unknown }).kind === 'record'

@@ -137,8 +137,9 @@ describe('plugin contract 2: the shapes of stages 4a / 4b', () => {
 
   it('refuses expressions, conditions, destinations, scripts and anything that runs on the server', () => {
     // Conditions and expressions, in a step and as the trigger.
-    expect(flowErrors([STEP_TOOLS_LINE, `${STEP_TOOLS_LINE}\n    when: "amount > 100"`])).toMatch(/「when」: 条件は書けません/)
-    expect(flowErrors([STEP_TOOLS_LINE, `${STEP_TOOLS_LINE}\n    cron: "0 11 * * *"`])).toMatch(/きっかけは記録の状態/)
+    // `when` takes a time of day in fixed words (plugin-step-when.test.ts), never a condition.
+    expect(flowErrors([STEP_TOOLS_LINE, `${STEP_TOOLS_LINE}\n    when: "amount > 100"`])).toMatch(/when は \{ every: day/)
+    expect(flowErrors([STEP_TOOLS_LINE, `${STEP_TOOLS_LINE}\n    cron: "0 11 * * *"`])).toMatch(/時刻のきっかけは when に書きます/)
     expect(flowErrors(['for: { type: deal, state: open }', 'for: { type: deal, state: open, if: "x" }'])).toMatch(/「if」: 条件は書けません/)
     expect(flowErrors(['for: { type: deal, state: open }', 'for: { type: deal, state: "open || won" }'])).toMatch(/state は状態の名前/)
     // Nothing runs on the server: neither a step nor the package.
