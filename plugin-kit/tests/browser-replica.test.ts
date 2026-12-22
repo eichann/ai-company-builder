@@ -104,6 +104,12 @@ test('try: a target is used at most its max, and a page\'s own _method is checke
   assert.equal(twice.ok, false)
   assert.deepEqual(twice.numbers, ['R-0001'])
   assert.match(twice.log.join(), /1 回までなので/)
+  const both = await tryBrowserStep({ site: { ...s, pages: [s.pages[0], { ...s.pages[0], path: '/requests/again', title: 'もう一件', done: { title: '受けました', number: 'Q-{n}' } }] }, skillText: SKILL.replace('max: 1', 'max: 2'), values: VALUES, press: true, today })
+  assert.ok(both.ok, both.log.join('\n'))
+  assert.deepEqual(both.numbers, ['R-0001', 'Q-0002'])
+  const hidden = await tryBrowserStep({ site: s, skillText: SKILL.replace('writes:', 'never_read: [/requests/new]\nwrites:'), values: VALUES, press: true, today })
+  assert.equal(hidden.ok, false)
+  assert.match(hidden.log.join(), /開かない決まり/)
   // A target that only fixes its own field (no body, no person's press): any other field may go, but not a method override.
   const plain = SKILL.replace(/\n    (?:body|bind|show|confirm): .*/g, '')
   const r = await tryBrowserStep({
