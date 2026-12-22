@@ -6,5 +6,7 @@
 export function withQuote(quote: { source: string; text: string }, draft: string): string {
   const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
   const lines = [`> 引用：${oneLine(quote.source)}`, ...quote.text.replace(/\r\n?/g, '\n').split('\n').map(l => `> ${l}`.trimEnd())]
-  return `${lines.join('\n')}\n\n${draft}`
+  const block = `${lines.join('\n')}\n\n`
+  // The same quote already on top (asked twice): once is enough.
+  return draft.startsWith(block) ? draft : `${block}${draft}`
 }

@@ -8,4 +8,6 @@ test('a quoted paragraph goes above the person\'s words, every line of it a quot
   assert.equal(out, '> 引用：お礼の 下書き.md\n> 佐藤様\n> お打ち合わせのお礼です。\n>\n> # 見出し\n\nここを短くしたい')
   assert.ok(out.endsWith(draft))
   assert.equal(withQuote({ source: 'a.md', text: 'x' }, ''), '> 引用：a.md\n> x\n\n')
+  const once = withQuote({ source: 'a.md', text: 'x' }, '本文')
+  assert.equal(withQuote({ source: 'a.md', text: 'x' }, once), once)
 })

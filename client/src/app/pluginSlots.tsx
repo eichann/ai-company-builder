@@ -13,6 +13,7 @@ import { fileActionsFor, peekItems, pluginTabId, pluginTabs, recordSectionsFor, 
 import { pluginIcon } from '../features/plugins/pluginIcons'
 import { LazyPluginPeek as PluginPeek, LazyPluginRecordSections as PluginRecordSections, LazyPluginTabPanel as PluginTabPanel } from '../features/plugins/components/LazyPluginSlots'
 import { companyPathOf } from '../features/tasks/model'
+import { consultationCommand } from '../features/plugins/consultationCommand'
 
 /** A file action the member chose: shown in a dialog with the plugin's frame. */
 export interface FileActionOpen {
@@ -48,15 +49,8 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
       return OK
     }
     if (target.target === 'consultation') {
-      // A paragraph quoted (consult.open): the consultation about it opens and waits for the person's words, nothing sent.
-      if (target.quote) {
-        void runCommand('chat.openAbout', { recordId: target.recordId, quote: target.quote }).catch(() => {})
-        return OK
-      }
-      const title = taskItems.find(i => i.id === target.recordId)?.title
-      void (title
-        ? runCommand('chat.consultAbout', { recordId: target.recordId, title })
-        : runCommand('record.open', { recordId: target.recordId })).catch(() => {})
+      const command = consultationCommand(target, taskItems.find(i => i.id === target.recordId)?.title)
+      void runCommand(command.id, command.args).catch(() => {})
       return OK
     }
     if (!rootPath) return refuse('いまは開けません。')

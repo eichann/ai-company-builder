@@ -110,7 +110,7 @@ export interface PinnedConversation {
 }
 
 /** What a pinned conversation takes while it is shown; anything else is for an ordinary tab (it never starts a new chat). */
-const PINNED_TAKES: ReadonlySet<ChatInputRequest['kind']> = new Set(['insertText', 'insertQuote', 'focusInput', 'revealMessage'])
+const PINNED_TAKES: ReadonlySet<ChatInputRequest['kind']> = new Set(['insertText', 'focusInput', 'revealMessage'])
 
 export interface ConsultationListView {
   placement: 'beside' | 'over'

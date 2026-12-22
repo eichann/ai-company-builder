@@ -747,7 +747,9 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       setReveal(r => ({ messageId, seq: (r?.seq ?? 0) + 1 }))
       return
     }
-    if (isShown && inputRequest?.kind === 'insertQuote') {
+    if (inputRequest?.kind === 'insertQuote') {
+      // After the saved conversation is back (its draft restored), so the quote goes above that draft, not under a restore.
+      if (!isShown || !historyReadyRef.current) return
       const api = chatInputApiRef.current
       if (api?.replaceText(withQuote(inputRequest.quote, api.getValue()))) onInputRequestConsumed?.()
       return

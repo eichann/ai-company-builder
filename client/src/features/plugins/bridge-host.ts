@@ -70,8 +70,14 @@ export async function consultOpen(args: BridgeConsultOpenArgs, deps: Pick<Bridge
   return deps.open({ target: 'consultation', recordId: args.recordId, quote: { source, text } })
 }
 
-export function createBridgeHost(deps: BridgeHostDeps) {
+/** One `consult.open` per frame within this time: a screen calling it over and over does not keep taking the person's tab. */
+export const CONSULT_OPEN_GAP_MS = 3000
+const CONSULT_OPEN_BUSY: PluginBridgeAnswer = { ok: false, error: { code: BRIDGE_ERROR.busy, message: '少し待ってから、もう一度お試しください。' } }
+
+export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) {
   const maxInFlight = deps.maxInFlight ?? 8
+  const now = deps.now ?? Date.now
+  let lastConsultOpen = -Infinity
   let port: MessagePort | null = null
   let handed = false
   let closed = false
@@ -115,7 +121,7 @@ export function createBridgeHost(deps: BridgeHostDeps) {
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
         : call.op === 'ui.open' ? await deps.open(call.args)
           : call.op === 'screen.context' ? screenContext(call.args)
-            : call.op === 'consult.open' ? await consultOpen(call.args, deps)
+            : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? CONSULT_OPEN_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))
               : consultEvents(call.args.after)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
       reply(envelope.id, answer)

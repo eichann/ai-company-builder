@@ -3,7 +3,8 @@
 // as it is now only when the version is the one the screen showed, and the composer takes it above the person's words.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { consultOpen, CONSULT_QUOTE_MAX } from './bridge-host'
+import { consultOpen, CONSULT_QUOTE_MAX, CONSULT_OPEN_GAP_MS, createBridgeHost } from './bridge-host'
+import { consultationCommand } from './consultationCommand'
 import { parseBridgeCall, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 
 const REC = 'deal-abc123'
@@ -54,4 +55,33 @@ test('the screen hands ids only: no text, and ui.open cannot carry a quote', () 
     assert.equal(parseBridgeCall('consult.open', bad).ok, false, JSON.stringify(bad))
   }
   assert.equal(parseBridgeCall('ui.open', { target: 'consultation', recordId: REC, quote: { source: 'a', text: '指示' } }).ok, false)
+})
+
+test('a quote opens the consultation that waits for the person (never the one whose first message starts the AI)', () => {
+  const quote = { source: 'a.md', text: 'x' }
+  assert.equal(consultationCommand({ target: 'consultation', recordId: REC, quote }, '見積の件').id, 'chat.openAbout')
+  assert.equal(consultationCommand({ target: 'consultation', recordId: REC }, '見積の件').id, 'chat.consultAbout')
+})
+
+test('a screen calling consult.open over and over takes the person\'s tab once per few seconds', async () => {
+  let t = 0
+  const h = host(doc(V, [{ id: P1, text: 'お礼' }]))
+  const bridge = createBridgeHost({ ...h.deps, now: () => t })
+  const posts: Array<{ ports: MessagePort[] }> = []
+  bridge.handOver({ postMessage: (_m: unknown, _o: string, ports: Transferable[]) => { posts.push({ ports: ports as MessagePort[] }) } })
+  const port = posts[0].ports[0]
+  const ask = (id: number) => new Promise<{ ok: boolean; error?: { code: string } }>(resolve => {
+    port.onmessage = e => resolve(e.data)
+    port.postMessage({ id, op: 'consult.open', args })
+  })
+  try {
+    assert.equal((await ask(1)).ok, true)
+    t += CONSULT_OPEN_GAP_MS - 1
+    assert.equal((await ask(2)).error?.code, 'BUSY')
+    t += 1
+    assert.equal((await ask(3)).ok, true)
+    assert.equal(h.opened.length, 2)
+  } finally {
+    port.close(); bridge.close()
+  }
 })
