@@ -46,12 +46,11 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
       // "May have written": settled as written, or its cells were set to leave (whatever it ended as: a lost answer, a
       // copy settled later by someone, a refusal after sending started). A copy that never got that far changes nothing.
       return (conn.prepare(`
-        WITH wrote AS (
+        SELECT record_id FROM (
           SELECT record_id, reason, ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY created_at DESC, rowid DESC) AS n
           FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id > ?
             AND (state IN ('applied', 'unchanged', 'checked') OR written IS NOT NULL)
-        )
-        SELECT record_id FROM wrote WHERE n = 1 AND (reason IS NULL OR reason <> 'cleared')
+        ) WHERE n = 1 AND (reason IS NULL OR reason <> 'cleared')
         UNION
         SELECT DISTINCT record_id FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id > ?
           AND written IS NOT NULL AND state NOT IN ('applied', 'unchanged', 'checked') AND created_at >= ?
