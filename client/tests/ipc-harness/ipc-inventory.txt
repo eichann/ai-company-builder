@@ -2081,7 +2081,7 @@ preload createTask : (companyId: string, input: TaskCreateInput) => Promise<Task
 preload createWork -> invoke works:create($0, $1)
 preload createWork : (companyId: string, input: unknown) => Promise<WorkCreateResult>
 preload decideBrowserStop -> invoke browserLines:decide($0, $1, $2)
-preload decideBrowserStop : (companyId: string, cardId: string, choice: "stop" | "proceed") => Promise<{ ok: true; } | { ok: false; message: string; }>
+preload decideBrowserStop : (companyId: string, cardId: string, choice: "stop" | "proceed" | "login" | "returned") => Promise<{ ok: true; } | { ok: false; message: string; }>
 preload decideDriveOverwrite -> invoke google:decideDriveOverwrite($0, $1, $2, $3)
 preload decideDriveOverwrite : (companyId: string, confirmationId: string, action: "confirm" | "decline", trust?: boolean | undefined) => Promise<DriveOverwriteDecisionResult>
 preload declineMinutesBundle -> invoke minutes:noBundle($0, $1)
