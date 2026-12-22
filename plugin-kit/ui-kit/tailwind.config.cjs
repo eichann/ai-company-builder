@@ -7,6 +7,8 @@ module.exports = {
   corePlugins: { preflight: false },
   theme: {
     spacing: { 0: '0px', ...space, px: '1px' },
+    // Only the tokens' colours (the preset adds them) and shadcn's names for them: Tailwind's own palette (red-500…) is gone.
+    colors: { transparent: 'transparent', current: 'currentColor', inherit: 'inherit' },
     extend: {
       colors: {
         background: rgb('bg'), foreground: rgb('text'), card: rgb('surface'), 'card-foreground': rgb('text'),

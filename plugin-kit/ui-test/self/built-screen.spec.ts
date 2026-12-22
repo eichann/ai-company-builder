@@ -53,7 +53,7 @@ test('部品と塊で書いて組み立てた画面が、枠の中で外へつ�
   } finally { await server.close() }
 })
 
-test('日本語の変換中の Enter では決めず、保存に失敗したら入れた文を残す', async ({ page }) => {
+test('日本語の変換中の Enter では決めず、保存に失敗したら入れた文を残して、入れていた所に戻る', async ({ page }) => {
   const { server, frame } = await opened(page)
   try {
     await frame.getByRole('button', { name: '次のアクションを直す' }).click()
@@ -68,5 +68,6 @@ test('日本語の変換中の Enter では決めず、保存に失敗したら�
     await box.press('Enter')
     await expect(frame.getByRole('alert')).toContainText('サーバーにつながりません')
     await expect(box).toHaveValue('変換中の文')
+    await expect(box).toBeFocused()
   } finally { await server.close() }
 })

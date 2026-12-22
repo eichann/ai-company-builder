@@ -4,7 +4,7 @@
  * source builds into; a build owns only the files it wrote.
  */
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
@@ -89,12 +89,45 @@ test('組み立ては自分が書いた物だけを持つ：書き手の HTML �
   assert.equal(existsSync(join(dir, 'ui', 'second.js')), false)
   assert.equal(existsSync(join(dir, 'ui', 'second.html')), true, '書き手の HTML（初めに書いた物も）は残す')
   assert.ok(existsSync(join(dir, 'ui', 'index.js')), '手で書いた画面には触らない')
+  // An edited manifest never sends a removal outside ui/ or onto a file the build does not write.
+  writeFileSync(join(dir, 'notes.txt'), '手元のメモ')
+  const manifest = JSON.parse(readFileSync(join(dir, 'ui', MANIFEST), 'utf8'))
+  manifest.files['../notes.txt'] = 'x'
+  manifest.files['deal.html'] = 'x'
+  writeFileSync(join(dir, 'ui', MANIFEST), JSON.stringify(manifest))
+  await writeUi(dir)
+  assert.ok(existsSync(join(dir, 'notes.txt')))
+  assert.ok(existsSync(join(dir, 'ui', 'deal.html')))
 })
 
-test('同じ版の組み立てが2つ同時に動けば、後の方を断り、ui/ を書き換えない', async () => {
+test('同じ版の組み立てが2つ同時に動けば、後の方を断り、ui/ を書き換えない（止まった組み立ての印は引き継ぐ）', async () => {
   const dir = repo()
-  writeFileSync(join(sourceDirOf(dir), '.building'), '')
+  writeFileSync(join(sourceDirOf(dir), '.building'), String(process.pid))
   const r = await writeUi(dir)
   assert.match(r.problems[0].message, /ほかでも動いています/)
   assert.equal(existsSync(join(dir, 'ui', 'board.js')), false)
+  writeFileSync(join(sourceDirOf(dir), '.building'), '2147483646')
+  assert.deepEqual((await writeUi(dir)).problems, [])
+  assert.equal(existsSync(join(sourceDirOf(dir), '.building')), false)
+})
+
+test('手で書いた画面と同じ名前の画面は、組み立てで書き換えずに断る', async () => {
+  const dir = repo({ index: EXAMPLE })
+  const before = readFileSync(join(dir, 'ui', 'index.js'), 'utf8')
+  const r = await writeUi(dir)
+  assert.match(r.problems[0].message, /手で書いた物なので/)
+  assert.equal(readFileSync(join(dir, 'ui', 'index.js'), 'utf8'), before)
+})
+
+test('ui-src の中のリンクで外のファイルを読む・tsconfig で読み替える、はどちらも断られる', async () => {
+  const dir = repo()
+  const outside = join(dirname(dir), 'outside')
+  mkdirSync(outside)
+  writeFileSync(join(outside, 'x.ts'), "import 'tailwind-merge'\nexport const x = 1\n")
+  symlinkSync(outside, join(sourceDirOf(dir), 'board', 'link'))
+  writeFileSync(join(sourceDirOf(dir), 'board', 'page.tsx'), `import { x } from './link/x'\nconsole.info(x)\n${EXAMPLE}`)
+  assert.ok((await writeUi(dir)).problems.some(p => /ui-src の外のファイル/.test(p.message)))
+  const paths = repo({ board: `import 'lodash-like'\n${EXAMPLE}` })
+  writeFileSync(join(dirname(paths), 'tsconfig.json'), JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { 'lodash-like': ['./outside.ts'] } } }))
+  assert.ok((await writeUi(paths)).problems.some(p => /「lodash-like」は読めません/.test(p.message)))
 })

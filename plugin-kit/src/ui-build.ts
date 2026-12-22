@@ -28,6 +28,8 @@ const require = createRequire(import.meta.url)
 export const SOURCE_IMPORTS = ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', '@acb/ui', '@acb/blocks'] as const
 export const MANIFEST = 'acb-ui.json'
 const ENTRY_FILE = 'page.tsx'
+/** A file a build writes: an entry's script or stylesheet (an entry is a folder name, so no slash). */
+const BUILT_NAME = /^[\w-]+\.(?:js|css)$/
 
 export interface UiProblem { where: string; message: string }
 export interface UiManifest {
@@ -44,7 +46,7 @@ const sha = (text: string | Uint8Array) => createHash('sha256').update(text).dig
 
 function walk(dir: string): string[] {
   if (!existsSync(dir)) return []
-  return readdirSync(dir).sort().flatMap(name => {
+  return readdirSync(dir).filter(name => !name.startsWith('.')).sort().flatMap(name => {
     const p = join(dir, name)
     return statSync(p).isDirectory() ? walk(p) : [p]
   })
@@ -54,13 +56,13 @@ function walk(dir: string): string[] {
 export function entriesOf(versionDir: string): string[] {
   const src = sourceDirOf(versionDir)
   if (!existsSync(src)) return []
-  return readdirSync(src).filter(n => existsSync(join(src, n, ENTRY_FILE))).sort()
+  return readdirSync(src).filter(n => !n.startsWith('.') && existsSync(join(src, n, ENTRY_FILE))).sort()
 }
 
 const NETWORK = /\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|https?:\/\//
 // A colour written out (#abc, rgb(…), hsl(…)) or a Tailwind value outside the scale (p-[13px], bg-[#fff]).
 const RAW_COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/
-const ARBITRARY = /\b[a-z][\w-]*-\[[^\]\s]+\]/
+const ARBITRARY = /\b[a-z][\w-]*-\[[^\]\s]+\]|\[[a-z-]+:[^\]\s]+\]/
 
 /** What the source itself must not say (found by reading it, before anything is built). */
 export function sourceProblems(versionDir: string): UiProblem[] {
@@ -70,7 +72,7 @@ export function sourceProblems(versionDir: string): UiProblem[] {
     const lines = readFileSync(file, 'utf8').split('\n')
     lines.forEach((line, i) => {
       const where = `${relative(dirname(dirname(src)), file)}:${i + 1}`
-      const code = line.replace(/(^|\s)\/\/.*$/, '$1') // a comment, not the // of a URL
+      const code = /^\s*(?:\/\/|\*|\/\*)/.test(line) ? '' : line // a comment line says nothing (a // inside a line is read: it may be a URL)
       if (NETWORK.test(code)) out.push({ where, message: '画面のソースから外へはつなげません（fetch・WebSocket・URL など）。読み書きは window.acb.call の操作だけで行います' })
       if (RAW_COLOUR.test(code)) out.push({ where, message: '色を直に書いています。色はトークンの名前（bg-ai-bg・text-muted-foreground など）で書きます' })
       if (ARBITRARY.test(code)) out.push({ where, message: '決まった段に無い値（[13px] など）を書いています。余白・大きさ・色はトークンの段で書きます' })
@@ -82,6 +84,7 @@ export function sourceProblems(versionDir: string): UiProblem[] {
 /** Only what a screen's source may import: React, the kit's parts and blocks, and its own files. */
 function importGuard(src: string, refused: UiProblem[]): esbuild.Plugin {
   const inSource = (p: string) => p.startsWith(src + sep)
+  const where = (importer: string) => relative(dirname(dirname(src)), importer)
   return {
     name: 'acb-imports',
     setup(b) {
@@ -89,13 +92,19 @@ function importGuard(src: string, refused: UiProblem[]): esbuild.Plugin {
       b.onResolve({ filter: /.*/ }, a => {
         if (a.kind === 'entry-point' || !inSource(a.importer)) return undefined
         if (a.path.startsWith('.')) {
+          // Followed to the real file: a link inside ui-src that points out is outside.
           const to = resolve(dirname(a.importer), a.path)
-          if (inSource(to)) return undefined
-          refused.push({ where: relative(dirname(dirname(src)), a.importer), message: `「${a.path}」は、この版の ui-src の外のファイルです。読めるのは自分のファイルとキットの部品だけです` })
+          const found = ['', '.tsx', '.ts', '/index.tsx', '/index.ts'].map(e => to + e).find(f => existsSync(f) && statSync(f).isFile())
+          const real = found ? realpathSync(found) : null
+          if (real && inSource(real) && /\.tsx?$/.test(real)) return { path: real }
+          refused.push({ where: where(a.importer), message: real
+            ? `「${a.path}」は、この版の ui-src の外のファイルか、.ts・.tsx でないファイルです。読めるのは自分の .ts・.tsx とキットの部品だけです`
+            : `「${a.path}」が見つかりません` })
           return { path: a.path, external: true }
         }
-        if ((SOURCE_IMPORTS as readonly string[]).includes(a.path)) return undefined
-        refused.push({ where: relative(dirname(dirname(src)), a.importer), message: `「${a.path}」は読めません。読めるのは ${SOURCE_IMPORTS.join('・')} と自分のファイルだけです` })
+        // React is always the kit's own copy, wherever the plugin repository keeps others.
+        if ((SOURCE_IMPORTS as readonly string[]).includes(a.path)) return { path: realpathSync(require.resolve(a.path)) }
+        refused.push({ where: where(a.importer), message: `「${a.path}」は読めません。読めるのは ${SOURCE_IMPORTS.join('・')} と自分のファイルだけです` })
         return { path: a.path, external: true }
       })
     },
@@ -138,7 +147,7 @@ export async function buildUi(versionDir: string): Promise<Built> {
       out = await esbuild.build({
         entryPoints: [join(src, entry, ENTRY_FILE)], bundle: true, write: false, format: 'iife', minify: true, target: 'es2020',
         jsx: 'automatic', legalComments: 'none', charset: 'utf8', logLevel: 'silent', nodePaths: [join(KIT, 'node_modules')],
-        define: { 'process.env.NODE_ENV': '"production"' }, plugins: [importGuard(src, refused)],
+        define: { 'process.env.NODE_ENV': '"production"' }, tsconfigRaw: '{}', plugins: [importGuard(src, refused)],
       })
     } catch (err) {
       const errors = (err as esbuild.BuildFailure).errors ?? []
@@ -159,8 +168,8 @@ export async function buildUi(versionDir: string): Promise<Built> {
     form: 1,
     files: Object.fromEntries([...files].map(([name, text]) => [name, sha(text)])),
     from: {
-      parts: sha(kitFiles.map(f => `${relative(UI_KIT, f)}\n${readFileSync(f, 'utf8')}`).join('\n')),
-      tokens: sha(['primitives.css', 'theme.css', 'tailwind-bridge.app.cjs'].map(f => readFileSync(join(REPO, 'shared', 'design-tokens', f), 'utf8')).join('\n')),
+      parts: sha(kitFiles.map(f => `${relative(UI_KIT, f).split(sep).join('/')}\n${readFileSync(f, 'utf8').replace(/\r\n/g, '\n')}`).join('\n')),
+      tokens: sha(['primitives.css', 'theme.css', 'tailwind-bridge.app.cjs'].map(f => readFileSync(join(REPO, 'shared', 'design-tokens', f), 'utf8').replace(/\r\n/g, '\n')).join('\n')),
       libraries: libraries(),
     },
   }
@@ -185,31 +194,48 @@ const page = (entry: string) => `<!doctype html>
 `
 
 /**
- * `build-ui`: built in a place of its own, then each file put in `ui/` (a build stopped half way leaves the earlier
- * `ui/` as it was). It writes only the files its manifest names, removes those an earlier build wrote and this one
- * does not, and writes a page's HTML only when there is none (that file is the writer's). Two builds of one version
- * at once: the later one is refused.
+ * `build-ui`: built in a place of its own beside the source, then each file moved into `ui/` (a build stopped half way
+ * leaves whole files, some new and some earlier; the next build or `check` sets it right). It writes only the files
+ * its manifest names and never one the writer made, removes those an earlier build wrote and this one does not, and
+ * writes a page's HTML only when there is none (that file is the writer's). Two builds of one version at once: the
+ * later one is refused.
  */
 export async function writeUi(versionDir: string): Promise<{ written: string[]; problems: UiProblem[] }> {
   const ui = join(resolve(versionDir), 'ui')
   const rel = (p: string) => relative(dirname(resolve(versionDir)), p)
   const lock = join(sourceDirOf(versionDir), '.building')
   if (!existsSync(sourceDirOf(versionDir))) return { written: [], problems: [{ where: rel(sourceDirOf(versionDir)), message: '画面のソースのフォルダがありません' }] }
+  // The lock says whose build it is; one left by a build that is no longer running is taken over.
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' } }
   let fd: number
   try { fd = openSync(lock, 'wx') } catch {
-    return { written: [], problems: [{ where: rel(lock), message: 'この版の組み立てが、ほかでも動いています。終わってからもう一度（止まったままなら、このファイルを消します）' }] }
+    const pid = Number(readFileSync(lock, 'utf8').trim())
+    if (Number.isInteger(pid) && pid > 0 && alive(pid)) {
+      return { written: [], problems: [{ where: rel(lock), message: 'この版の組み立てが、ほかでも動いています。終わってからもう一度' }] }
+    }
+    rmSync(lock, { force: true })
+    try { fd = openSync(lock, 'wx') } catch { return { written: [], problems: [{ where: rel(lock), message: 'この版の組み立てが、ほかでも動いています。終わってからもう一度' }] } }
   }
+  writeFileSync(fd, String(process.pid))
   try {
     const built = await buildUi(versionDir)
     if (built.problems.length || built.files.size === 0) return { written: [], problems: built.problems.length ? built.problems : [{ where: rel(sourceDirOf(versionDir)), message: `組み立てる画面がありません（<画面の名前>/${ENTRY_FILE} を置きます）` }] }
     mkdirSync(ui, { recursive: true })
-    const before: UiManifest | null = existsSync(join(ui, MANIFEST)) ? JSON.parse(readFileSync(join(ui, MANIFEST), 'utf8')) : null
-    const temp = mkdtempSync(join(ui, '..', '.acb-ui-'))
+    let before: UiManifest | null = null
+    try { before = existsSync(join(ui, MANIFEST)) ? JSON.parse(readFileSync(join(ui, MANIFEST), 'utf8')) : null } catch { before = null }
+    // A file the writer made by hand (an entry named like a hand-written screen) is never written over.
+    const owned = new Set(Object.keys(before?.files ?? {}).concat(MANIFEST))
+    const taken = [...built.files.keys()].filter(name => existsSync(join(ui, name)) && !owned.has(name))
+    if (taken.length) return { written: [], problems: taken.map(name => ({ where: rel(join(ui, name)), message: `ui/${name} は手で書いた物なので、組み立てでは書き換えません。画面のソースのフォルダの名前を変えてください` })) }
+    // Written beside the source (outside the package), then each file moved into ui/: a build stopped half way leaves
+    // nothing in the package but files that are whole.
+    const temp = mkdtempSync(join(sourceDirOf(versionDir), '.acb-ui-'))
     try {
       for (const [name, text] of built.files) writeFileSync(join(temp, name), text)
       for (const name of built.files.keys()) renameSync(join(temp, name), join(ui, name))
     } finally { rmSync(temp, { recursive: true, force: true }) }
-    for (const name of Object.keys(before?.files ?? {})) if (!built.files.has(name)) rmSync(join(ui, name), { force: true })
+    // Only a name the build itself could have written (an entry's .js or .css), whatever an edited manifest says.
+    for (const name of Object.keys(before?.files ?? {})) if (!built.files.has(name) && BUILT_NAME.test(name)) rmSync(join(ui, name), { force: true })
     const written = [...built.files.keys()]
     for (const entry of entriesOf(versionDir)) {
       if (!existsSync(join(ui, `${entry}.html`))) { writeFileSync(join(ui, `${entry}.html`), page(entry)); written.push(`${entry}.html`) }
