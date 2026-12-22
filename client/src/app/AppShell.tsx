@@ -113,7 +113,7 @@ import { FileLinkRow, RecordRow } from '../features/records/components/RecordRow
 import type { RecordViewSummary } from '../../shared/record-views'
 import { usePluginScreens } from '../features/plugins/hooks/usePluginScreens'
 import { LazyPluginFileActionDialog as PluginFileActionDialog } from '../features/plugins/components/LazyPluginSlots'
-import { pluginSlots, type FileActionOpen } from './pluginSlots'
+import { pluginSlots, type FileActionOpen, type PluginTabAt } from './pluginSlots'
 import { companyHasSharedFolder } from '../../shared/company-folder'
 import { closeStopsTheAI } from '../../shared/chat-windows'
 import { consultationStatusOfConversation, someConsultationStatus, subscribeConsultationStatuses } from '../features/chat/consultationStatusStore'
@@ -467,7 +467,17 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const consultationTopics = useConsultationTopics(currentCompany?.id ?? '', topicIds)
   // Business plugins' four slots (plugin-frame.md "The four slots"): only verified packages the company lists now.
   const pluginScreens = usePluginScreens(currentCompany?.id)
-  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction })
+  // A plugin's tab opened at a record (an inbox row of the AI's changes): its frame starts afresh, told the record.
+  const [pluginAt, setPluginAt] = useState<PluginTabAt | null>(null)
+  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt })
+  const openPluginScreen = (pluginId: string, recordId: string): boolean => {
+    const tab = plugins.tabIdOf(pluginId)
+    const companyId = currentCompany?.id
+    if (!tab || !companyId) return false
+    setPluginAt(at => ({ companyId, pluginId, recordId, visit: (at?.visit ?? 0) + 1 }))
+    showLeftTab(tab)
+    return true
+  }
   // 「使う機能」 (records.md "Features on and off"): an older server or main without them = everything on.
   const features = featuresFrom(taskList.data?.features)
   // A record opened from 受け箱 or 決めること opens in a tab in the middle.
@@ -796,6 +806,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
     meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, newsSince: inboxNewsSince,
     onOpenRecord: openRecordFromInbox,
+    onOpenPluginScreen: openPluginScreen,
     onOpenTasks: openTasks,
     onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),

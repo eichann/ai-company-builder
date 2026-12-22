@@ -37,7 +37,7 @@ import { jobOutcomeWords } from '../../shared/core/job-words'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
 import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
 import { addDays, isBusinessDay, nextBusinessDay } from '../../shared/core/business-days'
-import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, messageOriginLinks, WAIT_OVER_ACTION, waitCameBack } from '../../shared/core/core-types'
+import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, messageOriginLinks, startsAiTurn, WAIT_OVER_ACTION, waitCameBack } from '../../shared/core/core-types'
 import { restingTask, turnTiming } from '../../shared/core/turn-timing'
 import { MEETING_ARRIVED_STATE, MEETING_ATTENDEES_ACTION, MEETING_TYPE } from '../../shared/core/minutes'
 import { noticeSettled, type NoticeSubjectNow } from '../../shared/core/notification-settle'
@@ -129,6 +129,11 @@ export interface NotificationServiceDeps {
    * to check (`companyRestoredText`, deployment.md "After a restore"). Absent or none → 「つなぎ先」.
    */
   connectorNamesOf?: (companyId: string) => string[]
+  /**
+   * The display name of the outside system a business plugin's operation wrote to (`outsideLabel`: its connector's
+   * `outsideName`), or null: `ai_changed` says where the AI wrote (「顧客の台帳」). Absent → not said.
+   */
+  outsideLabelOf?: (companyId: string, pluginId: string) => string | null
   /** The limits on receiving a push in force (lib/config.ts `pushLimits`): `push_refused` says them. Absent → no numbers. */
   pushLimits?: () => PushLimitSettings
   /**
@@ -420,6 +425,18 @@ export function aiChangedOf(userId: string, change: RecordChange): string | null
   const receipt = entry.receipt
   if (entry.actorKind !== 'ai' || !receipt || receipt.kind !== 'written' || typeof receipt.operationId !== 'string' || receipt.approvedBy) return null
   return str(fields.assignee) === userId ? receipt.operationId : null
+}
+
+/**
+ * Whether this entry is an AI starting its work on a record `userId` is the assignee of (`ai_started`, v3 of the
+ * corporate-sales demo 「AI が読み始めました」): an AI moved it into a state where only the AI acts (its 「AI の番」 —
+ * 「商談のあと」 of a deal after the minutes were read). Told although the AI was their own (nobody asked it there and
+ * then); a person moving it there did that themselves (others hear of it as before). What the AI then changes comes on
+ * the same row (`ai_changed`). Once per entry (dedupe key `ai_started:<record>:<version>`).
+ */
+export function aiStartedOf(userId: string, change: RecordChange, def: TypeDefinition | undefined): boolean {
+  const { entry, fields } = change
+  return entry.actorKind === 'ai' && def !== undefined && startsAiTurn(def, entry.fromState, entry.toState) && str(fields.assignee) === userId
 }
 
 /** A value as the member reads it in a notice: a choice by its label, cut short. */
@@ -828,6 +845,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return `${actor}から${t}の催促が届きました`
       case 'minutes_arrived':
         return `議事録が届きました：${t}`
+      case 'ai_started': {
+        const label = def?.actions[row.action]?.label
+        return label ? `AI が${t}の「${label}」を始めました` : `AI が${t}の仕事を始めました`
+      }
       case 'ai_changed': {
         const e = entry()
         const what = (e?.changes ?? []).filter(c => c.field !== 'state').map(c => {
@@ -913,16 +934,23 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const repliedDone = !asked && !fromMessage && repliedDoneOf(userId, change, final)
         // An AI changed their record automatically (owner decision 2026-11-06): told with ［元に戻す］.
         const aiChanged = !asked && !fromMessage && !repliedDone ? aiChangedOf(userId, change) : null
+        // An AI started its own turn on their record (「AI が読み始めました」): what it changes follows on the same row.
+        const aiStarted = !asked && !fromMessage && !repliedDone && !aiChanged && aiStartedOf(userId, change, def)
         // Never the actor — except their own AI handing them what someone else asked, what it
-        // made them from a message that came in, or what it changed automatically (they did not do that).
-        if (userId === change.entry.actorId && !((asked || fromMessage || repliedDone || aiChanged) && change.entry.actorKind === 'ai')) continue
+        // made them from a message that came in, what it changed automatically or started on (they did not do that).
+        if (userId === change.entry.actorId && !((asked || fromMessage || repliedDone || aiChanged || aiStarted) && change.entry.actorKind === 'ai')) continue
         // A meeting's minutes arrived (minutes.md): once per meeting and member, whoever's calendar found it.
-        const arrived = !asked && !fromMessage && !repliedDone && !aiChanged && minutesArrivedOf(change)
-        const kind = asked ? 'asked' : fromMessage ? 'from_message' : repliedDone ? 'replied_done' : aiChanged ? 'ai_changed' : arrived ? 'minutes_arrived' : noticeKind(userId, change, final)
+        const arrived = !asked && !fromMessage && !repliedDone && !aiChanged && !aiStarted && minutesArrivedOf(change)
+        const kind = asked ? 'asked' : fromMessage ? 'from_message' : repliedDone ? 'replied_done' : aiChanged ? 'ai_changed' : aiStarted ? 'ai_started' : arrived ? 'minutes_arrived' : noticeKind(userId, change, final)
         const base = aiChanged
           ? {
             recordId: change.entry.recordId, recordVersion: change.entry.version, action: change.entry.action, actorId: change.entry.actorId,
             actorKind: change.entry.actorKind, dedupeKey: `ai_changed:${aiChanged}`, createdAt: now, readAt: null,
+          }
+          : aiStarted
+          ? {
+            recordId: change.entry.recordId, recordVersion: change.entry.version, action: change.entry.action, actorId: change.entry.actorId,
+            actorKind: change.entry.actorKind, dedupeKey: `ai_started:${change.entry.recordId}:${change.entry.version}`, createdAt: now, readAt: null,
           }
           : arrived
           ? {
@@ -1224,7 +1252,11 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'ai_changed') {
           const op = handle.plugins.operation(r.dedupeKey?.slice('ai_changed:'.length) ?? '')
           if (op && op.recordId === rec.id) {
-            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null }
+            // What it changed (the type's labels) and where it wrote: the inbox sums a row's changes up 「3か所直しました（顧客の台帳）」.
+            const changed = (handle.records.ledger(rec.id).find(e => e.version === r.recordVersion)?.changes ?? [])
+              .filter(c => c.field !== 'state').map(c => def?.fields[c.field]?.label ?? c.field)
+            const place = deps.outsideLabelOf?.(member.companyId, op.pluginId) ?? null
+            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}) }
             if (aiChange.undone) text = `${text}（元に戻しました）`
           }
         }

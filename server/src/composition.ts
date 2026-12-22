@@ -652,6 +652,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
+    // 「AI が変えました」 says where the AI wrote (outside-words.ts); bound late too.
+    outsideLabelOf: (companyId, pluginId) => plugins.outsideLabel(companyId, pluginId),
     // A refused push's notice says the limits in force (push-check.md "Limits on receiving").
     pushLimits: () => pushLimits(),
   })

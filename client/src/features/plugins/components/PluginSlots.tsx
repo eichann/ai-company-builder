@@ -14,8 +14,10 @@ import { Dialog } from '../../../shared/ui/Dialog'
 type OpenFromPlugin = (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
-export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, port }: {
+export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, port, at }: {
   companyId: string
+  /** Opened at a record (`visit` tells one opening from the next: each one starts the screen afresh at it). */
+  at?: { recordId: string; visit: number }
   /** null: the plugin is no longer listed (turned off, stopped) or its list could not be read. */
   screen: PluginScreens | null
   failed?: boolean
@@ -26,8 +28,9 @@ export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, po
   if (!screen?.tab) return <PluginCalmMessage text={failed ? PLUGIN_SCREENS_OFFLINE_TEXT : 'この画面は、いまは使えません。'} />
   return (
     <PluginFrame
+      key={at?.visit ?? 0}
       companyId={companyId} plugin={screen.plugin} entry={screen.tab.entry} title={screen.tab.label}
-      context={{ slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} port={port}
+      context={at ? { slot: 'tab', recordId: at.recordId } : { slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} port={port}
       className="block h-full w-full border-0 bg-white dark:bg-zinc-900"
     />
   )

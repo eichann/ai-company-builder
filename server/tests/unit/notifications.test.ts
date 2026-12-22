@@ -760,3 +760,55 @@ describe('a colleague’s nudge', () => {
     expect(nudgeRows()).toEqual({ n: 0 })
   })
 })
+
+// v3 of the corporate-sales demo: the assignee sees one row move on from 「AI が読み始めました」 to what it changed.
+describe('an AI starting its own turn on a record tells its assignee (ai_started)', () => {
+  const AI_ACTOR = { kind: 'ai' as const, source: 'claude-code' }
+  const DEAL = `---
+label: 案件
+version: 1
+storage: server
+fields:
+  assignee: { label: 担当, kind: person, source: server }
+states: [open, after_meeting]
+initial: open
+actions:
+  meeting_held: { label: 商談のあとを反映する, from: [open], to: after_meeting, who: [assignee, ai] }
+  finish: { label: 反映を終える, from: [after_meeting], to: open, who: [ai] }
+---
+`
+  function dealType() {
+    const parsed = parseTypeFile('deal', DEAL)
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'plugin', commitSha: null, createdAt: TS })
+  }
+
+  it('her own AI moving her deal into the AI’s turn tells her once, in the action’s words; her own press and its leaving do not', async () => {
+    dealType()
+    const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice' } })).record
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 1 }))
+    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ recordId: d.id, text: 'AI が「みなと商事」の「商談のあとを反映する」を始めました' }])
+    // Leaving the AI's turn is no start; nobody else (not the assignee) hears of it.
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 2 }))
+    expect(ofKind('u-alice', 'ai_started')).toHaveLength(1)
+    for (const u of ['u-bob', 'u-owner']) expect(ofKind(u, 'ai_started')).toEqual([])
+    // She pressed it herself: she knows.
+    ok(await engine.act(m('u-alice'), HUMAN, d.id, 'meeting_held', { expectedVersion: 3 }))
+    expect(ofKind('u-alice', 'ai_started')).toHaveLength(1)
+    // A member switches it off like any other kind.
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 4 }))
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 5 }))
+    expect(ofKind('u-alice', 'ai_started')).toHaveLength(2)
+    ok(notices.setSettings(m('u-alice'), { kinds: { ai_started: false } }))
+    expect(ofKind('u-alice', 'ai_started')).toEqual([])
+  })
+})
+
+describe('ai_started is a company type’s, not a core type’s', () => {
+  it('a task the AI moves into its preparation tells nobody of a start (its own notices do)', async () => {
+    const { startsAiTurn, CORE_TYPE_FILES } = await import('../../../shared/core/core-types')
+    const task = parseTypeFile('task', CORE_TYPE_FILES.task)
+    if (!task.ok) throw new Error(task.errors.join())
+    expect(startsAiTurn(task.definition, 'todo', 'preparing')).toBe(false)
+  })
+})
