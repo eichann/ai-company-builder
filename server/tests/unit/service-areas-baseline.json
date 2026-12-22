@@ -427,7 +427,6 @@
       "core-connectors#createCoreConnectors",
       "google-client#GoogleClient",
       "google-client#GoogleClientDeps",
-      "google-client#GoogleResult",
       "google-client#createGoogleClient",
       "google-connector#GoogleConnector",
       "google-connector#createGoogleConnector",

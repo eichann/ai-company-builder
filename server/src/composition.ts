@@ -164,7 +164,6 @@ import { createPluginUse, createPluginUsersService } from './services/plugins'
 import { createPluginImportService } from './services/plugins'
 import { createPluginOperationService } from './services/plugins'
 import { createSheetCopyReach, createSheetCopyService } from './services/sheet-copies'
-import { createGoogleSheetCells } from './adapters/google-sheet-cells'
 import { createPluginMappingCheckService } from './services/plugins'
 import { createExternalRecordWriter, createServiceRecordWriter } from './services/record-engine'
 import { createMeetingOutputService } from './services/meeting-outputs'
@@ -896,7 +895,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Google (composition/google.ts): the one Google client, members' own OAuth permissions, the connector,
   // the relay with the member's own permission, Drive, and a job's deliverable places outside ACB.
-  const { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces } = wireGoogle({
+  const { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces, spreadsheetCells } = wireGoogle({
     conn, shared, brokerVault, upstream, practiceList, brokerKeys: repos.brokerKeys, agentEventRows: repos.agentEvents,
     agentEvents, agentStops, pluginShelf, memberOf: access.memberOf, readIncoming, taskSettings, workSwitches, recordEngine,
     dayOf: brokerDayOf, publicUrl,
@@ -905,10 +904,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
 
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts), with the actor's own
-  // Google permission through the one Google client. Called after a record changes (not yet: wired with its callers).
+  // Google permission through the relay (its stops, switch and cap). Called after a record changes (not yet: wired with its callers).
   const sheetCopies = createSheetCopyService({
     ...shared,
-    cells: createGoogleSheetCells({ google: googleClient, companyData: shared.companyData, aiStops: who => agentStops.policyFor(who) }),
+    cells: spreadsheetCells,
     sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
     ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null }),
     runHolds: (companyId, userId, run) => {

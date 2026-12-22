@@ -14,6 +14,7 @@ import type Database from 'better-sqlite3'
 import type { JobDeliveryPlace } from '../../shared/core/jobs'
 import { GOOGLE_AUTHORIZE_HOST, GOOGLE_CALLBACK_PATH } from '../../shared/core/google'
 import { GOOGLE_PICKER_PAGE_PATH } from '../../shared/core/google-drive'
+import { createGoogleSheetCells } from '../adapters/google-sheet-cells'
 import { sqlitePickTicketDirectory } from '../adapters/sqlite/google-drive'
 import { sha256TokenDigest, systemMonotonicWait } from '../adapters/system'
 import { driveDocTiming, driveViewLimits, type PracticeUpstream } from '../lib/config'
@@ -154,6 +155,13 @@ export function wireGoogle(deps: GoogleWiringDeps) {
     records: (companyId, userId, limit) => repos.agentEvents.page(companyId, { category: 'broker', tool: GOOGLE_RELAY_TOOL, ...(userId ? { userId } : {}) }, null, limit),
   })
 
+  // The cells of ACB's own tab in a company spreadsheet (a sheet copy, services/sheet-copies.ts): Google's words in the
+  // adapter, every call through the relay with the member's own permission (its stops, switch and cap).
+  const spreadsheetCells = createGoogleSheetCells({
+    call: req => googleRelay.coreCall(req),
+    domainOf: companyId => shared.companyData.forCompany(companyId).connectors.client()?.domain ?? '',
+  })
+
   // Google Drive (google-drive.md): picked files and folders only (drive.file), through the one Google client.
   const googleDrive = createGoogleDriveService({
     ...shared,
@@ -229,5 +237,5 @@ export function wireGoogle(deps: GoogleWiringDeps) {
     },
   }
 
-  return { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces }
+  return { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces, spreadsheetCells }
 }

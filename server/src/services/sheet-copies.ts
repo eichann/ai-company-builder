@@ -26,7 +26,7 @@ import type { TypeDefinition } from '../../shared/core/record-types'
 import { SHEET_TEXT_MAX, sheetCell, sheetColumns, sheetShape, type PluginSheet, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/sheet-cells'
+import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/spreadsheet-cells'
 import type { SheetCopyRepository, SheetCopyRow, SheetCopyState, SheetDestinationRow } from '../ports/sheet-copies'
 import { logCode, logId, logInfo, logWarn } from '../lib/error-log'
 import type { MembershipRepository } from '../ports/memberships'
@@ -214,7 +214,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (first) return refuse(first)
 
     const header = sheetColumns(d.sheet, d.def)
-    const tab = await cells.readTab(caller, destination.spreadsheetId, destination.tabId, header.length)
+    const tab = await cells.readCells(caller, destination.spreadsheetId, destination.tabId, header.length)
     if (!tab.ok) return failed(tab)
     if (tab.rows === null) return refuse('tab-gone')
     const rows = tab.rows
@@ -252,7 +252,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       return out('refused', 'waiting-check')
     }
     let lastCheck: SheetCopyReason | null = null
-    const sent = await cells.write(caller, destination.spreadsheetId, destination.tabId, writes, () => {
+    const sent = await cells.writeCells(caller, destination.spreadsheetId, destination.tabId, writes, () => {
       // Right before the call leaves (nothing awaited after this): the approval, the record and the actor as they are now.
       const live = repo.liveDestination(d.pluginId, d.name)
       lastCheck = live?.id !== destination.id ? 'approval-ended' : holds() ?? (sameAsNow(want) ? null : 'changed-before-send')

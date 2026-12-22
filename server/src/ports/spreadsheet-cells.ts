@@ -1,7 +1,8 @@
 /**
  * The cells of ACB's own tab in a company spreadsheet, reached with one member's own permission
  * (services/sheet-copies.ts). The core speaks of a file, a tab (by its own id) and rows of cells; how the outside
- * spreadsheet speaks is the implementation's (adapters/google-sheet-cells.ts).
+ * spreadsheet speaks is the implementation's (adapters/google-sheet-cells.ts), whose calls pass the relay's checks for
+ * a member's own permission (services/google-relay.ts `coreCall`: the admin's stops, the AI emergency stop, the cap).
  */
 import type { FileAudienceVerdict } from '../../shared/core/google-relay'
 import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'
@@ -36,13 +37,13 @@ export interface SheetCells {
    */
   audience(caller: SheetCaller, spreadsheetId: string, approvedGroups: readonly string[]): Promise<{ ok: true; verdict: FileAudienceVerdict; groups: string[] } | SheetCallFailure>
   /** Every row of the tab, from its first column to `width` columns (values as stored, not as shown); null when the tab is gone. */
-  readTab(caller: SheetCaller, spreadsheetId: string, tabId: number, width: number): Promise<{ ok: true; rows: SheetValue[][] | null } | SheetCallFailure>
+  readCells(caller: SheetCaller, spreadsheetId: string, tabId: number, width: number): Promise<{ ok: true; rows: SheetValue[][] | null } | SheetCallFailure>
   /**
    * Write rows of the tab in one call: each at its row (0 = the header row), or appended after the last row. Every
    * cell is sent as a plain value. `beforeSend` is asked right before the call leaves (nothing awaited after it):
    * false → not sent.
    */
-  write(
+  writeCells(
     caller: SheetCaller, spreadsheetId: string, tabId: number,
     rows: Array<{ at: number | 'append'; cells: readonly SheetCell[] }>, beforeSend: () => boolean,
   ): Promise<{ ok: true } | SheetCallFailure>

@@ -1,62 +1,60 @@
 /**
- * The cells of ACB's own tab (ports/sheet-cells.ts) through the one Google client (services/google-client.ts), with the
- * member's own Google permission — never a stored company key — so every Google switch applies (operator stop,
- * company Google off, the company's スプレッドシート off, the member's grant gone, stopped or turned off).
+ * The cells of ACB's own tab (ports/spreadsheet-cells.ts) in Google's own words: the URLs and the JSON of the three
+ * calls, built and read back here, and nothing else. Each call is handed to `call`, which composition wires to the
+ * relay with the member's own permission (services/google-relay.ts `coreCall`): the admin's stops, the AI emergency
+ * stop, the company's switch and the member's daily cap apply there, and the Google client records every call. This
+ * module never reaches Google by itself.
  *
- * The calls, and nothing else:
+ * The calls:
  * - who may open the file: `GET /drive/v3/files/<id>/permissions` (`supportsAllDrives`: a shared drive's members come
  *   as inherited permissions), every page, judged by `fileAudience`;
  * - the tab's rows: `values:batchGetByDataFilter` on the tab's own id (a rename does not move it), stored values;
  * - a write: one `batchUpdate` of `updateCells` / `appendCells` on that tab, each cell a typed value (a text is never
  *   read as a formula), `beforeSend` asked right before it leaves.
- * An AI's copy (`caller.ai`) asks the member's emergency stop before each call and again right before a write leaves:
- * a read stops with the relay's read path, a write with its write path (書き込み stops it).
  */
-import { aiStopCovers } from '../../shared/core/agent-stop'
-import type { AgentStopPolicy } from '../../shared/types/agent-stop'
-import { DRIVE_PERMISSIONS_FIELDS, GOOGLE_SCOPE } from '../../shared/core/google'
+import { DRIVE_PERMISSIONS_FIELDS } from '../../shared/core/google'
 import { fileAudience } from '../../shared/core/google-relay'
 import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'
-import type { CompanyDataSource } from '../ports/company-data'
-import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/sheet-cells'
-import type { GoogleClient, GoogleResult } from '../services/google-client'
+import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/spreadsheet-cells'
+
+/** One call as the relay takes it (services/google-relay.ts `RelayCoreRequest`). */
+export interface GoogleCoreCall {
+  who: SheetCaller
+  api: 'sheets' | 'drive'
+  method: 'GET' | 'POST'
+  path: string
+  query?: Record<string, string>
+  body?: unknown
+  operation: string
+  beforeSend?: () => boolean
+}
+export type GoogleCoreAnswer = { ok: true; json: unknown } | SheetCallFailure
 
 /** Pages of a permission list read at most (100 each): more is not judged (unknown). */
 const PERMISSION_PAGES = 20
 const SPREADSHEET_ID_RE = /^[A-Za-z0-9_-]{10,200}$/
 
-function failure(r: Extract<GoogleResult, { ok: false }>): SheetCallFailure {
-  switch (r.kind) {
-    case 'not-sent': return { ok: false, kind: 'not-sent', reason: String(r.reason) }
-    case 'refused': return { ok: false, kind: 'refused', reason: r.googleReason ? r.googleReason.slice(0, 60) : `status-${r.status ?? 0}` }
-    case 'unknown': return { ok: false, kind: 'unknown', reason: String(r.reason) }
-    default: return { ok: false, kind: 'failed', reason: r.kind }
-  }
-}
-
 const cellValue = (c: SheetCell) => ('number' in c ? { userEnteredValue: { numberValue: c.number } } : { userEnteredValue: { stringValue: c.text } })
 
-export function createGoogleSheetCells(deps: { google: GoogleClient; companyData: CompanyDataSource; aiStops(who: { companyId: string; userId: string }): AgentStopPolicy }): SheetCells {
-  const { google } = deps
+export function createGoogleSheetCells(deps: {
+  call(req: GoogleCoreCall): Promise<GoogleCoreAnswer>
+  /** The company's Google Workspace domain ('' when unknown: nobody is then "inside"). */
+  domainOf(companyId: string): string
+}): SheetCells {
   const badId: SheetCallFailure = { ok: false, kind: 'not-sent', reason: 'bad-file-id' }
-  const stopped: SheetCallFailure = { ok: false, kind: 'not-sent', reason: 'ai-stopped' }
-  /** An AI's call while its member's stop covers it (a write: 書き込み too). */
-  const aiStopped = (caller: SheetCaller, write: boolean) =>
-    caller.ai && (write ? aiStopCovers(deps.aiStops(caller), 'google-relay-write') : aiStopCovers(deps.aiStops(caller), 'google-relay'))
   return {
     async audience(caller, spreadsheetId, approvedGroups) {
       if (!SPREADSHEET_ID_RE.test(spreadsheetId)) return badId
-      if (aiStopped(caller, false)) return stopped
-      const domain = deps.companyData.forCompany(caller.companyId).connectors.client()?.domain ?? ''
+      const domain = deps.domainOf(caller.companyId)
       const permissions: unknown[] = []
       let pageToken: string | null = null
       for (let page = 0; page < PERMISSION_PAGES; page++) {
-        const r = await google.request(caller.companyId, caller.userId, {
-          api: 'drive', method: 'GET', path: `/drive/v3/files/${spreadsheetId}/permissions`,
+        const r = await deps.call({
+          who: caller, api: 'drive', method: 'GET', path: `/drive/v3/files/${spreadsheetId}/permissions`,
           query: { fields: DRIVE_PERMISSIONS_FIELDS, supportsAllDrives: 'true', pageSize: '100', ...(pageToken ? { pageToken } : {}) },
-          scope: GOOGLE_SCOPE.driveMetadataReadonly, feature: 'sheets', operation: 'sheets.copy.audience',
+          operation: 'sheets.copy.audience',
         })
-        if (!r.ok) return failure(r)
+        if (!r.ok) return r
         const body = (r.json ?? {}) as { permissions?: unknown; nextPageToken?: unknown }
         if (!Array.isArray(body.permissions)) return { ok: true, verdict: 'unknown', groups: [] }
         permissions.push(...body.permissions)
@@ -66,18 +64,18 @@ export function createGoogleSheetCells(deps: { google: GoogleClient; companyData
       return { ok: true, verdict: 'unknown', groups: [] }
     },
 
-    async readTab(caller, spreadsheetId, tabId, width) {
+    async readCells(caller, spreadsheetId, tabId, width) {
       if (!SPREADSHEET_ID_RE.test(spreadsheetId)) return badId
-      if (aiStopped(caller, false)) return stopped
-      const r = await google.request(caller.companyId, caller.userId, {
-        api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}/values:batchGetByDataFilter`,
+      const r = await deps.call({
+        who: caller, api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}/values:batchGetByDataFilter`,
         body: {
           dataFilters: [{ gridRange: { sheetId: tabId, startRowIndex: 0, startColumnIndex: 0, endColumnIndex: width } }],
           majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING',
         },
-        scope: GOOGLE_SCOPE.spreadsheets, feature: 'sheets', operation: 'sheets.copy.read',
+        operation: 'sheets.copy.read',
       })
-      if (!r.ok) return r.kind === 'unknown' ? { ok: false, kind: 'failed', reason: 'read-lost' } : failure(r)
+      // A read whose answer was lost wrote nothing: failed, asked again later.
+      if (!r.ok) return r.kind === 'unknown' ? { ok: false, kind: 'failed', reason: 'read-lost' } : r
       const ranges = (r.json as { valueRanges?: unknown } | null)?.valueRanges
       if (!Array.isArray(ranges) || ranges.length === 0) return { ok: true, rows: null }
       const values = (ranges[0] as { valueRange?: { values?: unknown } })?.valueRange?.values
@@ -87,21 +85,16 @@ export function createGoogleSheetCells(deps: { google: GoogleClient; companyData
       return { ok: true, rows }
     },
 
-    async write(caller, spreadsheetId, tabId, rows, beforeSend) {
+    async writeCells(caller, spreadsheetId, tabId, rows, beforeSend) {
       if (!SPREADSHEET_ID_RE.test(spreadsheetId)) return badId
-      if (aiStopped(caller, true)) return stopped
       const requests = rows.map(row => row.at === 'append'
         ? { appendCells: { sheetId: tabId, rows: [{ values: row.cells.map(cellValue) }], fields: 'userEnteredValue' } }
         : { updateCells: { start: { sheetId: tabId, rowIndex: row.at, columnIndex: 0 }, rows: [{ values: row.cells.map(cellValue) }], fields: 'userEnteredValue' } })
-      const r = await google.request(caller.companyId, caller.userId, {
-        api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}:batchUpdate`, body: { requests },
-        scope: GOOGLE_SCOPE.spreadsheets, feature: 'sheets', operation: 'sheets.copy.write',
-        beforeSend: () => beforeSend() && !aiStopped(caller, true),
+      const r = await deps.call({
+        who: caller, api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}:batchUpdate`, body: { requests },
+        operation: 'sheets.copy.write', beforeSend,
       })
-      if (!r.ok && r.kind === 'not-sent' && aiStopped(caller, true)) return stopped
-      // A write answered 5xx may still have been applied: not known, never sent again blindly.
-      if (!r.ok && r.kind === 'server-error') return { ok: false, kind: 'unknown', reason: 'server-error' }
-      return r.ok ? { ok: true } : failure(r)
+      return r.ok ? { ok: true } : r
     },
   }
 }

@@ -8,7 +8,7 @@ import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import type { CompanyDataSource } from '../../src/ports/company-data'
-import type { SheetCallFailure, SheetCells, SheetValue } from '../../src/ports/sheet-cells'
+import type { SheetCallFailure, SheetCells, SheetValue } from '../../src/ports/spreadsheet-cells'
 import type { FileAudienceVerdict } from '../../../shared/core/google-relay'
 import { sheetColumns, sheetShape, type PluginSheet, type SheetCell } from '../../../shared/core/plugin-sheets-declaration'
 import type { TypeDefinition } from '../../../shared/core/record-types'
@@ -56,8 +56,8 @@ function fakeCells(): SheetCells {
       duringAudience?.()
       return audienceAnswer ?? { ok: true, verdict, groups: [] }
     },
-    async readTab() { calls.read++; return { ok: true, rows: tab ? tab.rows.map(r => [...r]) : null } },
-    async write(_c, _id, tabId, rows, beforeSend) {
+    async readCells() { calls.read++; return { ok: true, rows: tab ? tab.rows.map(r => [...r]) : null } },
+    async writeCells(_c, _id, tabId, rows, beforeSend) {
       expect(tabId).toBe(TAB)
       duringWrite?.()
       if (!beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
