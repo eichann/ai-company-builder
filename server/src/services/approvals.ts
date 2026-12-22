@@ -56,7 +56,7 @@ import type { RecordAccessRow, RecordAudience, RecordRow } from '../ports/record
 import type { HeldInWrite, Transactions } from '../ports/transactions'
 import { hashCanonical as fixedHash } from '../lib/content-hash'
 import { logError, logId, logCode } from '../lib/error-log'
-import type { Member } from './access'
+import { memberNow, type Member } from './access'
 import type { FixedPayloadService } from './fixed-payloads'
 import { approveShown, approvedText } from './approved-content'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
@@ -1380,15 +1380,14 @@ export function createApprovalService(deps: ApprovalDeps) {
     }
     if (!asAsked()) return stale()
     // The one who asked, as they are now: the engine asks again what they may do (and again in the write).
-    const role = deps.roleOf(member.companyId, a.requestedBy)
-    if (role === null) return refuse('forbidden', 'お願いした人がこの操作をできなくなったため、実行していません', { code: 'NOT_ALLOWED' })
-    const requester: Member = { companyId: member.companyId, userId: a.requestedBy, role }
+    const requester = memberNow(deps.roleOf, member.companyId, a.requestedBy)
+    if (requester === null) return refuse('forbidden', 'お願いした人がこの操作をできなくなったため、実行していません', { code: 'NOT_ALLOWED' })
     const actor: ActorInput = { kind: 'human', via: { plugin: payload.plugin.id, version: payload.plugin.version }, conversationId: null }
     const approverNow = (): boolean => {
-      const r = deps.roleOf(member.companyId, member.userId)
-      if (r === null) return false
-      const again = load({ ...member, role: r }, a.row.id)
-      return !!again && approvalNext(again.state, 'approve').ok && standing({ ...member, role: r }, again).ok && readsNow({ ...member, role: r }, handle, payload.record.id)
+      const now = memberNow(deps.roleOf, member.companyId, member.userId)
+      if (now === null) return false
+      const again = load(now, a.row.id)
+      return !!again && approvalNext(again.state, 'approve').ok && standing(now, again).ok && readsNow(now, handle, payload.record.id)
     }
     let lost = false
     let kept = false
