@@ -145,6 +145,28 @@ describe('records.history: where each write went, when, and how it ended', () =>
     expect(entry.from).toEqual([])
   })
 
+  it('its sources as the reader and the screen may open them; a place line is never told, nor then the reason', async () => {
+    const id = recordOf('1000000001')
+    const other = recordOf('1000000002')
+    const run = await services.pluginOperations.run(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { next_step: '出どころつき' }, note: '人事の場所に移したため' })
+    expect(run.ok, JSON.stringify(run)).toBe(true)
+    // As if the entry had named its sources and moved the record (no plugin write does either today).
+    const at = { co: CO, id, v: versionOf(id) }
+    const row = db.prepare('SELECT changes FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(at.co, at.id, at.v) as Json
+    db.prepare('UPDATE record_ledger SET changes = ?, decision = ? WHERE company_id = ? AND record_id = ? AND version = ?').run(
+      JSON.stringify([...JSON.parse(row.changes), { field: 'place.folder', before: '営業部', after: '人事' }]),
+      JSON.stringify({ reason: '', materials: [{ kind: 'record', id: other, version: 1 }, { kind: 'record', id: 'rec-not-there', version: 1 }], policyVersion: null, precedents: [], supersedes: null }),
+      at.co, at.id, at.v)
+    const r = await bridge(member, 'records.history', { recordId: id })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    const [entry] = r.value.value.entries
+    expect(entry.id).toBe(run.value.operation.id)
+    expect(entry.from).toEqual([other])
+    expect(entry.changes.map((c: Json) => c.field)).toEqual(['next_step'])
+    expect(entry.note).toBeNull()
+    expect(JSON.stringify(r.value)).not.toContain('人事')
+  })
+
   it('someone who does not read the record gets the one refusal, and the core\'s reader refuses them too', async () => {
     const id = recordOf('1000000001')
     expect(await bridge(reader, 'records.history', { recordId: id })).toEqual(REFUSED)

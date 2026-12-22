@@ -279,8 +279,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const { companyId, userId } = caller.member
       return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, plugin.id, r, userId)) })
     },
-    // The plugin's own writes on the record, as the core keeps them: no value, only the handed fields' names, a version
-    // the record's 経緯 hides from this reader left out, and a name only of someone who reads the record now.
+    // The plugin's own writes on the record, as the core keeps them: only the handed fields (names, values before and
+    // after), a version the record's 経緯 hides from this reader left out, and a name only of someone who reads the record now.
     history(recordId) {
       const detail = recordOf(recordId)
       if (!detail) return refused()
@@ -289,6 +289,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const shown = deps.shownEntries(caller.member, id)
       if (!on.ok || shown === null) return refused()
       const handed = fieldsOf(detail.record.type)
+      // A field's own value only (never a link, a place or the title line, which name other records, folders or members), handed.
+      const valueShown = (field: string) => /^[a-z][a-z0-9_]*$/.test(field) && isHanded(handed, field)
       // Left out first, counted after: what this reader may not see never takes one of the places.
       const kept = on.value.operations.flatMap(o => {
         if (o.recordVersion !== null && !shown.has(o.recordVersion)) return []
@@ -311,9 +313,11 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             byName: readers.includes(o.actorId) && Object.prototype.hasOwnProperty.call(names, o.actorId) ? names[o.actorId] : null,
             fields,
             // Of the handed fields only, both values as the 経緯 shows them to this reader.
-            changes: entry ? entry.changes.filter(c => isHanded(handed, c.field)).map(c => ({ field: c.field, before: c.before, after: c.after })) : [],
-            note: entry ? entry.note : null,
-            from: entry ? [...entry.from] : [],
+            changes: entry ? entry.changes.filter(c => valueShown(c.field)).map(c => ({ field: c.field, before: c.before, after: c.after })) : [],
+            // Free text may speak of any field it changed: only when every field it changed (or asked) is handed.
+            note: entry && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
+            // A source record only when this screen may open it too (its types, read now).
+            from: entry ? entry.from.filter(r => recordOf(r) !== null) : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
             // Whether the caller may ask for it to be written back (the core's undo decides the rest): their own, or an admin's.
             undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && (o.actorId === caller.member.userId || FULL_ACCESS_ROLES.has(caller.member.role)),

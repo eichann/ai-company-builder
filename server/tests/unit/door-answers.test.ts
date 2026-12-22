@@ -132,6 +132,8 @@ function world() {
       return { ok: true, value: { outside: '外の道具', operations: [
         // Newer than all of them: 60 writes of a field the screen is not handed (they must not take the places shown).
         ...Array.from({ length: 60 }, (_, i) => op(`hidden-${i}9`, 'u-me', { secret: i }, 'applied', null)),
+        // It asked a field the screen is not handed too (unchanged there): its reason is not told.
+        op('op7', 'u-me', { stage: 'a', secret: 's1' }, 'applied', 1),
         // Another person's, applied: not this member's to write back.
         op('op6', 'u-other', { score: 3 }, 'applied', 2),
         op('op5', 'u-gone', { amount: 1 }, 'failed', null),
@@ -144,8 +146,10 @@ function world() {
     // Version 3's entry is hidden from this reader (a link into another member's .personal/, say).
     // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
     shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([
-      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }, { field: 'secret', before: null, after: 'ひみつ' }], from: ['meeting-000001'] }],
-      [2, { note: '', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }], from: [] }],
+      // A source the screen may open (a deal), one of a type it is not given (a memo), one it cannot read.
+      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'] }],
+      // Its reason may speak of the field the screen is not handed.
+      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [] }],
     ]) : null),
     compute: { run: async () => ({ ok: false, reason: 'error', message: 'not here' }) },
     confirmations: { keep: () => {} },
