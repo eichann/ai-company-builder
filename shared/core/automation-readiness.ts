@@ -34,7 +34,9 @@ export type AutomationReadinessCondition = typeof AUTOMATION_READINESS_CONDITION
  * - `responsibleName`: that person's display name for the words, null when unknown (never an email);
  * - `noResponsible`: a step started by `when:` with nobody chosen yet; `stepRuns`: for a business plugin's step, whether its
  *   gate lets it run now (null: not a step — a step's job is fixed on the business screen's 「手順」, never by 直す or 承認);
- * - `paused` / `pausedReason`, `companyStopped`, `approved`, `accepted` (the approved version's consent): the job's state;
+ * - `paused` / `pausedReason`, `allJobsStopped`, `approved`, `accepted` (the approved version's consent): the job's state;
+ *   `allJobsStopped` is the jobs' own switch 「自動の仕事をすべて止める」 (`jobs.stopped()`), not the AI's emergency stop
+ *   (`agent-stop.ts` `aiStopCovers`, which the run itself asks);
  * - `chainStopped`: the stopped watch chain's words as this viewer may read them, null when none (or hidden from them).
  */
 export interface AutomationReadinessFacts {
@@ -48,7 +50,7 @@ export interface AutomationReadinessFacts {
   stepRuns: boolean | null
   paused: boolean
   pausedReason: JobPauseReason | null
-  companyStopped: boolean
+  allJobsStopped: boolean
   approved: boolean
   accepted: boolean
   chainStopped: string | null
@@ -94,7 +96,7 @@ export function automationReadiness(f: AutomationReadinessFacts, checkedAt: stri
       case 'step-unavailable': return f.stepRuns === false
       case 'server-stopped': return f.paused && f.pausedReason !== null && JOB_SYSTEM_PAUSE_REASONS.includes(f.pausedReason)
       case 'paused': return f.paused
-      case 'company-stopped': return f.companyStopped
+      case 'company-stopped': return f.allJobsStopped
       case 'not-approved': return !f.noResponsible && !f.approved
       case 'not-accepted': return !f.noResponsible && !f.accepted
       case 'chain-stopped': return f.chainStopped !== null

@@ -8,7 +8,7 @@ import { automationReadiness, type AutomationReadinessFacts } from '../../../sha
 
 const base: AutomationReadinessFacts = {
   viewerIsAdmin: false, viewerIsResponsible: false, viewerMayResume: false, pausedByViewer: false, pauserName: null, responsibleName: '有田 明子', noResponsible: false, stepRuns: null,
-  paused: false, pausedReason: null, companyStopped: false, approved: true, accepted: true, chainStopped: null,
+  paused: false, pausedReason: null, allJobsStopped: false, approved: true, accepted: true, chainStopped: null,
 }
 const at = '2026-12-23T00:00:00.000Z'
 const next = (f: Partial<AutomationReadinessFacts>) => {

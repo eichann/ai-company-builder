@@ -18,7 +18,7 @@ const steps = [
   { pluginId: 'sales', pluginLabel: '法人営業', step: 'evening', label: '夕方の確かめ', jobId: null, runs: true },
 ]
 const list = (isAdmin: boolean, v: JobView & { mayResume: boolean; pausedBy: string | null }) => automationList({
-  viewer: { userId: 'u-a', isAdmin }, views: [v], companyStopped: false, steps, nameOf: () => null, hiddenName: HIDDEN, checkedAt: 't',
+  viewer: { userId: 'u-a', isAdmin }, views: [v], allJobsStopped: false, steps, nameOf: () => null, hiddenName: HIDDEN, checkedAt: 't',
 }).automations
 
 describe('automationList', () => {

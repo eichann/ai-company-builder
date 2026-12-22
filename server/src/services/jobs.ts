@@ -727,7 +727,7 @@ export function createJobService(deps: JobServiceDeps) {
       return ok(automationList({
         viewer: { userId: member.userId, isAdmin: full },
         views,
-        companyStopped: handle.jobs.stopped(),
+        allJobsStopped: handle.jobs.stopped(),
         // The steps are an owner / admin's list, or what a member's own jobs are (none: nothing to read).
         steps: full || rows.length > 0 ? deps.automationSteps?.(member.companyId) ?? [] : [],
         nameOf: id => (companyMembers.has(id) ? accounts.get(id)?.name?.trim() || null : null),
