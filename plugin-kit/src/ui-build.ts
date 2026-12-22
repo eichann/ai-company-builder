@@ -27,6 +27,22 @@ const require = createRequire(import.meta.url)
 
 /** What a screen's own source may import, besides its own files. */
 export const SOURCE_IMPORTS = ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', '@acb/ui', '@acb/blocks'] as const
+
+/**
+ * The parts `acb-kit ui add` copies into a screen's source (shadcn's, on ACB's tokens: ui-kit/catalog/<name>.tsx), each
+ * with the libraries it needs and the other parts it uses. Those libraries, and only those, a source may import too:
+ * they are the kit's copies, run in the frame like the rest (no network, no colour written out: the source rules hold).
+ */
+export const CATALOG: Readonly<Record<string, { libraries: readonly string[]; parts: readonly string[] }>> = {
+  tabs: { libraries: ['@radix-ui/react-tabs'], parts: [] },
+  dialog: { libraries: ['@radix-ui/react-dialog'], parts: [] },
+  popover: { libraries: ['@radix-ui/react-popover'], parts: [] },
+  command: { libraries: ['cmdk'], parts: [] },
+  calendar: { libraries: ['react-day-picker', 'react-day-picker/locale'], parts: [] },
+}
+const PART_LIBRARIES: readonly string[] = [...new Set(Object.values(CATALOG).flatMap(c => c.libraries))]
+/** Where `ui add` puts a part in a version's source. */
+export const PARTS_FOLDER = 'ui'
 export const MANIFEST = 'acb-ui.json'
 const ENTRY_FILE = 'page.tsx'
 /** A file a build writes: an entry's script or stylesheet (an entry is a folder name, so no slash). */
@@ -63,7 +79,8 @@ export function entriesOf(versionDir: string): string[] {
 const NETWORK = /\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|https?:\/\//
 // A colour written out (#abc, rgb(…), hsl(…)) or a Tailwind value outside the scale (p-[13px], bg-[#fff]).
 const RAW_COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/
-const ARBITRARY = /\b[a-z][\w-]*-\[[^\]\s]+\]|\[[a-z-]+:[^\]\s]+\]/
+// A state variant (`data-[state=active]:`, `aria-[selected=true]:`) picks when a class applies, not a value: it may stay.
+const ARBITRARY = /\b[a-z][\w-]*-\[[^\]\s]+\](?!:)|\[[a-z-]+:[^\]\s]+\](?!:)/
 
 /** What the source itself must not say (found by reading it, before anything is built). */
 export function sourceProblems(versionDir: string): UiProblem[] {
@@ -104,8 +121,8 @@ function importGuard(src: string, refused: UiProblem[]): esbuild.Plugin {
           return { path: a.path, external: true }
         }
         // React is always the kit's own copy, wherever the plugin repository keeps others.
-        if ((SOURCE_IMPORTS as readonly string[]).includes(a.path)) return { path: realpathSync(require.resolve(a.path)) }
-        refused.push({ where: where(a.importer), message: `「${a.path}」は読めません。読めるのは ${SOURCE_IMPORTS.join('・')} と自分のファイルだけです` })
+        if ((SOURCE_IMPORTS as readonly string[]).includes(a.path) || PART_LIBRARIES.includes(a.path)) return { path: realpathSync(require.resolve(a.path)) }
+        refused.push({ where: where(a.importer), message: `「${a.path}」は読めません。読めるのは ${SOURCE_IMPORTS.join('・')}、acb-kit ui add で足す部品のライブラリ（${PART_LIBRARIES.join('・')}）と自分のファイルだけです` })
         return { path: a.path, external: true }
       })
     },
@@ -124,7 +141,17 @@ async function css(sources: string[]): Promise<string> {
 
 function libraries(): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const name of ['react', 'react-dom', 'tailwindcss', 'esbuild']) out[name] = (require(`${name}/package.json`) as { version: string }).version
+  const packageOf = (l: string) => l.split('/').slice(0, l.startsWith('@') ? 2 : 1).join('/')
+  // Read beside the resolved entry (a package's `exports` may not list its package.json).
+  const versionOf = (name: string): string => {
+    let at = dirname(require.resolve(name))
+    while (!existsSync(join(at, 'package.json')) || (JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')) as { name?: string }).name !== name) {
+      if (dirname(at) === at) return ''
+      at = dirname(at)
+    }
+    return (JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')) as { version: string }).version
+  }
+  for (const name of new Set(['react', 'react-dom', 'tailwindcss', 'esbuild', ...PART_LIBRARIES.map(packageOf)])) out[name] = versionOf(name)
   return out
 }
 
@@ -279,4 +306,28 @@ export async function uiBuildFindings(versionDir: string): Promise<UiProblem[]> 
   return stale.length
     ? [{ where, message: `${stale.join('・')} が、画面のソース（ui-src）から組み立てた物と違います。手で直さず、acb-kit build-ui で組み立て直してください` }]
     : []
+}
+
+/**
+ * `acb-kit ui add <version> <part…>`: copy the kit's part (and the parts it uses) into the version's source, as shadcn does:
+ * from then on the copy is the writer's, so one already there is never written over.
+ */
+export function addParts(versionDir: string, names: string[]): { written: string[]; problems: UiProblem[] } {
+  const unknown = names.filter(n => !Object.prototype.hasOwnProperty.call(CATALOG, n))
+  if (unknown.length || names.length === 0) {
+    return { written: [], problems: [{ where: 'ui add', message: `${unknown.length ? `「${unknown.join('」「')}」という部品はキットにありません。` : ''}足せるのは ${Object.keys(CATALOG).join(' / ')} です。無い部品は、ui-src の自分の .tsx に @acb/ui とトークンで作ります` }] }
+  }
+  const wanted = new Set<string>()
+  const take = (n: string) => { if (wanted.has(n)) return; wanted.add(n); for (const p of CATALOG[n].parts) take(p) }
+  names.forEach(take)
+  const to = join(sourceDirOf(versionDir), PARTS_FOLDER)
+  mkdirSync(to, { recursive: true })
+  const written: string[] = []
+  for (const n of wanted) {
+    const target = join(to, `${n}.tsx`)
+    if (existsSync(target)) continue
+    writeFileSync(target, readFileSync(join(UI_KIT, 'catalog', `${n}.tsx`), 'utf8'))
+    written.push(relative(dirname(dirname(sourceDirOf(versionDir))), target).split(sep).join('/'))
+  }
+  return { written, problems: [] }
 }
