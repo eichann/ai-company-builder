@@ -136,6 +136,21 @@ describe('共通の口の外に、新しい入口は作れない（一覧は減�
     expect(offenders).toEqual([])
   })
 
+  it('routes/ の外の入口も数える：app.ts に直に書く入口は一覧の3つだけ、つなぐ部品は routes/ の物だけ、routes/ に下のフォルダは無い（4原則の点検 2回目 #9）', () => {
+    // Line comments dropped only (`strip` would take '/api/auth/**' for the start of a block comment).
+    const app = readFileSync(join(SRC, 'app.ts'), 'utf8').split('\n').filter(l => !/^\s*(\/\/|\*)/.test(l)).join('\n')
+    // Only these three answer without a route file: the health check, the public config, and sign-in (Better Auth).
+    const direct = [...app.matchAll(/\bapp\.(get|post|put|patch|delete|on|all|mount)\(\s*(\[[^\]]*\]\s*,\s*)?(['"`][^'"`]*['"`])/g)].map(m => `${m[1]} ${m[2] ? m[2].replace(/\s+/g, '').replace(/,$/, '') + ' ' : ''}${m[3]}`)
+    expect(direct).toEqual(["get '/'", "get '/api/config'", "on ['GET','POST'] '/api/auth/**'"])
+    // Every app.route mounts a route imported from routes/ (the ones the first test reads), never one made elsewhere.
+    const fromRoutes = new Set([...app.matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/routes\/[^']+'/g)].flatMap(m => m[1].split(',').map(x => x.trim().split(/\s+as\s+/).pop()!)))
+    const mounted = [...app.matchAll(/\bapp\.route\(\s*['"`][^'"`]*['"`]\s*,\s*([A-Za-z0-9_$]+)\s*\)/g)].map(m => m[1])
+    expect(mounted.length).toBeGreaterThan(10)
+    expect(mounted.filter(n => !fromRoutes.has(n))).toEqual([])
+    // The first test reads routes/*.ts only: a file in a folder below would not be read.
+    expect(readdirSync(ROUTES_DIR).filter(f => statSync(join(ROUTES_DIR, f)).isDirectory())).toEqual([])
+  })
+
   it('外の中身（メール・チャット・予定・会議・Drive・外の仕組み）に届く port を使うのは、一覧のサービスと口の道具だけ', () => {
     const importsOf = (text: string) => [...text.matchAll(/\bfrom\s+['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => m[1] ?? m[2])
     const users: Record<string, string[]> = Object.fromEntries(Object.keys(CONTENT_PORTS).map(p => [p, []]))

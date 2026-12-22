@@ -9,7 +9,7 @@ import { runCompute } from '../../../shared/core/plugin-compute-run'
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import type { ComputeConfirmation, ComputeConfirmations, ComputeSandbox } from '../../ports/compute'
 import type { HeldInWrite } from '../../ports/transactions'
-import type { ComputeLine } from './compute-line'
+import type { ComputeLine } from '../../lib/compute-line'
 import type { HandedRecord } from './handed'
 import { ok, refuse, refused, type ComputeTools, type Outcome } from './operation'
 
