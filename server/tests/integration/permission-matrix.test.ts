@@ -416,6 +416,10 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/agent-browser/overrides/:userId', w => ({ path: `${C(w)}/agent-browser/overrides/${USER.member}`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // A registered domain's 「詳しい設定」 (redesign step ②; agent-browser.md "A domain's parts and login helpers"): owner/admin.
   r('PUT /api/companies/:companyId/agent-browser/site-parts', w => ({ path: `${C(w)}/agent-browser/site-parts`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
+  // Refused 「外部の読み込み先」: a member who may use the domain reports (no domain → 403 for all), owner/admin list and decide.
+  r('POST /api/companies/:companyId/agent-browser/blocked-hosts', w => ({ path: `${C(w)}/agent-browser/blocked-hosts`, body: { x: 1 } }), [403, 403, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/agent-browser/blocked-hosts', w => ({ path: `${C(w)}/agent-browser/blocked-hosts` }), [200, 200, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/agent-browser/blocked-hosts/decide', w => ({ path: `${C(w)}/agent-browser/blocked-hosts/decide`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
   // 「もう一方の AI に聞く」 (chat-and-agents.md "Asking the other AI"): owner/admin, like the other AI settings.
   r('GET /api/companies/:companyId/second-opinion', w => ({ path: `${C(w)}/second-opinion` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/second-opinion', w => ({ path: `${C(w)}/second-opinion`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
@@ -965,6 +969,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/report', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/report`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/confirm`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/end', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/end` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/trial-check', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/trial-check`, body: { frame: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/browser-trials', w => ({ path: `${C(w)}/browser-trials` }), [400, 400, 400, 400, 404, 401]),
   // One application as one operation (services/browser-requests.ts): the member's own only; a malformed body first.
   r('POST /api/companies/:companyId/browser-requests', w => ({ path: `${C(w)}/browser-requests`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-requests/:id', w => ({ path: `${C(w)}/browser-requests/${NO_SUCH_REQUEST}` }), [404, 404, 404, 404, 404, 401]),
@@ -1248,6 +1254,7 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/report', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/report`, body: { write: 1, result: 'done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/confirm`, body: { write: 1, answer: 'not_done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/end', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/end` }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/trial-check', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/trial-check`, body: { frame: 1, request: { method: 'POST', path: '/a', fields: {} } } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('GET /api/companies/:companyId/browser-requests/:id', (w, id) => ({ path: `${C(w)}/browser-requests/${id}` }), w => w.other.browserRequest, NO_SUCH_REQUEST),
   x('POST /api/companies/:companyId/browser-requests/:id/settle', (w, id) => ({ path: `${C(w)}/browser-requests/${id}/settle`, body: { result: 'done' } }), w => w.other.browserRequest, NO_SUCH_REQUEST),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/admit', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/requests/${OTHER_REQUEST}/admit` }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),

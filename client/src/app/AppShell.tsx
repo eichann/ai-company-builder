@@ -107,6 +107,10 @@ import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
 import { BrowserPlanCard } from '../features/browser-plans/components/BrowserPlanCard'
+import { BrowserInspectionCard } from '../features/browser-plans/components/BrowserInspectionCard'
+import { BrowserWaitingStrip } from '../features/browser-plans/components/BrowserWaitingStrip'
+import { useWaitingBrowserCards } from '../features/browser-plans/hooks/useWaitingBrowserCards'
+import { BROWSER_FRAME_RUN_REF_RE } from '../../shared/browser-inspection'
 import { listBrowserPlans } from '../features/browser-plans/api'
 import { planStatesVersion, subscribePlanStates } from '../features/browser-plans/planStore'
 import { FileLinkRow, RecordRow } from '../features/records/components/RecordRows'
@@ -114,6 +118,7 @@ import type { RecordViewSummary } from '../../shared/record-views'
 import { usePluginScreens } from '../features/plugins/hooks/usePluginScreens'
 import { LazyPluginFileActionDialog as PluginFileActionDialog } from '../features/plugins/components/LazyPluginSlots'
 import { pluginSlots, type FileActionOpen, type PluginTabAt } from './pluginSlots'
+import type { DemoStandIns } from '../features/plugins/bridge-host'
 import { companyHasSharedFolder } from '../../shared/company-folder'
 import { closeStopsTheAI } from '../../shared/chat-windows'
 import { consultationStatusOfConversation, someConsultationStatus, subscribeConsultationStatuses } from '../features/chat/consultationStatusStore'
@@ -129,6 +134,8 @@ import { Tray } from '@phosphor-icons/react'
 
 // The member's outside works under 決めること (usability memo 67): loaded only when drawn (the startup bundle).
 const OutsideWorks = lazy(() => import('../features/jobs/components/OutsideWorks'))
+// Loaded when the 受け箱 opens its card (the startup bundle stays as it was).
+const JobAcceptCard = lazy(() => import('../features/jobs/components/JobAcceptCard'))
 
 // The destination frame's one tab for the inbox's card (a screen tab: never kept across a restart).
 const INBOX_VIEW = 'inbox'
@@ -158,12 +165,17 @@ const FALLBACK_LEFT_PANEL = 'skills'
 interface AppShellProps {
   /** The inbox's first day: only a preview on a fixed clock before it (the manual's) hands another. */
   inboxNewsSince?: string
+  /**
+   * Preview pages only (the plugin kit's one-file demo, client/tests/plugin-demo): where a plugin screen's
+   * `acb-plugin://` page is served, and the ops the app does not have yet that the page answers. The app passes none.
+   */
+  pluginPreview?: { frameUrl: (src: string) => string; demoStandIns?: DemoStandIns }
 }
 
 // A plan's state moving on any card (the chat's ［任せる］) makes the inbox read its plans again.
 const PLAN_STATES = { subscribe: subscribePlanStates, version: planStatesVersion }
 
-export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
+export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) {
   // The startup timeline (shared/lib/startupTimeline.ts): first time only, a timestamp; no effect needed.
   startupMarkAfterPaint('shell')
   // Drawn again when the language changes: the left tabs' names are read as they are drawn.
@@ -469,7 +481,12 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
   const pluginScreens = usePluginScreens(currentCompany?.id)
   // A plugin's tab opened at a record (an inbox row of the AI's changes): its frame starts afresh, told the record.
   const [pluginAt, setPluginAt] = useState<PluginTabAt | null>(null)
-  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt })
+  // 「ブラウザ操作」's cards on this PC that wait for the member's press now (automation redesign 12-23 §3-2): rows in 受け箱
+  // and a line above each business plugin's screen, so a card made in a consultation behind the screen is not missed.
+  const waitingBrowserCards = useWaitingBrowserCards(currentCompany?.id)
+  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt, ...pluginPreview,
+    // Always an element (the strip draws nothing when none waits): the plugin's frame is never mounted again for it.
+    above: () => <BrowserWaitingStrip cards={waitingBrowserCards} onOpen={id => { void runCommand('card.open', { kind: 'browser', id }).catch(() => {}) }} /> })
   // Handed once: when the member leaves that tab, the record is let go (its frame stays as the member left it; pressing
   // the tab later never starts it again at that record).
   if (pluginAt && leftTab !== plugins.tabIdOf(pluginAt.pluginId)) setPluginAt(null)
@@ -813,6 +830,7 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     onOpenTasks: openTasks,
     onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
+    renderJobAccept: readKey => currentCompany ? <Suspense fallback={null}><JobAcceptCard key={readKey} companyId={currentCompany.id} /></Suspense> : null,
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
     // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
     // never kept, and the reply box under it (`renderContactReply`, above).
@@ -820,7 +838,13 @@ export function AppShell({ inboxNewsSince }: AppShellProps = {}) {
     renderContactReply,
     // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
-    browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
+    // A write run's card waiting for a press (`bf_…`) is the consultation's own card, opened here as it is there.
+    browserPlans: currentCompany ? {
+      list: listBrowserPlans, planStates: PLAN_STATES, waiting: waitingBrowserCards,
+      renderCard: (id, onDone) => (BROWSER_FRAME_RUN_REF_RE.test(id)
+        ? <BrowserInspectionCard key={id} companyId={currentCompany.id} planId={id} />
+        : <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />),
+    } : undefined,
     // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
     // The record open in the middle and the inbox's card shown now are being dealt with: their 気づき wait meanwhile.

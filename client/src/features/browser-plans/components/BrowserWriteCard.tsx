@@ -148,7 +148,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
 
       {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
       {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
-      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} host={view.siteLabel} screen={view.screen} />}
+      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
 
       {view.phase === 'confirming' && (
         <div className="mt-2">

@@ -44,7 +44,11 @@ export async function playDemo(html: string): Promise<string[]> {
       if (open.state === 'ng') return wrong(open)
       await page.click('#next')
       const next = await settled(s => s.ended || s.count !== open.count)
-      if (next.ended) return []
+      if (next.ended) {
+        // A screen called an op on none of the lists (the app and the server would refuse it): not a demo to show.
+        const unknown = await page.evaluate(() => document.documentElement.dataset.acbDemoUnknownOps ?? '')
+        return unknown ? [`画面が、ACB に無い操作を呼んでいます（${unknown.split(' ').join('・')}）。使えるのは acb-kit reference screen の一覧の操作だけです。無い操作が要るなら、本体への提案（proposals/）を書きます`] : []
+      }
       if (next.state === 'ng' && next.count === open.count) return wrong(next)
     }
   } finally {

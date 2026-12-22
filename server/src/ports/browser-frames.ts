@@ -3,6 +3,7 @@
  * company handle (`CompanyData`) — every method limited to that company. The rules (which move is allowed when) are
  * services/browser-frames.ts alone; the table's CHECKs and triggers (db/schema/browser-frames.ts) are the second layer.
  */
+import type { BrowserTrialResult } from '../../shared/core/browser-trial'
 import type { BrowserRequestPageState, BrowserRequestState } from '../../shared/core/browser-request'
 
 export type FrameRunState = 'waiting' | 'open' | 'locked' | 'ended'
@@ -122,6 +123,10 @@ export interface FramePressRow {
   usedWrite: number | null
 }
 
+/** A run under test's result as kept (shared/core/browser-trial.ts). */
+export type FrameTrialResultRow = BrowserTrialResult
+
+
 /** One application as one operation (shared/core/browser-request.ts): digests only, never a value. */
 export interface BrowserRequestRow {
   id: string
@@ -156,6 +161,16 @@ export type BrowserRequestChange = Partial<Pick<BrowserRequestRow, 'state' | 've
   | 'pressedBy' | 'pressedAt' | 'pressedMonoMs' | 'pressedBoot' | 'pressBatch' | 'sendingRunId' | 'admittedAt' | 'pageStates' | 'readBack' | 'endReason' | 'endedAt'>>
 
 export interface BrowserFrameRepository {
+  /** Put a run under test (only in its start's transaction: the trigger). */
+  insertTrial(runId: string, createdAt: string): void
+  /** Whether the run is under test. */
+  isTrial(runId: string): boolean
+  /** The run under test's result, or null while it has none. */
+  trialResult(runId: string): FrameTrialResultRow | null
+  /** Keep its result (once: false when one is there already). */
+  insertTrialResult(row: FrameTrialResultRow): boolean
+  /** The latest results for a Skill (by its path), newest first; `userId`: only that member's. */
+  trialResults(skill: string, userId: string | null, limit: number): FrameTrialResultRow[]
   request(id: string): BrowserRequestRow | null
   requestAt(origin: string, capability: string, item: string): BrowserRequestRow | null
   requestsOfOrigin(origin: string): BrowserRequestRow[]

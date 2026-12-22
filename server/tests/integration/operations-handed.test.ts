@@ -50,6 +50,9 @@ const ACTIONS = `actions:
 
 const bridge = (m: Json, op: string, args: Json) => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version: '0.5.0', op, args })
 
+/** A `changes.since` cursor taken before the unseen changes (set in the case below). */
+let changesStart = ''
+
 /** Each read operation the bridge lists, asked in the ways a screen asks it (a new read operation adds its cases here). */
 const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'records.query': () => [
@@ -62,6 +65,10 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'records.get': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   // The person's own runs of a record (plugin-runs.test.ts has the rest): the same answer whatever the screen cannot see.
   'runs.list': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // The plugin's writes on a record (operations-history.test.ts and door-answers have the rest).
+  'records.history': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // Which records changed (door-answers has the paging): ids and versions of readable deals only.
+  'changes.since': () => [{ type: 'deal' }, { type: 'deal', cursor: changesStart }, { type: 'customer' }],
   'records.count': () => [
     { type: 'deal' }, { type: 'deal', by: 'stage' }, { type: 'deal', by: 'assignee', state: ['open'] }, { type: 'deal', fields: { stage: 'proposal' } },
     { type: 'deal', by: 'confidence' }, { type: 'deal', fields: { purpose: 'x' } }, { type: 'customer' },
@@ -157,9 +164,12 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
   it('見えない中身を変えても答えが変わらない（渡していない欄・読めない記録）', async () => {
     const ask = async () => {
       const out: Record<string, unknown> = {}
-      for (const [op, cases] of Object.entries(READS)) for (const args of cases()) out[`${op} ${JSON.stringify(args)}`] = await bridge(member, op, args)
+      for (const [op, cases] of Object.entries(READS)) for (const args of cases()) out[`${op} ${JSON.stringify(op === 'changes.since' && args.cursor ? { ...args, cursor: 'start' } : args)}`] = sealedAway(await bridge(member, op, args))
       return out
     }
+    // A sealed cursor differs on every answer (a new random start each time), so it says nothing; set aside here.
+    const sealedAway = (r: Json) => (r.ok && typeof r.value?.value?.cursor === 'string' ? { ...r, value: { ...r.value, value: { ...r.value.value, cursor: 'sealed' } } } : r)
+    changesStart = (await bridge(member, 'changes.since', { type: 'deal' })).value.value.cursor
     changeTheUnseen(1)
     const first = await ask()
     // The answers really read something (not one refusal for all), and what the screen may read.
@@ -176,6 +186,7 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     expect(value('records.sum {"type":"deal","field":"amount","by":"stage"}')).toEqual({ total: 350_000, count: 2, groups: [{ value: 'quote', total: 250_000, count: 1 }, { value: 'proposal', total: 100_000, count: 1 }] })
     expect(value(`people.names {"ids":["${member.userId}","${colleague.userId}","${owner.userId}","oh-nobody"]}`)).toEqual({ people: { [member.userId]: `名前-${member.userId}` } })
     expect(value('me.roles {}')).toEqual({ roles: ['sales_manager'] })
+    expect(value('changes.since {"type":"deal","cursor":"start"}')).toEqual({ changed: [], cursor: 'sealed', more: false })
     expect(value('me.person {}')).toEqual({ id: member.userId, name: `名前-${member.userId}` })
     expect(value(`records.linked {"recordId":"${shown[0]}"}`)).toEqual({ items: [], more: false })
     expect(value(`approvals.status {"recordId":"${shown[0]}"}`)).toEqual({ approvals: [], approvers: { sales_manager: [`名前-${member.userId}`] } })
@@ -293,5 +304,80 @@ describe('作る時に入れられない欄（on_create: refuse）と、プラ�
     expect(await make(2, { stage: 'proposal' })).toMatchObject({ ok: false, body: { code: 'FIELD_NOT_ON_CREATE' } })
     expect(count()).toBe(before)
     expect((await make(3, { next_step: '電話' })).ok).toBe(true)
+  })
+})
+
+describe('記録の「変わった」は台帳の書いた順で数え、読める記録だけを、取りこぼさずに知らせる', () => {
+  it('records.changesAfter: every change after the cursor once, across steps and calls, in the order written, whatever its time', async () => {
+    const first = services.records.changesAfter(member, 'deal', null, 200)
+    expect(first.value).toMatchObject({ records: [], more: false })
+    const made: string[] = []
+    for (let i = 0; i < 450; i++) {
+      const r = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: `変わった案件${i}`, fields: { assignee: member.userId } })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      made.push(r.value.record.id)
+    }
+    // Written last, but with a time before all the others (a time taken before an await, or the clock set back).
+    // The first one changes again after the others (its second change two steps of 200 later): told once, last.
+    { const a = await services.recordEngine.act(member, { kind: 'human' }, made[0], 'set_next', { args: { next_step: '電話' }, expectedVersion: 1 }); expect(a.ok, JSON.stringify(a)).toBe(true) }
+    const late = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '遅れて書いた案件', fields: { assignee: member.userId } }).value.record.id
+    db.prepare('UPDATE record_ledger SET at = ? WHERE company_id = ? AND record_id = ?').run('2000-01-01T00:00:00.000Z', CO, late)
+    db.prepare('UPDATE record_state SET updated_at = ? WHERE company_id = ? AND record_id = ?').run('2000-01-01T00:00:00.000Z', CO, late)
+    // The colleague's deal in 営業部 changes too: never told to the member.
+    const hiddenMade = services.recordEngine.create(colleague, { kind: 'human' }, { type: 'deal', title: '見えない新しい案件', folder: '営業部', fields: { assignee: colleague.userId } }).value.record.id
+    const told: string[] = []
+    let cursor = first.value.cursor
+    for (let more = true, n = 0; more && n < 10; n++) {
+      const r = services.records.changesAfter(member, 'deal', cursor, 200)
+      expect(r.ok).toBe(true)
+      if (n === 0) expect(r.value.more).toBe(true)
+      told.push(...r.value.records.map((x: Json) => x.id))
+      cursor = r.value.cursor
+      more = r.value.more
+    }
+    // Across calls a record changed again is told again (the screen tells by its version); within one call once, at its last change.
+    expect(told).toEqual([...made, made[0], late])
+    expect(services.records.changesAfter(member, 'deal', first.value.cursor, 1000).value.records.map((x: Json) => x.id)).toEqual([...made.slice(1), made[0], late])
+    expect(told).not.toContain(hiddenMade)
+    // Nothing since: nothing told, the same cursor.
+    expect(services.records.changesAfter(member, 'deal', cursor, 200).value).toEqual({ records: [], cursor, more: false })
+    // The colleague is told of their own.
+    const theirs = services.records.changesAfter(colleague, 'deal', first.value.cursor, 1000)
+    const all: string[] = [...theirs.value.records.map((x: Json) => x.id)]
+    for (let c = theirs.value.cursor, more = theirs.value.more; more;) { const r = services.records.changesAfter(colleague, 'deal', c, 1000); all.push(...r.value.records.map((x: Json) => x.id)); c = r.value.cursor; more = r.value.more }
+    expect(all).toContain(hiddenMade)
+  })
+
+  it('a number past the ledger (a cursor from before a restore) starts from now, so the next change is told', () => {
+    const now = services.records.changesAfter(member, 'deal', null, 200).value.cursor
+    expect(services.records.changesAfter(member, 'deal', now + 1_000_000, 200).value).toEqual({ records: [], cursor: now, more: false })
+    const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '戻した後の案件', fields: { assignee: member.userId } }).value.record.id
+    expect(services.records.changesAfter(member, 'deal', now, 200).value.records.map((x: Json) => x.id)).toEqual([made])
+  })
+
+  it('through the bridge the cursor is sealed: no ledger number shows, and one given to another person or type, or made up, is refused', async () => {
+    const first = await bridge(member, 'changes.since', { type: 'deal' })
+    expect(first.ok).toBe(true)
+    const cursor = first.value.value.cursor as string
+    expect(cursor).not.toMatch(/^\d+$/)
+    const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '封をした後の案件', fields: { assignee: member.userId } }).value.record.id
+    const next = await bridge(member, 'changes.since', { type: 'deal', cursor })
+    expect(next.value.value.changed.map((x: Json) => x.id)).toEqual([made])
+    expect(next.value.value.cursor).not.toMatch(/^\d+$/)
+    for (const [who, args] of [
+      [colleague, { type: 'deal', cursor }],
+      [member, { type: 'customer', cursor }],
+      [member, { type: 'deal', cursor: '0' }],
+      [member, { type: 'deal', cursor: cursor.slice(0, -2) + (cursor.endsWith('AA') ? 'AB' : 'AA') }],
+    ] as const) expect(await bridge(who, 'changes.since', args)).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
+  })
+
+  it('with the records switched off, even the first call is refused', () => {
+    expect(services.records.updateSettings(owner, { enabled: false }).ok).toBe(true)
+    try {
+      expect(services.records.changesAfter(member, 'deal', null, 200)).toMatchObject({ ok: false, body: { code: 'RECORDS_DISABLED' } })
+    } finally {
+      expect(services.records.updateSettings(owner, { enabled: true }).ok).toBe(true)
+    }
   })
 })

@@ -8,6 +8,7 @@ import { Browsers, CaretRight, ClockCounterClockwise, Desktop, Globe, Key, Plus,
 import { RadioCard } from '@/components/app/radio-card'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { AdvancedCrumb } from '@/components/advanced/crumb'
+import { BrowserBlockedHosts } from '@/components/advanced/browser-blocked-hosts'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -103,6 +104,7 @@ export default function AgentBrowserPage() {
       ) : view.data ? (
         <div className="space-y-6 pb-4">
           <BrowserSubPages companyId={companyId} />
+          <BrowserBlockedHosts companyId={companyId} onChanged={view.reload} />
           <SettingsForm key={JSON.stringify(view.data.settings)} saved={view.data} onSaved={(next) => view.setData(() => next)} />
           <OverridesCard view={view.data} onSaved={(next) => view.setData(() => next)} />
           <HistoryCard history={view.data.history} />

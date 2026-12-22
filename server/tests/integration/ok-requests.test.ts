@@ -41,13 +41,14 @@ const RULES = `rules:
     say: 割引を 15% より大きくするには、営業の責任者の OK が要ります
   big_ok:
     when: { discount: { gt: 40 } }
-    need: { purpose: { filled: true } }
+    need: { purpose: { filled: true }, owner: { filled: true } }
     ok_by: admin
     say: 割引を 40% より大きくするには、目的を書いて管理者の OK をもらってください
 actions:
   set_discount: { label: 割引を決める, from: [open], who: [assignee], args: { discount: number }, via: [screen, plugin] }
   rep_discount: { label: 割引を決める（担当外）, from: [open], who: [role:sales_rep], args: { discount: number }, via: [screen, plugin] }
   set_next:     { label: 次のアクションを決める, from: [open], who: [assignee], args: { next_step: text }, via: [screen, plugin] }
+  win:          { label: 受注にする, from: [open], to: won, who: [assignee], args: { discount: number, next_step: text }, via: [screen, plugin] }
 ---`
 
 // The screen is handed the discount but not the purpose: the rule on the purpose is not named to it.
@@ -261,12 +262,44 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
     def.rules.discount_ok.say = '割引を 15% より大きくするには、部長の OK が要ります'
     db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(JSON.stringify(def), CO, row.version)
     try {
+      // The card no longer tells the rule's words (they may not be why any more), on top or in the OK's words, and says so.
+      const card = (await services.approvals.get(manager, id2)).value.approval
+      expect(card.glance).toMatchObject({ reasons: [], rulesChanged: true })
+      expect(card.okRequest.says).toEqual([])
+      expect(card.changes[0]).toMatchObject({ field: 'discount', mark: null })
       const before = stateOf(second)
       expect(await approve(manager, id2)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE' } })
       expect(stateOf(second)).toEqual(before)
     } finally {
       db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(row.definition, CO, row.version)
     }
+  })
+
+  it('the card puts on top what the rules speak of and the state, in the rules\' own words; the rest follows; nothing to one who cannot read the record', async () => {
+    const made = services.recordEngine.create(seller, { kind: 'human' }, { type: 'deal', title: '大きな割引で受注', fields: { assignee: seller.userId, stage: 'proposal', purpose: '新規の導入', owner: manager.userId } })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const deal = made.value.record.id
+    const id = asked(await bridge(seller, 'records.request_ok', { recordId: deal, action: 'win', input: { expectedVersion: stateOf(deal).version, args: { next_step: '契約書を送る', discount: 45 } } }))
+    const card = (await services.approvals.get(owner, id)).value.approval
+    // On top: the field the rules speak of, then the state (never its machine name); then the other change.
+    expect(card.changes.map((c: Json) => [c.field, c.mark])).toEqual([['discount', 'rule'], ['state', 'state'], ['next_step', null]])
+    expect(card.changes[0]).toMatchObject({ label: '割引', beforeShown: '（空）', afterShown: '45' })
+    expect(card.changes[1]).toMatchObject({ label: '状態', before: 'open', after: 'won' })
+    expect(card.changes[1].afterShown).not.toBe('won')
+    // Each rule's own words once; the field a rule speaks of that does not change is shown with its value.
+    expect(card.glance).toEqual({
+      reasons: ['割引を 40% より大きくするには、目的を書いて管理者の OK をもらってください', '割引を 15% より大きくするには、営業の責任者の OK が要ります'],
+      rulesChanged: false,
+      // A person is told only as filled, never by id.
+      steady: [{ field: 'purpose', label: 'なんのため', shown: '新規の導入' }, { field: 'owner', label: '責任者', shown: '入っています' }],
+    })
+    // Gone from the viewer's reach: no change, no reason, no value.
+    db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(ts(), CO, deal)
+    const unread = (await services.approvals.get(owner, id))
+    expect(unread.ok, JSON.stringify(unread)).toBe(true)
+    expect(unread.value.approval.changes).toEqual([])
+    expect(unread.value.approval.glance).toEqual({ reasons: [], rulesChanged: false, steady: [] })
+    expect(unread.value.approval.okRequest.says).toEqual([])
   })
 
   it('an OK request is never approved in a batch: no batch card holds it, and the batch route is refused', async () => {

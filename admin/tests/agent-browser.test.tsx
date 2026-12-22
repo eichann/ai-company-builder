@@ -33,7 +33,7 @@ const view: AgentBrowserView = {
 
 type Reply = { status?: number; body: unknown }
 function stubApi(caps: Capabilities, extra: Record<string, Reply | ((call: Call) => Reply)> = {}, current: AgentBrowserView = view) {
-  const routes = { ...companyRoutes(caps), [`GET ${base}/agent-browser`]: { body: ok(current) }, ...extra } as Record<string, Reply | ((call: Call) => Reply)>
+  const routes = { ...companyRoutes(caps), [`GET ${base}/agent-browser`]: { body: ok(current) }, [`GET ${base}/agent-browser/blocked-hosts`]: { body: ok({ items: [] }) }, ...extra } as Record<string, Reply | ((call: Call) => Reply)>
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = decodeURIComponent(String(input))

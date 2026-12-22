@@ -75,7 +75,7 @@ export function pressBrowserWrite(companyId: string, cardId: string, seq: number
   return answers.pressBrowserWrite(companyId, cardId, seq, pressed)
 }
 
-export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop', decisions: BrowserStopDecisions = window.electronAPI) {
+export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned', decisions: BrowserStopDecisions = window.electronAPI) {
   return decisions.decideBrowserStop(companyId, cardId, choice)
 }
 
@@ -85,4 +85,15 @@ export function runBrowserWrite(companyId: string, cardId: string, contentHash: 
 
 export function cancelBrowserWrite(companyId: string, cardId: string, outbound: BrowserWriteOutbound = window.electronAPI) {
   return outbound.cancelBrowserWrite(companyId, cardId)
+}
+
+/** The member's write run cards that wait for them now (`browserLines:waiting`) and the signal that the list moved. */
+export type BrowserWaitingReads = ElectronPort<'listWaitingBrowserCards' | 'onWaitingBrowserCardsChanged'>
+
+export function listWaitingBrowserCards(companyId: string, reads: BrowserWaitingReads = window.electronAPI) {
+  return reads.listWaitingBrowserCards(companyId)
+}
+
+export function onWaitingBrowserCardsChanged(listener: (change: { companyId: string }) => void, reads: BrowserWaitingReads = window.electronAPI) {
+  return reads.onWaitingBrowserCardsChanged(listener)
 }
