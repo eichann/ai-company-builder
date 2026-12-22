@@ -1037,7 +1037,8 @@ export function createJobService(deps: JobServiceDeps) {
       const found = visibleJob(member, jobId)
       if (!found) return NOT_FOUND()
       // 「もう一度」 (B PR 5b): whether it works now and why not, only for those who may press it (owner / admin; since
-      // stage 4b-1 also an event PC occurrence's responsible person, D11 — `viewFor` decides).
+      // stage 4b-1 also an event PC occurrence's responsible person, D11, and a PC time occurrence's that their PC never took,
+      // ［いま動かす］ — `viewFor` decides).
       const retry = deps.occurrenceRetry
       return ok({
         // Only what the viewer may see (⑥): an event occurrence of a record they cannot read is not there, owners and admins too.

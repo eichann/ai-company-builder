@@ -360,7 +360,7 @@ export function jobSlotText(slot: string): string {
 }
 
 const RETRY_BLOCK_WORDS: Record<string, string> = {
-  NOT_RETRYABLE: 'この回は「もう一度」できません（できるのは人が確かめる回と期限切れの回です。業務プラグインの自動の仕事は、次の回で動きます）',
+  NOT_RETRYABLE: 'この回は「もう一度」できません（できるのは人が確かめる回と期限切れの回です。業務プラグインの自動の仕事は、一度始まった回は次の回で動きます）',
   NOT_LATEST: 'このあとの回がもう来ているため、この回は「もう一度」できません',
   JOB_PAUSED: '仕事が止まっています。再開してから押してください',
   JOB_STOPPED: '「自動の仕事をすべて止める」が入っています',
@@ -376,6 +376,7 @@ const RETRY_BLOCK_WORDS: Record<string, string> = {
   SOURCE_CHANGED: 'きっかけのやることが変わったため（状態・担当・見張り・ファイルのつながりなど）、もう一度はできません',
   RECORDS_OFF: '記録の機能がオフのため、もう一度はできません',
   JOB_SCHEMA_UNKNOWN: 'この自動の仕事は新しい版のサーバーで作られたため、このサーバーでは「もう一度」できません',
+  STEP_UNAVAILABLE: '業務が止まっているか、手順が変わったため、いまは動かせません。続けるには管理者に相談してください',
 }
 
 /** Why 「もう一度」 cannot be pressed now, in plain words (`JOB_RETRY_BLOCKS`). */

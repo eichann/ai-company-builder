@@ -1078,6 +1078,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     placeUsable: (companyId, userId, place) => deliveryPlaces.live(companyId, userId, place) !== null,
     // Bound late: the occurrences' service is built below (called only after construction).
     eventCondition: (handle, occ, absentToo) => jobOccurrences.eventCondition(handle, occ, absentToo),
+    // Bound late too: the plugins' lane is built below.
+    stepRunnable: (companyId, definition) => stepJobs.stepNow(companyId, definition) !== null,
   })
 
   // The parallel lanes (A connectors, B inbox, C plugins) wire their services in their own files
