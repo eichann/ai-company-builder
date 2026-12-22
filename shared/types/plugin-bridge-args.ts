@@ -118,6 +118,10 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   // Bridge 4: a person's step as a run (shared/core/run-events.ts `RUN_OPS`).
   'runs.start': { required: ['recordId', 'step', 'requestId'], checks: { recordId: isRecordId, step: isName, requestId: v => typeof v === 'string' && REQUEST_ID_RE.test(v) } },
   'runs.list': { required: ['recordId'], checks: { recordId: isRecordId } },
+  // Bridge 4: what a screen reads around a record.
+  'records.linked': { required: ['recordId'], checks: { recordId: isRecordId } },
+  'me.person': { required: [], checks: {} },
+  'approvals.status': { required: ['recordId'], checks: { recordId: isRecordId } },
   'changes.since': { required: ['type'], checks: { type: isName, cursor: v => typeof v === 'string' && v.length <= 100 } },
   // Bridge 4: what the plugin's own step made for a record.
   'records.made_files': { required: ['recordId'], checks: { recordId: isRecordId } },

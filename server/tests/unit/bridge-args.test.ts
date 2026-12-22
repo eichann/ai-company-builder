@@ -53,6 +53,9 @@ const TABLE: Record<PluginBridgeOp, { required: string[]; good: Record<string, u
   'compute.run': { required: ['name'], good: { name: 'f', input: { a: 1 } }, bad: { name: NOT_NAMES, input: NOT_VALUES } },
   'runs.start': { required: ['recordId', 'step', 'requestId'], good: { recordId: ID, step: 'write_proposal', requestId: 'req-00001' }, bad: { recordId: [...NOT_IDS, null], step: NOT_NAMES, requestId: [1, 'short', 'a b c d e'] } },
   'runs.list': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'records.linked': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
+  'me.person': { required: [], good: {}, bad: {} },
+  'approvals.status': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
   'changes.since': { required: ['type'], good: { type: 'deal', cursor: 'Jr0y7aK2c9Xq0V1mLwqvE3tWw8bS_uYzQd1-nA8e' }, bad: { type: NOT_NAMES, cursor: [1, 'x'.repeat(101)] } },
 }
 

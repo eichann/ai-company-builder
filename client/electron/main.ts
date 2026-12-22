@@ -132,6 +132,7 @@ import { registerSlackIpc } from './features/slack/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
 import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
+import { fieldsOfRecordAnswer } from '../shared/screen-events'
 import { createPluginRuns } from './features/plugin-steps/runs'
 import { createPluginFileServer } from './features/plugins/protocol'
 import { registerPluginScreensIpc } from './features/plugins/screens'
@@ -1146,6 +1147,8 @@ const pluginRuns = createPluginRuns({
   account: () => { const userId = session.userId(); return userId ? { userId, generation: session.generation() } : null },
 })
 registerPluginBridgeIpc(ipc, { ...pluginBridgeDeps, runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args) })
+// The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
+const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutMs: 5_000 })
 // 「ブラウザ操作」 (agent-browser.md "The app's window"): the member opens a site the company allowed in a
 // window of its own and logs in there; the AI is not connected yet. Only a valid policy answer opens anything.
 // Its login lives in memory, or is kept on this PC only next to enclosed AI turns (agent-browser.md "Keeping a login on
@@ -1671,6 +1674,11 @@ app.whenReady().then(async () => {
     // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
     const result = await startChatServer({
       ...serverConfig,
+      // The screen's marks (screen-events.ts): what the screen's plugin reads of a record, asked of the server as that plugin.
+      pluginRecordRead: async (companyId, plugin, recordId) => {
+        const answer = await screenPluginBridge.call(companyId, { id: plugin.pluginId, version: plugin.version }, 'records.get', { recordId })
+        return answer.ok ? fieldsOfRecordAnswer(answer.data, recordId) : null
+      },
       // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
       redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
       pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step)

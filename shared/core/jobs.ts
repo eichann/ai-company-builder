@@ -28,7 +28,7 @@ import { ONTOLOGY_NAME_RE } from './record-types'
 import { RECORD_ID_RE } from './records'
 import { isInt, isObj, keysExactly, uniqueStrings, type Obj } from './strict-shape'
 import {
-  isKnownJobTrigger, isRecordTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseTimeTrigger,
+  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseTimeTrigger,
   type JobMissed, type JobTrigger,
 } from './triggers'
 
@@ -981,11 +981,17 @@ export const JOB_NEEDS_NEWER_SCREEN = 'この画面では編集できません�
 /** The same refusal to the desktop app (stage 4a): there the app must be updated, not a screen reloaded. */
 export const JOB_NEEDS_NEWER_APP = 'このアプリでは扱えない定期の仕事です。アプリを新しくしてください'
 
-/** A definition as an answer carried it, when this build knows its shape (the admin console); else null. */
+/**
+ * A definition as an answer carried it, when this build knows its shape (the app and the admin console); else null. A set
+ * watch (schema 5) only when it reads whole (`parseJobDefinition`): its words are said only of a combination the core opened.
+ */
 export function knownJobDefinition(d: unknown): JobDefinition | null {
   if (!d || typeof d !== 'object') return null
   if (!(JOB_SCHEMAS as readonly unknown[]).includes((d as { schema?: unknown }).schema)) return null
-  return isKnownJobTrigger((d as { trigger?: unknown }).trigger) ? d as JobDefinition : null
+  const trigger = (d as { trigger?: unknown }).trigger
+  if (!isKnownJobTrigger(trigger)) return null
+  if (isSetTrigger(trigger) && !parseJobDefinition(d).ok) return null
+  return d as JobDefinition
 }
 
 /**
@@ -1250,6 +1256,27 @@ export function jobRunRouteAllowed(grant: JobGrant, route: string, meetingFound?
   if (!grant.routes.includes(route) || !JOB_RUN_ROUTE_CEILING.includes(route)) return false
   if (route === JOB_MINUTES_ROUTE) return meetingFound?.() === true
   return !JOB_OUTBOUND_ROUTES.includes(route) || grant.outbound === 'draft_only'
+}
+
+/**
+ * The AI routes a business plugin's step started by `when:` may use (schema 7), by the tools its job's run accepted: the turn
+ * start's reads, and each tool's own routes — a write among them is decided again by the step's gate (C4, the installed step
+ * narrowed by the run: `jobStepCeiling`). Never a plugin's operation or call, a key's route, a connector's read or Drive
+ * (`JOB_STEP_RUN_TOOLS` leaves those out: no person is there), never a minutes text (a minutes trigger opens its own).
+ */
+const JOB_STEP_TOOL_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  records: [
+    'GET /my-turn', 'POST /query', 'GET /item/:recordId', 'GET /item/:recordId/history',
+    'POST /item', 'POST /item/:recordId/actions/:action', 'POST /item/:recordId/file-links', 'POST /item/:recordId/file-links/remove', 'POST /decisions',
+  ],
+  approvals: ['GET /approvals', 'GET /approvals/:approvalId'],
+  outbound_draft: JOB_OUTBOUND_ROUTES,
+}
+
+/** May a run of a schema-7 job (its `run`, a plugin step) use this AI route? */
+export function jobStepRouteAllowed(run: Pick<JobStepRun, 'tools'>, route: string): boolean {
+  if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route)) return true
+  return run.tools.some(t => Object.prototype.hasOwnProperty.call(JOB_STEP_TOOL_ROUTES, t) && JOB_STEP_TOOL_ROUTES[t].includes(route))
 }
 
 /**

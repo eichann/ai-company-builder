@@ -71,6 +71,7 @@ bundle	code	server/src/services/insights.ts	recordsFor	# 気づき marks each re
 bundle	code	server/src/services/mail/outbound-mail.ts	readable	# a mail draft's source of kind bundle must be a record whose type claims bundle
 bundle	code	server/src/services/mail/reply-context.ts	gather	# 返事の下調べ: the counterpart's まとまり are the records of types claiming bundle that link it
 bundle	code	server/src/services/mail/reply-context.ts	isBundle	# 返事の下調べ: the まとまり a 連絡 is filed under is a record it links whose type claims bundle
+bundle	code	server/src/services/operations/records-tools.ts	onRecord	# a role is held for a まとまり (its own override): approvals.status names its holders
 bundle	code	server/src/services/plugins/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
 bundle	code	server/src/services/plugins/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle
 bundle	code	server/src/services/record-engine/act.ts	prepare	# an action setting a bundle's owner: the new 責任者 must read it (OWNER_CANNOT_READ)
