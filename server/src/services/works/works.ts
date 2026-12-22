@@ -411,10 +411,14 @@ export function createWorkService(deps: WorkServiceDeps) {
   }
   /**
    * The やること was finished: the work is done — only from `check`, only the one its last finish asked, and only when its checker
-   * finished it (their own AI at their request counts as them; someone it was handed to does not: they may not even read it).
+   * finished it (their own AI at their request counts as them; someone it was handed to does not: they may not even read it) —
+   * and only while it is still finished (one its checker opened again is no check, whatever its ledger says it once was).
    */
   function checked(row: WorkRow): void {
-    const task = row.checkTaskId ? deps.companyData.forCompany(row.companyId).records.ledger(row.checkTaskId).filter(e => e.toState === 'done' && e.fromState !== 'done').at(-1) : undefined
+    if (!row.checkTaskId) return
+    const records = deps.companyData.forCompany(row.companyId).records
+    if (records.states([row.checkTaskId])[0]?.state !== 'done') return
+    const task = records.ledger(row.checkTaskId).filter(e => e.toState === 'done' && e.fromState !== 'done').at(-1)
     if (task?.actorId !== row.checkerId) return
     if (works.move(row.companyId, row.id, row.version, ['check'], { state: 'done' }, clock.now())) deps.log.info('works', 'A work was checked', { work: logId(row.id) })
   }
@@ -853,6 +857,10 @@ export function createWorkService(deps: WorkServiceDeps) {
     /** ［止める］: from any unfinished state, whatever version a runner wrote meanwhile (a stop always wins). */
     stop(member: Member, workId: string): Outcome<WorkView> {
       const stopIt = () => {
+        // Its checker may have finished their やること without the work hearing of it (a restart in between): then it is done,
+        // and a done work is not stopped.
+        const seen = visible(member, workId)
+        if (seen?.state === 'check') checked(seen)
         const before = visible(member, workId)
         const moved = moveOwn(member, workId, 'stop', null)
         // Its run ends with it (whoever holds it: every later call of the runner is refused).

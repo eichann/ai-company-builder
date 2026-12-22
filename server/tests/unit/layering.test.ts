@@ -56,7 +56,9 @@ const PURE_LIB = new Set(['lib/client-version', 'lib/write-loss', 'lib/overview'
   // console.error would (.claude/rules/server.md "Request log"). No database, git or files.
   'lib/error-log', 'lib/mail-message',
   // The operator's line about records sharing a unique key (ids and counts only), through lib/error-log alone.
-  'lib/unique-key-overlaps'])
+  'lib/unique-key-overlaps',
+  // The one line a 業務の関数's runs wait in (timers only): the door's reading and the sandbox adapter share it.
+  'lib/compute-line'])
 
 /**
  * Packages a service folder may use, with the reason. services/operations/: each business operation writes its
