@@ -66,6 +66,8 @@ export interface ReadTools {
   roles(): Outcome<{ roles: string[] }>
   /** Which records of a handed type the caller reads changed after the cursor: ids and versions only, oldest change first. */
   changes(body: { type: string; cursor?: string }): Outcome<ChangesAnswer>
+  /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
+  madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
 }
 export interface ChangesAnswer {
   changed: Array<{ id: string; type: string; version: number }>

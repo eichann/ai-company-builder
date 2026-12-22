@@ -19,7 +19,7 @@
  *   (notice `job_paused`), in the same transaction as the change.
  */
 import {
-  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
+  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
   parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
 } from '../../shared/core/jobs'
 import type { JobList, JobOccurrenceView, JobState, JobVersionView, JobView, JobWaiting } from '../../shared/types/jobs'
@@ -65,6 +65,7 @@ const PAUSED_BY_OTHER = () => refuse('forbidden', '止めた本人か管理者�
 const PAUSE_CHANGED = () => refuse('conflict', '再開の確認をしている間に、この定期の仕事がほかの理由で止められたか、内容が変わりました。画面を読み直して確かめてから、もう一度押してください。', { code: 'JOB_PAUSE_CHANGED' })
 const samePause = (job: JobRow, from: JobPauseSnapshot) => job.pausedReason === from.pausedReason && job.pausedBy === from.pausedBy
   && job.pausedAt === from.pausedAt && job.approvedVersion === from.approvedVersion
+const STEP_PERSON_OUTSIDE = () => refuse('conflict', 'この人は、この業務の記録を見られないため、手順を任せられません。見られる人を確かめてください。', { code: 'JOB_STEP_PERSON_OUTSIDE' })
 const RETIRED = () => refuse('conflict', 'この定期の仕事はもう使われていません。', { code: 'JOB_RETIRED' })
 const PLACE_NEEDED = () => refuse('conflict', 'この定期の仕事は、できたものを置く先を責任者が受け取るときに選びます。アプリを新しくしてから、「設定」→「仕事」→「定期の仕事」の「置き先を選んで受け取る」で選んでください。', { code: 'JOB_PLACE_NEEDED' })
 const PLACE_NOT_USABLE = () => refuse('conflict', '選んだ置き先を使えません（選んでから時間がたったか、消されました）。もう一度選んでください。', { code: 'JOB_PLACE_NOT_USABLE' })
@@ -90,6 +91,8 @@ const ACCEPT_SEPARATELY = () => refuse('conflict', `${JOB_ACCEPT_SEPARATELY}。`
  * an edit names the version it was made from and an approval the newest version with its fingerprint.
  */
 const PROPOSAL_ONLY = () => refuse('conflict', '社員の案から生まれる形の定期の仕事は、社員が「AIへの相談」から出した案からだけ作られます。', { code: 'JOB_PROPOSAL_ONLY' })
+/** Schema 7 (a business plugin's step started by `when:`) is made by the server from the installed plugin, never written by a screen. */
+const STEP_SERVER_ONLY = () => refuse('conflict', '業務の手順を時刻で動かす仕事は、業務の手順から作られます。この画面では作ったり直したりできません。', { code: 'JOB_STEP_SERVER_ONLY' })
 const PROPOSAL_SCHEMA = () => refuse('conflict', '社員の案から生まれた定期の仕事は、案の形のまま直してください（画面を新しくしてください）。', { code: 'JOB_PROPOSAL_SCHEMA' })
 const PROPOSAL_CLOSED = () => refuse('conflict', 'この案は取り下げられたか差し戻されたため、直したり承認したりできません。', { code: 'JOB_PROPOSAL_CLOSED' })
 const RESPONSIBLE_FIXED = () => refuse('conflict', '社員の案から生まれた定期の仕事は、責任者を変えられません（案を出した人のままです）。ほかの人に任せるときは、新しく定期の仕事を作ってください。', { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED' })
@@ -705,6 +708,7 @@ export function createJobService(deps: JobServiceDeps) {
       const handle = companyData.forCompany(member.companyId)
       // Schema 4 comes only from a member's submitted candidate (jobs.md "Member proposals"), whatever the screen reads.
       if (definition.schema === JOB_PROPOSAL_SCHEMA) return PROPOSAL_ONLY()
+      if (definition.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A shape the screen did not say it reads is never made from it (stage 4a: schema 2 from a 4a client only).
       if (!reads.includes(definition.schema)) return NEEDS_NEWER_SCREEN()
       const problems = triggerProblems(handle, definition, member)
@@ -730,6 +734,8 @@ export function createJobService(deps: JobServiceDeps) {
       // Nor does a server that cannot read it (rolled back after a newer build wrote it), whatever the screen says it reads.
       if (newest && definitionOf(newest) === null) return SCHEMA_UNKNOWN()
       if (newest && !reads.includes(newest.schema)) return NEEDS_NEWER_SCREEN()
+      // A plugin step's job stays the server's, also when a screen would turn it into another shape.
+      if (newest?.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A job from a member's proposal (jobs.md "Member proposals"): never once withdrawn or returned, and only on top of
       // the version the screen showed (`baseVersion`, checked again in the write).
       const proposal = found.handle.jobs.proposalOfJob(jobId)
@@ -742,6 +748,7 @@ export function createJobService(deps: JobServiceDeps) {
       const { definition, canonical } = parsed.value
       const { handle } = found
       if (!reads.includes(definition.schema)) return NEEDS_NEWER_SCREEN()
+      if (definition.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // Every version of a proposal's job keeps the shape it was proposed in (schema 4 from the chat, schema 5 from the app:
       // 4b-4 PR6b), and no other job becomes schema 4.
       const proposedSchema = proposal ? handle.jobs.version(jobId, proposal.submittedVersion)?.schema ?? JOB_PROPOSAL_SCHEMA : null
@@ -781,6 +788,8 @@ export function createJobService(deps: JobServiceDeps) {
       if (b.fingerprint !== null && fingerprintShown(member, handle, definition) && b.fingerprint !== v.fingerprint) return FINGERPRINT_CHANGED()
       if (found.job.state === 'retired') return RETIRED()
       if (!reads.includes(v.schema)) return NEEDS_NEWER_SCREEN()
+      // A plugin step's job is approved by the server when its person is chosen (`saveStepJob`), never from a screen.
+      if (v.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A job from a member's proposal (jobs.md "Member proposals"): the newest version only, with the fingerprint shown;
       // never once withdrawn or returned. All checked again inside the write.
       const proposal = handle.jobs.proposalOfJob(jobId)
@@ -1230,6 +1239,74 @@ export function createJobService(deps: JobServiceDeps) {
     readsAllFor(companyId: string, userId: string, definition: JobDefinition): boolean {
       const acting = memberNow(roleOfNow, companyId, userId)
       return acting !== null && readsAll(companyData.forCompany(companyId), acting, definition)
+    },
+
+    /**
+     * The one job of a business plugin's step started by `when:` (schema 7: services/jobs/step-jobs.ts), written and
+     * approved in one step by the owner / admin `by` who chose its responsible person — never through `create` / `update` /
+     * `approve`, which refuse schema 7. In one transaction: the step's job read (a retired one is replaced by a new job), the
+     * person still a member who `fits` (sees the plugin's records), a new version only when the definition differs from the
+     * newest approved one (the same one changes nothing, so a run going on is never stopped by it), the step pointed at the
+     * job. A version whose consent differs from what the person accepted asks them to accept it, as an approval does.
+     */
+    saveStepJob(companyId: string, by: string, at: { pluginId: string; step: string }, definition: JobDefinition, fits: (person: Member) => boolean): Outcome<{ jobId: string; state: JobState }> {
+      const handle = companyData.forCompany(companyId)
+      const canonical = jobDefinitionCanonical(definition)
+      let told: string | null = null
+      const result = transactions.run((): Outcome<{ jobId: string; state: JobState }> => {
+        const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+        if (acting === null) return OWNER_NOT_MEMBER()
+        if (!fits(acting)) return STEP_PERSON_OUTSIDE()
+        const rights = withinRights(handle, definition)
+        if (!rights.ok) return rights
+        const now = clock.now()
+        const mapped = handle.jobs.stepJob(at.pluginId, at.step)
+        const current = mapped ? handle.jobs.find(mapped) : null
+        let id: string
+        let row: JobVersionRow
+        if (!current || current.state === 'retired') {
+          id = newJobId(ids.newId().replace(/-/g, '').toLowerCase())
+          row = versionRow(id, 1, definition, canonical, by, now)
+          handle.jobs.create({
+            id, name: definition.name, state: 'draft', actingUserId: definition.actingUser, latestVersion: 1, approvedVersion: null,
+            approvedFingerprint: null, acceptedVersion: null, acceptedConsent: null, acceptedPlace: null, pausedReason: null, pausedBy: null, pausedAt: null,
+            createdBy: by, createdAt: now, updatedAt: now,
+          }, row)
+          handle.jobs.setStepJob(at.pluginId, at.step, id)
+        } else {
+          id = current.id
+          const newest = handle.jobs.version(id, current.latestVersion)
+          if (newest && newest.fingerprint === sha256(canonical) && current.approvedVersion === newest.version) return ok({ jobId: id, state: current.state })
+          row = versionRow(id, current.latestVersion + 1, definition, canonical, by, now)
+          handle.jobs.addVersion(row, now)
+        }
+        const job = handle.jobs.find(id) as JobRow
+        const state: JobState = job.state === 'draft' ? 'active' : job.state
+        handle.jobs.approve(id, row.version, row.fingerprint, by, now, state)
+        if (row.consentFingerprint !== job.acceptedConsent) {
+          const inserted = handle.notifications.insert([{
+            id: ids.newId(), userId: row.actingUserId, kind: 'job_accept_needed', recordId: '', recordVersion: 0, action: '', actorId: by, actorKind: 'human',
+            dedupeKey: `job_accept_needed:${id}:${row.version}`, createdAt: now, readAt: null,
+          }]).length > 0
+          if (inserted) told = row.actingUserId
+        }
+        return ok({ jobId: id, state })
+      })
+      const person = told as string | null
+      if (result.ok && person) { try { deps.noticesChanged?.(companyId, [person]) } catch { /* their own check catches up */ } }
+      return result
+    },
+
+    /** Retire the job of a plugin's step (its step gone, a company Skill given to it, nobody chosen): it never runs again. */
+    retireStepJob(companyId: string, by: string, at: { pluginId: string; step: string }): boolean {
+      const handle = companyData.forCompany(companyId)
+      return transactions.run(() => {
+        const jobId = handle.jobs.stepJob(at.pluginId, at.step)
+        const job = jobId ? handle.jobs.find(jobId) : null
+        if (!job || !jobId || job.state === 'retired') return false
+        handle.jobs.setState(jobId, 'retired', null, by, clock.now())
+        return true
+      })
     },
 
     /** The job's name and state now for a notice the member may read now (owner/admin only), or null. */

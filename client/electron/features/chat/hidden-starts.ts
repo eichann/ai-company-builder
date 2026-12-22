@@ -20,8 +20,12 @@ export interface HiddenStartOwner {
   title: string
   /** The record the consultation is about (its main topic from the start), when the owner names one. */
   topicRecordId?: string
-  /** The tab's conversation id: the first message to send, or null (refused: the tab is discarded). */
-  claim(conversationId: string): string | null
+  /**
+   * The tab's conversation id: the first message to send, or null (refused: the tab is discarded). May wait (a business
+   * plugin's run binds the consultation to its step first): the start is held for this claim meanwhile, and a start
+   * cancelled or forgotten while it waits sends nothing.
+   */
+  claim(conversationId: string): string | null | Promise<string | null>
   /** Its status as today's rule derives it (sent on each change of state or kind). */
   status(status: Pick<ChatWindowStatus, 'state' | 'kind'>): void
   /** Its tab or window is gone, or it was never claimed and the main window went away. Called once; nothing after. */
@@ -63,6 +67,10 @@ export const HIDDEN_CLOSE_GRACE_MS = 5_000
 interface Entry {
   owner: HiddenStartOwner
   sessionId: string | null
+  /** A claim is being answered (it may wait): no other claim is taken. */
+  claiming: boolean
+  /** The tab went away while its claim was answered: it ends once the claim is over, and sends nothing. */
+  closedWhileClaiming: boolean
 }
 
 type SenderEvent = IpcInvokeEvent & ConsultationSenderEvent
@@ -81,10 +89,16 @@ export function registerHiddenStarts<E extends SenderEvent>(ipc: IpcRegistrar<E,
   const bySession = (companyId: string, sessionId: string) =>
     [...entries].find(([, e]) => e.sessionId === sessionId && e.owner.companyId === companyId)?.[0]
 
-  ipc.handle('chat:hiddenClaim', (event, startId: unknown, conversationId: unknown) => {
+  ipc.handle('chat:hiddenClaim', async (event, startId: unknown, conversationId: unknown) => {
     const entry = typeof startId === 'string' ? entries.get(startId) : undefined
-    if (!entry || entry.sessionId !== null || !validSessionId(conversationId) || !deps.fromMainWindow(event, entry.owner.companyId)) return null
-    const message = entry.owner.claim(conversationId)
+    if (!entry || entry.sessionId !== null || entry.claiming || !validSessionId(conversationId) || !deps.fromMainWindow(event, entry.owner.companyId)) return null
+    entry.claiming = true
+    let message: string | null
+    try { message = await entry.owner.claim(conversationId) } catch { message = null }
+    entry.claiming = false
+    // Cancelled or forgotten while the claim waited: nothing is sent (and nothing of it reaches the owner).
+    if (entries.get(startId as string) !== entry) return null
+    if (entry.closedWhileClaiming) { end(startId as string); return null }
     if (message === null) { entries.delete(startId as string); return null }
     entry.sessionId = conversationId
     const topic = entry.owner.topicRecordId
@@ -93,6 +107,11 @@ export function registerHiddenStarts<E extends SenderEvent>(ipc: IpcRegistrar<E,
 
   ipc.handle('chat:hiddenStatus', (event, startId: unknown, status: unknown) => {
     const entry = typeof startId === 'string' ? entries.get(startId) : undefined
+    // The tab closed while its claim waited (a run binding its step): it ends when the claim is over.
+    if (entry && entry.sessionId === null && entry.claiming && status === 'closed' && deps.fromMainWindow(event, entry.owner.companyId)) {
+      entry.closedWhileClaiming = true
+      return true
+    }
     if (!entry || entry.sessionId === null || !deps.fromMainWindow(event, entry.owner.companyId)) return false
     if (status === 'closed') {
       // Moved to a window of its own: that window reports from now on (it may be asked for just after this).
@@ -115,7 +134,7 @@ export function registerHiddenStarts<E extends SenderEvent>(ipc: IpcRegistrar<E,
   return {
     start(owner) {
       const startId = newId()
-      entries.set(startId, { owner, sessionId: null })
+      entries.set(startId, { owner, sessionId: null, claiming: false, closedWhileClaiming: false })
       if (deps.send({ startId, companyId: owner.companyId, title: owner.title })) return startId
       entries.delete(startId)
       return null

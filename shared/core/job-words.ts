@@ -91,6 +91,8 @@ export function jobRunText(run: JobRun, placement?: JobDefinition['placement']):
     const due = run.dueBusinessDays === null ? '期限なし' : run.dueBusinessDays === 0 ? '期限はその日' : `期限は${run.dueBusinessDays}営業日後`
     return `責任者に、やること「${run.title}」を作ります（${due}）。AI は使いません`
   }
+  // The step's own words (its label) are the server's to say beside this: the run holds names, never labels.
+  if (run.kind === 'plugin_step') return '業務の手順を、責任者の PC の AI が動かします'
   const p = run.procedure
   const skill = p.source === 'shelf_skill' ? `会社の Skill の棚の「${p.skill}」`
     : p.source === 'department_skill' ? `「${p.place}」の Skill「${p.skill}」` : `会社の Skill「${p.skill}」`
@@ -109,6 +111,7 @@ export function jobCheckText(check: JobCheck): string | null {
     const mark = check.doneMark === 'file_linked' ? '。そのやることにファイルがもうつながっていれば、AI は動きません' : ''
     return `見張っているやることが今もその状態で、担当が責任者のままのときだけ、AI が動きます（途中で変わったら止めます）${mark}`
   }
+  if (check.kind === 'plugin_step') return 'その業務の手順が今も使える状態で、中身が引き受けたときのままのときだけ、AI が動きます（途中で変わったら止めます）'
   if (check.kind === 'matched_record') return 'その会議を今も読めて、条件に合っているときだけ、AI がその会議の議事録だけを読みます（途中で変わったら止めます）'
   return null
 }

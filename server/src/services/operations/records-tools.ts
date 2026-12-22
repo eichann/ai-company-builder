@@ -53,6 +53,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
     /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
     typeOf(member: Member, type: string): TypeDefinition | null
   }
+  /** What a plugin's step made for a record, as the member reads it now (plugins/plugin-steps.ts `madeFiles`). */
+  madeFiles(member: Member, recordId: string, pluginId: string): { taskId: string; files: Array<{ path: string }> } | null
   /** The display names of the company's members among `ids` (services/people-names.ts `namesIn`). */
   names(member: Member, ids: string[]): Record<string, string>
   /** Whether the member holds a role of `pluginId` by the company's assignment (services/plugins/plugin-roles.ts `holders`). */
@@ -266,6 +268,13 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const cursor = deps.cursors.seal(String(r.value.cursor), context)
       return ok({ changed: r.value.records.map(x => ({ id: x.id, type: x.type, version: x.version })), cursor, more: r.value.more })
     },
+    // Only for a record of the screen's scope the caller reads now, and only what this plugin's own step made.
+    madeFiles(recordId) {
+      if (!recordOf(recordId)) return refused()
+      const made = deps.madeFiles(caller.member, recordId, plugin.id)
+      // No task id: a task is not a type the screen was handed (決まり1), so the screen gets the paths alone.
+      return ok({ files: made?.files ?? [] })
+    },
   }
   const act: DeclaredActionTools = {
     async act(recordId, action, withComputed) {
@@ -273,10 +282,14 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       // A 業務の関数's answer the screen showed: computed again now, and the same, or nothing is done.
       const confirmed = computed === undefined ? null : await compute.confirm(computed)
       if (confirmed !== null && !confirmed.ok) return confirmed
-      const detail = recordOf(recordId)
+      // After that await, with none before the write: the grant as listed, the membership and the same role (the
+      // engine's `who` reads it), as on a create.
+      const now = holdsNow(null, caller.member.role)
+      if (!now) return refused()
+      const detail = recordOf(recordId, now.member)
       if (!detail) return refused()
       // The action's `via` is the engine's to check (one rule for every caller); its refusal is the one answer here.
-      const r = await deps.act(caller.member, caller.actor, detail.record.id, action, body, confirmed ? compute.heldFor(confirmed.value, 'act') : undefined)
+      const r = await deps.act(now.member, caller.actor, detail.record.id, action, body, confirmed ? compute.heldFor(confirmed.value, 'act') : undefined)
       if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
       // Asked again after that await, then once more with no await before the answer is built from it (the links
       // checked below read records as this membership).
@@ -362,12 +375,15 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     async request(recordId, operation, input, computed) {
       const confirmed = computed === undefined ? null : await compute.confirm(computed)
       if (confirmed !== null && !confirmed.ok) return confirmed
+      // After that await, with none before the request: the grant as listed, the membership and the same role.
+      const now = holdsNow(null, caller.member.role)
+      if (!now) return refused()
       // The business plugin's use of the operation, in the version the frame runs: it must name `plugin` in `via`.
       const use = plugin.manifest.uses ? own(plugin.manifest.uses.operations, operation) : undefined
       if (!use || !reaches(use, callOf(caller.actor))) return refused()
       let target: string | null = null
       if (recordId !== null) {
-        const detail = recordOf(recordId)
+        const detail = recordOf(recordId, now.member)
         if (!detail) return refused()
         target = detail.record.id
         // A change of a field the screen is not handed: its answers (the value there now, after a change outside) would tell it.
@@ -376,7 +392,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
         if (asked !== null && typeof asked === 'object' && !Object.keys(asked).every(f => isHanded(fields, f))) return refused()
       }
       // Only ever a request: the checks there apply too (who, the installed version's `via`, the step gate, the policy must be prior).
-      const r = await deps.requestApproval(caller.member, caller.actor, plugin.id, target, operation, input, confirmed ? compute.heldFor(confirmed.value, 'approval') : undefined)
+      const r = await deps.requestApproval(now.member, caller.actor, plugin.id, target, operation, input, confirmed ? compute.heldFor(confirmed.value, 'approval') : undefined)
       if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
       const held = await stillNow(target)
       if (!held) return refused()

@@ -77,6 +77,7 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   ],
   'people.names': () => [{ ids: [member.userId, colleague.userId, owner.userId, 'oh-nobody'] }, { ids: [colleague.userId] }],
   'me.roles': () => [{}],
+  'records.made_files': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
 }
 
 /** Change what the screen may not see: hidden fields of the deals the person reads, everything of the one they cannot. */
@@ -194,6 +195,12 @@ describe('決まり1：画面に渡していない物は、答えにも答えの
     expect(await bridge(member, 'records.query', { type: 'deal', fields: { confidence: 'b' } })).toEqual(REFUSED)
     expect(await bridge(member, 'records.query', { type: 'deal', sort: { field: 'close_date' } })).toEqual(REFUSED)
     expect(await bridge(member, 'records.query', { type: 'customer' })).toEqual(REFUSED)
+  })
+
+  it('作った物（records.made_files）は画面に渡した型の記録だけ。読めない記録・渡していない型は同じ断り（係 C3）', async () => {
+    expect(await bridge(member, 'records.made_files', { recordId: shown[0] })).toMatchObject({ ok: true, value: { value: { files: [] } } })
+    expect(await bridge(member, 'records.made_files', { recordId: hidden })).toEqual(REFUSED)
+    expect(await bridge(member, 'records.made_files', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
   })
 
   it('変更の答えにも、渡していない欄は出ない', async () => {

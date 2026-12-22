@@ -24,7 +24,7 @@
  *
  * One bridge version per app release: the ops an app release learns together share one number, taken here. The run's
  * ops (`runs.*`, `ui.confirm`, design 「業務プラグインの実行の形」) take the next number (4) in the release that brings
- * them; their run events carry their own `RUN_EVENTS_VERSION`, not this one.
+ * them, with `records.made_files` (係 C3); their run events carry their own `RUN_EVENTS_VERSION`, not this one.
  */
 export const PLUGIN_BRIDGE_VERSION = 4
 
@@ -38,7 +38,17 @@ export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
  * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
  * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`).
  */
-export const PLUGIN_BRIDGE_V4_OPS = ['changes.since', 'runs.start', 'runs.list'] as const
+const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
+/** Bridge 4: which records changed since a screen last looked (`changes.since`). */
+const BRIDGE_4_CHANGES = ['changes.since'] as const
+/** Bridge 4: what the plugin's own step made for a record (係 C3; the app reads the files on the member's PC). */
+const BRIDGE_4_MADE = ['records.made_files'] as const
+/** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
+export const PLUGIN_BRIDGE_V4_OPS = [
+  ...BRIDGE_4_CHANGES,
+  ...BRIDGE_4_RUNS,
+  ...BRIDGE_4_MADE,
+] as const
 /**
  * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen
  * itself; an older one would pass the server's answer to the screen as it is (the door refuses runs to such a screen).
@@ -104,6 +114,11 @@ export interface PluginBridgeRequest {
    *   the 業務の関数 answer the screen showed and the person acts on. The server computes it again; a different answer
    *   stops the call (409 `COMPUTE_CHANGED`: the screen asks `compute.run` again to show the answer now) and nothing is
    *   done, as when what a function read changed since; the same is kept with what was changed, made or asked.
+   *
+   * Bridge 4 (a screen declaring `ui.bridge: 4`):
+   * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest open やること of the person's run
+   *   of **this plugin's** step on that record links in the person's own `.personal/`; answer `{ files: [{ path }] }`
+   *   (none when the person's run of the step has made nothing). Paths only: the app reads the files on the PC.
    */
   args: Record<string, unknown>
 }
