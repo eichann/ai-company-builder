@@ -959,6 +959,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/report', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/report`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/confirm`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/end', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/end` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/trial-check', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/trial-check`, body: { frame: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/browser-trials', w => ({ path: `${C(w)}/browser-trials` }), [400, 400, 400, 400, 404, 401]),
   // Outside works (outside-works.md): a person starts one (body first), its responsible member or an owner / admin looks;
   // the AI's read / write take a record token; reading the events list is owners' / admins'.
   r('POST /api/companies/:companyId/plugins/:pluginId/outside-works', w => ({ path: `${C(w)}/plugins/no-such-plugin/outside-works`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -1233,6 +1235,7 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/report', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/report`, body: { write: 1, result: 'done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/confirm`, body: { write: 1, answer: 'not_done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/end', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/end` }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/trial-check', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/trial-check`, body: { frame: 1, request: { method: 'POST', path: '/a', fields: {} } } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-line-executions/:executionId/permit', (w, id) => ({ path: `${C(w)}/browser-line-executions/${id}/permit`, body: { index: 1 } }), w => w.other.browserLineExecution, NO_SUCH_LINE_EXECUTION),
   x('POST /api/companies/:companyId/browser-line-executions/:executionId/confirm', (w, id) => ({ path: `${C(w)}/browser-line-executions/${id}/confirm`, body: { index: 1, result: 'done' } }), w => w.other.browserLineExecution, NO_SUCH_LINE_EXECUTION),
   x('PUT /api/companies/:companyId/browser-site-grants/:userId', (w, id) => ({ path: `${C(w)}/browser-site-grants/${id}`, body: { host: 'shop.example.com', level: 'write' } }), w => w.other.member, 'pm-nobody'),

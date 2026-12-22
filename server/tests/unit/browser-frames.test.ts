@@ -27,6 +27,7 @@ import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS, browserHeldWriteFi
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
 import { BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_MS } from '../../../shared/core/browser-run-budget'
 import type { BrowserSkillContent, BrowserSkillSource } from '../../src/ports/browser-skills'
+import { browserTrialVerified } from '../../../shared/core/browser-trial'
 import type { BrowserOperationSettings } from '../../../shared/core/browser-operation'
 import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameRunView } from '../../../shared/types/browser-frames'
 import type { Member } from '../../src/services/access'
@@ -1936,5 +1937,128 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     ]) expect(browserHeldWriteFingerprint(other, shaBytes)).not.toBe(fp)
     // A line break in a header part would let two writes share a header: refused.
     expect(() => browserHeldWriteFingerprint({ ...base, contentType: 'text/plain\n/x' }, shaBytes)).toThrow()
+  })
+})
+
+describe('事前テスト: a run under test writes nothing, and its first fitting write is judged as a permit would be (design 段14)', () => {
+  const startTrial = async (m: Member = alice) => value(await frames.start(m, { skill: SKILL, trial: 1 }, PC))
+  const writeRows = () => conn.prepare('SELECT COUNT(*) AS n FROM browser_frame_writes').get() as { n: number }
+  const ledgerRows = () => conn.prepare('SELECT COUNT(*) AS n FROM browser_write_ledger').get() as { n: number }
+  const trialCheck = (runId: string, frame = 1, request: BrowserFramePermitRequest = FITS[frame], m: Member = alice) => frames.trialCheck(m, runId, { frame, request }, PC)
+
+  it('is under test from its start only, is never given a permit, and its tables refuse a write row', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const run = await startTrial()
+    expect(run).toMatchObject({ state: 'open', trial: true })
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_RUN_TRIAL')
+    expect(writeRows().n).toBe(0)
+    // Whatever the service does, the table refuses: no write row, and the mark is never added or taken away later.
+    expect(() => conn.prepare(`INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 1, 1, 'permitted', ?)`).run(CO, run.runId, iso(now))).toThrow(/writes nothing/)
+    expect(() => conn.prepare('DELETE FROM browser_frame_trials WHERE run_id = ?').run(run.runId)).toThrow(/stays under test/)
+    value(frames.end(alice, run.runId))
+    const real = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(real).not.toHaveProperty('trial')
+    expect(code(await permit(real.runId, 1))).toBe('ok')
+    expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, real.runId, iso(now))).toThrow(/only at its start/)
+    // Only a company Skill can be tested (an ad-hoc plan has no reviewed version), and only as `trial: 1`.
+    expect(code(await frames.start(alice, { plan: adhoc, trial: 1 }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
+    expect(code(await frames.start(alice, { skill: SKILL, trial: true }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
+  })
+
+  it('the first fitting write is judged as a permit would be, nothing is taken, and the run ends with its one result', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const run = await startTrial()
+    const result = value(await trialCheck(run.runId))
+    expect(result).toMatchObject({ outcome: 'would_permit', code: null, frame: 1, card: null, skill: SKILL_P, userId: alice.userId, deviceId: `bd_${PC}` })
+    expect(writeRows().n).toBe(0)
+    expect(ledgerRows().n).toBe(0)
+    const after = value(frames.get(alice, run.runId))
+    expect(after).toMatchObject({ state: 'ended', endReason: 'trial-checked' })
+    expect(after.frames.map(f => f.used)).toEqual([0, 0])
+    // Asked again: the result kept, as given (never changed).
+    expect(value(await trialCheck(run.runId, 2))).toEqual(result)
+    expect(() => conn.prepare(`UPDATE browser_frame_trial_results SET outcome = 'refused', code = 'x'`).run()).toThrow(/kept as given/)
+    // A run not under test has no trial check.
+    const real = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(code(await trialCheck(real.runId))).toBe('BROWSER_RUN_NOT_TRIAL')
+  })
+
+  it('what a permit would refuse is the result: a write outside the frame, the person lowered to 見るだけ', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const a = await startTrial()
+    expect(value(await trialCheck(a.runId, 1, { method: 'POST', path: '/api/orders/register/x', fields: {} }))).toMatchObject({ outcome: 'refused', code: 'BROWSER_FRAME_MISMATCH' })
+    const b = await startTrial()
+    level[alice.userId] = 'read'
+    expect(value(await trialCheck(b.runId))).toMatchObject({ outcome: 'refused', code: 'BROWSER_TYPE_NOT_GRANTED' })
+    expect(writeRows().n).toBe(0)
+  })
+
+  it('a run that ends before any fitting write keeps how it stopped; a lost window is unknown, never green', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const results = () => conn.prepare('SELECT outcome, code FROM browser_frame_trial_results ORDER BY rowid').all()
+    const a = await startTrial()
+    value(frames.end(alice, a.runId, { stop: 'need-login' }))
+    const b = await startTrial()
+    value(frames.end(alice, b.runId, { stop: 'window-lost' }))
+    const c = await startTrial()
+    value(frames.end(alice, c.runId))
+    const d = await startTrial()
+    now += BROWSER_FRAME_TIMES.run + 1
+    value(frames.get(alice, d.runId))
+    expect(results()).toEqual([
+      { outcome: 'stopped', code: 'need-login' }, { outcome: 'unknown', code: 'window-lost' }, { outcome: 'stopped', code: 'ended' }, { outcome: 'stopped', code: 'expired' },
+    ])
+    // A run not under test keeps no result whatever it says; a stop not on the list is refused.
+    const real = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(code(frames.end(alice, real.runId, { stop: 'later' }))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    value(frames.end(alice, real.runId, { stop: 'need-login' }))
+    expect(results()).toHaveLength(4)
+  })
+
+  it('a test does not count as the card shown: a changed text still shows the real run its card', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    put(yaml, 'v2')
+    const t = await startTrial()
+    expect(t.state).toBe('waiting')
+    value(await approve(alice, t))
+    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ needsRunCard: true })
+    value(frames.end(alice, t.runId))
+    expect(value(await frames.start(alice, { skill: SKILL }, PC)).state).toBe('waiting')
+  })
+
+  it('a confirm: person frame needs no press here: the result names its card\'s headings, and a press is refused', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, price], bind: { title: 名前 }, show: { price: 単価 }, confirm: person }\n`)
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1, trial: 1 }, PC))
+    const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    value(await approve(alice, started))
+    expect(code(await frames.registerPress(alice, started.runId, { frame: 1, fingerprint: sha('held') }, PC))).toBe('BROWSER_RUN_TRIAL')
+    const result = value(await frames.trialCheck(alice, started.runId, { frame: 1, request: FITS[1], check: { fields: { title: D('冬の回'), price: D('500') }, segments: [null, null, null] } }, PC))
+    expect(result.outcome).toMatch(/^would_(permit|ask)$/)
+    expect(result.card).toEqual(['名前', '単価'])
+    expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_frame_presses').get()).toEqual({ n: 0 })
+  })
+
+  it('results: green only for this Skill version, person and PC; a member reads their own, an owner everyone\'s', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    value(await trialCheck((await startTrial()).runId))
+    value(await trialCheck((await startTrial(bob)).runId, 1, FITS[1], bob))
+    const mine = value(await frames.trialResults(alice, SKILL)).results
+    expect(mine.map(r => r.userId)).toEqual([alice.userId])
+    expect(value(await frames.trialResults(owner, SKILL)).results.map(r => r.userId).sort()).toEqual([alice.userId, bob.userId])
+    const r = mine[0]
+    const nowFor = { skill: r.skill, declarationHash: r.declarationHash, files: r.files, approvalSeq: r.approvalSeq, userId: alice.userId, deviceId: `bd_${PC}` }
+    expect(browserTrialVerified(r, nowFor)).toBe(true)
+    for (const other of [{ files: 'git:other' }, { approvalSeq: r.approvalSeq + 1 }, { userId: bob.userId }, { deviceId: 'bd_other' }, { declarationHash: 'sha256:other' }]) {
+      expect(browserTrialVerified(r, { ...nowFor, ...other })).toBe(false)
+    }
+    expect(browserTrialVerified({ ...r, outcome: 'would_ask', code: 'BROWSER_PROMISE_ASK' }, nowFor)).toBe(false)
   })
 })

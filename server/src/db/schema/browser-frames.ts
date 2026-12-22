@@ -540,3 +540,87 @@ export function migrateBrowserRequests(conn: Database.Database): void {
     END;
   `)
 }
+
+/**
+ * 事前テスト (design memo 「段14 事前テスト」 12-23; shared/core/browser-trial.ts): a run under test and its one result.
+ * New tables and triggers only; an older build never makes a run under test, so it never meets them.
+ *
+ * - `browser_frame_trials`: a Skill run marked "under test" — only in its start's transaction (the run not ended, no write,
+ *   no press yet), never changed, never removed while its run exists.
+ * - A run under test has **no write row and no press** (the triggers below): nothing it does can be permitted or sent,
+ *   whatever the service does.
+ * - `browser_frame_trial_results`: one result per run under test, kept as given (never changed; removed only with its
+ *   company). It holds codes, numbers and the card's headings: never a value of the page.
+ *
+ * Names `browser_frame_writes` and `browser_frame_presses`: called after their migrations (a rebuild of either drops these
+ * triggers; this call makes them again).
+ */
+export function migrateBrowserFrameTrials(conn: Database.Database): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS browser_frame_trials (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      FOREIGN KEY (company_id, run_id) REFERENCES browser_frame_runs(company_id, id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trials_at_start BEFORE INSERT ON browser_frame_trials
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = NEW.company_id AND id = NEW.run_id AND source = 'skill' AND state IN ('waiting', 'open'))
+        OR EXISTS (SELECT 1 FROM browser_frame_writes WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR EXISTS (SELECT 1 FROM browser_frame_presses WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run is put under test only at its start');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trials_no_update BEFORE UPDATE ON browser_frame_trials
+    BEGIN
+      SELECT RAISE(ABORT, 'a run under test stays under test');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trials_no_delete BEFORE DELETE ON browser_frame_trials
+      WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run under test stays under test');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_writes_not_in_trial BEFORE INSERT ON browser_frame_writes
+      WHEN EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run under test writes nothing');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_presses_not_in_trial BEFORE INSERT ON browser_frame_presses
+      WHEN EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run under test has no press');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_frame_trial_results (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      device_id TEXT,
+      skill TEXT NOT NULL,
+      declaration_hash TEXT NOT NULL,
+      files TEXT NOT NULL,
+      approval_seq INTEGER NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('would_permit', 'would_ask', 'refused', 'stopped', 'unknown')),
+      code TEXT CHECK (code IS NULL OR (length(code) <= 64 AND code NOT GLOB '*[^A-Za-z0-9_-]*')),
+      frame_idx INTEGER CHECK (frame_idx IS NULL OR frame_idx >= 1),
+      card TEXT,
+      at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      CHECK ((outcome = 'would_permit') = (code IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_browser_frame_trial_results_skill ON browser_frame_trial_results(company_id, skill, at);
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trial_results_of_trial BEFORE INSERT ON browser_frame_trial_results
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a result is kept only for a run under test');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trial_results_no_update BEFORE UPDATE ON browser_frame_trial_results
+    BEGIN
+      SELECT RAISE(ABORT, 'a test''s result is kept as given');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trial_results_no_delete BEFORE DELETE ON browser_frame_trial_results
+      WHEN EXISTS (SELECT 1 FROM companies WHERE id = OLD.company_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a test''s result is kept as given');
+    END;
+  `)
+}
