@@ -45,7 +45,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compareToBaseline, parseBaseline } from '../design-tokens/design-lint.mjs'
 
 const DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -271,7 +271,24 @@ export function formatBaseline(counts, note) {
   return [...header, ...lines].join('\n') + '\n'
 }
 
-function main(argv) {
+/**
+ * The base commit's own counting, run on this tree: what the rules already there count now (4原則の点検 2回目 #9). When
+ * this script changed, a raised baseline may be the new counting's; but no rule the base already had may count more
+ * than the base's baseline let it — else a new rule's change would carry an old rule's new calls past the ratchet.
+ * The base's script runs from a copy beside this one (its paths resolve the same), removed after.
+ */
+export async function countsByBaseScript(scriptText) {
+  const copy = path.join(DIR, `.unguarded-calls-base-${process.pid}.mjs`)
+  fs.writeFileSync(copy, scriptText)
+  try {
+    const old = await import(pathToFileURL(copy).href)
+    return old.countsOf([...old.findUnguarded(old.serverProgram()), ...(old.findClientConsole ? old.findClientConsole() : [])])
+  } finally {
+    fs.rmSync(copy, { force: true })
+  }
+}
+
+async function main(argv) {
   const found = [...findUnguarded(serverProgram()), ...findClientConsole()]
   if (argv[0] === '--list') {
     for (const x of found) console.log(`${x.file}:${x.line}: ${x.kind}: ${x.text}`)
@@ -292,7 +309,22 @@ function main(argv) {
     try {
       execFileSync('git', ['diff', '--quiet', base, '--', SCRIPT_PATH], { cwd: ROOT, stdio: 'ignore' })
     } catch { countingChanged = true }
-    if (baseText !== undefined && countingChanged) console.log('unguarded calls: the counting changed since the base; the baseline may follow it')
+    if (baseText !== undefined && countingChanged) {
+      console.log('unguarded calls: the counting changed since the base; the baseline may follow it for what the new counting finds')
+      let byBase
+      try {
+        byBase = await countsByBaseScript(execFileSync('git', ['show', `${base}:${SCRIPT_PATH}`], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
+      } catch (e) {
+        failed = true
+        console.error(`::error file=${SCRIPT_PATH}::unguarded calls: the base's counting could not be run on this tree (${e instanceof Error ? e.message.split('\n')[0] : 'unknown'}): nothing was compared for the rules the base had`)
+      }
+      if (byBase) {
+        for (const g of compareToBaseline(byBase, parseBaseline(baseText)).grown) {
+          failed = true
+          console.error(`::error file=${g.file}::unguarded calls: ${g.rule} ${g.before} → ${g.now} by the base's own counting — new calls, not the new counting's. Remove them.`)
+        }
+      }
+    }
     if (baseText !== undefined && !countingChanged) {
       for (const g of compareToBaseline(baseline, parseBaseline(baseText)).grown) {
         failed = true
@@ -325,4 +357,4 @@ function main(argv) {
   return failed || grown.length || shrunk.length || moved.length ? 1 : 0
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) process.exit(main(process.argv.slice(2)))
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) process.exit(await main(process.argv.slice(2)))
