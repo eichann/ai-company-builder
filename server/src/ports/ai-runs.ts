@@ -98,4 +98,6 @@ export interface AiRunRepository {
   appendEvent(e: AiRunEventRow): void
   /** The run's latest state change, if any. */
   lastEvent(runId: string): AiRunEventRow | null
+  /** The run's latest state changes, newest first, at most `limit`. */
+  recentEvents(runId: string, limit: number): AiRunEventRow[]
 }

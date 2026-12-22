@@ -1,5 +1,5 @@
 /**
- * 定期の仕事 (scheduled jobs, `.claude/rules/jobs.md`; B PR 3a: definitions and approval; PR 3b: the
+ * 自動の仕事 (scheduled jobs, `.claude/rules/jobs.md`; B PR 3a: definitions and approval; PR 3b: the
  * occurrences the clock made). Rules: services/jobs.ts. Mounted at /api/companies/:companyId.
  *
  *   GET  /jobs                         owner/admin: every job; anyone else: the jobs they are responsible for
@@ -11,7 +11,7 @@
  *   POST /jobs/:jobId/pause | resume   owner/admin; the responsible person for their own
  *   POST /me/jobs/:jobId/accept        the version's responsible person { version, fingerprint? } (its own press: X-ACB-Job-Accept)
  *   POST /me/jobs/:jobId/watch         the responsible person of an event job: the next watched やること { version, recordId } (4a)
- *   PUT  /jobs-stop { stopped }        owner/admin: 「定期の仕事をすべて止める」 (its own segment: server.md "Route paths")
+ *   PUT  /jobs-stop { stopped }        owner/admin: 「自動の仕事をすべて止める」 (its own segment: server.md "Route paths")
  *   GET  /me/job-turns                 the caller's PC-job occurrences they may claim now (B PR 5a, services/job-runs.ts)
  *   POST /job-run-claims               the responsible person's app claims one { occurrenceId, deviceId, conversationId }
  *                                      (the run core of services/ai-runs.ts; `/job-run-claims`, not `/jobs/…`: its own segment)

@@ -34,7 +34,7 @@ test('どの操作も、どの一覧の物か1つに決まる（サーバー・�
     if ((PLUGIN_BRIDGE_OPS as readonly string[]).includes(op)) assert.equal(o.where, 'server', op)
     if ((BRIDGE_LOCAL_OPS as readonly string[]).includes(op)) assert.equal(o.where, 'core', op)
   }
-  assert.equal(opListOf('records.history'), null)
+  assert.equal(opListOf('records.forget'), null)
 })
 
 function bridgeWith(attached: boolean) {
@@ -48,7 +48,7 @@ function bridgeWith(attached: boolean) {
 
 test('一覧に無い操作は、実行のときにも「知らない操作」で断る（デモの中だけで演じる操作は無い）', async () => {
   const call = await bridgeWith(true)
-  for (const op of ['records.history', 'records.linked.more', 'outside.open', 'ui.later']) {
+  for (const op of ['records.forget', 'records.linked.more', 'outside.open', 'ui.later']) {
     const r = await call(op, { recordId: 'episode-000001' })
     assert.equal(r.ok ? 'ok' : r.error.code, 'UNKNOWN_OP', op)
   }

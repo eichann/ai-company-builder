@@ -51,7 +51,7 @@ export interface AgentBrowserDeps {
   log?: Pick<SafeLog, 'warn'>
 }
 
-/** The hosts of `before` on which `after` no longer allows writing (removed, or lowered below 入力・保存まで). */
+/** The hosts of `before` on which `after` no longer allows writing (removed, or lowered below 変えてよい). */
 export function hostsNoLongerWritable(before: BrowserOperationSettings, after: BrowserOperationSettings): string[] {
   return before.sites.filter(s => {
     const now = after.sites.find(a => a.host === s.host)

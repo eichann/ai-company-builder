@@ -252,8 +252,8 @@ export const CONSULTATION_TOOLS: readonly string[] = [
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
-  'read_consultation', 'records_ai_turn', 'records_my_turn', 'records_propose_ask', 'records_propose_hand',
-  'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review', 'screen_mark',
+  'read_consultation', 'records_ai_turn', 'records_made_documents', 'records_my_turn', 'records_propose_ask',
+  'records_propose_hand', 'records_propose_paragraph', 'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review', 'screen_mark',
   'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
 ]
 

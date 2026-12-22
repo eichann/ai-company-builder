@@ -41,7 +41,7 @@ const STATE_BADGE: Record<string, 'awaiting' | 'success' | 'warning' | 'paused' 
 }
 
 /**
- * 「定期の仕事の案」 (client/shared/job-proposals.ts), drawn by the app — never from the AI's text. It reads the candidate
+ * 「自動の仕事の案」 (client/shared/job-proposals.ts), drawn by the app — never from the AI's text. It reads the candidate
  * with the member's session each time it is shown; 「これで管理者に出す」 sends the candidate's id and the fingerprint shown
  * here (the member's own press, the only path to the submit), and afterwards the card shows what became of it.
  */
@@ -172,15 +172,15 @@ export const JobProposalCard = memo(function JobProposalCard({ card, port, onOpe
 
   if (state.kind === 'discarded') {
     return (
-      <div role="group" aria-label="定期の仕事の案" data-state="discarded" className={`my-2 rounded-card border p-3 text-small text-text-muted ${STATE_BOX.plain}`}>
+      <div role="group" aria-label="自動の仕事の案" data-state="discarded" className={`my-2 rounded-card border p-3 text-small text-text-muted ${STATE_BOX.plain}`}>
         {JOB_CANDIDATE_DISCARDED_TEXT}
       </div>
     )
   }
   if (state.kind === 'loading' || state.kind === 'error' || state.kind === 'gone') {
     return (
-      <div role="group" aria-label="定期の仕事の案" className={`my-2 rounded-card border p-3 text-small text-text-muted ${STATE_BOX.plain}`}>
-        {state.kind === 'loading' ? '定期の仕事の案を読み込んでいます…' : state.kind === 'error' ? state.text : JOB_CANDIDATE_GONE_TEXT}
+      <div role="group" aria-label="自動の仕事の案" className={`my-2 rounded-card border p-3 text-small text-text-muted ${STATE_BOX.plain}`}>
+        {state.kind === 'loading' ? '自動の仕事の案を読み込んでいます…' : state.kind === 'error' ? state.text : JOB_CANDIDATE_GONE_TEXT}
         {/* A failed read (offline, the server's error) is never kept: ask again here, or it is read again when shown next. */}
         {state.kind === 'error' && <Button size="sm" variant="secondary" className="ml-2" onClick={readAgain}>読み直す</Button>}
       </div>
@@ -195,11 +195,11 @@ export const JobProposalCard = memo(function JobProposalCard({ card, port, onOpe
   const deadline = candidate ? jobCandidateLines(candidate.definition, candidate.timeZone).find(l => l.startsWith('期限：')) : undefined
   const [firstNote, ...otherNotes] = JOB_CANDIDATE_NOTES
   return (
-    <div role="group" aria-label="定期の仕事の案" data-state={proposal?.state ?? 'candidate'} aria-busy={checking !== null}
+    <div role="group" aria-label="自動の仕事の案" data-state={proposal?.state ?? 'candidate'} aria-busy={checking !== null}
       className={`my-2 rounded-card border p-3 ${STATE_BOX[tone]}`}>
       <div className="flex flex-wrap items-center gap-1.5 text-body font-strong text-text">
         <CalendarCheck size={15} weight="bold" aria-hidden className="text-text-muted" />
-        <span className="min-w-0">定期の仕事の案{candidate ? `：${candidate.definition.name}` : ''}</span>
+        <span className="min-w-0">自動の仕事の案{candidate ? `：${candidate.definition.name}` : ''}</span>
         <span className="ml-auto flex items-center gap-1">
           {proposal && <StatusBadge variant={STATE_BADGE[proposal.state] ?? 'neutral'}>{jobProposalStateWord(proposal.state)}</StatusBadge>}
           {onOpenLarge && <Button size="sm" variant="ghost" title="真ん中のタブで大きく開きます" onClick={() => callbacks.current.onOpenLarge?.()}>

@@ -8,7 +8,7 @@ import { foldersOf } from '../jobProposalEdit'
 export interface JobProposalChoices { places: string[]; skills: Array<{ name: string; isDirectory: boolean }> }
 
 /**
- * What a 「定期の仕事の案」 card offers to choose from, read once when the member first opens a place or Skill choice (never
+ * What a 「自動の仕事の案」 card offers to choose from, read once when the member first opens a place or Skill choice (never
  * before, never sent): the departments and, in a company with the shared folder, the folders and company Skills on this
  * computer. A company without the shared folder offers departments only and no other Skill (its Skills are the shelf's).
  */

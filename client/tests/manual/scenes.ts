@@ -1629,9 +1629,9 @@ export const scenes: Scene[] = [
     id: 'chat-job-question',
     about: 'The third day with the same Skill: after the work, the AI asks once whether to make it a time job.',
     ...LIVE,
-    steps: [CHAT_READY, ...ASK('/weekly-report 今週の訪問メモから週報をまとめてください。'), { waitFor: 'text=/定期の仕事としてやりましょうか/' }, SETTLE],
+    steps: [CHAT_READY, ...ASK('/weekly-report 今週の訪問メモから週報をまとめてください。'), { waitFor: 'text=/自動の仕事としてやりましょうか/' }, SETTLE],
     crop: CHAT_CROP,
-    annotations: [{ box: 'text=/定期の仕事としてやりましょうか/' }],
+    annotations: [{ box: 'text=/自動の仕事としてやりましょうか/' }],
   },
   {
     id: 'job-proposal-card',
@@ -1640,7 +1640,7 @@ export const scenes: Scene[] = [
     viewport: { width: 1280, height: 1800 },
     steps: [CHAT_READY, ...ASK('はい。毎週月曜の朝9時にお願いします。'), { waitFor: 'role=button[name="これで管理者に出す"]' }, SETTLE,
       { run: "[...document.querySelectorAll('button')].find(b => b.textContent === 'これで管理者に出す')?.scrollIntoView({ block: 'center' })" }, SETTLE],
-    crop: { target: 'role=button[name="これで管理者に出す"] >> xpath=ancestor::*[.//text()[contains(., "定期の仕事の案")]][1]', padding: { x: 32, y: 16 } },
+    crop: { target: 'role=button[name="これで管理者に出す"] >> xpath=ancestor::*[.//text()[contains(., "自動の仕事の案")]][1]', padding: { x: 32, y: 16 } },
     annotations: [
       { box: 'role=button[name="これで管理者に出す"]' }, { marker: { target: 'role=button[name="これで管理者に出す"]', label: '1', at: 'left' } },
       { box: 'role=button[name="やめる"]' }, { marker: { target: 'role=button[name="やめる"]', label: '2', at: 'right' } },
@@ -1648,7 +1648,7 @@ export const scenes: Scene[] = [
   },
   {
     id: 'settings-my-switches',
-    about: '設定 →「AI に任せること」: 「AI が自動で進める」, 「受信を読む」 and 「AI から定期の仕事を提案してもらう」.',
+    about: '設定 →「AI に任せること」: 「AI が自動で進める」, 「受信を読む」 and 「AI から自動の仕事を提案してもらう」.',
     page: 'download-folders',
     query: { tab: 'mine', manual: '1', role: 'member' },
     viewport: { width: 1100, height: 1000 },
@@ -1657,12 +1657,12 @@ export const scenes: Scene[] = [
     annotations: [
       { marker: { target: 'text=受信を読む >> nth=0', label: '1', at: 'left' } },
       { marker: { target: 'text=AI が自動で進める >> nth=0', label: '2', at: 'left' } },
-      { marker: { target: 'text=AI から定期の仕事を提案してもらう >> nth=0', label: '3', at: 'left' } },
+      { marker: { target: 'text=AI から自動の仕事を提案してもらう >> nth=0', label: '3', at: 'left' } },
     ],
   },
   {
     id: 'settings-jobs',
-    about: '設定 →「定期の仕事」: the approved job waiting for ［受け取る］, and 「出した案」.',
+    about: '設定 →「自動の仕事」: the approved job waiting for ［受け取る］, and 「出した案」.',
     page: 'download-folders',
     query: { tab: 'jobs', manual: '1', role: 'member' },
     viewport: { width: 1100, height: 1000 },
@@ -1672,7 +1672,7 @@ export const scenes: Scene[] = [
   },
   {
     id: 'settings-jobs-running',
-    about: 'After ［受け取る］: 「あなたの定期の仕事」 with ［止める］.',
+    about: 'After ［受け取る］: 「あなたの自動の仕事」 with ［止める］.',
     page: 'download-folders',
     query: { tab: 'jobs', manual: '1', role: 'member', jobs: 'accepted' },
     viewport: { width: 1100, height: 1000 },
@@ -1978,15 +1978,15 @@ export const scenes: Scene[] = [
   // 32章: ブラウザ操作 with a made-up 配信ツール (download-folders-ui ?tab=browser&browser=1, browser-plan-card-ui ?manual=1).
   {
     id: 'settings-browser',
-    about: '設定 →「ブラウザ操作」: the allowed site, ［開いてログイン］［ログインを消す］, the line on where the login lives.',
+    about: '設定 →「ブラウザ操作」: the allowed site, ［開いてログインする］［ログインを消す］, the line on where the login lives.',
     page: 'download-folders',
     query: { tab: 'browser', browser: '1', manual: '1', role: 'member' },
     viewport: { width: 1100, height: 700 },
-    steps: [{ waitFor: 'role=button[name="開いてログイン"]' }, SETTLE],
+    steps: [{ waitFor: 'role=button[name="開いてログインする"]' }, SETTLE],
     crop: { target: 'role=dialog', padding: 0 },
     annotations: [
       { marker: { target: 'text="manager.example.net"', label: '1', at: 'left' } },
-      { box: 'role=button[name="開いてログイン"]' }, { marker: { target: 'role=button[name="開いてログイン"]', label: '2', at: 'below' } },
+      { box: 'role=button[name="開いてログインする"]' }, { marker: { target: 'role=button[name="開いてログインする"]', label: '2', at: 'below' } },
       { box: 'role=button[name="ログインを消す"]' }, { marker: { target: 'role=button[name="ログインを消す"]', label: '3', at: 'below' } },
     ],
   },

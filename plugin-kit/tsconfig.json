@@ -12,7 +12,8 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "types": ["node"],
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "paths": { "@acb/ui": ["./ui-kit/ui/index.ts"], "@acb/blocks": ["./ui-kit/blocks/index.tsx"] }
   },
   "include": ["src", "tests", "ui-test", "ui-kit"],
   "exclude": ["tests/server-contract.test.ts"]

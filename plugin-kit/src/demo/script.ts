@@ -188,12 +188,12 @@ function clockOf(s: Record<string, unknown>, loaded: Loaded, where: string, out:
   const list = timed.map(t => `${t.name}（${t.step.when.time.at}）`).join('・') || 'ありません'
   if (s.run !== undefined) {
     const named = timed.find(t => t.name === s.run)
-    if (!named) { out.push(`${where}: run「${String(s.run)}」は時刻で動く手順にありません（時刻で動く手順：${list}）`); return undefined }
+    if (!named) { out.push(`${where}: run「${String(s.run)}」は自動の仕事にありません（自動の仕事：${list}）`); return undefined }
     if (named.step.when.time.at !== at) { out.push(`${where}: 手順「${named.name}」が動くのは ${named.step.when.time.at} です（clock は ${at}）`); return undefined }
     return { at, step: named.name, label: named.step.label || named.name }
   }
   const due = timed.filter(t => t.step.when.time.at === at)
-  if (due.length === 0) { out.push(`${where}: ${at} に動く手順がありません（時刻で動く手順：${list}）`); return undefined }
+  if (due.length === 0) { out.push(`${where}: ${at} に動く手順がありません（自動の仕事：${list}）`); return undefined }
   if (due.length > 1) { out.push(`${where}: ${at} に動く手順が ${due.length} つあります。run でどれかを書いてください（${due.map(t => t.name).join('・')}）`); return undefined }
   return { at, step: due[0].name, label: due[0].step.label || due[0].name }
 }
@@ -267,7 +267,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
     }
     const clock = s.clock !== undefined || s.run !== undefined ? clockOf(s, loaded, where, out) : undefined
     if (clock) {
-      if (press || then.length > 0) out.push(`${where}: 時刻で動く手順の場面（clock）には press・then は書けません（人が押す場面ではありません）`)
+      if (press || then.length > 0) out.push(`${where}: 自動の仕事の場面（clock）には press・then は書けません（人が押す場面ではありません）`)
       if (s.ai === undefined) out.push(`${where}: clock の場面には、その手順の AI の出力の記録（ai）を書いてください`)
       else if (ai) {
         const record = loaded.data.records.find(r => r.id === ai!.record)!

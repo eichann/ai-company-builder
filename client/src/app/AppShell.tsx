@@ -107,6 +107,10 @@ import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
 import { BrowserPlanCard } from '../features/browser-plans/components/BrowserPlanCard'
+import { BrowserInspectionCard } from '../features/browser-plans/components/BrowserInspectionCard'
+import { BrowserWaitingStrip } from '../features/browser-plans/components/BrowserWaitingStrip'
+import { useWaitingBrowserCards } from '../features/browser-plans/hooks/useWaitingBrowserCards'
+import { BROWSER_FRAME_RUN_REF_RE } from '../../shared/browser-inspection'
 import { listBrowserPlans } from '../features/browser-plans/api'
 import { planStatesVersion, subscribePlanStates } from '../features/browser-plans/planStore'
 import { FileLinkRow, RecordRow } from '../features/records/components/RecordRows'
@@ -195,7 +199,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const seenTasks = useSeenTasks(currentCompany?.id)
   // A business plugin's steps that start as an AI turn (plugin-steps.md): the server lists the member's records at one.
   const pluginTurns = usePluginStepTurns(currentCompany?.id)
-  // 定期の仕事 that run on this PC (jobs.md "The app's runner"): the server lists the member's occurrences to claim.
+  // 自動の仕事 that run on this PC (jobs.md "The app's runner"): the server lists the member's occurrences to claim.
   const jobTurns = useJobTurns(currentCompany?.id)
   const outsideWorkTurns = useOutsideWorkTurns(currentCompany?.id)
   const { isReadOnly } = useWriteAccess()
@@ -429,7 +433,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     setManualTarget(t => ({ page: page ?? 'index', anchor: anchor ?? null, request: t.request + 1 }))
     openTab(viewTabKey(MANUAL_VIEW))
   })
-  // ［大きく開く（タブ）］ on a consultation's 「定期の仕事の案」: the same card as a tab (features/chat/jobProposalTab).
+  // ［大きく開く（タブ）］ on a consultation's 「自動の仕事の案」: the same card as a tab (features/chat/jobProposalTab).
   const [jobProposalTarget, setJobProposalTarget] = useState<JobProposalTabTarget | null>(null)
   useCommandHandler('jobProposal.open', ({ companyId, candidateId }) => {
     setJobProposalTarget({ companyId, candidateId })
@@ -475,7 +479,12 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const pluginScreens = usePluginScreens(currentCompany?.id)
   // A plugin's tab opened at a record (an inbox row of the AI's changes): its frame starts afresh, told the record.
   const [pluginAt, setPluginAt] = useState<PluginTabAt | null>(null)
-  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt, ...pluginPreview })
+  // 「ブラウザ操作」's cards on this PC that wait for the member's press now (automation redesign 12-23 §3-2): rows in 受け箱
+  // and a line above each business plugin's screen, so a card made in a consultation behind the screen is not missed.
+  const waitingBrowserCards = useWaitingBrowserCards(currentCompany?.id)
+  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt, ...pluginPreview,
+    // Always an element (the strip draws nothing when none waits): the plugin's frame is never mounted again for it.
+    above: () => <BrowserWaitingStrip cards={waitingBrowserCards} onOpen={id => { void runCommand('card.open', { kind: 'browser', id }).catch(() => {}) }} /> })
   // Handed once: when the member leaves that tab, the record is let go (its frame stays as the member left it; pressing
   // the tab later never starts it again at that record).
   if (pluginAt && leftTab !== plugins.tabIdOf(pluginAt.pluginId)) setPluginAt(null)
@@ -498,7 +507,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     companyId: currentCompany?.id, store: localStore(),
     // Opened from 決めること: today's 受け箱 reads that record's notices too (it leaves the row out of お知らせ meanwhile).
     onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
-    // What the AI does with outside notices, where members look (usability memo 67); 設定 → 定期の仕事 keeps the full list.
+    // What the AI does with outside notices, where members look (usability memo 67); 設定 → 自動の仕事 keeps the full list.
     belowList: () => currentCompany ? <Suspense fallback={null}><OutsideWorks key={currentCompany.id} companyId={currentCompany.id} inMotionOnly /></Suspense> : null,
     tasksOff: !recordSwitches.shows('tasks'),
   })
@@ -826,7 +835,13 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     renderContactReply,
     // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
-    browserPlans: currentCompany ? { list: listBrowserPlans, renderCard: (id, onDone) => <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />, planStates: PLAN_STATES } : undefined,
+    // A write run's card waiting for a press (`bf_…`) is the consultation's own card, opened here as it is there.
+    browserPlans: currentCompany ? {
+      list: listBrowserPlans, planStates: PLAN_STATES, waiting: waitingBrowserCards,
+      renderCard: (id, onDone) => (BROWSER_FRAME_RUN_REF_RE.test(id)
+        ? <BrowserInspectionCard key={id} companyId={currentCompany.id} planId={id} />
+        : <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />),
+    } : undefined,
     // 「連絡」1枚's 「田中さんが返します」: the names the task list already read (none yet → 「ほかの人」).
     memberName: id => taskList.data?.members?.find(m => m.id === id)?.name ?? null,
     // The record open in the middle and the inbox's card shown now are being dealt with: their 気づき wait meanwhile.

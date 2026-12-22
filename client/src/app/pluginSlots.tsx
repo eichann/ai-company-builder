@@ -36,6 +36,8 @@ interface Args {
   demoStandIns?: DemoStandIns
   /** The plugin tab last opened at a record, told to its frame — only in the company it was opened in. */
   at?: PluginTabAt | null
+  /** What the core draws above every plugin's screen (the 「ブラウザ操作」 cards waiting for the member); absent: nothing. */
+  above?: () => ReactNode
 }
 
 /** A plugin's tab opened at a record (an inbox row of the AI's changes); `visit` is one per opening. */
@@ -44,7 +46,7 @@ export interface PluginTabAt { companyId: string; pluginId: string; recordId: st
 const OK: PluginBridgeAnswer = { ok: true, data: null }
 const refuse = (message: string): PluginBridgeAnswer => ({ ok: false, error: { code: 'NOT_AVAILABLE', message } })
 
-export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl, demoStandIns, at }: Args) {
+export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl, demoStandIns, at, above }: Args) {
   // `ui.open` from a frame: the core opens it where it would open it anyway, with the member's own rights.
   const openFromPlugin = (target: BridgeUiOpenArgs): PluginBridgeAnswer => {
     if (target.target === 'record') {
@@ -69,7 +71,7 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
       className: 'flex',
       badgeCount: peeked && screen.peek?.stateGroup === 'mine' ? peeked.length : null,
       render: () => <Suspense fallback={null}><PluginTabPanel companyId={companyId} screen={screen} failed={plugins.failed} onOpen={openFromPlugin} frameUrl={frameUrl} demoStandIns={demoStandIns}
-        at={at?.companyId === companyId && at.pluginId === screen.plugin.id ? { recordId: at.recordId, visit: at.visit } : undefined} /></Suspense>,
+        at={at?.companyId === companyId && at.pluginId === screen.plugin.id ? { recordId: at.recordId, visit: at.visit } : undefined} above={above?.()} /></Suspense>,
       peek: peeked ? () => <Suspense fallback={null}><PluginPeek screen={screen} items={peeked} onOpenRecord={recordId => { void runCommand('record.open', { recordId }).catch(() => {}) }} /></Suspense> : undefined,
     })
   })

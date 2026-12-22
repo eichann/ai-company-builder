@@ -36,7 +36,7 @@ export interface TomariRelayToolDeps {
 const REFUSED: Readonly<Record<RelayRefusal, string>> = {
   'self': 'とまり自身には伝えられません。',
   'not-found': 'その相談はこのパソコンのこの会社の相談にありません。search_consultations で探し直してください。',
-  'automatic': '自動で動く相談（AI の番・定期の仕事・業務の手順）には伝えられません。',
+  'automatic': '自動で動く相談（AI の番・自動の仕事・業務の手順）には伝えられません。',
   'too-long': `伝える言葉が空か長すぎます（${RELAY_MAX_CHARS}字まで）。`,
   'turn-limit': '1回の返事で伝えられるのは3件までです。',
   'target-limit': '同じ相談には1回の返事で1件だけ伝えられます。',

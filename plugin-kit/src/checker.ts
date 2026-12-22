@@ -371,7 +371,7 @@ export function uiCalls(file: string, text: string): UiCall[] {
  * anywhere in the file: `// acb-kit ops: records.query, records.act`. The declared ops are checked against the
  * bridge instead of each call; without one, the calls the checker cannot read are mentioned once for the file.
  */
-export const OPS_DECLARATION_RE = /acb-kit ops:\s*([a-z.]+(?:\s*,\s*[a-z.]+)*)/
+export const OPS_DECLARATION_RE = /acb-kit ops:\s*([a-z._]+(?:\s*,\s*[a-z._]+)*)/
 
 /** An op newer than the screen's bridge version (`ui.bridge`): an app that shows the screen may not know it. */
 export function newerOpProblem(op: string, bridge: number): string | null {

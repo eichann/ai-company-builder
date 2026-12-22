@@ -91,7 +91,7 @@ export interface BrowserWriteRunnerDeps {
   read(input: BrowserReadRunInput): Promise<BrowserReadRunResult>
   /** The emergency stop for the company's AI (`browserAiStopped`). */
   stopped(companyId: string): boolean
-  /** The member's current valid policy lets the site be written now (on, listed, level 「入力・保存まで」). */
+  /** The member's current valid policy lets the site be written now (on, listed, level 「変えてよい」). */
   allowed(companyId: string, host: string): boolean
   window(companyId: string, host: string): BrowserWriteRunWindow | null
   /** Captures the context now (sign-in, company, setting generation, the switch); the answer says whether it still holds. */

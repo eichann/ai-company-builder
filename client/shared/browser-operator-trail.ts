@@ -271,7 +271,7 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
  *   to the site: the consultation AI asks again, and the new run starts from its own read as every run does.
  * - `question`: the same question after the run already held a write: shown first, without the two answers (they start the
  *   work over as a new run, and the once-rules hold within a run only); the member asks again having seen what was written.
- * - `login`: the site showed its login (`need-login`): ［開いてログイン］, the window's existing 「開いてログイン」.
+ * - `login`: the site showed its login (`need-login`): ［開いてログインする］, the window's existing 「開いてログインする」.
  * Any other stop asks nothing: its fixed words are the first line, and there is no button.
  */
 export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login' }
@@ -307,7 +307,7 @@ export const BROWSER_STOP_WORDS = {
   screen: '止まったときの画面（ブラウザ操作の係の AI が見ていたもの）',
   proceed: 'そのまま進める',
   cancel: 'やめる',
-  openSite: '開いてログイン',
+  openSite: '開いてログインする',
   /** Under the two buttons: what they do (fixed words; the question itself is above). */
   /** Only under a run that wrote nothing (`decide`): the answer starts the work over from the site's own state. */
   sendsNote: '押すと、決まった言葉で相談に返事を送ります（問いの文は送りません）。この作業ではサイトにまだ何も書いていないので、続きは AI がサイトを読み直して最初から始めます。',
