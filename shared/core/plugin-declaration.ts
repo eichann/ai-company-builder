@@ -10,6 +10,7 @@ import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from
 import type { PluginBrowser } from './plugin-browser-declaration'
 import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
+import type { JobMissed, PluginStepWhen } from './triggers'
 
 /**
  * Who may run a plugin operation, besides the record type's person fields
@@ -581,9 +582,29 @@ export type PluginStepProcedurePin =
  * no conditions or expressions. The procedure is pinned per work at its first
  * run (`PluginStepProcedurePin`).
  */
-export interface PluginStep {
+export type PluginStep = PluginStepCommon & (
+  /** Started by a record's state (`for`). */
+  | { for: PluginStatePoint; when?: undefined; missed?: undefined }
+  /**
+   * Started by a time of day (`when`, design memo 「きっかけで動く手順」): `start: ai_turn` only, run for the step's one
+   * responsible person, an occurrence missed by `missed` at most (its default `STEP_TIME_MISSED_DEFAULT`, filled in when read).
+   */
+  | { for?: undefined; when: PluginStepWhen; missed: JobMissed }
+)
+
+/** A step started by a record's state (`for`): every state-driven part of the core (the AI's turn, a person's step) reads only these. */
+export type StateStep = PluginStep & { for: PluginStatePoint }
+export function isStateStep(step: PluginStep): step is StateStep {
+  return step.for !== undefined
+}
+
+/** Whether a step starts by a time or an event (`when`) rather than by a record's state. */
+export function isTriggeredStep(step: PluginStep): step is PluginStep & { when: PluginStepWhen; missed: JobMissed } {
+  return step.when !== undefined
+}
+
+export interface PluginStepCommon {
   label: string
-  for: PluginStatePoint
   start: PluginStepStart
   procedure: PluginStepProcedure
   /** Names from `PLUGIN_STEP_TOOLS`: the most the step gets, also when a company Skill is its procedure. */
@@ -733,8 +754,6 @@ export interface PluginManifest {
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }
 
 export const PLUGIN_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
-/** The longest `<pluginId>__<step>` a step runs under (the app's run step and the AI's turn); a longer one never runs. */
-export const PLUGIN_RUN_STEP_MAX = 40
 export const PLUGIN_VERSION_RE = /^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,5})$/
 
 /** Compare two `PLUGIN_VERSION_RE` versions numerically (negative: a is older). */

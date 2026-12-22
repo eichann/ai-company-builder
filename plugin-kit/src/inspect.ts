@@ -36,7 +36,7 @@ export interface InspectReport {
     operations?: Record<string, { who: string[]; via: string[]; decision: boolean }>
     roles?: string[]
     settings?: Record<string, { kind: string; default: unknown }>
-    steps?: Record<string, { for: string; start: string; tools: string[] }>
+    steps?: Record<string, { for?: string; when?: string; start: string; tools: string[] }>
     screens?: string[]
     problems?: string[]
   }>
@@ -94,7 +94,7 @@ export async function inspectCompany(req: Req, companyId: string): Promise<Inspe
     entry.operations = Object.fromEntries(Object.entries(m.uses?.operations ?? {}).map(([n, o]) => [n, { who: o.who, via: [...viaOf(o as { via?: ActionVia[] })], decision: o.decision === true }]))
     entry.roles = Object.keys(m.roles)
     entry.settings = Object.fromEntries(Object.entries(m.settings).map(([n, s]) => [n, { kind: s.kind, default: s.default }]))
-    entry.steps = Object.fromEntries(Object.entries(m.steps).map(([n, s]) => [n, { for: `${s.for.type}:${s.for.state}`, start: s.start, tools: s.tools }]))
+    entry.steps = Object.fromEntries(Object.entries(m.steps).map(([n, s]) => [n, { ...(s.for ? { for: `${s.for.type}:${s.for.state}` } : { when: `${s.when.time.every} ${s.when.time.at}` }), start: s.start, tools: s.tools }]))
     entry.screens = m.ui ? [...(m.ui.tab ? [`tab ${m.ui.tab.entry}`] : []), ...m.ui.recordSections.map(r => `record ${r.type} ${r.entry}`)] : []
     report.plugins.push(entry)
   }
