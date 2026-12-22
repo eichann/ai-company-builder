@@ -10,12 +10,12 @@
  * without any business plugin, and the old shapes (a connector with types, or
  * with `maps_to`) are refused with the reason.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'crypto'
 import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { diskPluginShelf } from '../../src/adapters/plugin-shelf'
-import { createPluginShelf } from '../../src/services/plugins/plugin-shelf'
+import { createPluginShelf, STOP_LIST_MAX_AGE_MS } from '../../src/services/plugins/plugin-shelf'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const FIXTURES = join(__dirname, '../fixtures/plugins')
@@ -169,7 +169,6 @@ describe('plugin shelf: the stop as last read (authorization review follow-up)',
   it('stoppedNow answers the newest read with no await; a slower earlier read never replaces a newer one', async () => {
     const reads: Array<(list: string[]) => void> = []
     const shelf = createPluginShelf({ scan: async () => ({ packages: [], problems: [] }), stopped: () => new Promise<string[]>(r => { reads.push(r) }), files: async () => null } as never)
-    expect(shelf.stoppedNow('p', '1.0.0')).toBe(false)
     const older = shelf.isStopped('p', '1.0.0')
     const newer = shelf.isStopped('p', '1.0.0')
     reads[1](['p@1.0.0'])
@@ -179,6 +178,66 @@ describe('plugin shelf: the stop as last read (authorization review follow-up)',
     reads[0]([])
     expect(await older).toBe(false)
     expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
+  })
+})
+
+describe('plugin shelf: the synchronous stop needs no read before it (inspection 3, 大3)', () => {
+  const source = (list: () => string[]) => ({ scan: async () => ({ packages: [], problems: [] }), stopped: async () => list(), files: async () => null }) as never
+
+  it('never read (a restart): every plugin is stopped, and the answer reads the list itself', async () => {
+    let reads = 0
+    const shelf = createPluginShelf(source(() => { reads++; return [] }))
+    expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
+    expect(reads).toBe(1)
+    await vi.waitFor(() => expect(shelf.stoppedNow('p', '1.0.0')).toBe(false))
+  })
+
+  it('a read older than STOP_LIST_MAX_AGE_MS is not trusted: stopped until a newer read lands', async () => {
+    let now = 1_000
+    let list: string[] = []
+    const shelf = createPluginShelf(source(() => list), { monotonicMs: () => now })
+    await shelf.refreshStops()
+    expect(shelf.stoppedNow('p', '1.0.0')).toBe(false)
+    list = ['p']
+    now += STOP_LIST_MAX_AGE_MS + 1
+    expect(shelf.stoppedNow('q', '1.0.0')).toBe(true)
+    await vi.waitFor(() => expect(shelf.stoppedNow('q', '1.0.0')).toBe(false))
+    expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
+  })
+
+  it('a read that never ends is given up, so a later read can still land', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let reads = 0
+    const shelf = createPluginShelf({ scan: async () => ({ packages: [], problems: [] }), stopped: () => (++reads === 1 ? new Promise<string[]>(() => {}) : Promise.resolve([])), files: async () => null } as never)
+    try {
+      expect(shelf.stoppedNow('p', '1.0.0')).toBe(true)
+      vi.advanceTimersByTime(STOP_LIST_MAX_AGE_MS)
+      await vi.waitFor(() => expect(shelf.stoppedNow('p', '1.0.0')).toBe(false))
+      expect(reads).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a watched shelf reads its list again on its own, without any caller asking', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let reads = 0
+    let list: string[] = []
+    const shelf = createPluginShelf(source(() => { reads++; return list }), { monotonicMs: () => 1_000 })
+    const stop = shelf.watchStops()
+    try {
+      await vi.waitFor(() => expect(reads).toBe(1))
+      await new Promise(resolve => setImmediate(resolve))
+      list = ['p']
+      vi.advanceTimersByTime(STOP_LIST_MAX_AGE_MS / 3)
+      await vi.waitFor(() => expect(reads).toBe(2))
+      // The fixed clock never ages the list, so only the watch's own read can make this answer change.
+      await vi.waitFor(() => expect(shelf.stoppedNow('p', '1.0.0')).toBe(true))
+      expect(reads).toBe(2)
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
   })
 })
 

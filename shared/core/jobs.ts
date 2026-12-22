@@ -28,7 +28,7 @@ import { ONTOLOGY_NAME_RE } from './record-types'
 import { RECORD_ID_RE } from './records'
 import { isInt, isObj, keysExactly, uniqueStrings, type Obj } from './strict-shape'
 import {
-  isKnownJobTrigger, isRecordTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseTimeTrigger,
+  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseTimeTrigger,
   type JobMissed, type JobTrigger,
 } from './triggers'
 
@@ -981,11 +981,17 @@ export const JOB_NEEDS_NEWER_SCREEN = 'この画面では編集できません�
 /** The same refusal to the desktop app (stage 4a): there the app must be updated, not a screen reloaded. */
 export const JOB_NEEDS_NEWER_APP = 'このアプリでは扱えない定期の仕事です。アプリを新しくしてください'
 
-/** A definition as an answer carried it, when this build knows its shape (the admin console); else null. */
+/**
+ * A definition as an answer carried it, when this build knows its shape (the app and the admin console); else null. A set
+ * watch (schema 5) only when it reads whole (`parseJobDefinition`): its words are said only of a combination the core opened.
+ */
 export function knownJobDefinition(d: unknown): JobDefinition | null {
   if (!d || typeof d !== 'object') return null
   if (!(JOB_SCHEMAS as readonly unknown[]).includes((d as { schema?: unknown }).schema)) return null
-  return isKnownJobTrigger((d as { trigger?: unknown }).trigger) ? d as JobDefinition : null
+  const trigger = (d as { trigger?: unknown }).trigger
+  if (!isKnownJobTrigger(trigger)) return null
+  if (isSetTrigger(trigger) && !parseJobDefinition(d).ok) return null
+  return d as JobDefinition
 }
 
 /**
