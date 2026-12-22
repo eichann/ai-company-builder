@@ -760,7 +760,7 @@ export function acting(ctx: EngineContext) {
       }
       // 「OK を省く」: a waiver in force lets the write skip a rule's OK (judged in the write itself; `planned` asks the same).
       const waivers = ctx.companyData.forCompany(member.companyId).okWaivers
-      const waiverFor = okWaiverFor(ctx, records, waivers, member.companyId, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '', personalOwner: row.personalOwner, members: row.members })
+      const waiverFor = okWaiverFor(ctx, records, waivers, member.companyId, row)
       return ok({
         unchanged: null,
         planned: (() => {
@@ -771,8 +771,9 @@ export function acting(ctx: EngineContext) {
           return {
             type: row.type, version: current.version, typeVersion: row.typeVersion ?? null, before: current.fields, after: nextFields, changes, okNeeded,
             waits: attachments.length > 0 || checksFiles || decision !== null || okStatement !== null,
+            // The OKs asked count as given and the waived ones as skipped: what remains is what the write breaks besides.
             rest: () => rulesRefusal(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f),
-              roleLabel, okGiven: new Set(okNeeded.map(o => o.rule)), recordId: row.id, readable: readsRecord(records, reader) }),
+              roleLabel, okGiven: new Set(okNeeded.map(o => o.rule)), waiverFor, recordId: row.id, readable: readsRecord(records, reader) }),
           }
         })(),
         write: () => {
@@ -799,7 +800,7 @@ export function acting(ctx: EngineContext) {
           if (retitled) writeTitle(records, row.id, nextTitle as string, at)
           records.appendLedger(entry)
           // The OKs a waiver let it skip, with the write (its version): the giver's daily count and what they are told.
-          recordWaiverUses(ctx, waivers, member.companyId, { type: row.type, recordId: row.id, version: entry.version, at }, judged.skipped)
+          recordWaiverUses(waivers, { type: row.type, recordId: row.id, version: entry.version, at }, judged.skipped)
           return true
         },
         finish: async () => {

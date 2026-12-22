@@ -42,8 +42,6 @@ export interface OkWaiverUseRow {
 export interface OkWaiverRepository {
   /** The waivers in force for a type's rule (one per giver at most). */
   live(type: string, rule: string): OkWaiverRow[]
-  /** Every waiver in force in the company. */
-  allLive(): OkWaiverRow[]
   byId(id: string): OkWaiverRow | null
   /** Add one; false when the giver already has one in force for the rule (end it first, in the same transaction). */
   insert(row: Omit<OkWaiverRow, 'endedAt' | 'endedBy' | 'endReason'>): boolean
@@ -53,10 +51,6 @@ export interface OkWaiverRepository {
   usedOn(type: string, rule: string, grantedBy: string, day: string): number
   /** One write that went through a waiver (in the write's transaction). */
   recordUse(row: Omit<OkWaiverUseRow, 'undoneAt' | 'undoneBy'>): void
-  /** The writes through a waiver since `since` (ISO), oldest first. */
-  usesOf(waiverId: string, since: string): OkWaiverUseRow[]
-  /** Mark a use undone (once); false when it was not there or already undone. */
-  markUndone(recordId: string, recordVersion: number, by: string, at: string): boolean
   /** When and at what count this person said 「今のままにする」 for the rule, or null. */
   declined(type: string, rule: string, userId: string): { at: string; count: number } | null
   decline(type: string, rule: string, userId: string, at: string, count: number): void

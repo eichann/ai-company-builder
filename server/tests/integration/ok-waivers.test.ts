@@ -47,6 +47,9 @@ const RULES = `rules:
     need: { purpose: { filled: true } }
     ok_by: admin
     say: 割引を 40% より大きくするには、目的を書いて管理者の OK をもらってください
+    skippable:
+      up_to: { discount: { lte: 50 } }
+      per_day: 3
 actions:
   set_discount: { label: 割引を決める, from: [open], who: [assignee], args: { discount: number }, via: [screen, plugin] }
   rep_discount: { label: 割引を決める（担当外）, from: [open], who: [role:sales_rep], args: { discount: number }, via: [screen, plugin] }
@@ -256,7 +259,32 @@ describe('「OK を省く」: asked after enough OKs, given within authority, ju
     const mine = makeDeal('持ち主だけ')
     db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(seller.userId, CO, mine)
     expect(await actDiscount(seller, mine, 16)).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    // A record in a folder its giver cannot read: they could never approve there, so nothing is skipped.
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('okw-secret', ?, '秘密', 'folder', 'repo-okw', ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'okw-r-e', 'okw-secret', 'everyone', NULL, 0, 0, ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'okw-r-s', 'okw-secret', 'user', ?, 1, 1, ?)`).run(CO, seller.userId, ts())
+    const hidden = makeDeal('見えない所の案件')
+    db.prepare("UPDATE records SET folder = '秘密' WHERE company_id = ? AND id = ?").run(CO, hidden)
+    expect(await actDiscount(seller, hidden, 16)).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
     expect(waivers.end(manager, 'okw_fit')).toMatchObject({ ok: true })
+  })
+
+  it('one OK waived and another not: only the other is asked, and the waived one is not told as broken', async () => {
+    const { waiverRuleHash } = await import('../../src/services/record-engine/type-rules')
+    const { currentTypes } = await import('../../src/services/record-index')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const hash = waiverRuleHash(currentTypes(sqliteCompanyData(db).forCompany(CO).records).get('deal')?.definition, 'big_ok')
+    db.prepare(`INSERT INTO ok_waivers (id, company_id, type, rule, rule_hash, bounds, per_day, shown, granted_by, granted_at, granted_how)
+      VALUES ('okw_big', ?, 'deal', 'big_ok', ?, ?, 3, '{}', ?, ?, 'setup')`).run(CO, hash, JSON.stringify([{ field: 'discount', op: 'lte', value: 50 }]), owner.userId, ts())
+    const deal = makeDeal('二つの決まり')
+    const planned = await services.recordEngine.planAct(seller, { kind: 'human' }, deal, 'set_discount', { expectedVersion: stateOf(deal).version, args: { discount: 45 } })
+    expect(planned.ok, JSON.stringify(planned)).toBe(true)
+    expect(planned.value.okNeeded.map((o: Json) => o.rule)).toEqual(['discount_ok'])
+    // What else it breaks: the purpose big_ok needs, never big_ok's OK (waived).
+    expect(planned.value.rest).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    expect(planned.value.rest.body.unmet).toEqual([expect.objectContaining({ rule: 'big_ok' })])
+    expect(planned.value.rest.body.unmet[0].ok).toBeUndefined()
+    db.prepare("UPDATE ok_waivers SET ended_at = ?, ended_by = 'x', end_reason = 'person' WHERE id = 'okw_big'").run(ts())
   })
 
   it('「今のままにする」: not asked again for 30 days', async () => {

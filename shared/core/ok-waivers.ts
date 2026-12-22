@@ -26,9 +26,6 @@ export type OkRange = RuleWhen[]
 export const WAIVER_ASK = { minOks: 8, minSpanDays: 14, watchDays: 7 } as const
 /** After 「今のままにする」, not asked again for this long (or until the count has doubled). */
 export const WAIVER_DECLINE_DAYS = 30
-/** Undone this many times within `WAIVER_UNDO_WINDOW_DAYS`: the waiver ends by itself (owner decision 2026-12-23). */
-export const WAIVER_UNDO_STOP = 2
-export const WAIVER_UNDO_WINDOW_DAYS = 7
 
 const DAY_MS = 86_400_000
 const own = <T>(o: Readonly<Record<string, T>>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
@@ -64,7 +61,7 @@ export const inRange = (range: OkRange, values: Readonly<Record<string, unknown>
 
 /**
  * What a waiver is bound to, as one canonical text (the server hashes it): the rule as written — `skippable` left out,
- * so the count and the waivers survive a change of its numbers alone (`rangeWithin` and `per_day` read it fresh) — and
+ * so a waiver survives a change of its numbers alone (`rangeWithin` and `per_day` read them fresh at every write) — and
  * the definition of every field the rule reads (its kind, choices and whether it is money).
  */
 export function waiverRuleSource(rule: TypeRule, fields: Readonly<Record<string, FieldDef>>): string {

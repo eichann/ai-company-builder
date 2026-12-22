@@ -15,6 +15,10 @@ import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { hashCanonical } from '../../lib/content-hash'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { OkWaiverRepository, OkWaiverRow } from '../../ports/ok-waivers'
+import type { RecordAccessRow } from '../../ports/records'
+
+/** A waiver a write goes through, with the company day it counts against (read once, in the write's transaction). */
+export interface WaiverUse { waiver: OkWaiverRow; day: string }
 import type { EngineContext } from './context'
 import type { RecordRepository, RecordRow } from '../../ports/records'
 import { currentTypes } from '../record-index'
@@ -34,8 +38,8 @@ export interface RuledWrite {
   okGiven?: ReadonlySet<string>
   /** Whether the one writing is someone `ok_by` names (`writerOk`): their own write is their OK. */
   writerOks?: (by: string) => boolean
-  /** The waiver that lets this write skip the rule's OK (`okWaiverFor`), or null; absent: none ever does. */
-  waiverFor?: (rule: string, by: string, after: Readonly<Record<string, LedgerValue>>) => OkWaiverRow | null
+  /** The waiver that lets this write skip the rule's OK (`okWaiverFor`) and the company day it counts on, or null; absent: none ever does. */
+  waiverFor?: (rule: string, by: string, after: Readonly<Record<string, LedgerValue>>) => WaiverUse | null
   /** The record written; null for one being made (its type's `unique` keys are asked against the others). */
   recordId: string | null
   /** Whether the one asking reads a record: only then does a duplicate's refusal name the one already there. */
@@ -81,17 +85,17 @@ export function rulesRefusal(records: RecordRepository, w: RuledWrite): ReturnTy
  * its writer's own press did not already give. The caller records each with the write (`recordWaiverUses`), in its
  * transaction.
  */
-export function rulesJudged(records: RecordRepository, w: RuledWrite): { refusal: ReturnType<typeof conflict> | null; skipped: Array<{ rule: string; waiver: OkWaiverRow }> } {
+export function rulesJudged(records: RecordRepository, w: RuledWrite): { refusal: ReturnType<typeof conflict> | null; skipped: Array<{ rule: string } & WaiverUse> } {
   const def = currentTypes(records).get(w.type)?.definition
   if (def?.unique) { const dup = uniqueRefusal(records, w); if (dup) return { refusal: dup, skipped: [] } }
   if (!def?.rules) return { refusal: null, skipped: [] }
   const needed = okNeededBy(def, w.before, w.after)
   const given = new Set([...(w.okGiven ?? []), ...needed.filter(o => w.writerOks?.(o.by)).map(o => o.rule)])
-  const skipped: Array<{ rule: string; waiver: OkWaiverRow }> = []
+  const skipped: Array<{ rule: string } & WaiverUse> = []
   for (const o of needed) {
     if (given.has(o.rule)) continue
-    const waiver = w.waiverFor?.(o.rule, o.by, w.after) ?? null
-    if (waiver) { given.add(o.rule); skipped.push({ rule: o.rule, waiver }) }
+    const use = w.waiverFor?.(o.rule, o.by, w.after) ?? null
+    if (use) { given.add(o.rule); skipped.push({ rule: o.rule, ...use }) }
   }
   const broken = rulesUnmetBy(def, w.before, w.after, given)
   if (broken.length === 0) return { refusal: null, skipped }
@@ -119,13 +123,15 @@ export function waiverRange(w: Pick<OkWaiverRow, 'bounds'>): OkRange | null {
  * - the record is neither owner-only nor members-only (no OK can be asked there either);
  * - the waiver is bound to the rule and its fields as they are now, and its range is inside the rule's `skippable` now;
  * - the values written are inside its range;
- * - its giver still gives this OK on this record (`writerOk` for them as a person on ACB's own screen: their role now);
+ * - its giver still reads the record and gives this OK on it (`writerOk` for them as a person on ACB's own screen: their
+ *   role and read access now — an approver must read what they approve);
  * - fewer than its `per_day` writes went through the giver's waivers of the rule on this company day.
  * Several givers: the first that fits.
  */
-export function okWaiverFor(ctx: Pick<EngineContext, 'deps' | 'roles' | 'clock'>, records: RecordRepository, waivers: OkWaiverRepository, companyId: string,
-  row: { type: string; id: string; place: string; personalOwner: string | null; members: unknown }): RuledWrite['waiverFor'] {
+export function okWaiverFor(ctx: Pick<EngineContext, 'deps' | 'roles' | 'clock' | 'canRead'>, records: RecordRepository, waivers: OkWaiverRepository, companyId: string,
+  row: RecordAccessRow & { type: string; id: string }): RuledWrite['waiverFor'] {
   if (row.personalOwner !== null || (row.members ?? null) !== null) return undefined
+  const place = row.path ?? row.folder ?? ''
   return (rule, by, after) => {
     const live = waivers.live(row.type, rule)
     if (live.length === 0) return null
@@ -140,21 +146,21 @@ export function okWaiverFor(ctx: Pick<EngineContext, 'deps' | 'roles' | 'clock'>
       if (w.ruleHash !== hash || !range || !rangeWithin(range, ruleDef) || !inRange(range, after)) continue
       const role = ctx.deps.roleOf(companyId, w.grantedBy)
       if (role === null) continue
-      const gives = writerOk(ctx, { companyId, userId: w.grantedBy, role }, { kind: 'human' }, null, { type: row.type, id: row.id, place: row.place })
+      if (!ctx.canRead(companyId, w.grantedBy, row)) continue
+      const gives = writerOk(ctx, { companyId, userId: w.grantedBy, role }, { kind: 'human' }, null, { type: row.type, id: row.id, place })
       if (!gives(by)) continue
       if (waivers.usedOn(row.type, rule, w.grantedBy, day) >= Math.min(w.perDay, ruleDef.skippable?.perDay ?? 0)) continue
-      return w
+      return { waiver: w, day }
     }
     return null
   }
 }
 
 /** Record the writes that went through a waiver, in the write's transaction (after its ledger entry). */
-export function recordWaiverUses(ctx: Pick<EngineContext, 'deps'>, waivers: OkWaiverRepository, companyId: string,
-  w: { type: string; recordId: string; version: number; at: string }, skipped: Array<{ rule: string; waiver: OkWaiverRow }>): void {
-  const day = companyDayOf(w.at, ctx.deps.timeZoneOf?.(companyId) ?? DEFAULT_COMPANY_TIME_ZONE) ?? ''
+export function recordWaiverUses(waivers: OkWaiverRepository, w: { type: string; recordId: string; version: number; at: string }, skipped: Array<{ rule: string } & WaiverUse>): void {
+  // Counted on the day the waiver was judged on (the same transaction), never on the write's earlier `at`.
   for (const s of skipped) {
-    waivers.recordUse({ waiverId: s.waiver.id, type: w.type, rule: s.rule, grantedBy: s.waiver.grantedBy, recordId: w.recordId, recordVersion: w.version, day, at: w.at })
+    waivers.recordUse({ waiverId: s.waiver.id, type: w.type, rule: s.rule, grantedBy: s.waiver.grantedBy, recordId: w.recordId, recordVersion: w.version, day: s.day, at: w.at })
   }
 }
 

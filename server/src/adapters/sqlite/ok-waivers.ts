@@ -4,7 +4,7 @@
  * a waiver unrewritten and a use with its waiver.
  */
 import type Database from 'better-sqlite3'
-import type { OkWaiverEndReason, OkWaiverRepository, OkWaiverRow, OkWaiverUseRow } from '../../ports/ok-waivers'
+import type { OkWaiverEndReason, OkWaiverRepository, OkWaiverRow } from '../../ports/ok-waivers'
 
 type WRow = {
   id: string; type: string; rule: string; rule_hash: string; bounds: string; per_day: number; shown: string; granted_by: string; granted_at: string
@@ -16,23 +16,12 @@ const toWaiver = (r: WRow): OkWaiverRow => ({
 })
 const W_COLUMNS = 'id, type, rule, rule_hash, bounds, per_day, shown, granted_by, granted_at, granted_how, replaces, ended_at, ended_by, end_reason'
 
-type URow = {
-  waiver_id: string; type: string; rule: string; granted_by: string; record_id: string; record_version: number; day: string; at: string
-  undone_at: string | null; undone_by: string | null
-}
-const toUse = (r: URow): OkWaiverUseRow => ({
-  waiverId: r.waiver_id, type: r.type, rule: r.rule, grantedBy: r.granted_by, recordId: r.record_id, recordVersion: r.record_version,
-  day: r.day, at: r.at, undoneAt: r.undone_at, undoneBy: r.undone_by,
-})
 
 export function sqliteOkWaiverRepository(conn: Database.Database, companyId: string): OkWaiverRepository {
   return {
     live(type, rule) {
       return (conn.prepare(`SELECT ${W_COLUMNS} FROM ok_waivers WHERE company_id = ? AND type = ? AND rule = ? AND ended_at IS NULL ORDER BY granted_at, id`)
         .all(companyId, type, rule) as WRow[]).map(toWaiver)
-    },
-    allLive() {
-      return (conn.prepare(`SELECT ${W_COLUMNS} FROM ok_waivers WHERE company_id = ? AND ended_at IS NULL ORDER BY granted_at, id`).all(companyId) as WRow[]).map(toWaiver)
     },
     byId(id) {
       const r = conn.prepare(`SELECT ${W_COLUMNS} FROM ok_waivers WHERE company_id = ? AND id = ?`).get(companyId, id) as WRow | undefined
@@ -61,14 +50,6 @@ export function sqliteOkWaiverRepository(conn: Database.Database, companyId: str
       conn.prepare(`INSERT INTO ok_waiver_uses (company_id, waiver_id, type, rule, granted_by, record_id, record_version, day, at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(companyId, u.waiverId, u.type, u.rule, u.grantedBy, u.recordId, u.recordVersion, u.day, u.at)
-    },
-    usesOf(waiverId, since) {
-      return (conn.prepare(`SELECT waiver_id, type, rule, granted_by, record_id, record_version, day, at, undone_at, undone_by FROM ok_waiver_uses
-          WHERE company_id = ? AND waiver_id = ? AND at >= ? ORDER BY at, record_id`).all(companyId, waiverId, since) as URow[]).map(toUse)
-    },
-    markUndone(recordId, recordVersion, by, at) {
-      return conn.prepare('UPDATE ok_waiver_uses SET undone_at = ?, undone_by = ? WHERE company_id = ? AND record_id = ? AND record_version = ? AND undone_at IS NULL')
-        .run(at, by, companyId, recordId, recordVersion).changes > 0
     },
     declined(type, rule, userId) {
       const r = conn.prepare('SELECT declined_at, count FROM ok_waiver_declines WHERE company_id = ? AND type = ? AND rule = ? AND user_id = ?')
