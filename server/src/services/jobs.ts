@@ -1101,12 +1101,14 @@ export function createJobService(deps: JobServiceDeps) {
      * An occurrence notice's words for the member now, or null when they may not see the job (owner/admin, or its responsible
      * person); with the occurrence's state now (whether the notice is settled: notifications.md "Settled notices").
      */
-    occurrenceNotice(member: Member, jobId: string, occurrenceId: string): { name: string; dueSlot: string; outcomeCode: string | null; state: JobOccurrenceRow['state'] } | null {
+    occurrenceNotice(member: Member, jobId: string, occurrenceId: string): { name: string; dueSlot: string; outcomeCode: string | null; state: JobOccurrenceRow['state']; actingUserId: string | null } | null {
       const found = visibleJob(member, jobId)
       if (!found) return null
       const occ = found.handle.jobs.occurrence(occurrenceId)
       if (!occ || occ.jobId !== jobId || !eventShown(found.handle, member, occ)) return null
-      return { name: nameFor(member, found.handle, found.job), dueSlot: shownSlot(occ), outcomeCode: occ.outcomeCode, state: occ.state }
+      // Whose ACB a stop's cause speaks of: the occurrence's own version's responsible person.
+      const actingUserId = found.handle.jobs.version(jobId, occ.jobVersion)?.actingUserId ?? null
+      return { name: nameFor(member, found.handle, found.job), dueSlot: shownSlot(occ), outcomeCode: occ.outcomeCode, state: occ.state, actingUserId }
     },
 
     /** Whether the member may see this occurrence of a job they see (⑥: an event one only while they read its record). */
