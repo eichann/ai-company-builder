@@ -5,7 +5,7 @@
  * kept here, once for every entrance.
  */
 import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../shared/types/records'
-import { callOf, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
+import { callOf, implementsInterface, isMoneyField, reaches, type TypeDefinition } from '../../../shared/core/record-types'
 import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import type { PluginManifest } from '../../../shared/core/plugins'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
@@ -281,7 +281,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const lines = deps.approvalsOn(caller.member, plugin.id, Object.keys(plugin.manifest.uses?.operations ?? {}), detail.record.id)
       // Each declared role's holders for this record (a まとまり's own override), only those who read the record now.
       const { companyId } = caller.member
-      const bundle = deps.records.typeOf(caller.member, detail.record.type)?.implements?.includes('bundle') ? detail.record.id : null
+      const bundle = implementsInterface(deps.records.typeOf(caller.member, detail.record.type), 'bundle') ? detail.record.id : null
       const holders = Object.fromEntries(Object.keys(plugin.manifest.roles).map(role => [role, [...new Set(deps.roleHolders(companyId, plugin.id, role, bundle))].sort().filter(userId => {
         const as = deps.memberNow(companyId, userId)
         return as !== null && recordOf(detail.record.id, as) !== null
