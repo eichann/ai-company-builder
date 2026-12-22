@@ -652,6 +652,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
+    // 「AI が変えました」 says where the AI wrote (outside-words.ts); bound late too.
+    outsideLabelOf: (companyId, pluginId) => plugins.outsideLabel(companyId, pluginId),
     // A refused push's notice says the limits in force (push-check.md "Limits on receiving").
     pushLimits: () => pushLimits(),
   })
@@ -1082,6 +1084,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // A record's page on the outside service (plugin-pages.ts), from its link to the plugin's connection.
       outsidePage: (companyId, pluginId, recordId) => pluginImport.outsidePage(companyId, pluginId, recordId),
       names: (m, ids) => peopleNames.namesIn(m, ids),
+      // Lane C's steps (built below; called only after construction): what a plugin's step made for a record (係 C3).
+      madeFiles: (m, recordId, pluginId) => pluginsLane.pluginSteps.madeFiles(m, recordId, pluginId),
       // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
       holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
       checkPlace: (m, b) => recordEngine.checkPlace(m, b),
@@ -1126,9 +1130,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hasCompanyFolder: companyFolders.has,
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
+    stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
   })
   // lanes ▲
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
+  // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
+  const stepJobs = pluginsLane.pluginSteps.stepJobs
   const pluginMoneyBatches = createPluginMoneyBatches({ companyData: shared.companyData, clock: shared.clock, ids: shared.ids, shelf: pluginShelf })
   const approvalBatches = createApprovalBatches({
     approvals, settingOf: pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
@@ -1272,6 +1279,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     approvals,
     approvalBatches,
     pluginMoneyBatches,
+    stepJobs,
     fixedPayloads,
     companies: createCompanyService({ ...repos, ...shared, repoStore, trackReaderChange,
       creationPolicy: companyCreationPolicyFromEnv(),

@@ -237,6 +237,9 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     // A stored version this build cannot read (fail closed): no occurrence.
     // A cloud job's (schema 6) too: its responsible person's cloud runner claims it (services/jobs/cloud-dispatch.ts).
     if (definition === null || !(JOB_PLACEMENTS as readonly string[]).includes(definition.placement)) return null
+    // A business plugin's step started by `when:` (schema 7): made and accepted now, run once the PC's claim of it lands
+    // (the next step of 「きっかけで動く手順」) — until then no occurrence, so none waits unclaimed and is told as missed.
+    if (definition.run.kind === 'plugin_step') return null
     // An event-triggered job has no slots: its occurrences come from the ledger (`events.scan`).
     if (!isTimeTrigger(definition.trigger)) return null
     const zone = deps.timeZoneOf(companyId)

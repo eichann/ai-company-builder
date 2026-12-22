@@ -112,7 +112,8 @@ export function pluginFrameNavigationAllowed(frameUrl: string | undefined | null
  * else of the core screen reaches the frame.
  */
 export type BridgeFrameContext =
-  | { slot: 'tab' }
+  /** `recordId`: the tab was opened at a record (an inbox notice of the AI's changes); the screen may show it first. */
+  | { slot: 'tab'; recordId?: string }
   | { slot: 'record_section'; recordId: string }
   | { slot: 'file_action'; path: string; isFolder: boolean }
 

@@ -66,6 +66,8 @@ export interface ReadTools {
   roles(): Outcome<{ roles: string[] }>
   /** The outside service's own page of a record the caller reads now, built by the server from the record's link (never a screen's URL). */
   page(recordId: string): Promise<Outcome<{ url: string }>>
+  /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
+  madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */

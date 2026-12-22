@@ -193,16 +193,16 @@ test('one consultation per 件 when calls come together: decided by the queue in
   assert.equal(off.store.read('co1')?.state.requests.length ?? 0, 0)
 })
 
-test('the hidden start hands the tab the topic it was started about, only a record id', () => {
+test('the hidden start hands the tab the topic it was started about, only a record id', async () => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
   let n = 0
   const starts = registerHiddenStarts(ipc as never, { send: () => true, fromMainWindow: () => true, inOwnWindow: () => false, newId: () => `s${++n}` })
   const owner = (topicRecordId?: string): HiddenStartOwner => ({ companyId: 'co1', title: 't', ...(topicRecordId ? { topicRecordId } : {}), claim: () => 'go', status: () => {}, closed: () => {} })
   const claim = handlers.get('chat:hiddenClaim')!
-  assert.deepEqual(claim({}, starts.start(owner('task-0000t9')), 'conv-1'), { message: 'go', topicRecordId: 'task-0000t9' })
-  assert.deepEqual(claim({}, starts.start(owner('../x')), 'conv-2'), { message: 'go' })
-  assert.deepEqual(claim({}, starts.start(owner()), 'conv-3'), { message: 'go' })
+  assert.deepEqual(await claim({}, starts.start(owner('task-0000t9')), 'conv-1'), { message: 'go', topicRecordId: 'task-0000t9' })
+  assert.deepEqual(await claim({}, starts.start(owner('../x')), 'conv-2'), { message: 'go' })
+  assert.deepEqual(await claim({}, starts.start(owner()), 'conv-3'), { message: 'go' })
 })
 
 test('consultations put away are read before the 件 is decided; when they cannot be read nothing is started (archive P2)', async () => {

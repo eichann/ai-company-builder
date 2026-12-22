@@ -42,7 +42,8 @@ describe('お金の欄を外へ書く道は、どれも人の承認を通る（�
     expect(create).toMatch(/if \(policy !== 'auto'\) return [^\n]*approvalRequired\(\)/)
     const undo = between(text('services/plugins/plugin-operation-undo.ts'), 'async function undo(', 'await sending.sendAndSettle(')
     expect(undo).toMatch(/if \(policy\.prior\.length \+ policy\.off\.length > 0\) return conflict\([^\n]*'APPROVAL_REQUIRED'/)
-    const checks = text('services/plugin-operation-checks.ts')
+    // The split itself is the core's one copy (the kit's practice company applies it too).
+    const checks = strip(readFileSync(resolve(SRC, '../../shared/core/plugin-policies.ts'), 'utf8'))
     expect(checks).toMatch(/if \(p === 'prior' \|\| \(p === 'auto' && closing\.includes\(f\)\)\) prior\.push\(f\)/)
   })
 
