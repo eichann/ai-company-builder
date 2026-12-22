@@ -28,6 +28,7 @@ import {
   browserSkillRevokedSchema,
   browserSkillSchema,
   browserSkillsSchema,
+  browserBlockedHostsSchema,
   browserRecordingSchema,
   browserRecordingsSchema,
   agentStopSchema,
@@ -1022,6 +1023,18 @@ export const browserSkillsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals`, browserSkillSchema, { method: 'POST', body }),
   revoke: (companyId: string, skill: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/revoke`, browserSkillRevokedSchema, { method: 'POST', body: { skill } }),
+}
+
+export type { BrowserBlockedHostItem, BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
+
+/**
+ * 「外部の読み込み先」 the members' windows refused, waiting for an owner / admin: ［追加する］ puts the host into that
+ * site's 「詳しい設定」 (a program's host also as 「プログラムも読み込む」), ［追加しない］ keeps it out for good.
+ */
+export const browserBlockedHostsApi = {
+  list: (companyId: string) => getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts`, browserBlockedHostsSchema),
+  decide: (companyId: string, body: { site: string; host: string; add: boolean }) =>
+    getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts/decide`, browserBlockedHostsSchema, { method: 'POST', body: { site: body.site, host: body.host, add: body.add } }),
 }
 
 export const browserPeopleApi = {

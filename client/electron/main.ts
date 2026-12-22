@@ -209,6 +209,7 @@ import { wireBrowserWork } from './features/browser/work'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { readBrowserSkillSteps } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
+import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
 import { browserOperatorOf } from './agents/registry'
 import { browserAiStopped } from '../../shared/core/browser-operation'
@@ -1192,6 +1193,8 @@ const browser = createBrowserController({
   developerAssetHosts: developerAssetHostsOn({ packaged: app.isPackaged }, process.env),
   userId: session.userId,
   onChanged: companyId => appWindow.send('browser:changed', { companyId }),
+  // What a window refused that the company's 「詳しい設定」 could add, for an owner / admin to decide (never added by itself).
+  reportBlocked: createBrowserBlockedHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
 })
 agentControl.policy.onPolicy((companyId, policy) => browser.policyAnswered(companyId, policy))
 agentControl.policy.onRefreshFailed((companyId, detail) => browser.policyFailed(companyId, detail))

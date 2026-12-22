@@ -23,6 +23,7 @@ import { sqlitePushRejectionRepository } from './adapters/sqlite/push-rejections
 import { sqliteAgentEventRepository, sqliteAgentEventSettingsRepository } from './adapters/sqlite/agent-events'
 import { sqliteAgentSandboxRepository } from './adapters/sqlite/agent-sandbox'
 import { sqliteAgentBrowserRepository } from './adapters/sqlite/agent-browser'
+import { sqliteBrowserBlockedHostRepository } from './adapters/sqlite/browser-blocked-hosts'
 import { sqliteBrowserExecutionLookup } from './adapters/sqlite/browser-plans'
 import { sqliteBrowserLineExecutionLookup } from './adapters/sqlite/browser-lines'
 import { fileBrowserConnectorCatalog, fileBrowserOpenedList } from './adapters/browser-connector-catalog'
@@ -82,6 +83,7 @@ import { createBrowserDeviceService } from './services/browser-devices'
 import { createBrowserRecordingService } from './services/browser-recordings'
 import { createBrowserSkillDraftService } from './services/browser-skill-drafts'
 import { BROWSER_SKILL_NOTICE_PREFIX, createBrowserSkillService } from './services/browser-skills'
+import { BROWSER_PARTS_NOTICE_PREFIX, createBrowserBlockedHostService } from './services/browser-blocked-hosts'
 import { browserSkillSource } from './adapters/browser-skill-source'
 import { createBrowserRunService } from './services/browser-runs'
 import { createBrowserFrameService } from './services/browser-frames'
@@ -406,6 +408,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
   })
+  // 「外部の読み込み先」 the members' windows refused (services/browser-blocked-hosts.ts): an owner / admin adds each one to the
+  // domain's 「詳しい設定」 through its own save, or keeps it out.
+  const browserBlockedHosts = createBrowserBlockedHostService({
+    ...shared, memberships: repos.memberships, repo: sqliteBrowserBlockedHostRepository(conn),
+    mayUse: (member, site) => browserSiteGrants.allows(member, site, 'read'),
+    registeredHosts: companyId => agentBrowser.policyFor({ companyId, userId: '' }).sites.map(s => s.host),
+    sitePartsOf: companyId => agentBrowser.companySiteParts(companyId),
+    saveSiteParts: (member, parts) => agentBrowser.setSiteParts(member, parts),
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+  })
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
     ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, devices: browserDevices.gate, siteGrants: browserSiteGrants,
@@ -623,8 +635,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     concerned,
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
-    // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a site's shape.
-    browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey) : browserLines.noticeText(member, dedupeKey)),
+    // The admin-only browser notices: a Skill's approval (`browser_skill:`), a refused 「外部の読み込み先」 (`browser_parts:`),
+  // else a site's shape.
+    browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
+      : dedupeKey?.startsWith(BROWSER_PARTS_NOTICE_PREFIX) ? browserBlockedHosts.noticeText(member, dedupeKey)
+      : browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
@@ -1442,6 +1457,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserRecordings,
     browserSkillDrafts,
     browserSkills,
+    browserBlockedHosts,
     browserRuns,
     browserFrames,
     agentStops,
