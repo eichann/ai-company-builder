@@ -164,6 +164,8 @@ function world() {
         op('op1', 'u-me', { stage: 'a' }, 'applied', 1, { actorKind: 'ai' }),
       ] } } as never
     },
+    // The record's company spreadsheets (services/sheet-copies.ts `statusOf`): asked only after the record was found readable.
+    sheetStatus: (_co, pluginId, recordId) => (fresh('sheets'), [{ label: `係数表（${pluginId}・${recordId}）`, status: 'behind' as const }]),
     // Version 3's entry is hidden from this reader (a link into another member's .personal/, say).
     // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
     shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([

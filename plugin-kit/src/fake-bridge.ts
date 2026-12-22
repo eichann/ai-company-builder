@@ -313,7 +313,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // A run of a person's step is the person's consultation in the app (the door only lets it start); the kit has none to
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
   // The practice company has no outside system: nothing was written there (a record the screen may read, else the one refusal).
-  'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [] } } } : refused()),
+  'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [], sheets: [] } } } : refused()),
   'runs.start': () => refused(),
   'runs.list': () => refused(),
   // The preview has no approvals: an OK request and its state are refused (the test company and the app answer them).

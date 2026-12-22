@@ -143,7 +143,14 @@ export interface RecordHistoryEntry {
   targets: [{ place: 'outside'; label: string; result: WriteResult }, { place: 'acb'; result: WriteResult }]
   undoable: boolean
 }
-export interface RecordHistoryAnswer { entries: RecordHistoryEntry[] }
+/** Where the record's newest version stands in one of the plugin's company spreadsheets (services/sheet-copies.ts `statusOf`). */
+export interface RecordSheetStatus {
+  /** The sheet's own label (係数表). */
+  label: string
+  /** copied: its newest version is there; behind: not yet (an import, or a copy that did not go); on-its-way; unsure: a copy's answer was lost. */
+  status: 'copied' | 'behind' | 'on-its-way' | 'unsure'
+}
+export interface RecordHistoryAnswer { entries: RecordHistoryEntry[]; sheets: RecordSheetStatus[] }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
   act(recordId: string, action: string, body: Record<string, unknown> & { computed?: unknown }): Promise<Outcome<{ record: HandedRecord; entry: LedgerEntry | null }>>

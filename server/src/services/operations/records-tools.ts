@@ -24,7 +24,7 @@ import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { createRunsTools, type RunsDeps } from './runs-tools'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
-import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type OutsideWriteAnswer, type OutsideWriteTools, type ReadTools, type RecordHistoryEntry, type ToolsOf, type WriteResult } from './operation'
+import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type OutsideWriteAnswer, type OutsideWriteTools, type ReadTools, type RecordHistoryEntry, type RecordSheetStatus, type ToolsOf, type WriteResult } from './operation'
 import type { PluginOperationRow } from '../../ports/plugins'
 
 /** The field names an operation asked for (its stored JSON object); null when it does not read as one. */
@@ -95,6 +95,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
    * by their current read rules), by version; null: none.
    */
   shownEntries(member: Member, recordId: string): ReadonlyMap<number, ShownEntry> | null
+  /** The plugin's company spreadsheets the record is copied into, and whether its newest version is there (services/sheet-copies.ts `statusOf`). */
+  sheetStatus(companyId: string, pluginId: string, recordId: string): RecordSheetStatus[]
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** The core's typed operation, updates only (services/plugins/plugin-operations.ts `run` with `only: 'update'`). */
@@ -354,6 +356,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && (o.actorId === caller.member.userId || FULL_ACCESS_ROLES.has(caller.member.role)),
           }
         }),
+        // A record the caller reads now (checked above): its sheets' labels and where each copy stands, nothing else.
+        sheets: deps.sheetStatus(caller.member.companyId, plugin.id, id),
       })
     },
     // The OKs an action would need, from the type's rules as the write would meet them; only rules the screen may see.

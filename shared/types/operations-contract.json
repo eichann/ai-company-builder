@@ -1756,7 +1756,7 @@
       },
       "output": {
         "status": 200,
-        "shape": "{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], changes: Array<{ field, before, after }>, note: string | null, from: string[], targets: [outside, acb], undoable }> }"
+        "shape": "{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], changes: Array<{ field, before, after }>, note: string | null, from: string[], targets: [outside, acb], undoable }>, sheets: Array<{ label, status }> }"
       },
       "answer": {
         "type": "object",

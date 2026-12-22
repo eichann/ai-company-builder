@@ -991,6 +991,12 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
             "undoable": true,
           },
         ],
+        "sheets": [
+          {
+            "label": "係数表（p・deal-000001）",
+            "status": "behind",
+          },
+        ],
       },
     },
   },
