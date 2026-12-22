@@ -61,6 +61,9 @@ const TABLE: Record<PluginBridgeOp, { required: string[]; good: Record<string, u
     bad: { recordId: [...NOT_IDS, null], operation: NOT_NAMES, expectedVersion: [-1, 1.5, '1', null], fields: [...NOT_MAPS, null, {}, { a: { b: 1 } }, { a: [1] }, { 'A b': 1 }, Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`f${i}`, 1]))] },
   },
   'records.undo': { required: ['recordId', 'operationId'], good: { recordId: ID, operationId: 'op-12345678' }, bad: { recordId: [...NOT_IDS, null], operationId: [1, 'short', 'a b c d e', null] } },
+  'records.ok_needed': { required: ['recordId', 'action', 'input'], good: { recordId: ID, action: 'set_discount', input: { args: { discount: 20 } } }, bad: { recordId: [...NOT_IDS, null], action: NOT_NAMES, input: [null, 'x', []] } },
+  'records.request_ok': { required: ['recordId', 'action', 'input'], good: { recordId: ID, action: 'set_discount', input: { expectedVersion: 1 } }, bad: { recordId: [...NOT_IDS, null], action: NOT_NAMES, input: [null, 'x', []] } },
+  'records.ok_status': { required: ['approvalId'], good: { approvalId: ID }, bad: { approvalId: [...NOT_IDS, null] } },
 }
 
 function untouched() {
