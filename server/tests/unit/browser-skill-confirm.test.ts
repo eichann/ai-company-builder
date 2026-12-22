@@ -75,6 +75,10 @@ writes:
     expect(problemOf(both)).toBe('confirm-overlap')
     const apart = both.replace('"/requests/{x}"', '"/drafts/{x}"')
     expect(problemOf(apart)).toBeNull()
+    // The method the site acts on, and a path the site may read as the same (A–Z, a trailing slash).
+    const confirmPut = '{ method: PUT, path: /requests/submit, max: 1, body: [title], bind: { title: 件名 }, confirm: person }'
+    expect(problemOf(`domain: forms.example.test\nwrites:\n  - ${confirmPut}\n  - { method: POST, path: /requests/submit, max: 1, fields: { _method: PUT } }\n`)).toBe('confirm-overlap')
+    expect(problemOf(`domain: forms.example.test\nwrites:\n  - ${confirmPut}\n  - { method: PUT, path: /Requests/submit/, max: 1 }\n`)).toBe('confirm-overlap')
     // Two targets the person sends may overlap: each still waits for its own press.
     expect(problemOf(both.replace('{ method: POST, path: "/requests/{x}", max: 1 }', '{ method: POST, path: "/requests/{x}", max: 1, body: [title], bind: { title: 件名 }, confirm: person }'))).toBeNull()
   })
@@ -83,7 +87,7 @@ writes:
     const r = parseBrowserSkillDeclaration(SUBMIT)
     if (!r.ok) throw new Error(r.problem)
     const line = browserSkillWriteLine(r.declaration.writes[0])
-    expect(line).toContain('ACB で人が中身を見て［申請する］を押します')
+    expect(line).toContain('ACB で人が中身を見て押す形です')
     expect(line).toContain('route＝「承認経路」')
   })
 

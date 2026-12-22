@@ -260,6 +260,9 @@ describe('who changed the declaration', () => {
     await land(admin, person(false, 2))
     expect(code(await svc.approvedFrames(owner, SKILL))).toBe('BROWSER_SKILL_NOT_APPROVED')
     expect(value(await svc.list(owner)).items[0].status).toBe('waiting')
+    // Every owner / admin is told it waits, the one who pushed it too.
+    expect(noticesOf(owner.userId).map(n => n.k)).toEqual([expect.stringMatching(/^browser_skill:waiting:order-copy:/)])
+    expect(noticesOf(admin.userId).map(n => n.k)).toEqual([expect.stringMatching(/^browser_skill:waiting:order-copy:/)])
   })
 
   it('a skill editor\'s change waits for an owner / admin, who are told (not the editor)', async () => {

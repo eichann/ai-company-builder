@@ -639,14 +639,18 @@ function patternCovers(other: string, made: string): boolean {
 }
 
 /**
- * Could two write targets address one thing? The same method and `_method`, and paths of as many segments that agree
- * wherever both are literal (any placeholder meets anything); the query is not looked at. Wider than
+ * Could two write targets address one thing? The same method the site acts on (`_method` when there is one), and paths of
+ * as many segments (A–Z folded, a trailing `/` dropped) that agree wherever both are literal (any placeholder meets
+ * anything); the query is not looked at. Wider than
  * `browserFramesMayMeet` on purpose (the safe side, and no import of the match from here).
  */
 function writesMayMeet(a: BrowserSkillWrite, b: BrowserSkillWrite): boolean {
-  if (a.method !== b.method || (a.fields._method ?? null) !== (b.fields._method ?? null)) return false
-  const x = a.path.split('/')
-  const y = b.path.split('/')
+  // The method the site acts on (a POST with `_method: PUT` is a PUT to it).
+  if ((a.fields._method ?? a.method) !== (b.fields._method ?? b.method)) return false
+  // A–Z folded and a trailing `/` dropped: a site may read `/Requests/submit/` as `/requests/submit`.
+  const segs = (p: string) => p.replace(/\/$/, '').replace(/[A-Z]/g, c => c.toLowerCase()).split('/')
+  const x = segs(a.path)
+  const y = segs(b.path)
   if (x.length !== y.length) return false
   return x.every((seg, i) => seg === y[i] || (seg.startsWith('{') && y[i] !== '') || (y[i].startsWith('{') && seg !== ''))
 }
@@ -718,7 +722,7 @@ export function browserSkillWriteLine(write: BrowserSkillWrite): string {
       : `?${write.query}（アドレスの ? のあとが「${write.query}」とまったく同じときだけ）`
   const bound = Object.entries(write.bind ?? {}).map(([k, label]) => `${k}＝「${label}」`)
   const showing = Object.entries(write.show ?? {}).map(([k, label]) => `${k}＝「${label}」`)
-  const person = write.confirm === 'person' ? '（送る前に、ACB で人が中身を見て［申請する］を押します）' : ''
+  const person = write.confirm === 'person' ? '（送る前に、ACB で人が中身を見て押す形です）' : ''
   return `${write.path}${query} に${what}：${write.max}回まで${only}${person}${fixed.length > 0 ? `（決まった項目：${fixed.join('、')}）` : ''}`
     + `${bound.length > 0 ? `（約束した値を入れる項目：${bound.join('、')}）` : ''}${showing.length > 0 ? `（送る前に見せる項目：${showing.join('、')}）` : ''}`
     + `${write.body ? `（ほかに送ってよい項目：${write.body.join('、')}）` : ''}`
