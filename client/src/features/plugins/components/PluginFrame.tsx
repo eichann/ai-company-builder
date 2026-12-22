@@ -71,9 +71,10 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
         call: async (op, args) => {
           const now = latest.current
           // `ui.confirm`: ACB's own card for the run's mail draft opens here (the inbox's; only the person's press sends),
-          // unless the frame went away while main was asked.
-          return confirmSheetAnswer(op, await callPluginBridge(now.companyId, now.plugin, op, args, now.port),
-            sheet => node.isConnected && openConfirmSheet(sheet))
+          // unless the frame went away, or showed another company or plugin, while main was asked.
+          const answer = await callPluginBridge(now.companyId, now.plugin, op, args, now.port)
+          const same = () => node.isConnected && latest.current.companyId === now.companyId && latest.current.plugin.id === now.plugin.id
+          return confirmSheetAnswer(op, answer, sheet => same() && openConfirmSheet(sheet))
         },
         open: target => latest.current.onOpen(target),
         screenContext: said => {

@@ -22,6 +22,7 @@ function world(opts: { roles?: string[]; bind?: boolean | (() => Promise<boolean
   /** The server's state of each mail, as the person's session reads it (`mailState`). */
   const mails = new Map<string, OutboundMailState | null>()
   const mailReads: string[] = []
+  let mailHold: Promise<void> | null = null
   let t = 1_000_000
   let n = 0
   let account: RunAccount | null = { userId: 'u1', generation: 1 }
@@ -57,7 +58,7 @@ function world(opts: { roles?: string[]; bind?: boolean | (() => Promise<boolean
       return true
     },
     account: () => account,
-    ...(opts.noMail ? {} : { mailState: async (_co: string, id: string) => { mailReads.push(id); return mails.get(id) ?? null } }),
+    ...(opts.noMail ? {} : { mailState: async (_co: string, id: string) => { mailReads.push(id); if (mailHold) await mailHold; return mails.get(id) ?? null } }),
     now: () => t,
     newId: () => `id${++n}x`,
     later: (_ms, fn) => { later.push(fn) },
@@ -67,6 +68,7 @@ function world(opts: { roles?: string[]; bind?: boolean | (() => Promise<boolean
   const call = (op: string, args: unknown, plugin = PLUGIN, co = CO) => runs.handle(co, plugin, op, args)!
   return {
     runs, call, owners, doorCalls, stopped, cancelled, later, mails, mailReads,
+    holdMail: (p: Promise<void> | null) => { mailHold = p },
     runLater: () => { for (const fn of later.splice(0)) fn() },
     signIn: (a: RunAccount | null) => { account = a },
     tick: (ms: number) => { t += ms },
@@ -339,7 +341,7 @@ test('a draft the run\'s AI made opens one confirm; the run waits for the person
   assert.deepEqual(await w.call('ui.confirm', { runId, waitId: confirm.waitId }), { ok: true, data: { opened: false } })
 })
 
-test('discarded closes it as cancelled; not known whether it went is said once and keeps it open until it is known', async () => {
+test('not known whether it went is said once and keeps it open until it is known', async () => {
   const w = world()
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
@@ -356,15 +358,24 @@ test('discarded closes it as cancelled; not known whether it went is said once a
   let seen = await eventsOf(w, runId)
   assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm', 'confirm_unsure'])
   assert.equal(seen.state, 'waiting')
-  // Known now: went out. The next draft's confirm opens; the person discards it; the failure kept for then is written.
+  // Known now: went out. The failure kept for then is written; the consultation is closed, so the next draft is not asked about.
   w.mails.set(MAIL1, 'sent')
-  w.mails.set(MAIL2, 'discarded')
-  w.tick(10_000)
-  await eventsOf(w, runId)
   w.tick(10_000)
   seen = await eventsOf(w, runId)
-  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm', 'confirm_unsure', 'confirmed', 'confirm', 'cancelled', 'run_failed'])
-  assert.equal((seen.events[5] as { reason?: string }).reason, 'discarded')
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm', 'confirm_unsure', 'confirmed', 'run_failed'])
+  assert.deepEqual(runEventsProblems(seen.events), [])
+})
+
+test('the person discards the draft: cancelled as discarded, and the next draft is asked about', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  w.mails.set(MAIL1, 'discarded')
+  w.mails.set(MAIL2, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  w.runs.cardShown('conv-1', mailCard(MAIL2))
+  const seen = await eventsOf(w, runId)
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm', 'cancelled', 'confirm'])
+  assert.equal((seen.events[2] as { reason?: string }).reason, 'discarded')
   assert.deepEqual(confirmOf(seen.events).map(c => c.ref.id), [MAIL1, MAIL2])
   assert.deepEqual(runEventsProblems(seen.events), [])
 })
@@ -446,4 +457,60 @@ test('a stopped run whose confirm still waits is not forgotten when many runs co
   w.mails.set(MAIL1, 'sent')
   w.tick(10_000)
   assert.ok((await eventsOf(w, runId)).events.some(e => e.kind === 'confirmed'))
+})
+
+test('signed out while the mail was read: the run\'s events are not handed', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  let release!: () => void
+  w.holdMail(new Promise<void>(r => { release = r }))
+  const pending = w.call('runs.events', { runId, after: 0, version: 1 })
+  await new Promise(r => setImmediate(r))
+  w.signIn({ userId: 'u2', generation: 1 })
+  release()
+  assert.deepEqual(await pending, REFUSED)
+})
+
+test('a draft that is no longer the person\'s to read closes as stale; ui.confirm pressed again at once asks nothing more', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  const [confirm] = confirmOf((await eventsOf(w, runId)).events)
+  w.tick(10_000)
+  assert.equal((await w.call('ui.confirm', { runId, waitId: confirm.waitId }) as { data: { opened: boolean } }).data.opened, true)
+  const doors = w.doorCalls.length
+  const reads = w.mailReads.length
+  assert.deepEqual(await w.call('ui.confirm', { runId, waitId: confirm.waitId }), { ok: true, data: { opened: false } })
+  assert.equal(w.doorCalls.length, doors)
+  assert.equal(w.mailReads.length, reads)
+  w.mails.set(MAIL1, 'gone' as never)
+  w.tick(10_000)
+  const seen = await eventsOf(w, runId)
+  assert.equal((seen.events.at(-1) as { kind: string; reason?: string }).reason, 'stale')
+  assert.deepEqual(runEventsProblems(seen.events), [])
+})
+
+test('a draft made while a question is open is asked about once it is answered; stopping drops drafts not yet asked about', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  w.mails.set(MAIL1, 'draft')
+  w.mails.set(MAIL2, 'draft')
+  const asked = w.ask('conv-1', QUESTION)
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  const ask = (await eventsOf(w, runId)).events.find(e => e.kind === 'ask') as Extract<RunEvent, { kind: 'ask' }>
+  await w.call('runs.answer', { runId, waitId: ask.waitId, choice: ask.choices[0].id })
+  await asked
+  w.runs.cardShown('conv-1', mailCard(MAIL2))
+  let seen = await eventsOf(w, runId)
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'ask', 'answered', 'confirm'])
+  // Stopped: MAIL2 (waiting its turn) is never asked about; MAIL1's confirm closes from its mail only.
+  await w.call('runs.stop', { runId })
+  w.mails.set(MAIL1, 'sent')
+  w.tick(10_000)
+  seen = await eventsOf(w, runId)
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'ask', 'answered', 'confirm', 'run_stopped', 'confirmed'])
+  assert.deepEqual(runEventsProblems(seen.events), [])
 })

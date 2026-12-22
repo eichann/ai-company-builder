@@ -27,7 +27,7 @@ export function confirmSheetAnswer(op: string, answer: PluginBridgeAnswer, open:
   return { ok: true, data: { opened: sheet !== null && open(sheet) } }
 }
 
-/** ACB's own card for the draft, as the inbox's 「確かめて送る…」 opens it (`card.open`). */
+/** ACB's own card for the draft, as the inbox's 「確かめて送る…」 opens it (`card.open`): asked to open (the command runs on its own). */
 export function openConfirmSheet(sheet: ConfirmSheet): true {
   void runCommand('card.open', { kind: sheet.kind, id: sheet.id }).catch(() => {})
   return true

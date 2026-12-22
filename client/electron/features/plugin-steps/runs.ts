@@ -76,6 +76,8 @@ const RETRY_AFTER_MS = 2_000
 const CHOICE_TOOLS = new Set<string>([CLAUDE_CHOICE_TOOL, CODEX_CHOICE_TOOL])
 /** An open confirm's mail is read again at most this often (when the screen reads events, or opens the sheet). */
 export const CONFIRM_RECHECK_MS = 5_000
+/** `ui.confirm` for a run is taken at most this often (each one asks the door and reads the mail, and opens the card). */
+export const CONFIRM_SHEET_MS = 2_000
 /** Mail drafts a run keeps for its confirms (the open one and those waiting their turn). */
 const MAX_CONFIRMS = 10
 
@@ -105,6 +107,7 @@ interface Run {
   endAfter: { kind: 'run_done' | 'run_failed'; text: string } | null
   mailCheckedAt: number
   mailReading: Promise<void> | null
+  sheetAskedAt: number
 }
 
 export interface PluginRunsDeps {
@@ -125,7 +128,7 @@ export interface PluginRunsDeps {
    * The mail's state now, read with the person's own session (`GET /outbound/:id`); null when it cannot be read (offline,
    * gone). Without it no confirm is opened (a draft's card still shows in the consultation).
    */
-  mailState?: (companyId: string, draftId: string) => Promise<OutboundMailState | null>
+  mailState?: (companyId: string, draftId: string) => Promise<OutboundMailState | 'gone' | null>
   now?: () => number
   newId?: () => string
   later?: (ms: number, fn: () => void) => void
@@ -164,6 +167,9 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     if (event.kind === 'activity' && run.events.filter(e => e.kind === 'activity').length >= MAX_ACTIVITY) return
     run.events.push({ ...event, seq: run.events.length + 1, at: new Date(now()).toISOString(), runId: run.runId } as RunEvent)
   }
+  /** Drafts not yet asked about are dropped: the run will not ask (stopped, or ending on a failure). */
+  const dropQueued = (run: Run) => { run.confirms = run.confirms.filter(c => c.waitId !== null) }
+
   function end(run: Run, kind: 'run_done' | 'run_failed', text: string): void {
     if (run.state === 'ended') return
     const open = run.confirms[0]
@@ -171,6 +177,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     // (the contract: the run goes nowhere until that is known).
     if (open && (kind === 'run_done' || open.unsure)) {
       if (run.endAfter?.kind !== 'run_failed') run.endAfter = { kind, text }
+      if (kind === 'run_failed') dropQueued(run)
       if (run.state === 'running') run.state = 'waiting'
       return
     }
@@ -190,8 +197,11 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     write(run, { kind: 'confirm', waitId: next.waitId, action: 'send', ref: { kind: 'mail_draft', id: next.draftId }, title: RUN_WORDS.confirmMail })
   }
 
-  /** The open confirm's mail in this state: closed when it went out or was dropped; said once when not known. */
-  function settle(run: Run, state: OutboundMailState): void {
+  /**
+   * The open confirm's mail in this state: closed when it went out, was dropped, or is no longer the person's to read
+   * (`gone`: deleted, or out of their reach now — never guessed sent); said once when not known.
+   */
+  function settle(run: Run, state: OutboundMailState | 'gone'): void {
     const open = run.confirms[0]
     if (!open || open.waitId === null || run.state === 'ended') return
     if (state === 'unknown') {
@@ -201,7 +211,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     if (state === 'draft') return
     write(run, state === 'sent'
       ? { kind: 'confirmed', waitId: open.waitId, outcome: 'sent' }
-      : { kind: 'cancelled', waitId: open.waitId, reason: 'discarded' })
+      : { kind: 'cancelled', waitId: open.waitId, reason: state === 'gone' ? 'stale' : 'discarded' })
     run.confirms.shift()
     openNextConfirm(run)
     if (run.confirms.length > 0) return
@@ -267,7 +277,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     const run: Run = {
       runId: newId(), companyId, account, plugin, recordId, step, requestId, sealed: true, startId: null, conversationId: null,
       state: 'running', events: [], wait: null, checkedAt: now(),
-      confirms: [], confirmed: new Set(), endAfter: null, mailCheckedAt: 0, mailReading: null,
+      confirms: [], confirmed: new Set(), endAfter: null, mailCheckedAt: 0, mailReading: null, sheetAskedAt: 0,
     }
     runs.set(run.runId, run)
     const forget = (r: PluginBridgeAnswer) => { runs.delete(run.runId); return r }
@@ -343,6 +353,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     const run = await seenRun(companyId, plugin, a.runId, false)
     if (!run) return refused()
     await readMail(run, false)
+    // Signed out or another account while the mail was read: nothing of the run is handed.
+    if (ownRun(companyId, plugin, a.runId) !== run) return refused()
     const version = Math.min(a.version as number, RUN_EVENTS_VERSION)
     const out = run.events.filter(e => e.seq > (a.after as number))
       .map(e => runEventForScreen(e, { version, sealed: run.sealed }))
@@ -377,8 +389,10 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     if (!going(run)) return answer({ stopped: false })
     run.state = 'stopped'
     run.wait = null
-    // An open confirm stays open until its mail's result (the contract); the run ends no more on its own.
+    // An open confirm stays open until its mail's result (the contract); the run ends no more on its own, and asks
+    // about no more drafts.
     run.endAfter = null
+    dropQueued(run)
     write(run, { kind: 'run_stopped', text: RUN_WORDS.stopped })
     if (run.conversationId) deps.stopTurn(run.conversationId)
     else if (run.startId) deps.hidden.cancel(run.startId)
@@ -392,11 +406,16 @@ export function createPluginRuns(deps: PluginRunsDeps) {
    * renderer, which opens the card and hands the screen `{ opened }` only (confirm-sheet.ts).
    */
   async function confirmSheet(companyId: string, plugin: Plugin, a: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+    const held = ownRun(companyId, plugin, a.runId)
+    if (held && now() - held.sheetAskedAt < CONFIRM_SHEET_MS) return answer({ opened: false })
     const run = await seenRun(companyId, plugin, a.runId, true)
     if (!run) return refused()
     const isOpen = () => { const c = run.confirms[0]; return c && c.waitId !== null && c.waitId === a.waitId && run.state !== 'ended' ? c : null }
     const open = isOpen()
     if (!open) return answer({ opened: false })
+    // Pressed again within a moment (or called in a loop): nothing more is asked, and the person's screen stays.
+    if (now() - run.sheetAskedAt < CONFIRM_SHEET_MS) return answer({ opened: false })
+    run.sheetAskedAt = now()
     await readMail(run, true)
     if (isOpen() !== open || !sameAccount(run.account, deps.account())) return answer({ opened: false })
     log.info('[plugin-runs] the send sheet was asked for', { run: logId(run.runId) })
@@ -436,8 +455,9 @@ export function createPluginRuns(deps: PluginRunsDeps) {
       if (part.type !== MAIL_DRAFT_PART_TYPE || !deps.mailState) return
       const run = byConversation(conversationId)
       const card = readMailDraftCard(part.data)
-      // While the AI's turn goes on: running, or already waiting on an earlier draft's confirm (never on a question).
-      const turnGoes = run !== null && (run.state === 'running' || (run.state === 'waiting' && !run.wait))
+      // While the AI's turn goes on: running, or waiting on the person (an earlier draft's confirm, or a question: then
+      // it waits its turn, opened once the question is answered).
+      const turnGoes = run !== null && (run.state === 'running' || run.state === 'waiting')
       if (!run || !card || !turnGoes || card.draft.state !== 'draft' || run.confirmed.has(card.draft.id)) return
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(card.draft.id) || run.confirmed.size >= MAX_CONFIRMS) return
       run.confirmed.add(card.draft.id)
@@ -478,10 +498,13 @@ export function createPluginRuns(deps: PluginRunsDeps) {
           const id = [...wait.labels].find(([, label]) => first?.selected[0] === label)?.[0]
           write(run, { kind: 'answered', waitId: wait.waitId, ...(id ? { choice: id } : { text: (first?.other ?? '').slice(0, 2000) }) })
         }
+        // A draft made while the question was open is asked about now that it is answered.
+        openNextConfirm(run)
         return response
       }
       // Not answered: stopped here, before the AI hears it.
       run.state = 'stopped'
+      dropQueued(run)
       write(run, { kind: 'run_stopped', text: RUN_WORDS.unanswered })
       const reason = 'cancelled' in response ? response.reason ?? 'cancelled' : 'other'
       log.info('[plugin-runs] a question went unanswered', { run: logId(run.runId), reason: logCode(reason) })

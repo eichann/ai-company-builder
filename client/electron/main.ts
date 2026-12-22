@@ -1149,7 +1149,9 @@ const pluginRuns = createPluginRuns({
   // A run's mail draft, read with the person's session as the inbox's card reads it: its state closes the run's confirm.
   mailState: async (companyId, draftId) => {
     const r = await runMails.get(companyId, draftId)
-    return r.success && r.draft ? r.draft.state : null
+    if (r.success) return r.draft ? r.draft.state : null
+    // Not the person's to read any more (deleted, or out of their reach): the confirm closes as stale. Offline: unknown.
+    return r.code === 'MAIL_NOT_FOUND' ? 'gone' : null
   },
 })
 registerPluginBridgeIpc(ipc, { ...pluginBridgeDeps, runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args) })
