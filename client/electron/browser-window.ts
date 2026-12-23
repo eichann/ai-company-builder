@@ -34,7 +34,7 @@ import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
   BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
-  aiPageAllowed, aiStartPage, browserTrialPageOff, navigationAllowed, foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
+  aiPageAllowed, aiStartPage, browserTrialPageOff, foreignFrameCount, type BrowserTrialPageOff, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWindowState, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
@@ -87,19 +87,21 @@ export interface BrowserAiGate {
 /** How long after the member's last key or click their window counts as in use (a test that starts by itself waits). */
 const MEMBER_IDLE_MS = 15_000
 /**
- * What the member may have left unsent on the page, checked in the browse world: `form` — a field holding what they typed
- * or chose (a search box aside); `editor` — an editable area with text (whether it is saved cannot be told: it counts only
- * once they typed on this page).
+ * Whether the page holds anything filled in (checked in the browse world): a field with text, a tick or a choice changed
+ * from how the page set it, an editable area with text (a search box aside). It counts as the member's only once they
+ * typed or clicked on that document (`memberTouchedHere`): what the page's own script filled in is not theirs.
  */
-const FORM_DIRTY_SCRIPT = `(() => ({ form: [...document.querySelectorAll('input, textarea, select')].some(e => {
-  if (e.disabled || e.type === 'hidden' || e.type === 'submit' || e.type === 'button' || e.type === 'search' || e.closest('[role=search]')) return false
+const FILLED_SCRIPT = `(() => [...document.querySelectorAll('input, textarea, select')].some(e => {
+  if (e.disabled || e.type === 'hidden' || e.type === 'submit' || e.type === 'button' || e.type === 'reset' || e.type === 'image' || e.type === 'search' || e.closest('[role=search]')) return false
   if (e.type === 'checkbox' || e.type === 'radio') return e.checked !== e.defaultChecked
   if (e.tagName === 'SELECT') {
     if (e.multiple) return [...e.options].some(o => o.selected !== o.defaultSelected)
     return e.selectedIndex !== Math.max(0, [...e.options].findIndex(o => o.defaultSelected))
   }
-  return e.value !== e.defaultValue
-}), editor: [...document.querySelectorAll('[contenteditable]:not([contenteditable=false])')].some(e => (e.textContent || '').trim() !== '') }))()`
+  return e.value !== ''
+}) || [...document.querySelectorAll('[contenteditable]:not([contenteditable=false])')].some(e => (e.textContent || '').trim() !== ''))()`
+/** The page's site has a service worker (which can send on its own later, out of the window's sight): true. */
+const WORKER_SCRIPT = `(async () => { try { return navigator.serviceWorker ? (await navigator.serviceWorker.getRegistrations()).length > 0 : false } catch { return true } })()`
 /** Request headers a held write's copy never carries (the session sets them, or they belong to the connection). */
 const HELD_DROPPED_HEADERS = new Set(['host', 'content-length', 'content-type', 'cookie', 'cookie2', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'expect', 'accept-encoding'])
 const heldHeaders = (headers: Record<string, string>): Array<[string, string]> =>
@@ -431,7 +433,7 @@ export function createBrowserWindowShell(options: {
     const allowed = (url: string, mainFrame: boolean) => {
       const ok = windowNavigationAllowed(state, url, mainFrame)
       // A draft's test kept from a page of the site: why (a sign-in page, or one not shown), for the run to stop and say so.
-      if (!ok && mainFrame && state.mode === 'ai' && state.aiPages && state.site && navigationAllowed(state.site, url, true)) state.aiPageOff = browserTrialPageOff(url)
+      if (!ok && mainFrame && state.mode === 'ai' && state.aiPages && state.site) state.aiPageOff = browserTrialPageOff(url, state.site, state.signIns)
       if (ok && mainFrame) signIn.mainTarget = url
       // Before the request leaves: a recording never observes a sign-in page (what is typed there).
       if (ok && onSignInHost(state.signIns, url)) signIn.reached()
@@ -1167,36 +1169,51 @@ export function createBrowserWindowShell(options: {
       let lastAllowed: string | null = null
       /** When the member last typed or clicked in this window (their own use, outside a run). */
       let memberInputAt = 0
-      /** Whether the member typed on the document shown now (a new document starts clean). */
-      let memberTypedHere = false
-      contents.on('before-input-event', (_e, input) => {
+      /** Whether the member typed or clicked on the document shown now (a new document starts untouched). */
+      let memberTouchedHere = false
+      contents.on('input-event', (_e, input) => {
         if (state.mode !== 'human') return
+        if (input.type !== 'keyDown' && input.type !== 'rawKeyDown' && input.type !== 'char' && input.type !== 'mouseDown') return
         memberInputAt = Date.now()
-        if (input.type === 'keyDown') memberTypedHere = true
+        memberTouchedHere = true
       })
-      contents.on('did-navigate', () => { memberTypedHere = false })
+      contents.on('did-navigate', () => { memberTouchedHere = false })
       /** A draft's test: a page ［go］ or ［back］ was kept from (said at the end, when the run found no write). */
-      let pageRefused: 'login' | 'not-shown' | null = null
+      let pageRefused: BrowserTrialPageOff | null = null
+      /** A draft's test: the site has a service worker (it may send later on its own): the test is not run there. */
+      const workerOn = async (): Promise<boolean> => {
+        if (!state.aiPages) return false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          const on = await Promise.race([
+            contents.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code: WORKER_SCRIPT }]),
+            new Promise(resolve => { timer = setTimeout(() => resolve(true), 3_000) }),
+          ])
+          return on !== false
+        } catch { return true } finally { clearTimeout(timer) }
+      }
       /** The member is using the window: a key or click in the last moments, or a form field holding what they have not sent. */
       const memberBusy = async (): Promise<boolean> => {
         if (closed() || contents.isDestroyed() || state.mode !== 'human') return false
         if (Date.now() - memberInputAt < (options.memberIdleMs ?? MEMBER_IDLE_MS)) return true
         let timer: ReturnType<typeof setTimeout> | undefined
         try {
-          const left = await Promise.race([
-            contents.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code: FORM_DIRTY_SCRIPT }]),
-            new Promise(resolve => { timer = setTimeout(() => resolve(null), 2_000) }),
-          ]) as { form?: unknown; editor?: unknown } | null
-          return left?.form === true || (memberTypedHere && left?.editor === true)
-        } catch { return false } finally { clearTimeout(timer) }
+          if (!memberTouchedHere) return false
+          // Touched and filled: theirs (whether it was saved cannot be told), and unsure counts as in use.
+          const filled = await Promise.race([
+            contents.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code: FILLED_SCRIPT }]),
+            new Promise(resolve => { timer = setTimeout(() => resolve(true), 2_000) }),
+          ])
+          return filled !== false
+        } catch { return memberTouchedHere } finally { clearTimeout(timer) }
       }
       /** Under a draft's pages: why the page is away from them now, or null (and the address kept as the last allowed). */
-      const pageOff = (): 'login' | 'not-shown' | null => {
+      const pageOff = (): BrowserTrialPageOff | null => {
         if (state.mode !== 'ai' || !state.aiPages || closed() || contents.isDestroyed()) return null
         if (state.aiPageOff) return state.aiPageOff
         const now = contents.getURL()
         if (aiPageAllowed(state, now)) { lastAllowed = now; return null }
-        return (state.aiPageOff = browserTrialPageOff(now))
+        return (state.aiPageOff = browserTrialPageOff(now, state.site, state.signIns))
       }
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
       contents.on('will-prevent-unload', event => { if (browsing || actedOnPage) event.preventDefault() })
@@ -1215,8 +1232,8 @@ export function createBrowserWindowShell(options: {
       const browse: BrowserBrowseSurface = {
         async enter(stopped, work) {
           if (closed() || pageDebugger.record.active()) return false
-          // A test starts by itself: never in a window the member is using right now (their typing would be reloaded away).
-          if (work?.trial && await memberBusy()) return false
+          // A draft's test starts by itself: never in a window the member is using right now (their typing would be reloaded away).
+          if (work?.pages && await memberBusy()) return false
           if (!(await offSignIn())) return false
           // The operator works in a window the member may have behind others or minimized: a hidden page takes no
           // presses, so it is kept as a shown one while the operator has it (restored when it is given back).
@@ -1249,8 +1266,11 @@ export function createBrowserWindowShell(options: {
           const first = state.aiPages ? aiStartPage(state, shown) : sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
           if (first === null) { browsing = false; return false }
           if (state.aiPages) lastAllowed = first
+          // A site with a service worker: the worker may keep a refused write and send it later, out of the gate's sight.
+          if (state.aiPages && sameDomainPath(shown, host) !== null && await workerOn()) { state.aiPageOff = 'site-worker'; browsing = false; return false }
           browsing = await navigate(() => contents.loadURL(first), new AbortController().signal)
           browsing &&= browseReady()
+          if (browsing && state.aiPages && await workerOn()) { state.aiPageOff = 'site-worker'; browsing = false; return false }
           return browsing
         },
         async leave() {
@@ -1406,7 +1426,7 @@ export function createBrowserWindowShell(options: {
               const url = host ? `https://${host}${action.path}` : ''
               if (!host || sameDomainPath(url, host) === null) return failed()
               // A draft's 送らない試し: only a page its author showed (the window's own load is no navigation event).
-              if (!aiPageAllowed(state, url)) { pageRefused = browserTrialPageOff(url); return failed() }
+              if (!aiPageAllowed(state, url)) { pageRefused = browserTrialPageOff(url, state.site, state.signIns); return failed() }
               if (!(await navigate(() => contents.loadURL(url), signal))) return failed()
               break
             }
@@ -1414,7 +1434,7 @@ export function createBrowserWindowShell(options: {
               if (!contents.navigationHistory.canGoBack()) return failed()
               // The page before may be one the member opened before the run: under a draft's list it must be listed too.
               const before = contents.navigationHistory.getEntryAtIndex(contents.navigationHistory.getActiveIndex() - 1)?.url ?? ''
-              if (state.aiPages && !aiPageAllowed(state, before)) { pageRefused = browserTrialPageOff(before); return failed() }
+              if (state.aiPages && !aiPageAllowed(state, before)) { pageRefused = browserTrialPageOff(before, state.site, state.signIns); return failed() }
               contents.navigationHistory.goBack()
               break
             }
@@ -1424,6 +1444,8 @@ export function createBrowserWindowShell(options: {
           }
           await settle(signal, action.do === 'click' || action.do === 'back')
           if (!browseReady()) return failed()
+          // A draft's test: a page that put a service worker in place meanwhile (seen before the next look) stops it.
+          if (state.aiPages && !state.aiPageOff && await workerOn()) state.aiPageOff = 'site-worker'
           const done: BrowserActResult = { outcome: 'ok' }
           // A click the page took after the first moments (a busy machine) is still told: read once more once it settled
           // (the capture stays armed until a click comes; Codex review).

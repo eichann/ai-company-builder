@@ -1479,6 +1479,7 @@ const auth = registerAuthIpc(ipc, {
     chatWindows.closeAll()
     // …nor this one's site logins (「ブラウザ操作」).
     browser.signedOut()
+    showExample.forgetShown()
     browserPlans.context.advance()
     browserInspections.clear()
     browserBrowses.clear()

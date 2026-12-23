@@ -111,6 +111,12 @@ export function createShowExample(deps: ShowExampleDeps) {
       return conversationId === null ? [] : shown.get(shownKey(companyId, conversationId, host.toLowerCase())) ?? []
     },
 
+    /** Signed out: no shown addresses of the account stay (another account must not test with them). */
+    forgetShown(): void {
+      shown.clear()
+      cards.clear()
+    },
+
     /** The recorder's `settled` (features/browser/recording.ts): answers the AI's waiting call, if any. */
     settled(companyId: string, outcome: BrowserRecordingSettled): void {
       if (outcome.kind === 'sent') sentCount.set(companyId, (sentCount.get(companyId) ?? 0) + 1)
@@ -120,7 +126,8 @@ export function createShowExample(deps: ShowExampleDeps) {
       const c = by ? cards.get(by) : undefined
       if (outcome.kind === 'sent' && c && c.conversationId !== null && outcome.pages.length > 0) {
         const k = shownKey(companyId, c.conversationId, c.host)
-        const all = [...new Set([...(shown.get(k) ?? []), ...outcome.pages])].slice(0, 100)
+        // The newest 100: what the member showed last is what the steps were written from.
+        const all = [...new Set([...(shown.get(k) ?? []).filter(p => !outcome.pages.includes(p)), ...outcome.pages])].slice(-100)
         shown.delete(k)
         shown.set(k, all)
         if (shown.size > 20) shown.delete(shown.keys().next().value as string)

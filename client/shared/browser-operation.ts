@@ -121,7 +121,7 @@ export interface BrowserWindowState {
  * only, never sent). A page is allowed only when it is on both: a masked part of a pattern never authorises by itself.
  */
 export interface BrowserTrialPages { listed: readonly string[]; shown: readonly string[] }
-export type BrowserTrialPageOff = 'login' | 'not-shown'
+export type BrowserTrialPageOff = 'login' | 'not-shown' | 'other-site' | 'site-worker'
 
 export interface BrowserWindowRequest extends BrowserRequest {
   /** The request came from this window's own page (its webContents), not a service worker or another context. */
@@ -303,36 +303,63 @@ export function aiPageAllowed(state: Pick<BrowserWindowState, 'site' | 'mode' | 
 
 /** Query names that only say where a visit came from (dropped before comparing). */
 const TRACKING_KEY_RE = /^(utm_[a-z_]+|gclid|fbclid|msclkid|yclid|dclid|mc_cid|mc_eid|_ga|_gl)$/i
-/** A word that says delete or cancel (any part of an address, by its letters): such a page is never opened by a trial. */
-const ENDING_WORD_RE = /^(delete|remove|destroy|trash|erase|purge|discard|cancel|unsubscribe|withdraw|revoke|logout|signout)$/i
+/** A word that ends or removes something (any part of an address, by its letters): such a page is never opened by a trial. */
+const ENDING_WORD_RE = /^(delete|del|remove|rm|destroy|trash|erase|purge|discard|cancel|unsubscribe|withdraw|revoke|logout|signout|deactivate|disable|terminate|void|refund|reject|decline|wipe|reset|clear|drop|unlink|unregister|resign|close|archive|kill)$/i
+/** The same in Japanese (a decoded address may carry them as they are). */
+const ENDING_JA_RE = /削除|取消|取り消|解約|退会|キャンセル|消去|破棄|廃止|抹消|返金|停止/
+/** A word that does something to the record a page is about: an id on such a page stays exactly what was shown. */
+const ACTION_WORD_RE = /^(edit|update|modify|change|approve|send|submit|publish|confirm|pay|charge|transfer|assign|move|copy|duplicate|merge|post|save|apply|accept|complete|order|book|reserve)$/i
+const ACTION_JA_RE = /編集|変更|更新|承認|送信|確定|支払|申込|予約|登録|保存/
+/** Query names whose number may differ between visits (a page of a list, an id): any other short number stays exact. */
+const VARYING_NUMBER_KEY_RE = /^(page|p|pg|offset|start|limit|per_?page|id|[a-z]+_id|[a-z]+Id)$/
 /** Letters of a part as words: `deleteItem` → delete, item; `edit.php` → edit, php; `bulk-remove` → bulk, remove. */
 const wordsOf = (part: string): string[] => part.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[^A-Za-z]+/).filter(Boolean)
+/** A run of 3+ letters that is not hex: a word inside a token (`item2024`), so the token is a name, not an id. */
+const WORD_RUN_RE = /[A-Za-z]*[g-zG-Z][A-Za-z]*/g
+const hasWordRun = (part: string) => (part.match(WORD_RUN_RE) ?? []).some(r => r.length >= 3)
+
 /**
- * What may differ between the shown page and the trial's: a run of digits (an order number) or an id-like token (8+
- * characters of letters, digits, `-` / `_`, with at least one digit — a code, a UUID). A word (`edit`, `Orders`,
- * `edit.php`) is never one: it is how a site names what a page does, so it must be exactly what was shown.
+ * What may differ between the shown page and the trial's (`vary` false: nothing may): a run of digits (an order number),
+ * or an id-like token (8+ characters of letters, digits, `-` / `_`, with a digit and no word inside it — a code, a UUID).
+ * A word (`edit`, `Orders`, `edit.php`) is never one: it is how a site names what a page does.
  */
-function partShape(part: string): string {
+function partShape(part: string, vary: boolean): string {
+  if (!vary) return `=${part}`
   if (/^[0-9]+$/.test(part)) return '{n}'
-  if (part.length >= 8 && /^[A-Za-z0-9_-]+$/.test(part) && /[0-9]/.test(part)) return '{t}'
+  if (part.length >= 8 && /^[A-Za-z0-9_-]+$/.test(part) && /[0-9]/.test(part) && !hasWordRun(part)) return '{t}'
   return `=${part}`
 }
 
+const endingIn = (parts: readonly string[]) => parts.some(p => ENDING_JA_RE.test(p) || wordsOf(p).some(w => ENDING_WORD_RE.test(w)))
+const actionIn = (parts: readonly string[]) => parts.some(p => ACTION_JA_RE.test(p) || wordsOf(p).some(w => ACTION_WORD_RE.test(w)))
+
 /**
  * An address as the trial compares it, or null when it is not one of the site's (another host, scheme, port or user) or
- * holds a delete / cancel word. Path parts and query values by `partShape`; the trailing slash, tracking names, the query's
- * order and the fragment do not count.
+ * holds an ending word. Path parts and query values by `partShape` — exact on a page whose address holds an action word
+ * (`/orders/5/edit` is order 5's edit, never another's); a short number in the query only varies under a page or id name.
+ * A fragment that reads as a path (`#/orders/5`, `#!/x`) is compared as path parts; a plain mark (`#more`) does not count,
+ * nor the trailing slash, tracking names or the query's order.
  */
 export function browserTrialPageShape(url: string, host: string): string | null {
   let u: URL
   try { u = new URL(url) } catch { return null }
   if (u.protocol !== 'https:' || u.port !== '' || u.username || u.password || normalizeBrowserHost(u.hostname) !== host) return null
   let path: string[]
-  try { path = u.pathname.split('/').filter(p => p !== '').map(decodeURIComponent) } catch { return null }
+  let frag: string[] = []
+  try {
+    path = u.pathname.split('/').filter(p => p !== '').map(decodeURIComponent)
+    const f = /^#!?(\/.*)$/.exec(u.hash)?.[1]
+    if (f !== undefined) frag = f.split(/[/?&]/).filter(p => p !== '').map(decodeURIComponent)
+  } catch { return null }
   const query = [...u.searchParams.entries()].filter(([k]) => !TRACKING_KEY_RE.test(k))
-  if ([...path, ...query.flat()].some(p => wordsOf(p).some(w => ENDING_WORD_RE.test(w)))) return null
-  const q = query.map(([k, v]) => `${encodeURIComponent(k)}=${v === '' ? '' : partShape(v)}`).sort()
-  return `/${path.map(partShape).join('/')}${q.length > 0 ? `?${q.join('&')}` : ''}`
+  const all = [...path, ...frag, ...query.flat()]
+  if (endingIn(all)) return null
+  const vary = !actionIn(all)
+  const q = query.map(([k, v]) => {
+    const varies = vary && (!/^[0-9]{1,4}$/.test(v) || VARYING_NUMBER_KEY_RE.test(k))
+    return `${encodeURIComponent(k)}=${v === '' ? '' : partShape(v, varies)}`
+  }).sort()
+  return `/${path.map(p => partShape(p, vary)).join('/')}${q.length > 0 ? `?${q.join('&')}` : ''}${frag.length > 0 ? `#/${frag.map(p => partShape(p, vary)).join('/')}` : ''}`
 }
 
 /** A pattern (the server's `browserAddressPattern` form) as compared: no trailing slash, no tracking names, names in order. */
@@ -346,7 +373,7 @@ function listedKey(pattern: string): string {
 /**
  * A draft's 送らない試し may open `url`: its pattern is one the draft's recordings list, and its shape is one of an address
  * the window showed while the member recorded the example — so only a number or an id-like token can differ from what was
- * shown, never a word, a masked part or a query value. No delete / cancel word, nothing of another host.
+ * shown, never a word, a masked part or a query value. No ending word, nothing of another host.
  */
 export function browserTrialPageAllowed(pages: BrowserTrialPages, url: string, host: string): boolean {
   const shape = browserTrialPageShape(url, host)
@@ -357,20 +384,35 @@ export function browserTrialPageAllowed(pages: BrowserTrialPages, url: string, h
 }
 
 /**
- * The page a draft's 送らない試し starts on: the page the window shows if allowed, else the first address the member showed
+ * The page a draft's 送らない試し starts on: the page the window shows if allowed, else the newest address the member showed
  * that is allowed (an exact address, so one with a number or a query opens as it stands), else none.
  */
 export function aiStartPage(state: Pick<BrowserWindowState, 'site' | 'mode' | 'aiPages'>, shown: string): string | null {
   if (!state.site || !state.aiPages) return null
   if (aiPageAllowed(state, shown)) return shown
-  return state.aiPages.shown.find(s => aiPageAllowed(state, s)) ?? null
+  return [...state.aiPages.shown].reverse().find(s => aiPageAllowed(state, s)) ?? null
 }
 
-/** Why a page the trial may not open is kept away: a sign-in page of the site, or one the author did not show. */
-export function browserTrialPageOff(url: string): BrowserTrialPageOff {
-  let path = ''
-  try { path = new URL(url).pathname } catch { /* not an address */ }
-  return path.split('/').some(seg => /^(log-?in|sign-?in|sign_in|logon|auth|sso|session|sessions|account-login)(\.[a-z]+)?$/i.test(seg)) ? 'login' : 'not-shown'
+/** A path part that names a sign-in page: `login`, `LoginForm.aspx`, `wp-login.php`, `sign_in`, `signin`, `logon`, `sso`. */
+function signInPart(part: string): boolean {
+  const w = wordsOf(part).map(x => x.toLowerCase())
+  return w.some(x => x === 'login' || x === 'signin' || x === 'logon' || x === 'sso' || x === 'signon')
+    || w.some((x, i) => (x === 'sign' || x === 'log') && (w[i + 1] === 'in' || w[i + 1] === 'on'))
+}
+
+/**
+ * Why a page a draft's trial may not open is kept away: `login` — a sign-in page of the site, its start page (where many
+ * sites send a visit whose login ran out) or a sign-in provider of the site; `other-site` — another host; else
+ * `not-shown`. Only a guess from the address, said as one (never a reason to change the steps).
+ */
+export function browserTrialPageOff(url: string, site?: Pick<BrowserSiteSetting, 'host'> | null, signIns: readonly BrowserSignInProvider[] = []): BrowserTrialPageOff {
+  let u: URL
+  try { u = new URL(url) } catch { return 'not-shown' }
+  if (signInOf(signIns, url)) return 'login'
+  if (site && normalizeBrowserHost(u.hostname) !== site.host) return 'other-site'
+  let path: string[] = []
+  try { path = u.pathname.split('/').filter(p => p !== '').map(decodeURIComponent) } catch { /* as it is */ }
+  return path.length === 0 || path.some(signInPart) ? 'login' : 'not-shown'
 }
 
 /**

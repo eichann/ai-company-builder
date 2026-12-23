@@ -24,7 +24,7 @@ import { BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAl
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workRetrySentence, workReceipts, workStopNext,
-  workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
+  workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workTrialNext, DRAFT_TRIAL_NEXT_FOR_AI, type WorkTrialSeen,
   type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason, type WorkWriteSeen,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
@@ -37,7 +37,7 @@ import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameView 
 import type { BrowserTrialStop } from '../../../../shared/core/browser-trial'
 import type { BrowserPermitCheck } from '../../../../shared/core/browser-run-promise'
 import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
-import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
+import { noWindowWords, type BrowserRunWindow, type BrowserTrialPageOff } from '../../../shared/browser-operation'
 import type { BrowserWriteGetResult, BrowserWriteResultView, BrowserWriteView } from '../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import { answerProblemOf, BROWSER_STOP_WORDS, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
@@ -316,12 +316,22 @@ export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | {
       : worked.answer.do === 'stop' ? worked.answer.why : null
   if (why === 'window-closed') return 'window-lost'
   if (why === 'need-login') return 'need-login'
-  if (why === 'page-not-shown') return 'page-not-shown'
+  if (why === 'page-not-shown' || why === 'other-site' || why === 'site-worker') return why
   if (why === 'timeout' || why === 'rounds') return 'time'
   if (why === 'stop-button' || why === 'ai-stopped' || why === 'context-changed' || why === 'network' || why === 'server-refused') return null
   return 'no-write'
 }
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+/** A draft's test kept off its pages (not a sign-in page): the stop it ends with. */
+const offStop = (off: Exclude<BrowserTrialPageOff, 'login'>): 'page-not-shown' | 'other-site' | 'site-worker' => (off === 'not-shown' ? 'page-not-shown' : off)
+/** Stops a server from before draft tests does not know: the run is then ended without one. */
+const DRAFT_ONLY_STOPS: ReadonlySet<BrowserTrialStop> = new Set(['page-not-shown', 'other-site', 'site-worker'])
+/** The server's refusal of a draft that changed or is gone: its own words (never "ask an administrator"). */
+function draftRefusedWords(a: { kind: 'refused'; code?: string | null; status?: number }): string | null {
+  if (a.code === 'BROWSER_SKILL_DRAFT_CHANGED') return DTW.changed
+  if (a.code === 'BROWSER_SKILL_DRAFT_NOT_FOUND' || a.code === 'BROWSER_SKILL_DRAFT_NONE' || a.status === 404) return DTW.gone
+  return null
+}
 /** The screen the operator stopped on, as its card keeps it (memory only). */
 const stopScreen = (image: BrowserOperatorImage | null | undefined) => browserStopScreen(image, bytes => Buffer.from(bytes).toString('base64'))
 /** A short wait that ends at once when the run is cut. */
@@ -359,7 +369,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   const busyWindows = deps.busyWindows ?? new Set<string>()
   // A draft's 送らない試し: the pages its author showed, by the frames run (the window's page goes to no other), and how often
   // each version was started in this app run (user, company, draft, version → starts).
-  const draftPages = new Map<string, { listed: readonly string[]; shown: readonly string[] }>()
   /** Per draft (user, company, draft): how many of its tests really ran (reached the window), in this app run. */
   const draftStarts = new Map<string, number>()
   /** A draft test's frames run → its draft's key; and the runs that reached the window (counted when they end). */
@@ -506,7 +515,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         o.trail.end('stop', null)
         return { kind: 'answer', answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(o.items.length), question: null }, screen: null, signInAt: null }
       }
-      if (off === 'not-shown') return { kind: 'end', reason: 'blocked', end: stopped('page-not-shown') }
+      if (off !== null) return { kind: 'end', reason: 'blocked', end: stopped(offStop(off)) }
       const shown: BrowserPageSnapshot | null = await o.win.snapshot()
       if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
       if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
@@ -744,6 +753,25 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         decided = { question: d.question, answer: 'proceed' }
       }
     }
+    // [a draft] everything that needs no window, checked before one is opened: what this PC's window showed in this
+    // consultation's example, how often the draft's tests ran, the draft as the server has it now, the values typed.
+    const draftKey = draftId === null ? '' : `${userId}\0${companyId}\0${draftId}`
+    let shownHere: readonly string[] = []
+    let draftRead: { version: string; steps: string } | null = null
+    if (draftId !== null && deps.draft) {
+      shownHere = deps.shownPages?.(companyId, input.conversationId, host) ?? []
+      if (shownHere.length === 0) return said(DTW.notShownHere)
+      const ran = draftStarts.get(draftKey) ?? 0
+      if (ran >= DRAFT_TRIAL_STARTS_MAX) return said(DTW.tooMany(ran))
+      const got = await deps.draft(companyId, draftId)
+      if (got.kind !== 'ok') return said(got.kind === 'refused' ? draftRefusedWords(got) ?? (got.error ? DTW.refused(got.error) : W.failed) : W.offline)
+      if (got.value.steps.trim() === '') return said(DTW.noSteps)
+      // What a test types may reach the site in a read or a live search: only the test values the steps themselves name
+      // (the member's answers, written in SKILL.md), never a value the AI brings to a test.
+      const steps = got.value.steps.normalize('NFC')
+      if ((input.values ?? []).some(v => v.value.trim() === '' || !steps.includes(v.value.normalize('NFC').trim()))) return said(DTW.valuesNotInSteps)
+      draftRead = { version: got.value.version, steps: got.value.steps }
+    }
     const operator = deps.operator()
     if (!operator) return said(W.noOperator)
     // One tool set for the request's preview and work: only what the operator is told and how its answer is read.
@@ -846,18 +874,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (entry) { entry.phase = 'failed'; entry.inDoubt = null; entry.result = resultOf({ kind: 'stopped', why }, [], null) }
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, []))
       }
-      // [a draft] what this PC's window showed in this consultation's example, and how often the draft's tests ran: first.
-      const draftKey = draftId === null ? '' : `${userId}\0${companyId}\0${draftId}`
-      let shownHere: readonly string[] = []
-      if (draftId !== null) {
-        shownHere = deps.shownPages?.(companyId, input.conversationId, host) ?? []
-        if (shownHere.length === 0) return said(DTW.notShownHere)
-        const ran = draftStarts.get(draftKey) ?? 0
-        if (ran >= DRAFT_TRIAL_STARTS_MAX) return said(DTW.tooMany(ran))
-      }
-      // A test starts by itself (no press): while the member is using the window it waits, and never takes it from them —
-      // what they save meanwhile is theirs (the window is still theirs, in its own mode).
-      if (trial && win.memberBusy) {
+      // A draft's test starts by itself (no press): while the member is using the window it waits, and never takes it from
+      // them — what they save meanwhile is theirs (the window is still theirs, in its own mode).
+      if (draftId !== null && win.memberBusy) {
         const until = Date.now() + (deps.memberWaitMs ?? MEMBER_WAIT_MS)
         while (await win.memberBusy().catch(() => false)) {
           if (cut.signal.aborted || !current()) return stoppedBefore(whyNot())
@@ -884,22 +903,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // [a draft] its version and steps as the server has them now; the server builds the frames from the draft's own
       // declaration and seals its steps, and names the pages its author showed (the only ones the window goes to).
       let draftLocal: BrowserSkillStepsText | null = null
-      if (draftId !== null && deps.draft) {
-        const got = await deps.draft(companyId, draftId)
-        if (got.kind !== 'ok') return said(got.kind === 'refused' && got.error ? DTW.refused(got.error) : W.failed)
-        if (got.value.steps.trim() === '') return said(DTW.noSteps)
-        // What a test types may reach the site in a read or a live search: only the test values the steps themselves name
-        // (the member's answers, written in SKILL.md), never a value the AI brings to a test.
-        const steps = got.value.steps.normalize('NFC')
-        if ((input.values ?? []).some(v => v.value.trim() === '' || !steps.includes(v.value.normalize('NFC').trim()))) return said(DTW.valuesNotInSteps)
+      let draftRunPages: { listed: readonly string[]; shown: readonly string[] } | null = null
+      if (draftId !== null && draftRead !== null) {
+        const got = { value: draftRead }
         const started = await deps.api.frameStart(companyId, { draft: { id: draftId, version: got.value.version }, ...conversation, trial: 1 })
-        if (started.kind !== 'ok') return said(refusedWords(started, now()))
+        if (started.kind !== 'ok') return said((started.kind === 'refused' ? draftRefusedWords(started) : null) ?? refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
         // Only exactly what was asked: a run under test of this draft at this version, on this site, with its pages.
         const pages = frameRun?.pages
         if (!frameRun || frameRun.host !== host || frameRun.trial !== true || frameRun.draft?.id !== draftId || frameRun.draft.version !== got.value.version
           || !Array.isArray(pages) || pages.length === 0 || !pages.every(p => typeof p === 'string' && p.startsWith('/'))) return said(W.failed)
-        draftPages.set(frameRun.runId, { listed: [...pages], shown: [...shownHere] })
+        draftRunPages = { listed: [...pages], shown: [...shownHere] }
         draftRunKey.set(frameRun.runId, draftKey)
         draftLocal = browserSkillStepsText([{ name: 'SKILL.md', text: got.value.steps }])
       }
@@ -948,7 +962,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps,
-          adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
+          adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null, draftPages: draftRunPages,
           cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
         })
         if (previewed.kind === 'refused') return said(previewed.words)
@@ -1207,7 +1221,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       const worked = await runOperator({
-        trial,
+        trial, draftPages: draftRunPages,
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
@@ -1220,7 +1234,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const ended: BrowserTrialStop | null = tried.reached ? null : trialStopOf(worked, writer.gaveUp())
         // No write found after a page was kept from the operator: said as that page (never "fix the steps" for it).
         const kept = ended === 'no-write' ? win.pageRefused?.() ?? null : null
-        const stop: BrowserTrialStop | null = kept === 'login' ? 'need-login' : kept === 'not-shown' ? 'page-not-shown' : ended
+        const stop: BrowserTrialStop | null = kept === null ? ended : kept === 'login' ? 'need-login' : offStop(kept)
         if (stop) trialStop = stop
         // The window lost its hold on the page (a write may have left on its own): unknown, whatever the server judged —
         // the card never says nothing was sent then (Codex review).
@@ -1230,7 +1244,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         e.readAt = new Date(now()).toISOString()
         e.phase = 'finished'
         e.result = { outcome: 'stopped', headline: e.card.headline, done: [], notDone: tried.line ? [tried.line] : [], unknown: [], byHand: [], confirm: null }
-        return said(TW.forAi[seen.outcome])
+        // A draft's: why it stopped and whether the steps are to blame (they are corrected only when they were wrong).
+        const next = draftId !== null ? workTrialNext(seen) : null
+        return said(next ? `${TW.forAi[seen.outcome]}${DRAFT_TRIAL_NEXT_FOR_AI[next.kind]}` : TW.forAi[seen.outcome])
       }
       const held = writer.records()
       /**
@@ -1321,7 +1337,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // An end lost to the network is kept and sent again until the run's own hour (agent-browser.md "Letting a domain go").
       if (frameRun) {
         const ending = frameRun
-        draftPages.delete(ending.runId)
         // A draft's test counts once it reached the window (one that never started does not use up a try).
         const key = draftRunKey.get(ending.runId)
         if (key !== undefined && draftEntered.has(ending.runId)) draftStarts.set(key, (draftStarts.get(key) ?? 0) + 1)
@@ -1332,7 +1347,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         void sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, async () => {
           const a = await deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined)
           // A server from before a stop was known refuses it: the run is still ended, its result then the server's own.
-          return a.kind === 'refused' && stopped === 'page-not-shown' ? deps.api.frameEnd(companyId, ending.runId) : a
+          return a.kind === 'refused' && stopped !== null && DRAFT_ONLY_STOPS.has(stopped) ? deps.api.frameEnd(companyId, ending.runId) : a
         })
       }
     }
@@ -1358,6 +1373,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   async function runOperator(o: {
     /** A run under test: the window gets no way to send (`BrowserWorkHooks.trial`). */
     trial?: boolean
+    /**
+     * A draft's 送らない試し: the pages the window may open (required: a draft's run without them never starts); null for
+     * every other run.
+     */
+    draftPages: { listed: readonly string[]; shown: readonly string[] } | null
     phase: 'preview' | 'work'
     userId: string
     companyId: string
@@ -1435,7 +1455,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         holdWrite: writer ? (held: Parameters<FrameWriter['hold']>[0]) => writer.hold(held) : async () => ({ kind: 'fail' as const }),
         neverRead: o.neverReadFits,
         // A draft's 送らない試し: the window's page goes only to the pages its author showed (preview and work alike).
-        ...((p) => (p ? { pages: p } : {}))(o.frameRunId ? draftPages.get(o.frameRunId) : undefined),
+        ...(o.draftPages ? { pages: o.draftPages } : {}),
         // The window's DevTools connection went while a write was held: nothing more is sent. Unknown only when a page's
         // original may have gone out on its own (not parked yet); otherwise a held write not sent is not sent, one on its
         // way keeps its own result (agent-browser.md "Writes within frames, in the app").
@@ -1449,10 +1469,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const memberBusy = hooks.trial && o.win.memberBusy ? await o.win.memberBusy().catch(() => false) : false
         // A draft's first page kept away (the site sent it to its sign-in page, or elsewhere): said as it is, never "fix".
         const off = o.win.pageOff?.() ?? null
-        if (off === 'not-shown') return { kind: 'end', reason, end: { kind: 'stopped', why: 'page-not-shown' } }
+        if (off !== null && off !== 'login') return { kind: 'end', reason, end: { kind: 'stopped', why: offStop(off) } }
         return { kind: 'end', reason, end: { kind: 'stopped', why: o.win.signingIn?.() || off === 'login' ? 'need-login' : memberBusy ? 'context-changed' : 'blocked' } }
       }
-      if (o.frameRunId && draftPages.has(o.frameRunId)) draftEntered.add(o.frameRunId)
+      if (o.frameRunId && o.draftPages) draftEntered.add(o.frameRunId)
       if (o.onEntered) await o.onEntered().catch(() => {})
       const got = await operate({
         phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),

@@ -941,7 +941,7 @@ export function workWriteLogStep(input: { after: number; frame: number | null; m
 export const WORK_STOP_REASONS = [
   'not-found', 'need-login', 'need-person', 'blocked', 'refused', 'not-approved', 'network', 'stop-button', 'ai-stopped', 'timeout',
   'rounds', 'window-closed', 'context-changed', 'operator', 'server-refused', 'earlier-done', 'earlier-unknown', 'read-back',
-  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'page-not-shown',
+  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'page-not-shown', 'other-site', 'site-worker',
 ] as const
 export type WorkStopReason = typeof WORK_STOP_REASONS[number]
 
@@ -1025,7 +1025,9 @@ export const BROWSER_WORK_WORDS = {
     'steps-too-large': '始めませんでした：Skill の手順（SKILL.md と site-notes.md）が長すぎて、全部を係の AI に渡せません。サイトには何も書いていません。管理者に手順を短くしてもらってください。',
     'steps-missing': '始めませんでした：この PC に Skill の手順（SKILL.md・site-notes.md）がありません（その部署のフォルダをダウンロードしていないなど）。サイトには何も書いていません。',
     'steps-changed': '始めませんでした：この PC の Skill の手順が、会社で承認された版と違います（同期していない、手元で直したなど）。サイトには何も書いていません。同期してから、もう一度頼んでください。',
-    'page-not-shown': '止まりました：手順が、ユーザーが見本で開いていないページへ進もうとしたので、窓がそこへ行かずに止めました。手順は直さず、そのページもふくめて、もう一度やって見せてもらうかをユーザーに聞いてください。',
+    'page-not-shown': '止まりました：見本で開いていないページへ進もうとしたので、窓がそこへ行かずに止めました。',
+    'other-site': '止まりました：見本のサイトの外へ移ろうとしたので、窓がそこへ行かずに止めました。',
+    'site-worker': '始めませんでした：このサイトは、ページが裏で自分から送り直す仕組み（Service Worker）を使っているため、送らない試しでも書き込みが後で送られるおそれがあります。',
   } satisfies Record<WorkStopReason, string>,
   stoppedFooter: 'ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   /**
@@ -1405,6 +1407,8 @@ const TRIAL_STOPPED_WHY: Readonly<Record<string, string>> = {
   'no-answer': '送る直前まで進みましたが、ACB のサーバーから答えが返ってきませんでした。',
   superseded: 'あとから始めた別の作業に、入れ替わりました。',
   'page-not-shown': '手順が、見本で開いていないページへ進もうとしました（窓はそこへ行っていません）。',
+  'other-site': '見本のサイトの外へ移ろうとしました（窓はそこへ行っていません）。',
+  'site-worker': 'このサイトは、ページが裏で自分から送り直す仕組みを使っているため、送らない試しをしませんでした。',
 }
 
 /**
@@ -1412,14 +1416,14 @@ const TRIAL_STOPPED_WHY: Readonly<Record<string, string>> = {
  * — the procedure itself must change (the AI can do it), `retry` — the same procedure again, `admin` — someone else's to
  * change, `answer` — an earlier write's question first, `login` / `account` — the site's sign-in first.
  */
-export type WorkTrialNextKind = 'fix' | 'retry' | 'admin' | 'answer' | 'login' | 'account' | 'show'
+export type WorkTrialNextKind = 'fix' | 'retry' | 'admin' | 'answer' | 'login' | 'account' | 'show' | 'untested'
 const TRIAL_NEXT_KIND: Readonly<Record<string, WorkTrialNextKind>> = {
   BROWSER_FRAME_MISMATCH: 'fix', BROWSER_FRAME_USED_UP: 'fix', BROWSER_PROMISE_BROKEN: 'fix', BROWSER_PROMISE_CHECK_MISSING: 'fix',
   BROWSER_PROMISE_REQUIRED: 'fix', 'no-write': 'fix',
   BROWSER_WRITE_IN_DOUBT: 'answer',
   BROWSER_TYPE_NOT_GRANTED: 'admin', BROWSER_NOT_ALLOWED: 'admin', BROWSER_AI_STOPPED: 'admin', BROWSER_SKILL_NOT_APPROVED: 'admin',
   BROWSER_DEVICE_NOT_REGISTERED: 'admin',
-  'need-login': 'login', 'other-account': 'account', 'page-not-shown': 'show',
+  'need-login': 'login', 'other-account': 'account', 'page-not-shown': 'show', 'other-site': 'show', 'site-worker': 'untested',
 }
 export const TRIAL_NEXT_WORDS: Readonly<Record<WorkTrialNextKind, string>> = {
   fix: 'AI に手順を直してもらってから、もう一度試してください。',
@@ -1429,6 +1433,22 @@ export const TRIAL_NEXT_WORDS: Readonly<Record<WorkTrialNextKind, string>> = {
   login: '開いた窓でサイトにログインしてから、もう一度試してください。',
   account: 'サイトに、いつもの人で入り直してから、もう一度試してください。',
   show: 'そのページもふくめて、もう一度やって見せてください。',
+  untested: 'このサイトでは送らない試しができません。本番の最初の1回は、送る前のカードで確かめてください。',
+}
+
+/**
+ * What the consultation AI does after a draft's 送らない試し that did not pass, by the next step (said after the outcome's
+ * words): the steps are corrected only when they were wrong (`fix`); every other reason is not the steps' fault.
+ */
+export const DRAFT_TRIAL_NEXT_FOR_AI: Readonly<Record<WorkTrialNextKind, string>> = {
+  fix: '理由：手順が違っていました。手順を直して save してから、もう一度試してください。',
+  retry: '理由：手順のせいではありません（時間切れ・入れ替わりなど）。手順は直さず、もう一度試してよいです。',
+  admin: '理由：会社の設定や許可の問題です。手順は直さず、試さずに offer してよいか、ユーザーに伝えてください。',
+  answer: '理由：前の書き込みの答えが要ります。手順は直さず、ユーザーにカードで答えてもらってから、もう一度試してください。',
+  login: '理由：サイトのログインが要りました。手順は直さず、ユーザーに窓でログインしてもらってから、もう一度試してください。',
+  account: '理由：サイトに別の人で入っていました。手順は直さず、ユーザーにいつもの人で入り直してもらってから、もう一度試してください。',
+  show: '理由：見本で開いていないページ（またはほかのサイト）へ進もうとしました。手順は直さず、そのページもふくめて、もう一度やって見せてもらうかをユーザーに聞いてください。',
+  untested: '理由：このサイトでは送らない試しができません。手順は直さず、試さずに offer して、本番の最初の1回は送る前のカードで確かめることをユーザーに伝えてください。',
 }
 
 /** The next step of a test that did not pass (null: it passed). An unknown reason is retried (never a guess that it must be fixed). */

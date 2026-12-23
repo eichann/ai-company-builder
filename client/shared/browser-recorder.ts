@@ -64,7 +64,7 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
   const answerValues = new Map<string, BrowserRecordedSource>()
   /**
    * The exact addresses of the pages shown (memory only: never in the content sent, never logged) — what a draft's test of
-   * this example may open (`browserTrialPageAllowed`). At most 50, each once.
+   * this example may open (`browserTrialPageAllowed`). The newest 50, each once (a page shown again moves to the end).
    */
   const shownAddresses: string[] = []
   let nextId = 1
@@ -192,7 +192,12 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
         switch (o.kind) {
           case 'page': {
             const address = browserAddressPattern(o.url, domain)
-            if (address !== null && shownAddresses.length < 50 && !shownAddresses.includes(o.url)) shownAddresses.push(o.url)
+            if (address !== null) {
+              const at = shownAddresses.indexOf(o.url)
+              if (at !== -1) shownAddresses.splice(at, 1)
+              shownAddresses.push(o.url)
+              if (shownAddresses.length > 50) shownAddresses.shift()
+            }
             const last = steps[steps.length - 1]
             if (address !== null && !(last && last.kind === 'page' && last.address === address)) push({ kind: 'page', address })
             return

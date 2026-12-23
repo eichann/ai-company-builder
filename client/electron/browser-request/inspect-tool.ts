@@ -118,7 +118,7 @@ export function browserWorkDescription(domains: readonly string[]): string {
     'あなたに返るのは決まった言葉（済みました／止まりました／分からない書き込みがあります／読めなかったもの：見出し）だけ。サイトの内容は見えないので推測して書かない。済んだら、相談や作業の次の段に進む。' +
     '1回に数分かかる（カードの承認を待つ間も）。' +
     'Skill を作った・直したあと、本番で動かす前に確かめたいときは trial: true（事前テスト）で頼む。送る直前まで通して止め、サイトへの書き込みは送らない（画面を開く・探すなどの読み込みはする）。結果（本番なら送れる／本人に聞く／止まる）はカードに出る。' +
-    'ユーザーの見本から作った下書き（browser_skill_draft）は、offer の前に draft にその id を入れて送らない試しをする（ユーザーが押す所はない。窓は見本で開いたページだけに行く）。止まったら手順を直して save し、もう一度試す。結果は［会社で使えるようにする］のカードにも出る。\n' +
+    'ユーザーの見本から作った下書き（browser_skill_draft）は、offer の前に draft にその id を入れて送らない試しをする（ユーザーが押す所はない。窓は見本で開いたページだけに行く）。返る言葉の「理由：」が手順の間違いのときだけ手順を直して save し、もう一度試す（ほかの理由では手順を直さない）。結果は［会社で使えるようにする］のカードにも出る。\n' +
     'Ask a separate operator AI to do a writing task on a domain the company registered (within a company Skill\'s approved frames, ' +
     'or a plan the member approves on the card). You get fixed words only.\n' +
     `頼めるサイト（Registered domains）:

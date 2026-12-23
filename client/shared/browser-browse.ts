@@ -19,6 +19,7 @@ import type { BrowserCard } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import { trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
+import type { BrowserTrialPageOff } from './browser-operation'
 
 /** The chat AI's one generic tool (`mcp__acb_browser__browser_browse`). */
 export const BROWSER_BROWSE_TOOL = 'browser_browse'
@@ -392,9 +393,9 @@ export interface BrowserBrowseSurface {
    * A draft's 送らない試し (`BrowserWorkHooks.pages`): why the window's page is away from the author's pages now — a page it
    * kept the window from (a navigation or redirect), or the page's own address change (history, hash) — else null.
    */
-  pageOff?(): 'login' | 'not-shown' | null
+  pageOff?(): BrowserTrialPageOff | null
   /** A draft's test: a page the operator's ［go］ or ［back］ was kept from in this run (told when it ends without a write). */
-  pageRefused?(): 'login' | 'not-shown' | null
+  pageRefused?(): BrowserTrialPageOff | null
   /** The member is using the window (typed or clicked in the last moments, or a form holds text not sent): not taken now. */
   memberBusy?(): Promise<boolean>
   closed(): boolean
