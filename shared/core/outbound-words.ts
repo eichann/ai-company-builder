@@ -25,7 +25,7 @@ interface ChannelWords {
   bodyGoneAfterSent: string
   /** Where the AI is told the member looks when the result is unknown. */
   aiWhereToCheck: string
-  /** The confirm step's last line before it leaves. */
+  /** The line right above the send button. */
   confirm: string
 }
 
@@ -81,7 +81,7 @@ export function mailToAiText(m: { channel: OutboundChannel; state: OutboundMailS
   const who = mine ? 'The member' : `Another member of the company (from ${m.from}), not this member,`
   switch (m.state) {
     case 'draft':
-      return `${head} It is NOT sent: only the member sends it, from the card (「確かめて送る」). Never say it was sent. ${how === 'shown' ? 'Change it only if the member asks (mail_draft_update with this version as expectedVersion).' : 'To change it, call mail_draft_update with this version as expectedVersion.'}`
+      return `${head} It is NOT sent: only the member sends it, from the card (「この内容で送る」). Never say it was sent. ${how === 'shown' ? 'Change it only if the member asks (mail_draft_update with this version as expectedVersion).' : 'To change it, call mail_draft_update with this version as expectedVersion.'}`
     case 'sent':
       return `${head} ${who} sent this ${w.aiWhat} earlier.${mine ? '' : ' Never say this member sent it.'}`
     case 'unknown':

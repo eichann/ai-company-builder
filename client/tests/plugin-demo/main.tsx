@@ -586,18 +586,14 @@ async function askInChat(q: string) {
   input?.focus()
   input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))
 }
-/** Press a button of the core's mail card in its dialog: 送る = ［確かめて送る］ then ［この内容で送る］ (the real confirmation). */
+/** Press a button of the core's mail card in its dialog: 送る = ［この内容で送る］ (the real card). */
 async function pressSheet(label: string): Promise<boolean> {
   const button = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent?.trim() === text && !b.disabled)
   if (label === 'やめる') { document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="閉じる"]')?.click(); return true }
   if (label === 'この下書きを捨てる') { const b = button('捨てる'); b?.click(); return !!b }
-  const first = button('確かめて送る')
-  if (!first) return false
-  first.click()
-  await until(() => !!button('この内容で送る'), 3000)
-  const second = button('この内容で送る')
-  second?.click()
-  return !!second
+  const send = button('この内容で送る')
+  send?.click()
+  return !!send
 }
 
 /** The steps whose recorded AI output was applied (each once), and what went wrong when it could not be. */

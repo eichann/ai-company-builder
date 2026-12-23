@@ -488,7 +488,7 @@ describe('outbound mail', () => {
     const now = (await person('m-sato', 'GET', `/outbound/${draft.id}`)).body.data.draft
     const r = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
     expect([r.status, r.body.code]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE'])
-    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。')
+    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。')
     expect(sentCount()).toBe(0)
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
   })

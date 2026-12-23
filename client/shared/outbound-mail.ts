@@ -15,7 +15,7 @@ import { incomingMessageOf } from './threads'
  * main adds the draft to the reply as a data part; it is stored with the
  * message (`mailDrafts`). The card is drawn by the app — the AI's text appears
  * only inside the draft's fields — and its buttons are the person's own,
- * through IPC with the member's session: edit (a new version), 「確かめて送る」
+ * through IPC with the member's session: edit (a new version), 「この内容で送る」
  * (sends the hash of the version shown), 送られていた／送られていなかった, 捨てる.
  * No jargon on the card (no ハッシュ / OAuth).
  */
@@ -38,7 +38,6 @@ export const MAIL_WORDS = {
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
   /** A colleague's Slack reply the member may read: never 「あなたとして」. */
   slackWhereOthers: '元の Slack のスレッドへの、ほかの人の返事です。',
-  sendButton: '確かめて送る',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
   sendNow: '送る',
   replyBoxLabel: '返事（ここで直せます。送るのは、この文です）',
@@ -61,6 +60,7 @@ export const MAIL_WORDS = {
   replyBoxNoUndo: '送った返事は取り消せません。',
   replyBoxChangedKept: '下書きがほかの所（AI など）で変わりました。箱には、あなたが直した文を残しています。このまま［送る］と、箱の文で送ります。',
   confirmTitle: '送る前に、もう一度確かめてください',
+  /** The one press that sends: on the card, which shows everything that goes; the reply box's confirm step has it too. */
   confirmSend: 'この内容で送る',
   firstTime: 'この宛先に送るのは初めてです',
   links: (n: number) => `本文にリンクが ${n} つあります`,
@@ -304,7 +304,7 @@ export interface MailReplyInput { body: string; toRefs?: string[]; subject?: str
 /** A 来た連絡's id as main lets it leave (the record id rule of shared/core/records.ts, for `interaction` only). */
 export const INTERACTION_ID_RE = /^interaction-[0-9a-z]{6,32}$/
 
-/** 「返事を待つ」 ticked at 確かめて送る: the day to notice silence (`YYYY-MM-DD`; the server checks the range). */
+/** 「返事を待つ」 ticked on the card at the send: the day to notice silence (`YYYY-MM-DD`; the server checks the range). */
 export interface MailAwaitReply { until: string }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -357,7 +357,7 @@ export function isContentHash(v: unknown): v is string {
 }
 
 /**
- * A mail draft with 「確かめて送る」. The app's card kind (app-card.ts). Mirrorable (とまり's 「頼んだこと」, stage 2c, owner
+ * A mail draft with 「この内容で送る」. The app's card kind (app-card.ts). Mirrorable (とまり's 「頼んだこと」, stage 2c, owner
  * 2026-12-04 夜): the server's record is the one state — drawn outside its consultation the card reads the draft now
  * (`appCardMirroredElement`), a refusal reads it again; a send is claimed once in one transaction with the hash shown
  * (outbound-mail.md "Sending"; server/tests/integration/outbound-mail.test.ts 「two people pressing 「確かめて送る」 at the

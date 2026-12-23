@@ -146,7 +146,7 @@ const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止�
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
 /** The sources named when a recipient cannot be checked: the calendar and each connector that can provide contacts. */
 const unverifiableText = (contactSources: string[]) =>
-  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。`
+  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。`
 const recipientGoneText = (contactSources: string[]) =>
   `宛先の中に、もう出どころ（${['カレンダーの参加者', ...contactSources.map(s => `${s} の連絡先`)].join('・')}など）にない人がいます。宛先を直してから、もう一度確かめてください。`
 
