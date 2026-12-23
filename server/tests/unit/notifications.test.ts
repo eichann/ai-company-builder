@@ -864,10 +864,10 @@ actions:
     if (!parsed.ok) throw new Error(parsed.errors.join())
     source.forCompany('a').records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'plugin', commitSha: null, createdAt: TS })
     const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice' } })).record
-    const ask = (assignee: string) => {
+    const ask = (assignee: string, folder: string | null = null) => {
       const a = writer.create('a', {
-        type: 'approval', title: '取引の更新', folder: null, links: { bundle: [d.id] },
-        fields: { requested_by: 'u-alice', assignee, operation: 'sample.update_deal', payload_hash: 'sha256:aa', payload_version: 1 },
+        type: 'approval', title: '取引の更新', folder, links: { bundle: [d.id] },
+        fields: { requested_by: folder ? assignee : 'u-alice', assignee, operation: 'sample.update_deal', payload_hash: 'sha256:aa', payload_version: 1 },
         actor: { id: 'u-alice', kind: 'ai', source: 'claude-code' },
       })
       if (!a.ok) throw new Error(a.reason)
@@ -897,5 +897,13 @@ actions:
     expect(ofKind('u-alice', 'ai_started').find(n => n.version === 4)).toMatchObject({ text: 'AI が「みなと商事」に反映しました。ほかの変更は、あなたの確かめを待っています' })
     // A later turn's request is never the earlier, ended turn's.
     expect(ofKind('u-alice', 'ai_started').find(n => n.version === 2)).not.toMatchObject({ text: expect.stringContaining('待っています') })
+    // A request she may not read is neither counted nor named.
+    nowMs += 60_000
+    closeAccounting('u-alice')
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 6 }))
+    ask('u-carol', '経理')
+    const hidden = ofKind('u-alice', 'ai_started').find(n => n.version === 7)!
+    expect(hidden.text).toBe('AI が「みなと商事」の「商談のあとを反映する」を始めました')
+    expect(hidden.aiWaiting).toBeUndefined()
   })
 })
