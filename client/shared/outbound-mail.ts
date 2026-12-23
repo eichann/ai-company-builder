@@ -111,6 +111,8 @@ export const MAIL_WORDS = {
   discard: '捨てる',
   edit: '直す',
   save: '保存する',
+  /** Above the send button: what the AI did not know, and may have guessed. */
+  unconfirmed: '確かめられなかったこと',
   consent: 'メールを送る許可',
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
   byAi: 'AI が下書き',

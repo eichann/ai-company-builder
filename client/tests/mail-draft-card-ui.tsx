@@ -35,7 +35,7 @@ const draft: OutboundMailView = {
   lastChangedBy: 'ai', updatedAt: '2026-11-05T06:50:00Z',
   // A draft made before the AI marked drafts: 「返事を待つ」 is offered, unticked.
   awaitReply: { expected: false, defaultUntil: '2099-01-07', chosenUntil: null },
-  // What the AI looked up before writing it (「返事の下調べ」): the card's one line.
+  // What the AI looked up before writing it (「返事の下調べ」): the card's one line. `?guessed=1`: three things not confirmed.
   basis: {
     lookedUp: true,
     sources: [
@@ -43,7 +43,7 @@ const draft: OutboundMailView = {
       { id: 'task-0b0b0b0b', kind: 'task', title: '資料を送る' },
       { id: 'task-0c0c0c0c', kind: 'task', title: '見積書を作る' },
     ],
-    unconfirmed: ['次回の日程（まだ決まっていない）'],
+    unconfirmed: new URLSearchParams(location.search).get('guessed') === '1' ? ['次回の日程（まだ決まっていない）', '先方の部署名（「人事部」は推測）', '資料の版が最新か'] : ['次回の日程（まだ決まっていない）'],
     leftOut: ['値引きの上限（社内の決まり）'],
   },
 }

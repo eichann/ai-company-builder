@@ -11,7 +11,7 @@ import { aiTurnRouteAllowed, matchAiRoute } from '../../shared/core/ai-turn-rout
 import { DEFAULT_FEATURES } from '../../shared/core/features'
 import { REPLY_CONTEXT_TOOL, MAIL_ACTION_TOOLS } from '../electron/records/tools'
 import { readMailDraft } from '../shared/outbound-mail'
-import { basisLine, basisNeedsCare } from '../../shared/core/reply-context'
+import { basisLine, basisNeedsCare, unconfirmedWrittenFirst } from '../../shared/core/reply-context'
 
 const DRAFTS = ['mail_draft_create', 'mail_draft_update']
 const idFor = (step: { recordId: RegExp }) => ['interaction', 'reply_request', 'task', 'meeting'].map(t => `${t}-abcdef12`).find(id => step.recordId.test(id))!
@@ -73,4 +73,10 @@ test('カードの一行は、サーバーが言った調べたことだけか�
   assert.match(basisLine(none), /調べずに書きました/)
   assert.equal(basisNeedsCare(none), true)
   assert.equal(basisNeedsCare({ ...none, lookedUp: true }), false)
+})
+
+test('確かめられなかったこと: what shares a word with the mail or a file name first, the rest after it, none left out', () => {
+  const lines = ['先方の部署名', '参加の人数', 'ＰＤＦの版', '予算を確認できず']
+  assert.deepEqual(unconfirmedWrittenFirst(lines, '人数は30名の見込みです。ご確認ください。\n提案書.pdf'), ['参加の人数', 'ＰＤＦの版', '先方の部署名', '予算を確認できず'])
+  assert.deepEqual(unconfirmedWrittenFirst(lines, '人事部 ご担当者様'), lines)
 })
