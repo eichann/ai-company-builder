@@ -31,6 +31,9 @@ import { createPluginFileServer } from '../../electron/features/plugins/protocol
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
 import { pluginFingerprintV2Listing } from '../../../shared/core/plugin-fingerprint'
 
+// A window wholly behind another one draws no frame on macOS, and this one opens on a machine somebody is using.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+
 const dir = process.env.FRAME_LEAK_DIR!
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const cfg = JSON.parse(process.env.FRAME_LEAK_CONFIG!) as Config

@@ -139,11 +139,12 @@ export interface MeetingBundleQuestion {
    */
   group: { key: string; label: string }
   /**
-   * 「『…』の会議ですか？」: the one open まとまり (readable by the member) of the meeting's 相手 — the
-   * outside participants' company found by 名寄せ. Null: none, or two or more (the plain question).
+   * 「『…』の会議ですか？」: the one likeliest open まとまり the member reads — with the outside participants' company
+   * (名寄せ), or named (it or its 相手) by the meeting's title; the member's own first (`others`: another is as near).
+   * Null: none, several as likely, or only ones the title names while the 相手 (known, or the company the title names) is someone else.
    * Never linked until the person says はい (the same `…/bundle` as choosing by hand).
    */
-  suggested: { id: string; title: string; typeLabel: string } | null
+  suggested: { id: string; title: string; typeLabel: string; others?: true } | null
 }
 
 /** `GET /api/companies/:id/me/minutes/item/:recordId/bundle-question` — one meeting's question, for its card. */
@@ -157,6 +158,8 @@ export interface MeetingBundleQuestionState {
   noBundle: boolean
   /** As `MeetingBundleQuestion.suggested` (only while a まとまり may be chosen). */
   suggested: MeetingBundleQuestion['suggested']
+  /** The likely ones by the same judgement, the likeliest first (at most 5): the chooser shows them before anything is typed. */
+  likely: Array<{ id: string; title: string; typeLabel: string }>
 }
 
 /** `POST …/minutes/item/:recordId/no-bundle { expectedVersion? }` — 「まとまりはない（社内の会議など）」. */

@@ -108,8 +108,7 @@ describe('「管理者に頼む」 from the browser 準備の1枚', () => {
     // The owner asking about their own missing part (the company off) is not sent to themselves. Their PC is registered and
     // usable first (since D5 no role passes without one: without it, the PC would be the missing part, the owner's own).
     const ownerPc = await call('ba-owner', 'POST', `${BASE}/browser-devices`, { label: 'owner の Mac' }, OWNER_PC)
-    expect(ownerPc.status).toBe(201)
-    expect((await call('ba-owner', 'POST', `${BASE}/browser-devices/${ownerPc.json.data.id}/enable`)).status).toBe(200)
+    expect([ownerPc.status, ownerPc.json.data.state]).toEqual([201, 'enabled'])
     expect((await call('ba-owner', 'PUT', `${BASE}/agent-browser`, { mode: 'off', sites: [{ host: HOST, level: 'write', assetHosts: [] }] })).status).toBe(200)
     const before = askRows().length
     const own = await call('ba-owner', 'POST', `${BASE}/browser-readiness/ask`, { host: HOST }, OWNER_PC)

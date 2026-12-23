@@ -311,6 +311,19 @@ describe('discovery', () => {
     } finally {
       db.prepare("DELETE FROM record_types WHERE company_id = ? AND name = 'customer' AND version = ?").run(CO, latest.version + 1)
     }
+    // A free-mail domain says nothing about a company, whatever a 顧客's record says.
+    const row = db.prepare("SELECT title FROM records WHERE company_id = ? AND id = ?").get(CO, salesId) as Json
+    const custFields = (db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, customer) as Json).fields as string
+    db.prepare("UPDATE record_state SET fields = json_set(fields, '$.domain', 'gmail.com') WHERE company_id = ? AND record_id = ?").run(CO, customer)
+    db.prepare("UPDATE records SET title = '定例' WHERE company_id = ? AND id = ?").run(CO, salesId)
+    db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'counterpart'").run(CO, salesId)
+    google.changeEvent(GOOGLE_SEED.salesEvent, { addAttendee: 'someone@gmail.com' })
+    try { expect((await textOf('mn-sato', salesId)).body.data.candidates).toEqual([]) } finally {
+      google.changeEvent(GOOGLE_SEED.salesEvent, { removeAttendee: 'someone@gmail.com' })
+      db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(custFields, CO, customer)
+      db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(row.title, CO, salesId)
+      db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'counterpart', 0, ?)").run(CO, salesId, customer)
+    }
     // Newer 顧客 of the same domain that only someone else reads never push the readable one's 案件 out (cut after the read
     // check: records.md "No leaks"; Codex review 2026-12-14).
     const cust = db.prepare("SELECT r.id, r.type_version, s.fields FROM records r JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id WHERE r.company_id = ? AND r.type = 'customer' LIMIT 1").get(CO) as { id: string; type_version: number; fields: string }
@@ -872,6 +885,102 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     expect(hidden.text).not.toContain('研修導入（株式会社サンプル）')
     expect((await questions('mn-sato')).questions.find(q => q.recordId === salesId)?.suggested).toBeNull()
     db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, deal)
+    db.prepare("UPDATE record_state SET state = 'open' WHERE company_id = ? AND record_id = ?").run(CO, other)
+    // Two as likely: both are offered first in the chooser; the member's own one is the guess.
+    const asked = async () => (await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data as Json
+    const ids = (q: Json) => q.likely.map((x: Json) => x.id).sort()
+    const setOwner = (id: string, owner: string | null) => db.prepare("UPDATE record_state SET fields = json_set(fields, '$.owner', ?) WHERE company_id = ? AND record_id = ?").run(owner, CO, id)
+    const both = await asked()
+    expect([both.suggested, ids(both)]).toEqual([null, [deal, other].sort()])
+    setOwner(other, 'mn-sato')
+    expect((await asked()).suggested).toMatchObject({ id: other, others: true })
+    setOwner(other, null)
+    // The participants' company was not found by address: the meeting's title says the 相手's name.
+    const customer = linkOf(salesId, 'counterpart') as string
+    db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'counterpart'").run(CO, salesId)
+    try {
+      expect(ids(await asked())).toEqual([deal, other].sort())
+      // A まとまり, then the 相手 itself, the member does not read: neither is offered nor lends its name.
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('mn-tanaka', CO, other)
+      const one = await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)
+      expect([one.body.data.suggested.id, ids(one.body.data)]).toEqual([deal, [deal]])
+      expect(one.text).not.toContain(other)
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('mn-tanaka', CO, customer)
+      expect(await asked()).toMatchObject({ suggested: null, likely: [] })
+    } finally {
+      db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id IN (?, ?)').run(CO, other, customer)
+      db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'counterpart', 0, ?)").run(CO, salesId, customer)
+    }
+    // Another company's 案件, named by the meeting's title.
+    const titleIs = (t: string) => db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(t, CO, salesId)
+    const kept = db.prepare('SELECT title FROM records WHERE company_id = ? AND id = ?').get(CO, salesId) as { title: string }
+    const make = (type: string, title: string, links: Json[]) => {
+      const id = `${type}-mnnear${title.length}00000`
+      db.prepare('INSERT INTO records (company_id, id, type, type_version, scope_id, path, folder, personal_owner, title, summary, created_at, updated_at, removed_at) SELECT company_id, ?, type, type_version, NULL, NULL, folder, NULL, ?, ?, created_at, updated_at, NULL FROM records WHERE company_id = ? AND id = ?')
+        .run(id, title, '', CO, type === 'deal' ? deal : customer)
+      db.prepare("INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, '{}', 1, ?)").run(CO, id, type === 'deal' ? 'open' : 'active', ts())
+      for (const target of links) db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'customer', 0, ?)").run(CO, id, target)
+      return id
+    }
+    const ntt = make('customer', 'NTT株式会社', [])
+    const nttDeal = make('deal', 'NTT 基盤の更改', [ntt])
+    try {
+      // The 相手 is known (サンプル): what the title names stays in the list, after them, and is no guess — not even its owner's.
+      titleIs('NTT 基盤の更改')
+      setOwner(nttDeal, 'mn-sato')
+      const against = await asked()
+      expect([against.suggested, against.likely.map((x: Json) => x.id).at(-1), against.likely.length]).toEqual([null, nttDeal, 3])
+      setOwner(deal, 'mn-sato')
+      expect((await asked()).suggested).toMatchObject({ id: deal, others: true })
+      setOwner(deal, null)
+      for (const d of [deal, other]) db.prepare("UPDATE record_state SET state = 'lost' WHERE company_id = ? AND record_id = ?").run(CO, d)
+      expect(await asked()).toMatchObject({ suggested: null, likely: [{ id: nttDeal }] })
+      expect((await textOf('mn-sato', salesId)).body.data.candidates).toEqual([])
+      // Nobody known: the title is enough; a longer company's name is not this one's.
+      db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'counterpart'").run(CO, salesId)
+      titleIs('NTT様 定例')
+      expect((await asked()).suggested.id).toBe(nttDeal)
+      titleIs('NTTデータ 定例')
+      expect(await asked()).toMatchObject({ suggested: null, likely: [] })
+      // The title names a company: another one's 案件 whose name it also says is no guess, whether the named company has one…
+      const training = make('deal', '研修', [ntt])
+      const support = make('deal', '導入支援', [customer])
+      titleIs('サンプル 研修のご相談')
+      expect(await asked()).toMatchObject({ suggested: { id: support }, likely: [{ id: support }, { id: training }] })
+      // …or none open.
+      db.prepare("UPDATE record_state SET state = 'lost' WHERE company_id = ? AND record_id = ?").run(CO, support)
+      expect(await asked()).toMatchObject({ suggested: null, likely: [{ id: training }] })
+      expect((await textOf('mn-sato', salesId)).body.data.candidates).toEqual([])
+      // It names nobody: the 案件's own name is enough.
+      titleIs('研修のご相談')
+      expect((await asked()).suggested.id).toBe(training)
+      db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'counterpart', 0, ?)").run(CO, salesId, customer)
+    } finally {
+      db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(kept.title, CO, salesId)
+      for (const d of [deal, other]) db.prepare("UPDATE record_state SET state = 'open' WHERE company_id = ? AND record_id = ?").run(CO, d)
+      for (const id of [nttDeal, 'deal-mnnear200000', 'deal-mnnear400000', ntt]) {
+        for (const [table, col] of [['record_links', 'source_id'], ['record_state', 'record_id'], ['records', 'id']]) db.prepare(`DELETE FROM ${table} WHERE company_id = ? AND ${col} = ?`).run(CO, id)
+      }
+    }
+    // However many are open, they are read together: no read per まとまり.
+    const reads = async () => { const spy = vi.spyOn(db, 'prepare'); try { await asked(); return spy.mock.calls.length } finally { spy.mockRestore() } }
+    const few = await reads()
+    const many = Array.from({ length: 30 }, (_, i) => make('deal', `${'別'.repeat(i + 1)}の件`, []))
+    try { expect(await reads()).toBe(few) } finally {
+      for (const id of many) for (const [table, col] of [['record_state', 'record_id'], ['records', 'id']]) db.prepare(`DELETE FROM ${table} WHERE company_id = ? AND ${col} = ?`).run(CO, id)
+    }
+    // プロジェクト switched off: the core's kind is neither the guess nor in the list.
+    const project = services.recordEngine.create({ companyId: CO, userId: 'mn-sato', role: 'member' }, { kind: 'human' }, { type: 'project', title: '研修導入のご相談', personal: true })
+    expect(project.ok, JSON.stringify(project)).toBe(true)
+    const projectId = (db.prepare("SELECT id FROM records WHERE company_id = ? AND type = 'project'").get(CO) as Json).id as string
+    expect(ids(await asked())).toContain(projectId)
+    const projects = (on: boolean) => services.features.set({ companyId: CO, userId: 'mn-owner', role: 'owner' }, { feature: 'projects', on })
+    expect(projects(false).ok).toBe(true)
+    try { expect(ids(await asked())).toEqual([deal, other].sort()) } finally {
+      projects(true)
+      db.prepare("UPDATE record_state SET state = 'done' WHERE company_id = ? AND record_id = ?").run(CO, projectId)
+    }
+    expect(linkOf(salesId, 'bundle')).toBeNull()
     // はい: the same link as choosing by hand; the meeting stays read (no AI run of its own).
     expect((await call('mn-sato', 'POST', `${C()}/me/minutes/item/${salesId}/bundle`, { bundleId: deal })).status).toBe(200)
     expect(linkOf(salesId, 'bundle')).toBe(deal)

@@ -72,7 +72,7 @@ export function createOperationApprovals(
         const policy = createPolicy(plugin, operation, op)
         if (policy === 'off') return operationOff()
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
-        const unmet = checks.unmetRules(member.companyId, plugin, newRecordWrite(plugin, op, given, actor))
+        const unmet = checks.unmetRules(member.companyId, plugin, newRecordWrite(plugin, op, given, actor, true))
         if (unmet) return unmet
         const precheck = precheckFor(member, actor, plugin, op.who, null, place, () => true, { creates: op.object })
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
@@ -143,6 +143,7 @@ export function createOperationApprovals(
         // After what the outside holds was brought in: a field filled there is not missing.
         const unmet = checks.unmetRules(member.companyId, plugin, {
           object: op.object, recordId, asked, written: translated.properties, by: actor, gives: f => effectiveFieldPolicy(plugin, plugin.mapping, operation, f) !== 'off',
+          okAtApproval: true,
         })
         if (unmet) return unmet
         const now = valuesOf(member.companyId, recordId)
@@ -179,7 +180,7 @@ export function createOperationApprovals(
      */
     async executeApproved(
       approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null },
-      payload: PluginApprovalPayload, reason: string, approverNow: () => boolean = () => true,
+      payload: PluginApprovalPayload, reason: string, approverNow: () => boolean = () => true, approvedOnBehalfOf: string | null = null,
     ): Promise<Outcome<OperationView>> {
       // The approver lost the right while something was awaited: nothing sent, the request stays pending (no operation).
       const approverGone = () => refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
@@ -195,6 +196,11 @@ export function createOperationApprovals(
       const role = deps.roleOf(companyId, requestedFor.userId)
       if (role === null) return conflict('お願いした人がもうこの会社のメンバーではありません', 'REQUESTER_NOT_MEMBER')
       const member: Member = { companyId, userId: requestedFor.userId, role }
+      // The approver's own press is their OK of an `ok_by` rule (owner decision 2026-12-22), judged with the role they
+      // pressed with, and only while they still have it at each ask (also right before the request leaves); never a
+      // delegate's, who approves for an absent approver.
+      const approverWrites = (place: string) => (approvedOnBehalfOf === null && deps.roleOf(companyId, approver.userId) === approver.role
+        ? { member: approver, actor: { kind: 'human' as const }, place } : undefined)
       const actor: OperationActor = {
         kind: requestedFor.actorKind === 'ai' ? 'ai' : 'human', conversationId: requestedFor.conversationId,
         ...(requestedFor.actorKind === 'ai' ? { source: requestedFor.source ?? undefined } : {}),
@@ -228,7 +234,7 @@ export function createOperationApprovals(
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
         const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', { creates: op.object }))
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
-        const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId }, payload.accountId)
+        const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place) }, payload.accountId)
         if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
         // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
         if (!sent.ok && aiStopped()) return aiStoppedRefusal()
@@ -311,7 +317,11 @@ export function createOperationApprovals(
         const written = Object.fromEntries(payload.changes.map(c => [c.property, c.rawAfter]))
         const asked = Object.fromEntries(payload.changes.map(c => [c.field, c.after])) as Record<string, AcbValue>
         // Judged again with the record as it is now: nothing sent, and the request stays pending until the fields are there.
-        const unmet = () => checks.unmetRules(companyId, plugin, { object: link.object, recordId, asked, written, by: { kind: 'human' } })
+        // The approver's own OK at the record's place as it is now (read again each time it is asked).
+        const unmet = () => {
+          const now = checks.readable(member, recordId)
+          return checks.unmetRules(companyId, plugin, { object: link.object, recordId, asked, written, by: { kind: 'human' }, author: now ? approverWrites(placeOf(now)) : undefined })
+        }
         const refused = unmet()
         if (refused) return refused
         const row0 = records.newRow(member, actor, plugin, {

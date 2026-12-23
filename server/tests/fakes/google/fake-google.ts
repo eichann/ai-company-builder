@@ -120,6 +120,8 @@ const NEEDS = {
   docs: [GOOGLE_SCOPES.documentsReadonly, `${AUTH}documents`, `${AUTH}drive`, `${AUTH}drive.readonly`],
   sheetsRead: [GOOGLE_SCOPES.spreadsheets, `${AUTH}spreadsheets.readonly`, `${AUTH}drive`, `${AUTH}drive.readonly`],
   sheetsWrite: [GOOGLE_SCOPES.spreadsheets, `${AUTH}drive`],
+  /** `values:batchGetByDataFilter` only reads, but its reference lists no read-only scope. */
+  sheetsReadByFilter: [GOOGLE_SCOPES.spreadsheets, `${AUTH}drive`],
 }
 /** Drive scopes that reach every file the account can open (not only Meet's). */
 const DRIVE_FULL = new Set([`${AUTH}drive.readonly`, `${AUTH}drive`])
@@ -1928,14 +1930,18 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     return { spreadsheetId: sp.id, clearedRange: rangeName(sheet, r1, c1, Math.min(r2, sheet.rows.length), Math.min(c2, 25)) }
   }
 
+  /** A tab's grid: a new one is 1000 × 26 on Google; the fake never keeps a smaller or a wider one. */
+  const GRID_COLUMNS = 26
+  const gridRows = (sh: LiveSheet) => Math.max(1000, sh.rows.length)
   const sheetsOf = (sp: LiveSpreadsheet) => sp.sheets.map((sh, index) => ({
-    properties: { sheetId: sh.sheetId, title: sh.title, index, sheetType: 'GRID', gridProperties: { rowCount: Math.max(1000, sh.rows.length), columnCount: 26 } },
+    properties: { sheetId: sh.sheetId, title: sh.title, index, sheetType: 'GRID', gridProperties: { rowCount: gridRows(sh), columnCount: GRID_COLUMNS } },
   }))
 
   app.all('/v4/spreadsheets/*', async c => {
     // values:batchGetByDataFilter is a POST that only reads (a reader may call it).
-    const write = c.req.method !== 'GET' && !c.req.path.endsWith('/values:batchGetByDataFilter')
-    const a = bearer(c, write ? NEEDS.sheetsWrite : NEEDS.sheetsRead, 'sheets.googleapis.com')
+    const byFilter = c.req.path.endsWith('/values:batchGetByDataFilter')
+    const write = c.req.method !== 'GET' && !byFilter
+    const a = bearer(c, write ? NEEDS.sheetsWrite : byFilter ? NEEDS.sheetsReadByFilter : NEEDS.sheetsRead, 'sheets.googleapis.com')
     const email = a.email.toLowerCase()
     const seg = c.req.path.split('/').map(decodeURIComponent)
     const [id, verb] = seg[3].split(':')
@@ -2015,6 +2021,11 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
               while (row > 0 && (sheet.rows[row - 1] ?? []).every(x => x === '' || x === undefined)) row--
             }
             const values = v.fields === '*' || v.fields.split(',').includes('userEnteredValue')
+            // appendCells adds the rows it needs; nothing widens the grid, and updateCells writes inside it only.
+            const given = (v.rows ?? []) as Array<{ values?: unknown[] }>
+            if (kind === 'updateCells' && row + given.length > gridRows(sheet)) throw invalid(`Attempting to write row: ${row + given.length - 1}, beyond the last row of the grid.`)
+            const widest = (at.columnIndex ?? 0) + Math.max(0, ...given.map(x => x.values?.length ?? 0))
+            if (widest > GRID_COLUMNS) throw invalid(`Attempting to write column: ${widest - 1}, beyond the last column of the grid.`)
             for (const [i, r] of (values ? (v.rows ?? []) as Array<{ values?: Array<{ userEnteredValue?: Record<string, unknown> }> }> : []).entries()) {
               while (sheet.rows.length <= row + i) sheet.rows.push([])
               const cells = sheet.rows[row + i]
@@ -2029,6 +2040,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
             // Each can wipe values like a clear: updateCells with `fields: *` and no rows, an empty
             // cell repeated, a merge keeping only the top-left value.
             if (kind === 'updateCells' && v.start) throw invalid('Exactly one of start or range must be set.')
+            if (kind !== 'mergeCells' && (typeof v.fields !== 'string' || !v.fields)) throw invalid("At least one field must be listed in 'fields'. (Use '*' to indicate all fields.)")
             const range = v.range as { sheetId?: number; startRowIndex?: number; endRowIndex?: number; startColumnIndex?: number; endColumnIndex?: number } | undefined
             const sheet = sp.sheets.find(sh => sh.sheetId === range?.sheetId)
             if (!sheet) throw apiError(400, 'No grid with id', 'badRequest')

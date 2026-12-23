@@ -44,6 +44,7 @@ let writeAnswer: { ok: true } | SheetCallFailure
 let readAnswer: SheetCallFailure | null
 let duringWrite: (() => void) | null
 let duringAudience: (() => void) | null
+let duringRead: (() => void) | null
 let record: { type: string; title: string; version: number; fields: Record<string, unknown> } | null
 let everyone: boolean
 let actorReads: boolean
@@ -56,6 +57,8 @@ let keeper: boolean
 let otherAdmins: Set<string>
 /** Tabs ACB added (`addTab`), by id: TAB is the approved tab of the earlier tests. */
 let added: Map<number, { title: string; rows: SheetValue[][] }>
+/** The names offered for ACB's tab, per call. */
+let addedNames: string[][]
 let addAnswer: { ok: true } | SheetCallFailure
 let clockMs: number
 let runState: { generation: number; state: string }
@@ -78,14 +81,16 @@ function fakeCells(): SheetCells {
     },
     async readCells(c, _id, tabId) {
       calls.read++; io.push({ userId: c.userId, ai: c.ai })
+      duringRead?.()
       const at = tabId === TAB ? tab : added.get(tabId) ?? null
       return readAnswer ?? { ok: true, rows: at ? at.rows.map(r => [...r]) : null }
     },
-    async addTab(c, _id, tabId, title, beforeSend) {
+    async addTab(c, _id, tabId, titles, beforeSend) {
+      addedNames.push([...titles])
       io.push({ userId: c.userId, ai: c.ai })
       if (!beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
       // A lost answer may still have added it (server-error): the tab is there either way.
-      if (addAnswer.ok || addAnswer.kind === 'server-error') added.set(tabId, { title, rows: [] })
+      if (addAnswer.ok || addAnswer.kind === 'server-error') added.set(tabId, { title: titles[0], rows: [] })
       return addAnswer
     },
     fileOf: link => (link.includes('docs.google.com/spreadsheets/d/') ? link.split('/d/')[1]!.split('/')[0]! : null),
@@ -134,13 +139,14 @@ beforeEach(() => {
   written = []
   writeAnswer = { ok: true }
   duringWrite = null
-  duringAudience = null
+  duringAudience = null; duringRead = null
   runHolds = true
   keeper = true
   fileGroups = []
   otherAdmins = new Set()
   added = new Map()
   addAnswer = { ok: true }
+  addedNames = []
   clockMs = Date.parse(TS)
   runState = { generation: 2, state: 'running' }
   pluginOn = true
@@ -343,6 +349,13 @@ describe('copying a record into ACB\'s own tab', () => {
   it('a plugin turned off while the copy waited outside is not written', async () => {
     approve()
     duringAudience = () => { pluginOn = false }
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'plugin-off' })
+    expect(calls.write).toBe(0)
+  })
+
+  it('a plugin turned off while the tab was read is said as that, not as a record nobody can read', async () => {
+    approve()
+    duringRead = () => { pluginOn = false }
     expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'plugin-off' })
     expect(calls.write).toBe(0)
   })
@@ -1020,6 +1033,8 @@ describe('the admin chooses where a sheet is copied, and empties what is left', 
     expect(d).toMatchObject({ spreadsheetId: FILE, approvedBy: 'u-admin', shape: sheetShape(SHEET, DEF) })
     expect(JSON.parse(d.audience)).toEqual({ groups: ['sales@div.example'] })
     expect(added.get(d.tabId)).toEqual({ title: 'ACB：係数表', rows: [HEADER] })
+    // Names the file may use already (a copied workbook): the others are offered in the same call.
+    expect(addedNames[0].slice(0, 3)).toEqual(['ACB：係数表', 'ACB：係数表（2）', 'ACB：係数表（3）'])
     expect(d.tabId).toBeGreaterThan(0)
     expect(io.every(c => c.userId === 'u-admin' && !c.ai)).toBe(true)
     expect(seenGroups).toEqual([['sales@div.example', 'legal@div.example']])

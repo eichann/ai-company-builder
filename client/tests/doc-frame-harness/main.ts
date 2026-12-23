@@ -21,6 +21,9 @@ import { startRefusingProxy } from '../../electron/browser-window'
 import { createDocFrames } from '../../electron/features/doc-frames/protocol'
 import { createDocViews } from '../../electron/features/doc-frames/views'
 
+// A window wholly behind another one draws no frame on macOS, and this one opens on a machine somebody is using.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+
 const dir = process.env.DOC_TEST_DIR!
 const ports = JSON.parse(process.env.DOC_TEST_PORTS!) as Record<string, number>
 const TCP_NAMES = ['fetch', 'xhr', 'ws', 'beacon', 'img', 'script', 'style', 'nav', 'popup', 'preconnect', 'preload', 'prefetch', 'dnsprefetch', 'turn']

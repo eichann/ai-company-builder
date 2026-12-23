@@ -416,3 +416,11 @@ test('「OK を省く」\'s digest or stop opens the list where each write can b
   assert.deepEqual(row?.action, { kind: 'openOkWaivers' })
   assert.equal(row?.title, 'OK を省いている決まり')
 })
+
+test('a PC made usable by an admin is news with its own word and nothing to open (not the task list)', () => {
+  const ready = notice('browser_pc_ready', '', AFTER, false, { text: 'ブラウザ操作：PC「Mac」を、管理者がブラウザ操作に使えるようにしました' })
+  const row = inboxView(state([], [ready])).news.find(i => i.key === `notice:${ready.id}`)
+  assert.deepEqual(row?.action, { kind: 'none' })
+  assert.equal(row?.actionLabel, '確認した')
+  assert.deepEqual(row?.badge, { tone: 'neutral', word: 'PC を使えるようにしました' })
+})

@@ -172,8 +172,12 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 |---|---|---|
 | `screen.context` | `{ recordId?, fields?, selected? }`（欄は名前だけ 40 まで、選んだ記録は 50 まで） | いま見せている記録・見えている欄の名前・選んでいる記録を、横の「AIへの相談」に伝える。値は渡しません（AI が本人の権利で読み直します）。答えはいつも `{ accepted: true }` |
 | `consult.events` | `{ after, version: 2 }` | 横の相談の AI が、この画面に出した印（`consult_show`、形 `acb_marks`：記録・欄の名前・`look` / `check` / `changed`）と、AI が変えた記録（`consult_changed`、`recordIds`：画面が伝えた記録だけ。読み直す合図）を、`after` より後の分だけ受け取る。問いと答えの文は来ません。答えは `{ events, retryAfterMs }` |
-| `documents.read` | `{ recordId, path }`（path は `records.made_files` の答えにある物） | このプラグインの手順がその案件で作った文書（本人の PC の `.personal/` にある md・txt・html、1MB まで）を読む。答えは `{ path, version, paragraphs: [{ id, text }] }`。段落は空行で分け、id は段落の中身から作るので、id が変わった段落が「変わった所」です。読めない時は、どの理由でも同じ断り（`NOT_AVAILABLE`）。下見では断られます |
+| `documents.read` | `{ recordId, path }`（path は `records.made_files` の答えにある物） | このプラグインの手順がその案件で作った文書（本人の PC の `.personal/` にある md・txt・html、1MB まで）を読む。答えは `{ path, version, paragraphs: [{ id, text }] }`。段落は空行で分け、id は段落の中身から作るので、id が変わった段落が「変わった所」です。読めない時は、どの理由でも同じ断り（`NOT_AVAILABLE`）。ブラウザだけの下見では断られます（test-ui と `acb-kit preview` は読めます） |
 | `consult.open` | `{ recordId, path, version, paragraphId }`（`documents.read` の答えの版と段落の id） | その案件の横の「AIへの相談」を開き、その段落を出所つきの引用として入力欄の上に置く。本人が書いていた文はそのまま残り、何も送りません。画面から文は渡せません（アプリが文書を読み直して引用します）。文書が変わっていたら `DOCUMENT_CHANGED` で断ります |
+
+画面のテスト（test-ui）では、`kit.mark({ recordId, fields: ['amount'], mark: 'look' })` で、横の相談の AI が付ける印をアプリと同じ形（`acb_marks`）で画面に届けられます。ほかの形の印は、アプリでは画面に届かないので、キットでも作れません。
+
+`kit.madeFile(recordId, '.personal/提案書/たたき台.md', text)` で、手順の AI が本人の PC に作った文書を置けます。`records.made_files` がその道を答え、`documents.read` がアプリと同じ分け方（段落・id・版）で答えます。同じ道にもう一度置くと、その文書が書き換わった（段落を直した）ことになります。`kit.aiWrote(recordId, 'update_deal', { … })` は、手順の AI がプラグインの操作で書いたことにします（`records.history` で `by: 'ai'`）。
 
 ## 画面に渡す型と欄（hands）
 
@@ -430,7 +434,7 @@ compute:
 - `from` は、その変更が出どころとして名前を挙げた記録（会議など）の id です。その人が今読めて、この画面が開ける種類のものだけを返します。押すと `ui.open` の `record` で開けます。
 - `byName` は、その人が今その記録を読めるときだけ名前、ほかは `null` です。`by` は `person`（人）か `ai`（その人の AI）です。
 - 記録の経緯でこの人に見せない版の控えは出ません。
-- 練習用の会社には外の道具がないので、いつも `{ entries: [] }` です。
+- 練習用の会社（preview・test-ui）では、画面がそこで `records.correct`・`records.undo` で書いたものを、アプリと同じ形で返します（外の道具はすぐ受け取ったことにして、両方 `done`）。`from` はいつも `[]`、`sheets` も `[]` です。前と後は `changes` の中だけにあり、控えの1件そのものには `before`・`after` はありません。
 ## 記録の経緯：前 → 後・元に戻す・AI がしたこと（橋の4版・ui.bridge: 4）
 
 `acb.call('records.trail', { recordId })` は、その記録の経緯（だれが・いつ・どの欄を・何から何へ）を、新しい順に（最大50件）返します。
@@ -497,6 +501,18 @@ ACB の中だけのプラグイン（つなぎ先なし）でも使えます（`
 | 操作 | 引数 | できること |
 |---|---|---|
 | `ui.open_mail` | `{ recordId }`（`records.mails` の `id`） | そのメールを ACB の窓（受け箱の［確かめて送る…］と同じカード）で開く。答えはいつも同じで、送ったかどうかは返りません（`records.mails` を読み直してください） |
+
+## 記録の外の画面を開く（橋の4版・ui.bridge: 4 と ui.app: 3）
+
+画面は `acb.call('ui.open', { target: 'outside', recordId })` を呼びます。アプリがサーバーに `outside.page` を尋ね、
+つなぎ先のサービスの画面（HubSpot の取引など）を、その人のブラウザで開きます。URL（外の番号とアカウントが入っています）は画面に渡りません。
+
+- `outside.page` は、アプリが使うサーバーの操作です。画面からは直接呼べません（`ui.app` が 3 より小さい画面には、サーバーが断ります。アプリ 0.9.0 は `ui.app` 2 で、［外で開く］はまだできません）。
+- 開けるのは、その人が今読めて、このプラグインのつなぎ先から、いまの接続で取り込んだ記録だけです。
+- つなぎ先の `plugin.yaml` に、contract: 4 の `pages: { host, objects: { deal: '/…/{account}/…/{id}' } }` が要ります。
+  - 道に書けるのは、英数字と `/ . _ ~ -`、`{id}`（外の番号、ちょうど1つ）と `{account}`（つないだアカウント、1つまで）だけです。
+  - `host` が、ACB の知っているそのサービスの画面のホスト（HubSpot なら app.hubspot.com など）でないと、開きません。
+- 下見（preview・test-ui・デモ）の記録は外とつながっていないので、いつも断ります。
 
 ## サーバーが守ること・守らないこと
 
