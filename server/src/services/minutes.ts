@@ -68,6 +68,7 @@ import type { Member } from './access'
 import { isMeetingPerson, meetingAttendeeIds } from './meeting-people'
 import { companiesNamed, namesBundle } from './meeting-names'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { readableRows } from './readable-row'
 import { onList, recordReader, type RecordReader } from './record-access'
 import type { ActorInput, RecordEngine, ServiceActor, ServiceRecordWriter } from './record-engine'
 import type { AfterActionListener } from './record-engine/types'
@@ -473,7 +474,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       }
       const known = new Set(companies)
       const met = records.linksFrom([meeting.id]).find(l => l.name === 'counterpart' && l.targetId)?.targetId
-      const metRow = met ? records.byIds([met]).find(r => r.removedAt === null && actors.has(r.type) && reader.record(r)) : undefined
+      const metRow = met ? readableRows(reader, member, records, records.byIds([met])).find(r => actors.has(r.type)) : undefined
       if (metRow) {
         known.add(metRow.id)
         if (counterparts.has(metRow.type)) companies.add(metRow.id)
