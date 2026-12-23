@@ -66,7 +66,7 @@ import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
 import { createAccountFolders } from './services/account-folders'
 import { createChatServerConfig } from './features/chat/server-config'
-import { companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
+import { companyCloneAmong, companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
 import { createRelayMouth, type RelayTargets } from './features/relay/mouth'
@@ -1167,12 +1167,13 @@ const pluginRuns = createPluginRuns({
     return r.code === 'MAIL_NOT_FOUND' ? 'gone' : null
   },
 })
-// A screen's `documents.read` (係 C3): the company's own checkout on this PC — the one registered folder whose private
-// scopes' record names the company (exactly one; none, or a working folder without that record: not read).
-const companyRootOf = (companyId: string): string | null => {
-  const roots = [...allowedRoots].filter(r => readPrivateScopesCache(r)?.companyId === companyId)
-  return roots.length === 1 ? roots[0] : null
-}
+// A screen's `documents.read` (係 C3): the company's own clone on this PC, known from the clone itself (company-roots.ts).
+const cloneFacts = {
+  originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
+  serverUrl: getServerApiUrl,
+  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+} satisfies Partial<CompanyRootCheckDeps>
+const companyRootOf = (companyId: string) => companyCloneAmong(cloneFacts, companyId, allowedRoots)
 const pluginDocuments = createPluginDocuments({
   door: createPluginBridgeApi(pluginBridgeDeps).relay,
   rootOf: companyRootOf,
@@ -1598,9 +1599,7 @@ const companyRoots: CompanyRootCheckDeps = {
     const body = res.ok ? await res.json() as { data?: { folderKind?: unknown } } | null : null
     return typeof body?.data?.folderKind === 'string' ? body.data.folderKind : null
   },
-  originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
-  serverUrl: getServerApiUrl,
-  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+  ...cloneFacts,
   chosenBefore: (companyId, folder) => {
     const owner = currentOwner()
     if (owner === null) return false
