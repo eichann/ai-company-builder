@@ -600,6 +600,24 @@ describe('emptying the rows of records that no longer go to everyone (sweep)', (
     expect(io.every(c => c.userId === 'u-admin' && !c.ai)).toBe(true)
   })
 
+  it('the wait between tries holds however many copies the record has elsewhere', async () => {
+    const d = approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    source.forCompany(CO).sheetCopies.endDestination(d.id, 'u-admin', 'admin', TS)
+    const other = approve()
+    const r = source.forCompany(CO).sheetCopies
+    for (let i = 0; i < 30; i++) {
+      r.insertCopy({ id: `else-${i}`, destinationId: other.id, recordId: 'rec-1', recordVersion: 3, state: 'refused', reason: 'superseded', cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: null, written: null, createdAt: new Date(clockMs + 1000 + i).toISOString(), settledAt: TS })
+    }
+    everyone = false
+    writeAnswer = { ok: false, kind: 'refused', reason: 'http-403' }
+    await service.sweep(CO)
+    const n = r.copiesOf('rec-1', 500).length
+    clockMs += 5 * 60_000
+    await service.sweep(CO)
+    expect(r.copiesOf('rec-1', 500)).toHaveLength(n)
+  })
+
   it('an approver who is no longer an admin: nothing is sent and the control records do not grow every run', async () => {
     approve()
     expect((await copy())[0]).toMatchObject({ state: 'applied' })

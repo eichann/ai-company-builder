@@ -455,7 +455,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const now = () => clock.now()
     // Not tried again what is sure to fail the same way, so the control records do not grow every run: the approver is
     // still not an admin (until they are), or the last try failed less than an hour ago.
-    const last = repo.copiesOf(recordId, 20).find(c => c.destinationId === destination.id)
+    const last = repo.lastCopy(destination.id, recordId)
     if (last && last.cause === 'sweep' && (last.state === 'refused' || last.state === 'failed')) {
       if (last.reason === 'keeper-gone') {
         if (!deps.keepsSheets(companyId, keeper)) return 'refused'
@@ -533,8 +533,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       const key = destination ? `${companyId}\n${destination.pluginId}\n${destination.sheet}` : `${companyId}\n${stale.destinationId}`
       try {
         const r = await serialised(key, async () => {
-          const p = repo.copiesOf(stale.recordId, 50).find(c => c.id === stale.id)
-          if (!p || p.state !== 'pending') return null
+          const p = repo.openCopy(stale.destinationId, stale.recordId)
+          if (!p || p.id !== stale.id || p.state !== 'pending') return null
           const drop = (reason: SheetCopyReason) => { repo.moveCopy(p.id, 'pending', { state: 'refused', reason, settledAt: clock.now() }); return null }
           if (p.cause === 'sweep' || p.actorKind !== 'human') return drop(p.cause === 'sweep' ? 'superseded' : 'run-ended')
           const row = deps.recordNow(companyId, p.recordId)

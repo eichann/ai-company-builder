@@ -78,6 +78,8 @@ export interface SheetCopyRepository {
   insertCopy(row: SheetCopyRow): boolean
   /** The open copy of a destination and record, or null. */
   openCopy(destinationId: string, recordId: string): SheetCopyRow | null
+  /** The record's newest copy in a destination (any state), or null. */
+  lastCopy(destinationId: string, recordId: string): SheetCopyRow | null
   /** Move a copy from one state to another (compare-and-set); false when it was not in `from` anymore. */
   moveCopy(id: string, from: SheetCopyState, to: Partial<Pick<SheetCopyRow, 'state' | 'reason' | 'recordVersion' | 'rowNumber' | 'written' | 'settledAt'>> & { state: SheetCopyState }): boolean
   /** A record's copies, newest first. */

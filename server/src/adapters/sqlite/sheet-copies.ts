@@ -91,6 +91,11 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
       ).run(row.id, row.destinationId, row.recordId, row.recordVersion, row.state, row.reason, row.cause, row.actorKind, row.actorId, row.runId,
         row.rowNumber, row.written, row.createdAt, row.settledAt, companyId))
     },
+    lastCopy(destinationId, recordId) {
+      const row = conn.prepare(`SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+        .get(companyId, destinationId, recordId) as CRow | undefined
+      return row ? toCopy(row) : null
+    },
     openCopy(destinationId, recordId) {
       const r = conn.prepare(
         `SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id = ? AND state IN ('pending', 'sending', 'unknown')`,
