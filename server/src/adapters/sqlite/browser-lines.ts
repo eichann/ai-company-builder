@@ -196,6 +196,15 @@ export function sqliteBrowserLineRepository(conn: Database.Database, companyId: 
           ON CONFLICT (company_id, user_id, host) DO UPDATE SET level = excluded.level, granted_by = excluded.granted_by, updated_at = excluded.updated_at`)
         .run(companyId, g.userId, g.host, g.level, g.grantedBy, g.updatedAt)
     },
+    appendSiteGrantHistory(h) {
+      conn.prepare(`INSERT INTO browser_site_grant_history (company_id, user_id, host, before_level, after_level, actor_id, at, run_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(companyId, h.userId, h.host, h.beforeLevel, h.afterLevel, h.actorId, h.at, h.runId)
+    },
+    siteGrantHistory(limit) {
+      return (conn.prepare(`SELECT user_id, host, before_level, after_level, actor_id, at, run_id FROM browser_site_grant_history
+          WHERE company_id = ? ORDER BY id DESC LIMIT ?`).all(companyId, limit) as Array<Record<string, string | null>>)
+        .map(r => ({ userId: r.user_id as string, host: r.host as string, beforeLevel: r.before_level as string, afterLevel: r.after_level as string, actorId: r.actor_id as string, at: r.at as string, runId: r.run_id }))
+    },
     removeSiteGrantsOf(userId) {
       conn.prepare('DELETE FROM browser_site_grants WHERE company_id = ? AND user_id = ?').run(companyId, userId)
     },
