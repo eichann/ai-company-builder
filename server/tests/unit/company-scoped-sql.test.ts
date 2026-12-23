@@ -312,6 +312,9 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
     ["SELECT strftime('%Y-%m-%d', at, ?) AS day, user_id, category, ${denied} AS denied, COUNT(*) AS n FROM agent_events WHERE ${w.sql} GROUP BY day, user_id, category, denied ORDER BY day ASC, user_id ASC, category ASC", BUILT_WHERE],
     ['SELECT DISTINCT company_id FROM agent_events', 'the retention job lists the companies it then prunes one at a time (ids only)'],
   ],
+  'adapters/sqlite/sheet-copies.ts': [
+    ['SELECT 1 FROM sheet_destinations WHERE spreadsheet_id = ? AND tab_id = ? AND ended_at IS NULL', 'a tab of a file is one place whichever company chose it (the unique index spans companies): before an admin adds or keeps ACB\'s tab, only yes or no is read, never which company or what'],
+  ],
   'adapters/sqlite/webhooks.ts': [
     ['SELECT company_id FROM webhook_endpoints WHERE id = ?', 'a webhook delivery brings only its endpoint id (unguessable, `wh_` + 256 bits): this lookup is what finds the company (control plane, webhooks.md)'],
     ['SELECT company_id, id, secret_sealed, previous_secret_sealed FROM webhook_endpoints', 'the operator\'s KEK re-wrap (broker-vault.ts rewrapAll): every sealed webhook secret, as every broker key (control plane)'],

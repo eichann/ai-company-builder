@@ -27,7 +27,7 @@ import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePl
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { readsRecord, rulesRefusal, writerOk } from './type-rules'
+import { okWaiverFor, readsRecord, recordWaiverUses, rulesJudged, rulesRefusal, writerOk } from './type-rules'
 import { okByLabel, okNeededBy } from '../../../shared/core/type-rules'
 import { actorGone, credentialGone, type ActorInput } from './types'
 import { checkValue, NOTE_MAX } from '../../../shared/core/record-values'
@@ -758,16 +758,22 @@ export function acting(ctx: EngineContext) {
         const rowNow = now?.records.byIds([row.id])[0]
         return now && rowNow && rowNow.removedAt === null && now.reader.record(rowNow) ? now : null
       }
+      // 「OK を省く」: a waiver in force lets the write skip a rule's OK (judged in the write itself; `planned` asks the same).
+      const waivers = ctx.companyData.forCompany(member.companyId).okWaivers
+      const waiverFor = okWaiverFor(ctx, records, waivers, member.companyId, row)
       return ok({
         unchanged: null,
         planned: (() => {
           const roleLabel = (r: string) => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null
-          const okNeeded = okNeededBy(def, current.fields, nextFields).map(o => ({ ...o, label: okByLabel(o.by, roleLabel), say: def.rules?.[o.rule]?.say ?? '' }))
+          // An OK a waiver lets this write skip is not asked (records.ok_needed answers without it; the write goes through).
+          const okNeeded = okNeededBy(def, current.fields, nextFields).filter(o => !waiverFor?.(o.rule, o.by, nextFields))
+            .map(o => ({ ...o, label: okByLabel(o.by, roleLabel), say: def.rules?.[o.rule]?.say ?? '' }))
           return {
             type: row.type, version: current.version, typeVersion: row.typeVersion ?? null, before: current.fields, after: nextFields, changes, okNeeded,
             waits: attachments.length > 0 || checksFiles || decision !== null || okStatement !== null,
+            // The OKs asked count as given and the waived ones as skipped: what remains is what the write breaks besides.
             rest: () => rulesRefusal(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f),
-              roleLabel, okGiven: new Set(okNeeded.map(o => o.rule)), recordId: row.id, readable: readsRecord(records, reader) }),
+              roleLabel, okGiven: new Set(okNeeded.map(o => o.rule)), waiverFor, recordId: row.id, readable: readsRecord(records, reader) }),
           }
         })(),
         write: () => {
@@ -783,16 +789,18 @@ export function acting(ctx: EngineContext) {
           // An approved OK request's write needs no second `who` here: `approveAction` reads the requester's role and calls
           // `act`, and `prepare` decides `who` with it, with no await between that and this write (an OK request has no
           // files to fetch: `waits` refuses it), so nothing can change in between (ok-requests.test.ts).
-          const unmet = rulesRefusal(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f), roleLabel: r => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null,
+          const judged = rulesJudged(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f), roleLabel: r => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null,
             okGiven: approved?.okGiven,
-            writerOks: writerOk(ctx, member, actor, onBehalfOf, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' }), recordId: row.id, readable: readsRecord(records, reader) })
-          if (unmet) return unmet
+            writerOks: writerOk(ctx, member, actor, onBehalfOf, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' }), waiverFor, recordId: row.id, readable: readsRecord(records, reader) })
+          if (judged.refusal) return judged.refusal
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, expected)) return false
           // One of the turn's `AI_ASKED_PER_TURN`, taken with the write (a write refused gives it back).
           if (askedTurn && !records.takeAskedAction(member.userId, askedTurn.tokenId, AI_ASKED_PER_TURN)) throw new AskedLimitReached()
           if (nextLinks) records.replaceLinks(row.id, nextLinks)
           if (retitled) writeTitle(records, row.id, nextTitle as string, at)
           records.appendLedger(entry)
+          // The OKs a waiver let it skip, with the write (its version): the giver's daily count and what they are told.
+          recordWaiverUses(waivers, { type: row.type, recordId: row.id, version: entry.version, at }, judged.skipped)
           return true
         },
         finish: async () => {

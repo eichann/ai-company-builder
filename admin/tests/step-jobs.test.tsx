@@ -20,7 +20,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 const URL = `${base}/plugins/sales/step-jobs`
-const job = (over: Partial<StepJobView> = {}): StepJobView => ({ step: 'morning', label: '朝の確かめ', responsible: null, jobId: null, state: null, ...over })
+const job = (over: Partial<StepJobView> = {}): StepJobView => ({ step: 'morning', label: '朝の確かめ', responsible: null, jobId: null, state: null, suggested: [], choosable: members.map((m) => m.userId), ...over })
 const nameOf = (id: string) => members.find((m) => m.userId === id)?.name ?? id
 const show = () => renderInCompany(<StepJobsSection pluginId="sales" members={members} nameOf={nameOf} />)
 
@@ -39,6 +39,34 @@ describe('自動の仕事', () => {
     await waitFor(() => expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ userId: 'u_member' }]))
     expect(await screen.findByText(/いま動かす人：田中 太郎/)).toBeInTheDocument()
     expect(screen.queryByText(/動いています|動きます。$/)).toBeNull()
+  })
+
+  it('nobody chosen but the business names the person: they come first in the picker, said by name, and one press saves them', async () => {
+    const { calls } = mockApi({
+      ...companyRoutes(),
+      [`GET ${URL}`]: { body: ok({ steps: [job({ suggested: ['u_member', 'u_admin'] })] }) },
+      [`PUT ${URL}/morning`]: { body: ok(job({ responsible: 'u_member', jobId: 'job.1', state: 'active' })) },
+    })
+    show()
+    expect(await screen.findByText(/田中 太郎さん・鈴木 一郎さんが動かす人とされています/)).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '動かす人' })).toHaveValue('u_member')
+    // Nothing is chosen until the press.
+    expect(calls.filter((c) => c.method === 'PUT')).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'この人にする' }))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ userId: 'u_member' }]))
+  })
+
+  it('lists only whom the server accepts; the only one is chosen first; nobody who can see the records → says what to do first', async () => {
+    const one = members.find((m) => m.userId === 'u_member')!
+    mockApi({ ...companyRoutes(), [`GET ${URL}`]: { body: ok({ steps: [job({ choosable: ['u_member'] })] }) } })
+    const { unmount } = show()
+    const picker = await screen.findByRole('combobox', { name: '動かす人' })
+    expect(picker).toHaveValue('u_member')
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['（選んでください）', one.name])
+    unmount()
+    mockApi({ ...companyRoutes(), [`GET ${URL}`]: { body: ok({ steps: [job({ choosable: [] })] }) } })
+    show()
+    expect(await screen.findByText(/見られる人がいないため、まだ選べません/)).toBeInTheDocument()
   })
 
   it('a refused save keeps who was shown', async () => {
