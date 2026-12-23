@@ -21,7 +21,7 @@ import { WriteEffect } from '../../../shared/core/send-outcome'
 import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
-import { linkAllowed, type RecordReader } from '../record-access'
+import { inTypeAudience, linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePlace } from './reviewed-files'
@@ -745,10 +745,10 @@ export function acting(ctx: EngineContext) {
         ...(askedTurn ? { askedBy: member.userId } : {}),
       }
       // A change that takes the member out of who reads it (the type's audience by its fields): asked once, by them only
-      // (an approved request's write was asked when it was requested, and is not asked again).
+      // (an approved request's write was asked when it was requested, and is not asked again). The row was read through
+      // `reader.record` above; the write moves only the type's audience, so that part alone is asked again.
       if (row.typeAudience != null && !approved) {
-        const after = { ...row, typeAudience: withFieldValues(row.typeAudience, nextFields) }
-        if (!reader.record(after)) {
+        if (!inTypeAudience({ typeAudience: withFieldValues(row.typeAudience, nextFields) }, member)) {
           const fed = row.typeAudience.filter(s => s.type === 'field' && current.fields[s.id] !== nextFields[s.id]).map(s => def.fields[s.id]?.label ?? s.id)
           const labels = fed.join('・') || '見られる人'
           if (actor.kind === 'ai') return refuse('conflict', WOULD_LOSE_SIGHT.ai(labels), { code: WOULD_LOSE_SIGHT.code })
