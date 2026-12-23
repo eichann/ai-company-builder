@@ -114,6 +114,8 @@ export const SHEET_SWEEP_RETRY_MS = 60 * 60_000
 export const SHEET_PRESS_EMPTIES = 200
 /** A wanted copy older than this that is still not made was cut off by a stop: the sweep makes it. */
 export const SHEET_RESUME_AFTER_MS = 2 * 60_000
+/** A copy whose answer was lost is settled by reading its tab back this long after it left (it has landed or not by then). */
+export const SHEET_SETTLE_AFTER_MS = 10 * 60_000
 /** Open copies whose cells may have reached the file (a lost answer, or cut off mid-send): left for a person to settle. */
 /** The causes of a control record that only empties a row (the sweep's, an admin's press): never a copy of values. */
 const EMPTYING: ReadonlySet<string> = new Set(['sweep', 'admin-empty'])
@@ -137,6 +139,8 @@ export const SHEET_COPY_REASONS = [
   'tab-gone', 'tab-changed', 'two-rows', 'changed-before-send', 'approval-ended',
   // The sweep's: the approving admin no longer keeps the destination; the record reads to everyone again.
   'keeper-gone', 'reads-again',
+  // A lost answer settled by reading the tab back: the cells were there, or were not.
+  'landed', 'not-landed',
 ] as const
 export type SheetCopyReason = typeof SHEET_COPY_REASONS[number]
 /**
@@ -468,9 +472,9 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   /** A record that must not be in the tab: gone, or not read by every member now. */
   const mustLeave = (companyId: string, recordId: string) => !deps.recordNow(companyId, recordId) || !deps.everyoneReads(companyId, recordId)
 
-  /** The destination is still stored (approved or ended: its rows stay in the file either way, so it is still looked after). */
   /** When the sweep last tried a row around a copy waiting for a person (destination + record), in this process. */
   const heldTried = new Map<string, number>()
+  /** The destination is still stored (approved or ended: its rows stay in the file either way, so it is still looked after). */
   const stillSwept = (repo: SheetCopyRepository, destination: SheetDestinationRow) => repo.destination(destination.id) !== null
 
   /**
@@ -612,6 +616,43 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   }
 
   /**
+   * Copies whose answer was lost, settled without anyone's press: the place's tab is read back as the admin who approved
+   * it (nothing is sent) once the write has surely landed or not. Its row as written → `checked` / `landed`; otherwise
+   * `failed` / `not-landed` (the record shows as not yet in the sheet, and its next change copies it). Its row stays
+   * looked at by the sweep either way. A place whose approver is no longer an admin, a tab that changed or a read that
+   * failed waits for the next sweep.
+   */
+  async function settleUnknown(companyId: string): Promise<number> {
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const before = new Date(clock.nowMs() - SHEET_SETTLE_AFTER_MS).toISOString()
+    let settled = 0
+    for (const lost of repo.staleUnknown(before, SHEET_SWEEP_LIMITS.emptied)) {
+      const destination = repo.destination(lost.destinationId)
+      if (!destination || !deps.keepsSheets(companyId, destination.approvedBy)) continue
+      const header = headerOfShape(destination.shape)
+      if (!header) continue
+      try {
+        const done = await serialised(sheetKey(companyId, destination.pluginId, destination.sheet), async () => {
+          const tab = await cells.readCells({ companyId, userId: destination.approvedBy, ai: false }, destination.spreadsheetId, destination.tabId, header.length)
+          if (!tab.ok || tab.rows === null) return false
+          // A blank tab (the header never landed either) or ACB's header; anything else someone changed is left alone.
+          if (!(blankRow(tab.rows[0]) && tab.rows.length <= 1) && !sameRow(tab.rows[0], header.map(text => ({ text })))) return false
+          const written = lost.written === null ? null : JSON.parse(lost.written) as SheetCell[]
+          const rows = tab.rows.flatMap((r, i) => (i > 0 && r[0] === lost.recordId ? [r] : []))
+          const landed = written !== null && rows.length > 0 && rows.every(r => sameRow(r, written))
+          return repo.moveCopy(lost.id, 'unknown', landed
+            ? { state: 'checked', reason: 'landed', settledAt: clock.now() }
+            : { state: 'failed', reason: 'not-landed', settledAt: clock.now() })
+        })
+        if (done) settled++
+      } catch (error) {
+        logWarn('sheet-copy', 'a copy whose answer was lost could not be settled', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
+      }
+    }
+    return settled
+  }
+
+  /**
    * Look at every destination of the company, approved or ended (its rows stay in the file after an approval ends), and
    * empty the rows of records that must not be there (gone, or not read by every member); first make the copies a
    * stopped process left. Run by the server clock and right after a change of who reads what. Answers how many rows
@@ -625,6 +666,9 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (!repo.anyDestination()) return 0
     try { await resumePending(companyId) } catch (error) {
       logWarn('sheet-copy', 'copies left by a stop could not be made', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
+    }
+    try { await settleUnknown(companyId) } catch (error) {
+      logWarn('sheet-copy', 'copies whose answer was lost could not be settled', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
     }
     let emptied = 0
     for (const destination of repo.allDestinations()) {

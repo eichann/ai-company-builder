@@ -90,3 +90,11 @@ test('browser_skills: the Skills given are exactly the ones the steps use; one n
   const twice = goLiveList(REAL, [ringi, ringi])
   assert.ok(!twice.ok && /Skill「ringi」が2つ渡されています/.test(twice.problems.join()))
 })
+
+test('a sheet the records are copied into: an owner or an admin chooses its file before anything is written', () => {
+  const withSheet = `${REAL.trimEnd()}\nsheets:\n  forecast:\n    label: 係数表\n    type: deal\n    fields: [confidence]\n`
+  const r = goLiveList(withSheet, [])
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.ok(whats(r).some(l => /^オーナーか管理者\|.*「係数表」を写す表のリンクを貼り.*［この表に写す］/.test(l)), whats(r).join('\n'))
+  assert.ok(!whats(goLiveList(REAL, [])).some(l => /写す表/.test(l)))
+})

@@ -572,6 +572,15 @@ describe('a copy cut off by a stop is made by the next sweep', () => {
     expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'superseded', cause: 'sweep' })
   })
 
+  it('an admin\'s emptying a stop cut off is never made into a copy of the values either', async () => {
+    approve()
+    wanted({ actorId: 'u-admin', cause: 'admin-empty' })
+    clockMs += 3 * 60_000
+    await service.sweep(CO)
+    expect(calls.write).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'superseded', cause: 'admin-empty' })
+  })
+
   it('one is made into its own place only: not into a place approved after it ended', async () => {
     const d = approve()
     wanted()
@@ -607,6 +616,53 @@ describe('a copy cut off by a stop is made by the next sweep', () => {
     clockMs += 3 * 60_000
     await service.sweep(CO)
     expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'superseded' })
+  })
+})
+
+describe('a copy whose answer was lost is settled by reading its tab back, without anyone\'s press', () => {
+  const lost = async () => {
+    approve()
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    expect((await copy())[0]).toMatchObject({ state: 'unknown' })
+    writeAnswer = { ok: true }
+  }
+
+  it('its cells are there: settled as landed, as the approving admin, nothing sent', async () => {
+    await lost()
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    // Not yet: it may still land.
+    expect(await service.sweep(CO)).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'unknown' })
+    clockMs += 11 * 60_000
+    calls = { audience: 0, read: 0, write: 0 }
+    io = []
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'checked', reason: 'landed' })
+    expect(calls.write).toBe(0)
+    expect(io[0]).toEqual({ userId: 'u-admin', ai: false })
+    // Its next change copies again (no longer waiting for a person).
+    record = { ...record!, version: 4, fields: { ...record!.fields, amount: 1300000 } }
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+  })
+
+  it('its cells are not there: settled as not landed, and the record shows as not yet in the sheet', async () => {
+    await lost()
+    clockMs += 11 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'failed', reason: 'not-landed' })
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: expect.any(String), status: 'behind' }])
+  })
+
+  it('a tab someone changed, or an approver no longer an admin: left for the next sweep', async () => {
+    await lost()
+    clockMs += 11 * 60_000
+    tab!.rows[0] = ['x']
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'unknown' })
+    tab!.rows[0] = [...HEADER]
+    keeper = false
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'unknown' })
   })
 })
 
