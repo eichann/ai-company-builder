@@ -178,22 +178,39 @@ test('調べたことはカードに一行で出る（開くと同じ数の一�
   const state = await openPreview(page, 'mail-draft-card')
   const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
   const line = card.locator('[data-basis] summary')
-  await expect(line).toHaveText('調べたこと：案件1・やること2　確かめられなかったこと1・書かなかったこと1')
-  // Something could not be confirmed: the line asks for attention.
-  await expect(line).toHaveClass(/text-warning-text/)
+  await expect(line).toHaveText('調べたこと：案件1・やること2　書かなかったこと1')
   // Closed until someone opens it; the list holds exactly what the line counts.
   const list = card.getByRole('list', { name: '調べた記録' })
   await expect(list).toBeHidden()
   await line.click()
-  await expect(list.getByRole('listitem')).toHaveCount(5)
+  await expect(list.getByRole('listitem')).toHaveCount(4)
   await expect(list).toContainText('案件：A社 導入案件')
-  await expect(list).toContainText('確かめられなかったこと：次回の日程（まだ決まっていない）')
+  // What could not be confirmed is said once, beside the send button.
+  await expect(list).not.toContainText('次回の日程')
   await expect(list).toContainText('書かなかったこと：値引きの上限（社内の決まり）')
   // Nothing of it is in the mail.
   await expect(card.getByLabel('本文')).not.toContainText('値引き')
   // One press sends it, as for a card without the line.
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  expectNoPageErrors(state)
+})
+
+test('確かめられなかったこと stand open above the send button, what is written in the mail first, and add no press', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { guessed: '1' })
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  // Nothing was clicked: every line is there, the one about the mail's 資料 first.
+  const items = card.getByRole('list', { name: '確かめられなかったこと' }).getByRole('listitem')
+  await expect(items).toHaveText(['資料の版が最新か', '次回の日程（まだ決まっていない）', '先方の部署名（「人事部」は推測）'])
+  for (const item of await items.all()) await expect(item).toBeVisible()
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  const [last, button] = [await items.last().boundingBox(), await send.boundingBox()]
+  expect(last!.y + last!.height).toBeLessThan(button!.y)
+  await pressMailSend(send)
+  await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  // Sent: said in the folded line again.
+  await expect(card.locator('[data-unconfirmed]')).toHaveCount(0)
+  await expect(card.locator('[data-basis] summary')).toContainText('確かめられなかったこと3')
   expectNoPageErrors(state)
 })
 

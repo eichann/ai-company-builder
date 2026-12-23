@@ -28,7 +28,7 @@ export interface PluginDocumentsDeps {
   /** The server's door, asked as the plugin (bridge-ipc.ts `relay`). */
   door: (companyId: string, plugin: PluginPackageRef, op: string, args: Record<string, unknown>) => Promise<PluginBridgeAnswer>
   /** This company's folder on this PC (its checkout), or null when the app has none open for it. */
-  rootOf: (companyId: string) => string | null
+  rootOf: (companyId: string) => Promise<string | null>
 }
 
 const notRead = (): PluginBridgeAnswer => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: NOT_READ_TEXT } })
@@ -103,7 +103,7 @@ export function createPluginDocuments(deps: PluginDocumentsDeps) {
       if (!isPersonalPath(args.path) || !TEXT_KINDS.includes(path.posix.extname(args.path).toLowerCase())) return notRead()
       const files = listedFiles(await deps.door(companyId, plugin, 'records.made_files', { recordId: args.recordId }))
       if (!files || !files.includes(args.path)) return notRead()
-      const root = deps.rootOf(companyId)
+      const root = await deps.rootOf(companyId)
       if (!root) return notRead()
       const doc = await readPersonalDocument(root, args.path)
       if (!doc) return notRead()

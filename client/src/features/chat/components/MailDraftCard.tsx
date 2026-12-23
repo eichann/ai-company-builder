@@ -8,7 +8,7 @@ import {
 import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 import { bodyGoneText, OUTBOUND_CHANNEL_WORDS, unknownText } from '../../../../../shared/core/outbound-words'
 import { fillMarks, marksLeft } from '../../../../../shared/core/unfilled-marks'
-import { BASIS_KIND_WORDS, basisLine, basisNeedsCare, type DraftBasisView } from '../../../../../shared/core/reply-context'
+import { BASIS_KIND_WORDS, basisLine, basisNeedsCare, unconfirmedWrittenFirst, type DraftBasisView } from '../../../../../shared/core/reply-context'
 
 import type { MailAlreadySent, MailAttachmentView, MailRecipientView, OutboundMailView } from '../../../../../shared/types/outbound-mail'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
@@ -126,6 +126,20 @@ function BasisLine({ basis }: { basis: DraftBasisView }) {
         {basis.leftOut.map(l => <li key={`l:${l}`}>書かなかったこと：{l}</li>)}
       </ul>
     </details>
+  )
+}
+
+/**
+ * 「確かめられなかったこと」 just above the send button, open: one press sends, so what the AI did not know (and may have
+ * guessed) is read without opening anything. Nothing to press on it.
+ */
+function UnconfirmedList({ lines }: { lines: readonly string[] }) {
+  if (lines.length === 0) return null
+  return (
+    <div data-unconfirmed className={`w-full rounded-control border px-2 py-1.5 text-small ${NOTICE_CLASS.warn}`}>
+      <p className="flex items-center gap-1 font-medium text-warning-text"><Warning size={13} weight="bold" aria-hidden className="shrink-0 text-warning-icon" />{MAIL_WORDS.unconfirmed}</p>
+      <ul aria-label={MAIL_WORDS.unconfirmed} className="mt-0.5 list-disc space-y-0.5 pl-5 text-text">{lines.map(u => <li key={u} className="break-words">{u}</li>)}</ul>
+    </div>
   )
 }
 
@@ -452,6 +466,10 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // Where the send is pressed: the card itself; for the reply box, its confirm step.
   const atSend = draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
 
+  // Said once: beside the send button while there is one, else in the folded line.
+  const unconfirmed = atSend || (replyBox && draft.state === 'draft' && step === 'view')
+    ? unconfirmedWrittenFirst(draft.basis?.unconfirmed ?? [], [textOf(draft), ...files.map(f => f.name)].join('\n')) : []
+
   const toggle = (list: string[], set: (v: string[]) => void, ref: string) => set(list.includes(ref) ? list.filter(r => r !== ref) : [...list, ref])
   const heading = draft.state === 'draft' ? (slack ? MAIL_WORDS.slackDraft : 'メールの下書き') : MAIL_STATE_LABELS[draft.state]
 
@@ -470,7 +488,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         </span>}
       </div>
 
-      {draft.basis && <BasisLine basis={draft.basis} />}
+      {draft.basis && <BasisLine basis={unconfirmed.length > 0 ? { ...draft.basis, unconfirmed: [] } : draft.basis} />}
 
       {step === 'edit' ? (
         <div className="mt-2 space-y-2 text-xs">
@@ -522,6 +540,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <button type="button" className={PRIMARY} disabled={busy} onClick={() => void consent()}>{MAIL_WORDS.consent}</button>
         </>}
         {replyBox && draft.state === 'draft' && step === 'view' && <>
+          <UnconfirmedList lines={unconfirmed} />
           <span className="w-full text-caption text-text-muted">{draft.channel === 'email' ? MAIL_WORDS.replyBoxNoUndoMail : MAIL_WORDS.replyBoxNoUndo}</span>
           <MailSendButton key={shownKey} draft={draft} disabled={busy || draft.body === null || body.trim() === ''} onSend={() => void sendBox()} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.sendNow}</MailSendButton>
           {draft.channel === 'email' && <button type="button" className={BUTTON} disabled={busy} onClick={() => void startEdit()}>{MAIL_WORDS.editRecipients}</button>}
@@ -542,6 +561,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             </>}
           </fieldset>}
           {earlier && <EarlierSend earlier={earlier} reason={resendReason} onReason={setResendReason} busy={busy} />}
+          <UnconfirmedList lines={unconfirmed} />
           <span className="w-full text-caption font-normal text-gray-600 dark:text-zinc-400">{OUTBOUND_CHANNEL_WORDS[draft.channel].confirm}</span>
           {askUnfilled
             ? <>
