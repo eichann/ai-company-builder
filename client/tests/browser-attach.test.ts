@@ -329,3 +329,39 @@ test('every tool set reads an attach as the app\'s own word and shows it back wi
     assert.deepEqual(toolsetHistory(set, [{ do: 'attach', ref: 5, outcome: 'ok' }]), [{ do: 'attach', ref: 5, outcome: 'ok' }], set)
   }
 })
+
+test('a file label is found in NFKC without spaces for this run\'s numbers only, and text inside one of the person\'s values passes (independent review of #1629)', async () => {
+  const { carriesFileLabel } = await import('../shared/browser-attach')
+  const o = { files: 2, hidFolder: false, values: ['見積はファイル1 の形式で'] }
+  for (const t of ['ファイル1をお送りします', 'ファイル２', 'ﾌｧｲﾙ2', 'ファイル 2(.pdf・1 KB)']) assert.equal(carriesFileLabel(t, o), true, t)
+  assert.equal(carriesFileLabel('ﾌｧｲﾙ1', { ...o, values: [] }), true)
+  // Another number (not one of this run's files), or one followed by a digit.
+  for (const t of ['ファイル3', 'ファイル10', 'ファイル', '']) assert.equal(carriesFileLabel(t, o), false, t)
+  // Part of the person's value, written with other spaces.
+  assert.equal(carriesFileLabel('ファイル1の形式', o), false)
+  assert.equal(carriesFileLabel('限られたフォルダ', o), false)
+  assert.equal(carriesFileLabel('限られた フォルダ', { ...o, hidFolder: true }), true)
+})
+
+test('a value with a sent file\'s folder and name is found however the path is written; a name alone is not', async () => {
+  const { valueWithFilePath } = await import('../shared/browser-attach')
+  const files = [{ path: '営業/提案/春.pdf' }, { path: '直下.pdf' }]
+  assert.equal(valueWithFilePath(['a', '営業\\提案\\春.pdf を'], files), 1)
+  assert.equal(valueWithFilePath(['/営業/提案/春.pdf'.normalize('NFD')], files), 0)
+  assert.equal(valueWithFilePath(['春.pdf', '直下.pdf', '提案/春.pdf'], files), -1)
+})
+
+test('a private folder\'s name in a value is found where it stands alone (the folder holding a sent file)', async () => {
+  const { privateNamesIn } = await import('../shared/browser-attach')
+  const files = [{ privateFolders: ['営業/取引先A', 'x/B'] }]
+  assert.deepEqual(privateNamesIn('宛先：取引先A 様', files), ['取引先A'])
+  // One letter is never looked for; nothing private: none.
+  assert.deepEqual(privateNamesIn('B 案', files), [])
+  assert.deepEqual(privateNamesIn('取引先A', [{ privateFolders: [] }]), [])
+})
+
+test('the card reads the files\' names where the operator wrote their labels', async () => {
+  const { withFileNames } = await import('../shared/browser-attach')
+  assert.equal(withFileNames('ファイル1（.pdf・2 KB）とファイル２を添付', ['春.pdf', '夏.xlsx']), '春.pdfと夏.xlsxを添付')
+  assert.equal(withFileNames('ファイル3', ['春.pdf']), 'ファイル3')
+})

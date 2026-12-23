@@ -13,6 +13,8 @@
  * asked — which site, which line, which values — is the catalog the wiring builds from the site data this build carries
  * (`client/shared/browser-tool-catalog.ts`), appended to the description per turn.
  */
+import type { OwnWords } from '../../shared/own-words'
+import type { ChoiceQuestion, ChoiceResult } from '../../shared/choice-prompt'
 import type { AppCardSink } from '../../shared/app-card'
 import { z } from 'zod'
 import { BROWSER_INSPECT_TOOL, BROWSER_INSPECT_WORDS as W } from '../../shared/browser-inspection'
@@ -186,7 +188,7 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
-  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void }): Promise<{ words: string }>
+  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
 }
 
 export const browserBrowseSchema = z.object({
@@ -342,7 +344,7 @@ export function createBrowserWriteTool(
 /** The tool for one consultation turn, or undefined (no wiring, or the switch off: no tool at all). */
 export function browserInspectForTurn(
   plans: BrowserInspectPlans | undefined,
-  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink },
+  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> },
   writes?: BrowserWritePlans,
   browses?: BrowserBrowsePlans,
   works?: BrowserWorkPlans,
@@ -364,6 +366,7 @@ export function browserInspectForTurn(
     tools.work = createBrowserWorkTool(input => works.work({
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
       site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, files: input.files, decision: input.decision, trial: input.trial, onCard: turn.onCard,
+      ...(turn.ownWords ? { ownWords: turn.ownWords } : {}), ...(turn.askPerson ? { askPerson: turn.askPerson } : {}),
     }), browses.domains(turn.companyId))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
     if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, signal: turn.signal, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })

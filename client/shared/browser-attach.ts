@@ -293,6 +293,72 @@ export function withFileLabels(text: string, files: readonly FileToHide[]): stri
   return out
 }
 
+/** A file path in `files` of two parts or more, as `pathRe` finds it in a text however it is written (NFC). */
+const pathsOf = (files: readonly Pick<FileToHide, 'path'>[]) => files
+  .map(f => f.path.normalize('NFC').split(/[/\\]/).filter(x => x !== '' && x !== '.'))
+  .filter(segs => segs.length > 1)
+
+/**
+ * The first of the person's values that holds the path of a file the work sends (folder and name, however written), or
+ * -1. Such a value is refused before anything opens (independent review of #1629): the consultation AI calls again with
+ * the name only. A name alone is the person's to send.
+ */
+export function valueWithFilePath(values: readonly string[], files: readonly Pick<FileToHide, 'path'>[]): number {
+  const res = pathsOf(files).map(segs => new RegExp(edgedRe(pathRe(segs)), 'u'))
+  return res.length === 0 ? -1 : values.findIndex(v => res.some(re => re.test(v.normalize('NFC'))))
+}
+
+/**
+ * The names of the private folders holding a work's files (each one's last part, two letters or more) that `value` holds
+ * where they stand alone (NFC). Such a value can be right (a folder named after a customer, a field for that name), so it
+ * goes only when the person's own words of this turn hold the name, or once they pressed for it (work.ts).
+ */
+export function privateNamesIn(value: string, files: readonly Pick<FileToHide, 'privateFolders'>[]): string[] {
+  const v = value.normalize('NFC')
+  const names = new Set<string>()
+  for (const f of files) {
+    for (const folder of f.privateFolders ?? []) {
+      const last = folder.normalize('NFC').split('/').filter(x => x !== '').at(-1)
+      if (last && [...last].length > 1 && new RegExp(edgedRe(escapeRe(last)), 'u').test(v)) names.add(last)
+    }
+  }
+  return [...names]
+}
+
+/** For finding a label however it is written: NFKC (full-width digits and brackets, half-width kana), no white space. */
+const labelKey = (s: string) => s.normalize('NFKC').replace(/\s+/gu, '')
+const LABEL_NUMBER_RE = /ファイル([0-9]+)/gu
+
+/**
+ * Whether `text` the operator would put into the site (typed, or an address it goes to) carries one of the work's file
+ * labels — 「ファイル<n>」 for a number of this run's files, not followed by another digit — or 「限られたフォルダ」 when a
+ * private folder was hidden from it. Compared in NFKC without white space (「ファイル１」, 「ファイル 1」 and half-width
+ * brackets are the same). Text that is part of one of the person's own values passes (a site's own 「ファイル1」 the
+ * person asked for, a value joined with fixed text). A label split over two fields is not found.
+ */
+export function carriesFileLabel(text: string, o: { files: number; hidFolder: boolean; values: readonly string[] }): boolean {
+  const t = labelKey(text)
+  if (t === '') return false
+  if (o.values.some(v => labelKey(v).includes(t))) return false
+  for (const m of t.matchAll(LABEL_NUMBER_RE)) {
+    const n = Number(m[1])
+    if (n >= 1 && n <= o.files) return true
+  }
+  return o.hidFolder && t.includes(labelKey(HIDDEN_FOLDER_WORD))
+}
+
+/**
+ * The operator's words for the person's card with each file's label put back as its name (「ファイル1（.pdf・820 KB）」 or
+ * 「ファイル１」 → 「見積書.pdf」): the person reads the files' names on the card, never the operator's numbers.
+ */
+export function withFileNames(text: string, names: readonly string[]): string {
+  if (names.length === 0) return text
+  return text.replace(/ファイル\s*([0-9０-９]+)(?:[（(][^）)\n]{0,40}[）)])?/gu, (whole, digits: string) => {
+    const n = Number(digits.normalize('NFKC'))
+    return n >= 1 && n <= names.length ? names[n - 1] : whole
+  })
+}
+
 /**
  * The card's line for a file from a folder only some people can read (owner 12-23): said plainly, still one press. Never
  * the folder's name here (the row above names it to the person, who reads it; this line is about who else may).

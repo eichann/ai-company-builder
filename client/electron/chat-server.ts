@@ -44,7 +44,7 @@ import type { AgentConnection, AgentEvent, AgentHostConfig, AskUser, TurnSandbox
 import { SANDBOX_INSTRUCTIONS, SANDBOX_MESSAGES, decideTurnSandbox, sandboxPlatform, type ResolvedSandbox, type SandboxHost } from '../shared/agents/sandbox-policy'
 import { BROWSER_WORDS } from '../shared/browser-operation'
 import type { AgentSandboxSettings } from '../../shared/core/agent-sandbox'
-import { CHOICE_PART_TYPE, type ChoicePromptRecord, type ChoiceResult } from '../shared/choice-prompt'
+import { CHOICE_PART_TYPE, type ChoicePromptRecord, type ChoiceQuestion, type ChoiceResult } from '../shared/choice-prompt'
 import { createAgentConnection, type AgentHost } from './agents/registry'
 import { AGENTS, isAgentId, modelHasLargeContext, type AgentId, type OwnTools } from '../shared/agents/registry'
 import { createFileSystemTools } from './chat-tools'
@@ -220,7 +220,7 @@ export interface ChatServerConfig extends AgentHost {
    * 「ブラウザ操作」's read-only inspection (browser-request/inspect-tool.ts; agent-browser.md "The inspection in the chat"):
    * undefined while the switch is off. `onCard` puts the inspection's card into the reply (a reference; main holds the card).
    */
-  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink }) => BrowserInspectTools | undefined
+  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }) => BrowserInspectTools | undefined
   prepareRecovery?: (company: string, id: string, messages: UIMessage[]) => { context: string; usedMemo: boolean }
   onRecovery?: (company: string, id: string, recovery: HandoffRecovery) => void
   persistAgentSession?: (company: string, id: string, session: AgentSession) => void
@@ -722,6 +722,9 @@ export async function startChatServer(config: ChatServerConfig) {
         },
       })
       : undefined
+    // The person's press on the consultation's choice card, for a write's value naming a private folder (work.ts).
+    const browserValueAsk = !aiTurnStep && connection.ownsConversation && can.choicePrompts
+      ? createAskUser(config.requestInteraction, appSessionId, authMode, injector) : undefined
     // Its inspection (inspect-tool.ts): the same gates and the same signal — it reads only while this turn runs.
     const browserInspect = !aiTurnStep && connection.ownsConversation && can.browserOperator && companyId
       ? config.createBrowserInspect?.({
@@ -732,6 +735,9 @@ export async function startChatServer(config: ChatServerConfig) {
         },
         // The app's other cards a browser tool draws (「手順ができました」: features/browser/show/company-skill.ts).
         onAppCard: part => injector.push(part),
+        // A write's value naming a private folder: this turn's own words, or the person's press on the choice card.
+        ownWords,
+        ...(browserValueAsk ? { askPerson: (questions: ChoiceQuestion[], signal: AbortSignal) => browserValueAsk(questions, undefined, signal) } : {}),
       })
       : undefined
     // 「確認をお願いする」 (review/tools.ts): the AI hands its work to the member and
