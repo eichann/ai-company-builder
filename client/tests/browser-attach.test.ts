@@ -153,7 +153,10 @@ test('main refuses a file outside the company folder, through a link, in .git, m
   assert.equal(await why('営業/none.pdf'), 'not-file')
   assert.equal(await why('営業'), 'not-file')
   assert.equal(await why('big.pdf'), 'too-large')
-  for (let i = 0; i < BROWSER_ATTACH_LIMITS.perRun; i++) assert.equal(await why('営業/契約書/a.pdf'), 'ok')
+  // Asked all at once (the operator's steps may overlap): still 8, and every stand-in goes with the run.
+  const all = await Promise.all(Array.from({ length: BROWSER_ATTACH_LIMITS.perRun + 1 }, () => why('営業/契約書/a.pdf')))
+  assert.deepEqual(all.filter(w => w === 'ok').length, BROWSER_ATTACH_LIMITS.perRun)
   assert.equal(await why('営業/契約書/a.pdf'), 'too-many')
   await run.dispose()
+  assert.deepEqual(fs.readdirSync(temp), [])
 })

@@ -62,23 +62,32 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
     }
   }
 
+  async function prepareNow(companyPath: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
+    if (prepared >= BROWSER_ATTACH_LIMITS.perRun) return { ok: false, why: 'too-many' }
+    const file = await read(companyPath)
+    if (typeof file === 'string') return { ok: false, why: file }
+    prepared++
+    dir ??= await fs.promises.mkdtemp(path.join(deps.tempRoot, 'attach-'))
+    // One folder per stand-in, so two files of one name from different folders keep their own names.
+    const own = await fs.promises.mkdtemp(path.join(dir, 'f-'))
+    const standIn = path.join(own, file.name)
+    const handle = await fs.promises.open(standIn, 'wx', 0o600)
+    try { await handle.truncate(file.bytes.length) } finally { await handle.close() }
+    return { ok: true, prepared: { file, standIn } }
+  }
+
+  /** One preparation at a time (the run's count and its one folder are this object's only state; Codex review). */
+  let line: Promise<unknown> = Promise.resolve()
   return {
-    async prepare(companyPath) {
-      if (prepared >= BROWSER_ATTACH_LIMITS.perRun) return { ok: false, why: 'too-many' }
-      const file = await read(companyPath)
-      if (typeof file === 'string') return { ok: false, why: file }
-      prepared++
-      dir ??= await fs.promises.mkdtemp(path.join(deps.tempRoot, 'attach-'))
-      // One folder per stand-in, so two files of one name from different folders keep their own names.
-      const own = await fs.promises.mkdtemp(path.join(dir, 'f-'))
-      const standIn = path.join(own, file.name)
-      const handle = await fs.promises.open(standIn, 'wx', 0o600)
-      try { await handle.truncate(file.bytes.length) } finally { await handle.close() }
-      return { ok: true, prepared: { file, standIn } }
+    prepare(companyPath) {
+      const turn = line.then(() => prepareNow(companyPath))
+      line = turn.catch(() => undefined)
+      return turn
     },
     keep(p, field) { fields.set(field, p.file) },
     approved: () => fields,
     async dispose() {
+      await line
       fields.clear()
       if (dir) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined)
       dir = null
