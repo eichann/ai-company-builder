@@ -22,7 +22,7 @@
  *   GET  /ok-waivers                                   「OK を省いている決まり」 (their own; an owner / admin: every one in force)
  *   POST /ok-waivers               { type, rule, range, perDay, how }   ［次から OK を省く］ (how: card) / narrowed in the list (list)
  *   POST /ok-waivers/decline       { type, rule }      ［今のままにする］
- *   POST /ok-waivers/:waiverId/end                     ［毎回 OK に戻す］ (its giver, or an owner / admin)
+ *   POST /ok-waiver-ends/:waiverId                     ［毎回 OK に戻す］ (its giver, or an owner / admin)
  *   POST /ok-waivers/stop-all                          an owner / admin: every waiver of the company ends
  *
  * A request the member may not read (another company's, or not theirs to
@@ -63,7 +63,9 @@ approvalsRoute.post('/ok-waivers/decline', companyMember, serviceBody, (c) => an
 
 approvalsRoute.post('/ok-waivers/stop-all', companyMember, (c) => answerNoStore(c, okWaivers.stopAll(c.var.member)))
 
-approvalsRoute.post('/ok-waivers/:waiverId/end', companyMember, (c) => answerNoStore(c, okWaivers.end(c.var.member, c.req.param('waiverId'))))
+// Its own segment (not /ok-waivers/:waiverId/end beside /ok-waivers/decline): keeps Hono's RegExpRouter; otherwise the app
+// falls back to a router where /api/auth/** answers 404 (the permission matrix catches it).
+approvalsRoute.post('/ok-waiver-ends/:waiverId', companyMember, (c) => answerNoStore(c, okWaivers.end(c.var.member, c.req.param('waiverId'))))
 
 approvalsRoute.post('/approvals/:approvalId/send-back', companyMember, serviceBody, async (c) => {
   const member = c.var.member

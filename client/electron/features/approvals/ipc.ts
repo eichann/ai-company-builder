@@ -151,7 +151,7 @@ export function createApprovalsApi(deps: ApprovalsDeps) {
       typeof type === 'string' && typeof rule === 'string' ? waiverPress(companyId, '/ok-waivers/decline', { type, rule })
         : Promise.resolve<OkWaiverActResult>({ success: false, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }),
     endOkWaiver: (companyId: string, waiverId: string) =>
-      typeof waiverId === 'string' && WAIVER.test(waiverId) ? waiverPress(companyId, `/ok-waivers/${waiverId}/end`)
+      typeof waiverId === 'string' && WAIVER.test(waiverId) ? waiverPress(companyId, `/ok-waiver-ends/${waiverId}`)
         : Promise.resolve<OkWaiverActResult>({ success: false, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }),
     stopAllOkWaivers: (companyId: string) => waiverPress(companyId, '/ok-waivers/stop-all'),
     get: (companyId: string, approvalId: string) => request(companyId, approvalId, ''),
