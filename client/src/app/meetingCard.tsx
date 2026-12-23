@@ -30,8 +30,8 @@ export function renderMeetingPanel(companyId: string, meetingId: string, opts: {
 /** 「どのまとまりの会議ですか？」 chosen from the title bar or the list: the tasks feature's chooser over the meeting's link. */
 export function renderMeetingBundleChooser(companyId: string, meeting: { id: string; title: string }, opts: {
   word: string
-  /** After a choice: the list reads again, then an open meeting card. */
-  onChosen: () => void
+  /** After a choice: the list reads again, then an open meeting card. `linkedId`: the meeting, when it was linked to one. */
+  onChosen: (linkedId: string | null) => void
   onClose: () => void
 }) {
   return (
@@ -39,12 +39,12 @@ export function renderMeetingBundleChooser(companyId: string, meeting: { id: str
       companyId={companyId} meetingId={meeting.id} meetingTitle={meeting.title} word={opts.word}
       onChoose={async b => {
         const r = await linkMeetingBundle(companyId, meeting.id, b.id)
-        opts.onChosen()
+        opts.onChosen(r?.success ? meeting.id : null)
         return r?.success ? null : (r?.error ?? 'できませんでした。')
       }}
       onNoBundle={async () => {
         const r = await declineMeetingBundle(companyId, meeting.id)
-        opts.onChosen()
+        opts.onChosen(null)
         return r.success ? null : r.error
       }}
       onClose={opts.onClose}

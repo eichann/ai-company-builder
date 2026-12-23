@@ -30,7 +30,9 @@ interface Args {
   /** The department's kind's name (「案件」): the questions never say 「まとまり」. */
   bundleWord: string
   /** はい on a suggested まとまり (the tasks feature's link). */
-  linkBundle: (companyId: string, meetingId: string, bundleId: string) => Promise<unknown>
+  linkBundle: (companyId: string, meetingId: string, bundleId: string) => Promise<{ success: boolean } | undefined>
+  /** A meeting was linked to its まとまり: what was prepared for it is shown next. */
+  onLinked: (meetingId: string) => void
   openRecord: (recordId: string) => void
   /** Records are on for the company (the task list's answer; true while it is not read yet). */
   recordsOn: boolean
@@ -43,7 +45,7 @@ interface Args {
   shown?: boolean
 }
 
-export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, linkBundle, openRecord, recordsOn, showMeetingTable, shown = true }: Args) {
+export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, linkBundle, onLinked, openRecord, recordsOn, showMeetingTable, shown = true }: Args) {
   // Received minutes: main checks while Google may read the member's minutes; the
   // AI turn runner reads them, the task list shows them in 「AI の番」.
   const minutes = useMinutesNotices(companyId)
@@ -55,6 +57,7 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
   const [choosingBundle, setChoosingBundle] = useState<{ id: string; title: string } | null>(null)
   // Bumped when a まとまり is chosen there, so an open meeting card reads again.
   const [bundleRev, setBundleRev] = useState(0)
+  const linked = (meetingId: string) => { setBundleRev(n => n + 1); onLinked(meetingId) }
 
   // 「議事録が届きました」 only while 会議と議事録 is on (the server answers none while it is off, too).
   const arrivalsShown = meetings.arrivals.available && features.meetings
@@ -77,7 +80,7 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     const actions: RowButton[] = []
     if (m.kind === 'bundle') {
       const s = m.suggestedBundle
-      if (s) actions.push({ label: 'はい', run: () => void linkBundle(companyId, m.id, s.id).then(() => reloadTasks()) })
+      if (s) actions.push({ label: 'はい', run: () => void linkBundle(companyId, m.id, s.id).then(r => { reloadTasks(); if (r?.success) linked(m.id) }) })
       actions.push({ label: s ? 'ちがう／選ぶ' : meetingWords.choose, run: () => setChoosingBundle({ id: m.id, title: m.title }) })
       actions.push({ label: meetingWords.none, run: () => void declineMeetingBundle(companyId, m.id).then(() => reloadTasks()) })
     }
@@ -113,6 +116,8 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     /** A meeting's card is drawn again after a まとまり was chosen for it. */
     cardKey: (recordId: string) => recordId.startsWith('meeting-') || recordId.startsWith('minutes-') ? `${recordId}:${bundleRev}` : recordId,
     choosingBundle,
+    /** Linked from a row or the chooser: its open card reads again, then what was prepared for it. */
+    linked,
     bundleChosen: () => setBundleRev(n => n + 1),
     closeBundleChooser: () => setChoosingBundle(null),
     /**

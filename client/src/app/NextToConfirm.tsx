@@ -1,0 +1,64 @@
+import { useCallback, useRef, useState, type ReactNode } from 'react'
+import type { RecordViewSummary } from '../../shared/record-views'
+import { getRecordCard } from '../features/records/api'
+import { useIpcEvent } from '../shared/hooks/useIpcEvent'
+import { preparedFor } from './preparedNext'
+
+/** What the shell hands the meeting's card. */
+export interface NextToConfirmSource {
+  /** The ids of the member's あなた待ち now. */
+  waiting: ReadonlySet<string>
+  /** The card each kind already has (the mail's, the approval's). */
+  renderPrepared: (record: RecordViewSummary) => ReactNode
+  /** Set by ［はい］ on a row: the meeting to bring its card into view for, once. */
+  reveal?: { recordId: string; done: boolean } | null
+}
+
+/**
+ * Under a meeting's まとまり: what was prepared for the meeting and is the member's own to confirm, in the card it always
+ * has. Drawn once the question above is answered (`open`); nothing while there is none, and nothing is said to be on its
+ * way. It is below what is being read, so one that becomes ready later moves nothing above it; only the press that
+ * answered brings it into view. One shown stays while the card is open (「送りました」 is seen).
+ */
+export function NextToConfirm({ companyId, recordId, open, answers, waiting, renderPrepared, reveal }: NextToConfirmSource & {
+  companyId: string
+  recordId: string
+  open: boolean
+  /** How often the question was answered on this card: each brings what is ready into view. */
+  answers: number
+}) {
+  const [items, setItems] = useState<RecordViewSummary[]>([])
+  const section = useRef<HTMLElement>(null)
+  // Read when the card opens, when あなた待ち changes and when the question is answered; the same ids read nothing.
+  const waitingKey = [...waiting].sort().join('\n')
+  const read = useCallback((listener: (at: { waiting: ReadonlySet<string>; answers: number }) => void) => {
+    listener({ waiting: new Set(waitingKey ? waitingKey.split('\n') : []), answers })
+  }, [waitingKey, answers])
+  useIpcEvent(read, at => {
+    if (at.waiting.size === 0) return
+    void getRecordCard(companyId, recordId).then(r => {
+      const now = preparedFor(r, at.waiting)
+      setItems(shown => { const more = now.filter(n => !shown.some(s => s.id === n.id)); return more.length > 0 ? [...shown, ...more] : shown })
+    }, () => {})
+  })
+  const drawn = open && items.length > 0
+  const show = useCallback((listener: (at: { drawn: boolean; answers: number }) => void) => { listener({ drawn, answers }) }, [drawn, answers])
+  const shownFor = useRef(0)
+  useIpcEvent(show, at => {
+    const fromRow = !!reveal && reveal.recordId === recordId && !reveal.done
+    const fromHere = at.answers !== shownFor.current
+    shownFor.current = at.answers
+    if (!at.drawn || (!fromRow && !fromHere)) return
+    if (reveal && fromRow) reveal.done = true
+    section.current?.scrollIntoView({ block: 'nearest' })
+  })
+  if (!drawn) return null
+  return (
+    <section ref={section} aria-label="次に確かめるもの" className="mt-3 space-y-2"
+      // The rest of a double press on the answer never presses a button that has just come under the pointer.
+      onClickCapture={e => { if (e.detail > 1 && e.target instanceof Element && e.target.closest('button')) { e.preventDefault(); e.stopPropagation() } }}>
+      <h3 className="text-small font-medium text-text">次に確かめるもの</h3>
+      {items.map(r => <div key={r.id}>{renderPrepared(r)}</div>)}
+    </section>
+  )
+}

@@ -11,6 +11,7 @@ import { meetingBundleWords, meetingSuggestedBundleText } from '../../shared/tas
 import { bundleViewers, declineMeetingBundle } from '../features/minutes/api'
 import { useMeetingBundleQuestion } from '../features/minutes/hooks/useMeetingBundleQuestion'
 import { ConfirmDialog } from '../shared/ui/ConfirmDialog'
+import { NextToConfirm, type NextToConfirmSource } from './NextToConfirm'
 import type { BundleFieldContext } from '../features/records/components/RecordCard'
 import { BundleField, type BundleQuestion } from '../features/tasks/components/BundleField'
 import { createBundle, createPrivateBundleFolder, linkMeetingBundle, setRecordLink } from '../features/tasks/api'
@@ -20,18 +21,21 @@ import { privateBundleFolderNames, type BundlePlace } from '../features/tasks/mo
 /** Waiting for the member's answer to 「…に見えます」: the link goes on only with ［つなぐ］. */
 type Asking = { title: string; message: string; answer: (yes: boolean) => void }
 
-export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChanged, places }: {
+export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChanged, places, next }: {
   companyId: string; ctx: BundleFieldContext; kind: BundleKind | null; folder: string | null
   /** 「新しい〇〇にする」's departments, the member's own first (records.md "A task and its 案件・プロジェクト"). */
   places?: NewBundlePlaces
   /** The meeting's question was answered: 「どの〇〇の会議か」 leaves あなたの番. */
   onListChanged?: () => void
+  /** What was prepared for the meeting and is the member's to confirm, shown once the question is answered. */
+  next?: NextToConfirmSource
 }) {
   const { record, version, bundle, removable, counterpart, homework, onChanged } = ctx
   const [asking, setAsking] = useState<Asking | null>(null)
   const isMeeting = record.type === 'meeting'
   const asked = useMeetingBundleQuestion(companyId, isMeeting ? record.id : null, bundle?.id ?? null)
   const [declined, setDeclined] = useState(false)
+  const [answers, setAnswers] = useState(0)
   const ask = (title: string, message: string) => new Promise<boolean>(resolve => setAsking({ title, message, answer: yes => { setAsking(null); resolve(yes) } }))
   /** A meeting: true once the member agreed to show part of it to the 案件's people. */
   const agreed = async (b: { id: string; title: string; typeLabel?: string } | null, name: string): Promise<boolean> => {
@@ -51,16 +55,19 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
   const set = async (b: { id: string; title: string; typeLabel?: string }): Promise<string | null> => {
     if (!await agreed(b, name)) return null
     const failure = await link(b)
-    if (!failure) { onChanged(`「${b.title}」につなぎました`, null); onListChanged?.() }
+    if (!failure) { setAnswers(n => n + 1); onChanged(`「${b.title}」につなぎました`, null); onListChanged?.() }
     return failure
   }
   const decline = async (): Promise<string | null> => {
     const r = await declineMeetingBundle(companyId, record.id)
     if (!r.success) return r.error
     setDeclined(true)
+    setAnswers(n => n + 1)
     onListChanged?.()
     return null
   }
+  // The question still waits for the member (or is not read yet): what comes after it is not shown.
+  const answered = answers > 0 || bundle !== null || (asked !== null && !(asked.success && asked.canChoose && !asked.noBundle))
   const question = (): BundleQuestion | undefined => {
     if (!asked?.success || !asked.canChoose) return undefined
     const words = meetingBundleWords(name)
@@ -111,10 +118,12 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
               if (r.success) moved++
             }
           }
+          setAnswers(n => n + 1)
           onChanged(`「${title}」を作り、つなぎました${moved > 0 ? `（宿題 ${moved}件も入れました）` : ''}`, null)
           return null
         },
       } : {})} />
+    {isMeeting && next && <NextToConfirm companyId={companyId} recordId={record.id} open={answered} answers={answers} {...next} />}
     <ConfirmDialog isOpen={asking !== null} title={asking?.title ?? ''} message={asking?.message ?? ''} confirmText="つなぐ" cancelText="やめる"
       confirmOnEnter={false} onConfirm={() => asking?.answer(true)} onCancel={() => asking?.answer(false)} />
   </>)

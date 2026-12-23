@@ -74,6 +74,7 @@ import type { AiTurnItemsView } from '../../shared/ai-turns'
 import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
+import { usePreparedNext } from './preparedNext'
 import { useDecideSlot } from '../features/decide/hooks/useDecideSlot'
 import { useInsightsSlot } from '../features/insights/hooks/useInsightsSlot'
 import { useTomariSlot } from '../features/tomari/hooks/useTomariSlot'
@@ -527,9 +528,11 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // 「新しい〇〇にする」 puts it in the member's own department (所属) by default, else asks (records.md "A task and its 案件・プロジェクト").
   const bundlePlaces = bundlePlacesOf(bundleKinds, workPlaces.request)
   const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
+  // A meeting's まとまり linked from a row or the chooser: what was prepared for it is brought on screen in its card.
+  const next = usePreparedNext({ companyId: currentCompany?.id, notices, middle: activeFilePath, openRecord: id => openTab(recordTabKey(id)) })
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
-    tasksShown, bundleWord, linkBundle: linkMeetingBundle, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting'),
+    tasksShown, bundleWord, linkBundle: linkMeetingBundle, onLinked: next.show, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting'),
     shown: shows('meetings') })
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
@@ -591,7 +594,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
         peekEnded(id, undo)
         void runCommand('chat.closeRecordConsultations', { recordId: id }).catch(() => {})
       })}
-      renderBundleField={ctx => renderRecordBundleField(currentCompany.id, ctx, deptBundleKind, homeFolder, taskList.reload, bundlePlaces)}
+      renderBundleField={ctx => renderRecordBundleField(currentCompany.id, ctx, deptBundleKind, homeFolder, taskList.reload, bundlePlaces, { waiting: next.waiting, renderPrepared, reveal: next.reveal })}
       // 「非公開にする」 (records.md "Making a 案件・プロジェクト private"): its private folder, the people it names as participants, then the server's move.
       onMakePrivate={async b => {
         const failure = await makeExistingBundlePrivate(currentCompany.id, b, b.word)
@@ -780,6 +783,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
           onOpen={tasksWork.show}
           onConsult={consultAbout}
           onCompleted={recordEnded}
+          onMeetingLinked={meetings.linked}
           askPlace={askPlaceOf(workPlaces.request)}
           showCalendar={meetings.calendarShown}
           meetingActions={meetings.taskListActions}
@@ -1018,7 +1022,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     dialogs: <>
       {meetings.choosingBundle && currentCompany && renderMeetingBundleChooser(currentCompany.id, meetings.choosingBundle, {
         word: bundleWord,
-        onChosen: () => { taskList.reload(); meetings.bundleChosen() },
+        onChosen: linkedId => { taskList.reload(); if (linkedId) meetings.linked(linkedId); else meetings.bundleChosen() },
         onClose: meetings.closeBundleChooser,
       })}
       {linkingFile && currentCompany && (

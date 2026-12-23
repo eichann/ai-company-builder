@@ -228,6 +228,9 @@ function waitingTurnRow(item: TurnItem): InboxItem | null {
   return null
 }
 
+/** Whether a turn item is あなた待ち (the rows above, one rule): a prepared mail or approval only the member may press. */
+export const waitsForMember = (item: TurnItem): boolean => waitingTurnRow(item) !== null
+
 const MEETING_BADGE: Record<Exclude<MeetingNews['stage'], 'stopped'>, { tone: InboxTone; word: string }> = {
   arrived: { tone: 'info', word: '議事録が届きました' },
   reading: { tone: 'ai', word: 'AI が読んでいます' },

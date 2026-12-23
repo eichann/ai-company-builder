@@ -49,6 +49,8 @@ interface Props {
    * while they belong nowhere or 所属 is not readable — never 全社). Absent = asked of the member, with no department.
    */
   askPlace?: RequestPlace
+  /** A meeting's まとまり was linked from the list: what was prepared for the meeting is shown next (AppShell). */
+  onMeetingLinked?: (meetingId: string) => void
   /** 「相談する」 on a task row (AppShell: `chat.consultAbout`). */
   onConsult?: (task: { id: string; title: string }) => void
   /**
@@ -78,7 +80,7 @@ const GROUP_TITLE: Record<ListGroup, string> = { mine: '自分の番', waiting: 
 const GROUP_HEAD = 'flex w-full items-center gap-1.5 px-2.5 pb-0.5 text-small font-semibold text-text'
 
 /** The task list tab (やること): the list; an item opens in a tab in the middle (records and files share the tabs). */
-export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askPlace = NO_ASK_PLACE, onCompleted, showCalendar = true, localFiles = false, onShowTable, newInbox }: Props) {
+export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onMeetingLinked, onConsult, askPlace = NO_ASK_PLACE, onCompleted, showCalendar = true, localFiles = false, onShowTable, newInbox }: Props) {
   const [choosing, setChoosing] = useState<TaskListItem | null>(null)
   const [mode, setMode] = useState<ListMode>('turn')
   const [tag, setTag] = useState<string | null>(null)
@@ -169,7 +171,8 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
     setMessage(null)
     try {
       const r = await linkMeetingBundle(companyId, item.id, bundleId)
-      if (!r?.success) setMessage(r?.error ?? 'できませんでした。')
+      if (r?.success) onMeetingLinked?.(item.id)
+      else setMessage(r?.error ?? 'できませんでした。')
     } finally {
       setBusy(null)
       list.reload()
@@ -360,6 +363,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
           onChoose={async b => {
             const r = await linkMeetingBundle(companyId, choosing.id, b.id)
             list.reload()
+            if (r?.success) onMeetingLinked?.(choosing.id)
             return r?.success ? null : (r?.error ?? 'できませんでした。')
           }}
           onNoBundle={async () => {
