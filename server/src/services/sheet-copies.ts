@@ -88,7 +88,7 @@ export interface PackageSheet {
 }
 /** One records are copied for now, in the company's words. */
 export interface DeclaredSheet extends PackageSheet {
-  /** The same type with the company's own choices and their words in force now: what a cell says. */
+  /** The same type with the choices' words in force in the company now: what a cell says. */
   words: TypeDefinition
 }
 
@@ -354,7 +354,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (clearing) return clearRow(at[0] ?? null)
 
     const want = rowNow()
-    if (!want) return refuse('not-readable')
+    // No row: the record is gone, or the plugin was turned off while the tab was read.
+    if (!want) return refuse(declaredNow() ? 'not-readable' : 'plugin-off')
     // Only the change it follows: a later one (someone else's, or one seen outside) is not sent with this actor's permission.
     if (version !== null && want.version !== version) return refuse('superseded')
     if (want.cells.some(c => 'text' in c && c.text.length > SHEET_TEXT_MAX)) return refuse('value-too-long')

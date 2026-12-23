@@ -44,6 +44,7 @@ let writeAnswer: { ok: true } | SheetCallFailure
 let readAnswer: SheetCallFailure | null
 let duringWrite: (() => void) | null
 let duringAudience: (() => void) | null
+let duringRead: (() => void) | null
 let record: { type: string; title: string; version: number; fields: Record<string, unknown> } | null
 let everyone: boolean
 let actorReads: boolean
@@ -80,6 +81,7 @@ function fakeCells(): SheetCells {
     },
     async readCells(c, _id, tabId) {
       calls.read++; io.push({ userId: c.userId, ai: c.ai })
+      duringRead?.()
       const at = tabId === TAB ? tab : added.get(tabId) ?? null
       return readAnswer ?? { ok: true, rows: at ? at.rows.map(r => [...r]) : null }
     },
@@ -137,7 +139,7 @@ beforeEach(() => {
   written = []
   writeAnswer = { ok: true }
   duringWrite = null
-  duringAudience = null
+  duringAudience = null; duringRead = null
   runHolds = true
   keeper = true
   fileGroups = []
@@ -347,6 +349,13 @@ describe('copying a record into ACB\'s own tab', () => {
   it('a plugin turned off while the copy waited outside is not written', async () => {
     approve()
     duringAudience = () => { pluginOn = false }
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'plugin-off' })
+    expect(calls.write).toBe(0)
+  })
+
+  it('a plugin turned off while the tab was read is said as that, not as a record nobody can read', async () => {
+    approve()
+    duringRead = () => { pluginOn = false }
     expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'plugin-off' })
     expect(calls.write).toBe(0)
   })

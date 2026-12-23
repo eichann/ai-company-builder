@@ -11,7 +11,6 @@ import { findPrivateScope } from '../../../shared/core/permissions'
 import {
   combineUse, effectiveFieldPolicy, effectiveOperationPolicy, parsePluginMapping, withCompanyChoices, type PluginManifest, type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
-import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { PluginProblem } from '../../../shared/types/plugins'
 import type { PluginInstallRow } from '../../ports/plugins'
 import { AUTO_CREATE_PREFIX, type ActivePlugin, type PluginServiceDeps } from './plugin-service-common'
@@ -105,18 +104,13 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     return { problem: null, found }
   }
 
-  /** `types` with the choices the company's own definitions add or say otherwise (`.acb/types`): what its people see. */
-  function withCompanyWords(companyId: string, types: Record<string, TypeDefinition>): Record<string, TypeDefinition> {
-    const extensions = new Map([...currentTypes(companyData.forCompany(companyId).records)]
-      .filter(([, t]) => t.source === 'file').map(([name, t]) => [name, t.definition]))
-    return withCompanyChoices(types, extensions)
-  }
-
   /** `combineUse` as this company has it: the choices its own extension of a type adds count too (plugins.md "Fitting a company" ④). */
   function useFor(companyId: string, business: ShelfPackage, connector: PluginManifest): ReturnType<typeof combineUse> {
     const use = combineUse(business.pkg, connector)
     if (!use.ok) return use
-    return { ok: true, value: { ...use.value, types: withCompanyWords(companyId, use.value.types) } }
+    const extensions = new Map([...currentTypes(companyData.forCompany(companyId).records)]
+      .filter(([, t]) => t.source === 'file').map(([name, t]) => [name, t.definition]))
+    return { ok: true, value: { ...use.value, types: withCompanyChoices(use.value.types, extensions) } }
   }
 
   /**
@@ -188,7 +182,7 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     return { problem: null, active: activeOf(install, c.install, c.use, parsed.mapping) }
   }
 
-  return { withCompanyWords, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate }
+  return { parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate }
 }
 
 export type PluginEvaluation = ReturnType<typeof createPluginEvaluation>

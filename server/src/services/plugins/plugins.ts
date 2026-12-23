@@ -49,6 +49,7 @@ import type { PluginDetail, PluginListItem, PluginProblem } from '../../../share
 import type { PluginInstallRow, PluginInstallSeen, PluginHistoryRow } from '../../ports/plugins'
 import { requireFullAccess, type Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
+import { currentTypes } from '../record-index'
 import { createPluginAiTools } from './plugin-ai-tools'
 import { activeOf, createPluginEvaluation } from './plugin-evaluation'
 import { createPluginRelayScope } from './plugin-relay-scope'
@@ -79,7 +80,7 @@ export function createPluginService(deps: PluginServiceDeps) {
   /** The company's retired types for the type plan (`PluginServiceDeps.retiredType`). */
   const retiredIn = (companyId: string) => (type: string) => deps.retiredType?.(companyId, type) ?? false
   const evaluation = createPluginEvaluation(deps)
-  const { withCompanyWords, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
+  const { parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
   const { listItem, detail } = createPluginViews({ ...deps, evaluation })
   const relayScope = createPluginRelayScope(deps)
   const aiTools = createPluginAiTools({ ...deps, evaluation })
@@ -562,8 +563,10 @@ export function createPluginService(deps: PluginServiceDeps) {
     /**
      * The sheets (`sheets`, plugin-sheets-declaration.ts) declared for records of `type` by the business plugin that
      * owns it, while that plugin is on and its package is the one the company chose; [] otherwise. `def` is the
-     * package's type (the sheet's shape, which an approval is bound to); `words` the same with the company's own
-     * choices and their words (what a cell says).
+     * package's type (the sheet's shape, which an approval is bound to); `words` the same with the choices' words of
+     * the type in force in the company, wherever it came from (its own `.acb/types`, a newer version of the plugin
+     * than the one it went back to): what its screens say. A word that definition leaves out is not filled in from
+     * the package, as the screens do not either.
      */
     sheetsFor(companyId: string, type: string): Array<{ pluginId: string; name: string; sheet: PluginSheet; def: TypeDefinition; words: TypeDefinition }> {
       const install = companyData.forCompany(companyId).plugins.installs().find(i => {
@@ -577,7 +580,10 @@ export function createPluginService(deps: PluginServiceDeps) {
       if (!def) return []
       const sheets = Object.entries(found.pkg.manifest.sheets ?? {}).filter(([, sheet]) => sheet.type === type)
       if (sheets.length === 0) return []
-      const words = withCompanyWords(companyId, { [type]: def })[type]
+      const inForce = currentTypes(companyData.forCompany(companyId).records).get(type)?.definition.fields
+      const words: TypeDefinition = inForce
+        ? { ...def, fields: Object.fromEntries(Object.entries(def.fields).map(([f, x]) => [f, { ...x, optionLabels: inForce[f]?.optionLabels }])) }
+        : def
       return sheets.map(([name, sheet]) => ({ pluginId: install.pluginId, name, sheet, def, words }))
     },
 
