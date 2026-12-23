@@ -1736,7 +1736,13 @@
         "type": "object",
         "properties": {
           "recordId": { "type": "string" },
-          "operationId": { "type": "string" }
+          "operationId": { "type": "string" },
+          "fields": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": { "type": "string" }
+          }
         },
         "required": ["recordId", "operationId"],
         "additionalProperties": false

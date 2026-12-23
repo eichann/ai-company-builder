@@ -61,7 +61,7 @@ const TABLE: Record<PluginBridgeOp, { required: string[]; good: Record<string, u
     required: ['recordId', 'operation', 'expectedVersion', 'fields'], good: { recordId: ID, operation: 'update_deal', expectedVersion: 0, fields: { amount: 1, stage: null } },
     bad: { recordId: [...NOT_IDS, null], operation: NOT_NAMES, expectedVersion: [-1, 1.5, '1', null], fields: [...NOT_MAPS, null, {}, { a: { b: 1 } }, { a: [1] }, { 'A b': 1 }, Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`f${i}`, 1]))] },
   },
-  'records.undo': { required: ['recordId', 'operationId'], good: { recordId: ID, operationId: 'op-12345678' }, bad: { recordId: [...NOT_IDS, null], operationId: [1, 'short', 'a b c d e', null] } },
+  'records.undo': { required: ['recordId', 'operationId'], good: { recordId: ID, operationId: 'op-12345678', fields: ['confidence'] }, bad: { recordId: [...NOT_IDS, null], operationId: [1, 'short', 'a b c d e', null], fields: [[], ['confidence', 'confidence'], ['a b'], 'confidence', Array.from({ length: 51 }, (_, i) => `f${i}`), null] } },
   'records.history': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
   'records.trail': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
   'changes.since': { required: ['type'], good: { type: 'deal', cursor: 'Jr0y7aK2c9Xq0V1mLwqvE3tWw8bS_uYzQd1-nA8e' }, bad: { type: NOT_NAMES, cursor: [1, 'x'.repeat(101)] } },

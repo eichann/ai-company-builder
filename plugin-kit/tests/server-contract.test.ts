@@ -265,6 +265,8 @@ const CORRECT_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
   ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' }],
   ['records.undo', { recordId: 'customer-000001', operationId: 'op-00000002' }],
   ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' }],
+  ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000001', fields: ['confidence'] }],
+  ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000001', fields: [] }],
 ]
 
 test('bridge 4: 「その場で直す」 and ［元に戻す］ answer as the server gate does', async () => {
@@ -282,6 +284,14 @@ test('bridge 4: 「その場で直す」 and ［元に戻す］ answer as the se
   // Its own field changed since: refused. Only another field changed since (next_step after confidence): written back.
   assert.equal(((await kit('records.undo', { recordId: 'deal-000001', operationId: 'op-00000001' })) as { body: { code: string } }).body.code, 'CHANGED_SINCE')
   assert.equal((await kit('records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' })).ok, true)
+  // One field of a change of two (plugin-operation-undo.ts with `fields`): the other corrected since stays; each by itself.
+  const two = await kit('records.correct', { recordId: 'deal-000002', operation: 'update_deal', expectedVersion: 1, fields: { next_step: '二つ', confidence: 'a' } })
+  assert.ok(two.ok)
+  const twoId = (two.value.value as { operation: { id: string } }).operation.id
+  await kit('records.correct', { recordId: 'deal-000002', operation: 'update_deal', expectedVersion: 2, fields: { next_step: '人が直した' } })
+  assert.equal(((await kit('records.undo', { recordId: 'deal-000002', operationId: twoId })) as { body: { code: string } }).body.code, 'CHANGED_SINCE')
+  assert.equal((await kit('records.undo', { recordId: 'deal-000002', operationId: twoId, fields: ['confidence'] })).ok, true)
+  assert.equal(((await kit('records.undo', { recordId: 'deal-000002', operationId: twoId, fields: ['confidence'] })) as { body: { code: string } }).body.code, 'CHANGED_SINCE')
   // The 経緯 names them as the engine does (plugin-operations.ts `<plugin>.<operation>`, plugin-operation-undo.ts
   // `<plugin>.undo` with UNDO_LABEL and the operation's id): a screen that tells 戻した by its action works on both.
   const told = await kit('records.trail', { recordId: 'deal-000001' })

@@ -325,3 +325,69 @@ describe('records.undo: ［元に戻す］ while its own fields did not move on'
     expect(entries[entries.length - 1].via).toEqual(via)
   })
 })
+
+describe('records.undo with `fields`: ［元に戻す］ on one field of a change of several', () => {
+  const undoneBy = (opId: string) => (db.prepare('SELECT undone_by FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json).undone_by as string | null
+  const hs = () => fake.deal('1000000002')?.properties ?? {}
+
+  it('one field goes back while another field of the same change was corrected since; each field is judged by itself', async () => {
+    const id = recordOf('1000000002')
+    const was = { conf: hs().juchu_kakudo ?? null }
+    const both = await correct(member, id, { confidence: 'a', next_step: 'AI が一度に' })
+    expect(both.ok, JSON.stringify(both)).toBe(true)
+    const opId = both.value.value.operation.id
+    // The person corrects one of them afterwards.
+    expect((await correct(member, id, { next_step: '人が直した' })).ok).toBe(true)
+    // The whole change, and the corrected field, would write over the person's correction: refused.
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['next_step'] })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+    // The other field alone goes back, in HubSpot and the record; the correction stays.
+    const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(hs().juchu_kakudo ?? null).toBe(was.conf)
+    expect(hs().hs_next_step).toBe('人が直した')
+    expect(fieldsOf(id).next_step).toBe('人が直した')
+    // Not the whole change yet: still undoable for what is left. Asked again, the field already back: refused.
+    expect(undoneBy(opId)).toBeNull()
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+  })
+
+  it('after one field went back, another field of it still goes back (the undo changed only the first); then it is written back as a whole', async () => {
+    const id = recordOf('1000000002')
+    const was = { conf: hs().juchu_kakudo ?? null, next: hs().hs_next_step ?? null }
+    const both = await correct(member, id, { confidence: 'b', next_step: '二つ一度に' })
+    expect(both.ok, JSON.stringify(both)).toBe(true)
+    const opId = both.value.value.operation.id
+    expect((await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })).ok).toBe(true)
+    const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['next_step'] })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect([hs().juchu_kakudo ?? null, hs().hs_next_step ?? null]).toEqual([was.conf, was.next])
+    expect(undoneBy(opId)).not.toBeNull()
+  })
+
+  it('a name that is not a field of that change is the one refusal; nothing is sent', async () => {
+    const id = recordOf('1000000002')
+    const made = await correct(member, id, { next_step: '一つだけ' })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const before = writes()
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: made.value.value.operation.id, fields: ['confidence'] })).toEqual(REFUSED)
+    expect(writes()).toBe(before)
+  })
+
+  it('a field written into one outside property with another field of the change goes back with it, or not at all', async () => {
+    const id = recordOf('1000000002')
+    const both = await correct(member, id, { confidence: 'c', next_step: '一緒に書いた' })
+    expect(both.ok, JSON.stringify(both)).toBe(true)
+    const opId = both.value.value.operation.id
+    // The mapping now reads next_step from the property confidence was written into.
+    const shared = MAPPING.replace('next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: juchu_kakudo, write: false }')
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: shared, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
+    const before = writes()
+    try {
+      expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })).toMatchObject({ ok: false, body: { code: 'FIELDS_TOGETHER' } })
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
+    }
+    expect(writes()).toBe(before)
+  })
+})
