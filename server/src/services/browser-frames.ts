@@ -271,6 +271,13 @@ const RESULTS: readonly BrowserFrameWriteResult[] = ['done', 'not_sent', 'unknow
  * declared. `show`, `button`, `money` and `files` (a `confirm: person` target's card) are kept beside them; a row written
  * before has none of them (a `confirm: person` target always declares `body`, so its row is never null).
  */
+/** A draft write whose fields no recording named: it promises none of them (`body: []`, no `bind`), so each is asked. */
+const fieldsAsked = (w: BrowserSkillWrite): BrowserSkillWrite => {
+  const asked: BrowserSkillWrite = { ...w, body: [] }
+  delete asked.bind
+  return asked
+}
+
 const framePromiseColumn = (w: BrowserSkillWrite): string | null =>
   (w.body || w.bind ? canonicalJson({
     ...(w.body ? { body: [...w.body] } : {}), ...(w.bind ? { bind: { ...w.bind } } : {}),
@@ -632,10 +639,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       // A write the person sends from ACB (`confirm: person`): only from an app that knows the press, as for a Skill.
       if (t.declaration.writes.some(w => w.confirm === 'person') && body.press !== 1) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
       // A write whose fields the recordings never named (none sent, unread, masked, too many) promises none of them: every
-      // field it carries is asked of the person, once each (`body: []`; review of #1652) — whatever `body` the draft wrote,
-      // since nothing recorded backs it. A person's own send (`confirm: person`) shows every field anyway. An entry missing
+      // field it carries is asked of the person, once each (`body: []` and no `bind`; review of #1652) — whatever `body` or
+      // `bind` the draft wrote, since nothing recorded backs it. A person's own send (`confirm: person`) shows every field anyway. An entry missing
       // counts as unknown. A company Skill's and a one-off plan's writes are unchanged.
-      const writes = t.declaration.writes.map((w, i) => (t.fieldsUnknown[i] !== false && w.confirm !== 'person' ? { ...w, body: [] as readonly string[] } : w))
+      const writes = t.declaration.writes.map((w, i) => (t.fieldsUnknown[i] !== false && w.confirm !== 'person' ? fieldsAsked(w) : w))
       return ok({
         host: t.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null, writes,
         afterRead: t.declaration.afterRead, neverRead: t.declaration.neverRead, accountMarker: t.declaration.accountMarker?.meta ?? null,

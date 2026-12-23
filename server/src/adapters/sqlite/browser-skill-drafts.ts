@@ -32,24 +32,17 @@ export function sqliteBrowserSkillDraftRepository(conn: Database.Database, compa
         .get(companyId, userId, id) as BrowserSkillDraftLine | undefined
       return r ? { lineage: r.lineage, recordings: r.recordings } : null
     },
-    kin(userId, line) {
-      // Followed until nothing is added: a remake of a remake, or one sharing recordings with any of them, is one line
-      // (review of #1652: one step lost a decline two remakes back). Bounded by the author's own rows.
-      const step = conn.prepare(`SELECT draft_id, lineage, recordings FROM browser_skill_draft_lineage WHERE company_id = ? AND user_id = ?
-        AND (lineage IN (SELECT value FROM json_each(?)) OR recordings IN (SELECT value FROM json_each(?)))`)
-      const lineages = new Set([line.lineage])
-      const recordings = new Set([line.recordings])
-      const ids = new Set([line.lineage])
-      for (let grew = true; grew;) {
-        grew = false
-        for (const r of step.all(companyId, userId, JSON.stringify([...lineages]), JSON.stringify([...recordings])) as Array<{ draft_id: string; lineage: string; recordings: string }>) {
-          for (const [set, v] of [[ids, r.draft_id], [lineages, r.lineage], [recordings, r.recordings]] as const) {
-            if (!set.has(v)) { set.add(v); grew = true }
-          }
-        }
-      }
-      for (const l of lineages) ids.add(l)
-      return [...ids]
+    lineIds(userId, lineage) {
+      const rows = conn.prepare('SELECT draft_id FROM browser_skill_draft_lineage WHERE company_id = ? AND user_id = ? AND lineage = ?')
+        .all(companyId, userId, lineage) as Array<{ draft_id: string }>
+      return [...new Set([lineage, ...rows.map(r => r.draft_id)])]
+    },
+    sharingRecordings(userId, recordingIds) {
+      if (recordingIds.length === 0) return []
+      const rows = conn.prepare(`SELECT draft_id FROM browser_skill_draft_lineage l WHERE company_id = ? AND user_id = ?
+        AND EXISTS (SELECT 1 FROM json_each(l.recordings) r WHERE r.value IN (SELECT value FROM json_each(?)))`)
+        .all(companyId, userId, JSON.stringify(recordingIds)) as Array<{ draft_id: string }>
+      return rows.map(r => r.draft_id)
     },
     byId(userId, id, now, since) {
       const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_drafts WHERE company_id = ? AND user_id = ? AND id = ? AND delete_at > ? AND created_at >= ?`)

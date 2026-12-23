@@ -37,11 +37,10 @@ export interface BrowserSkillDraftRepository {
   insert(row: BrowserSkillDraftRow, line: BrowserSkillDraftLine): void
   /** The line a draft of the author was made in, or null (a draft from before the lines were kept, or none). */
   lineOf(userId: string, id: string): BrowserSkillDraftLine | null
-  /**
-   * Every draft id of the author in this line — the same lineage or the same recordings, followed until nothing is added —
-   * gone ones included, and each lineage itself (a first draft's id).
-   */
-  kin(userId: string, line: BrowserSkillDraftLine): string[]
+  /** The author's draft ids made in this lineage (gone ones included), and the lineage itself (its first draft's id). */
+  lineIds(userId: string, lineage: string): string[]
+  /** The author's draft ids (gone ones included) made from at least one of these recordings. */
+  sharingRecordings(userId: string, recordingIds: readonly string[]): string[]
   /** The author's draft, unless past its `deleteAt` at `now` or made before `since` (the author's current membership). */
   byId(userId: string, id: string, now: string, since: string): BrowserSkillDraftRow | null
   /** The author's drafts, newest change first, not past `deleteAt`, made at or after `since`. */

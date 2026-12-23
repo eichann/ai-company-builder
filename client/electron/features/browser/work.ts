@@ -334,7 +334,7 @@ function draftMarkSentences(d: Pick<BrowserSkillDraftDetail, 'declaration' | 'ba
   if (!now.ok || !base.ok) return []
   const marks = browserSkillDraftWriteMarks(now.declaration, base.declaration, d.notes.writes)
   return frames.flatMap((f, i) => {
-    const shown = (marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing' || m === 'body-unread').map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m])
+    const shown = (marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing' || m === 'body-none' || m === 'body-unread' || m === 'body-many').map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m])
     return shown.length === 0 ? [] : [`${workWriteLine(f.method, f.path, f.query ?? null)}：${shown.join('')}`]
   })
 }

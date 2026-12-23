@@ -2492,10 +2492,13 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
   })
 
   it('a write whose fields the recordings never named promises none: its frame carries `body: []`, so each field is asked of the person (review of #1652)', async () => {
-    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 2, body: [title] }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n`
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 2, body: [title], bind: { title: 名前 } }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n`
     fieldsUnknown = [true, false]
-    // Whatever body the draft wrote, nothing recorded backs it; the other write keeps its own (none declared here).
-    expect(value(await startDraft()).frames.map(f => f.body ?? null)).toEqual([[], null])
+    // Whatever body or bound field the draft wrote, nothing recorded backs it (a bound field would go unasked); the other
+    // write keeps its own (none declared here).
+    const first = value(await startDraft())
+    expect(first.frames.map(f => f.body ?? null)).toEqual([[], null])
+    expect(first.frames.map(f => f.bind ?? null)).toEqual([null, null])
     frames = makeFrames({ drafts: { forRun: readDraft } })
     fieldsUnknown = []
     const missing = value(await startDraft())

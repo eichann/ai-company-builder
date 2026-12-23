@@ -83,8 +83,8 @@ const draftOf = (recordings: BrowserRecordingContent[]): BrowserSkillDraft => {
   if (!r.ok) throw new Error(`no draft: ${r.refusal}`)
   return r.draft
 }
-/** The marks but `body-unread` (most fixtures send no field; that mark has tests of its own). */
-const other = (marks: readonly string[]) => marks.filter(m => m !== 'body-unread')
+/** The marks but the no-body ones (most fixtures send no field; those marks have tests of their own). */
+const other = (marks: readonly string[]) => marks.filter(m => m !== 'body-none' && m !== 'body-unread' && m !== 'body-many')
 const parsed = (text: string): BrowserSkillDeclaration => {
   const r = parseBrowserSkillDeclaration(text)
   if (!r.ok) throw new Error(`does not parse: ${r.problem}`)
@@ -557,7 +557,7 @@ describe('the draft\'s `body` (agent-browser.md "The run\'s promise": the fields
   })
 
   it('a write with no body drafted is marked so the card says it (review of #1652): no field sent, a body not read, masked names, more fields than a body holds', () => {
-    const many = Array.from({ length: 33 }, (_, k) => ({ name: `f${k}`, value: '値1', from: null }))
+    const many = Array.from({ length: 33 }, (_, k) => ({ name: `field_${String.fromCharCode(97 + Math.floor(k / 26))}${String.fromCharCode(97 + (k % 26))}`, value: '値1', from: null }))
     const d = draftOf([recording(SHOP, [
       send(1, 'POST', '/api/a'),
       send(2, 'POST', '/api/b', { fields: null }),
@@ -566,18 +566,40 @@ describe('the draft\'s `body` (agent-browser.md "The run\'s promise": the fields
       send(5, 'POST', '/api/e', { fields: [{ name: 'title', value: '値2', from: null }] }),
     ])])
     expect(d.declaration.writes.map(w => w.body ?? null)).toEqual([null, null, null, null, ['title']])
-    expect(d.writes.map(w => w.marks.includes('body-unread'))).toEqual([true, true, true, true, false])
+    const bodyMarks = ['body-none', 'body-unread', 'body-many']
+    expect(d.writes.map(w => w.marks.filter(m => bodyMarks.includes(m)))).toEqual([['body-none'], ['body-unread'], ['body-unread'], ['body-many'], []])
     expect(browserSkillDraftFieldsUnknown(d.declaration, d.declaration)).toEqual([true, true, true, true, false])
-    expect(BROWSER_SKILL_DRAFT_WORDS.marks['body-unread']).toBe('送る欄は記録で読めませんでした。')
+    // The card says why, truly: a send with no field was not "unread"; each says the person is asked every field.
+    expect(BROWSER_SKILL_DRAFT_WORDS.marks['body-none']).not.toContain('読み取れません')
+    expect(BROWSER_SKILL_DRAFT_WORDS.marks['body-many']).toContain('多すぎて')
+    for (const m of ['body-none', 'body-unread', 'body-many'] as const) expect(BROWSER_SKILL_DRAFT_WORDS.marks[m]).toContain('送る前に1つずつ聞きます')
   })
 
-  it('a person\'s send narrowed with `confirm: person` kept is not dropping it; a write within it or wider again without it is (review of #1652)', () => {
+  it('a person\'s send narrowed with `confirm: person` kept is not dropping it on a remake; a write within it or wider again without it is (review of #1652)', () => {
     const before = parsed('domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/items", query: "action={x}", max: 1, body: [title], bind: { title: 件名 }, confirm: person }\n')
     const after = (rest: string, query = 'action=1') => parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/items", query: "${query}", max: 1${rest} }\n`)
-    expect(browserSkillDraftConfirmDropped(before, after(', body: [title], bind: { title: 件名 }, confirm: person'))).toBe(false)
-    expect(browserSkillDraftConfirmDropped(before, parsed('domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/other", max: 1 }\n'))).toBe(false)
-    expect(browserSkillDraftConfirmDropped(before, after(', body: [title]'))).toBe(true)
-    expect(browserSkillDraftConfirmDropped(before, after(', body: [title]', 'action={x}'))).toBe(true)
+    expect(browserSkillDraftConfirmDropped(before, after(', body: [title], bind: { title: 件名 }, confirm: person'), 'remake')).toBe(false)
+    expect(browserSkillDraftConfirmDropped(before, parsed('domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/other", max: 1 }\n'), 'remake')).toBe(false)
+    for (const change of ['save', 'remake'] as const) {
+      expect(browserSkillDraftConfirmDropped(before, after(', body: [title]'), change)).toBe(true)
+      expect(browserSkillDraftConfirmDropped(before, after(', body: [title]', 'action={x}'), change)).toBe(true)
+    }
+  })
+
+  it('a save keeps a person\'s send where it was, so two saves cannot drop it: narrowing its address, then adding its neighbour without it (review of #1652)', () => {
+    const decl = (writes: string) => parsed(`domain: shop.example.test\nwrites:\n${writes}`)
+    const asked = (path: string) => `  - { method: POST, path: "${path}", max: 1, body: [title], bind: { title: 件名 }, confirm: person }\n`
+    const v1 = decl(asked('/api/items/{n}'))
+    // Fields narrowed, the address kept: fine.
+    expect(browserSkillDraftConfirmDropped(v1, decl('  - { method: POST, path: "/api/items/{n}", max: 1, fields: { kind: a }, body: [title], bind: { title: 件名 }, confirm: person }\n'), 'save')).toBe(false)
+    // Its address narrowed, or the write dropped: refused, since the next save would no longer see `/api/items/{n}`.
+    const v2 = decl(asked('/api/items/5'))
+    expect(browserSkillDraftConfirmDropped(v1, v2, 'save')).toBe(true)
+    expect(browserSkillDraftConfirmDropped(v1, decl('  - { method: POST, path: "/api/other", max: 1 }\n'), 'save')).toBe(true)
+    // What the second save would do — checked alone against v2 it looks fine, which is why the first is refused.
+    expect(browserSkillDraftConfirmDropped(v2, decl(`${asked('/api/items/5')}  - { method: POST, path: "/api/items/6", max: 1 }\n`), 'save')).toBe(false)
+    // A remake may still drop a write no recording names any more.
+    expect(browserSkillDraftConfirmDropped(v1, decl('  - { method: POST, path: "/api/other", max: 1 }\n'), 'remake')).toBe(false)
   })
 
   it('the same recordings in any order are one key (one line of work for an admin\'s decision)', () => {
