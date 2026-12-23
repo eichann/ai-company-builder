@@ -82,3 +82,13 @@ export function participantPorts(ports: ParticipantPorts = window.electronAPI) {
     companyMembers: (companyId: string, path: string) => ports.getPrivateFolderCreateContext(companyId, path),
   }
 }
+
+/**
+ * ［<service>に保存］ on a field its connected service owns (shared/core/outside-fields.ts): the plugin's update
+ * operation with the person's own session, the service first and ACB after; never ACB alone.
+ */
+export type OutsideFieldSaves = ElectronPort<'savePluginFields'>
+
+export function saveOutsideField(companyId: string, outside: { pluginId: string; update: string }, recordId: string, expectedVersion: number, name: string, value: string | number | null, saves: OutsideFieldSaves = window.electronAPI) {
+  return saves.savePluginFields(companyId, outside.pluginId, recordId, outside.update, expectedVersion, { [name]: value })
+}

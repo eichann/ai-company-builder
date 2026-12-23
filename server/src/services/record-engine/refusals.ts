@@ -4,6 +4,7 @@ import { NO_COMPANY_FOLDER_FILE_LINK } from '../../../shared/core/company-folder
 import { FEATURE_OFF } from '../../../shared/core/features'
 import { TYPE_RETIREMENT_WORDS } from '../../../shared/core/type-retirement'
 import { refuse, type Refusal } from '../outcome'
+import { outsideChanges, type OutsideOwned } from '../../../shared/core/outside-fields'
 import type { Member } from '../access'
 import type { ActorInput, RecordEngineDeps } from './types'
 
@@ -156,6 +157,39 @@ export function fileLinksUnavailable(hasCompanyFolder: ((companyId: string) => b
  * changes it: 409 with the migration's own words and code (`TYPE_RETIRED`, `TYPE_MIGRATING`,
  * `TYPE_MIGRATION_WITHDRAWN`), else `FEATURE_OFF`. Null when neither.
  */
+/**
+ * A change only the connected service may make (shared/core/outside-fields.ts `outsideChanges`): nothing is written.
+ * A field the person can write there is pointed to the screen's ［<service>に保存］ (the AI to the plugin's operation);
+ * one only the service changes is pointed there. `fields` names them for the app; the words never name an id.
+ */
+export function outsideOwnedRefusal(
+  owned: OutsideOwned | null, changes: ReadonlyArray<{ field: string; before: unknown; after: unknown }>,
+  def: { fields: Readonly<Record<string, { label: string }>>; links: Readonly<Record<string, { label: string }>> } | undefined,
+  actorKind: string,
+): Refusal | null {
+  const hit = outsideChanges(owned, changes)
+  if (!hit || !owned) return null
+  const label = (name: string) => name === 'title' ? '件名'
+    : name.startsWith('links.') ? def?.links[name.slice('links.'.length)]?.label ?? 'つながり'
+    : def?.fields[name]?.label ?? name
+  const said = (names: string[]) => names.map(n => `「${label(n)}」`).join('、')
+  const fields = [...hit.readOnly, ...hit.writable]
+  if (hit.readOnly.length > 0) {
+    return conflict(OUTSIDE_FIELD.readOnly(said(hit.readOnly), owned.service), OUTSIDE_FIELD.readOnlyCode, { fields })
+  }
+  const words = actorKind === 'ai' ? OUTSIDE_FIELD.writableAi : OUTSIDE_FIELD.writable
+  return conflict(words(said(hit.writable), owned.service), OUTSIDE_FIELD.writableCode, { fields, plugin: owned.pluginId, operation: owned.update })
+}
+
+/** The words of `outsideOwnedRefusal` (members read them; the AI reads its own). */
+export const OUTSIDE_FIELD = {
+  readOnlyCode: 'OUTSIDE_FIELD_READ_ONLY',
+  writableCode: 'OUTSIDE_FIELD_WRITE_THERE',
+  readOnly: (labels: string, service: string) => `${labels}は${service}の欄です。${service}で直してください（ACB からは直せません）`,
+  writable: (labels: string, service: string) => `${labels}は${service}の欄です。欄の［${service}に保存］から直してください（ACB だけは変えていません）`,
+  writableAi: (labels: string, service: string) => `${labels}は${service}の欄です。ACB だけは変えられません。つなぎ先の操作で${service}に書き込んでください`,
+} as const
+
 export function featureOffRefusal(deps: Pick<RecordEngineDeps, 'featureOff' | 'typeRetirement'>, companyId: string, type: string) {
   const reason = deps.typeRetirement?.(companyId, type) ?? null
   if (reason) return conflict(TYPE_RETIREMENT_WORDS[reason].refusal.error, TYPE_RETIREMENT_WORDS[reason].refusal.code)

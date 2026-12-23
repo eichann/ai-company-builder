@@ -20,7 +20,7 @@ import { linksNeedAudience } from './audience'
 import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
 import { linksShown, movesHiddenTarget, scrubLedger } from './personal-links'
-import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, OUTSIDE_CHANGE_NOT_UNDOABLE, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
+import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, OUTSIDE_CHANGE_NOT_UNDOABLE, outsideOwnedRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { readsRecord, rulesRefusal, waiverGiverMay, waiverUndone, writerOk } from './type-rules'
 import type { ActorInput } from './types'
 import { NOTE_MAX } from '../../../shared/core/record-values'
@@ -205,6 +205,9 @@ export function undoing(ctx: EngineContext) {
       }
       // A state the type no longer has (one a company had added to a core type): nothing could move the record from there.
       if (def && nextState !== null && nextState !== now.state && !def.states.includes(nextState)) return conflict('前の状態は今は使われていないため、この変更は取り消せません', 'NOT_UNDOABLE')
+      // Taking back a change of a field, title or link the connected service owns would make ACB differ from it.
+      const outsideRefused = outsideOwnedRefusal(ctx.deps.outsideOwned?.(member.companyId, row.id) ?? null, changes, def, actor.kind)
+      if (outsideRefused) return outsideRefused
       // The member's AI never hands a record to someone else by taking a change back either (independent review of the
       // U4 follow-up: an undo of the member's own 担当を替える put it back on the former assignee, who was told): a person
       // field the undo would set to another member than now, not the member themself, is the member's press on screen.

@@ -15,7 +15,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { RecordAccessRow } from '../../ports/records'
 import type { EngineContext } from './context'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
-import { bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
+import { bad, conflict, featureOffRefusal, outsideOwnedRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
 import { NOTE_MAX } from '../../../shared/core/record-values'
 import { provenance } from './values'
@@ -158,6 +158,10 @@ export function recordLinking(ctx: EngineContext) {
       const expected = b.expectedVersion as number
       if (expected !== current.version) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: current.version })
       const nextLinks = withLinkTargets(row.id, allLinks, name, l.target, after)
+      // A link the connected service's associations fill (shared/core/outside-fields.ts): changed there only.
+      const outsideRefused = outsideOwnedRefusal(deps.outsideOwned?.(member.companyId, row.id) ?? null,
+        [{ field: `links.${name}`, before: linkLedgerValue(l.target, mine), after: linkLedgerValue(l.target, nextLinks.filter(x => x.name === name)) }], def, actor.kind)
+      if (outsideRefused) return outsideRefused
       // …and one linked later to something with an audience it lacks (records.md "Audiences"), likewise.
       if (op === 'link' && linksNeedAudience(records, def, nextLinks, row)) {
         return row.type === 'decision' ? bad(DECISION_WIDER_THAN_BUNDLE.error, DECISION_WIDER_THAN_BUNDLE.code) : bad(followWords(row.type, WIDER_THAN_BUNDLE).error, WIDER_THAN_BUNDLE.code)

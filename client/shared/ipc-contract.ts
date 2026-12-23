@@ -20,6 +20,7 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { PluginFieldValue } from '../../shared/types/plugins'
 import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
@@ -44,7 +45,7 @@ import type { AutoSyncMode, AutoSyncRendererState, AutoSyncResult } from './auto
 import type { CreatePrivateFolderRequest, CreatePrivateFolderResult, MyPrivateFolder, PrivateFolderCreateContext, PrivateFolderMembersResult, SetPrivateFolderMembersRequest } from './private-folder-ui'
 import type { OwnKeyMoveResult, OwnKeysResult } from './broker-keys'
 import type { GoogleConnectResult, GoogleFeature, GoogleStatusResult } from './google'
-import type { PluginOperationResult } from './plugin-operations'
+import type { PluginOperationResult, PluginSaveResult } from './plugin-operations'
 import type { ApprovalResult, OkWaiverActResult, OkWaiverGrantInput, OkWaiverListResult } from './approvals'
 import type { AbsenceAddInput, AbsenceAddResult, AbsenceRemoveResult, AbsencesResult } from './absences'
 import type { JobActionResult, JobFeedbackResult, MyJobOccurrencesResult, MyJobsResult, MyOutsideWorksResult, WatchChoicesResult } from './jobs'
@@ -736,6 +737,7 @@ export interface IpcInvokeChannels {
   'viewers:canOpen': { args: [companyId: string, companyPath: string, userIds: string[]]; result: CanOpenResult }
   /** 「もう一度作る」 for a create the outside system did not show (a person only); without `confirm` the server answers its warning. */
   'pluginOperations:recreate': { args: [companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string]; result: PluginOperationResult }
+  'pluginOperations:save': { args: [companyId: string, pluginId: string, recordId: string, operation: string, expectedVersion: number, fields: Record<string, PluginFieldValue>]; result: PluginSaveResult }
   // 「今日の予定」 (calendar.md): the member's own meetings today, read by the server now (nothing stored).
   /** Not being able to read the calendar is an empty list with a reason (`data.reason`), not a failure. */
   'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
@@ -1547,6 +1549,7 @@ export interface ElectronAPI {
   getViewers: Invoke<'viewers:get'>
   canMembersOpen: Invoke<'viewers:canOpen'>
   recreatePluginOperation: Invoke<'pluginOperations:recreate'>
+  savePluginFields: Invoke<'pluginOperations:save'>
   // 「今日の予定」 for the task list (provider-neutral; no attendee address ever).
   getCalendarToday: Invoke<'calendar:today'>
   // The task list (やることの一覧).

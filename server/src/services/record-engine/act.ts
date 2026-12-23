@@ -27,7 +27,7 @@ import { evidenceToWrite, refId } from './evidence'
 import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePlace } from './reviewed-files'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
-import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE, WOULD_LOSE_SIGHT } from './refusals'
+import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, outsideOwnedRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE, WOULD_LOSE_SIGHT } from './refusals'
 import { okWaiverFor, readsRecord, recordWaiverUses, rulesJudged, rulesRefusal, writerOk } from './type-rules'
 import { okByLabel, okNeededBy } from '../../../shared/core/type-rules'
 import { actorGone, credentialGone, type ActorInput } from './types'
@@ -758,6 +758,9 @@ export function acting(ctx: EngineContext) {
       // Duty 3: state and ledger together, only if nobody changed the record since `expectedVersion`.
       const expected = b.expectedVersion as number
       if (expected !== current.version) return conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT', { version: current.version })
+      // A field, title or link only the connected service may change: nothing is written (written there first instead).
+      const outsideRefused = outsideOwnedRefusal(ctx.deps.outsideOwned?.(member.companyId, row.id) ?? null, changes, def, actor.kind)
+      if (outsideRefused) return outsideRefused
       // A correction that changes nothing (the same 件名, the same 目的): no entry, no new version, not one of the turn's.
       if (correction && changes.length === 0) {
         const unchanged = { record: summaryOf(records, row.id, reader), entry: null }

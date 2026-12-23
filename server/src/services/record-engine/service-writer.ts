@@ -1,3 +1,4 @@
+import { outsideChanges } from '../../../shared/core/outside-fields'
 import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE_TRANSITIONS, serviceCreateStateAllowed, serviceMachineInitial, serviceTransitionAllowed } from '../../../shared/core/core-types'
 import { findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
 import { normalizeRepoPath } from '../../../shared/core/paths'
@@ -236,7 +237,7 @@ export function listReadsSources(
  * members it names told (kind + version only). Whether that actor may do it
  * (an approver approving, the author sending) is the calling service's rule.
  */
-export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'featureOff'>) {
+export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'featureOff' | 'outsideOwned'>) {
   const { companyData } = deps
 
   /** Every person value can read a record at `place` (a private folder's name is never said). */
@@ -478,6 +479,8 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         : null
       // A record made for what it links (an approval, a mail, a 決めたこと) never gains a source whose audience it lacks.
       if (replacedLinks && linksNeedAudience(records, def, replacedLinks, row)) return fail('bad-place')
+      // A service never changes what a connected service owns (shared/core/outside-fields.ts) either.
+      if (outsideChanges(deps.outsideOwned?.(companyId, row.id) ?? null, changes)) return fail('not-service-owned')
       // Linking a parent the record follows (`place_follows`), or adding people to its list: only when it stays
       // within its parents (never narrowed here). Without such a change a parent already linked is not asked again
       // (a record from before its type followed stays as it is).

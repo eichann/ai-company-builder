@@ -323,6 +323,23 @@ describe('the AI updates a deal, a person writes the previous value back', () =>
   })
 })
 
+describe('a field HubSpot owns is never changed in ACB alone (design 「確かめて1回押す」 §0)', () => {
+  it('the record says which of its fields are HubSpot\'s, and which the screen can save there', async () => {
+    const id = recordOf('1000000001')
+    // Written back by update_deal (any policy but off) → writable; `write: false` → read-only (the title, the owner).
+    expect(services.plugins.outsideOwned(CO, id)).toMatchObject({
+      pluginId: 'sample-sales', update: 'update_deal',
+      fields: { title: 'read-only', stage: 'writable', confidence: 'writable', next_step: 'writable', amount: 'writable', assignee: 'read-only' },
+    })
+    const detail = await call({ user: 'op-member', method: 'GET', path: `/api/companies/${CO}/records/item/${id}` })
+    expect(detail.body.data.outside).toMatchObject({ pluginId: 'sample-sales', update: 'update_deal', fields: { next_step: 'writable', assignee: 'read-only' } })
+  })
+
+  it('a record HubSpot did not bring in owns nothing', () => {
+    expect(services.plugins.outsideOwned(CO, 'deal-000000000000')).toBeNull()
+  })
+})
+
 describe('HubSpot changed meanwhile', () => {
   it('changed before the write: brought in, the request refused, nothing sent', async () => {
     const id = recordOf('1000000005') // assignee 75123003: none; the owner (admin) may

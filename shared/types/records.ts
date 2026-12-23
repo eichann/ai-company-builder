@@ -39,6 +39,7 @@
  * and another member's owner-only record (owners and admins included), is
  * exactly a record that does not exist.
  */
+import type { OutsideOwned } from '../core/outside-fields'
 import type { TypeDefinition } from '../core/record-types'
 import type { DecisionMaterial, LedgerEntry } from '../core/record-ledger'
 
@@ -396,6 +397,12 @@ export interface RecordDetail {
    * found within the scan budget; more may be linked. Absent = every readable link is there.
    */
   linksMore?: true
+  /**
+   * The parts a connected service owns (additive, 2026-12-23; shared/core/outside-fields.ts): those the app shows with
+   * ［<service>に保存］ (`writable`: saved there through the plugin's `update` operation first) or 「<service>で直して
+   * ください」 (`read-only`). Absent when none, and from older servers.
+   */
+  outside?: OutsideOwned
 }
 
 /** At most this many record ids in one `POST /records/topics`. */

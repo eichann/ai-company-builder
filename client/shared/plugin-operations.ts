@@ -370,3 +370,38 @@ export function shownValue(v: PluginFieldValue | undefined, valueLabels?: Record
 
 /** An outside system's write (「変更前の値を書き戻す」). The app's card kind (app-card.ts). */
 export const PLUGIN_OPERATION_CARD = appCardKind({ partType: PLUGIN_OPERATION_PART_TYPE, idPrefix: 'plugin-op', field: 'pluginOperations', read: readPluginOperationCard })
+
+/**
+ * ［<service>に保存］ on a record's field the connected service owns (design 「確かめて1回押す」 §0, shared/core/
+ * outside-fields.ts): the person's own save, sent with their session through the plugin's update operation, so the
+ * service changes first and ACB takes the same value after. A field whose policy asks first becomes an approval request.
+ */
+export type PluginSaveResult =
+  | { success: true; outcome: 'written'; operation: PluginOperationRecordView }
+  | { success: true; outcome: 'approval-requested' }
+  | { success: false; offline: boolean; code: string | null; error: string }
+
+/** What the field says after ［<service>に保存］; `keep`: the typed text stays in the field (nothing was settled). */
+export interface SaveResultView {
+  keep: boolean
+  tone: 'ok' | 'warn' | 'error'
+  message: string
+}
+
+export function saveResultView(service: string, result: PluginSaveResult): SaveResultView {
+  if (!result.success) return { keep: true, tone: 'error', message: result.error }
+  if (result.outcome === 'approval-requested') {
+    return { keep: false, tone: 'ok', message: `承認をお願いしました。承認されると${service}と ACB に入ります（まだどちらも変えていません）。` }
+  }
+  switch (result.operation.state) {
+    case 'applied': case 'observed':
+      return { keep: false, tone: 'ok', message: `${service}に保存しました。` }
+    case 'external-ok':
+      return { keep: false, tone: 'ok', message: `${service}に保存しました。ACB の表示は${service}から読み直したときに変わります。` }
+    case 'failed':
+      return { keep: true, tone: 'error', message: `${service}に保存できませんでした。ACB も変えていません。` }
+    default:
+      // Sent, its answer lost: not known to have happened (never claimed), and never sent again by itself.
+      return { keep: true, tone: 'warn', message: `${service}に届いたか分かりません。${service}で確かめてください（ACB は変えていません）。` }
+  }
+}

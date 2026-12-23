@@ -120,7 +120,8 @@ export function HistoryFold({ lines, open, onToggle }: { lines: RecordCardHistor
   )
 }
 
-export function FieldsFold({ fields }: { fields: RecordCardField[] }) {
+/** `valueOf`: a field's value drawn by the feature (a service-owned field's ［…に保存］); null → the plain text. */
+export function FieldsFold({ fields, valueOf }: { fields: RecordCardField[]; valueOf?: (field: RecordCardField) => ReactNode | null }) {
   if (fields.length === 0) return null
   return (
     <Fold title="ほかの項目" icon={<ListBullets size={13} className="text-gray-400" />} count={fields.length}>
@@ -128,7 +129,7 @@ export function FieldsFold({ fields }: { fields: RecordCardField[] }) {
         {fields.map(f => (
           <div key={f.label} className="rounded-md border border-gray-200 px-2.5 py-1.5 dark:border-zinc-800">
             <dt className="text-caption font-normal text-gray-500">{f.label}</dt>
-            <dd className="whitespace-pre-wrap break-words text-small">{f.value}</dd>
+            {valueOf?.(f) ?? <dd className="whitespace-pre-wrap break-words text-small">{f.value}</dd>}
           </div>
         ))}
       </dl>

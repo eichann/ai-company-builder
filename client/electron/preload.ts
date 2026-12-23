@@ -4,6 +4,7 @@
 // with their argument and result types, and `api` must implement the whole
 // `ElectronAPI`. Methods name their arguments (no `...args`), so what each one
 // forwards stays visible (tests/ipc-harness records it).
+import type { PluginFieldValue } from '../../shared/types/plugins'
 import type { ChatAttentionReport } from '../shared/chat-attention'
 import type {
   ElectronAPI, EventChannel, EventPayload, InvokeArgs, InvokeChannel, InvokeResult,
@@ -280,6 +281,8 @@ const api: ElectronAPI = {
   canMembersOpen: (companyId: string, companyPath: string, userIds: string[]) => invoke('viewers:canOpen', companyId, companyPath, userIds),
   recreatePluginOperation: (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string) =>
     invoke('pluginOperations:recreate', companyId, pluginId, operationId, confirm, conversationId),
+  savePluginFields: (companyId: string, pluginId: string, recordId: string, operation: string, expectedVersion: number, fields: Record<string, PluginFieldValue>) =>
+    invoke('pluginOperations:save', companyId, pluginId, recordId, operation, expectedVersion, fields),
   getCalendarToday: (companyId: string, options?: CalendarTodayOptions) => invoke('calendar:today', companyId, options),
   getTaskList: (companyId: string, options?: TaskListOptions) => invoke('tasks:list', companyId, options),
   getArchivedTasks: (companyId: string, cursor: ArchiveCursor) => invoke('tasks:archived', companyId, cursor),

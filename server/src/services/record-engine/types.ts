@@ -2,6 +2,7 @@ import type { ConcernedReading } from '../record-access'
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import type { OwnAiMakes } from '../own-ai-makes'
 import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
+import type { OutsideOwned } from '../../../shared/core/outside-fields'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { TokenDigest } from '../../ports/key-broker'
@@ -133,6 +134,14 @@ export interface RecordEngineDeps {
    * covers it — and this says which words the refusal carries. Absent → never.
    */
   typeRetirement?: (companyId: string, type: string) => TypeRetirementReason | null
+  /**
+   * The record's parts whose truth is a connected service (shared/core/outside-fields.ts), from the business plugin
+   * that brought it in; null when none (no outside link, the plugin removed, an earlier connection's record). Held
+   * while the plugin cannot run too (its key expired…): the next import would still write over an ACB-only value.
+   * Synchronous (the undo road is). Every road that changes an existing record asks it (`outsideOwnedRefusal`);
+   * composition.ts wires it. Absent → none (tests that run no plugin).
+   */
+  outsideOwned?: (companyId: string, recordId: string) => OutsideOwned | null
   /** The member's own 「使う記録」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
   ownAiMakes?: OwnAiMakes
   /**

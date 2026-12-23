@@ -9,6 +9,7 @@
  * counted for someone who cannot read it. The handle is the caller's company
  * (`member.companyId`): another company's record id is a record that does not exist.
  */
+import type { OutsideOwned } from '../../shared/core/outside-fields'
 import type { RecordSwitch } from '../../shared/core/record-switches'
 import { findPrivateScope, type ScopeWithRules } from '../../shared/core/permissions'
 import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
@@ -82,6 +83,8 @@ export interface RecordServiceDeps {
    * The engine's answer to which actions the member may run on a record (record-engine `whoMay`),
    * for `decisionChecks` (decision version 6). Without it the detail carries none.
    */
+  /** The parts of a record a connected service owns (plugins `outsideOwned`), for the detail's `outside`. None without it. */
+  outsideOwned?: (companyId: string, recordId: string) => OutsideOwned | null
   whoMay?: (member: Member, recordId: string, actions: readonly string[]) => { may: Record<string, boolean>; responsible: string[]; cannotRead: string[] } | null
   /**
    * 「使う機能」 (records.md "Features on and off"): the company's features, answered with the type
@@ -471,11 +474,14 @@ export function createRecordService(deps: RecordServiceDeps) {
         cannotRead: readsBundle ? answer.cannotRead : [],
       }
     }
+    // The parts its connected service owns (shared/core/outside-fields.ts): the screen saves them there.
+    const outside = deps.outsideOwned?.(member.companyId, row.id) ?? null
     const detail: RecordDetail = {
       record: sums.get(row.id)!,
       ...(own ? { privateFolder: { scopeId: own.id, path: own.path } } : {}),
       ...(Object.keys(decisionChecks).length > 0 ? { decisionChecks } : {}),
       ...(first.more ? { linksMore: true as const } : {}),
+      ...(outside ? { outside } : {}),
       links: links.map((l): RecordLinkView => ({
         ...(l.id
           ? { name: l.name, direction: l.direction, record: sums.get(l.id)! }

@@ -43,6 +43,8 @@ import type { PluginSheet } from '../../../shared/core/plugin-sheets-declaration
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../../shared/core/plugin-mapping'
 import { normalizeRepoPath } from '../../../shared/core/paths'
+import { outsideOwnedOf, type OutsideOwned } from '../../../shared/core/outside-fields'
+import { effectiveFieldPolicy } from '../../../shared/core/plugin-policies'
 import { stepRunNameProblems } from '../../../shared/core/plugin-run-step-name'
 import { isYamlMap, parseYamlLite } from '../../../shared/core/yaml-lite'
 import type { PluginDetail, PluginListItem, PluginProblem } from '../../../shared/types/plugins'
@@ -582,6 +584,39 @@ export function createPluginService(deps: PluginServiceDeps) {
     },
 
     outsideLabel,
+    /**
+     * The parts of `recordId` its connected service owns (shared/core/outside-fields.ts), for the record engine's
+     * entry rule: from the business plugin that brought it in and the mapping in force, whether or not the plugin can
+     * run now (an expired key still leaves the next import to write over an ACB-only value). Null when the record is
+     * not linked, the plugin or its package is gone, the link is from an earlier connection (no import reaches it
+     * again), or the mapping cannot be read. Synchronous: the shelf, the mapping and the links are.
+     */
+    outsideOwned(companyId: string, recordId: string): OutsideOwned | null {
+      const repo = companyData.forCompany(companyId).plugins
+      const link = repo.linkOfRecord(recordId)
+      if (!link) return null
+      const install = repo.install(link.pluginId)
+      if (!install || install.mappingVersion === 0) return null
+      const found = shelf.find(companyId, install.pluginId, install.version)
+      if (!found || found.fingerprint !== install.fingerprint || found.pkg.manifest.role === 'connector' || !found.pkg.manifest.uses) return null
+      const connector = repo.install(found.pkg.manifest.uses.connector.id)
+      if (!connector || connector.connectionId !== link.connectionId) return null
+      const editing = useForEditing(companyId, found)
+      const row = repo.mapping(install.pluginId, install.mappingVersion)
+      const parsed = row && editing.ok ? parseForCompany(companyId, editing.use, row.text) : null
+      if (!editing.ok || !parsed?.ok) return null
+      const object = parsed.mapping.objects[link.object]
+      if (!object) return null
+      const use = editing.use
+      const update = Object.entries(use.manifest.operations)
+        .find(([, op]) => op.kind === 'update' && op.object === link.object && op.fields === 'mapped')?.[0] ?? null
+      return outsideOwnedOf(object, {
+        pluginId: install.pluginId,
+        service: outsideLabel(companyId, install.pluginId) ?? OUTSIDE_FALLBACK,
+        update,
+        policyOf: field => (update ? effectiveFieldPolicy(use, parsed.mapping, update, field) : 'off'),
+      })
+    },
     /** The member-facing sentences naming the outside system `pluginId` reaches (outside-words.ts). */
     outsideWordsFor(companyId: string, pluginId: string) {
       return outsideWords(outsideLabel(companyId, pluginId) ?? OUTSIDE_FALLBACK)

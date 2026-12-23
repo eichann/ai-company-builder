@@ -768,6 +768,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     recordChanged,
     recordWritten,
     actsFor,
+    // The fields a connected service owns are never changed in ACB alone (shared/core/outside-fields.ts; plugins built below).
+    outsideOwned: (companyId, recordId) => plugins.outsideOwned(companyId, recordId),
     autoAccepts: taskAcceptance.autoAccepts,
     // A meeting output's item key → its id: what one reading made is made once (minutes.md).
     tokenDigest: sha256TokenDigest,
@@ -815,6 +817,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     notify: notifyRecords,
     recordChanged,
     recordWritten,
+    outsideOwned: (companyId, recordId) => plugins.outsideOwned(companyId, recordId),
   })
   const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: (c, u) => meetingsRunFor(c, u) && recordRuns(c, u, 'tasks'),
   })
@@ -1057,7 +1060,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
 
   const records = createRecordService({
-    ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
+    ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, outsideOwned: (companyId, recordId) => plugins.outsideOwned(companyId, recordId), whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
     retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,

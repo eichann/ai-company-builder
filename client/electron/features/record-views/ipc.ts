@@ -22,7 +22,7 @@ import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import { fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
 import { MAX_RECORD_TOPIC_IDS, type RecordDetail, type RecordFindHome, type RecordFindResult, type RecordQueryResult, type RecordTopic, type RecordTypeView } from '../../../../shared/types/records'
 import {
-  cardFields, findHitView, historyEntries, historyLines, linkedPathOf, linkedPaths, makePrivateOfferOf, participantsOf, RECORD_VIEWS_OFFLINE_TEXT, removableOf, summaryView,
+  cardFields, findHitView, historyEntries, historyLines, linkedPathOf, linkedPaths, makePrivateOfferOf, outsideCardOf, outsideOf, participantsOf, RECORD_VIEWS_OFFLINE_TEXT, removableOf, summaryView,
   type FindHomeResult, type FindResult, type RecordCardLink, type RecordCardResult, type RecordCardView, type RecordListResult,
 } from '../../../shared/record-views'
 import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, incomingHandle, recordDetailOf } from '../../../shared/record-details'
@@ -305,6 +305,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       const runList = runs?.status === 200 ? (runs.json?.data as { runs?: AiRunView[] } | undefined)?.runs ?? [] : []
       // A 届いた message of the member's own the AI does not work on now: ［対応済みにする］ (`incomingHandle`).
       const view = detailView?.kind === 'incoming' && incomingHandle(detail.record, me, runList, (deps.now ?? Date.now)()) ? { ...detailView, handle: true as const } : detailView
+      const outside = outsideOf(detail.outside)
       const rest = shownElsewhere ? { ...detail.record, fields: Object.fromEntries(Object.entries(detail.record.fields).filter(([k]) => !shownElsewhere.has(k))) } : detail.record
       return {
         success: true,
@@ -315,7 +316,8 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
           ...(retirement ? { retired: retirement } : {}),
           version: detail.record.version,
           ...(view ? { detail: view } : {}),
-          fields: cardFields(rest, def, members),
+          fields: cardFields(rest, def, members, outside),
+          ...(outside ? { outside: outsideCardOf(outside) } : {}),
           history: historyLines(entries, def, members),
           links,
           ...(driveFiles.length > 0 ? { driveFiles } : {}),

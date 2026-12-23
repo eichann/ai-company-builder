@@ -10,6 +10,7 @@ import { BUNDLE_PART_ENDED_ACTION, CORE_STATE_ACTION, OUTSIDE_TIME_ACTION, WAIT_
 import { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
 import { fileLinkPath } from '../../shared/core/records'
 import type { RecordFieldValue, RecordFindHit, RecordFindHub, RecordSummary } from '../../shared/types/records'
+import type { OutsideOwned } from '../../shared/core/outside-fields'
 import type { RecordDetailView } from './record-details'
 import type { ViewersLabel } from '../../shared/types/viewers'
 import type { MyPrivateFolder, PrivateFolderMember } from '../../shared/types/private-folders'
@@ -86,7 +87,22 @@ export function findHitView(h: RecordFindHit, def: TypeDefinition | undefined): 
   }
 }
 
-export interface RecordCardField { label: string; value: string }
+export interface RecordCardField {
+  label: string
+  value: string
+  /** A field its connected service owns (shared/core/outside-fields.ts): saved there, or changed there only. */
+  outside?: OutsideFieldEdit
+}
+/** How the card offers a service-owned field: ［<service>に保存］ in place (`writable`, an editable kind) or words only. */
+export interface OutsideFieldEdit {
+  name: string
+  rule: 'writable' | 'read-only'
+  /** The stored value (what the editor starts from); null when empty. */
+  raw: RecordFieldValue
+  kind: 'text' | 'number' | 'date' | 'datetime' | 'choice' | 'other'
+  /** A choice's options in members' words. */
+  options?: Array<{ value: string; label: string }>
+}
 export interface RecordCardHistoryLine {
   at: string
   text: string
@@ -185,6 +201,8 @@ export interface RecordCardView {
    */
   makePrivate?: MakePrivateOffer
   fields: RecordCardField[]
+  /** The connected service that owns some of its fields (the server's `outside`): what ［<service>に保存］ sends to. */
+  outside?: { service: string; pluginId: string; update: string | null }
   history: RecordCardHistoryLine[]
   links: RecordCardLink[]
   /** Google Drive files linked to it (records.md "Drive and PC file links"): the name only for who linked it. */
@@ -281,13 +299,32 @@ export function fieldText(def: TypeDefinition['fields'][string] | undefined, val
   }
 }
 
-export function cardFields(r: RecordSummary, def: TypeDefinition | undefined, people: Record<string, string>): RecordCardField[] {
+const EDITABLE_KINDS = new Set(['text', 'number', 'date', 'datetime', 'choice'])
+
+/** A service-owned field as the card offers it (null when the service does not own it). */
+function outsideEditOf(def: TypeDefinition | undefined, name: string, raw: RecordFieldValue | undefined, outside: OutsideOwned | undefined): OutsideFieldEdit | null {
+  const rule = outside?.fields[name]
+  if (!rule) return null
+  const f = def?.fields[name]
+  const kind = f && EDITABLE_KINDS.has(f.kind) ? f.kind as OutsideFieldEdit['kind'] : 'other'
+  const options = f?.kind === 'choice' ? (f.options ?? []).map(o => ({ value: o, label: f.optionLabels?.[o] ?? o })) : undefined
+  return { name, rule, raw: raw ?? null, kind, ...(options ? { options } : {}) }
+}
+
+/**
+ * The card's 「ほかの項目」. A field its connected service owns carries `outside` (`outside` given): one the person can
+ * save there is listed even while empty, so it can be filled.
+ */
+export function cardFields(r: RecordSummary, def: TypeDefinition | undefined, people: Record<string, string>, outside?: OutsideOwned): RecordCardField[] {
   const out: RecordCardField[] = []
   const names = def ? Object.keys(def.fields) : Object.keys(r.fields)
   for (const name of names) {
-    if (HIDDEN_FIELDS.has(name) || !(name in r.fields)) continue
-    const text = fieldText(def?.fields[name], r.fields[name], people)
-    if (text !== null) out.push({ label: fieldLabel(def, name), value: text })
+    if (HIDDEN_FIELDS.has(name)) continue
+    const edit = outsideEditOf(def, name, r.fields[name], outside)
+    if (!(name in r.fields) && edit?.rule !== 'writable') continue
+    const text = name in r.fields ? fieldText(def?.fields[name], r.fields[name], people) : null
+    if (text !== null) out.push({ label: fieldLabel(def, name), value: text, ...(edit ? { outside: edit } : {}) })
+    else if (edit?.rule === 'writable') out.push({ label: fieldLabel(def, name), value: '', outside: edit })
   }
   return out
 }
@@ -360,4 +397,45 @@ export function participantsOf(scopeId: string, full: PrivateFolderMember[] | nu
   const own = mine?.find(f => f.scopeId === scopeId)
   const named = own ? own.viewers.filter(v => !isAdmin(v.role)) : []
   return { names: named.map(v => v.name || 'メンバー'), admins: own ? own.viewers.length - named.length : 0, members: null }
+}
+
+/**
+ * The server's `outside` of a record detail, read defensively (an older or newer server may send another shape): only a
+ * well-formed one counts, so the card never offers a save it cannot send.
+ */
+export function outsideOf(raw: unknown): OutsideOwned | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const o = raw as Record<string, unknown>
+  if (typeof o.service !== 'string' || typeof o.pluginId !== 'string' || !(o.update === null || typeof o.update === 'string')) return undefined
+  if (typeof o.fields !== 'object' || o.fields === null || !Array.isArray(o.links)) return undefined
+  const fields: OutsideOwned['fields'] = {}
+  for (const [k, v] of Object.entries(o.fields as Record<string, unknown>)) if (v === 'writable' || v === 'read-only') fields[k] = v
+  return { service: o.service, pluginId: o.pluginId, update: o.update as string | null, fields, links: o.links.filter((l): l is string => typeof l === 'string') }
+}
+
+/** The card's `outside`: where ［<service>に保存］ sends. */
+export function outsideCardOf(o: OutsideOwned): NonNullable<RecordCardView['outside']> {
+  return { service: o.service, pluginId: o.pluginId, update: o.update }
+}
+
+/** What the person typed for a service-owned field, as the value ［<service>に保存］ sends (empty → null). */
+export function outsideInputValue(edit: Pick<OutsideFieldEdit, 'kind' | 'options'>, text: string): { ok: true; value: string | number | null } | { ok: false; error: string } {
+  const t = text.normalize('NFC').trim()
+  if (t === '') return { ok: true, value: null }
+  switch (edit.kind) {
+    case 'number': {
+      const n = Number(t.replace(/[,，]/g, '').replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)))
+      return Number.isFinite(n) ? { ok: true, value: n } : { ok: false, error: '数字で入れてください。' }
+    }
+    case 'choice':
+      return edit.options?.some(o => o.value === t) ? { ok: true, value: t } : { ok: false, error: '選べるものから選んでください。' }
+    case 'date':
+      return /^\d{4}-\d{2}-\d{2}$/.test(t) ? { ok: true, value: t } : { ok: false, error: '日付を選んでください。' }
+    case 'datetime':
+      return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(t) ? { ok: true, value: t } : { ok: false, error: '日時を選んでください。' }
+    case 'text':
+      return { ok: true, value: t }
+    default:
+      return { ok: false, error: 'ここでは直せない項目です。' }
+  }
 }

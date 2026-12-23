@@ -3,7 +3,7 @@ import { FEATURE_OFF_DETAIL, FEATURE_OFF_NOTE } from '../../../../../shared/core
 import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../../../../shared/core/type-retirement'
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
-import type { MakePrivateOffer, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
+import type { MakePrivateOffer, RecordCardField, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
 import { CALM, ONLY_YOU, SET_ASIDE_WORDS } from '../../../../shared/thing-words'
 import { bundleDoneWords, incomingNeedsReply, meetingSeenWords, type BundleAction } from '../../../../shared/record-details'
 import { consultationLinks, type ConsultPress, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
@@ -27,6 +27,7 @@ import { BundleActions, type BundleActInput } from './BundleActions'
 import { linkRows, meetingOpenRows, type NotDownloadedFolderOf } from './linkRows'
 import { IncomingActions, IncomingBody, IncomingLine, MeetingLine, MeetingOutputs, MeetingSummary, OpenButton, ReplyRequestActions } from './RecordDetails'
 import { RecordMarks } from './RecordRows'
+import { OutsideField } from './OutsideField'
 import { commandArea } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
 import { orderOf, placeOf } from '../../../shared/lib/workThrough'
@@ -328,7 +329,12 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   const shareButton = widenable ? <ShareWider as="button" folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
   const detail = card.detail
   const workable = detail?.kind === 'bundle' && renderPeek
-  const cardBody = <CardBody seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
+  // A field its connected service owns: saved there in place (［<service>に保存］), never in ACB alone.
+  const outside = card.outside
+  const outsideValue = outside && !viewOnly && card.version !== undefined
+    ? (f: RecordCardField) => (f.outside ? <OutsideField companyId={companyId} recordId={card.record.id} version={card.version as number} field={f} outside={outside} onSaved={reload} /> : null)
+    : undefined
+  const cardBody = <CardBody outsideValue={outsideValue} seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
     field={field} notes={notes} notDownloadedFolderOf={notDownloadedFolderOf} driveRows={driveRows} driveExtra={driveExtra}
     drop={{ label: `ファイル・フォルダ・${driveExtra ? 'Drive のリンク・' : ''}やること・相談`,
       // A Drive link dragged from the browser is linked too, where the card offers Drive.
@@ -370,7 +376,9 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   )
 }
 
-function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
+function CardBody({ outsideValue, card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
+  /** A service-owned field's value with ［<service>に保存］ (`OutsideField`); absent: the plain text. */
+  outsideValue?: (field: RecordCardField) => ReactNode | null
   /** The 「あなただけ」 badge that shows it to more people (`ShareWider`), in place of the plain one. */
   seenByOwn: ReactNode
   /** ［部署・全社に出す］ beside the title (`ShareWider as="button"`), for the same record as `seenByOwn`. */
@@ -438,7 +446,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
       seenBy={seenByOwn ?? (card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null)}
       top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand retired={card.retired ?? null} />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
       bottomLast={detail?.kind === 'meeting'}
-      bottom={<><HistoryFold lines={card.history} open={historyOpen} onToggle={setHistoryOpen} /><FieldsFold fields={card.fields} /></>}
+      bottom={<><HistoryFold lines={card.history} open={historyOpen} onToggle={setHistoryOpen} /><FieldsFold fields={card.fields} valueOf={outsideValue} /></>}
       links={<LinkedColumn rows={rows} notice={notes} drop={drop} extras={[...(driveExtra ? [driveExtra] : []), ...(consult.extra ? [consult.extra] : [])]} first={record.thing === 'bundle' ? 'task' : undefined} />}>
       {detail?.kind !== 'meeting' && field}
       {body}
