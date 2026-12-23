@@ -391,16 +391,22 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return results
   }
 
-  /** Write down a wanted copy into each approved place of the record's sheets (`pending`), unless one is open there already. */
-  function wantCopy(companyId: string, recordId: string, actor: SheetCopyActor, cause: string): void {
+  /**
+   * Write down a wanted copy of the change at `version` into each approved place of the record's sheets (`pending`). An
+   * earlier change's copy not sent yet is settled (this change's copy carries the record now); one that may have reached
+   * the file (`sending`, `unknown`) stays, and this change waits for it to be settled.
+   */
+  function wantCopy(companyId: string, recordId: string, actor: SheetCopyActor, cause: string, version: number): void {
     const repo = companyData.forCompany(companyId).sheetCopies
     const row = deps.recordNow(companyId, recordId)
     if (!row) return
     for (const d of deps.sheetsFor(companyId, row.type)) {
       const destination = repo.liveDestination(d.pluginId, d.name)
-      if (!destination || repo.openCopy(destination.id, recordId)) continue
+      if (!destination) continue
+      const open = repo.openCopy(destination.id, recordId)
+      if (open && (open.state !== 'pending' || !repo.moveCopy(open.id, 'pending', { state: 'refused', reason: 'superseded', settledAt: clock.now() }))) continue
       repo.insertCopy({
-        id: ids.newId(), destinationId: destination.id, recordId, recordVersion: null, state: 'pending', reason: null, cause,
+        id: ids.newId(), destinationId: destination.id, recordId, recordVersion: version, state: 'pending', reason: null, cause,
         actorKind: actor.kind, actorId: actor.userId, runId: actor.kind === 'ai' ? actor.run?.id ?? null : null,
         rowNumber: null, written: null, createdAt: clock.now(), settledAt: null,
       })
@@ -419,7 +425,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       if (!companyData.forCompany(companyId).sheetCopies.anyLive()) return
       const actor = sheetCopyActorOf(entry, runId => deps.runNow(companyId, runId)?.generation ?? null)
       if (!actor) return
-      wantCopy(companyId, entry.recordId, actor, entry.action.slice(0, 60))
+      wantCopy(companyId, entry.recordId, actor, entry.action.slice(0, 60), entry.version)
       void copyRecord({ companyId, recordId: entry.recordId, actor, cause: entry.action.slice(0, 60), version: entry.version })
         .catch(err => logWarn('sheet-copy', 'a copy after a change failed', { company: logId(companyId), error: logCode(err instanceof Error ? err.name : 'error') }))
     } catch (err) {
@@ -431,6 +437,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   const mustLeave = (companyId: string, recordId: string) => !deps.recordNow(companyId, recordId) || !deps.everyoneReads(companyId, recordId)
 
   /** The destination is still stored (approved or ended: its rows stay in the file either way, so it is still looked after). */
+  /** When the sweep last tried a row around a copy waiting for a person (destination + record), in this process. */
+  const heldTried = new Map<string, number>()
   const stillSwept = (repo: SheetCopyRepository, destination: SheetDestinationRow) => repo.destination(destination.id) !== null
 
   /**
@@ -456,7 +464,16 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       }
     }
     const open = repo.openCopy(destination.id, recordId)
-    const held = open && MAY_HAVE_LANDED.has(open.state) ? open : null
+    // A sweep's own emptying whose answer was lost is safe to send again: settled, not held.
+    const held = open && open.cause !== 'sweep' && MAY_HAVE_LANDED.has(open.state) ? open : null
+    const heldKey = `${destination.id}\n${recordId}`
+    if (held) {
+      // One a stopped process left mid-send is brought to a person, as a copy does (`interrupted`).
+      if (held.state === 'sending') repo.moveCopy(held.id, 'sending', { state: 'unknown', reason: 'interrupted', settledAt: now() })
+      // No control record is written around it, so the hourly wait is kept here.
+      const tried = heldTried.get(heldKey)
+      if (tried !== undefined && clock.nowMs() - tried < SHEET_SWEEP_RETRY_MS) return null
+    }
     // A copy not sent yet is settled (nothing of it left); one that may have landed stays as it is.
     if (open && !held) repo.moveCopy(open.id, open.state, { state: 'refused', reason: 'superseded', settledAt: now() })
     const id = ids.newId()
@@ -469,6 +486,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     }
     const settle = (state: SheetCopyState, reason: string | null, from: SheetCopyState = 'pending'): SheetCopyState => {
       if (!held) repo.moveCopy(id, from, { state, reason, settledAt: now() })
+      else if (state === 'applied') heldTried.delete(heldKey)
+      else heldTried.set(heldKey, clock.nowMs())
       if (state !== 'applied' && !(state === 'unchanged' && reason === 'cleared')) logWarn('sheet-copy', 'a row to empty was not emptied', { company: logId(companyId), destination: logId(destination.id), reason: logCode(reason) })
       return state
     }
@@ -499,22 +518,38 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   }
 
   /**
-   * Copies a stopped process never made (a change saved right before a restart: its `pending` control record stays):
-   * made now, as the actor the record names and with the record as it is now. An AI's run is asked again (`runNow`).
+   * Copies a stopped process never made (a change saved right before a stop: its `pending` control record stays): made
+   * now into that place, as the person the record names, and only while the record is still at the change's version.
+   * Checked again in the place's line (the copy may have been made meanwhile). Not made, and settled: an emptying the
+   * stop cut off (the sweep finds the row again), an AI run's change (the run's turn at that time is not known), a place
+   * no longer approved, a record changed since (that change wrote down its own copy).
    */
   async function resumePending(companyId: string): Promise<number> {
     const repo = companyData.forCompany(companyId).sheetCopies
     const before = new Date(clock.nowMs() - SHEET_RESUME_AFTER_MS).toISOString()
     let resumed = 0
-    for (const p of repo.stalePending(before, SHEET_SWEEP_LIMITS.emptied)) {
-      const actor: SheetCopyActor | null = p.actorKind === 'human' ? { kind: 'human', userId: p.actorId }
-        : p.runId === null ? { kind: 'ai', userId: p.actorId, run: null }
-          : (() => { const g = deps.runNow(companyId, p.runId!)?.generation; return g === undefined ? null : { kind: 'ai' as const, userId: p.actorId, run: { id: p.runId!, generation: g } } })()
-      if (!actor) { repo.moveCopy(p.id, 'pending', { state: 'refused', reason: 'run-ended', settledAt: clock.now() }); continue }
-      await copyRecord({ companyId, recordId: p.recordId, actor, cause: p.cause })
-      // Not taken (the record went away, the place ended, the sheet is no longer declared): settled, not tried every run.
-      repo.moveCopy(p.id, 'pending', { state: 'refused', reason: 'superseded', settledAt: clock.now() })
-      resumed++
+    for (const stale of repo.stalePending(before, SHEET_SWEEP_LIMITS.emptied)) {
+      const destination = repo.destination(stale.destinationId)
+      const key = destination ? `${companyId}\n${destination.pluginId}\n${destination.sheet}` : `${companyId}\n${stale.destinationId}`
+      try {
+        const r = await serialised(key, async () => {
+          const p = repo.copiesOf(stale.recordId, 50).find(c => c.id === stale.id)
+          if (!p || p.state !== 'pending') return null
+          const drop = (reason: SheetCopyReason) => { repo.moveCopy(p.id, 'pending', { state: 'refused', reason, settledAt: clock.now() }); return null }
+          if (p.cause === 'sweep' || p.actorKind !== 'human') return drop(p.cause === 'sweep' ? 'superseded' : 'run-ended')
+          const row = deps.recordNow(companyId, p.recordId)
+          // A record changed since is refused by `copyInto` (it copies only while the record is still at the version).
+          if (!row || p.recordVersion === null) return drop('superseded')
+          const live = destination && repo.liveDestination(destination.pluginId, destination.sheet)
+          const d = live?.id === p.destinationId ? deps.sheetsFor(companyId, row.type).find(x => x.pluginId === live.pluginId && x.name === live.sheet) : undefined
+          if (!d) return drop('approval-ended')
+          return copyInto(companyId, p.recordId, { kind: 'human', userId: p.actorId }, p.cause, d, p.recordVersion)
+        })
+        if (r) resumed++
+      } catch (error) {
+        // One copy's failure never holds up the others.
+        logWarn('sheet-copy', 'a copy left by a stop could not be made', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
+      }
     }
     return resumed
   }
