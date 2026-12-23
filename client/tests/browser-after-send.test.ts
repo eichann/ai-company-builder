@@ -65,6 +65,9 @@ test('the probe never carries what a field holds, and is read strictly', () => {
   const standing = '<div role="alert">* は必須の項目です</div>'
   assert.equal(judgeAfterSend(probe(standing + BEFORE), probe(standing + FORM('', ''))), 'sent')
   assert.equal(judgeAfterSend(probe(standing + BEFORE), probe(standing + '<div role="alert">送信に失敗しました</div>' + FORM('', ''))), 'unclear')
+  // A 「保存しました」 left from an earlier save does not speak for this send: the same form as entered is still asked.
+  const saved = '<div role="status">保存しました</div>'
+  assert.equal(judgeAfterSend(probe(saved + BEFORE), probe(saved + BEFORE)), 'unclear')
 })
 
 test('only a page answer is judged: HTML with a body, never JSON, an empty 204 or a type not said', () => {
