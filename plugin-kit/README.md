@@ -168,6 +168,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | `records.act` | `{ recordId, action, expectedVersion, note?, args?, links?, decision? }` | 型の操作を実行する。操作の `via` に `plugin` が要ります |
 | `approvals.request` | `{ recordId, operation, input }` | 外への操作の承認をお願いする。その操作の `via` に `plugin` が要ります。実行はしません |
 | `ui.open` | `{ target: record / consultation, recordId }`、`{ target: file, path }` | アプリの画面で開く |
+| `ui.open` | `{ target: outside, recordId }`（`ui.app: 3` 以上） | その記録の、つなぎ先の画面を本人のブラウザで開く（アドレスは画面に返りません）。**押されたその場で呼んでください**：画面が見えていて、画面の中のボタンが押された直後（数秒）だけ開きます。読み込み中・時間をおいて・ほかの所を押した後は `NOT_PRESSED` で断られます。断られたときは、答えの文（`error.message`）をそのまま画面に出してください |
 
 アプリの操作 `screen.context`・`consult.events`・`documents.read`・`consult.open` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
 

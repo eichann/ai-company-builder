@@ -2,7 +2,7 @@
 // slots"): ① left tabs with ② their peek, ③ record card sections, ④ file menu items. The plugins
 // feature draws the frames; the workspace, records, tasks and files features only offer a slot.
 import { Suspense, type ReactNode } from 'react'
-import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
+import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
 import type { TaskListItem } from '../../shared/tasks'
 import { runCommand } from '../shared/commands/commands'
 import type { Destination } from '../shared/frame/destinations'
@@ -48,7 +48,7 @@ const refuse = (message: string): PluginBridgeAnswer => ({ ok: false, error: { c
 
 export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl, demoStandIns, at, above }: Args) {
   // `ui.open` from a frame: the core opens it where it would open it anyway, with the member's own rights.
-  const openFromPlugin = (target: BridgeUiOpenArgs): PluginBridgeAnswer => {
+  const openFromPlugin = (target: BridgeUiOpenInApp): PluginBridgeAnswer => {
     if (target.target === 'record') {
       void runCommand('record.open', { recordId: target.recordId }).catch(() => {})
       return OK

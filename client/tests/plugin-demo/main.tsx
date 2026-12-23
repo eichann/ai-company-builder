@@ -35,7 +35,7 @@ import { installElectronAPI, type ElectronAPI } from '../ui/fixtures/electron-ap
 import type { ChatSession } from '../../shared/chat-history'
 import type { NoticesState } from '../../shared/notifications-app'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
-import type { PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, OUTSIDE_NOT_HERE_TEXT, type PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
 import { createWorld } from '../../../plugin-kit/src/world'
 import { createFakeBridge } from '../../../plugin-kit/src/fake-bridge'
 import { createRunPlayer, type SheetRequest } from '../../../plugin-kit/src/run-player'
@@ -375,6 +375,8 @@ const api: Partial<ElectronAPI> = {
   },
   // The server's ops (the app's ops and stand-ins never come here): the kit's gate, refusing what the server has not.
   callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>)),
+  // A screen's ［外で開く］: the demo has no outside service to open, so the app's fixed refusal (nothing opens, no error).
+  openPluginOutside: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
   getTaskCard: async (_c, recordId) => {
     const base = recordCard(recordId)

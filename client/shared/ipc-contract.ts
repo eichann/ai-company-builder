@@ -1056,6 +1056,8 @@ export interface IpcInvokeChannels {
   'threads:get': { args: [companyId: string, recordId: string]; result: RecordThreadResult }
   // One call a plugin's screen made on its bridge (plugin-frame.md): the host names the plugin, main adds the session.
   'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown]; result: PluginBridgeAnswer }
+  // A screen's ui.open { target: 'outside' }: main asks the server for the record's outside page and opens it (no URL comes back).
+  'plugins:openOutside': { args: [companyId: string, plugin: PluginPackageRef, recordId: string]; result: PluginBridgeAnswer }
   /** The screens of the plugins the company lists now and this app keeps, verified (A6, plugin-frame.md). */
   'plugins:screens': { args: [companyId: string]; result: PluginScreensResult }
   // The card's ［やめる］ while Google's chooser is open for 「Google Drive のファイルをつなぐ」 (google-drive.md): stops waiting, closes the ticket.
@@ -1717,6 +1719,7 @@ export interface ElectronAPI {
   markSlackSeen: Invoke<'slack:markSeen'>
   getRecordThread: Invoke<'threads:get'>
   callPluginBridge: Invoke<'plugins:bridge'>
+  openPluginOutside: Invoke<'plugins:openOutside'>
   getPluginScreens: Invoke<'plugins:screens'>
   onPluginsChanged: Subscribe<'plugins:changed'>
   publishSkillToCompany: Invoke<'skillShelf:publish'>
