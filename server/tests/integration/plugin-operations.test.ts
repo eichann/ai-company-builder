@@ -798,6 +798,22 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
     expect(meetingPosts()).toBe(n)
   })
 
+  it('a meeting asked for, then the deal moves on (a step ends, the outside changed): the approved meeting is still sent — judged by its content and its deal, not the deal\'s version', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const id = recordOf('1000000001')
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'ai', source: 'claude-code', conversationId: 'conv-op' }, 'sample-sales', id, 'log_meeting', meeting('動いたあとで送る'))
+    expect(prepared.ok, JSON.stringify(prepared)).toBe(true)
+    const version = versionOf(id)
+    fake.changeDealOutside('1000000001', { hs_next_step: '先に進んだ' })
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    expect(versionOf(id)).toBeGreaterThan(version)
+    const n = meetingPosts()
+    const done = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'ai', conversationId: 'conv-op', source: 'claude-code' }, prepared.value.payload, '中身を確かめた')
+    expect(done, JSON.stringify(done)).toMatchObject({ ok: true, value: { kind: 'create', state: 'applied' } })
+    expect(meetingPosts()).toBe(n + 1)
+    expect(fake.meeting(fake.withOperationId(done.value.id)[0].id)).toMatchObject({ dealIds: ['1000000001'], properties: { hs_meeting_title: '動いたあとで送る' } })
+  })
+
   it('auto needs the acknowledgement: refused on save, and a mapping that has none stops the plugin', async () => {
     const save = await services.plugins.saveMapping(owner, 'sample-sales', { text: autoMeetings, acknowledgeAuto: ACK })
     expect(save).toMatchObject({ ok: false, body: { code: 'AUTO_NEEDS_ACKNOWLEDGEMENT', fields: ['log_meeting'] } })

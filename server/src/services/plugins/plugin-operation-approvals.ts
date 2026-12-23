@@ -12,7 +12,7 @@ import { AI_STOPPED_WORDS, aiStopCovers } from '../../../shared/core/agent-stop'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { withNow, type Precheck } from './plugin-connector'
-import { createPolicy, placeOf, writeWhen, type OperationChecks } from '../plugin-operation-checks'
+import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
   conflict, isObj, isoOf, notActive, notFound, operationOff, rawOf, stripTitle,
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
@@ -25,7 +25,7 @@ import { RECORDS_DISABLED } from '../records'
 
 export function createOperationApprovals(
   deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStops'> & {
-    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'basisOf' | 'newRecordReadable' | 'valuesOf' | 'unmetRules' | 'mayRun' | 'mayRunAt' | 'createWhoHolds' | 'precheckFor' | 'approvalStepRefusal'>
+    checks: Pick<OperationChecks, 'writeWhen' | 'recordChecks' | 'newRecordChecks' | 'readable' | 'basisOf' | 'newRecordReadable' | 'valuesOf' | 'unmetRules' | 'mayRun' | 'mayRunAt' | 'createWhoHolds' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
     sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
     serialised: Serialised
@@ -48,9 +48,9 @@ export function createOperationApprovals(
     async prepareApproval(
       member: Member, actor: OperationActor, pluginId: string, recordId: string | null, operation: string, input: unknown,
     ): Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>> {
-      // Inside a step's run a request needs the step's `approvals` (C4), checked before anything else.
-      const gate = await checks.approvalStepRefusal(member, actor, pluginId)
-      if (gate) return gate
+      // Inside a step's run a request needs the step's `approvals` (C4) — except what asks only because nobody is there
+      // (`unattended`): that is the run's own way to write, prepared for its person, so it never needs them.
+      const gate = () => checks.approvalStepRefusal(member, actor, pluginId)
       const b = isObj(input) ? input : null
       if (!b) return refuse('bad-request', 'The input must be an object')
       const basis = isObj(b.basis) ? b.basis : {}
@@ -62,6 +62,8 @@ export function createOperationApprovals(
       })
 
       if (recordId === null) {
+        const refused = await gate()
+        if (refused) return refused
         const c = await checks.newRecordChecks(member, actor, pluginId, operation)
         if (c.refusal) return c.refusal
         const { plugin, op, place } = c
@@ -69,7 +71,7 @@ export function createOperationApprovals(
         if (!given.ok) return refuse('bad-request', given.error, { code: given.code ?? 'BAD_VALUE', ...(given.errors ? { errors: given.errors } : {}) })
         const noted = noteOf(b, op, actor)
         if (!noted.ok) return noted.refusal
-        const policy = createPolicy(plugin, operation, op, writeWhen(actor))
+        const policy = createPolicy(plugin, operation, op, checks.writeWhen(member, actor))
         if (policy === 'off') return operationOff()
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
         const unmet = checks.unmetRules(member.companyId, plugin, newRecordWrite(plugin, op, given, actor, true))
@@ -94,9 +96,11 @@ export function createOperationApprovals(
       if (op.kind === 'create') {
         const given = attachedInput(op, b)
         if (!given.ok) return refuse('bad-request', given.error, { code: 'BAD_INPUT' })
-        const policy = createPolicy(plugin, operation, op, writeWhen(actor))
+        const policy = createPolicy(plugin, operation, op, checks.writeWhen(member, actor))
         if (policy === 'off') return operationOff()
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
+        const prepared = createPolicy(plugin, operation, op) === 'auto' ? [operation] : []
+        if (prepared.length === 0) { const refused = await gate(); if (refused) return refused }
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED')
         return ok({
@@ -104,7 +108,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: valuesOf(member.companyId, recordId).version }, object: op.object,
             externalId: link.externalId, changes: [], create: { title: typeof given.fields.title === 'string' ? given.fields.title : '', properties: given.properties },
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, still: () => precheck.now?.() ?? null,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}, [], prepared), folder: place, still: () => precheck.now?.() ?? null,
         })
       }
 
@@ -115,9 +119,12 @@ export function createOperationApprovals(
       const names = Object.keys(asked)
       // A move to or from a closing stage (won / lost) is an approval request even where the field is automatic.
       const writeValues = { asked, current: valuesOf(member.companyId, recordId).fields }
-      const policy = notAuto(plugin, operation, names, writeValues, writeWhen(actor))
+      const policy = notAuto(plugin, operation, names, writeValues, checks.writeWhen(member, actor))
       if (policy.off.length > 0) return refuse('bad-request', `書き戻さない欄です：${policy.off.join('、')}（何も変えていません）`, { code: 'FIELD_NOT_WRITABLE', fields: policy.off })
       if (policy.prior.length === 0) return conflict('この変更は承認なしで書けます', 'APPROVAL_NOT_NEEDED')
+      const askedBefore = notAuto(plugin, operation, names, writeValues).prior
+      const prepared = policy.prior.filter(f => !askedBefore.includes(f))
+      if (askedBefore.length > 0) { const refused = await gate(); if (refused) return refused }
       const closing = closingFieldsOf(plugin, operation, names, writeValues)
       const pkg = { manifest: plugin.manifest, types: plugin.types }
       const rules = plugin.mapping.objects[op.object]?.fields ?? {}
@@ -160,7 +167,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: now.version }, object: link.object,
             externalId: link.externalId, changes, create: null,
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing), folder: place, still: () => precheck.now?.() ?? null,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing, prepared), folder: place, still: () => precheck.now?.() ?? null,
         })
       }), true)
     },
@@ -255,7 +262,8 @@ export function createOperationApprovals(
 
       if (op.kind === 'create') {
         if (!payload.create) return refuse('bad-request', 'payload: a create')
-        if (valuesOf(companyId, recordId).version !== payload.record!.version) return conflict('承認のあとで記録が変わったため、送っていません。もう一度お願いしてください', 'VERSION_CONFLICT')
+        // What is sent is the payload's own content (not the record's values) to the same linked outside object (checked
+        // above): a record that moved on since the request (a step's normal ending moves it) changes neither.
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
         const precheck = asApproved(precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op) !== 'off'))
         const account = await importer.verifyAccount(companyId, plugin, precheck)

@@ -69,7 +69,7 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { createOperationApprovals } from './plugin-operation-approvals'
 import { createOperationSimilar } from './plugin-operation-similar'
-import { createOperationChecks, createPolicy, fieldsAuto, placeOf, writeWhen } from '../plugin-operation-checks'
+import { createOperationChecks, createPolicy, fieldsAuto, placeOf } from '../plugin-operation-checks'
 import {
   approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
@@ -116,10 +116,11 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
     if (!input.ok) return refuse('bad-request', input.error, { code: 'BAD_INPUT' })
     const noted = noteOf(b, op, actor)
     if (!noted.ok) return noted.refusal
-    const policy = createPolicy(plugin, operation, op, writeWhen(actor))
+    const policy = createPolicy(plugin, operation, op, checks.writeWhen(member, actor))
     if (policy === 'off') return operationOff()
-    if (policy !== 'auto') return (await approvalStepRefusal(member, actor, plugin.pluginId)) ?? approvalRequired()
-    const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op, writeWhen(actor)) === 'auto')
+    // What asks only because nobody is there is a request even without the step's `approvals` (prepared for its person).
+    if (policy !== 'auto') return (createPolicy(plugin, operation, op) === 'auto' ? null : await approvalStepRefusal(member, actor, plugin.pluginId)) ?? approvalRequired()
+    const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op, checks.writeWhen(member, actor)) === 'auto')
     const account = await importer.verifyAccount(member.companyId, plugin, precheck)
     if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, plugin.pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
     const row0 = newRow(member, actor, plugin, {
@@ -168,17 +169,20 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const names = Object.keys(asked)
       // A move to or from a closing stage (won / lost) asks first even where the field is automatic.
       const writeValues = () => ({ asked, current: valuesOf(member.companyId, recordId).fields })
-      const policy = notAuto(plugin, operation, names, writeValues(), writeWhen(actor))
+      const policy = notAuto(plugin, operation, names, writeValues(), checks.writeWhen(member, actor))
       if (policy.off.length > 0) return refuse('bad-request', `書き戻さない欄です：${policy.off.join('、')}（何も変えていません）`, { code: 'FIELD_NOT_WRITABLE', fields: policy.off })
       // Before 「承認が要ります」 too: a request that would be refused in the end is not worth making.
-      if (policy.prior.length > 0) return (await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired(policy.prior)
+      if (policy.prior.length > 0) {
+        const askedBefore = notAuto(plugin, operation, names, writeValues()).prior
+        return (askedBefore.length === 0 ? null : await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired(policy.prior)
+      }
       const pkg = { manifest: plugin.manifest, types: plugin.types }
       const translated = acbToExternal(pkg, plugin.mapping, op.object, asked)
       if (!translated.ok) return refuse('bad-request', '書き戻せない値があります（何も変えていません）', { code: 'BAD_VALUE', errors: translated.errors })
       if (valuesOf(member.companyId, recordId).version !== b.expectedVersion) {
         return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: valuesOf(member.companyId, recordId).version })
       }
-      const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, fieldsAuto(operation, names, writeValues, writeWhen(actor)))
+      const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, fieldsAuto(operation, names, writeValues, checks.writeWhen(member, actor)))
 
       // What is answered after the outside system was read is for whoever reads the record now (refusalNow).
       return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
@@ -251,11 +255,11 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (!input.ok) return refuse('bad-request', input.error, { code: input.code ?? 'BAD_VALUE', ...(input.errors ? { errors: input.errors } : {}) })
       const noted = noteOf(b, op, actor)
       if (!noted.ok) return noted.refusal
-      const policy = createPolicy(plugin, operation, op, writeWhen(actor))
+      const policy = createPolicy(plugin, operation, op, checks.writeWhen(member, actor))
       if (policy === 'off') return operationOff()
       if (policy !== 'auto') return (await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired()
       // Not reached while createPolicy holds (a create of a record is never auto); kept as the one send path.
-      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op, writeWhen(actor)) === 'auto', { creates: op.object })
+      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op, checks.writeWhen(member, actor)) === 'auto', { creates: op.object })
       return sendNewRecord(member, actor, plugin, operation, op, input, precheck, { note: noted.note, approvedBy: null })
     },
 

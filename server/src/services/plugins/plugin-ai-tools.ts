@@ -175,13 +175,15 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
         if (bound && !step) continue
         // Not theirs to use: nothing that writes is put before their AI unasked. Work handed to them (a run) keeps its own.
         const used = run !== null || (deps.usesPlugin?.(member, install.pluginId) ?? true)
+        // A run has nobody there: what is automatic for a person is said as asked for (prepared) unless the company chose otherwise.
+        const when = { unattended: run !== null }
         const operations: PluginAiOperation[] = []
         for (const [name, op] of Object.entries(manifest.operations)) {
           if (!op.who.includes('ai')) continue
           if (step && !stepAllowsOperation(step, manifest, name)) continue
           if (op.kind !== 'read' && (scope !== 'act' || coreStep || !used)) continue
           if (op.kind === 'create') {
-            const policy = effectiveOperationPolicy(manifest, name, mapping)
+            const policy = effectiveOperationPolicy(manifest, name, mapping, when)
             if (policy !== 'auto' && policy !== 'prior') continue
             const recordType = manifest.objects[op.attachTo ?? op.object]?.recordType
             const def = recordType ? types[recordType] : undefined
@@ -208,7 +210,7 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
             for (const [field, rule] of Object.entries(mapping.objects[op.object]?.fields ?? {})) {
               const f = def.fields[field]
               if (!rule.write || !f) continue
-              const policy = effectiveFieldPolicy({ manifest, types }, mapping, name, field)
+              const policy = effectiveFieldPolicy({ manifest, types }, mapping, name, field, when)
               if (policy !== 'auto' && policy !== 'prior') continue
               fields.push({ name: field, label: f.label, kind: f.kind, ...(f.options ? { options: [...f.options] } : {}), ...(f.optionLabels ? { optionLabels: { ...f.optionLabels } } : {}), policy })
             }

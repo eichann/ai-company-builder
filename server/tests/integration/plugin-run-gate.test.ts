@@ -411,10 +411,33 @@ describe("a move to a closing stage in a step's run is only an approval request,
     try {
       expect((await refresh(null)).ok).toBe(true)
       const before = patches()
-      // The default: an open move, automatic for a person, is not written by a run; it is asked for (with approvals).
-      expect(await services.pluginOperations.run(member, aiIn(work), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))).toEqual(NOT_IN_STEP)
-      const asked = await services.approvals.request(member, aiIn(runOf('sample-sales__ask')), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))
-      expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, value: { outcome: 'approval-requested' } })
+      // The default: an open move, automatic for a person, is not written by a run; it is prepared for the person
+      // themself to check (`self`), also in a step without approvals (what asks only because nobody is there).
+      expect(await services.pluginOperations.run(member, aiIn(work), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
+      const asked = await services.approvals.request(member, aiIn(work), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))
+      expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, value: { outcome: 'approval-requested', approval: { approverRule: 'self' } } })
+      expect(patches()).toBe(before)
+      // What asked before (a closing move) keeps its approver, and still needs the step's approvals.
+      expect(await services.approvals.request(member, aiIn(work), 'sample-sales', recordOf('1000000001'), 'update_deal', body('final'))).toEqual(NOT_IN_STEP)
+      const closing = await services.approvals.request(member, aiIn(runOf('sample-sales__ask')), 'sample-sales', recordOf('1000000001'), 'update_deal', body('final'))
+      expect(closing, JSON.stringify(closing)).toMatchObject({ ok: true, value: { outcome: 'approval-requested', approval: { approverRule: 'dept_manager' } } })
+      // The run's tool list says so: the field is asked for in a run, automatic in a consultation.
+      // (The list's own evaluation does not go through `active`, so it is handed the forged company here.)
+      const { createPluginAiTools } = await import('../../src/services/plugins/plugin-ai-tools')
+      const listing = createPluginAiTools({ companyData, evaluation: { evaluate: async (c: string, install: Json) => {
+        const r = await services.plugins.active(c, install.pluginId) as Json
+        return r.ok ? { active: r.plugin } : { active: null }
+      } } } as Json)
+      const stageIn = async (runId: string | null) => ((await listing.aiTools(member, 'act', runId, 'conv-rg-list')) as Json).value.plugins
+        .find((p: Json) => p.id === 'sample-sales').operations.find((o: Json) => o.name === 'update_deal').fields.find((f: Json) => f.name === 'stage').policy
+      expect([await stageIn(work), await stageIn(null)]).toEqual(['prior', 'auto'])
+      // A token without its run, in the conversation a live run works in: nobody is there either (the server's judgement).
+      const live = runOf('sample-sales__work')
+      const kept = (db.prepare('SELECT conversation_id FROM ai_runs WHERE id = ?').get(live) as Json).conversation_id
+      db.prepare("UPDATE ai_runs SET conversation_id = 'conv-rg' WHERE id = ?").run(live)
+      try {
+        expect(await services.pluginOperations.run(member, aiIn(null), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
+      } finally { db.prepare('UPDATE ai_runs SET conversation_id = ? WHERE id = ?').run(kept, live) }
       expect(patches()).toBe(before)
       // A consultation (no run: someone is there) writes it at once, as before.
       const consult = await services.pluginOperations.run(member, aiIn(null), 'sample-sales', recordOf('1000000001'), 'update_deal', body('first_meeting'))

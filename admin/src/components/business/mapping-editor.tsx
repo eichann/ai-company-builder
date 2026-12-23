@@ -156,6 +156,7 @@ export function MappingEditor({ pluginId, system, detail, busy, nameOf, onSave, 
                 </label>
               ))}
               <p className="text-small text-muted-foreground">「承認してから書き戻す」の欄は、どちらでも承認のお願いになります。</p>
+              <p className="text-small text-muted-foreground">保存すると、この業務でまだ承認されていないお願いは使えなくなり、お願いし直しになります。</p>
             </fieldset>
             <p className="mt-2 text-small text-muted-foreground">
               「自動で書き戻す」にした欄は、保存するときに「その欄の変更をきっかけに動く {system} のワークフローがないか」の確認をお願いします。

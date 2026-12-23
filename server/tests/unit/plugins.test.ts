@@ -701,6 +701,19 @@ describe('who approves (design 節目4 §3-4, §9 q2/q3)', () => {
     expect(approverFor(p.manifest, m, 'create_deal', {})).toBe('self')
   })
 
+  it('what asks only because nobody is there (prepared) is checked by the person themself unless the company named someone; what asked before keeps its approver', () => {
+    const p = crm()
+    const m = p.mapping
+    expect(approverFor(p.manifest, m, 'update_deal', { next_step: '見積' }, [], ['next_step'])).toBe('self')
+    expect(approverFor(p.manifest, m, 'update_deal', { next_step: '見積' })).toBe('dept_manager')
+    // An amount that asked anyway, with a prepared field: the amount's approver stays.
+    expect(approverFor(p.manifest, m, 'update_deal', { next_step: '見積', amount: 1500000 }, [], ['next_step'])).toBe('dept_manager')
+    const named = { ...m, approvalBy: { ...m.approvalBy, next_step: 'dept_manager' as const } }
+    expect(approverFor(p.manifest, named, 'update_deal', { next_step: '見積' }, [], ['next_step'])).toBe('dept_manager')
+    // A prepared closing move is still at least a department manager.
+    expect(approverFor(p.manifest, m, 'update_deal', { stage: 'proposal' }, ['stage'], ['stage'])).toBe('dept_manager')
+  })
+
   it('moving the stage to a closing stage needs at least a department manager, whatever the mapping says', () => {
     const p = crm()
     const m = parsePluginMapping('deal:\n  fields:\n    stage: { from: dealstage, write: true, values: { qualifiedtobuy: proposal, closedwon: final } }\napproval_by:\n  stage: self\nclosing_stages: [final]\n', p)

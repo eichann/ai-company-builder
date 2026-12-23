@@ -60,11 +60,6 @@ export function createPolicy(plugin: ActivePlugin, operation: string, op: Plugin
   return op.createsRecord && p === 'auto' ? 'prior' : p
 }
 
-/**
- * Who writes, for the field policies (design 「確かめて1回押す」 §6): an AI run with nobody there is one with a `runId`
- * (from its run's claim, record-ai-auth.ts). A person's turn, and a person's step from a plugin screen, carry none.
- */
-export const writeWhen = (actor: Pick<OperationActor, 'kind' | 'runId'>): WriteWhen => ({ unattended: actor.kind === 'ai' && !!actor.runId })
 
 /** Every field still `auto` under the plugin's mapping now (the precheck before a send); `values()` read at that moment. */
 export const fieldsAuto = (operation: string, fields: string[], values?: () => WriteValues, when: WriteWhen = {}) => (p: ActivePlugin) => {
@@ -440,7 +435,16 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }
 
-  return { readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  /**
+   * Who writes, for the field policies (design 「確かめて1回押す」 §6): an AI with nobody there — its token bound to a run
+   * (`runId`), or a consultation whose conversation is a live run's (the same server-side judgement as the step gate's,
+   * `callStepRefusal`). A person, and the AI of a person's consultation, are there.
+   */
+  function writeWhen(member: Member, actor: Pick<OperationActor, 'kind' | 'runId' | 'conversationId'>): WriteWhen {
+    return { unattended: actor.kind === 'ai' && (!!actor.runId || inRunConversation(companyData.forCompany(member.companyId), member.userId, actor.conversationId)) }
+  }
+
+  return { writeWhen, readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>

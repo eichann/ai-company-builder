@@ -815,8 +815,9 @@ export async function startChatServer(config: ChatServerConfig) {
     const prepared = connection.ownsConversation && can.recordsMcp && companyId && config.createRecordTools
       ? await Promise.resolve(config.createRecordTools({
         companyId, conversationId: appSessionId || crypto.randomUUID(), agent: authMode, actions: can.recordActions, companyRoot: companyRootPath || undefined,
-        // A scheduled job's run: its token only with the run main holds (never an ordinary one).
-        ...(requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP ? { requireRun: true } : {}),
+        // A scheduled job's run, and a business plugin step's run (main's claim): its token only with the run main holds
+        // (never an ordinary one, which the server would take as someone there).
+        ...(requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP || (!!aiTurnStep && requestedStep !== undefined && !isAiTurnStep(requestedStep)) ? { requireRun: true } : {}),
         // An expired token is issued again only where the member is present: never an unattended step or run.
         ...(!aiTurnStep && requestedStep === undefined ? { renewExpired: true } : {}),
         // The department on screen: where a request for someone else goes (records.md "Where the AI puts a request").

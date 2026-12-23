@@ -23,12 +23,15 @@ import { acbToExternal, type AcbValue } from './plugin-values'
  */
 export function approverFor(
   manifest: PluginManifest, mapping: PluginMapping, operationName: string, fields: Record<string, AcbValue>, closing: readonly string[] = [],
+  prepared: readonly string[] = [],
 ): ApproverSpec {
+  // `prepared`: the fields (or, for a create, the operation) that ask only because nobody is there (`unattended`): the
+  // person themself checks them unless the company named someone. What asked before keeps its approver.
   const op = manifest.operations[operationName]
-  if (op?.kind === 'create') return mapping.approvalBy[operationName] ?? (op.createsRecord ? 'self' : 'dept_manager')
+  if (op?.kind === 'create') return mapping.approvalBy[operationName] ?? (op.createsRecord || prepared.includes(operationName) ? 'self' : 'dept_manager')
   let rule: ApproverSpec | null = null
   for (const [field, value] of Object.entries(fields)) {
-    let r: ApproverSpec = mapping.approvalBy[field] ?? DEFAULT_APPROVERS[field] ?? 'dept_manager'
+    let r: ApproverSpec = mapping.approvalBy[field] ?? (prepared.includes(field) ? 'self' : DEFAULT_APPROVERS[field] ?? 'dept_manager')
     const closes = closing.includes(field) || (CLOSING_FIELDS.includes(field) && typeof value === 'string' && mapping.closingStages.includes(value))
     if (closes) r = stricterApprover(r, 'dept_manager')
     rule = rule === null ? r : stricterApprover(rule, r)
