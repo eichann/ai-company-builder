@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
-import { modelUnavailableWords, withModelUnavailableWords } from '../electron/agents/claude-model-unavailable'
+import { modelUnavailableWords, withModelUnavailableWords } from '../electron/agents/model-unavailable'
 import { AGENTS } from '../shared/agents/registry'
 import type { AgentConnection } from '../electron/agents/connection'
 
