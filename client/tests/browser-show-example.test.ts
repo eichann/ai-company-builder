@@ -24,7 +24,7 @@ const CO = 'co-1'
 const HOST = 'shop.example.test'
 const DRAFT = `bd_${'a'.repeat(32)}`
 
-function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: BrowserRecordingSendAnswer; sendGate?: Promise<void> } = {}) {
+function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: BrowserRecordingSendAnswer; sendGate?: Promise<void>; askAnswer?: { ok: boolean; message: string } | 'throws' } = {}) {
   let observer: BrowserRecordingObserver | null = null
   const surface: BrowserRecordSurface = {
     async start(o) { observer = o; return true },
@@ -42,14 +42,20 @@ function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: Browse
   })
   let cards_n = 0
   const seen: Array<[string, string]> = []
+  const asks: Array<[string, string]> = []
   const cards: Array<{ type: string; data: unknown }> = []
   show = createShowExample({
     readiness: async (companyId, host) => { seen.push([companyId, host]); return (opts.readiness ?? { ready: true, checkedAt: 'x' }) as BrowserReadinessView },
+    askAdmins: async (companyId, host) => {
+      asks.push([companyId, host])
+      if (opts.askAnswer === 'throws') throw new Error('offline')
+      return opts.askAnswer ?? { ok: true, message: '管理者にお願いしました。使えるようになったら、もう一度頼んでください。' }
+    },
     sites: () => [HOST], recordings, newId: () => `card-${++cards_n}`, now: () => '2026-12-23T01:00:00.000Z', waitMs: opts.waitMs ?? 60_000,
   })
   const ask = (host = HOST, test: 'yes' | 'none' = 'none', signal?: AbortSignal) => show!.offer({ companyId: CO, conversationId: 'conv-1', host, test, onAppCard: p => cards.push(p as never), ...(signal ? { signal } : {}) })
   const typed = () => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'change', inputType: 'text', label: '件名', name: 'title', value: '試験' }) })
-  return { show, recordings, ask, cards, seen, typed, close: () => observer?.ended('closed') }
+  return { show, recordings, ask, cards, seen, asks, typed, close: () => observer?.ended('closed') }
 }
 
 const tick = () => new Promise(res => setTimeout(res, 5))
@@ -63,7 +69,8 @@ test('the AI\'s call waits for the member and is answered with the draft made fr
   assert.equal(w.cards[0].type, SHOW_EXAMPLE_PART_TYPE)
   assert.deepEqual(readShowExampleCard(w.cards[0].data), {
     id: 'card-1', companyId: CO, conversationId: 'conv-1', host: HOST, test: 'none',
-    lines: [{ who: 'admin', words: '管理者に付けてもらってください。' }], at: '2026-12-23T01:00:00.000Z',
+    lines: [{ who: 'admin', words: '管理者に付けてもらってください。' }],
+    asked: '管理者にお願いしました。使えるようになったら、もう一度頼んでください。', at: '2026-12-23T01:00:00.000Z',
   })
   assert.deepEqual(w.seen, [[CO, HOST]])
   // The member shows the work from the card and sends it: the AI goes on with the draft.
@@ -185,6 +192,29 @@ test('thrown away while its send is in flight: the AI is told what the server an
   assert.equal(await answer, AI.sent(DRAFT))
 })
 
+test('what is missing is the admins\' part: they are asked before the card is drawn, and the card says so (only a confirmed ask)', async () => {
+  const admins = { ready: false, next: { condition: 'person-read-only', who: 'admin', words: '管理者に付けてもらってください。' }, checkedAt: 'x' }
+  const w = world({ readiness: admins })
+  void w.ask(); await tick()
+  assert.deepEqual(w.asks, [[CO, HOST]])
+  assert.equal(readShowExampleCard(w.cards[0].data)?.asked, '管理者にお願いしました。使えるようになったら、もう一度頼んでください。')
+  // The member's own part, or one the member may do themselves (an admin): nobody is asked.
+  for (const readiness of [{ ...admins, next: { ...admins.next, who: 'you' } }, { ...admins, next: { ...admins.next, canAct: true } }, { ready: true, checkedAt: 'x' }]) {
+    const other = world({ readiness })
+    void other.ask(); await tick()
+    assert.deepEqual(other.asks, [], JSON.stringify(readiness))
+    assert.equal(readShowExampleCard(other.cards[0].data)?.asked, undefined)
+  }
+  // Refused or no answer: the card still says who does it, and nothing claims an ask.
+  for (const askAnswer of [{ ok: false, message: 'お願いできる管理者がいません。' }, 'throws' as const]) {
+    const failed = world({ readiness: admins, askAnswer })
+    void failed.ask(); await tick()
+    const card = readShowExampleCard(failed.cards[0].data)!
+    assert.equal(card.asked, undefined)
+    assert.deepEqual(card.lines, [{ who: 'admin', words: '管理者に付けてもらってください。' }])
+  }
+})
+
 test('only one of the member\'s own sites gets a card', async () => {
   const w = world()
   assert.equal(await w.ask('other.example.test'), AI.notASite('other.example.test'))
@@ -246,4 +276,8 @@ test('a stored card is read back only when well-formed', () => {
   assert.equal(readShowExampleCard({ ...good, test: 'maybe' }), undefined)
   assert.equal(readShowExampleCard({ ...good, host: 'a/b' }), undefined)
   assert.equal(readShowExampleCard({ ...good, lines: [{ who: 'ai', words: 'x' }] }), undefined)
+  // The ask's sentence is kept when it is one; an over-long or odd one is left out (the card still reads).
+  assert.equal(readShowExampleCard({ ...good, asked: '管理者にお願いしました。' })?.asked, '管理者にお願いしました。')
+  assert.equal(readShowExampleCard({ ...good, asked: 'x'.repeat(301) })?.asked, undefined)
+  assert.equal(readShowExampleCard({ ...good, asked: 3 })?.asked, undefined)
 })
