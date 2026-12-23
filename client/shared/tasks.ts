@@ -70,7 +70,7 @@ export interface TaskListItem {
    * With `needsBundle`: the 相手's one open まとまり (the server's suggestion) — 「『…』の会議ですか？」
    * with はい (the same link as choosing by hand), ちがう／選ぶ and まとまりはない. Never linked before はい.
    */
-  suggestedBundle?: { id: string; title: string }
+  suggestedBundle?: { id: string; title: string; others?: true }
   /** 「AI の番」 only: the server clock put it there because its wait is over (the PC's wait-over step runs it). */
   waitOver?: true
   /**
@@ -244,7 +244,7 @@ export function meetingBundleWords(word: string) {
  */
 export const MEETING_NEEDS_BUNDLE_TEXT = meetingBundleWords('案件・プロジェクト').ask
 /** The words when the server suggests one まとまり. */
-export const meetingSuggestedBundleText = (title: string) => `『${title}』の会議ですか？`
+export const meetingSuggestedBundleText = (s: { title: string; others?: true }) => `『${s.title}』の会議ですか？${s.others ? '（ほかにも近いものがあります）' : ''}`
 
 export interface TaskListData {
   /** false: records are off for the company (no list at all). */
@@ -570,8 +570,8 @@ export function classifyTasks(src: TaskSources): TaskListItem[] {
       id: q.recordId, type: 'meeting', typeVersion: null, title: q.title, summary: '', path: null, state: 'read', version: q.version,
       fields: q.meetingAt ? { meeting_at: q.meetingAt } : {}, updatedAt: q.readAt,
     }
-    const suggested = q.suggested ? { id: q.suggested.id, title: q.suggested.title || '（名前なし）' } : null
-    add(r, 'mine', suggested ? meetingSuggestedBundleText(suggested.title) : MEETING_NEEDS_BUNDLE_TEXT, null, q.group, suggested)
+    const suggested = q.suggested ? { id: q.suggested.id, title: q.suggested.title || '（名前なし）', ...(q.suggested.others ? { others: true as const } : {}) } : null
+    add(r, 'mine', suggested ? meetingSuggestedBundleText(suggested) : MEETING_NEEDS_BUNDLE_TEXT, null, q.group, suggested)
   }
   for (const r of src.aiTurn) add(r, 'ai', null)
   for (const r of src.asked) add(r, 'others', waitingWords(r, src.me, src.people))
