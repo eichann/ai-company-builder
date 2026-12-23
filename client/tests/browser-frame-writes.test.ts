@@ -47,7 +47,7 @@ import type { BrowserWriteSteps } from '../shared/browser-runner'
 import type { BrowserWriteView } from '../shared/browser-line-writes'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
-import { BROWSER_STOP_WORDS } from '../shared/browser-operator-trail'
+import { BROWSER_STOP_WORDS, draftFixMessage, readFixDraft } from '../shared/browser-operator-trail'
 import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
 import type { AttachedFile } from '../shared/browser-attach'
 
@@ -1561,6 +1561,27 @@ test('a draft run stops before anything when the server\'s answer is not that dr
   await changed.tool.execute({ site: HOST, task: 'x', draft: DRAFT })
   assert.deepEqual(changed.w.materials, [])
   assert.deepEqual(changed.w.site.requests, [])
+})
+
+test('a draft run that stops where the draft can be mended offers 「AI に手順を直してもらう」 on its card; a Skill run does not', async () => {
+  const viewNow = (world: ReturnType<typeof workWorld>) => (world.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView } | null)?.view
+  const t = workWorld({ answers: [SKILL_PLAN], frameStart: () => draftStarted(), draftSteps: () => DRAFT_STEPS })
+  const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+  for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await words
+  assert.deepEqual(viewNow(t)?.fixDraft, { wrote: false })
+  // The press's words: fixed, no card number, no tool word.
+  assert.equal(draftFixMessage(false).includes('bf_'), false)
+  assert.ok(draftFixMessage(true).includes('二重にならない'))
+  const skill = workWorld({ answers: [SKILL_PLAN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
+  const said = skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  for (let i = 0; i < 200 && skill.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await skill.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await said
+  assert.equal(viewNow(skill)?.fixDraft, undefined)
+  // Off its shape, the reader leaves it off (the card then offers no press).
+  for (const v of [{ wrote: 'no' }, { wrote: true, extra: 1 }, true]) assert.equal(readFixDraft(v), null)
 })
 
 test('a draft goes only by its id and version, never beside a Skill or a 事前テスト', async () => {

@@ -960,6 +960,13 @@ export const WORK_STOP_REASONS = [
 export type WorkStopReason = typeof WORK_STOP_REASONS[number]
 
 /**
+ * The stops of a run from the member's own draft that the draft itself can mend (where its steps or writes did not fit the
+ * site): its card offers ［AI に手順を直してもらう］. Not a login, a question, the time, the network or a stop by a person.
+ */
+const DRAFT_MENDABLE: readonly WorkStopReason[] = ['not-found', 'blocked', 'refused', 'operator', 'server-refused', 'rounds']
+export const draftCanMend = (end: { kind: string; why?: WorkStopReason }): boolean => end.kind === 'stopped' && end.why !== undefined && DRAFT_MENDABLE.includes(end.why)
+
+/**
  * What reading back says of a finished run (agent-browser.md "Sent is not done"): every write the site took read again and
  * holding what the run promised and sent (`matched`), something read otherwise (`differs`), or not every one could be read
  * and compared (`unconfirmed` — never a stop: the card says so). "The site answered success" alone is `unconfirmed`.

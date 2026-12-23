@@ -23,7 +23,7 @@ import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, pageWithScreen, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
-  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workRetrySentence, workReceipts, workStopNext,
+  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workRetrySentence, workReceipts, workStopNext, draftCanMend,
   workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
   type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason, type WorkWriteSeen,
 } from '../../../shared/browser-frame-writes'
@@ -208,6 +208,8 @@ interface Entry {
   waits?: { since: number; until: number } | null
   /** The screen the operator last looked at when it stopped to ask (beside `next` only; memory only). */
   screen: BrowserStopScreen | null
+  /** A run of the member's own draft that stopped where the draft can be mended: the card offers the AI's fix. */
+  fixDraft?: { wrote: boolean } | null
   /** A write outside the run's promise the card asks about now (its line and items; the person's card only), or null. */
   ask?: { line: string; items: string[] } | null
   /** The card's ［書いてよい］／［書かない］, waited for by the writer (set while `ask` is up). */
@@ -349,9 +351,11 @@ const trailOf = (trails: readonly OperatorTrailRecorder[]) => {
  * A stopped preview's view: what it asks of the member first (`next`), the fixed reason once, the operator's trail folded
  * beside it.
  */
-const previewStoppedView = (host: string, end: WorkEnd, at: number, trail: BrowserTrailRun, next: BrowserStopNext | null, screen: BrowserStopScreen | null): BrowserInspectionView => ({
+const previewStoppedView = (host: string, end: WorkEnd, at: number, trail: BrowserTrailRun, next: BrowserStopNext | null, screen: BrowserStopScreen | null, fromDraft = false): BrowserInspectionView => ({
   card: workPreviewStoppedCard(end), readAt: new Date(at).toISOString(), siteLabel: host, ...(trailForCard([trail]) ? { trail: [trail] } : {}),
   ...(next ? { next, ...(screen ? { screen } : {}) } : {}),
+  // A draft's preview that stopped where the draft can be mended, asking nothing else: the AI's fix is one press.
+  ...(fromDraft && next === null && draftCanMend(end) ? { fixDraft: { wrote: false } } : {}),
 })
 
 /**
@@ -396,7 +400,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: v.value, needsConfirm: false, confirmed: false })),
       sentences: [...e.sentences], card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
       result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
-      ...(e.ask ? { ask: { line: e.ask.line, items: [...e.ask.items] } } : {}),
+      ...(e.ask ? { ask: { line: e.ask.line, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: { ...e.fixDraft } } : {}),
       ...(e.press ? { press: { seq: e.press.seq, line: e.press.line, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
     }
   }
@@ -981,7 +985,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         let asked = false
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const shot = previewed.kind === 'answer' ? stopScreen(previewed.screen) : null
-          keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot))
+          keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot, draft !== null))
           if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: follows, conversationId: input.conversationId, question: previewNext.question, trial, task: sameTask(input.task) })
           if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: follows, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: previewed.kind === 'answer' ? previewed.signInAt : null })
           input.onCard(previewRan.runId)
@@ -1316,6 +1320,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: follows, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: worked.kind === 'answer' ? worked.signInAt : null })
       // The screen it stopped on goes beside what the card asks (memory only, this member's card).
       e.screen = e.next && worked.kind === 'answer' ? stopScreen(worked.screen) : null
+      // A draft's run that stopped where the draft can be mended, asking nothing else: the AI's fix is one press on this card.
+      e.fixDraft = draft !== null && e.next === null && draftCanMend(end) ? { wrote: records.length > 0 } : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
       // an unknown one, else a refused one nobody found unchanged (agent-browser.md "Sent is not done").
       const doubt = records.find(r => r.outcome === 'unknown' && typeof r.write === 'number') ?? openRefusals(records).find(r => typeof r.write === 'number')
