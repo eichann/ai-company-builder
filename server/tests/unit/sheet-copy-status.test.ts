@@ -24,7 +24,7 @@ let everyone: boolean
 let n = 0
 // No call may leave for a status: every call of the cells fails the test.
 const noCalls = new Proxy({}, { get: (_t, name) => () => { throw new Error(`a status made a call: ${String(name)}`) } }) as SheetCells
-const service = () => createSheetCopyService({
+const deps = () => ({
   companyData: source,
   cells: noCalls,
   clock: { now: () => TS, nowMs: () => Date.parse(TS) },
@@ -34,10 +34,11 @@ const service = () => createSheetCopyService({
   sheetsFor: (_co, type) => (type === 'deal' ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF, words: DEF }] : []),
   everyoneReads: () => everyone,
   recordNow: () => (version === null ? null : { type: 'deal', title: '架空商事', version, fields: {} }),
-})
+}) as Parameters<typeof createSheetCopyService>[0]
+const service = () => createSheetCopyService(deps())
 const status = () => service().statusOf(CO, 'sales', 'rec-1')
 /** The sheets 「Nか所直しました」 names for the notice of `at` (services/sheet-copies.ts `writtenAt`). */
-const named = (at: number) => service().writtenAt(CO, 'sales', 'rec-1', at)
+const named = (at: number, fields: readonly string[] = ['amount']) => service().writtenAt(CO, 'sales', 'rec-1', at, fields)
 
 function approve() {
   expect(source.forCompany(CO).sheetCopies.insertDestination({
@@ -136,13 +137,42 @@ describe('which spreadsheets an AI change\'s notice names (「3か所直しま�
     expect(named(3)).toEqual([])
   })
 
-  it('a copy of an older version does not name the sheet for a newer change; this version or a later one does', () => {
+  it('only a copy of this very version names the sheet: not an older one, nor a later person\'s change', () => {
     approve()
     copied('applied', 2)
     expect(named(3)).toEqual([])
     copied('unchanged', 4)
+    expect(named(3)).toEqual([])
+    expect(named(4)).toEqual(['係数表'])
+    copied('applied', 3)
     expect(named(3)).toEqual(['係数表'])
-    expect(named(5)).toEqual([])
+  })
+
+  it('a change of a field the sheet does not carry names no sheet, even with a copy of that version that found the row right', () => {
+    approve()
+    copied('unchanged', 3)
+    expect(named(3, ['next_step'])).toEqual([])
+    expect(named(3, ['next_step', 'amount'])).toEqual(['係数表'])
+  })
+
+  it('a row emptied and later shown again does not count by the copy it held before', () => {
+    approve()
+    copied('applied', 3)
+    copied('applied', 3, 'cleared')
+    copied('applied', 4)
+    expect(named(3)).toEqual([])
+    expect(named(4)).toEqual(['係数表'])
+  })
+
+  it('one list asks whether every member reads the record once per record and version', () => {
+    approve()
+    copied('applied', 3)
+    let asked = 0
+    const s = createSheetCopyService({ ...deps(), everyoneReads: () => { asked++; return true } })
+    const memo = new Map<string, boolean>()
+    expect(s.writtenAt(CO, 'sales', 'rec-1', 3, ['amount'], memo)).toEqual(['係数表'])
+    expect(s.writtenAt(CO, 'sales', 'rec-1', 3, ['amount'], memo)).toEqual(['係数表'])
+    expect(asked).toBe(1)
   })
 
   it('nothing is named of a record not every member reads, or one removed', () => {
