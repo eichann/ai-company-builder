@@ -135,8 +135,8 @@ export function outsideRows(
 ): OutsideRow[] {
   return look.fields.map(({ field, heading }) => {
     const last = [...writes].reverse().find(w => w.recordId === imported.id && Object.prototype.hasOwnProperty.call(w.fields, field))
-    if (last) return { field, heading, value: outsideValue(def, field, last.fields[field], nameOf), wroteAt: last.at, waiting: false }
-    if (waiting.has(field)) return { field, heading, value: outsideValue(def, field, imported.fields?.[field], nameOf), wroteAt: null, waiting: true }
-    return { field, heading, value: outsideValue(def, field, imported.fields?.[field], nameOf), wroteAt: null, waiting: false }
+    // A later change asked for approval waits whether or not an earlier one was written: the window keeps what is outside now.
+    const value = outsideValue(def, field, last ? last.fields[field] : imported.fields?.[field], nameOf)
+    return { field, heading, value, wroteAt: last?.at ?? null, waiting: waiting.has(field) }
   })
 }

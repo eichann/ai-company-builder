@@ -82,4 +82,8 @@ test('marked only where the demo wrote outside (and wrote back); a type\'s actio
   const asked = await world.requestApproval(tamura, { kind: 'human' }, world.manifest.id, 'deal-000001', 'update_deal', { expectedVersion: version(), fields: { amount: 7 } })
   assert.ok(asked.ok, JSON.stringify(asked))
   assert.deepEqual(rows().find(x => x[0] === '金額'), ['金額', '1,200,000円', false, true])
+  // A field written outside, then a later change of it asked: what is outside now, marked, and that it waits.
+  const later = await world.requestApproval(tamura, { kind: 'human' }, world.manifest.id, 'deal-000001', 'update_deal', { expectedVersion: version(), fields: { next_step: 'あとで承認' } })
+  assert.ok(later.ok, JSON.stringify(later))
+  assert.deepEqual(rows().find(x => x[0] === '次のアクション'), ['次のアクション', 'ACB の中だけ', true, true])
 })
