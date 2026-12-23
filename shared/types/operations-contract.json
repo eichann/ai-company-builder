@@ -3915,6 +3915,39 @@
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
+    },
+    {
+      "name": "outside.page",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ url: string }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string" }
+        },
+        "required": ["url"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   ]
 }

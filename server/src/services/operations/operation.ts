@@ -77,6 +77,8 @@ export interface ReadTools {
   okNeeded(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<{ oks: Array<{ rule: string; label: string; say: string }>; more: boolean }>>
   /** The caller's own mails (drafts and sent) about a record of the scope, as a screen gets them; only to a plugin whose steps draft mail. */
   mails(recordId: string): Outcome<ScreenMails>
+  /** The outside service's own page of a record the caller reads now, built by the server from the record's link (never a screen's URL). */
+  page(recordId: string): Promise<Outcome<{ url: string }>>
   /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
   madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
   /**
