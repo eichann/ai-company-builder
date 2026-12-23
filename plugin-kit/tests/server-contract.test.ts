@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createOperationsDoor } from '../../server/src/services/operations'
 import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
+import { createTextSealer } from '../../server/src/adapters/sealed-text'
 import { createFakeBridge } from '../src/fake-bridge'
 import { packageFunctions, quickJsEngine } from '../src/compute-engine'
 import { loadPlugin } from '../src/load'
@@ -39,7 +40,8 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
     listed: async () => [{ id: m.id, version: m.version, fingerprint, use: 'current' }],
     listedNow: () => true,
     shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types, functions: FUNCTIONS } } : null) } as never,
-    records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), typeOf: (mem, t) => world.typeOf(mem, t) },
+    records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), changesAfter: (mem, t, after, want) => world.changesAfter(mem, t, after, want), typeOf: (mem, t) => world.typeOf(mem, t) },
+    cursors: createTextSealer('the-contract-test-secret-0123456789', 'changes.since cursor'),
     names: (mem, ids) => world.names(mem, ids),
     holdsRole: (companyId, pluginId, role, userId) => world.holdsRole(companyId, pluginId, role, userId),
     roleHolders: (_c, _p, role) => [...(world.data.roles?.[role] ?? [])],
@@ -348,6 +350,36 @@ test('bridge 3: a 業務の関数 answers as the server gate does, and not to a 
     const two = await make(undefined, 2, COMPUTE)('compute.run', COMPUTE_CALLS[0])
     assert.equal(two.ok ? null : two.body.code, 'PLUGIN_BRIDGE_REFUSED', make.name)
   }
+})
+
+test('bridge 4: changes.since starts, tells and refuses as the server gate does', async () => {
+  const real = realGate(undefined, 4)
+  const kit = kitGate(undefined, 4)
+  // Each side's cursor is its own (the server's sealed): the answers are compared without it.
+  const told = (r: Awaited<ReturnType<typeof real>>) => {
+    const x = shape(r)
+    return x.ok ? { ...x, value: { ...(x.value as object), cursor: typeof (x.value as { cursor?: unknown }).cursor } } : x
+  }
+  const cursorOf = (r: Awaited<ReturnType<typeof real>>) => (r.ok ? (r.value.value as { cursor: string }).cursor : '')
+  const realStart = await real('changes.since', { type: 'deal' })
+  const kitStart = await kit('changes.since', { type: 'deal' })
+  assert.deepEqual(told(kitStart), told(realStart))
+  for (const make of [real, kit]) {
+    const r = await make('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '変わったことを知らせる' } })
+    assert.ok(r.ok, JSON.stringify(r))
+  }
+  const realNext = await real('changes.since', { type: 'deal', cursor: cursorOf(realStart) })
+  const kitNext = await kit('changes.since', { type: 'deal', cursor: cursorOf(kitStart) })
+  assert.deepEqual(told(kitNext), told(realNext))
+  assert.deepEqual((realNext.ok && (realNext.value.value as { changed: Array<{ id: string }> }).changed.map(x => x.id)), ['deal-000001'])
+  const refusals: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+    [{ type: 'deal', cursor: '0' }, { type: 'deal', cursor: '0' }],
+    [{ type: 'customer', cursor: cursorOf(kitStart) }, { type: 'customer', cursor: cursorOf(realStart) }],
+    [{ type: 'meeting' }, { type: 'meeting' }],
+    [{ type: 'deal', extra: 1 }, { type: 'deal', extra: 1 }],
+  ]
+  for (const [k, r] of refusals) assert.deepEqual(shape(await kit('changes.since', k)), shape(await real('changes.since', r)), JSON.stringify(k))
+  assert.equal(shape(await real('changes.since', { type: 'deal', cursor: '0' })).ok, false)
 })
 
 test('the server shelf reads the kit sample as the kit does', async () => {

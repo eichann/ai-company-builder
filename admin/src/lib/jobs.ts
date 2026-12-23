@@ -1,5 +1,5 @@
 /**
- * 「定期の仕事」's form (jobs.md "The screens"): what the page lets an owner / admin choose, turned into a
+ * 「自動の仕事」's form (jobs.md "The screens"): what the page lets an owner / admin choose, turned into a
  * definition the shared parser (`parseJobDefinition`, the server's own) accepts — never a second copy of its
  * rules. Two kinds: the server's operation (a やること for the responsible person, placement `e`, no AI) and,
  * since B PR 5a-2, a PC job (placement `a`): a Skill as the procedure, a check before the AI (new files in a
@@ -521,7 +521,7 @@ function pinless(x: JobDefinition): string {
 /** What to tell the person about the parser's problem codes (never the value). */
 export function jobProblemText(problems: string[]): string {
   // A server that does not know this kind of job yet (the rollback floor answering schema 3).
-  if (problems.includes('schema.UNKNOWN')) return 'この種類の定期の仕事は、いまのサーバーではまだ作れません（サーバーの更新が必要です）。'
+  if (problems.includes('schema.UNKNOWN')) return 'この種類の自動の仕事は、いまのサーバーではまだ作れません（サーバーの更新が必要です）。'
   if (problems.includes('name.BAD')) return `名前を入れてください（${JOB_NAME_MAX}文字まで、改行なし）。`
   if (problems.includes('run.title.BAD')) return `作るやることの名前を入れてください（${JOB_TASK_TITLE_MAX}文字まで、改行なし）。`
   if (problems.includes('actingUser.BAD') || problems.includes('actingUser.NOT_MEMBER')) return '責任者を選んでください（この会社のメンバー）。'

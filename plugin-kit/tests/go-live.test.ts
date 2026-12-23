@@ -4,7 +4,8 @@
  * the setting, its level (deleting when a target deletes), the people, the PC and its Skill's approval with every target;
  * a connector's key goes through 「API キー」 first; every company step is an owner's or an admin's. When the steps say which
  * browser procedures they use (`browser_skills`), the Skills given are exactly those, each approval says its steps, and a
- * Skill name given twice is refused (the company could not tell them apart).
+ * Skill name given twice is refused (the company could not tell them apart). Last, the person who uses each real procedure
+ * asks for its 事前テスト (run up to its first write, nothing sent); a sample site's never.
  */
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
@@ -24,13 +25,18 @@ test('a real site: setting, level, people, PC and the Skill\'s approval, all an 
   assert.ok(r.ok)
   const lines = whats(r)
   assert.equal(lines.filter(l => /ringi\.acme-corp\.co\.jp/.test(l)).length, 1, lines.join('\n'))
-  assert.ok(lines.some(l => /^オーナーか管理者\|「ブラウザ操作」を「使う」に.*ringi\.acme-corp\.co\.jp：「消してよい」/.test(l)))
+  assert.ok(lines.some(l => /^オーナーか管理者\|「ブラウザ操作」を「使う」に.*ringi\.acme-corp\.co\.jp：段階は「消してよい」/.test(l)))
   assert.ok(lines.some(l => /^オーナーか管理者\|「ブラウザ操作を使える人」/.test(l)))
   assert.ok(lines.some(l => /^使う人\|.*PC/.test(l)))
+  // The login is the person's own and, outside the sandbox's 囲う, gone when the app closes: said before it surprises them.
+  assert.ok(lines.some(l => /^使う人\|.*PC.*［開いてログインする］.*ACB を閉じると切れます。会社の「AI の囲い」が「囲う」の設定なら残ります/.test(l)), lines.join('\n'))
   const approvals = r.items.filter(i => /Skill の承認/.test(i.what))
   assert.deepEqual(approvals.map(a => [a.who, a.details.length]), [['オーナーか管理者', 1], ['オーナーか管理者', 1]])
   assert.match(approvals[0].what, /Skill「ringi」/)
   assert.ok(lines.some(l => /^オーナーか管理者\|つなぎ先「crm-hub」.*「API キー」/.test(l)))
+  // The last check, after the approvals: the person who uses it runs each procedure up to its first write, nothing sent.
+  const trial = lines.findIndex(l => /^使う人\|承認のあと、相談の AI に「Skill「ringi」「credit」を事前テストして」.*サイトには何も送りません/.test(l))
+  assert.ok(trial > Math.max(...lines.map((l, i) => (/Skill の承認/.test(l) ? i : -1))), lines.join('\n'))
 })
 
 test('a sample site or connector is never offered for production: record or replace first', () => {
@@ -39,7 +45,7 @@ test('a sample site or connector is never offered for production: record or repl
   assert.ok(r.ok)
   const lines = whats(r)
   assert.equal(lines.some(l => /acb-twin/.test(l)), false)
-  assert.equal(lines.some(l => /Skill の承認/.test(l)), false)
+  assert.equal(lines.some(l => /Skill の承認|事前テスト/.test(l)), false)
   assert.ok(lines.some(l => /^FDE と業務を知っている人\|見本のサイト.*本物のサイトで1回記録/.test(l)))
   assert.ok(lines.some(l => /^FDE と業務を知っている人\|つなぎ先「sample-hub」はキットの見本/.test(l)))
   assert.equal(lines.some(l => /API キー/.test(l)), false)
@@ -52,10 +58,10 @@ test('a broken browser.yaml or a connector\'s own folder gives problems, no list
   assert.equal(skillNameOf('.claude/skills/ringi/browser.yaml'), 'ringi')
 })
 
-test('a deletion by a fixed method override needs 「消してよい」 too', () => {
+test('a deletion by a fixed method override needs the level 「消してよい」 too', () => {
   const r = goLiveList(REAL, [{ name: 'ringi', text: skill('ringi.acme-corp.co.jp', 'POST', '{ _method: DELETE }') }])
   assert.ok(r.ok, r.ok ? '' : r.problems.join())
-  assert.ok(whats(r).some(l => /ringi\.acme-corp\.co\.jp：「消してよい」/.test(l)))
+  assert.ok(whats(r).some(l => /ringi\.acme-corp\.co\.jp：段階は「消してよい」/.test(l)))
 })
 
 test('a step started by a time: an owner or an admin names who runs it, and that person accepts it (else it never runs)', () => {
@@ -63,10 +69,10 @@ test('a step started by a time: an owner or an admin names who runs it, and that
   const r = goLiveList(timed, [])
   assert.ok(r.ok, r.ok ? '' : r.problems.join())
   const lines = whats(r)
-  assert.ok(lines.some(l => /^オーナーか管理者\|「プラグイン」の.*時刻で動く手順「朝の確かめ」（毎日 08:00）を動かす人を1人選びます/.test(l)), lines.join('\n'))
-  assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「定期の仕事」で手順「朝の確かめ」を受け取ります/.test(l)))
+  assert.ok(lines.some(l => /^オーナーか管理者\|「プラグイン」の.*自動の仕事「朝の確かめ」（毎日 08:00）を動かす人を1人選びます/.test(l)), lines.join('\n'))
+  assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「自分の自動の仕事」で手順「朝の確かめ」を受け取ります/.test(l)))
   // A step started by a record's state needs neither.
-  assert.equal(whats(goLiveList(MANIFEST, [])).some(l => /定期の仕事|時刻で動く手順/.test(l)), false)
+  assert.equal(whats(goLiveList(MANIFEST, [])).some(l => /自動の仕事|自動の仕事/.test(l)), false)
 })
 
 test('browser_skills: the Skills given are exactly the ones the steps use; one name given twice is refused', () => {

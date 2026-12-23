@@ -12,8 +12,10 @@ import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { offeringOnly, shownRulesOnly } from '../../../shared/core/type-rules'
 import { shownUniqueOnly } from '../../../shared/core/type-create'
 import { newRecordId } from '../../../shared/core/records'
+import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
+import { storedWriteOutcome, unsettledWrite } from '../../../shared/core/send-outcome'
 import { sha256Hex } from '../../lib/content-hash'
-import type { LedgerEntry } from '../../../shared/core/record-ledger'
+import type { LedgerChange, LedgerEntry } from '../../../shared/core/record-ledger'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { Member } from '../access'
 import type { HeldInWrite } from '../../ports/transactions'
@@ -22,9 +24,52 @@ import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { createRunsTools, type RunsDeps } from './runs-tools'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
-import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type OutsideWriteAnswer, type OutsideWriteTools, type ReadTools, type ToolsOf } from './operation'
+import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type OutsideWriteAnswer, type OutsideWriteTools, type ReadTools, type RecordHistoryEntry, type RecordSheetStatus, type ToolsOf, type WriteResult } from './operation'
+import type { PluginOperationRow } from '../../ports/plugins'
+
+/** The field names an operation asked for (its stored JSON object); null when it does not read as one. */
+function namesOf(fields: string): string[] | null {
+  try {
+    const v: unknown = JSON.parse(fields)
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : null
+  } catch {
+    return null
+  }
+}
+
+/** One version of a record's 経緯 as a reader is shown it: its reason, its changes, the records it named as its source. */
+export interface ShownEntry { note: string; changes: LedgerChange[]; from: readonly string[] }
+
+/** How many of a record's writes a screen is told of (the newest it may see). */
+const HISTORY_SHOWN = 50
+
+/**
+ * Where one write stands, at the outside system and in ACB's record (a write goes outside first, then to ACB): the
+ * stored word read through the one reading of it (send-outcome.ts), never compared here.
+ */
+function resultsOf(o: PluginOperationRow): [WriteResult, WriteResult] {
+  const outside = storedWriteOutcome('plugin-write', o.state).state
+  if (outside === 'not-sent') return ['failed', 'skipped']
+  const open = unsettledWrite(o.state)
+  // Taken outside, ACB's record still behind: on its way, or not copied (a reason says why).
+  if (open === 'accepted') return ['done', o.reason !== null ? 'failed' : 'waiting']
+  const acb: WriteResult = open !== null ? 'waiting' : o.recordVersion !== null ? 'done' : 'unknown'
+  return [outside === 'sent' ? 'done' : 'unknown', acb]
+}
+import type { TextSealer } from '../../ports/sealed-text'
+
+/** About how many changed records one `changes.since` answer holds (a step of the read may add some more). */
+export const CHANGES_PAGE = 200
+/** The delivery number inside a cursor this server sealed (decimal digits). */
+const seqOf = (text: string | null): number | null => (text !== null && /^(0|[1-9]\d{0,14})$/.test(text) ? Number(text) : null)
 
 export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
+  /**
+   * Seals `changes.since`'s cursor (ports/sealed-text.ts): the ledger's numbers count every change of the company,
+   * the hidden ones too, so a screen never sees one nor makes one up; and a cursor given to one member, plugin and
+   * type does not open for another.
+   */
+  cursors: TextSealer
   /** The same list's answer for one version now, with no await (plugin-distribution.ts `listedNow`). */
   listedNow: (companyId: string, pluginId: string, version: string, fingerprint: string) => boolean
   records: {
@@ -34,6 +79,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
      * `detailNow`, second authorization review #3): a frame never gets what was read before a revocation.
      */
     get(member: Member, recordId: string): Outcome<RecordDetail>
+    /** Which records of a type the member reads changed after a delivery number (records.ts `changesAfter`). */
+    changesAfter(member: Member, type: string, afterSeq: number | null, want: number): Outcome<{ records: RecordSummary[]; cursor: number; more: boolean }>
     /** Every record of a query the member reads now, not a page, for a count or a sum (records.ts `queryAll`). */
     all(member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }>
     /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
@@ -55,6 +102,15 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   memberNow: (companyId: string, userId: string) => Member | null
   /** `held`: checked right before the action's write and kept right after it, in its own transaction (ports/transactions.ts). */
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<{ record: RecordSummary; entry: LedgerEntry | null }>>
+  /** A plugin's writes to the outside system on a record the member reads now, and the outside's name (plugin-operations.ts `operationsOn`). */
+  operationsOn(member: Member, pluginId: string, recordId: string): Outcome<{ operations: PluginOperationRow[]; outside: string }>
+  /**
+   * The record's 経緯 as the member is shown it now (record-engine/history.ts `history`: links, evidence and source values
+   * by their current read rules), by version; null: none.
+   */
+  shownEntries(member: Member, recordId: string): ReadonlyMap<number, ShownEntry> | null
+  /** The plugin's company spreadsheets the record is copied into, and whether its newest version is there (services/sheet-copies.ts `statusOf`). */
+  sheetStatus(companyId: string, pluginId: string, recordId: string): RecordSheetStatus[]
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** The core's typed operation, updates only (services/plugins/plugin-operations.ts `run` with `only: 'update'`). */
@@ -63,6 +119,10 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: Call; via: { plugin: string; version: string }; handed: (field: string) => boolean }): Promise<Outcome<OutsideWriteRun>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: ApprovalView }>>
+  /** Make (never run) an OK request for an action on a record (services/approvals.ts `requestAction`). */
+  requestActionApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string, action: string, body: unknown): Promise<Outcome<ApprovalRequested>>
+  /** What an action would write and the OKs it needs, nothing written (the engine's `planAct`). */
+  planAction(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<{ okNeeded: Array<{ rule: string; label: string; say: string }> }>>
   /** The requests of these operations of the plugin about one record that `member` may read now (services/approvals.ts `onRecord`; no await). */
   approvalsOn(member: Member, pluginId: string, operations: readonly string[], recordId: string): ApprovalOnRecord[]
 }
@@ -266,6 +326,91 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const { companyId, userId } = caller.member
       return ok({ roles: Object.keys(plugin.manifest.roles).filter(r => deps.holdsRole(companyId, plugin.id, r, userId)) })
     },
+    // The plugin's own writes on the record, as the core keeps them: only the handed fields (names, values before and
+    // after), a version the record's 経緯 hides from this reader left out, and a name only of someone who reads the record now.
+    history(recordId) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const id = detail.record.id
+      const on = deps.operationsOn(caller.member, plugin.id, id)
+      const shown = deps.shownEntries(caller.member, id)
+      if (!on.ok || shown === null) return refused()
+      const handed = fieldsOf(detail.record.type)
+      // A field's own value only (never a link, a place or the title line, which name other records, folders or members), handed.
+      const valueShown = (field: string) => /^[a-z][a-z0-9_]*$/.test(field) && isHanded(handed, field)
+      // Left out first, counted after: what this reader may not see never takes one of the places.
+      const kept = on.value.operations.flatMap(o => {
+        if (o.recordVersion !== null && !shown.has(o.recordVersion)) return []
+        const asked = namesOf(o.fields)
+        if (asked === null) return []
+        const fields = asked.filter(f => isHanded(handed, f))
+        return asked.length > 0 && fields.length === 0 ? [] : [{ o, fields }]
+      }).slice(0, HISTORY_SHOWN)
+      const readers = [...new Set(kept.map(k => k.o.actorId))].filter(userId => {
+        const as = deps.memberNow(caller.member.companyId, userId)
+        return as !== null && recordOf(id, as) !== null
+      })
+      const names = deps.names(caller.member, readers)
+      return ok({
+        entries: kept.map(({ o, fields }): RecordHistoryEntry => {
+          const [outside, acb] = resultsOf(o)
+          const entry = o.recordVersion !== null ? shown.get(o.recordVersion) ?? null : null
+          return {
+            id: o.id, at: o.createdAt, operation: o.operation, by: o.actorKind === 'ai' ? 'ai' : 'person',
+            byName: readers.includes(o.actorId) && Object.prototype.hasOwnProperty.call(names, o.actorId) ? names[o.actorId] : null,
+            fields,
+            // Of the handed fields only, both values as the 経緯 shows them to this reader.
+            changes: entry ? entry.changes.filter(c => valueShown(c.field)).map(c => ({ field: c.field, before: c.before, after: c.after })) : [],
+            // Free text may speak of any field it changed: only when every field it changed (or asked) is handed.
+            note: entry && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
+            // A source record only when this screen may open it too (its types, read now).
+            from: entry ? entry.from.filter(r => recordOf(r) !== null) : [],
+            targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
+            // Whether the caller may ask for it to be written back (the core's undo decides the rest): their own, or an admin's.
+            undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && (o.actorId === caller.member.userId || FULL_ACCESS_ROLES.has(caller.member.role)),
+          }
+        }),
+        // A record the caller reads now (checked above): its sheets' labels and where each copy stands, nothing else.
+        sheets: deps.sheetStatus(caller.member.companyId, plugin.id, id),
+      })
+    },
+    // What changed after the cursor, ids and versions only: the screen reads again what it needs (records.get). The
+    // cursor is the ledger's delivery number, given in the order changes are written: one written later is never
+    // numbered before one already told, whatever its time.
+    changes(body) {
+      if (!plugin.types.has(body.type)) return refused()
+      const context = `${caller.member.companyId}\n${plugin.id}\n${caller.member.userId}\n${body.type}`
+      const after = body.cursor === undefined ? null : seqOf(deps.cursors.open(body.cursor, context))
+      if (body.cursor !== undefined && after === null) return refused()
+      const r = deps.records.changesAfter(caller.member, body.type, after, CHANGES_PAGE)
+      if (!r.ok) return r
+      const cursor = deps.cursors.seal(String(r.value.cursor), context)
+      return ok({ changed: r.value.records.map(x => ({ id: x.id, type: x.type, version: x.version })), cursor, more: r.value.more })
+    },
+    // The OKs an action would need, from the type's rules as the write would meet them; only rules the screen may see.
+    async okNeeded(recordId, action, input) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const fields = fieldsOf(detail.record.type)
+      const args = input.args
+      if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args) || !Object.keys(args).every(f => isHanded(fields, f)))) return refused()
+      const plan = await deps.planAction(caller.member, caller.actor, detail.record.id, action, { expectedVersion: detail.record.version, args: args ?? {} })
+      const held = await stillNow(detail.record.id)
+      if (!held) return refused()
+      // Not a write it may make (its `who`, `via`, state), or nothing changes: the screen learns no rule from it.
+      if (!plan.ok) return plan.body.code === 'NOTHING_CHANGES' ? ok({ oks: [], more: false }) : refused()
+      const rules = deps.records.typeOf(held.member, detail.record.type)?.rules ?? {}
+      const shows = showsOf(detail.record.type)
+      const seen = (rule: string) => { const r = Object.prototype.hasOwnProperty.call(rules, rule) ? rules[rule] : undefined; return r !== undefined && (shows === null || [...r.when, ...r.need].every(c => shows(c.field))) }
+      const oks = plan.value.okNeeded.filter(o => seen(o.rule)).map(({ rule, label, say }) => ({ rule, label, say }))
+      return ok({ oks, more: oks.length < plan.value.okNeeded.length })
+    },
+    // Only a request the caller made from this plugin's screens, and only its state.
+    async approvalState(approvalId) {
+      const card = await deps.approvalCard(caller.member, approvalId)
+      if (!card.ok || !holdsNow(null) || card.value.approval.requestedBy !== caller.member.userId || card.value.approval.pluginId !== plugin.id) return refused()
+      return ok({ state: card.value.approval.state })
+    },
     // Only for a record of the screen's scope the caller reads now, and only what this plugin's own step made.
     madeFiles(recordId) {
       if (!recordOf(recordId)) return refused()
@@ -457,6 +602,31 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       if (plugin.narrowed) return ok({ ...made, approval: { id: made.approval.id } })
       return ok({ ...made, approval: card.value.approval })
     },
+    // An OK for an action on a record of the scope (its type's rule needs one): only arguments the screen is handed.
+    async requestAction(recordId, action, input) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const fields = fieldsOf(detail.record.type)
+      const args = (input as { args?: unknown }).args
+      if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args) || !Object.keys(args).every(f => isHanded(fields, f)))) return refused()
+      const r = await deps.requestActionApproval(caller.member, caller.actor, plugin.id, detail.record.id, action, input)
+      if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
+      return asCard(r, detail.record.id)
+    },
+  }
+  // An OK request answers as `request` does: the card built again for the person as they are now, or only its id.
+  async function asCard(r: Outcome<ApprovalRequested>, target: string): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>> {
+    const held = await stillNow(target)
+    if (!held) return refused()
+    if (!r.ok) {
+      const about = recordOf(target, held.member)?.record.type ?? null
+      const shows = about !== null ? showsOf(about) : () => false
+      return { ...r, body: shownUniqueOnly(shownRulesOnly(r.body, about !== null ? deps.records.typeOf(held.member, about)?.rules : undefined, shows), shows) }
+    }
+    const card = await deps.approvalCard(held.member, r.value.approval.id)
+    if (!card.ok || !holdsNow(target, held.member.role)) return refused()
+    if (plugin.narrowed) return ok({ ...r.value, approval: { id: r.value.approval.id } })
+    return ok({ ...r.value, approval: card.value.approval })
   }
   /** A write's answer, after its await and `stillNow`: only the id, the state and the version (or the refusal as the screen may read it). */
   const answered = (recordId: string, r: Outcome<OutsideWriteRun>): Outcome<OutsideWriteAnswer> => {

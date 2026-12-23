@@ -35,6 +35,7 @@
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit build-ui <version folder>                  screens written in ui-src/<version folder>/<entry>/page.tsx built into ui/
+ *   acb-kit beside <demo.html> <model.html> [--out dir]   two demos pictured step by step side by side (judges nothing)
  *   acb-kit browser replica|try <site folder> [--skill f] [--values f] [--out d] [--words-ok] [--press]
  *                                                    the site sample (見本の画面) of a browser step and one run against it
  *                                                    with the core's rules, nothing sent outside (src/browser/)
@@ -42,6 +43,8 @@
  *                                                    every key that may be written, read from the checks (src/reference.ts)
  *   acb-kit go-live <version folder> [browser.yaml...]  what is done, and by whom, before the plugin is used for real
  *                                                    (src/go-live.ts; a list only)
+ *   acb-kit ui add <version folder> <part...>         copy a shadcn part the kit has on ACB's tokens (tabs, dialog, popover,
+ *                                                    command, calendar) into ui-src/<version>/ui/; the copy is yours (src/ui-build.ts)
  *   acb-kit sync-parts <version folder> [part...] [--replace part] [--rest]
  *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
  *                                                    a part you changed is never written over unless named (src/parts.ts)
@@ -57,6 +60,7 @@ import { checkFolder, type Finding } from './checker'
 import { goLiveCommand } from './go-live'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
+import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
 import { partNames, syncParts } from './parts'
 import { loadPlugin } from './load'
@@ -243,7 +247,7 @@ async function main(): Promise<number> {
       const loaded = loadPlugin(pos[0], data)
       console.log(renderPreview(loaded.world))
       if (!flags.serve) return 0
-      const s = await startPreviewServer(loaded, { port: typeof flags.port === 'string' ? Number(flags.port) : 4590 })
+      const s = await startPreviewServer(loaded, { port: typeof flags.port === 'string' ? Number(flags.port) : 4590, runs: demoRunsFor(pos[0], loaded) })
       console.log(`\n画面の下見: ${s.url}/  （止めるときは Ctrl+C）`)
       await new Promise<void>(resolve => process.once('SIGINT', () => resolve()))
       await s.close()
@@ -310,6 +314,25 @@ async function main(): Promise<number> {
         throw err
       }
       console.log(`デモを書き出しました: ${out}\nブラウザで開くだけで動きます（どこにもつながりません）。台本: ${script}`)
+      return 0
+    }
+    case 'ui': {
+      const { addParts, CATALOG } = await import('./ui-build')
+      if (pos[0] !== 'add' || !pos[1]) { console.error(`使い方: acb-kit ui add <版のフォルダ> <部品（${Object.keys(CATALOG).join(' / ')}）…>`); return 2 }
+      const r = addParts(pos[1], pos.slice(2))
+      if (r.problems.length) { for (const p of r.problems) console.error(`・ ${p.message}`); return 1 }
+      console.log(r.written.length ? `写しました（ここからはあなたの物です。自由に直せます）: ${r.written.join('・')}` : 'どれも、もう写してあります（写した物は上書きしません）')
+      return 0
+    }
+    case 'beside': {
+      if (!pos[0] || !pos[1]) { console.error('使い方: acb-kit beside <新しいデモ.html> <見本のデモ.html> [--out 写真のフォルダ]'); return 2 }
+      for (const f of pos.slice(0, 2)) if (!existsSync(f)) { console.error(`デモのファイル「${f}」がありません`); return 2 }
+      const out = typeof flags.out === 'string' ? flags.out : '.acb-kit/beside'
+      try {
+        const r = await (await import('./demo/beside')).besideDemos(pos[0], pos[1], out)
+        console.log(`手順ごとに並べた写真を ${r.rows.length} 段残しました: ${r.index}\n良し悪しは判定していません。見劣りする所を目で挙げて、直してから人に見せてください`)
+        if (r.problems.length) { console.error(r.problems.join('\n')); return 1 }
+      } catch (err) { console.error((err as Error).message); return 1 }
       return 0
     }
     case 'build-ui': {
@@ -458,7 +481,7 @@ async function main(): Promise<number> {
     case 'browser':
       return browserCommand(pos, flags)
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | build-ui | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }

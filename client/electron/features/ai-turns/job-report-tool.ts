@@ -9,27 +9,35 @@ import { JOB_STEP_NOTE_MAX } from '../../../../shared/core/cloud-continue'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 
-export function createJobReportTools(report: (result: unknown) => Promise<string | null>): ExtraRecordTools {
+/** A job run's report (job-runs.ts `reporter`): `makesTask` false for a timed plugin step's run (it ends the occurrence only). */
+export type JobReport = ((result: unknown) => Promise<string | null>) & { makesTask?: boolean }
+
+export function createJobReportTools(report: JobReport): ExtraRecordTools {
+  // A timed plugin step's run (schema 7) makes no やること: its title only names what it did (never 「作りました」 for one).
+  const makesTask = report.makesTask !== false
   const spec: RecordToolDescriptor = {
     name: JOB_REPORT_TOOL, readOnly: false,
     display: recordToolDisplay(JOB_REPORT_TOOL),
     schema: z.object({
-      title: z.string().min(1).max(JOB_TASK_TITLE_MAX).describe(`私へのやることの名前（1行、${JOB_TASK_TITLE_MAX}文字まで）`),
+      title: z.string().min(1).max(JOB_TASK_TITLE_MAX).describe(makesTask ? `私へのやることの名前（1行、${JOB_TASK_TITLE_MAX}文字まで）` : `したことの短い名前（1行、${JOB_TASK_TITLE_MAX}文字まで）`),
       summary: z.string().max(JOB_TASK_SUMMARY_MAX).optional().describe(`作ったもの・確かめてほしいことの短い説明（${JOB_TASK_SUMMARY_MAX}文字まで）`),
     }).strict(),
-    description: '定期の仕事の最後に1回だけ呼ぶ：私へのやることの名前と説明を渡す（やることはアプリが作る。自分で records_create はしない）。\n' +
-      'Call once at the end of a scheduled job: the title (and a short summary) of the one task the app makes for the member.',
+    description: makesTask
+      ? '自動の仕事の最後に1回だけ呼ぶ：私へのやることの名前と説明を渡す（やることはアプリが作る。自分で records_create はしない）。\n' +
+        'Call once at the end of a scheduled job: the title (and a short summary) of the one task the app makes for the member.'
+      : '自動の仕事（業務プラグインの手順）の最後に1回だけ呼ぶ：したことの短い名前と説明を渡して、この回を終える（やることは作られない）。\n' +
+        'Call once at the end of a scheduled plugin step: a short title (and summary) of what it did; this ends the run (no task is made).',
   }
   return {
     specs: [spec],
-    instructions: `定期の仕事は、最後に ${JOB_REPORT_TOOL} でやることの名前を渡して終える。`,
+    instructions: makesTask ? `自動の仕事は、最後に ${JOB_REPORT_TOOL} でやることの名前を渡して終える。` : `自動の仕事は、最後に ${JOB_REPORT_TOOL} でしたことを渡して終える。`,
     async execute(name, input) {
       if (name !== spec.name) return JSON.stringify({ error: 'この道具はありません。' })
       const parsed = spec.schema.safeParse(input ?? {})
       if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。' })
       // The run is finished here: the answer is the server's (made, or refused — the AI must not claim it then).
       const refused = await report({ title: parsed.data.title, summary: parsed.data.summary ?? null })
-      return JSON.stringify(refused ? { error: refused } : { ok: true, note: 'やることを作りました。これで終えてください。' })
+      return JSON.stringify(refused ? { error: refused } : { ok: true, note: makesTask ? 'やることを作りました。これで終えてください。' : 'この回を終えました。これで終えてください。' })
     },
   }
 }

@@ -117,7 +117,7 @@ export function isForbidden(err: unknown): boolean {
 
 /**
  * The job codes whose `error` the server writes as one fixed Japanese sentence for the person (`server/src/services/jobs.ts`,
- * `job-retry.ts`: never a name, a place or a value) — shown as is by 「定期の仕事」 (stage 4b-3: before, a refusal such as
+ * `job-retry.ts`: never a name, a place or a value) — shown as is by 「自動の仕事」 (stage 4b-3: before, a refusal such as
  * 「画面に出ていた内容と違います…」 read as the generic 「ほかの変更と競合しました」).
  */
 const JOB_SENTENCE_CODES: ReadonlySet<string> = new Set([
@@ -138,7 +138,7 @@ const JOB_SENTENCE_CODES: ReadonlySet<string> = new Set([
 export const JOB_REFUSED_GENERAL = 'できませんでした。ページを再読み込みしてから、もう一度ためしてください。'
 
 /**
- * A refused job request in plain Japanese (「定期の仕事」, jobs.md "The screens"): a definition the server refused by its
+ * A refused job request in plain Japanese (「自動の仕事」, jobs.md "The screens"): a definition the server refused by its
  * problem codes (`jobProblemText`, the form's own words — never a value); a job code with the server's fixed sentence as
  * the server wrote it; a 「もう一度」 refusal by its code (`jobRetryBlockText`); anything else as `describeError`, except
  * that its fallback for an unhandled 4xx (「操作できませんでした（<the server's text>）」) becomes `JOB_REFUSED_GENERAL` —

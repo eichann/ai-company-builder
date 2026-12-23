@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  ACTION_ACTORS, ACTION_VIA, BRIDGE_LOCAL_OPS, FIELD_KINDS, PLUGIN_BRIDGE_OPS, PLUGIN_STEP_TOOLS, bridgeArgKeys, bridgeVersionOf, interfaceDef, interfaceNames, parsePluginManifest, validateTypeDefinition,
+  RUN_OPS, ACTION_ACTORS, ACTION_VIA, BRIDGE_LOCAL_OPS, FIELD_KINDS, PLUGIN_BRIDGE_OPS, PLUGIN_STEP_TOOLS, bridgeArgKeys, bridgeVersionOf, interfaceDef, interfaceNames, parsePluginManifest, validateTypeDefinition,
 } from './contract'
 import { EXPECT_KEYS, STEP_ACTIONS, STEP_KEYS, parseCase } from './real/cases'
 import { FIELD_KIND_MEANINGS, REFERENCE_MEANINGS, SAMPLE_MEANINGS, STEP_TOOL_MEANINGS, VIA_MEANINGS, WHO_MEANINGS, type PlaceId } from './reference-meanings'
@@ -244,6 +244,9 @@ export const caseExpects = (): Array<{ key: string; means: string }> => {
 
 const row = (name: string, text: string, rule: string | null = null) => `  ${name}: ${text}${rule ? `\n      書き方: ${rule}` : ''}`
 
+/** A run op's one line (the contract's own `about`). */
+const RUN_OPS_ABOUT = (op: string): string => (Object.prototype.hasOwnProperty.call(RUN_OPS, op) ? RUN_OPS[op as keyof typeof RUN_OPS].about : '')
+
 /** The parts of the list, by the word given to `acb-kit reference <part>`. */
 export const PARTS = { plugin: 'plugin.yaml', type: '型（types/<型>.md）', case: '受け入れのケース', screen: '画面から呼べる操作（橋）', step: '手順の AI の道具', sample: '見本の会社（<id>.sample.json）', blocks: '画面の部品と意味の塊（build-ui で組み立てる画面）' } as const
 export type Part = keyof typeof PARTS
@@ -269,9 +272,10 @@ export function renderReference(part: Part): string {
       ['■ steps[].expect', ...caseExpects().map(e => row(e.key, e.means))].join('\n'),
     ].join('\n\n')
     case 'screen': return [
-      head, '使い方と答えの形は plugin-kit/README.md',
-      ...PLUGIN_BRIDGE_OPS.map(op => { const { keys, required } = bridgeArgKeys(op); return row(`${op}（ui.bridge: ${bridgeVersionOf(op)} から）`, `${keys.map(k => (required.includes(k) ? k : `${k}?`)).join('、') || 'なし'}`) }),
-      ...BRIDGE_LOCAL_OPS.map(op => row(op, 'アプリの画面で開く（サーバーには行かない）')),
+      head, '使い方と答えの形は plugin-kit/README.md。ここに無い操作は、check でも、下見とデモでも断られます（無い操作が要る時は、本体への提案を書きます）',
+      ['■ サーバーの操作（口の約束で、画面から呼べる物）', ...PLUGIN_BRIDGE_OPS.map(op => { const { keys, required } = bridgeArgKeys(op); return row(`${op}（ui.bridge: ${bridgeVersionOf(op)} から）`, `${keys.map(k => (required.includes(k) ? k : `${k}?`)).join('、') || 'なし'}`) })].join('\n'),
+      ['■ アプリの操作（サーバーには行かない）', ...BRIDGE_LOCAL_OPS.map(op => row(op, op === 'ui.open' ? 'アプリの画面で開く' : RUN_OPS_ABOUT(op)))].join('\n'),
+      ['■ 回の操作（AI の実行と横の相談。アプリ・サーバーにまだ無い物は、下見とデモでだけ動きます）', ...Object.keys(RUN_OPS).filter(op => !(BRIDGE_LOCAL_OPS as readonly string[]).includes(op)).map(op => row(op, RUN_OPS_ABOUT(op)))].join('\n'),
     ].join('\n\n')
     case 'step': return [
       head, 'plugin.yaml の steps.<手順>.tools に書く名前と、手順の AI が本当に持つ道具',

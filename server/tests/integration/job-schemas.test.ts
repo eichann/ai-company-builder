@@ -1,6 +1,6 @@
 /**
  * Shapes this build does not know (jobs.md "Shapes this build does not know", stage 4-0 of event-triggered jobs;
- * owner memo 「出来事で動く定期の仕事」 §3-11, §10-7, §11). Event-triggered jobs (4a) store `schema: 2`, which this build knows; the tests stand in a later `schema: 8` for what a newer build may store (since stage 4b-1 this build knows schema 3, schema 4 — a member's proposal — since PR A of member proposals, schema 5 — the set watch — since 4b-4 PR1, and schema 6 — a cloud job — since クラウド実行 Level 1, schema 7 — a plugin step started by `when:` — since its first PR). A stored
+ * owner memo 「出来事で動く自動の仕事」 §3-11, §10-7, §11). Event-triggered jobs (4a) store `schema: 2`, which this build knows; the tests stand in a later `schema: 8` for what a newer build may store (since stage 4b-1 this build knows schema 3, schema 4 — a member's proposal — since PR A of member proposals, schema 5 — the set watch — since 4b-4 PR1, and schema 6 — a cloud job — since クラウド実行 Level 1, schema 7 — a plugin step started by `when:` — since its first PR). A stored
  * version this build cannot read (fail closed), or an admin tab or an app from before that stays open: none of them may run,
  * retry, claim, approve, accept or edit what it does not understand, and none may crash on it.
  *

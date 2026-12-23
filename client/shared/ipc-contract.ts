@@ -109,12 +109,14 @@ import type { BrowserActionResult, BrowserSitesResult } from './browser-operatio
 import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, BrowserPlanListResult, BrowserPlanRunAnswer } from './browser-plans'
 import type { BrowserInspectionGetResult } from './browser-inspection'
 import type { BrowserWriteGetResult } from './browser-line-writes'
+import type { BrowserWaitingListResult } from './browser-waiting-cards'
 import type { BrowserPcResult } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
 import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
 import type { StepDeliverablesView } from './step-deliverables'
+import type { ParagraphRewriteOutcome } from './paragraph-proposals'
 // lane C ▲
 
 // ---------------------------------------------------------------------------
@@ -658,7 +660,7 @@ export interface IpcInvokeChannels {
   'absences:get': { args: [companyId: string]; result: AbsencesResult }
   'absences:add': { args: [companyId: string, input: AbsenceAddInput]; result: AbsenceAddResult }
   'absences:remove': { args: [companyId: string, absenceId: string]; result: AbsenceRemoveResult }
-  // Settings → 「定期の仕事」: the scheduled jobs the member is responsible for, with their session (jobs.md).
+  // Settings → 「自動の仕事」: the scheduled jobs the member is responsible for, with their session (jobs.md).
   /** The member's jobs: what waits for their 「受け取る」 and whether they run it. */
   'jobs:mine': { args: [companyId: string]; result: MyJobsResult }
   /** The member's scheduled jobs' occurrences this app can run now (B PR 5a-2, jobs.md); main remembers them for the claim. Main window only. */
@@ -683,7 +685,7 @@ export interface IpcInvokeChannels {
   /** 「後始末」: whether its run's outside operation was made (never starts it again). */
   'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string]; result: JobActionResult }
   'jobs:feedback': { args: [companyId: string, occurrenceId: string, kind: string]; result: JobFeedbackResult }
-  // Member proposals (jobs.md "Member proposals" "The app (PR C)"): the chat card and 「定期の仕事」, with the member's session only.
+  // Member proposals (jobs.md "Member proposals" "The app (PR C)"): the chat card and 「自動の仕事」, with the member's session only.
   /** The candidate the card shows (and its proposal once submitted); null: gone or withheld. */
   'jobProposals:candidate': { args: [companyId: string, candidateId: string]; result: JobCandidateResult }
   /** 「これで管理者に出す」: the member's own press, with the candidate and the fingerprint shown. No AI path reaches it. */
@@ -708,7 +710,7 @@ export interface IpcInvokeChannels {
   'works:act': { args: [companyId: string, workId: string, act: WorkAct, version: number]; result: WorkCreateResult }
   /** Makes the one 任せた仕事 from the card as shown and the place chosen (`POST /me/works`, handed over at once). */
   'works:create': { args: [companyId: string, input: unknown]; result: WorkCreateResult }
-  // 「AI から定期の仕事を提案してもらう」 (jobs.md "Asking after repeats (PR D)"): this PC's own setting per member and company.
+  // 「AI から自動の仕事を提案してもらう」 (jobs.md "Asking after repeats (PR D)"): this PC's own setting per member and company.
   /** Whether the AI may ask once, after the same Skill was used on 3 days, to make it a time job. */
   'jobRepeatAsks:get': { args: [companyId: string]; result: JobRepeatAskSetting }
   /** Turn it on / off (off: nothing is counted or asked). */
@@ -1131,7 +1133,7 @@ export interface IpcInvokeChannels {
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
   'browser:sites': { args: [companyId: string]; result: BrowserSitesResult }
-  /** 「開いてログイン」: the site's window, only for a site of the current policy (main window only). */
+  /** 「開いてログインする」: the site's window, only for a site of the current policy (main window only). */
   'browser:open': { args: [companyId: string, host: string]; result: BrowserActionResult }
   /** 「ログインを消す」: the site's window closes and its login is cleared (main window only). */
   'browser:clearLogin': { args: [companyId: string, host: string]; result: BrowserActionResult }
@@ -1155,8 +1157,10 @@ export interface IpcInvokeChannels {
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
   'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
   'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
+  /** The member's 「ブラウザ操作」 cards that wait for them now (受け箱, a business plugin's screen); the main window only. */
+  'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
-  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
+  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned']; result: { ok: true } | { ok: false; message: string } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
   'browserDevice:get': { args: [companyId: string]; result: BrowserPcResult }
   /** 「この PC を登録する」: main makes the key (OS keychain) and registers it; answers the new state only. */
@@ -1187,6 +1191,9 @@ export interface IpcInvokeChannels {
   'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
   /** What a step made for a record (its やること's 確かめる点, files, mail draft) for the record's card. */
   'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+  /** 「段落の書き換え案」's ［この段落を書き換える］ / ［元に戻す］: the card's id only (main holds what it stands for). */
+  'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
+  'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
   // lane C ▲
 }
 
@@ -1267,6 +1274,8 @@ export interface IpcEventChannels {
   // lane C ▼
   /** The member's 「ブラウザ操作」 sites of a company may have changed: ask `browser:sites` again. */
   'browser:changed': [change: { companyId: string }]
+  /** A 「ブラウザ操作」 card of the company began or stopped waiting for the member (`browserLines:waiting` lists them). */
+  'browserLines:waitingChanged': [change: { companyId: string }]
   // lane C ▲
 }
 
@@ -1771,6 +1780,8 @@ export interface ElectronAPI {
   cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
   allowBrowserWrite: Invoke<'browserLines:allowWrite'>
   pressBrowserWrite: Invoke<'browserLines:pressWrite'>
+  listWaitingBrowserCards: Invoke<'browserLines:waiting'>
+  onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>
   decideBrowserStop: Invoke<'browserLines:decide'>
   getBrowserPc: Invoke<'browserDevice:get'>
   registerBrowserPc: Invoke<'browserDevice:register'>
@@ -1785,6 +1796,8 @@ export interface ElectronAPI {
   listPersonSteps: Invoke<'pluginSteps:onRecord'>
   startPersonStep: Invoke<'pluginSteps:start'>
   readStepDeliverables: Invoke<'pluginSteps:deliverables'>
+  rewriteParagraph: Invoke<'documents:rewriteParagraph'>
+  undoParagraph: Invoke<'documents:undoParagraph'>
   readStepContinuation: Invoke<'pluginSteps:continuation'>
   continueStep: Invoke<'pluginSteps:continue'>
   // lane C ▲

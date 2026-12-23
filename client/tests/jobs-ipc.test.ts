@@ -21,7 +21,7 @@ const def = (actingUser: string) => ({
 const view = (id: string, you: { named: boolean; controls: boolean; mustAccept: boolean }, hidden = false) => ({
   id, name: `${id}（最新の版）`, state: 'active', actingUserId: 'x', latestVersion: 1, approvedVersion: 1, accepted: !you.mustAccept, pausedReason: null,
   waiting: you.mustAccept ? 'NOT_ACCEPTED' : null, trigger: def('me').trigger, placement: 'e', nextSlot: '2026-11-12T09:00',
-  approved: { responsibleUserId: 'me', name: hidden ? '定期の仕事' : `${id}（承認された版）` }, you,
+  approved: { responsibleUserId: 'me', name: hidden ? '自動の仕事' : `${id}（承認された版）` }, you,
   versions: [{ version: 1, fingerprint: hidden ? null : FP, consentFingerprint: hidden ? null : FP, definition: hidden ? null : def('me') }],
 })
 const NOT_MINE = { named: false, controls: false, mustAccept: false }
@@ -62,8 +62,8 @@ test('a job whose approved definition is hidden from the member still waits for 
   const r = await jobs.mine('c1')
   assert.ok(r.success)
   assert.equal(r.jobs.length, 1)
-  assert.deepEqual(r.jobs[0].toAccept, { version: 1, fingerprint: null, definition: null, why: 'accept' })
-  assert.equal(r.jobs[0].name, '定期の仕事')
+  assert.deepEqual(r.jobs[0].toAccept, { version: 1, fingerprint: null, definition: null, why: 'accept', needsUpdate: false })
+  assert.equal(r.jobs[0].name, '自動の仕事')
   assert.equal(r.jobs[0].controls, true)
 })
 
@@ -128,7 +128,7 @@ test('a chosen place no longer usable asks the member to choose again; a usable 
   assert.deepEqual(r.jobs[1].deliverTo, { label: 'Google Drive のフォルダ', chosen: true, usable: true, name: '報告書', expiresAt: '2027-02-09T00:00:00.000Z' })
 })
 
-test('a job\'s notice opens 「定期の仕事」 only for the acceptance ask; an occurrence notice (also to the creator) opens nothing', () => {
+test('a job\'s notice opens 「自動の仕事」 only for the acceptance ask; an occurrence notice (also to the creator) opens nothing', () => {
   assert.equal(jobNoticeTarget('job_accept_needed'), 'jobs')
   for (const kind of ['job_expired', 'job_skipped', 'job_failed', 'job_paused', 'company_restored', 'push_refused']) assert.equal(jobNoticeTarget(kind), 'none')
   assert.equal(jobNoticeTarget('morning_summary'), null)
@@ -177,7 +177,7 @@ test('every job call says which definition shapes this app shows (1, 2, 3 since 
   const jobs = createJobsApi({ baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, log: { warn() {} } })
   await jobs.mine('c1')
   await jobs.pause('c1', J1)
-  assert.ok(headers.length === 2 && headers.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6'))
+  assert.ok(headers.length === 2 && headers.every(h => h['X-ACB-Job-Schemas'] === '1,2,3,4,5,6,7'))
   // The app's 受け取る is always a press of its own (owner decision 2026-11-18): said on every job call, so the server
   // never takes it for an approval's (it refuses the approver's acceptance without it).
   assert.ok(headers.every(h => h['X-ACB-Job-Accept'] === 'separate'))
@@ -243,4 +243,16 @@ test('「もう一度」 and 「後始末」 go to the occurrence\'s own route; 
   }
   assert.equal((await jobs.retryOccurrence('c1', J1, 'occ.../x')).success, false)
   assert.equal(calls.length, 3)
+})
+
+test('a version this app cannot read says ACB を新しく, never that a place is hidden (UX check 12-23 ★4)', async () => {
+  // The server's word (`needsUpdate`, the definition left out), and a shape the server sent anyway (schema 99).
+  const told = view(J1, WAITS, true)
+  told.versions = [{ ...told.versions[0], needsUpdate: true } as typeof told.versions[0]]
+  const sent = view(J2, WAITS)
+  sent.versions = [{ ...sent.versions[0], definition: { ...def('me'), schema: 99 } }]
+  const { jobs } = api([told, sent])
+  const r = await jobs.mine('c1')
+  assert.ok(r.success)
+  assert.deepEqual(r.jobs.map(j => [j.toAccept?.definition ?? null, j.toAccept?.needsUpdate]), [[null, true], [null, true]])
 })

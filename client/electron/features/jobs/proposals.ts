@@ -1,4 +1,4 @@
-// Member proposals of a time job (jobs.md "Member proposals" "The app (PR C)"): the chat card and 「定期の仕事」 read and act
+// Member proposals of a time job (jobs.md "Member proposals" "The app (PR C)"): the chat card and 「自動の仕事」 read and act
 // with the member's **session** — never the AI's record token, and no chat-server route or AI tool reaches these handlers:
 // the submit is the member's own press on the card (the renderer's IPC), as the approval card's 「承認」 is.
 //   jobProposals:candidate  the candidate the card shows (`GET /me/job-candidates/:id`), and its proposal once submitted
