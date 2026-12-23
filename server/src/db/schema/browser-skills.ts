@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3'
 /**
  * 「Skill の承認」 (agent-browser.md "A Skill's browser declaration and its approval", redesign step ⑥; owner decisions
  * 2026-11-25): which version of a company Skill's `browser.yaml` an owner / admin approved. **A new table only.**
@@ -7,9 +8,10 @@
  *   names: approving another version supersedes it, and a declaration put back to an older text needs approving again.
  * - `how`: `approved` (pressed on the admin page) or `edited` (an owner / admin changed the declaration: that counts as
  *   approving it, and who did is kept in `approved_by`).
- * - `files_seen`: the Skill's whole-folder fingerprint the approver saw, or the one a run's card was last shown for; a
- *   Skill whose files moved since shows the card once (step ⑤ marks it seen). Owners / admins are told 「手順が直りました」
- *   once per folder version by the notice's own dedupe key (no column here).
+ * - `files_seen`: the Skill's whole-folder fingerprint the approver saw, or the one the first run's card was shown for (null:
+ *   approved without a run shown yet — that first run shows the card). What the approval itself saw is `approved_files`
+ *   (`migrateBrowserSkillTextVersions`); owners / admins are told 「手順が直りました」 once per folder version by the
+ *   notice's own dedupe key, and a text change adds a card only as services/browser-skills.ts says (owner decision 2026-12-23).
  * - Who, what and when are fixed once written (trigger); revoking sets `revoked_at` / `revoked_by` once.
  *
  * `browser_flow_approvals` (design 12-23 §3-2, B2a): which version of a browser **flow** (`flow.yaml`, shared/core/browser-flow.ts)
@@ -65,3 +67,67 @@ export const browserSkillSchema = `
       SELECT RAISE(ABORT, 'a flow approval is fixed once written (approve again instead)');
     END;
 `
+
+/**
+ * Who changed a Skill's steps, and what each member has seen (owner decision 2026-12-23, review of #1653). Additive:
+ *
+ * - `browser_skill_approvals.approved_files`: the folder's fingerprint at the approval itself (the approver's page, an owner
+ *   / admin's own change, a request approved), apart from `files_seen` (which a run's card moves). Null on rows made before
+ *   it (then `files_seen` stands in). Fixed once written, by a trigger of its own.
+ * - `browser_skill_text_editors`: per Skill path and folder version, who landed it (the pusher or publisher), whether they
+ *   were an owner / admin at that time, and whose text the version holds (`text_of`, carried from the version before it:
+ *   `admins`, `user:<id>` or `mixed`). The first landing of a version is kept; never changed.
+ * - `browser_skill_text_seen`: per Skill path, folder version and member, that the member pressed the run's card for that
+ *   version — once per member, never for the company (one person's press does not speak for the others). Never changed.
+ * - `browser_skill_approval_steps`: the step files as the approval saw them (JSON, the step files' shapes), for the admin
+ *   page to set beside today's text. Kept from now on; never changed.
+ *
+ * No delete trigger on the new tables: the company's own delete cascades through them. Idempotent.
+ */
+export function migrateBrowserSkillTextVersions(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(browser_skill_approvals)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('approved_files')) conn.exec('ALTER TABLE browser_skill_approvals ADD COLUMN approved_files TEXT')
+  conn.exec(`
+    CREATE TRIGGER IF NOT EXISTS browser_skill_approvals_fixed_files BEFORE UPDATE ON browser_skill_approvals
+      WHEN NEW.approved_files IS NOT OLD.approved_files
+    BEGIN
+      SELECT RAISE(ABORT, 'an approval''s files at approval never change');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_skill_text_editors (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      skill_path TEXT NOT NULL,
+      files TEXT NOT NULL,
+      edited_by TEXT NOT NULL,
+      by_admin INTEGER NOT NULL CHECK (by_admin IN (0, 1)),
+      edited_at TEXT NOT NULL,
+      text_of TEXT NOT NULL CHECK (text_of IN ('admins', 'mixed') OR (text_of GLOB 'user:?*')),
+      PRIMARY KEY (company_id, skill_path, files)
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_skill_text_editors_fixed BEFORE UPDATE ON browser_skill_text_editors
+    BEGIN
+      SELECT RAISE(ABORT, 'who landed a version never changes');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_skill_text_seen (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      skill_path TEXT NOT NULL,
+      files TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      seen_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, skill_path, files, user_id)
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_skill_text_seen_fixed BEFORE UPDATE ON browser_skill_text_seen
+    BEGIN
+      SELECT RAISE(ABORT, 'a member''s seen version never changes');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_skill_approval_steps (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      approval_seq INTEGER NOT NULL,
+      steps TEXT NOT NULL CHECK (json_valid(steps) AND json_type(steps) = 'array' AND length(CAST(steps AS BLOB)) <= 262144),
+      PRIMARY KEY (company_id, approval_seq)
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_skill_approval_steps_fixed BEFORE UPDATE ON browser_skill_approval_steps
+    BEGIN
+      SELECT RAISE(ABORT, 'the steps an approval saw never change');
+    END;
+  `)
+}

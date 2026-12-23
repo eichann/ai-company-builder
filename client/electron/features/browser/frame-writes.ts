@@ -30,7 +30,7 @@ import {
   BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
-import { browserPathSegments, browserPromiseVerdict, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
+import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
 import { browserMadeFrom } from '../../../../shared/core/browser-skill'
 import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserWriteAnswerKind } from '../../../../shared/core/browser-frame-match'
@@ -339,11 +339,19 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (verdict.kind === 'ask') {
         // Asked once on the card while the page's request waits (no permit yet); only the person's 「書いてよい」 goes on.
         const segments = browserPathSegments(shape.path)
+        const askValues = verdict.values.map(f => [f, (shape.fields.get(f) ?? []).map(browserValueText).join('、')] as const)
+        // As the ［申請する］ card: what the person reads is what is sent — a name or value with a character that hides or
+        // turns text around is refused, never asked about (review of #1651).
+        const showable = [...verdict.fields, ...verdict.targets.map(i => segments[i] ?? ''), ...askValues.flat()].every(pressValueShowable)
+        if (!showable) {
+          keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'unreadable' }, 'refused')
+          return fail
+        }
         const items = [
           // The person's card only: names and values of the page's own write (never the consultation AI, a log or the server).
           ...verdict.fields.map(CW.askField),
           ...verdict.targets.map(i => CW.askTarget(segments[i] ?? '')),
-          ...verdict.values.map(f => CW.askValue(f, (shape.fields.get(f) ?? []).join('、'))),
+          ...askValues.map(([f, v]) => CW.askValue(f, v)),
         ]
         const addition: BrowserRunPromiseAddition = {
           frame: frame.frame, fields: verdict.fields, targets: verdict.targets.map(i => c.segments[i] as string),

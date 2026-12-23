@@ -1,6 +1,6 @@
 import { PuzzlePiece } from '@phosphor-icons/react'
 import { useCallback, useRef, useState } from 'react'
-import { BRIDGE_ERROR, NOT_PRESSED_TEXT, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
+import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import { PLUGIN_NEEDS_APP_TEXT, PLUGIN_PART_MISSING_TEXT } from '../../../../shared/plugin-screens'
 import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '../../../../shared/plugin-bridge'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
@@ -82,11 +82,13 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
           return confirmSheetAnswer(op, answer, sheet => same() && openConfirmSheet(sheet))
         },
         open: target => latest.current.onOpen(target),
-        openOutside: recordId => {
+        openOutside: {
           // Only on a person's press on a screen they see: never on the screen's load, a timer, or from a hidden tab.
-          if (!pressedAndSeen(node)) return Promise.resolve<PluginBridgeAnswer>({ ok: false, error: { code: BRIDGE_ERROR.notPressed, message: NOT_PRESSED_TEXT } })
-          const now = latest.current
-          return openPluginOutside(now.companyId, now.plugin, recordId, now.port)
+          pressed: () => pressedAndSeen(node),
+          open: recordId => {
+            const now = latest.current
+            return openPluginOutside(now.companyId, now.plugin, recordId, now.port)
+          },
         },
         // ACB's own window for the member's mail (the inbox's card): it reads the mail with their session, and only their press sends.
         openMail: ({ recordId }) => { void runCommand('card.open', { kind: 'mail', id: recordId }).catch(() => {}) },

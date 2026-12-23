@@ -1669,17 +1669,22 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     /**
      * The member's own mails about a まとまり — drafts and the ones whose send started, not those thrown away — newest
      * first, at most `OWN_MAILS_ABOUT_MAX` (a plugin screen's `records.mails`). Their author's alone: a colleague's sent
-     * mail is not here, whoever may read it. Mine first, then sorted and cut, so another's mail never moves what is shown.
+     * mail is not here, whoever may read it. A mail that names no まとまり of its own is about the one its meeting belongs to:
+     * a thank-you drafted as the minutes were read is here from the moment the meeting is linked, and leaves with it. Read,
+     * never written, so nobody else's view and nothing on the deal changes. Mine first, then sorted and cut, so another's mail never moves what is shown.
      * The caller has checked that the member reads the record now; nothing here is awaited.
      */
     ownMailsAbout(member: Member, bundleId: string): OutboundMailView[] {
       if (enabled(member.companyId)) return []
       const handle = companyData.forCompany(member.companyId)
-      const ids = [...new Set(handle.records.linksTo([bundleId]).filter(l => l.name === 'bundle' && l.sourceId.startsWith('outbound_message-')).map(l => l.sourceId))]
+      const mailsOn = (name: string, targets: string[]) => handle.records.linksTo(targets).filter(l => l.name === name && l.sourceId.startsWith('outbound_message-')).map(l => l.sourceId)
+      const meetings = new Set(handle.records.linksTo([bundleId]).filter(l => l.name === 'bundle' && readable(member, l.sourceId, 'meeting')).map(l => l.sourceId))
+      const ids = [...new Set([...mailsOn('bundle', [bundleId]), ...mailsOn('meeting', [...meetings])])]
+      const isAbout = (mail: OutboundMailRow) => mail.bundleId === bundleId || (mail.bundleId === null && mail.meetingId !== null && meetings.has(mail.meetingId))
       const live = new Set(handle.records.byIds(ids).filter(r => r.removedAt === null).map(r => r.id))
       const views = ids.flatMap(id => {
         const d = live.has(id) ? ownDraft(member, id) : null
-        const view = d && d.state !== 'discarded' && d.mail.bundleId === bundleId ? viewOf(member, d.mail, id) : null
+        const view = d && d.state !== 'discarded' && isAbout(d.mail) ? viewOf(member, d.mail, id) : null
         return view ? [view] : []
       })
       return views.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? 1 : -1)).slice(0, OWN_MAILS_ABOUT_MAX)
