@@ -138,10 +138,10 @@ export function createBrowserWorkTool(
       if (!person) return KW.badInput
       // A stopped card's id only (its answer is main's; agent-browser.md "The stopped card's answer").
       if (a.decision !== undefined && (typeof a.decision !== 'string' || !DECISION_RE.test(a.decision))) return KW.badInput
-      // 事前テスト: only `true`, only with a Skill, never continuing a stopped card.
+      // 事前テスト: only `true`, only with a Skill (a stopped card of a test continues only as a test: the work wiring decides).
       if (a.trial !== undefined && typeof a.trial !== 'boolean') return KW.badInput
       const trial = a.trial === true
-      if (trial && (skill === null || a.decision !== undefined)) return KW.badInput
+      if (trial && skill === null) return KW.badInput
       calls++
       try {
         return (await run({ site: a.site, task: a.task, skill, said: person.said, values: person.values, items, decision: (a.decision as string | undefined) ?? null, trial })).words
