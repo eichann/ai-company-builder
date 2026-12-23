@@ -31,7 +31,7 @@
  * approvals), reached through `deps`. A change made through the bridge is recorded as the person's, with `via` =
  * the plugin and version (ledger cause `plugin`).
  */
-import { PLUGIN_BRIDGE_VERSION, bridgeSpeaks, type PluginBridgeOp } from '../../../shared/types/plugin-bridge'
+import { PLUGIN_BRIDGE_VERSION, PRESS_NEEDS_UI_APP, bridgeSpeaks, type PluginBridgeOp } from '../../../shared/types/plugin-bridge'
 import { bridgeArgsProblem, bridgeArgsRefusal } from '../../../shared/types/plugin-bridge-args'
 import type { DistributedPlugin } from '../../../shared/types/plugins'
 import { handedTypes, type HandedCreate } from '../../../shared/core/plugin-hands-declaration'
@@ -46,7 +46,7 @@ import { createRecordsTools, type RecordsToolsDeps } from './records-tools'
 import { createMailTools, type MailToolsDeps } from './mail-tools'
 import type { ZodType } from 'zod'
 import { logCode, logId, safeLog, type SafeLog } from '../../lib/error-log'
-import { refused, unknownOp, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
+import { needsPress, notPressed, refused, unknownOp, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
 export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
@@ -97,7 +97,7 @@ export interface AiWho { kind: 'ai'; agent: string; conversationId: string | nul
  * a run that streams progress or waits for a person's press sits beside the door, never inside it.
  */
 type Caller =
-  | { surface: 'bridge'; member: Member; who: Who; plugin: { id: string; version: string } }
+  | { surface: 'bridge'; member: Member; who: Who; plugin: { id: string; version: string }; pressed: boolean }
   | { surface: 'phone'; member: Member; who: Who }
   /**
    * The member's AI. `now`: its entrance's own reading of the token as it is now (revoked, its run fenced or stopped, the
@@ -291,6 +291,9 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     // From here to the operation's first read, nothing is awaited (`run` calls it before its own first await).
     const scope = grant && scopeOf(caller, grant, op)
     if (!scope) return refused()
+    // A screen's call that changes something comes from a person's press inside it (the app marks it on arrival), for a
+    // screen written for an app that sends the mark. Told apart: the screen knows whether it was pressed.
+    if (caller.surface === 'bridge' && !caller.pressed && needsPress(op.kind) && (scope.records?.manifest.ui?.app ?? 1) >= PRESS_NEEDS_UI_APP) return notPressed()
     return run(op, parsed.data, {
       // Only a plugin's screen holds a grant of records (the AI's are its operations' own sources).
       ...(scope.records && caller.surface === 'bridge' ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null, approvals: null, runs: null }),
@@ -305,8 +308,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
   // (tests/unit/door-paths.test.ts).
   return {
     /** A plugin screen's bridge call (POST /plugin-bridge): the member, as the plugin version the frame runs. */
-    bridge(asked: Member, req: { pluginId: string; version: string; op: string; args?: unknown }) {
-      return call({ surface: 'bridge', member: asked, who: HUMAN, plugin: { id: req.pluginId, version: req.version } }, req.op, req.args)
+    bridge(asked: Member, req: { pluginId: string; version: string; op: string; args?: unknown; pressed?: true }) {
+      return call({ surface: 'bridge', member: asked, who: HUMAN, plugin: { id: req.pluginId, version: req.version }, pressed: req.pressed === true }, req.op, req.args)
     },
     /**
      * The phone page's call (POST /phone/ops/:name): the member's own browser session — never an AI's token. No grant

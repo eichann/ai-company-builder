@@ -14,7 +14,7 @@
  * (tests/unit/door-paths.test.ts).
  */
 import type { z } from 'zod'
-import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
+import { NOT_PRESSED, PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
@@ -49,6 +49,19 @@ export type PressSurface = typeof PRESS_SURFACES[number]
  */
 export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute', 'outside-write'] as const
 export type OperationKind = typeof OPERATION_KINDS[number]
+/**
+ * Whether a plugin screen's call of this kind changes something, so needs a person's press inside the screen
+ * (`pressed`, shared/types/plugin-bridge.ts PRESS_NEEDS_UI_APP). Reads and computations are free (screens read on load
+ * and on timers). A new kind does not compile until it is decided here.
+ */
+export function needsPress(kind: OperationKind): boolean {
+  switch (kind) {
+    case 'read': case 'compute': return false
+    case 'declared-action': case 'approval-request': case 'outside-write': return true
+    default: return unreachableKind(kind)
+  }
+}
+function unreachableKind(kind: never): never { throw new Error(`operation kind not decided: ${String(kind)}`) }
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
 // cannot read now, or an operation the caller's declaration does not let this entrance ask for is the one refusal.
@@ -251,4 +264,6 @@ export function operation<S extends OperationSource, K extends KindOf<S>, I exte
 export const refused = () => refuse('forbidden', PLUGIN_BRIDGE_REFUSED.error, { code: PLUGIN_BRIDGE_REFUSED.code })
 /** The bridge has no op of this name (one of another entrance is not told apart). */
 export const unknownOp = () => refuse('bad-request', 'unknown op', { code: 'UNKNOWN_OP' })
+/** A screen's changing call with nobody pressing (the screen may show the words as they are). */
+export const notPressed = () => refuse('forbidden', NOT_PRESSED.error, { code: NOT_PRESSED.code })
 export { ok, refuse, type Outcome }
