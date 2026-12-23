@@ -305,7 +305,7 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
 
   it('OK が要るのに理由を出せないお願い（記録を読めない・理由が空）や、決まりが書き換わったお願いには［承認する］を出さず、どこで決めるかを1行で言う（差し戻しはできる）', async () => {
     const cases: Array<[Json, string]> = [
-      [{ ...OK_CARD, changes: [], contentHidden: true, okRequest: { says: [] }, glance: { reasons: [], rulesChanged: false, steady: [] } }, 'OK が要る理由をここに出せないため、スマホでは承認できません。PC の ACB アプリで確かめてください。'],
+      [{ ...OK_CARD, changes: [], contentHidden: true, okRequest: { says: [] }, glance: { reasons: [], rulesChanged: false, steady: [] } }, '対象の記録を今は読めないため、中身を出していません。差し戻しはできます。'],
       [{ ...OK_CARD, okRequest: { says: [] }, glance: null }, 'OK が要る理由をここに出せないため、スマホでは承認できません。PC の ACB アプリで確かめてください。'],
       [{ ...OK_CARD, okRequest: { says: [] }, glance: { reasons: [], rulesChanged: true, steady: [] } }, 'お願いの後で決まりが書き換わりました。このお願いはもう承認できません。お願いした人に、もう一度お願いしてもらってください。'],
     ]

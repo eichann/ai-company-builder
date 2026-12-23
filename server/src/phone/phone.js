@@ -227,7 +227,8 @@ function approvalCard(item) {
     li.append(detail.box)
     // The app card's words (client approvalCard.ts `rulesChangedText`): the request can no longer be approved.
     if (needsOk && rulesChanged) li.append(el('div', 'line', a.viewerIsRequester ? 'お願いの後で決まりが書き換わりました。このお願いはもう承認されません。取り下げて、もう一度お願いしてください。' : 'お願いの後で決まりが書き換わりました。このお願いはもう承認できません。お願いした人に、もう一度お願いしてもらってください。'))
-    else if (needsOk && !okShown) li.append(el('div', 'line', 'OK が要る理由をここに出せないため、スマホでは承認できません。PC の ACB アプリで確かめてください。'))
+    // (A card whose content is hidden already says why and that sending back stays: the PC app could not approve it either.)
+    else if (needsOk && !okShown && !a.contentHidden) li.append(el('div', 'line', 'OK が要る理由をここに出せないため、スマホでは承認できません。PC の ACB アプリで確かめてください。'))
     li.append(reason, actions)
   })
   bar.append(open)
