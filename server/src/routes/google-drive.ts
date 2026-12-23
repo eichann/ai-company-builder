@@ -94,6 +94,10 @@ googleDriveRoute.post('/me/google/drive/attach-copy', companyMember, serviceBody
 })
 
 // 「このフォルダはもう聞かない」 (google-drive.md "Asking before a put"): the member's own list, and taking one away.
+// A copy for a browser write's file (design 「ブラウザの添付」 12-23): the member's app only (never a record token).
+googleDriveRoute.post('/me/google/drive/attach-copy', companyMember, serviceBody, async (c) => {
+  return answerNoStore(c, await googleDrive.attachCopy(c.var.member, c.var.body))
+})
 googleDriveRoute.get('/me/google/drive/trusted-folders', companyMember, (c) => answerNoStore(c, googleDrive.trustedFolders(c.var.member)))
 googleDriveRoute.delete('/me/google/drive/trusted-folders/:folderId', companyMember, (c) => answerNoStore(c, googleDrive.untrustFolder(c.var.member, c.req.param('folderId'))))
 
