@@ -29,3 +29,4 @@
 @media (max-width: 640px) { .demo-bar { grid-template-columns: 1fr; } .demo-bar-when { display: flex; gap: 10px; align-items: baseline; } .demo-bar-say { font-size: 12px; } .demo-bar-buttons { flex-wrap: wrap; justify-content: flex-start; } }
 .demo-bar-ai { max-width: 900px; margin: 4px 0; padding: 4px 10px; border-left: 3px solid #a78bfa; font-size: 12px; color: #e3e8ee; }
 .demo-bar-ai .badge { margin-right: 8px; }
+.demo-bar-link { margin-left: 8px; padding: 0; border: 0; background: transparent; color: #93c5fd; font-size: 12px; text-decoration: underline; cursor: pointer; white-space: nowrap; }
