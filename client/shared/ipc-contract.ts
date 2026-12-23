@@ -110,7 +110,7 @@ import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, 
 import type { BrowserInspectionGetResult } from './browser-inspection'
 import type { BrowserWriteGetResult } from './browser-line-writes'
 import type { BrowserWaitingListResult } from './browser-waiting-cards'
-import type { BrowserPcResult } from './browser-device'
+import type { BrowserAskResult, BrowserPcResult, BrowserSiteReadinessView } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { CompanySkillPressResult, CompanySkillState } from './browser-show/company-skill-card'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
@@ -1168,6 +1168,8 @@ export interface IpcInvokeChannels {
   'browserDevice:register': { args: [companyId: string, label: string]; result: BrowserPcResult }
   /** 「取り下げる」 / 「この PC での利用をやめる」. */
   'browserDevice:withdraw': { args: [companyId: string]; result: BrowserPcResult }
+  'browserDevice:readiness': { args: [companyId: string, host: string]; result: BrowserSiteReadinessView }
+  'browserDevice:ask': { args: [companyId: string, host: string]; result: BrowserAskResult }
   /** Settings › 「記録する」: the member's recording in this company — lines in their kept form, never a value (main window only; agent-browser.md "Recording"). */
   'browserRecording:get': { args: [companyId: string]; result: BrowserRecordingResult }
   /** 「記録する」 on a site of the current policy: its window opens and is observed. */
@@ -1791,6 +1793,8 @@ export interface ElectronAPI {
   getBrowserPc: Invoke<'browserDevice:get'>
   registerBrowserPc: Invoke<'browserDevice:register'>
   withdrawBrowserPc: Invoke<'browserDevice:withdraw'>
+  getBrowserSiteReadiness: Invoke<'browserDevice:readiness'>
+  askAdminsForBrowserSite: Invoke<'browserDevice:ask'>
   getBrowserRecording: Invoke<'browserRecording:get'>
   startBrowserRecording: Invoke<'browserRecording:start'>
   stopBrowserRecording: Invoke<'browserRecording:stop'>

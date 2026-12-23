@@ -71,6 +71,9 @@ test('only the main window\'s page may ask: another window gets a plain refusal 
   const other = new BrowserWindow({}).webContents
   assert.deepEqual(await h.invokeAs(other, 'browserDevice:register', CO, 'pc'), { ok: false, message: BROWSER_PC_WORDS.notMainWindow })
   assert.deepEqual(await h.invokeAs(other, 'browserDevice:get', CO), { ok: false, message: BROWSER_PC_WORDS.notMainWindow })
+  // A site's next thing and ［管理者に頼む］ too (the ask leaves a notice in the admins' inbox; the PC's key rides on both).
+  assert.deepEqual(await h.invokeAs(other, 'browserDevice:readiness', CO, 'forms.example.test'), { kind: 'quiet' })
+  assert.deepEqual(await h.invokeAs(other, 'browserDevice:ask', CO, 'forms.example.test'), { ok: false, message: BROWSER_PC_WORDS.notMainWindow })
   assert.equal(h.server.requests.length, before)
 })
 

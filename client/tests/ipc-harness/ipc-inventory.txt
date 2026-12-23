@@ -75,7 +75,9 @@ contract.invoke brokerKeys:save
 contract.invoke browser:clearLogin
 contract.invoke browser:open
 contract.invoke browser:sites
+contract.invoke browserDevice:ask
 contract.invoke browserDevice:get
+contract.invoke browserDevice:readiness
 contract.invoke browserDevice:register
 contract.invoke browserDevice:withdraw
 contract.invoke browserLines:allowWrite
@@ -537,6 +539,7 @@ contract.type ElectronAPI.answerCloseRequest = answerCloseRequest: Invoke<'app:c
 contract.type ElectronAPI.answerTomariAsked = answerTomariAsked: Invoke<'tomari:answer'>
 contract.type ElectronAPI.approveApproval = approveApproval: Invoke<'approvals:approve'>
 contract.type ElectronAPI.archiveChatSessions = archiveChatSessions: Invoke<'chatHistory:archive'>
+contract.type ElectronAPI.askAdminsForBrowserSite = askAdminsForBrowserSite: Invoke<'browserDevice:ask'>
 contract.type ElectronAPI.askManagerForSkill = askManagerForSkill: Invoke<'skillAsk:ask'>
 contract.type ElectronAPI.askTomariSummary = askTomariSummary: Invoke<'tomari:askSummary'>
 contract.type ElectronAPI.backupBeforeOverwrite = backupBeforeOverwrite: Invoke<'editor:backupBeforeOverwrite'>
@@ -626,6 +629,7 @@ contract.type ElectronAPI.getBrowserOperatorToolset = getBrowserOperatorToolset:
 contract.type ElectronAPI.getBrowserPc = getBrowserPc: Invoke<'browserDevice:get'>
 contract.type ElectronAPI.getBrowserPlan = getBrowserPlan: Invoke<'browserPlans:get'>
 contract.type ElectronAPI.getBrowserRecording = getBrowserRecording: Invoke<'browserRecording:get'>
+contract.type ElectronAPI.getBrowserSiteReadiness = getBrowserSiteReadiness: Invoke<'browserDevice:readiness'>
 contract.type ElectronAPI.getBrowserSites = getBrowserSites: Invoke<'browser:sites'>
 contract.type ElectronAPI.getBrowserWriteCard = getBrowserWriteCard: Invoke<'browserLines:writeCard'>
 contract.type ElectronAPI.getBundleChoices = getBundleChoices: Invoke<'tasks:bundles'>
@@ -1130,7 +1134,9 @@ contract.type IpcInvokeChannels.'brokerKeys:save' = 'brokerKeys:save': { args: [
 contract.type IpcInvokeChannels.'browser:clearLogin' = 'browser:clearLogin': { args: [companyId: string, host: string]; result: BrowserActionResult }
 contract.type IpcInvokeChannels.'browser:open' = 'browser:open': { args: [companyId: string, host: string]; result: BrowserActionResult }
 contract.type IpcInvokeChannels.'browser:sites' = 'browser:sites': { args: [companyId: string]; result: BrowserSitesResult }
+contract.type IpcInvokeChannels.'browserDevice:ask' = 'browserDevice:ask': { args: [companyId: string, host: string]; result: BrowserAskResult }
 contract.type IpcInvokeChannels.'browserDevice:get' = 'browserDevice:get': { args: [companyId: string]; result: BrowserPcResult }
+contract.type IpcInvokeChannels.'browserDevice:readiness' = 'browserDevice:readiness': { args: [companyId: string, host: string]; result: BrowserSiteReadinessView }
 contract.type IpcInvokeChannels.'browserDevice:register' = 'browserDevice:register': { args: [companyId: string, label: string]; result: BrowserPcResult }
 contract.type IpcInvokeChannels.'browserDevice:withdraw' = 'browserDevice:withdraw': { args: [companyId: string]; result: BrowserPcResult }
 contract.type IpcInvokeChannels.'browserLines:allowWrite' = 'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
@@ -1595,7 +1601,9 @@ main.handle brokerKeys:save @ features/broker/ipc.ts (companyId: string, service
 main.handle browser:clearLogin @ features/browser/ipc.ts (companyId, host)
 main.handle browser:open @ features/browser/ipc.ts (companyId, host)
 main.handle browser:sites @ features/browser/ipc.ts (companyId)
+main.handle browserDevice:ask @ features/browser/device-ipc.ts (companyId, host)
 main.handle browserDevice:get @ features/browser/device-ipc.ts (companyId)
+main.handle browserDevice:readiness @ features/browser/device-ipc.ts (companyId, host)
 main.handle browserDevice:register @ features/browser/device-ipc.ts (companyId, label)
 main.handle browserDevice:withdraw @ features/browser/device-ipc.ts (companyId)
 main.handle browserLines:allowWrite @ features/browser/write-lines.ts (companyId, cardId, allow)
@@ -2006,6 +2014,8 @@ preload approveApproval -> invoke approvals:approve($0, $1, $2, $3)
 preload approveApproval : (companyId: string, approvalId: string, hash: string, reason: string) => Promise<ApprovalResult>
 preload archiveChatSessions -> invoke chatHistory:archive($0, $1)
 preload archiveChatSessions : (companyId: string, sessionIds: string[]) => Promise<string[]>
+preload askAdminsForBrowserSite -> invoke browserDevice:ask($0, $1)
+preload askAdminsForBrowserSite : (companyId: string, host: string) => Promise<BrowserAskResult>
 preload askManagerForSkill -> invoke skillAsk:ask($0, $1)
 preload askManagerForSkill : (rootPath: string, skillPath: string) => Promise<SkillAskResult>
 preload askTomariSummary -> invoke tomari:askSummary($0, $1, $2)
@@ -2184,6 +2194,8 @@ preload getBrowserPlan -> invoke browserPlans:get($0, $1)
 preload getBrowserPlan : (companyId: string, planId: string) => Promise<BrowserPlanGetResult>
 preload getBrowserRecording -> invoke browserRecording:get($0)
 preload getBrowserRecording : (companyId: string) => Promise<BrowserRecordingResult>
+preload getBrowserSiteReadiness -> invoke browserDevice:readiness($0, $1)
+preload getBrowserSiteReadiness : (companyId: string, host: string) => Promise<BrowserSiteReadinessView>
 preload getBrowserSites -> invoke browser:sites($0)
 preload getBrowserSites : (companyId: string) => Promise<BrowserSitesResult>
 preload getBrowserWriteCard -> invoke browserLines:writeCard($0, $1)
