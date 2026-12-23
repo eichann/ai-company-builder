@@ -576,7 +576,14 @@ test('a write task on the real window: a press while a held write is being sent 
 test('a write carrying a file on the real window: the page holds only zeros; the site gets the run\'s copy under the app\'s name after the press, and the window never sends a file write without that body nor a body in place of another write', { skip }, () => {
   const r = result.attach
   assert.equal(r.entered, true)
-  assert.deepEqual(r.pageSees, { name: 'contract.pdf', size: 22, zeros: true })
+  // The window puts only main's stand-in into the page (a real file of the same name is refused, the field stays empty),
+  // into the field the snapshot listed as `file`, told to the run before it goes in.
+  assert.deepEqual(r.fileField, { role: 'file', name: 'contract' })
+  assert.deepEqual(r.notStandIn, { ok: false, why: 'failed' })
+  assert.equal(r.afterRefused, null)
+  assert.deepEqual(r.attached, { ok: true, field: 'contract' })
+  assert.deepEqual(r.held, ['contract'])
+  assert.deepEqual(r.pageSees, { name: '添付.pdf', size: 22, zeros: true })
   assert.equal(r.applied, 201)
   // The card showed the file and who may read it; the permit named its sha256.
   const card = (r.cards as Array<Array<{ label: string; value: string }>>)[0]

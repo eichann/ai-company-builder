@@ -6,7 +6,7 @@ import { registerVoiceInput } from './voice-input'
 import { app, BrowserWindow, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
-import { existsSync } from 'node:fs'
+import fs, { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
@@ -208,6 +208,8 @@ import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { wireBrowserWork } from './features/browser/work'
+import { createRunAttachments } from './features/browser/attach-files'
+import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { readBrowserSkillSteps } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
@@ -1195,7 +1197,11 @@ const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutM
 // disk"): any other browser session an earlier build kept on disk goes first; kept ones are judged from the policy.
 removeLeftoverBrowserPartitions(userDataDir())
 const lstep = lstepConnector()
-const browserShell = createBrowserWindowShell()
+// A write run's stand-ins (design 「ブラウザの添付」 12-23): main's own folder, emptied at start (a run cut by a crash
+// leaves none behind); the window puts nothing but a stand-in from here into a page.
+const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
+try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
+const browserShell = createBrowserWindowShell({ standInRoot: browserStandInRoot })
 const browserPartitionsDir = () => path.join(userDataDir(), 'Partitions')
 const keptLogins = createKeptLogins({
   partitionsDir: browserPartitionsDir,
@@ -1315,6 +1321,7 @@ const browserBrowses = wireBrowserBrowse({
 // Its write task on a registered domain (agent-browser.md "Writes within frames, in the app", step ⑤b): the chat's
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
+const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const browserWorks = wireBrowserWork({
   aiSwitch: browserAiSwitch,
   userId: session.userId,
@@ -1335,6 +1342,17 @@ const browserWorks = wireBrowserWork({
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
+  // The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
+  attachments: (companyId, companyRoot) => {
+    fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
+    return createRunAttachments({
+      companyRoot, tempRoot: browserStandInRoot(),
+      readers: async () => {
+        const mine = await browserPrivateFolders.mine(companyId)
+        return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
+      },
+    })
+  },
 })
 // Its read-only inspection (agent-browser.md "The inspection in the chat"): the chat's `browser_inspect`, the read runner
 // over the member's own window and the card's IPC — the same switch and context as the plans; the site's map and lines are

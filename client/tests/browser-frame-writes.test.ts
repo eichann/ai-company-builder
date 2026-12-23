@@ -44,6 +44,8 @@ import type { BrowserWriteSteps } from '../shared/browser-runner'
 import type { BrowserWriteView } from '../shared/browser-line-writes'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
+import type { AttachedFile } from '../shared/browser-attach'
 
 const HOST = 'shop.example.test'
 const COMPANY = 'company-1'
@@ -470,13 +472,14 @@ test('why a run stopped: a write refused as outside the frames is said first, ov
 
 // ── The write task wired in main ────────────────────────────────────────────────────────────────────────────────────
 
-function snapshot(extra = '', signIn = false): BrowserPageSnapshot {
+function snapshot(extra = '', signIn = false, file = false): BrowserPageSnapshot {
   return readBrowserPageSnapshot(JSON.stringify({
     address: `https://${HOST}/coupons/new`, title: 'クーポン', text: `会員 88123 のクーポン\n${INJECTION}\n${extra}`, truncated: false,
     elements: [
       { ref: 1, role: 'button', name: '保存', logLabel: '保存' }, { ref: 2, role: 'button', name: '自動保存', logLabel: '' },
       { ref: 3, role: 'textbox', name: '名前', value: '', logLabel: '名前' },
       ...(signIn ? [{ ref: 4, role: 'password', name: 'パスワード', logLabel: 'パスワード' }] : []),
+      ...(file ? [{ ref: 5, role: 'file', name: '契約書', logLabel: '契約書' }] : []),
     ],
   }), HOST)!
 }
@@ -558,6 +561,11 @@ interface WorkWorld {
   trialCheck?: () => BrowserLinesAnswer
   /** Asked as the 事前テスト's check is asked, with the hooks the window was given. */
   onTrialCheck?: (hooks: Parameters<BrowserBrowseSurface['enter']>[1]) => void
+  /** The files the request names (the page then shows a file field, ref 5), and main's run files for them. */
+  files?: string[]
+  attachments?: (companyId: string, companyRoot: string) => RunAttachments
+  /** The window's attach answers this (after telling the run, as when the page moved its fields meanwhile). */
+  attachFails?: 'moved' | 'failed'
 }
 
 const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
@@ -587,7 +595,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      return snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom)
+      return snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined)
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
     async screenshot() { w.calls.push('screenshot'); return { mediaType: 'image/jpeg', data: new TextEncoder().encode(`${SCREEN_MARKER}-${++shots}`) } },
@@ -618,6 +626,13 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       return { outcome: 'ok' }
     },
     async settled() { w.calls.push('settled') },
+    async attach(ref, standIn, _signal, hold) {
+      w.calls.push(`attach ${ref} ${standIn}`)
+      const undo = hold('contract')
+      // As the window does: a file that did not stay in is let go again (browser-window.ts).
+      if (w.attachFails) { undo(); return { ok: false, why: w.attachFails } }
+      return { ok: true, field: 'contract' }
+    },
     ...(w.accounts ? {
       async accountMarker(meta: string) {
         w.calls.push(`account ${meta}`)
@@ -688,6 +703,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.now ? { now: w.now } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
+    ...(w.attachments ? { attachments: w.attachments } : {}),
     ...(w.skillSteps ? { skillSteps: async (_root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
   })
   const cards: string[] = []
@@ -695,8 +711,8 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     const turn = new AbortController()
     if (w.abortAfterMs !== undefined) setTimeout(() => turn.abort(), w.abortAfterMs)
     return wiring.work({
-      companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps ? '/company' : null, site: input.site, task: input.task, skill: input.skill, items: input.items,
-      said: input.said, values: input.values, decision: input.decision, trial: input.trial,
+      companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps || w.files ? '/company' : null, site: input.site, task: input.task, skill: input.skill, items: input.items,
+      said: input.said, values: input.values, decision: input.decision, trial: input.trial, files: input.files,
       signal: turn.signal, onCard: id => cards.push(id),
     })
   }, [HOST])
@@ -2378,4 +2394,111 @@ test('事前テスト: a test\'s stopped card goes on only as a test — the AI 
   assert.ok(t.w.calls.slice(-40).some(c => c.includes('"trial":1')))
   assert.equal(t.w.calls.some(c => c.startsWith('framePermit')), false)
   assert.deepEqual(t.w.site.requests, [])
+})
+
+// ── Files the person sends (design 「ブラウザの添付」 12-23) ───────────────────────────────────────────────────────────
+
+/** main's run files, faked: each path read as a small file (or refused with `refuse[path]`), every keep recorded. */
+function runFiles(refuse: Record<string, AttachRefusal> = {}) {
+  const kept: string[] = []
+  let disposed = false
+  const make = (): RunAttachments => ({
+    async prepare(p) {
+      if (refuse[p]) return { ok: false, why: refuse[p] }
+      const file: AttachedFile = { name: p.split('/').pop()!, type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '2026-12-20T00:00:00.000Z' }
+      return { ok: true, prepared: { file, standIn: `/stand-ins/${p.length}/添付.pdf` } satisfies PreparedAttach }
+    },
+    keep(prepared, field) { kept.push(`${field}=${prepared.file.name}`); return () => { kept.push(`undo ${field}`) } },
+    approved: () => new Map(),
+    async dispose() { disposed = true },
+  })
+  return { make, kept, disposed: () => disposed }
+}
+
+test('a request with files the app cannot send stops before anything opens, naming the file by its number only', async () => {
+  const files = runFiles({ '営業/見積.pdf': 'too-large' })
+  const { w, tool } = workWorld({ files: ['営業/契約書.pdf', '営業/見積.pdf'], attachments: files.make, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf', '営業/見積.pdf'] })
+  assert.equal(said, W.attachRefused(2, 'too-large'))
+  assert.equal(said.includes('見積'), false, 'never the path')
+  assert.equal(w.calls.some(c => c.startsWith('frameStart') || c.startsWith('runStart') || c === 'enter'), false, 'nothing opened')
+  assert.equal(files.disposed(), true)
+  // No way to send a company file here (no company folder, no wiring): refused, not dropped silently.
+  const none = workWorld({ files: ['a.pdf'], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  assert.equal(await none.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['a.pdf'] }), W.attachUnavailable)
+  assert.equal(none.w.calls.some(c => c.startsWith('frameStart')), false)
+})
+
+test('the work offers its files by number; an attach puts only the stand-in into the file field and keeps the field it went into', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/契約書.pdf'], attachments: files.make,
+    answers: ['{"do":"attach","ref":5,"file":1}', DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'] })
+  const material = w.materials[0] as { files?: { how: string; list: Array<{ file: number; about: unknown }> } }
+  assert.equal(material.files?.list.length, 1)
+  assert.equal(material.files?.list[0].file, 1)
+  assert.match(JSON.stringify(material.files?.list[0].about), /ファイル1（\.pdf・1 バイト）/)
+  assert.ok(w.calls.includes(`attach 5 /stand-ins/${'営業/契約書.pdf'.length}/添付.pdf`), w.calls.join('\n'))
+  assert.deepEqual(files.kept, ['contract=契約書.pdf'])
+  assert.equal(files.disposed(), true, 'the stand-ins go with the run')
+  // The stored run log keeps only the read run's words (an attach is not one of them).
+  const finish = w.calls.filter(c => c.startsWith('runFinish')).pop() ?? ''
+  assert.equal(finish.includes('attach'), false)
+})
+
+test('the operator never learns a file\'s name or folder, not even from the request the consultation AI wrote: only its number, type and size (independent review)', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/春の提案書.pdf'], attachments: files.make,
+    answers: ['{"do":"attach","ref":5,"file":1}', DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: '営業/春の提案書.pdf を添付して、春の提案書.pdf として送る', said: ['春の提案書.pdf 以外は添付しない'], skill: 'coupons', files: ['営業/春の提案書.pdf'] })
+  assert.ok(w.materials.length > 0)
+  const told = JSON.stringify(w.materials)
+  assert.equal(told.includes('春の提案書'), false, told)
+  assert.equal(told.includes('営業/'), false, told)
+  assert.match(told, /ファイル1（\.pdf・1 バイト） を添付して、ファイル1（\.pdf・1 バイト） として送る/)
+})
+
+test('a file the window did not keep in its field is let go again, so no write is asked for it (independent review)', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/契約書.pdf'], attachments: files.make, attachFails: 'moved',
+    answers: ['{"do":"attach","ref":5,"file":1}', DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'] })
+  assert.ok(w.calls.some(c => c.startsWith('attach 5 ')), w.calls.join('\n'))
+  assert.deepEqual(files.kept, ['contract=契約書.pdf', 'undo contract'])
+})
+
+test('an attach is read only in the work, only with files, only into a file field, only a file the run has', () => {
+  const page = snapshot('', false, true)
+  const ctx = { snapshot: page, items: 0, phase: 'work' as const, adhoc: false, domain: HOST, files: 2 }
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":2}', ctx).answer, { do: 'attach', ref: 5, file: 2 })
+  assert.ok('problem' in parseWorkAnswer('{"do":"attach","ref":5,"file":1}', { ...ctx, phase: 'preview' }))
+  assert.ok('problem' in parseWorkAnswer('{"do":"attach","ref":5,"file":1}', { ...ctx, files: 0 }))
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":3,"file":1}', ctx), { problem: 'ref' }, 'a text field is not a file field')
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":3}', ctx), { problem: 'keys' })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":1,"path":"/etc/passwd"}', ctx), { problem: 'keys' })
+  // A file field is never pressed (no file chooser of this computer opens).
+  assert.deepEqual(parseWorkAnswer('{"do":"click","ref":5}', ctx), { problem: 'ref' })
+})
+
+test('an attach right after a press waits for the write that press may still start: shown first, the file not put in (Codex review)', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/契約書.pdf'], attachments: files.make, writeDelayMs: 30, pressGapMs: 200,
+    answers: [CLICK_SAVE, '{"do":"attach","ref":5,"file":1}', DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'] })
+  assert.equal(w.calls.some(c => c.startsWith('attach ')), false, w.calls.join('\n'))
+  const third = w.materials[2] as { history: Array<{ do: string; outcome: string }> }
+  assert.deepEqual(third.history.map(h => [h.do, h.outcome]), [['click', 'ok'], ['attach', 'refused']])
+  assert.deepEqual(files.kept, [])
 })

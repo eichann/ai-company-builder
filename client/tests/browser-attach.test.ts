@@ -21,7 +21,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
 import { readHeldWrite } from '../shared/browser-frame-writes'
-import { createRunAttachments } from '../electron/features/browser/attach-files'
+import { createRunAttachments, isStandIn } from '../electron/features/browser/attach-files'
 
 const B = 'WebKitFormBoundaryX1'
 const CT = `multipart/form-data; boundary=${B}`
@@ -123,15 +123,16 @@ function company(): { root: string; temp: string } {
   return { root, temp: path.join(base, 'temp') }
 }
 
-test('main reads a company file once and the page gets a stand-in of zeros with its name and size', async () => {
+test('main reads a company file once and the page gets a stand-in of zeros of its size, named only by its extension', async () => {
   const { root, temp } = company()
-  const run = createRunAttachments({ companyRoot: root, tempRoot: temp })
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
   const r = await run.prepare('営業/契約書/a.pdf')
   assert.ok(r.ok)
   assert.deepEqual(r.prepared.file.bytes, pdf)
   assert.equal(r.prepared.file.sha256, createHash('sha256').update(pdf).digest('hex'))
   assert.equal(r.prepared.file.folder, '営業/契約書')
-  assert.equal(path.basename(r.prepared.standIn), 'a.pdf')
+  assert.equal(path.basename(r.prepared.standIn), '添付.pdf', 'the page never learns the file\'s name before the press')
+  assert.equal(r.prepared.file.readers, undefined, 'a folder the whole company reads says nothing more')
   assert.deepEqual(fs.readFileSync(r.prepared.standIn), Buffer.alloc(pdf.length))
   fs.writeFileSync(path.join(root, '営業', '契約書', 'a.pdf'), 'changed later')
   run.keep(r.prepared, 'contract')
@@ -142,7 +143,7 @@ test('main reads a company file once and the page gets a stand-in of zeros with 
 
 test('main refuses a file outside the company folder, through a link, in .git, missing, too large, or past the run\'s limit', async () => {
   const { root, temp } = company()
-  const run = createRunAttachments({ companyRoot: root, tempRoot: temp })
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
   fs.symlinkSync(path.join(root, '..', 'outside'), path.join(root, 'link'))
   fs.symlinkSync(path.join(root, '..', 'outside', 'secret.pdf'), path.join(root, 'secret.pdf'))
   fs.writeFileSync(path.join(root, 'big.pdf'), Buffer.alloc(BROWSER_ATTACH_LIMITS.fileBytes + 1))
@@ -179,4 +180,124 @@ test('the window sends a built body in place of a held file write only when it i
   assert.equal(builtBodySendable(new Uint8Array(0)), false)
   assert.equal(builtBodySendable(undefined), false)
   assert.equal(builtBodySendable('body'), false)
+})
+
+test('a file in a private folder carries how many may read it (the deepest folder); not asked: not sent', async () => {
+  const { root, temp } = company()
+  const run = createRunAttachments({
+    companyRoot: root, tempRoot: temp,
+    readers: async () => [{ path: '営業', viewerCount: 9 }, { path: '営業/契約書', viewerCount: 3 }, { path: '営業/契約', viewerCount: 1 }],
+  })
+  const r = await run.prepare('営業/契約書/a.pdf')
+  assert.ok(r.ok)
+  assert.equal(r.prepared.file.readers, 3)
+  assert.match(attachCardItem('契約書', r.prepared.file).value, /\n3人だけが見られるファイルです$/)
+  await run.dispose()
+  const offline = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => null })
+  const o = await offline.prepare('営業/契約書/a.pdf')
+  assert.deepEqual(o, { ok: false, why: 'offline' })
+  await offline.dispose()
+})
+
+test('a private folder whose count the server did not give still says it is limited; a copy the server no longer lists for this member is not sent (independent review)', async () => {
+  const { root, temp } = company()
+  const odd = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [{ path: '営業/契約書', viewerCount: '3' }] })
+  const r = await odd.prepare('営業/契約書/a.pdf')
+  assert.ok(r.ok)
+  assert.equal(r.prepared.file.readers, 'some')
+  await odd.dispose()
+  // 営業/契約書 is a private folder's own copy on this PC (its own .git), but the server lists it no more: taken away.
+  fs.mkdirSync(path.join(root, '営業', '契約書', '.git'))
+  const gone = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [{ path: '営業', viewerCount: 9 }] })
+  assert.deepEqual(await gone.prepare('営業/契約書/a.pdf'), { ok: false, why: 'not-listed' })
+  await gone.dispose()
+  const listed = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [{ path: '営業/契約書', viewerCount: 2 }] })
+  const l = await listed.prepare('営業/契約書/a.pdf')
+  assert.ok(l.ok)
+  assert.equal(l.prepared.file.readers, 2)
+  await listed.dispose()
+})
+
+test('the backup history is never a place a file is sent from (it may hold copies of private folders\' files)', async () => {
+  const { root, temp } = company()
+  fs.mkdirSync(path.join(root, '.backups', '2026-12-20'), { recursive: true })
+  fs.writeFileSync(path.join(root, '.backups', '2026-12-20', 'a.pdf'), Buffer.from(pdf))
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  assert.deepEqual(await run.prepare('.backups/2026-12-20/a.pdf'), { ok: false, why: 'place' })
+  assert.deepEqual(await run.prepare('.Backups/2026-12-20/a.pdf'), { ok: false, why: 'place' })
+  await run.dispose()
+})
+
+test('a file that did not stay in its field is let go: the field carries what it carried before', async () => {
+  const { root, temp } = company()
+  fs.writeFileSync(path.join(root, '営業', 'b.pdf'), Buffer.from(pdf))
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  const a = await run.prepare('営業/契約書/a.pdf')
+  const b = await run.prepare('営業/b.pdf')
+  assert.ok(a.ok && b.ok)
+  run.keep(a.prepared, 'contract')
+  const undo = run.keep(b.prepared, 'contract')
+  assert.equal(run.approved().get('contract')?.name, 'b.pdf')
+  undo()
+  assert.equal(run.approved().get('contract')?.name, 'a.pdf')
+  const undoNew = run.keep(b.prepared, 'other')
+  undoNew()
+  assert.equal(run.approved().has('other'), false)
+  await run.dispose()
+})
+
+test('the operator knows a file by number, type and size only; a request naming it is told the label instead', async () => {
+  const { attachOperatorLabel, withFileLabels } = await import('../shared/browser-attach')
+  assert.equal(attachOperatorLabel(2, { name: '春の提案書.PDF', bytes: new Uint8Array(2048) }), 'ファイル2（.pdf・2 KB）')
+  assert.equal(attachOperatorLabel(1, { name: 'メモ', bytes: new Uint8Array(3) }), 'ファイル1（3 バイト）')
+  const files = [{ path: '営業/春の提案書.pdf', name: '春の提案書.pdf', label: 'ファイル1（.pdf・2 KB）' }]
+  assert.equal(withFileLabels('営業/春の提案書.pdf を付けて。春の提案書.pdf です', files), 'ファイル1（.pdf・2 KB） を付けて。ファイル1（.pdf・2 KB） です')
+})
+
+test('the window takes only a stand-in: inside main\'s folder, named as one, zeros only, no link', async () => {
+  const { root, temp } = company()
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  const r = await run.prepare('営業/契約書/a.pdf')
+  assert.ok(r.ok)
+  assert.equal(await isStandIn(r.prepared.standIn, temp), fs.realpathSync(r.prepared.standIn), 'its real place, what the window puts in')
+  assert.equal(await isStandIn(path.join(root, '営業', '契約書', 'a.pdf'), temp), null, 'a real file of the company folder')
+  assert.equal(await isStandIn(r.prepared.standIn, root), null, 'outside the folder the window was given')
+  const dir = path.dirname(r.prepared.standIn)
+  fs.writeFileSync(path.join(dir, '添付.txt'), 'not zeros')
+  assert.equal(await isStandIn(path.join(dir, '添付.txt'), temp), null, 'content that is not zeros')
+  fs.writeFileSync(path.join(dir, 'other.pdf'), Buffer.alloc(4))
+  assert.equal(await isStandIn(path.join(dir, 'other.pdf'), temp), null, 'a name a stand-in never has')
+  fs.symlinkSync(r.prepared.standIn, path.join(dir, '添付.zip'))
+  assert.equal(await isStandIn(path.join(dir, '添付.zip'), temp), null, 'a link')
+  await run.dispose()
+})
+
+test('the page\'s file fields are listed as `file` (a hidden one too, behind the page\'s own button), only with a name; never pressed', async () => {
+  const { JSDOM } = await import('jsdom')
+  const { BROWSER_SNAPSHOT_SCRIPT } = await import('../shared/browser-browse-script')
+  const dom = new JSDOM(`<!doctype html><html><body>
+    <label for="c">契約書を選ぶ</label><input id="c" type="file" name="contract" style="display:none">
+    <input type="file" aria-label="名前のない欄">
+    <input type="file" name="off" disabled>
+    <button>送る</button></body></html>`, { runScripts: 'outside-only', url: 'https://shop.example.test/' })
+  const w = dom.window as unknown as { Element: { prototype: { getClientRects(): unknown[]; getBoundingClientRect(): unknown } }; eval(s: string): unknown }
+  w.Element.prototype.getBoundingClientRect = function (this: { style?: { display?: string } }) {
+    return this.style?.display === 'none' ? { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } : { left: 1, top: 1, right: 11, bottom: 11, width: 10, height: 10 }
+  }
+  // jsdom has no layout and no innerText: the text content stands in for it.
+  Object.defineProperty((dom.window as unknown as { HTMLElement: { prototype: object } }).HTMLElement.prototype, 'innerText', { get(this: { textContent: string }) { return this.textContent } })
+  const page = JSON.parse(String(w.eval(BROWSER_SNAPSHOT_SCRIPT))) as { elements: Array<{ role: string; name: string }> }
+  const files = page.elements.filter(e => e.role === 'file')
+  assert.deepEqual(files.map(e => e.name), ['契約書を選ぶ'])
+  const aim = (w as unknown as { __acbAim: { press(ref: number): { ok: boolean; why?: string } } }).__acbAim
+  const ref = page.elements.findIndex(e => e.role === 'file')
+  assert.deepEqual(JSON.parse(JSON.stringify(aim.press(ref))), { ok: false, why: 'file' }, 'a press on a file field is refused in the page as well')
+})
+
+test('every tool set reads an attach as the app\'s own word and shows it back with its ref', async () => {
+  const { readToolsetAnswer, toolsetHistory, BROWSER_OPERATOR_TOOLSETS } = await import('../shared/browser-operator-toolsets')
+  for (const set of BROWSER_OPERATOR_TOOLSETS) {
+    assert.deepEqual(readToolsetAnswer(set, '{"do":"attach","ref":5,"file":1}', { page: null, history: [] } as never), { text: '{"do":"attach","ref":5,"file":1}' }, set)
+    assert.deepEqual(toolsetHistory(set, [{ do: 'attach', ref: 5, outcome: 'ok' }]), [{ do: 'attach', ref: 5, outcome: 'ok' }], set)
+  }
 })
