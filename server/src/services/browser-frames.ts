@@ -210,6 +210,9 @@ export const UNKNOWN_SOURCE = 'unknown-source'
 /** The end reason of a Skill run ended because its one work run is over (`settle`). */
 export const WORK_ENDED = 'work-ended'
 
+/** The end reason of a locked run whose every write in doubt the person answered (`confirm`): it lets the domain go. */
+export const ANSWERED = 'answered'
+
 const RUN_ID_RE = /^bf_[0-9a-f]{32}$/
 const CONVERSATION_RE = /^[A-Za-z0-9_-]{1,100}$/
 const HASH_RE = /^sha256:[0-9a-f]{64}$/
@@ -1117,8 +1120,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * card. Bound like a sure report — the member's own run and **its own PC** — and only for an `unknown` write, only past
      * its permit + 5 s + 30 s on both clocks (it may still be on its way before), once (another answer after it:
      * `BROWSER_FRAME_CONFIRMED`; the same answer again — a lost answer of ours — is answered as kept, nothing written). Kept
-     * with who and when; it **never moves the write or the run**: a locked run stays locked whatever the answer, and
-     * nothing is sent again (「されていなかった」: the person asks again in the chat — a new run).
+     * with who and when; it **never moves the write** and nothing is sent again (「されていなかった」: the person asks again
+     * in the chat — a new run). A locked run stays locked until the person answered its every write in doubt; then it ends
+     * (`answered`) and lets the domain go, instead of holding it to its hour.
      */
     confirm(member: Member, runId: string, body: unknown, deviceKey?: string): Outcome<BrowserFrameRunView> {
       const found = ownRun(member, runId)
@@ -1147,6 +1151,15 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (!r.insertConfirm(run.id, { seq, answer: given, confirmedBy: member.userId, confirmedAt: iso(now) })) {
           return refuse('conflict', W.confirmDone, { code: 'BROWSER_FRAME_CONFIRMED' })
         }
+        // A locked run can send nothing more: once the person answered every write of it in doubt (and none may still be on
+        // its way), nothing is left for it to hold the domain for — it ends now instead of at its hour. The writes and the
+        // answers stay as they are; an answer still missing keeps it locked, as before.
+        const answered = new Set(r.confirms(run.id).map(c => c.seq))
+        const checked = r.refusalChecks(run.id)
+        const writes = r.writes(run.id)
+        const open = writes.some(x => x.state === 'permitted'
+          || ((x.state === 'unknown' || (x.state === 'refused' && !checked.includes(x.seq))) && !answered.has(x.seq)))
+        if (run.state === 'locked' && !open) endRun(member.companyId, run, ANSWERED, now)
         return ok(view(member.companyId, r.run(run.id) as FrameRunRow))
       })
     },

@@ -200,8 +200,9 @@ RunEnds ==
 
 \* `confirm`: the person answers about the write in doubt from the card, once, only past its permit + 5 s + 30 s (both
 \* clocks), from the run's own PC (folded in). The person looks at the site, so the answer is true when given:
-\* されていなかった only while it has not reached the site, 済んでいた only once it has. It never moves the write or the
-\* run: a locked run stays locked, nothing is sent again.
+\* されていなかった only while it has not reached the site, 済んでいた only once it has. It never moves the write, and
+\* nothing is sent again; the server then ends a locked run with nothing else in doubt (it lets the domain go): that is
+\* `RunEnds` from "locked", already a step of this model.
 PersonConfirms(k) ==
     /\ k = n /\ st[k] = "unknown" /\ Past
     /\ \/ sends[k] = 0 /\ st' = [st EXCEPT ![k] = "cnotdone"]

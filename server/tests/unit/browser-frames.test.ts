@@ -984,9 +984,9 @@ describe('recovering from a failed write: the site refused it; the person answer
     now += 1_000
     expect(value(confirm(run.runId, 1, 'not_done')).writes[0].confirmed).toEqual({ answer: 'not_done', by: alice.userId, at: iso(now - 1_000) })
     expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_frame_write_confirms').get()).toEqual({ n: 1 })
-    // The answer never unlocks the run: nothing more is permitted in it.
-    expect(answered.state).toBe('locked')
-    expect(code(await permit(run.runId, 2))).toBe('BROWSER_RUN_AFTER_UNKNOWN')
+    // The answer never unlocks the run: with nothing else in doubt it ends (the domain goes), nothing more is permitted in it.
+    expect(answered).toMatchObject({ state: 'ended', endReason: 'answered' })
+    expect(code(await permit(run.runId, 2))).toBe('BROWSER_RUN_ENDED')
     // And no later report changes what the person said: one that agrees is kept, one that contradicts is refused and noted.
     expect(value(report(run.runId, 1, 'refused')).outcome).toBe('recorded')
     const warned: string[] = []
@@ -1436,6 +1436,29 @@ describe('the write ledger across requests (agent-browser.md "The write ledger a
     value(await approve(alice, next))
     expect(code(await permit(next.runId, 1, alice, { method: 'POST', path: '/api/orders/42/note', fields: {} }))).toBe('BROWSER_WRITE_IN_DOUBT')
     expect(code(await permit(next.runId, 1, alice, { method: 'POST', path: '/api/orders/43/note', fields: {} }))).toBe('ok')
+  })
+
+  it('a locked run lets the domain go once the person answered its every write in doubt — not before, and nothing is sent again', async () => {
+    const run = await openAdhoc()
+    // Write 1: the site refused it and nobody read it again (still in doubt); write 2: its answer lost (the run locked).
+    value(await permit(run.runId, 1))
+    value(report(run.runId, 1, 'refused'))
+    value(await permit(run.runId, 2))
+    value(report(run.runId, 2, 'unknown'))
+    expect(value(frames.get(alice, run.runId))).toMatchObject({ state: 'locked' })
+    expect(code(await frames.start(bob, { plan: adhoc }, PC))).toBe('BROWSER_RUN_BUSY')
+    now += 36_000
+    // One answer of two: still locked, the domain still held.
+    value(confirm(run.runId, 2, 'not_done'))
+    expect(value(frames.get(alice, run.runId))).toMatchObject({ state: 'locked', endReason: null })
+    expect(code(await frames.start(bob, { plan: adhoc }, PC))).toBe('BROWSER_RUN_BUSY')
+    // The last answer: the run ends and the domain is free at once (not at the run's hour); the writes stay as they were.
+    const seen = value(confirm(run.runId, 1, 'done'))
+    expect(seen).toMatchObject({ state: 'ended', endReason: 'answered' })
+    expect(seen.writes.map(w => w.state)).toEqual(['refused', 'unknown'])
+    expect(frames.holderOn(CO, DOMAIN)).toBeNull()
+    expect(code(await permit(run.runId, 1))).not.toBe('ok')
+    expect(code(await frames.start(bob, { plan: adhoc }, PC))).toBe('ok')
   })
 
   it('the person\'s answer ends the doubt — 済んでいた or されていなかった — and nothing of the earlier run moves', async () => {
