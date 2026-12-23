@@ -542,7 +542,7 @@ interface WorkWorld {
   /** The member's own draft's steps as the server holds them (by its id); absent: main reads no draft. */
   draftSteps?: (draftId: string) => string | null
   /** The draft's text and the server's notes beside its steps (absent: none, so no marks on the card). */
-  draftTexts?: { declaration: string; baseDeclaration: string; notes: { writes: Array<{ write: number; marks: Array<'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open' | 'body-none' | 'body-unread' | 'body-many'>; idFields: string[] }>; leftOut: [] } }
+  draftTexts?: { declaration: string; baseDeclaration: string; notes: { writes: Array<{ write: number; marks: Array<'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open'>; body?: 'none' | 'unread' | 'many'; idFields: string[] }>; leftOut: [] } }
   /** The window starts closed; the controller's `windowForRun` opens it (true) or has nothing to open (false). */
   reopens?: boolean
   /** The screen image each operator step got (decoded), in order. */
@@ -1613,7 +1613,7 @@ test('a draft run\'s card says which writes may delete or change what exists (th
   const yaml = 'domain: shop.example.test\nwrites:\n  - { method: POST, path: /coupons, max: 1 }\nsafe_pattern: none\n'
   const t = workWorld({
     answers: [SKILL_PLAN], frameStart: () => draftStarted({ afterRead: ['/coupons/{n}', '/coupons'] }), draftSteps: () => DRAFT_STEPS,
-    draftTexts: { declaration: yaml, baseDeclaration: yaml, notes: { writes: [{ write: 1, marks: ['may-delete', 'updates-existing', 'id-in-body', 'body-none'], idFields: [] }], leftOut: [] } },
+    draftTexts: { declaration: yaml, baseDeclaration: yaml, notes: { writes: [{ write: 1, marks: ['may-delete', 'updates-existing', 'id-in-body'], body: 'none', idFields: [] }], leftOut: [] } },
   })
   const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
   for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
@@ -1622,8 +1622,7 @@ test('a draft run\'s card says which writes may delete or change what exists (th
   assert.equal(marked.length, 1)
   assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.marks['updates-existing']))
   // A write whose fields the recording did not name says so, and that each is asked (review of #1652).
-  assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.marks['body-none']))
-  assert.ok(BROWSER_SKILL_DRAFT_WORDS.marks['body-none'].includes('送る前に1つずつ聞きます'))
+  assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.body.none))
   assert.equal(sentences.some(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['id-in-body'])), false)
   // Where it reads after writing, in one line.
   assert.deepEqual(sentences.filter(x => x.startsWith('書いたあと確かめに読むところ')), [CW.afterRead(['/coupons/{n}', '/coupons'])])

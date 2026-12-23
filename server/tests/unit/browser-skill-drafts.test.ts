@@ -496,26 +496,21 @@ describe('read for a run of a draft (forRun, owner decision 2026-12-23): the aut
     expect(runs(again)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
     // A new recording is a new draft: it may run.
     expect(runs(draftOf(alice))).toBe('ok')
-    // The pending request (of the declined draft) approved by an admin: another draft's approval never revives the
-    // declined recordings, so the draft made apart from it stays stopped.
+    // The pending request approved by an admin: its recording is approved, so the draft made again from it runs.
     expect(requests.claim('r2', iso(now + 2000), iso(now))).toBe(true)
     expect(requests.approve('r2', iso(now + 2000), admin.userId, iso(now + 2000), 'per_run')).toBe(true)
-    expect(runs(again)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
-    // Its own request approved: it runs.
-    ask('r3', again.id, now + 3000)
-    expect(requests.claim('r3', iso(now + 4000), iso(now))).toBe(true)
-    expect(requests.approve('r3', iso(now + 4000), admin.userId, iso(now + 4000), 'per_run')).toBe(true)
     expect(runs(again)).toBe('ok')
     // The company Skill made from it taken back by an admin: the draft stops too, until it is approved again.
-    const approval = data.browserSkills.insert({ skillPath: '.claude/skills/order-note', declarationHash: `sha256:${'1'.repeat(64)}`, mode: 'per_run', how: 'approved', approvedBy: admin.userId, approvedAt: iso(now + 4000), filesSeen: null })
+    const approval = data.browserSkills.insert({ skillPath: '.claude/skills/order-note', declarationHash: `sha256:${'1'.repeat(64)}`, mode: 'per_run', how: 'approved', approvedBy: admin.userId, approvedAt: iso(now + 2000), filesSeen: null })
     expect(runs(again)).toBe('ok')
-    expect(data.browserSkills.revoke(approval.seq, iso(now + 5000), admin.userId)).toBe(true)
+    expect(data.browserSkills.revoke(approval.seq, iso(now + 3000), admin.userId)).toBe(true)
     expect(runs(again)).toBe('BROWSER_SKILL_DRAFT_REVOKED')
     expect(runs(draftOf(alice))).toBe('ok')
   })
 
-  it('a declined recording stops every draft made with it, mixed or not, until an admin approves that draft; a remake hands on an approval only when it shares a recording (owner decision 2026-12-23, review of #1652)', () => {
-    const requests = sqliteCompanyData(conn).forCompany(CO).browserSkillRequests
+  it('judged per recording: a declined recording stops every draft holding it, mixed or not, until a draft holding it is approved — whatever was saved, remade or deleted (owner decision 2026-12-23, review of #1652)', () => {
+    const data = sqliteCompanyData(conn).forCompany(CO)
+    const requests = data.browserSkillRequests
     const [r1, r2, r3, r4] = [1, 2, 3, 4].map(() => sendRecording(alice).id)
     // The drafts each send made: out of the way of the member's limit.
     for (const made of value(drafts.list(alice)).drafts) value(drafts.remove(alice, made.id))
@@ -528,44 +523,50 @@ describe('read for a run of a draft (forRun, owner decision 2026-12-23): the aut
       else expect(requests.claim(id, iso(at), iso(at)) && requests.approve(id, iso(at), admin.userId, iso(at), 'per_run')).toBe(true)
     }
     const runs = (x: { id: string; version: string }) => code(drafts.forRun(alice, x.id, x.version))
-    const a = value(drafts.create(alice, { recordingIds: [r1] }))
-    decide('ra', a, now, 'decline')
-    // Made again from it with another recording, or made apart from the same one mixed with another: stopped.
-    const b = value(drafts.create(alice, { recordingIds: [r1, r2], replaces: a.id }))
-    expect(runs(b)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
-    const c = value(drafts.create(alice, { recordingIds: [r2, r1] }))
-    expect(runs(c)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
-    // A draft made only of recordings nobody declined runs as before.
-    const fresh = value(drafts.create(alice, { recordingIds: [r2] }))
+    const make = (recordingIds: string[], replaces?: string) => value(drafts.create(alice, { recordingIds, ...(replaces ? { replaces } : {}) }))
+    // r4 declined; X from r3 approved.
+    const w = make([r4])
+    decide('rw', w, now, 'decline')
+    const x = make([r3])
+    decide('rx', x, now + 1000, 'approve')
+    expect(runs(x)).toBe('ok')
+    // [r3, r4] stays stopped — made apart, or as a remake of the approved X (nothing is handed on).
+    const mixed = make([r3, r4])
+    expect(runs(mixed)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    const remade = make([r3, r4], x.id)
+    expect(runs(remade)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    // r4 alone stays stopped: saved, remade, or deleted and made again.
+    const saved = value(drafts.save(alice, w.id, { expectedVersion: w.version, steps: '# 手順' }))
+    expect(runs(saved)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    const w2 = make([r4], w.id)
+    expect(runs(w2)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    value(drafts.remove(alice, w2.id))
+    const w3 = make([r4])
+    expect(runs(w3)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    // Recordings nobody decided on run as before.
+    const fresh = make([r1, r2])
     expect(runs(fresh)).toBe('ok')
-    value(drafts.remove(alice, fresh.id))
-    // An admin approving c lets c run, never b: another draft's approval does not revive a declined recording.
-    decide('rc', c, now + 1000, 'approve')
-    expect(runs(c)).toBe('ok')
-    expect(runs(b)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
-    // A later decline of a draft sharing c's recording stops c again.
-    const d = value(drafts.create(alice, { recordingIds: [r2] }))
-    decide('rd', d, now + 2000, 'decline')
-    expect(runs(c)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
-    // A remake hands on its line's approval only when it shares a recording: x approved after w was declined; x made
-    // again from w's recording alone is not x's line, so w's decline stops it.
-    const w = value(drafts.create(alice, { recordingIds: [r4] }))
-    decide('rw', w, now + 3000, 'decline')
-    const x = value(drafts.create(alice, { recordingIds: [r3] }))
-    decide('rx', x, now + 4000, 'approve')
-    const y = value(drafts.create(alice, { recordingIds: [r4], replaces: x.id }))
-    expect(runs(y)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
-    // Shared with it, the line (and its approval) goes on: x again from r3 and r4 runs, w's decline being before x's approval.
-    const x2 = value(drafts.create(alice, { recordingIds: [r3] }))
-    decide('rx2', x2, now + 5000, 'approve')
-    expect(runs(value(drafts.create(alice, { recordingIds: [r3, r4], replaces: x2.id })))).toBe('ok')
+    // An approval of a draft holding r4 frees r4 everywhere: the mixed draft and the remake run.
+    decide('rm', mixed, now + 2000, 'approve')
+    expect([runs(mixed), runs(remade), runs(w3)]).toEqual(['ok', 'ok', 'ok'])
+    // A later decline of a draft holding r3 and r4 stops every draft holding either (X itself went with its remake).
+    decide('rr', remade, now + 3000, 'decline')
+    expect([runs(make([r3])), runs(mixed), runs(w3)]).toEqual(['BROWSER_SKILL_DRAFT_DECLINED', 'BROWSER_SKILL_DRAFT_DECLINED', 'BROWSER_SKILL_DRAFT_DECLINED'])
+    // Not the drafts of other recordings.
+    expect(runs(fresh)).toBe('ok')
+    // A take-back of the Skill an approval of a draft holding r1 made stops the drafts holding r1.
+    decide('rf', fresh, now + 4000, 'approve')
+    const approval = data.browserSkills.insert({ skillPath: '.claude/skills/note-rf', declarationHash: `sha256:${'1'.repeat(64)}`, mode: 'per_run', how: 'approved', approvedBy: admin.userId, approvedAt: iso(now + 4000), filesSeen: null })
+    expect(runs(fresh)).toBe('ok')
+    expect(data.browserSkills.revoke(approval.seq, iso(now + 5000), admin.userId)).toBe(true)
+    expect(runs(fresh)).toBe('BROWSER_SKILL_DRAFT_REVOKED')
   })
 
-  it('the line of a draft is kept after it goes, and never changes (trigger)', () => {
+  it('which recordings a draft held is kept after it goes, and never changes (trigger)', () => {
     const d = draftOf(alice)
     value(drafts.remove(alice, d.id))
-    expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_skill_draft_lineage WHERE draft_id = ?').get(d.id)).toEqual({ n: 1 })
-    expect(() => conn.prepare("UPDATE browser_skill_draft_lineage SET lineage = 'x' WHERE draft_id = ?").run(d.id)).toThrow(/line of work/)
+    expect(conn.prepare('SELECT recordings FROM browser_skill_draft_recordings WHERE draft_id = ?').get(d.id)).toEqual({ recordings: JSON.stringify(d.recordingIds) })
+    expect(() => conn.prepare("UPDATE browser_skill_draft_recordings SET recordings = '[]' WHERE draft_id = ?").run(d.id)).toThrow(/recordings it was made from/)
   })
 
   it('a member who left reads nothing of their draft', () => {

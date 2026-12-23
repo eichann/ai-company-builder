@@ -25,22 +25,11 @@ export interface BrowserSkillDraftRow {
 
 export type BrowserSkillDraftChange = Pick<BrowserSkillDraftRow, 'name' | 'declaration' | 'steps' | 'version' | 'updatedAt' | 'deleteAt'>
 
-/** The line of work a draft belongs to (review of #1652): the first draft's id along `replaces`, and its recordings' key. */
-export interface BrowserSkillDraftLine {
-  lineage: string
-  /** shared/core/browser-skill-draft.ts `browserSkillDraftRecordingsKey`. */
-  recordings: string
-}
-
 export interface BrowserSkillDraftRepository {
-  /** The draft and its line (the line is kept after the draft goes). */
-  insert(row: BrowserSkillDraftRow, line: BrowserSkillDraftLine): void
-  /** The line a draft of the author was made in, or null (a draft from before the lines were kept, or none). */
-  lineOf(userId: string, id: string): BrowserSkillDraftLine | null
-  /** The author's draft ids made in this lineage (gone ones included), and the lineage itself (its first draft's id). */
-  lineIds(userId: string, lineage: string): string[]
-  /** The author's draft ids (gone ones included) made from at least one of these recordings. */
-  sharingRecordings(userId: string, recordingIds: readonly string[]): string[]
+  /** The draft, and which recordings it was made from (kept after the draft goes). */
+  insert(row: BrowserSkillDraftRow): void
+  /** The author's drafts (gone ones included) made from at least one of these recordings, each with all its recordings. */
+  sharingRecordings(userId: string, recordingIds: readonly string[]): Array<{ draftId: string; recordings: string[] }>
   /** The author's draft, unless past its `deleteAt` at `now` or made before `since` (the author's current membership). */
   byId(userId: string, id: string, now: string, since: string): BrowserSkillDraftRow | null
   /** The author's drafts, newest change first, not past `deleteAt`, made at or after `since`. */

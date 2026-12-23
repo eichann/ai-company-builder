@@ -23,8 +23,8 @@
  *   reviewer: it changes something that already exists (`updates-existing`), its body names an id field not taken from an
  *   earlier answer (`id-in-body`: fixing its value for a create keeps it from changing an existing one), its address says
  *   delete / remove in a word (`may-delete`: only the method DELETE is left out; a POST can delete too), no `body` could be
- *   drafted (`body-none`: no field sent; `body-unread`: a body not read or a masked name; `body-many`: more fields than a
- *   body holds — a run of the draft asks the person each field). The same recordings
+ *   drafted, its own note says why (`body`: `none` no field sent, `unread` a body not read or a masked name, `many` more
+ *   fields than a body holds — a run of the draft asks the person each field, and cannot send more than a body holds). The same recordings
  *   always give the same text, and that text always parses.
  * - `browserSkillDraftCoveredProblem(draft, base)`: a change of a draft's declaration is taken only when it is no wider
  *   than what was made from the recordings (`base`): each write fits one base write — the same method and method override,
@@ -48,7 +48,12 @@ export const BROWSER_SKILL_DRAFT_LIMITS = Object.freeze({
 /** Why a recorded write is not in the draft: fixed words. */
 export type BrowserSkillDraftLeftOut = 'no-answer' | 'not-taken' | 'deletes' | 'wide-path' | 'bad-path' | 'query' | 'query-values' | 'override' | 'any-segment'
 /** What the person and the reviewer are told about a write of the draft: fixed words. */
-export type BrowserSkillDraftMark = 'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open' | 'body-none' | 'body-unread' | 'body-many'
+export type BrowserSkillDraftMark = 'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open'
+/**
+ * Why no `body` could be drafted for a write: no field sent, a body not read (or a masked name), more fields than a body
+ * holds. Kept apart from the marks: a released app prints every mark by its words and has none for these.
+ */
+export type BrowserSkillDraftBodyNote = 'none' | 'unread' | 'many'
 /** Why no draft is made. */
 export type BrowserSkillDraftRefusal = 'not-a-recording' | 'domains' | 'too-many-recordings' | 'no-writes' | 'too-many-writes'
 
@@ -56,6 +61,8 @@ export interface BrowserSkillDraftWriteNote {
   /** The write's place in the declaration (1-based, as `{made:<n>}` counts). */
   write: number
   marks: readonly BrowserSkillDraftMark[]
+  /** Why no `body` was drafted; absent when one was. */
+  body?: BrowserSkillDraftBodyNote
   /** The body fields `id-in-body` names (the recording's kept names). */
   idFields: readonly string[]
   /** Where it was seen: the recording (0-based) and the step id. */
@@ -78,10 +85,12 @@ export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
     'id-in-body': '送る中身に番号らしい欄があります。新しく作るときの値を決めておくと、すでにあるものを変えられなくなります。',
     'may-delete': 'アドレスに「消す」にあたる言葉があります。消す書き込みかもしれません。',
     'query-value-open': 'アドレスの ? のあとの値は記録に残していないので、（何かの値）としています。どんな値でも合います。決まった値なら、その値に直してください。',
-    'body-none': '記録では送る欄がありませんでした。送る欄があれば、送る前に1つずつ聞きます。',
-    'body-unread': '送る欄の名前を記録から読み取れませんでした。送る前に1つずつ聞きます。',
-    'body-many': '送る欄が多すぎて、記録からは決めておけませんでした。送る前に1つずつ聞きます。',
   } satisfies Record<BrowserSkillDraftMark, string>),
+  body: Object.freeze({
+    none: '記録では送る欄がありませんでした。送る欄があれば、送る前に1つずつ聞きます。',
+    unread: '送る欄の名前を記録から読み取れませんでした。送る前に1つずつ聞きます。',
+    many: '送る欄が多すぎて、AI には送れません。この書き込みは、ご本人がサイトで行ってください。',
+  } satisfies Record<BrowserSkillDraftBodyNote, string>),
   leftOut: Object.freeze({
     'no-answer': 'サイトから答えがなかった書き込みは入れていません。',
     'not-taken': 'サイトが受け付けなかった書き込みは入れていません。',
@@ -102,11 +111,6 @@ export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
   } satisfies Record<BrowserSkillDraftRefusal, string>),
 })
 
-/**
- * The key of a draft's recordings: their ids sorted, as JSON. Two drafts of one person with the same key are one line of
- * work: an admin's decision on a request of one holds for the other (review of #1652).
- */
-export const browserSkillDraftRecordingsKey = (recordingIds: readonly string[]): string => JSON.stringify([...recordingIds].sort())
 
 const isPlaceholder = (seg: string) => seg.startsWith('{')
 const ANSWER_ID_KEYS = ['id', 'data.id']
@@ -301,8 +305,8 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
     if (g.query !== null && browserSkillQueryHasPlaceholder(g.query)) marks.push('query-value-open')
     // No `body` drafted: a run asks the person each field. Why, in the person's words: no field sent, a body not read or a
     // masked name, or more fields than a body holds.
-    if (bodyOf(g) === null) marks.push(g.bodyNames === null ? 'body-unread' : g.bodyNames.size === 0 ? 'body-none' : 'body-many')
-    return { write: i + 1, marks, idFields, seen: g.seen }
+    const body: BrowserSkillDraftBodyNote | null = bodyOf(g) !== null ? null : g.bodyNames === null ? 'unread' : g.bodyNames.size === 0 ? 'none' : 'many'
+    return { write: i + 1, marks, ...(body ? { body } : {}), idFields, seen: g.seen }
   })
   return { ok: true, draft: { text, declaration: parsed.declaration, writes, leftOut } }
 }
@@ -386,25 +390,46 @@ export function browserSkillDraftWriteMarks(draft: BrowserSkillDeclaration, base
 }
 
 /**
- * Does `after` stop asking the person for a write `before` asked them for (review of #1652)? True when a write of `after`
- * that lies within a `confirm: person` write of `before` — or one that write lies within (made wider again) — is not
- * `confirm: person`. On a `save` (the AI's edit of the draft) a `confirm: person` write also stays as it is: the same
- * method, `_method`, path and query, still `confirm: person` (its fields may still be narrowed). Without that, two saves
- * could drop it — narrow `/items/{n}` to `/items/5`, then add `/items/6` without it; with it, every later save is compared
- * with the first write that asked, so one step's check covers the whole line of saves. A `remake` (the draft made again
- * from recordings, which never give `confirm: person`) may drop a write no recording names any more, never keep one
- * without it; its address then is no recording's, so no later save can add it back. The drafts' own rule: a company
- * Skill's edit keeps `browserConfirmDropped`.
+ * Per write of `draft`: why the recordings gave no `body` for it (the notes of the base writes that cover it), when none
+ * of them has one (`browserSkillDraftFieldsUnknown`); else empty.
  */
-export function browserSkillDraftConfirmDropped(before: BrowserSkillDeclaration, after: BrowserSkillDeclaration, change: 'save' | 'remake'): boolean {
-  const asked = before.writes.filter(b => b.confirm === 'person')
-  if (change === 'save' && asked.some(b => !after.writes.some(w => w.confirm === 'person' && sameTarget(w, b)))) return true
-  return after.writes.some(w => w.confirm !== 'person' && asked.some(b =>
-    writeWithin({ draft: after, base: before }, w, b) || writeWithin({ draft: before, base: after }, b, w)))
+export function browserSkillDraftWriteBodyNotes(draft: BrowserSkillDeclaration, base: BrowserSkillDeclaration, notes: ReadonlyArray<{ write: number; body?: BrowserSkillDraftBodyNote }>): BrowserSkillDraftBodyNote[][] {
+  const unknown = browserSkillDraftFieldsUnknown(draft, base)
+  return draft.writes.map((w, i) => {
+    if (!unknown[i]) return []
+    const out = new Set<BrowserSkillDraftBodyNote>()
+    base.writes.forEach((b, j) => {
+      const note = notes.find(n => n.write === j + 1)?.body
+      if (note && writeWithin({ draft, base }, w, b)) out.add(note)
+    })
+    return [...out]
+  })
 }
 
-const sameTarget = (a: BrowserSkillWrite, b: BrowserSkillWrite): boolean =>
-  a.method === b.method && a.fields._method === b.fields._method && a.path === b.path && (a.query ?? null) === (b.query ?? null)
+/**
+ * Does `after` stop asking the person for a write `before` asked them for (review of #1652)? True when a write of `after`
+ * that lies within a `confirm: person` write of `before` — or one that write lies within (made wider again) — is not
+ * `confirm: person`. On a save (`base`: the unchanged declaration made from the recordings), also judged per base write:
+ * where `before` had a `confirm: person` write inside a base write, `after` still has one inside it and none without it.
+ * So narrowing it (a value written into `?x={x}`, a field fixed) is fine, but neither dropping it nor adding a neighbour
+ * without it — not in one save, nor in two (narrow `/items/{n}` to `/items/5`, then add `/items/6`: the base write
+ * `/items/{n}` still holds both). A remake (`base` null: the recordings change, and never give `confirm: person`) may drop
+ * a write no recording names any more, never keep one without it. The drafts' own rule: a company Skill's edit keeps
+ * `browserConfirmDropped`.
+ */
+export function browserSkillDraftConfirmDropped(before: BrowserSkillDeclaration, after: BrowserSkillDeclaration, base: BrowserSkillDeclaration | null): boolean {
+  const asked = before.writes.filter(b => b.confirm === 'person')
+  if (after.writes.some(w => w.confirm !== 'person' && asked.some(b =>
+    writeWithin({ draft: after, base: before }, w, b) || writeWithin({ draft: before, base: after }, b, w)))) return true
+  if (base === null) return false
+  return base.writes.some(bw => {
+    if (!asked.some(b => writeWithin({ draft: before, base }, b, bw))) return false
+    const inside = after.writes.filter(w => writeWithin({ draft: after, base }, w, bw))
+    // A write without it there is new unless it lies within one `before` already had without it (kept or narrowed).
+    const added = (w: BrowserSkillWrite) => !before.writes.some(b => b.confirm !== 'person' && writeWithin({ draft: after, base: before }, w, b))
+    return !inside.some(w => w.confirm === 'person') || inside.some(w => w.confirm !== 'person' && added(w))
+  })
+}
 
 /**
  * Per write of `draft`: the recordings named none of the fields it sends — every base write that covers it has no `body`

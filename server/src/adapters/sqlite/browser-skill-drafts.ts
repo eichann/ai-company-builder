@@ -4,7 +4,7 @@
  * to the author.
  */
 import type Database from 'better-sqlite3'
-import type { BrowserSkillDraftLine, BrowserSkillDraftRepository, BrowserSkillDraftRow } from '../../ports/browser-skill-drafts'
+import type { BrowserSkillDraftRepository, BrowserSkillDraftRow } from '../../ports/browser-skill-drafts'
 
 type DbRow = {
   id: string; user_id: string; name: string; domain: string; recording_ids: string; base_declaration: string; base_notes: string
@@ -19,30 +19,20 @@ const toRow = (r: DbRow): BrowserSkillDraftRow => ({
 
 export function sqliteBrowserSkillDraftRepository(conn: Database.Database, companyId: string): BrowserSkillDraftRepository {
   return {
-    insert(row, line) {
+    insert(row) {
       conn.prepare(`INSERT INTO browser_skill_drafts (company_id, ${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         companyId, row.id, row.userId, row.name, row.domain, row.recordingIds, row.baseDeclaration, row.baseNotes, row.declaration,
         row.steps, row.version, row.triedVersion, row.createdAt, row.updatedAt, row.deleteAt,
       )
-      conn.prepare('INSERT INTO browser_skill_draft_lineage (company_id, draft_id, user_id, lineage, recordings) VALUES (?, ?, ?, ?, ?)')
-        .run(companyId, row.id, row.userId, line.lineage, line.recordings)
-    },
-    lineOf(userId, id) {
-      const r = conn.prepare('SELECT lineage, recordings FROM browser_skill_draft_lineage WHERE company_id = ? AND user_id = ? AND draft_id = ?')
-        .get(companyId, userId, id) as BrowserSkillDraftLine | undefined
-      return r ? { lineage: r.lineage, recordings: r.recordings } : null
-    },
-    lineIds(userId, lineage) {
-      const rows = conn.prepare('SELECT draft_id FROM browser_skill_draft_lineage WHERE company_id = ? AND user_id = ? AND lineage = ?')
-        .all(companyId, userId, lineage) as Array<{ draft_id: string }>
-      return [...new Set([lineage, ...rows.map(r => r.draft_id)])]
+      conn.prepare('INSERT INTO browser_skill_draft_recordings (company_id, draft_id, user_id, recordings) VALUES (?, ?, ?, ?)')
+        .run(companyId, row.id, row.userId, row.recordingIds)
     },
     sharingRecordings(userId, recordingIds) {
       if (recordingIds.length === 0) return []
-      const rows = conn.prepare(`SELECT draft_id FROM browser_skill_draft_lineage l WHERE company_id = ? AND user_id = ?
+      const rows = conn.prepare(`SELECT draft_id, recordings FROM browser_skill_draft_recordings l WHERE company_id = ? AND user_id = ?
         AND EXISTS (SELECT 1 FROM json_each(l.recordings) r WHERE r.value IN (SELECT value FROM json_each(?)))`)
-        .all(companyId, userId, JSON.stringify(recordingIds)) as Array<{ draft_id: string }>
-      return rows.map(r => r.draft_id)
+        .all(companyId, userId, JSON.stringify(recordingIds)) as Array<{ draft_id: string; recordings: string }>
+      return rows.map(r => ({ draftId: r.draft_id, recordings: JSON.parse(r.recordings) as string[] }))
     },
     byId(userId, id, now, since) {
       const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_drafts WHERE company_id = ? AND user_id = ? AND id = ? AND delete_at > ? AND created_at >= ?`)

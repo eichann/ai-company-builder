@@ -23,7 +23,7 @@
  *   time — the later one gets 409 and reads again.
  */
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
-import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftRecordingsKey, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
+import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
 import { browserSkillPathOf, parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
@@ -32,8 +32,7 @@ import type {
   BrowserSkillDraftDetail, BrowserSkillDraftNotes, BrowserSkillDraftsList, BrowserSkillDraftSource, BrowserSkillDraftSummary,
 } from '../../shared/types/browser-skill-drafts'
 import { hashCanonical } from '../lib/content-hash'
-import type { BrowserSkillDraftLine, BrowserSkillDraftRepository, BrowserSkillDraftRow } from '../ports/browser-skill-drafts'
-import type { BrowserSkillRequestRow } from '../ports/browser-skill-requests'
+import type { BrowserSkillDraftRepository, BrowserSkillDraftRow } from '../ports/browser-skill-drafts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
@@ -73,8 +72,8 @@ export const BROWSER_SKILL_DRAFT_SERVER_WORDS = Object.freeze({
   stepsTooLarge: '手順書（SKILL.md）が長すぎます。AI が会社の手順としてそのまま読める長さ（約2万字）までにしてください。',
   badDeclaration: 'browser.yaml の形が決まりに合っていません。',
   wider: 'browser.yaml は、記録から作った範囲より広げられません（狭める直しだけができます）。',
-  confirmKept: '送る前に人が確かめる書き込み（confirm: person）は、下書きの直しや作り直しでは外せません。直しでは、その書き込みの送り先（アドレスと ? のあと）も変えられません。外さず、送り先はそのままで直してください。',
-  declined: 'この手順（または同じ記録から作った手順）は、管理者が会社で使うのを見送りました。管理者がこの手順を確かめて会社で使えるようにするまで、この手順では動かせません。管理者（オーナー・管理者）に相談するよう、ユーザーに伝えてください。',
+  confirmKept: '送る前に人が確かめる書き込み（confirm: person）は、下書きの直しや作り直しでは外せません。直しでは、その書き込みと同じ範囲に confirm: person のない書き込みを足すこともできません。外さずに直してください。',
+  declined: 'この手順に使った記録を、管理者が会社で使うのを見送りました。その記録を使った手順を管理者が確かめて会社で使えるようにするまで、この手順では動かせません。管理者（オーナー・管理者）に相談するよう、ユーザーに伝えてください。',
   revoked: 'この手順から作った会社の Skill を、管理者が使うのをやめました。管理者がもう一度承認するまで、この手順の下書きでも動かせません。管理者（オーナー・管理者）に相談するよう、ユーザーに伝えてください。',
   nothing: '直すもの（name・declaration・steps のどれか）がありません。',
   noDraft: (refusal: BrowserSkillDraftRefusal) => `下書きは作りませんでした（${BROWSER_SKILL_DRAFT_WORDS.refusals[refusal]}）`,
@@ -91,10 +90,16 @@ const HASH_RE = /^sha256:[0-9a-f]{64}$/
 const iso = (ms: number) => new Date(ms).toISOString()
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
-/** The stored declaration (text) had a write the person sends from ACB that `after` no longer asks them for. */
-const confirmDroppedBy = (before: string, after: BrowserSkillDeclaration, change: 'save' | 'remake'): boolean => {
+/**
+ * The stored declaration (text) had a write the person sends from ACB that `after` no longer asks them for; on a save,
+ * judged per write of the draft's base too (`base`: its text), on a remake (null) only by overlap.
+ */
+const confirmDroppedBy = (before: string, after: BrowserSkillDeclaration, base: string | null): boolean => {
   const b = parseBrowserSkillDeclaration(before)
-  return b.ok && browserSkillDraftConfirmDropped(b.declaration, after, change)
+  const from = base === null ? null : parseBrowserSkillDeclaration(base)
+  if (!b.ok) return false
+  // A base that no longer parses: judged by overlap only (the covered check refuses the save anyway).
+  return browserSkillDraftConfirmDropped(b.declaration, after, from?.ok ? from.declaration : null)
 }
 
 /**
@@ -146,7 +151,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
   }
 
   const notesOf = (d: BrowserSkillDraft): BrowserSkillDraftNotes => ({
-    writes: d.writes.map(w => ({ write: w.write, marks: [...w.marks], idFields: [...w.idFields] })),
+    writes: d.writes.map(w => ({ write: w.write, marks: [...w.marks], ...(w.body ? { body: w.body } : {}), idFields: [...w.idFields] })),
     leftOut: d.leftOut.map(l => ({ ...l })),
   })
 
@@ -164,40 +169,33 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
     }
   }
 
-  /** A draft's line: as kept, or (a draft from before the lines were kept) its own id and its recordings. */
-  const lineOf = (member: Member, r: BrowserSkillDraftRow): BrowserSkillDraftLine =>
-    drafts(member.companyId).lineOf(member.userId, r.id) ?? { lineage: r.id, recordings: browserSkillDraftRecordingsKey(JSON.parse(r.recordingIds) as string[]) }
-
   /**
-   * Why a draft runs no more, from what an admin decided (review of #1652, owner decision 2026-12-23):
-   * - its own line (the draft and the drafts it was made again from) was last declined, or approved but the company Skill
-   *   that approval made has had its approval taken back since;
-   * - or a decline of any other draft sharing one of its recordings (or a take-back of the Skill such a draft made) came
-   *   after its own line's last approval — even when the draft mixes that recording with others. Only an admin approving
-   *   this line again lets it run; another draft's approval never revives a declined recording.
-   * A request asked again but not decided yet changes nothing. A draft made only of new recordings has no decision: null.
+   * Why a draft runs no more, from what an admin decided (review of #1652, owner decision 2026-12-23), judged per recording
+   * of the author's own: for each recording the draft holds, the last of the decisions on any draft that held it — an
+   * approval, a decline, or the take-back of the company Skill an approval made — must not be a decline or a take-back.
+   * So a declined recording stops every draft holding it, mixed with others or not, until a draft holding it is approved;
+   * an approval of a draft without it never frees it. How the draft was made (remade, deleted and made again) plays no
+   * part. A request asked again but not decided yet changes nothing. Recordings nobody decided on: null.
    */
   function decidedAgainst(member: Member, r: BrowserSkillDraftRow): Refusal | null {
     const data = deps.companyData.forCompany(member.companyId)
-    const repo = drafts(member.companyId)
-    const line = lineOf(member, r)
-    const own = new Set([r.id, ...repo.lineIds(member.userId, line.lineage)])
-    const sharing = repo.sharingRecordings(member.userId, JSON.parse(line.recordings) as string[])
-    const decided = data.browserSkillRequests.decidedOf(member.userId, [...new Set([...own, ...sharing])])
-    const takenBackAt = (q: BrowserSkillRequestRow): string | null =>
-      (q.state === 'approved' ? data.browserSkills.latest(browserSkillPathOf(null, q.name))?.revokedAt ?? null : null)
-    /** Oldest decision first: the line's own last one. */
-    const ownLast = decided.filter(q => own.has(q.draftId)).at(-1) ?? null
-    if (ownLast?.state === 'declined') return refuse('conflict', W.declined, { code: 'BROWSER_SKILL_DRAFT_DECLINED' })
-    if (ownLast && takenBackAt(ownLast) !== null) return refuse('conflict', W.revoked, { code: 'BROWSER_SKILL_DRAFT_REVOKED' })
-    const approvedAt = ownLast?.decidedAt ?? ''
-    // Every decline of another draft sharing a recording counts, even one that draft was approved after: its approval is
-    // not this line's.
-    for (const q of decided) {
-      if (own.has(q.draftId)) continue
-      if (q.state === 'declined' && (q.decidedAt ?? '') > approvedAt) return refuse('conflict', W.declined, { code: 'BROWSER_SKILL_DRAFT_DECLINED' })
-      const back = takenBackAt(q)
-      if (back !== null && back > approvedAt) return refuse('conflict', W.revoked, { code: 'BROWSER_SKILL_DRAFT_REVOKED' })
+    const mine = JSON.parse(r.recordingIds) as string[]
+    const holders = drafts(member.companyId).sharingRecordings(member.userId, mine)
+    const held = new Map(holders.map(h => [h.draftId, h.recordings]))
+    /** Every decision on those drafts, as events on each recording they held; oldest first, a take-back after its approval. */
+    const events: Array<{ at: string; kind: 'approved' | 'declined' | 'taken-back'; recordings: readonly string[] }> = []
+    for (const q of data.browserSkillRequests.decidedOf(member.userId, [...held.keys()])) {
+      const recordings = held.get(q.draftId) ?? []
+      events.push({ at: q.decidedAt ?? '', kind: q.state === 'declined' ? 'declined' : 'approved', recordings })
+      const back = q.state === 'approved' ? data.browserSkills.latest(browserSkillPathOf(null, q.name))?.revokedAt ?? null : null
+      if (back !== null) events.push({ at: back, kind: 'taken-back', recordings })
+    }
+    // Stable: equal times keep the order above (a decision before its own take-back).
+    events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    for (const rec of mine) {
+      const last = events.filter(e => e.recordings.includes(rec)).at(-1)
+      if (last?.kind === 'declined') return refuse('conflict', W.declined, { code: 'BROWSER_SKILL_DRAFT_DECLINED' })
+      if (last?.kind === 'taken-back') return refuse('conflict', W.revoked, { code: 'BROWSER_SKILL_DRAFT_REVOKED' })
     }
     return null
   }
@@ -211,7 +209,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
     const made = browserSkillDraftFrom(sources.map(s => s.content))
     if (!made.ok) return refuse('conflict', W.noDraft(made.refusal), { code: 'BROWSER_SKILL_DRAFT_NONE', refusal: made.refusal })
     // A remake never drops a write the person sends from ACB (the recordings never give `confirm: person`; review of #1652).
-    if (replaces && confirmDroppedBy(replaces.declaration, made.draft.declaration, 'remake')) return refuse('conflict', W.confirmKept, { code: 'BROWSER_SKILL_DRAFT_CONFIRM_KEPT' })
+    if (replaces && confirmDroppedBy(replaces.declaration, made.draft.declaration, null)) return refuse('conflict', W.confirmKept, { code: 'BROWSER_SKILL_DRAFT_CONFIRM_KEPT' })
     const repo = drafts(member.companyId)
     // The draft it replaces is gone once this one is in: it neither counts nor holds its name.
     if (repo.countOf(member.userId, at, since) - (replaces ? 1 : 0) >= L.perMember) return refuse('conflict', W.tooMany, { code: 'BROWSER_SKILL_DRAFT_LIMIT' })
@@ -224,14 +222,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       declaration: made.draft.text, steps: '', version: draftVersion({ name: draftName, declaration: made.draft.text, steps: '' }), triedVersion: null,
       createdAt: at, updatedAt: at, deleteAt: iso(atMs + L.days * DAY_MS),
     }
-    // A remake stays in the line of the draft it replaces (and so keeps its approval) only when the two share a recording;
-    // made from other recordings only, it starts a line of its own.
-    const shares = replaces !== null && (JSON.parse(replaces.recordingIds) as string[]).some(x => sources.some(src => src.id === x))
-    const line: BrowserSkillDraftLine = {
-      lineage: replaces && shares ? lineOf(member, replaces).lineage : id,
-      recordings: browserSkillDraftRecordingsKey(sources.map(s => s.id)),
-    }
-    repo.insert(row, line)
+    repo.insert(row)
     if (replaces) repo.delete(member.userId, replaces.id)
     return ok(row)
   }
@@ -341,7 +332,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
         // a write the person sends from ACB stays theirs (review of #1652).
         if (typeof body.declaration === 'string') {
           const after = parseBrowserSkillDeclaration(body.declaration)
-          if (after.ok && confirmDroppedBy(row.declaration, after.declaration, 'save')) return refuse('bad-request', W.confirmKept, { code: 'BROWSER_SKILL_DRAFT_CONFIRM_KEPT' })
+          if (after.ok && confirmDroppedBy(row.declaration, after.declaration, row.baseDeclaration)) return refuse('bad-request', W.confirmKept, { code: 'BROWSER_SKILL_DRAFT_CONFIRM_KEPT' })
         }
         const next = {
           name: (body.name as string | undefined) ?? row.name,

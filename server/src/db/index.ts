@@ -53,7 +53,7 @@ import { browserLineSchema } from './schema/browser-lines'
 import { browserDeviceSchema } from './schema/browser-devices'
 import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
-import { browserSkillDraftLineageSchema, browserSkillDraftSchema, migrateBrowserSkillDraftLineage } from './schema/browser-skill-drafts'
+import { browserSkillDraftRecordingsSchema, browserSkillDraftSchema, migrateBrowserSkillDraftRecordings } from './schema/browser-skill-drafts'
 import { browserSkillRequestSchema } from './schema/browser-skill-requests'
 import { browserSkillSchema } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
@@ -170,7 +170,7 @@ const SCHEMA = [
   // Skill drafts from a member's own recordings (agent-browser.md "A Skill's draft from a recording"): a new table only.
   browserSkillDraftSchema,
   // Which drafts are one line of work, for an admin's decision on a request (a new table only; kept after a draft goes).
-  browserSkillDraftLineageSchema,
+  browserSkillDraftRecordingsSchema,
   // 「会社で使えるようにする」: a member's draft asked to become a company Skill (services/browser-skill-requests.ts): a new table only.
   browserSkillRequestSchema,
   // 「Skill の承認」 (agent-browser.md "A Skill's browser declaration and its approval"): a new table only.
@@ -294,7 +294,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // A real run of the member's own draft (after the trial's tables: its triggers name them).
   migrateBrowserFrameDraftRuns(conn)
   // Drafts made before the lineage table: each its own line (after SCHEMA made the table).
-  migrateBrowserSkillDraftLineage(conn)
+  migrateBrowserSkillDraftRecordings(conn)
   migrateBrowserRunWriteSiteRefused(conn)
   // Before the seeding below: it deletes stale manager rows per company.
   migrateRuleAndManagerCompanies(conn)

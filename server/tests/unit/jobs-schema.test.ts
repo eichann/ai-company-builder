@@ -101,7 +101,7 @@ const LATER_TABLES = [
   'browser_recordings',
   'browser_skill_drafts',
   // Which drafts are one line of work, for an admin's decision on a request (kept after a draft goes).
-  'browser_skill_draft_lineage',
+  'browser_skill_draft_recordings',
   'browser_skill_requests',
   // agent-browser.md "A Skill's browser declaration and its approval": which version of a Skill's declaration is approved.
   'browser_skill_approvals',

@@ -29,7 +29,7 @@ import {
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
-import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
+import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
 import type { BrowserSkillDraftDetail } from '../../../../shared/types/browser-skill-drafts'
 import { browserSkillStepsCheck, browserSkillStepsText, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
@@ -333,8 +333,12 @@ function draftMarkSentences(d: Pick<BrowserSkillDraftDetail, 'declaration' | 'ba
   const base = parseBrowserSkillDeclaration(d.baseDeclaration)
   if (!now.ok || !base.ok) return []
   const marks = browserSkillDraftWriteMarks(now.declaration, base.declaration, d.notes.writes)
+  const bodies = browserSkillDraftWriteBodyNotes(now.declaration, base.declaration, d.notes.writes)
   return frames.flatMap((f, i) => {
-    const shown = (marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing' || m === 'body-none' || m === 'body-unread' || m === 'body-many').map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m])
+    const shown = [
+      ...(marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing').map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m]),
+      ...(bodies[i] ?? []).map(b => BROWSER_SKILL_DRAFT_WORDS.body[b]),
+    ]
     return shown.length === 0 ? [] : [`${workWriteLine(f.method, f.path, f.query ?? null)}：${shown.join('')}`]
   })
 }

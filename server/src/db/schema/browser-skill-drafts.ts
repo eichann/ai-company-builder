@@ -1,5 +1,4 @@
 import type Database from 'better-sqlite3'
-import { browserSkillDraftRecordingsKey } from '../../../shared/core/browser-skill-draft'
 
 /**
  * Drafts of a company Skill made from a member's own 「ブラウザ操作」 recordings (agent-browser.md "A Skill's draft from a
@@ -51,37 +50,35 @@ export const browserSkillDraftSchema = `
 `
 
 /**
- * Which drafts are one line of work (review of #1652, owner decision 2026-12-23): an admin's decision on a request of a draft
- * holds for a draft made again from it (`replaces`: the same `lineage`) or from the same recordings (`recordings`: their ids,
- * sorted, as JSON). One row per draft, written with it and **kept after the draft goes** (ids only, no content), so deleting
- * a declined draft and making it again from the same recordings does not forget the decision. Fixed once written.
- * A new table only; drafts made before it get a row of their own (`migrateBrowserSkillDraftLineage`).
+ * Which recordings each draft of a member was made from (review of #1652, owner decision 2026-12-23): an admin's decision
+ * on a request of a draft is a decision on each recording it held, so a recording declined in one draft stays declined in
+ * any other draft of it until a draft holding it is approved. One row per draft, written with it and **kept after the
+ * draft goes** (ids only, no content), so deleting a declined draft and making it again does not forget the decision.
+ * Fixed once written. A new table only; drafts made before it get theirs at startup (`migrateBrowserSkillDraftRecordings`).
  */
-export const browserSkillDraftLineageSchema = `
-    CREATE TABLE IF NOT EXISTS browser_skill_draft_lineage (
+export const browserSkillDraftRecordingsSchema = `
+    CREATE TABLE IF NOT EXISTS browser_skill_draft_recordings (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       draft_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
-      lineage TEXT NOT NULL,
       recordings TEXT NOT NULL,
       PRIMARY KEY (company_id, draft_id)
     );
-    CREATE INDEX IF NOT EXISTS idx_browser_skill_draft_lineage_user ON browser_skill_draft_lineage(company_id, user_id, lineage);
-    CREATE INDEX IF NOT EXISTS idx_browser_skill_draft_lineage_recordings ON browser_skill_draft_lineage(company_id, user_id, recordings);
-    CREATE TRIGGER IF NOT EXISTS browser_skill_draft_lineage_fixed BEFORE UPDATE ON browser_skill_draft_lineage
+    CREATE INDEX IF NOT EXISTS idx_browser_skill_draft_recordings_user ON browser_skill_draft_recordings(company_id, user_id);
+    CREATE TRIGGER IF NOT EXISTS browser_skill_draft_recordings_fixed BEFORE UPDATE ON browser_skill_draft_recordings
     BEGIN
-      SELECT RAISE(ABORT, 'a draft keeps the line of work it was made in');
+      SELECT RAISE(ABORT, 'a draft keeps the recordings it was made from');
     END;
 `
 
-/** Drafts made before the lineage table: each its own line, keyed by its recordings (once; a row already there is kept). */
-export function migrateBrowserSkillDraftLineage(conn: Database.Database): void {
+/** Drafts made before the table: their recordings, once (a row already there is kept). */
+export function migrateBrowserSkillDraftRecordings(conn: Database.Database): void {
   const rows = conn.prepare(`SELECT d.company_id, d.id, d.user_id, d.recording_ids FROM browser_skill_drafts d
-    WHERE NOT EXISTS (SELECT 1 FROM browser_skill_draft_lineage l WHERE l.company_id = d.company_id AND l.draft_id = d.id)`).all() as Array<{ company_id: string; id: string; user_id: string; recording_ids: string }>
-  const insert = conn.prepare('INSERT OR IGNORE INTO browser_skill_draft_lineage (company_id, draft_id, user_id, lineage, recordings) VALUES (?, ?, ?, ?, ?)')
+    WHERE NOT EXISTS (SELECT 1 FROM browser_skill_draft_recordings l WHERE l.company_id = d.company_id AND l.draft_id = d.id)`).all() as Array<{ company_id: string; id: string; user_id: string; recording_ids: string }>
+  const insert = conn.prepare('INSERT OR IGNORE INTO browser_skill_draft_recordings (company_id, draft_id, user_id, recordings) VALUES (?, ?, ?, ?)')
   for (const r of rows) {
     let ids: string[] = []
     try { ids = (JSON.parse(r.recording_ids) as unknown[]).filter((x): x is string => typeof x === 'string') } catch { ids = [] }
-    insert.run(r.company_id, r.id, r.user_id, r.id, browserSkillDraftRecordingsKey(ids))
+    insert.run(r.company_id, r.id, r.user_id, JSON.stringify(ids))
   }
 }
