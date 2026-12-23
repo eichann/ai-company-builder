@@ -404,6 +404,40 @@ describe('a plugin request keeps the ok_by rules it was asked under: any other s
   })
 })
 
+describe('the card names every OK the send needs: also a field the outside fills from a property the write sets', () => {
+  it('next_step and purpose both read hs_next_step: asking next_step needs the OK purpose\'s rule asks, and the card says it', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+      .replace('states: [open', 'rules:\n  urgent: { when: { purpose: { eq: 至急 } }, ok_by: role:sales_manager, say: 至急の案件には責任者の OK が要ります }\nstates: [open')
+    const parsed = parseTypeFile('deal', text, { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    const twoFromOne = MAPPING.replace('    amount:     { from: amount, write: true }\n', '    amount:     { from: amount, write: true }\n    purpose:    { from: hs_next_step, write: false }\n')
+      .replace('  amount: role:sales_manager\n', '  amount: role:sales_manager\n  next_step: role:sales_manager\n') + 'policy:\n  next_step: prior\n'
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: twoFromOne, acknowledgeAuto: ['confidence'] })).ok).toBe(true)
+    store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+    expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    try {
+      const id = recordOf('1000000001')
+      await call({ user: 'ro-member', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/refresh_deal`, body: {} })
+      const r = await call({
+        token: await tokenFor('ro-member'), method: 'POST', path: `/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`,
+        body: { expectedVersion: versionOf(id), fields: { next_step: '至急' }, note: '先方の依頼（議事録）' },
+      })
+      expect(r.status, JSON.stringify(r.body)).toBe(202)
+      const card = (await services.approvals.get(m('ro-lead'), r.body.data.approval.id)).value.approval
+      expect(card.okRequest?.says, JSON.stringify(card.okRequest)).toEqual(['至急の案件には責任者の OK が要ります'])
+      // The press is that OK, as the card said: sent.
+      expect((await approve('ro-lead', r.body.data.approval)).status).toBe(200)
+      expect(fake.deal('1000000001')!.properties.hs_next_step).toBe('至急')
+    } finally {
+      store(row.definition)
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+    }
+  })
+})
+
 describe('a plugin request made before its rules were recorded goes as before only while its write needs no OK now', () => {
   it('stale when an OK is needed now (its card never named it); sent when none is', async () => {
     const { parseTypeFile } = await import('../../../shared/core/record-types')

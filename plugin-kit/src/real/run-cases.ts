@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { canonicalJson } from '../contract'
-import type { Answer } from './api'
+import { APPROVING_APP, type Answer } from './api'
 import { parseCase, type AcceptanceCase, type Step } from './cases'
 import { fill } from './control'
 import type { RealWorld } from './world'
@@ -101,7 +101,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
         const id = savedId(r.approve, 'approval')
         // The card the approver opens holds the content's hash; what they approve is what they were shown.
         const card = await req('GET', `${api}/approvals/${id}`)
-        return req('POST', `${api}/approvals/${id}/approve`, { hash: card.data?.approval?.hash ?? card.data?.hash ?? '', reason: r.reason ?? '受け入れのケースで承認' })
+        return req('POST', `${api}/approvals/${id}/approve`, { hash: card.data?.approval?.hash ?? card.data?.hash ?? '', reason: r.reason ?? '受け入れのケースで承認' }, APPROVING_APP)
       }
       case 'approval': return req('GET', `${api}/approvals/${savedId(r.approval, 'approval')}`)
       case 'read': return req('GET', `${api}/records/item/${rec(s.raw.read)}`)

@@ -70,10 +70,10 @@ const makeDeal = (title: string): string => {
 }
 const ask = (id: string, discount: number) => bridge(seller, 'records.request_ok', { recordId: id, action: 'set_discount', input: { expectedVersion: stateOf(id).version, args: { discount } } })
 /** Approve with the hash the role holder's card shows (someone else may not even read the request). */
-const approve = async (m: Json, approvalId: string) => {
+const approve = async (m: Json, approvalId: string, route: Json = { showsOkReasons: true }) => {
   const card = await services.approvals.get(manager, approvalId)
   expect(card.ok, JSON.stringify(card)).toBe(true)
-  return services.approvals.approve(m, approvalId, { hash: card.value.approval.hash, reason: '大口なので認めます' }, { showsOkReasons: true })
+  return services.approvals.approve(m, approvalId, { hash: card.value.approval.hash, reason: '大口なので認めます' }, route)
 }
 const asked = (r: Json): string => {
   expect(r.ok, JSON.stringify(r)).toBe(true)
@@ -135,6 +135,10 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
 
     // Someone the rule does not name cannot approve; the record is unchanged.
     expect(await approve(other, id)).toMatchObject({ ok: false })
+    expect(stateOf(deal)).toEqual(before)
+
+    // From an app whose card does not show why the OK is asked: refused, the record unchanged, the request still open.
+    expect(await approve(manager, id, {})).toMatchObject({ ok: false, body: { code: 'OK_NEEDS_APP' } })
     expect(stateOf(deal)).toEqual(before)
 
     const done = await approve(manager, id)
