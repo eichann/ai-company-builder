@@ -247,3 +247,6 @@ export const SKILL_PLACED_ACTION = 'skill_placed'
 export function approvalPayloadCanonical(p: ApprovalPayload): string {
   return canonicalJson(p)
 }
+
+/** The first app whose approval card shows the reasons an OK (`ok_by`) is asked for (`okRequest`, `glance`): only its press gives one. */
+export const OK_REASONS_APP_VERSION = '0.9.0'

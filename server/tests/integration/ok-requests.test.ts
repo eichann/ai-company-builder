@@ -73,7 +73,7 @@ const ask = (id: string, discount: number) => bridge(seller, 'records.request_ok
 const approve = async (m: Json, approvalId: string) => {
   const card = await services.approvals.get(manager, approvalId)
   expect(card.ok, JSON.stringify(card)).toBe(true)
-  return services.approvals.approve(m, approvalId, { hash: card.value.approval.hash, reason: '大口なので認めます' })
+  return services.approvals.approve(m, approvalId, { hash: card.value.approval.hash, reason: '大口なので認めます' }, { showsOkReasons: true })
 }
 const asked = (r: Json): string => {
   expect(r.ok, JSON.stringify(r)).toBe(true)
