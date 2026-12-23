@@ -192,7 +192,7 @@ import { removeLeftoverBrowserPartitions } from './features/browser/leftovers'
 import { isMainFrameSender, registerBrowserIpc } from './features/browser/ipc'
 import { bundledAssetHosts, bundledLoginHelpers, wireBrowserPlans } from './features/browser/wire'
 import { developerAssetHostsOn } from '../shared/browser-operation'
-import { createRegisteredPcSwitch, createThisPcSwitch } from './features/browser/ai-switch'
+import { createFreshBeforeTurn, createRegisteredPcSwitch, createThisPcSwitch } from './features/browser/ai-switch'
 import { createBrowserDevice, createBrowserDeviceKey } from './features/browser/device'
 import { registerBrowserDeviceIpc } from './features/browser/device-ipc'
 import { createBrowserRecordings, createBrowserRecordingsHttp } from './features/browser/recording'
@@ -1698,6 +1698,8 @@ app.whenReady().then(async () => {
       browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input) },
       browserWrites,
       agentStop: agentControl.stop,
+      // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
+      browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserAiSwitch, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
