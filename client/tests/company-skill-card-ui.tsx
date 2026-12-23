@@ -26,7 +26,14 @@ const card = (id: string, draftId: string, name: string, version: string, title:
 
 let report: (line: string) => void = () => {}
 installElectronAPI({
-  companySkillState: async (_companyId, draftId) => (draftId === WAITING ? { kind: 'state', state: 'pending', mine: true } : { kind: 'none' }),
+  // Each card's latest 送らない試し: passed with a person's check (order-entry), not passed (stock-entry), and one of an older
+  // version (invoice-entry: the draft was changed after it).
+  companySkillState: async (_companyId, draftId) => {
+    const trial = draftId === NEW ? { draftId, draftVersion: V(1), outcome: 'would_permit' as const, code: null, card: ['件名', '金額'] }
+      : draftId === WAITING ? { draftId, draftVersion: V(2), outcome: 'refused' as const, code: 'BROWSER_FRAME_MISMATCH', card: null }
+        : { draftId, draftVersion: V(9), outcome: 'would_permit' as const, code: null, card: null }
+    return draftId === WAITING ? { kind: 'state', state: 'pending', mine: true, trial } : { kind: 'none', trial }
+  },
   makeCompanySkill: async (companyId, draftId, version) => {
     report(`${companyId} ${draftId} ${version}`)
     return draftId === ASKS ? { kind: 'asked', name: 'invoice-entry' } : { kind: 'approved', name: 'order-entry' }

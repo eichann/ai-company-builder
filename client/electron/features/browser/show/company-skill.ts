@@ -15,7 +15,8 @@ import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../../ipc
 import { appCardPart, type AppCardSink } from '../../../../shared/app-card'
 import { BROWSER_COMPANY_ID_RE } from '../../../../shared/browser-plans'
 import {
-  COMPANY_SKILL_CARD, COMPANY_SKILL_WORDS as W, companySkillTitleOf, DRAFT_ID_RE, type CompanySkillCardRef, type CompanySkillPressResult, type CompanySkillState,
+  COMPANY_SKILL_CARD, COMPANY_SKILL_WORDS as W, companySkillTitleOf, DRAFT_ID_RE, readCompanySkillTrial, type CompanySkillCardRef, type CompanySkillPressResult, type CompanySkillState,
+  type CompanySkillTrial,
 } from '../../../../shared/browser-show/company-skill-card'
 
 const VERSION_RE = /^sha256:[0-9a-f]{64}$/
@@ -95,13 +96,23 @@ export function createCompanySkill(deps: CompanySkillDeps) {
       return { kind: 'refused', text: a.kind === 'refused' && a.error ? a.error : W.failed }
     },
 
-    /** The latest of the member's own requests made from this draft (none: not asked yet, or cannot tell). */
+    /**
+     * The latest of the member's own requests made from this draft (none: not asked yet, or cannot tell), and the latest
+     * 送らない試し of it (`GET /browser-trials?draft=`: the member's own results only; null when none or not read).
+     */
     async state(companyId: string, draftId: string): Promise<CompanySkillState> {
-      if (!DRAFT_ID_RE.test(draftId)) return { kind: 'none' }
-      const a = await call<BrowserSkillRequestsView>(companyId, 'GET', '/browser-skill-requests')
-      if (a.kind !== 'ok' || !Array.isArray(a.value.requests)) return { kind: 'none' }
+      if (!DRAFT_ID_RE.test(draftId)) return { kind: 'none', trial: null }
+      const [a, t] = await Promise.all([
+        call<BrowserSkillRequestsView>(companyId, 'GET', '/browser-skill-requests'),
+        call<{ results?: unknown }>(companyId, 'GET', `/browser-trials?draft=${draftId}`),
+      ])
+      const latest = t.kind === 'ok' && Array.isArray(t.value.results) ? t.value.results[0] : undefined
+      const read = latest === undefined ? null : readCompanySkillTrial(latest)
+      // Only this draft's (a server answering another draft's result is not believed).
+      const trial: CompanySkillTrial | null = read && read.draftId === draftId ? read : null
+      if (a.kind !== 'ok' || !Array.isArray(a.value.requests)) return { kind: 'none', trial }
       const mine = a.value.requests.filter(r => r.mine && r.draftId === draftId).sort((x, y) => (x.requestedAt < y.requestedAt ? 1 : -1))[0]
-      return mine ? { kind: 'state', state: mine.state, mine: true } : { kind: 'none' }
+      return mine ? { kind: 'state', state: mine.state, mine: true, trial } : { kind: 'none', trial }
     },
   }
 }

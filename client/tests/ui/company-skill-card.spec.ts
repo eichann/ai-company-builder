@@ -1,7 +1,8 @@
 // 「手順ができました」 (tests/company-skill-card-ui.tsx, client/shared/browser-show/company-skill-card.ts; owner decision
 // 2026-12-23). Protects: nothing is asked until ［会社で使えるようにする］ — showing the card or ［あとで］ presses nothing —; the
 // press sends exactly the card's draft and version; a request already waiting shows so, without the buttons; the words say
-// what happened (approved now, or asked of the admins without the member having to tell them).
+// what happened (approved now, or asked of the admins without the member having to tell them); the 送らない試し of exactly
+// the card's draft version is said in plain words (passed, not passed, or not yet for the version shown).
 import { test, expect } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
@@ -38,5 +39,23 @@ test('a member\'s press asks the admins (no need to tell them); a request alread
   await asks.getByRole('button', { name: '会社で使えるようにする' }).click()
   await expect(asks.getByRole('status')).toContainText('管理者に頼みました（あなたが伝える必要はありません）')
   await expect(presses).toHaveCount(1)
+  expectNoPageErrors(state)
+})
+
+test('the 送らない試し of exactly the card\'s version: passed, not passed, or not tried since the draft changed', async ({ page }) => {
+  const state = await openPreview(page, 'company-skill-card')
+  const passed = cardOf(page, 'order-entry').locator('[data-draft-trial]')
+  await expect(passed).toHaveAttribute('data-draft-trial', 'note')
+  await expect(passed).toContainText('送らない試し')
+  await expect(passed).toContainText('本番なら、ここで送れる状態でした。サイトには何も送っていません。')
+  await expect(passed).toContainText('本番では、送る前にあなたが中身を確かめます（件名・金額）。')
+  await expect(passed).toContainText('まだ確かめていない所：送ったあとの画面と、2つ目からの書き込み。')
+  const stopped = cardOf(page, 'stock-entry').locator('[data-draft-trial]')
+  await expect(stopped).toHaveAttribute('data-draft-trial', 'stop')
+  await expect(stopped).toContainText('本番なら、ここで止まります')
+  await expect(stopped).toContainText('会社で使えるように頼むと、この試しの結果も管理者に伝わります。')
+  // A result of an older version says nothing of how it went.
+  const changed = cardOf(page, 'invoice-entry').locator('[data-draft-trial]')
+  await expect(changed).toHaveText('送らない試し手順を直したあとは、まだ試していません。')
   expectNoPageErrors(state)
 })

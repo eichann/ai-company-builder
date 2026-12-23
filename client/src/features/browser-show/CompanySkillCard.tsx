@@ -5,6 +5,10 @@ import { STATE_BOX, type StateBoxTone } from '../../shared/ui/stateStyles'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { companySkillState, makeCompanySkill, type CompanySkillPort } from './api'
 import { COMPANY_SKILL_WORDS as W, type CompanySkillCardRef, type CompanySkillState } from '../../../shared/browser-show/company-skill-card'
+import { DRAFT_TRIAL_WORDS, draftTrialSection, type DraftTrialSection, type DraftTrialTone } from '../../../shared/browser-show/draft-trial'
+
+/** The trial section's box by how it came out (the state tokens only). */
+const TRIAL_TONE: Record<DraftTrialTone, StateBoxTone> = { ok: 'ok', note: 'ok', stop: 'warn', none: 'plain' }
 
 type Outcome = { tone: StateBoxTone; text: string; final: boolean }
 
@@ -29,6 +33,8 @@ function stateOutcome(s: CompanySkillState, name: string): Outcome | null {
 export const CompanySkillCard = memo(function CompanySkillCard({ card, port }: { card: CompanySkillCardRef; port?: CompanySkillPort }) {
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+  // The latest 送らない試し of exactly this card's draft version, once read (nothing is said before it is).
+  const [trial, setTrial] = useState<DraftTrialSection | null>(null)
 
   // Read once the card is seen (an old reply scrolled into view, or a decision made since): a press already shown wins.
   const asked = useRef(false)
@@ -36,7 +42,11 @@ export const CompanySkillCard = memo(function CompanySkillCard({ card, port }: {
     if (asked.current) return
     asked.current = true
     companySkillState(card.companyId, card.draftId, card.conversationId, port)
-      .then(s => setOutcome(o => o ?? stateOutcome(s, card.name)))
+      .then((s) => {
+        setOutcome(o => o ?? stateOutcome(s, card.name))
+        // A main before 12-23 answers no `trial`: the section is left out rather than saying 「まだ試していません」.
+        if (s.trial !== undefined) setTrial(draftTrialSection(s.trial, { draftId: card.draftId, draftVersion: card.version }))
+      })
       .catch(() => { /* drawn with its buttons: the press says what happened */ })
   })
 
@@ -70,6 +80,13 @@ export const CompanySkillCard = memo(function CompanySkillCard({ card, port }: {
           <ul className="text-small text-text">
             {card.writes.map(w => <li key={w} className="break-all">{w}</li>)}
           </ul>
+        </div>
+      )}
+      {trial && (
+        <div data-draft-trial={trial.tone} className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[TRIAL_TONE[trial.tone]]}`}>
+          <p className="font-strong text-text">{DRAFT_TRIAL_WORDS.title}</p>
+          <p className="text-text">{trial.lines[0]}</p>
+          {trial.lines.slice(1).map(l => <p key={l} className="text-text-muted">{l}</p>)}
         </div>
       )}
       <p className="mt-2 text-small text-text-muted">{W.firstRun}</p>

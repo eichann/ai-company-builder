@@ -129,9 +129,32 @@ test('the card drawn again shows the member\'s own latest request made from this
       requestView('declined', { requestedAt: '2026-12-23T04:00:00.000Z', draftId: `bd_${'b'.repeat(32)}` }),
     ] } }),
   })
-  assert.deepEqual(await w.companySkill.state(CO, DRAFT), { kind: 'state', state: 'pending', mine: true })
+  assert.deepEqual(await w.companySkill.state(CO, DRAFT), { kind: 'state', state: 'pending', mine: true, trial: null })
   const none = world({ answer: () => json(200, { success: true, data: { requests: [] } }) })
-  assert.deepEqual(await none.companySkill.state(CO, DRAFT), { kind: 'none' })
+  assert.deepEqual(await none.companySkill.state(CO, DRAFT), { kind: 'none', trial: null })
+})
+
+test('the card drawn again reads the latest 送らない試し of this draft: only what the card shows, only this draft\'s', async () => {
+  const result = (over: Record<string, unknown> = {}) => ({
+    runId: `bf_${'1'.repeat(32)}`, draftId: DRAFT, draftVersion: VERSION, userId: 'u-1', deviceId: 'bd_pc', outcome: 'would_permit', code: null, frame: 1,
+    card: ['件名', '金額'], at: '2026-12-23T01:00:00.000Z', ...over,
+  })
+  const answering = (results: unknown[]) => world({
+    answer: req => (new URL(req.url).pathname.endsWith('/browser-trials')
+      ? json(200, { success: true, data: { results } })
+      : json(200, { success: true, data: { requests: [] } })),
+  })
+  const w = answering([result(), result({ outcome: 'refused', code: 'BROWSER_FRAME_MISMATCH' })])
+  // The newest one, without who, which PC or the run (the card never needs them).
+  assert.deepEqual(await w.companySkill.state(CO, DRAFT), {
+    kind: 'none', trial: { draftId: DRAFT, draftVersion: VERSION, outcome: 'would_permit', code: null, card: ['件名', '金額'] },
+  })
+  const asked = w.seen.map(r => new URL(r.url)).find(u => u.pathname.endsWith('/browser-trials'))
+  assert.equal(asked?.searchParams.get('draft'), DRAFT)
+  // Another draft's result, a malformed one or none: no section to believe.
+  for (const results of [[result({ draftId: `bd_${'b'.repeat(32)}` })], [result({ outcome: 'passed' })], [result({ card: ['a\nb'] })], []]) {
+    assert.equal((await answering(results).companySkill.state(CO, DRAFT)).trial, null)
+  }
 })
 
 test('the press and the state answer only a window showing a consultation of that company', async () => {

@@ -10,6 +10,7 @@
  */
 import { appCardKind } from '../app-card'
 import type { BrowserSkillRequestView } from '../../../shared/types/browser-skill-requests'
+import { BROWSER_TRIAL_OUTCOMES, type BrowserDraftTrialResult } from '../../../shared/core/browser-trial'
 
 export const COMPANY_SKILL_PART_TYPE = 'data-browser-company-skill'
 
@@ -68,8 +69,29 @@ export type CompanySkillPressResult =
   | { kind: 'asked'; name: string }
   | { kind: 'refused'; text: string }
 
-/** The request's state when the card is drawn again (main → renderer); `none`: not asked yet. */
-export type CompanySkillState = { kind: 'none' } | { kind: 'state'; state: BrowserSkillRequestView['state']; mine: boolean }
+/**
+ * The latest 送らない試し of the card's draft as the card needs it (client/shared/browser-show/draft-trial.ts): which version
+ * it tried and how it came out — never who, which PC or a value.
+ */
+export type CompanySkillTrial = Pick<BrowserDraftTrialResult, 'draftId' | 'draftVersion' | 'outcome' | 'code' | 'card'>
+
+/**
+ * The request's state when the card is drawn again (main → renderer); `none`: not asked yet. `trial`: the latest 送らない試し
+ * of this draft (null: none, or it could not be read; absent from a main before 12-23).
+ */
+export type CompanySkillState = ({ kind: 'none' } | { kind: 'state'; state: BrowserSkillRequestView['state']; mine: boolean }) & { trial?: CompanySkillTrial | null }
+
+const CODE_RE = /^[A-Za-z0-9_-]{1,64}$/
+/** One result as the server answered it, read strictly to what the card shows (null: anything else). */
+export function readCompanySkillTrial(v: unknown): CompanySkillTrial | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const r = v as Record<string, unknown>
+  if (typeof r.draftId !== 'string' || !DRAFT_ID_RE.test(r.draftId) || typeof r.draftVersion !== 'string' || !VERSION_RE.test(r.draftVersion)) return null
+  if (!(BROWSER_TRIAL_OUTCOMES as readonly unknown[]).includes(r.outcome)) return null
+  if (r.code !== null && (typeof r.code !== 'string' || !CODE_RE.test(r.code))) return null
+  if (r.card !== null && (!Array.isArray(r.card) || r.card.length > 20 || !r.card.every(h => str(h, 80) && !/[\r\n]/.test(h)))) return null
+  return { draftId: r.draftId, draftVersion: r.draftVersion, outcome: r.outcome as CompanySkillTrial['outcome'], code: r.code as string | null, card: r.card === null ? null : [...r.card as string[]] }
+}
 
 export const COMPANY_SKILL_WORDS = Object.freeze({
   heading: '手順ができました',
