@@ -124,6 +124,8 @@ export const BROWSER_SKILL_LIMITS = Object.freeze({
   showLabel: 40,
   /** The words on the button the person presses to send a `confirm: person` write (`button`; default 「申請する」). */
   button: 8,
+  /** The file fields of a `confirm: person` write (`files`; one file each, from the company folder, shown on the card). */
+  files: 4,
 })
 
 export type BrowserSkillMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -173,6 +175,13 @@ export interface BrowserSkillWrite {
    * 「1,200 円」 (the value sent is unchanged). Only on a `confirm: person` target. Absent: none.
    */
   money?: readonly string[]
+  /**
+   * The multipart fields that carry a file, each under the heading the card shows it with (`files: { contract: 契約書 }`;
+   * design 「ブラウザの添付」 12-23): one file each, of the company folder, that the person sees on the card before they
+   * press — the app itself assembles what goes out from its own copy of that file. Only on a `confirm: person` target.
+   * Absent: no file is ever sent to it (a file in its write is refused, as before).
+   */
+  files?: Readonly<Record<string, string>>
 }
 
 /** The button's words when a `confirm: person` target names none. */
@@ -216,6 +225,7 @@ export type BrowserSkillProblem =
   | 'bad-show'
   | 'bad-button'
   | 'bad-money'
+  | 'bad-files'
   | 'confirm-overlap'
   | 'duplicate-write'
   | 'bad-write-id'
@@ -249,6 +259,7 @@ export const BROWSER_SKILL_PROBLEM_WORDS: Readonly<Record<BrowserSkillProblem, s
   'bad-show': '書き込み先の show（送る前に見せる項目）は、confirm: person の書き込み先にだけ、「項目の名前: 見出し（40文字まで）」を 16 個まで書けます。body にある項目だけで、決まった項目・bind の項目・ログインや合言葉にかかわる項目は書けません。',
   'bad-button': '書き込み先の button（人が押すボタンの言葉）は、confirm: person の書き込み先にだけ、8文字までの1行で書けます（例: 注文する）。',
   'bad-money': '書き込み先の money（金額として「1,200 円」と見せる項目）は、confirm: person の書き込み先にだけ、bind か show にある項目の名前を並べて書けます。',
+  'bad-files': '書き込み先の files（添付するファイルの欄）は、confirm: person の書き込み先にだけ、「欄の名前: 見出し（40文字まで）」を 4 個まで書けます。決まった項目・body・bind・show の項目、ログインや合言葉にかかわる名前は書けません。',
   'confirm-overlap': 'ACB で人が押してから送る書き込み先（confirm: person）と、押さずに送る書き込み先が、同じところに書ける形になっています。どちらか一方にしてください。',
   'duplicate-write': '同じ書き込み先が2回書かれています。',
   'bad-write-id': '書き込み先の名前（id）は、英小文字で始まる英小文字・数字・ハイフン（32文字まで）で、ほかと重ならないようにしてください。',
@@ -265,7 +276,7 @@ export const BROWSER_SKILL_PROBLEM_WORDS: Readonly<Record<BrowserSkillProblem, s
 export type BrowserSkillParse = { ok: true; declaration: BrowserSkillDeclaration } | { ok: false; problem: BrowserSkillProblem }
 
 const TOP_KEYS = ['domain', 'writes', 'never_read', 'after_read', 'account_marker', 'safe_pattern'] as const
-const WRITE_KEYS = ['id', 'method', 'path', 'query', 'max', 'fields', 'body', 'bind', 'confirm', 'show', 'button', 'money'] as const
+const WRITE_KEYS = ['id', 'method', 'path', 'query', 'max', 'fields', 'body', 'bind', 'confirm', 'show', 'button', 'money', 'files'] as const
 /** A write target's name (`id`), what a later target's `{made:<id>}` refers to. */
 export const BROWSER_SKILL_WRITE_ID_RE = /^[a-z][a-z0-9-]{0,31}$/
 const MADE_BY_ID_RE = /^\{made:([a-z][a-z0-9-]{0,31})\}$/
@@ -457,6 +468,8 @@ function writeOf(v: unknown): { id: string | null; write: BrowserSkillWrite } | 
   if (v.button !== undefined && (!confirm || !isCleanLabel(v.button, BROWSER_SKILL_LIMITS.button))) return 'bad-button'
   const money = moneyOf(v.money, bind, show)
   if (money === false || (money !== undefined && !confirm)) return 'bad-money'
+  const files = filesOf(v.files, fields, body, bind, show)
+  if (files === false || (files !== undefined && !confirm)) return 'bad-files'
   // A write the person sends: every field it may carry is explained on the card (bound, shown or fixed).
   if (confirm && (body === undefined || body.some(k => !Object.prototype.hasOwnProperty.call(bind ?? {}, k) && !Object.prototype.hasOwnProperty.call(show ?? {}, k)))) {
     return 'bad-confirm'
@@ -468,8 +481,31 @@ function writeOf(v: unknown): { id: string | null; write: BrowserSkillWrite } | 
       ...(body ? { body: Object.freeze(body) } : {}), ...(bind ? { bind: Object.freeze(bind) } : {}),
       ...(confirm ? { confirm: 'person' as const } : {}), ...(show ? { show: Object.freeze(show) } : {}),
       ...(v.button !== undefined ? { button: v.button as string } : {}), ...(money ? { money: Object.freeze(money) } : {}),
+      ...(files ? { files: Object.freeze(files) } : {}),
     },
   }
+}
+
+/**
+ * `files`: 1–4 file fields, each a field name no other key names (fixed, `body`, `bind`, `show`: a file part is never a
+ * text field) and never a login / CSRF / session one, under a clean heading. Absent → undefined; anything else → false.
+ */
+function filesOf(
+  v: unknown, fixed: Readonly<Record<string, string>>, body: readonly string[] | undefined,
+  bind: Readonly<Record<string, string>> | undefined, show: Readonly<Record<string, string>> | undefined,
+): Record<string, string> | undefined | false {
+  if (v === undefined) return undefined
+  if (!isMap(v)) return false
+  const keys = Object.keys(v)
+  if (keys.length === 0 || keys.length > BROWSER_SKILL_LIMITS.files) return false
+  const has = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
+  const out: Record<string, string> = {}
+  for (const k of keys) {
+    if (!bindFieldName(k) || has(fixed, k) || has(bind, k) || has(show, k) || (body ?? []).includes(k)) return false
+    if (!isCleanLabel(v[k], BROWSER_SKILL_LIMITS.showLabel)) return false
+    out[k] = v[k] as string
+  }
+  return out
 }
 
 /** `money`: 1–16 distinct field names, each a `bind` or `show` field. Absent → undefined; anything else → false. */
@@ -722,6 +758,7 @@ export function browserSkillFrames(declaration: BrowserSkillDeclaration): Browse
       ...(w.body ? { body: Object.freeze([...w.body]) } : {}), ...(w.bind ? { bind: Object.freeze({ ...w.bind }) } : {}),
       ...(w.confirm ? { confirm: w.confirm } : {}), ...(w.show ? { show: Object.freeze({ ...w.show }) } : {}),
       ...(w.button !== undefined ? { button: w.button } : {}), ...(w.money ? { money: Object.freeze([...w.money]) } : {}),
+      ...(w.files ? { files: Object.freeze({ ...w.files }) } : {}),
     }))),
     neverRead: Object.freeze([...declaration.neverRead]),
     afterRead: Object.freeze([...declaration.afterRead]),
@@ -754,9 +791,11 @@ export function browserSkillWriteLine(write: BrowserSkillWrite): string {
       : `?${write.query}（アドレスの ? のあとが「${write.query}」とまったく同じときだけ）`
   const bound = Object.entries(write.bind ?? {}).map(([k, label]) => `${k}＝「${label}」`)
   const showing = Object.entries(write.show ?? {}).map(([k, label]) => `${k}＝「${label}」`)
+  const attaching = Object.entries(write.files ?? {}).map(([k, label]) => `${k}＝「${label}」`)
   const person = write.confirm === 'person'
     ? `（送る前に、ACB で人が中身を見て［${write.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT}］を押す形です${write.money ? `。金額として見せる項目：${write.money.join('、')}` : ''}）` : ''
   return `${write.path}${query} に${what}：${write.max}回まで${only}${person}${fixed.length > 0 ? `（決まった項目：${fixed.join('、')}）` : ''}`
     + `${bound.length > 0 ? `（約束した値を入れる項目：${bound.join('、')}）` : ''}${showing.length > 0 ? `（送る前に見せる項目：${showing.join('、')}）` : ''}`
     + `${write.body ? `（ほかに送ってよい項目：${write.body.join('、')}）` : ''}`
+    + `${attaching.length > 0 ? `（添付するファイルの欄：${attaching.join('、')}。会社のフォルダのファイルを1つずつ、人がカードで見てから送ります）` : ''}`
 }

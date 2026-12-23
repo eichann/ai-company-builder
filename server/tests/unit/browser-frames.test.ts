@@ -1831,6 +1831,37 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     expect(code(await frames.permit(alice, run.runId, { frame: 2, request: FITS[2], press: { seq: reg.press, fingerprint: FP(1) } }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
   })
 
+  it('添付: a file only to a field the target declares (`files`), as a sha256 — anything else refused, nothing taken', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 2, body: [title], bind: { title: 名前 }, files: { contract: 契約書 }, confirm: person }\n`)
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(started.frames[0].files).toEqual({ contract: '契約書' })
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    const run = value(await approve(alice, started))
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    const withFiles = (files: unknown) => frames.permit(alice, run.runId, {
+      frame: 1, request: FITS[1], press: { seq: reg.press, fingerprint: FP(1) }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] }, files,
+    }, PC)
+    const SHA = `sha256:${'ab'.repeat(32)}`
+    expect(code(await withFiles({ other: SHA }))).toBe('BROWSER_FRAME_FILE_NOT_DECLARED')
+    expect(code(await withFiles({ contract: 'C:/契約書.pdf' }))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    expect(code(await withFiles({}))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+    expect(value(await withFiles({ contract: SHA })).write).toBe(1)
+  })
+
+  it('添付: a target that declares no file field takes no file', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    const r = await frames.permit(alice, run.runId, {
+      frame: 1, request: FITS[1], press: { seq: reg.press, fingerprint: FP(1) }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] }, files: { contract: `sha256:${'ab'.repeat(32)}` },
+    }, PC)
+    expect(code(r)).toBe('BROWSER_FRAME_FILE_NOT_DECLARED')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+  })
+
   it('P2 / P5: the press needs the one-time value the registration alone answered; one press, one write', async () => {
     const run = await openPersonRun(2)
     const reg = value(await register(run.runId, FP(1)))
