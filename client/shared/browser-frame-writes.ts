@@ -877,6 +877,7 @@ export function workMaterial(input: {
         ...(e.value !== undefined ? { value: o(e.value) } : {}),
         ...(e.options ? { options: e.options.map(o) } : {}),
         ...(e.checked !== undefined ? { checked: e.checked } : {}),
+        ...(e.selected !== undefined ? { selected: e.selected } : {}),
       })),
       ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
       ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
