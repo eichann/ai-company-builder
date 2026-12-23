@@ -39,11 +39,12 @@ const SPREADSHEET_ID_RE = /^[A-Za-z0-9_-]{10,200}$/
 const LINK_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,200})(?:[/?#].*)?$/
 
 /**
- * Google's answer to a tab id the file does not hold: 400 `INVALID_ARGUMENT` (「Invalid dataFilter[0]: No grid with id」),
- * not an empty list. The rest of the request is fixed here, so nothing else in it can be called invalid; a file that is
- * not a Google spreadsheet is `FAILED_PRECONDITION` and stays a refusal.
+ * Google's 400 for a request that names something the file does not hold, or already does: `INVALID_ARGUMENT`
+ * (「Invalid dataFilter[0]: No grid with id」 to a read, not an empty list). The rest of each request is fixed here, so in
+ * `readCells` it means the tab is not there, and in `addTab` (whose id the caller read first) that the name is taken. A
+ * file that is not a Google spreadsheet is `FAILED_PRECONDITION` and stays a refusal.
  */
-const TAB_NOT_THERE: ReadonlySet<string> = new Set(['INVALID_ARGUMENT', 'badRequest'])
+const INVALID: ReadonlySet<string> = new Set(['INVALID_ARGUMENT', 'badRequest'])
 
 const cellValue = (c: SheetCell) => ('number' in c ? { userEnteredValue: { numberValue: c.number } } : { userEnteredValue: { stringValue: c.text } })
 
@@ -85,7 +86,7 @@ export function createGoogleSheetCells(deps: {
         },
         operation: 'sheets.copy.read',
       })
-      if (!r.ok) return r.kind === 'refused' && TAB_NOT_THERE.has(r.reason) ? { ok: true, rows: null } : r
+      if (!r.ok) return r.kind === 'refused' && INVALID.has(r.reason) ? { ok: true, rows: null } : r
       const ranges = (r.json as { valueRanges?: unknown } | null)?.valueRanges
       if (!Array.isArray(ranges) || ranges.length === 0) return { ok: true, rows: null }
       const values = (ranges[0] as { valueRange?: { values?: unknown } })?.valueRange?.values
@@ -107,17 +108,25 @@ export function createGoogleSheetCells(deps: {
       return r.ok ? { ok: true } : r
     },
 
-    async addTab(caller, spreadsheetId, tabId, title, beforeSend) {
+    async addTab(caller, spreadsheetId, tabId, titles, beforeSend) {
       if (!SPREADSHEET_ID_RE.test(spreadsheetId)) return badId
-      const requests = [
+      const requestsFor = (title: string) => [
         { addSheet: { properties: { sheetId: tabId, title } } },
         { addProtectedRange: { protectedRange: { range: { sheetId: tabId }, warningOnly: true, description: SHEET_TAB_WARNING } } },
       ]
-      const r = await deps.call({
-        who: caller, api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}:batchUpdate`, body: { requests },
-        operation: 'sheets.copy.add-tab', beforeSend,
-      })
-      return r.ok ? { ok: true } : r
+      // A name the file already uses (a copied workbook, another sheet of the same label) makes the request invalid, and
+      // nothing of it is applied: the next name. Any other answer, a lost one above all, is not tried again.
+      let last: SheetCallFailure = { ok: false, kind: 'not-sent', reason: 'no-title' }
+      for (const title of titles) {
+        const r = await deps.call({
+          who: caller, api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}:batchUpdate`, body: { requests: requestsFor(title) },
+          operation: 'sheets.copy.add-tab', beforeSend,
+        })
+        if (r.ok) return { ok: true }
+        last = r
+        if (r.kind !== 'refused' || !INVALID.has(r.reason)) break
+      }
+      return last
     },
 
     fileOf(link) {

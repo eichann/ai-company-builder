@@ -105,18 +105,19 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     return { problem: null, found }
   }
 
-  /** `types` with the choices the company's own definitions add or say otherwise (`.acb/types`): what its people see. */
-  function withCompanyWords(companyId: string, types: Record<string, TypeDefinition>): Record<string, TypeDefinition> {
-    const extensions = new Map([...currentTypes(companyData.forCompany(companyId).records)]
-      .filter(([, t]) => t.source === 'file').map(([name, t]) => [name, t.definition]))
-    return withCompanyChoices(types, extensions)
+  /** The package's type `def` with its choices' words as the type in force in the company says them, whatever its source. */
+  function inWordsNow(companyId: string, type: string, def: TypeDefinition): TypeDefinition {
+    const inForce = currentTypes(companyData.forCompany(companyId).records).get(type)?.definition.fields
+    return inForce ? { ...def, fields: Object.fromEntries(Object.entries(def.fields).map(([f, x]) => [f, { ...x, optionLabels: inForce[f]?.optionLabels }])) } : def
   }
 
   /** `combineUse` as this company has it: the choices its own extension of a type adds count too (plugins.md "Fitting a company" ④). */
   function useFor(companyId: string, business: ShelfPackage, connector: PluginManifest): ReturnType<typeof combineUse> {
     const use = combineUse(business.pkg, connector)
     if (!use.ok) return use
-    return { ok: true, value: { ...use.value, types: withCompanyWords(companyId, use.value.types) } }
+    const extensions = new Map([...currentTypes(companyData.forCompany(companyId).records)]
+      .filter(([, t]) => t.source === 'file').map(([name, t]) => [name, t.definition]))
+    return { ok: true, value: { ...use.value, types: withCompanyChoices(use.value.types, extensions) } }
   }
 
   /**
@@ -188,7 +189,7 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     return { problem: null, active: activeOf(install, c.install, c.use, parsed.mapping) }
   }
 
-  return { withCompanyWords, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate }
+  return { inWordsNow, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate }
 }
 
 export type PluginEvaluation = ReturnType<typeof createPluginEvaluation>

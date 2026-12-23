@@ -444,9 +444,17 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     if (!mayAttach()) return notPicked()
     const own = str(g.name) ?? ''
     const name = attachFileName(how === 'export-pdf' && !/\.pdf$/i.test(own) ? `${own}.pdf` : own)
+    // A file the member's own put made from a private folder says so on the card; an earlier receipt does not know.
+    const h = handle(member.companyId).googleDrive
+    const put = h.putOfFile(member.userId, fileId)
+    const origin = put ? (put.privateSource === true ? 'private' : put.privateSource === false ? null : 'unknown') : null
+    // The names the member's lists gave it (a pick's, a put's: before a rename, or a document's title), so the app hides
+    // them from the browser AI too.
+    const knownNames = [...new Set([h.pick(member.userId, fileId, clock.now())?.name, put?.name].filter((n): n is string => typeof n === 'string' && n !== '' && n !== name))]
     return ok({
       name, mimeType: how === 'export-pdf' ? 'application/pdf' : attachMimeType(mimeType), modifiedTime: str(g.modifiedTime) ?? null,
       sha256: deps.sha256(bytes), bytesBase64: Buffer.from(bytes).toString('base64'), from: 'Google Drive',
+      ...(origin ? { origin } : {}), ...(knownNames.length > 0 ? { knownNames } : {}),
     })
   }
 
@@ -1502,6 +1510,9 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         folderId: body.folderId, folderName: folderPick.name, name: target ? target.name : named.name, mimeType: form.driveMime, bytes: bytes.byteLength, sha256: body.sha256,
         state: 'sending', fileId: null, revisionId: null, link: null, reason: null, createdAt: now, finishedAt: null, skills: null, updatedFileId: targetId,
         docBaseline: null,
+        // Kept with the receipt: a copy of this file for a browser write says on the member's card that it came from a
+        // private folder (design 「ブラウザの添付」 D2). The app says so for a private folder's file (`privateSource`).
+        privateSource: (body as { privateSource?: unknown }).privateSource === true,
       }
 
       // The receipt first: the same request (the app's key: same file, folder, name, form and target) is answered with what it made.

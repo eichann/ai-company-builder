@@ -20,7 +20,10 @@ import { ATTACH_LIMITS } from '../../shared/core/attach-limits'
 /** Limits: one file, files put into the page in one run, a body that carries files (the core's: the server refuses the same). */
 export const BROWSER_ATTACH_LIMITS = ATTACH_LIMITS
 
-/** A file from the company folder as main read it once (its copy: never read again for this run). */
+/**
+ * A file the person sends, as main read it once (its copy: never read again for this run): from the company folder, or a
+ * file they picked in a connected service (`from`).
+ */
 export interface AttachedFile {
   /** The name the site gets (the file's own name; never a path). */
   name: string
@@ -31,8 +34,18 @@ export interface AttachedFile {
   sha256: string
   /** The folder it is in, as a company path ('' = the company folder itself): the card shows it. */
   folder: string
-  /** When it last changed (ISO), as read with the copy. */
+  /** When it last changed (ISO), as read with the copy; '' when the service did not say. */
   modified: string
+  /**
+   * A file picked in a connected service: the service's display name the card says it came from (as the server named it;
+   * `folder` is then ''). Absent: a file of the company folder.
+   */
+  from?: string
+  /**
+   * A copy of a file the person's own put made in the service, from a receipt too old to say whether it came from a private
+   * folder: the card says that is not known. Absent otherwise.
+   */
+  originUnknown?: true
   /**
    * The file is in a folder only some people can read (a private folder): how many (owners and admins included), or
    * `some` when the app could not ask the server how many. Absent: a folder the whole company reads.
@@ -252,6 +265,16 @@ export interface FileToHide {
   label: string
   /** The private folders holding it (company paths): their names are not told either. */
   privateFolders?: readonly string[]
+  /**
+   * Other words that name it, replaced by its label where they stand alone: a picked file's id in its service and its
+   * title before the app gave it an extension (a document 「給与一覧」 is sent as 「給与一覧.pdf」).
+   */
+  alsoWords?: readonly string[]
+  /**
+   * Its titles (a picked file's names in the person's lists, its title before the added extension): replaced like a
+   * name, but one that is an ordinary word (letters only: 「契約書」) only where it is quoted, so a request's own words stay.
+   */
+  alsoTitles?: readonly string[]
 }
 
 /** What a private folder holding one of the work's files is called to the operator. */
@@ -279,6 +302,17 @@ export function withFileLabels(text: string, files: readonly FileToHide[]): stri
     const name = f.name.normalize('NFC')
     const ext = /^(.+)\.[A-Za-z0-9]{1,10}$/.exec(name)
     if (ext && [...ext[1]].length > 1) swaps.push({ re: edgedRe(escapeRe(name)), to: f.label, size: name.length })
+    for (const word of f.alsoWords ?? []) {
+      const w = word.normalize('NFC')
+      if ([...w].length > 2) swaps.push({ re: edgedRe(escapeRe(w)), to: f.label, size: w.length })
+    }
+    for (const title of f.alsoTitles ?? []) {
+      const t = title.normalize('NFC')
+      if ([...t].length < 2) continue
+      // An ordinary word only between quotes (the quotes stay); anything else (digits, spaces, a slash…) where it stands alone.
+      if (/^[\p{L}\p{M}]+$/u.test(t)) swaps.push({ re: `(?<=[「『"“'])${escapeRe(t)}(?=[」』"”'])`, to: f.label, size: t.length })
+      else swaps.push({ re: edgedRe(escapeRe(t)), to: f.label, size: t.length })
+    }
     for (const folder of f.privateFolders ?? []) {
       const fsegs = folder.normalize('NFC').split('/').filter(x => x !== '')
       if (fsegs.length === 0) continue
@@ -406,6 +440,9 @@ export function withFileNames(text: string, files: ReadonlyArray<{ label: string
   })
 }
 
+/** The card's line for a copy of a file ACB put in the service before it kept where the file came from. */
+export const ATTACH_ORIGIN_UNKNOWN_LINE = '前に ACB が置いたファイルです（もとのフォルダを誰が見られたかは分かりません）'
+
 /**
  * The card's line for a file from a folder only some people can read (owner 12-23): said plainly, still one press. Never
  * the folder's name here (the row above names it to the person, who reads it; this line is about who else may).
@@ -419,11 +456,12 @@ export function attachLimitedLine(readers: number | 'some'): string {
  * folder it is in and when it last changed, so two files of one name are told apart; a file from a folder only some
  * people can read says so on the next line. Never the full path on the page: the card is the person's own screen.
  */
-export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified' | 'readers'>): { label: string; value: string; byAi: false } {
+export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified' | 'readers' | 'from' | 'originUnknown'>): { label: string; value: string; byAi: false } {
   const d = new Date(file.modified)
   const day = Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
-  const where = file.folder === '' ? '会社のフォルダ' : `「${file.folder}」`
+  const where = file.from !== undefined ? file.from : file.folder === '' ? '会社のフォルダ' : `「${file.folder}」`
   const facts = [attachSizeText(file.bytes.length), `${where}から`, ...(day ? [`${day}に更新`] : [])]
-  const limited = file.readers !== undefined ? `\n${attachLimitedLine(file.readers)}` : ''
-  return { label: heading, value: `${file.name}（${facts.join('・')}）${limited}`, byAi: false }
+  const limited = file.readers !== undefined ? `\n${attachLimitedLine(file.readers)}` : file.originUnknown ? `\n${ATTACH_ORIGIN_UNKNOWN_LINE}` : ''
+  // The facts on their own line: a name cannot be made to look like them (a name may hold 「（10 KB・…から）」 itself).
+  return { label: heading, value: `${file.name}\n${facts.join('・')}${limited}`, byAi: false }
 }

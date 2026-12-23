@@ -1348,6 +1348,8 @@ const browserWorks = wireBrowserWork({
     fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
     return createRunAttachments({
       companyRoot, tempRoot: browserStandInRoot(),
+      // A file the member picked in a connected service: the server copies it with their own permission.
+      picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
       readers: async () => {
         const mine = await browserPrivateFolders.mine(companyId)
         return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
