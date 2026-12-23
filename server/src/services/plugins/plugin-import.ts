@@ -48,6 +48,8 @@ export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
  * long a confirmed outside account is reused by those reads.
  */
 export const FRESH_ON_USE_MS = 5 * 60_000
+/** The fixed code logged when a read on use could not reach the outside system (nothing of the answer is logged). */
+const UNREADABLE_ON_USE = 'outside-unavailable'
 /** Above this many remembered reads, the ones older than FRESH_ON_USE_MS are forgotten. */
 const ON_USE_MEMORY = 2000
 const PAGE = 100
@@ -496,7 +498,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
             // The outside answered, or could not be read: either way not asked again within the window. A refusal
             // about this member (not allowed, not linked) holds nothing back for another one.
             if (r.ok || r.kind === 'unavailable') rememberAsked(key)
-            if (!r.ok && r.kind === 'unavailable') logWarn('plugins', 'reading a record on use failed', { company: logId(member.companyId), code: logCode((r.body as { code?: string } | undefined)?.code) })
+            if (!r.ok && r.kind === 'unavailable') logWarn('plugins', 'reading a record on use failed', { company: logId(member.companyId), kind: logCode(UNREADABLE_ON_USE) })
           } catch {
             rememberAsked(key)
           } finally {
