@@ -90,3 +90,14 @@ test('browser_skills: the Skills given are exactly the ones the steps use; one n
   const twice = goLiveList(REAL, [ringi, ringi])
   assert.ok(!twice.ok && /Skill「ringi」が2つ渡されています/.test(twice.problems.join()))
 })
+
+test('受け入れのケースのうち人に認められていない物があれば、本番の前の一番目に、名前を挙げて「認めてもらう」が出る', () => {
+  const r = goLiveList(MANIFEST, [], ['値引きが15%を超えたら部長の承認'])
+  assert.ok(r.ok)
+  assert.deepEqual(r.items[0], {
+    who: 'FDE と業務を知っている人',
+    what: '受け入れのケースのうち 1 件が、まだ人に認められていません。FDE が自分の PC で `acb-kit cases approve <版のフォルダ>` を実行し、業務を知っている人に見てもらって認めます。',
+    details: ['「値引きが15%を超えたら部長の承認」'],
+  })
+  assert.ok(goLiveList(MANIFEST, []).ok && !whats(goLiveList(MANIFEST, [])).some(w => w.includes('受け入れのケース')))
+})
