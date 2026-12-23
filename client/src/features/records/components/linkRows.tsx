@@ -9,7 +9,8 @@ import type { LinkedRow } from '../../../shared/ui/LinkedColumn'
 import { SourceIcon } from '../../../shared/ui/ThingIcon'
 import { openOutside } from '../api'
 import { RecordMarks } from './RecordRows'
-import { isPersonalPath, PERSONAL_FILE_WORDS } from '../../../../shared/today-folder'
+import { isPersonalPath, PERSONAL_FILE_HERE } from '../../../../shared/today-folder'
+import { NOT_FOUND_ON_THIS_PC } from '../../../../shared/thing-words'
 
 export const OPEN_ICON: Record<OpenLink['kind'], ReactNode> = {
   transcript: <Microphone size={12} className="text-emerald-600" />,
@@ -37,7 +38,8 @@ export function recordRow(record: RecordViewSummary, linkLabel?: string): Linked
 
 /**
  * `here`: for a file inside a `.personal/` folder (never synced, so the server always calls it
- * broken) whether it is on this computer — 「あなたの Mac だけにあるファイル」, else whose Mac it is on.
+ * broken) whether it is on this computer — 「あなたの Mac だけにあるファイル」, else
+ * that it was not found; absent = not looked for, nothing is said.
  */
 /** What else a file link's row says: a folder, left out on this computer, how many cannot open it. */
 export interface PathFacts { folder?: boolean; notDownloaded?: boolean; cannotOpen?: number }
@@ -64,10 +66,11 @@ function folderRow(rootPath: string, path: string, broken: boolean | undefined, 
 
 function fileRowOf(rootPath: string, path: string, broken?: boolean, here?: boolean): LinkedRow {
   const personal = isPersonalPath(path)
+  const personalSub = here === undefined ? path : here ? PERSONAL_FILE_HERE : NOT_FOUND_ON_THIS_PC
   const missing = personal ? here === false : broken
   return {
     key: `file:${path}`, name: 'ファイル', kind: 'file', label: path.split('/').pop() ?? path,
-    sub: personal ? (here === false ? PERSONAL_FILE_WORDS.elsewhere : PERSONAL_FILE_WORDS.here) : broken ? 'つながりが切れています' : path,
+    sub: personal ? personalSub : broken ? 'つながりが切れています' : path,
     ...(missing ? {} : { onOpen: () => runCommand('file.open', { path: `${rootPath}/${path}` }) }),
   }
 }

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { test, expect, type Page } from '@playwright/test'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
 import { APP_UI_VERSION } from '../../shared/plugin-bridge-ops'
+import { NOT_FOUND_ON_THIS_PC } from '../../shared/thing-words'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'plugins', 'slots-sample')
@@ -135,14 +136,15 @@ test('a plugin that needs a later app keeps its places, each saying that the app
 })
 
 // What a step made lies in the member's `.personal/`, which is never synced: the server calls every such file broken. The
-// card asks the disk: there → a row that opens; gone → said so; nobody could look → never called broken.
-test('a file the AI made for the deal opens from its card; only one looked for and gone is called broken', async ({ page }) => {
+// card asks the disk: there → a row that opens; gone → not found on this PC; nobody could look → nothing is claimed.
+// 「つながりが切れています」 is for a shared file the server says is gone.
+test('a file the AI made for the deal opens from its card; one looked for and gone is not on this PC, a shared one gone is broken', async ({ page }) => {
   const state = await openPreview(page, 'plugin-slots', { manual: '1', prepared: '1', made: '1' })
   const box = page.getByRole('region', { name: 'AI が用意したもの' })
-  const broken = box.locator('div').filter({ hasText: 'つながりが切れています' })
-  await expect(broken.filter({ hasText: /^ない\.html/ }).last()).toBeVisible()
-  await expect(broken.filter({ hasText: /^消した\.md/ }).last()).toBeVisible()
-  await expect(box.getByText('つながりが切れています')).toHaveCount(2)
+  await expect(box.getByText(`ない.html${NOT_FOUND_ON_THIS_PC}`)).toBeVisible()
+  await expect(box.getByText(NOT_FOUND_ON_THIS_PC)).toHaveCount(1)
+  await expect(box.getByText('消した.mdつながりが切れています')).toBeVisible()
+  await expect(box.getByText('つながりが切れています')).toHaveCount(1)
   await expect(box.getByRole('button', { name: /^見られない\.html/ })).toBeVisible()
   await box.getByRole('button', { name: /^ある\.html/ }).click()
   await expect(page.getByRole('list', { name: '本体が受け取ったもの' })).toContainText('/営業部/.personal/提案書/ある.html')
