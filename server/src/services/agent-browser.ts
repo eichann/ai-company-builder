@@ -260,7 +260,9 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
           if (!found) { sites.push({ host, level: want.level, assetHosts: [] }); fresh.push(host) }
           else if (rank(want.level) > rank(found.level)) found.level = want.level
         }
-        const named = new Set(agentBrowser.siteParts(member.companyId).flatMap(r => partsHostsOf(r.parts)))
+        // Only the 「詳しい設定」 of sites registered once this applies (a removed site's row is kept, unused: `sitePartsOf`).
+        const registered = new Set(sites.map(s => s.host))
+        const named = new Set(agentBrowser.siteParts(member.companyId).filter(r => registered.has(r.host)).flatMap(r => partsHostsOf(r.parts)))
         const lent = fresh.filter(h => named.has(h))
         if (lent.length > 0) return refuse('conflict', 'ほかのサイトの「詳しい設定」で使っているサイトです。そちらの設定で決めてください', { code: 'AGENT_BROWSER_SITE_LENT' })
         const parsed = parseBrowserOperationSettings({ mode: before.mode, sites })

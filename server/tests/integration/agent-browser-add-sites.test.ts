@@ -77,4 +77,10 @@ describe('agentBrowser.addSites', () => {
     expect(code(services.agentBrowser.addSites(owner, { sites: [{ host: 'other.example.org', level: 'read' }, { host: HELPER, level: 'read' }], expected: fp() }))).toBe('AGENT_BROWSER_SITE_LENT')
     expect((await settings()).settings).toEqual(before)
   })
+
+  it('a removed site\'s kept 「詳しい設定」 lends nothing: its former helper host may be added', async () => {
+    const now = (await settings()).settings
+    expect((await call('PUT', '/agent-browser', { ...now, sites: now.sites.filter((s: Json) => s.host !== SHOP) })).status).toBe(200)
+    expect(services.agentBrowser.addSites(owner, { sites: [{ host: HELPER, level: 'read' }], expected: fp() })).toMatchObject({ ok: true, value: { changed: true } })
+  })
 })
