@@ -424,7 +424,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
       // The run's tool list says so: the field is asked for in a run, automatic in a consultation.
       // (The list's own evaluation does not go through `active`, so it is handed the forged company here.)
       const { createPluginAiTools } = await import('../../src/services/plugins/plugin-ai-tools')
-      const listing = createPluginAiTools({ companyData, evaluation: { evaluate: async (c: string, install: Json) => {
+      const listing = createPluginAiTools({ companyData, clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, evaluation: { evaluate: async (c: string, install: Json) => {
         const r = await services.plugins.active(c, install.pluginId) as Json
         return r.ok ? { active: r.plugin } : { active: null }
       } } } as Json)
@@ -437,11 +437,33 @@ describe("a move to a closing stage in a step's run is only an approval request,
       db.prepare("UPDATE ai_runs SET conversation_id = 'conv-rg' WHERE id = ?").run(live)
       try {
         expect(await services.pluginOperations.run(member, aiIn(null), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
+        // The tool list says the same of that conversation (the one judgement, `runClaimedIn`).
+        db.prepare("UPDATE ai_runs SET conversation_id = 'conv-rg-list' WHERE id = ?").run(live)
+        expect(await stageIn(null)).toBe('prior')
       } finally { db.prepare('UPDATE ai_runs SET conversation_id = ? WHERE id = ?').run(kept, live) }
       expect(patches()).toBe(before)
-      // A consultation (no run: someone is there) writes it at once, as before.
-      const consult = await services.pluginOperations.run(member, aiIn(null), 'sample-sales', recordOf('1000000001'), 'update_deal', body('first_meeting'))
-      expect(consult, JSON.stringify(consult)).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
+      // Who writes is judged right before the write: a run that starts in the conversation while the outside is read
+      // turns the consultation's automatic write into nobody-there, and nothing is written.
+      const release = fake.faults.holdRequests()
+      const writing = services.pluginOperations.run(member, aiIn(null), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))
+      await new Promise(r => setTimeout(r, 200))
+      db.prepare("UPDATE ai_runs SET conversation_id = 'conv-rg' WHERE id = ?").run(live)
+      try {
+        release()
+        expect((await writing).ok, 'judged when the request came in').toBe(false)
+      } finally { db.prepare('UPDATE ai_runs SET conversation_id = ? WHERE id = ?').run(kept, live) }
+      expect(patches()).toBe(before)
+      // A consultation (no run: someone is there) writes it at once, as before — also the person talking in a run that
+      // waits for them (the run is not claimed: the person is there).
+      const row = db.prepare('SELECT * FROM ai_runs WHERE id = ?').get(live) as Json
+      db.prepare("UPDATE ai_runs SET conversation_id = 'conv-rg', state = 'waiting_person', device_id = NULL, claim_expires_at = NULL, failure_class = 'bad-input', failure_code = 'UNFINISHED' WHERE id = ?").run(live)
+      try {
+        const consult = await services.pluginOperations.run(member, aiIn(null), 'sample-sales', recordOf('1000000001'), 'update_deal', body('first_meeting'))
+        expect(consult, JSON.stringify(consult)).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
+      } finally {
+        const cols = Object.keys(row).filter(k => k !== 'id' && k !== 'company_id')
+        db.prepare(`UPDATE ai_runs SET ${cols.map(k => `${k} = @${k}`).join(', ')} WHERE id = @id`).run(row)
+      }
       spy.mockRestore()
       // The company chose that a run writes the automatic fields too: written at once.
       spy = forged('auto-fields')

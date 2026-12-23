@@ -180,7 +180,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (valuesOf(member.companyId, recordId).version !== b.expectedVersion) {
         return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: valuesOf(member.companyId, recordId).version })
       }
-      const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, fieldsAuto(operation, names, writeValues, checks.writeWhen(member, actor)))
+      const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, fieldsAuto(operation, names, writeValues, () => checks.writeWhen(member, actor)))
 
       // What is answered after the outside system was read is for whoever reads the record now (refusalNow).
       return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
