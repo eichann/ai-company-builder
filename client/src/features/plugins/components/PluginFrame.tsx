@@ -5,6 +5,7 @@ import { PLUGIN_NEEDS_APP_TEXT, PLUGIN_PART_MISSING_TEXT } from '../../../../sha
 import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '../../../../shared/plugin-bridge'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { callPluginBridge, type PluginBridgePort } from '../api'
+import { confirmSheetAnswer, openConfirmSheet } from '../confirm-sheet'
 import { createBridgeHost, type BridgeHost, type DemoStandIns, type MissingOp } from '../bridge-host'
 import { screenEventsAfter, screenGone, screenSaid } from '../../../shared/lib/screenContext'
 
@@ -70,9 +71,13 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
     if (node) {
       frame.current = node
       host.current = createBridgeHost({
-        call: (op, args) => {
+        call: async (op, args) => {
           const now = latest.current
-          return callPluginBridge(now.companyId, now.plugin, op, args, now.port)
+          // `ui.confirm`: ACB's own card for the run's mail draft opens here (the inbox's; only the person's press sends),
+          // unless the frame went away, or showed another company or plugin, while main was asked.
+          const answer = await callPluginBridge(now.companyId, now.plugin, op, args, now.port)
+          const same = () => node.isConnected && latest.current.companyId === now.companyId && latest.current.plugin.id === now.plugin.id
+          return confirmSheetAnswer(op, answer, sheet => same() && openConfirmSheet(sheet))
         },
         open: target => latest.current.onOpen(target),
         screenContext: said => {

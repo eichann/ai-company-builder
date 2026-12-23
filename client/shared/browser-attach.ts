@@ -1,0 +1,219 @@
+/**
+ * Files the person sends with a write (design 「ブラウザの添付」 12-23, Codex's 8 points and the window's findings): the
+ * app's half that has no Node, Electron or window in it.
+ *
+ * Chromium hands a held write's file part over without its bytes (`postDataEntries`: an element with no `bytes`, right
+ * after the text that ends with the part's head) and lets the page name the field and the file as it likes. So a file is
+ * never "matched" by its name or size: the app **builds the part itself** from the copy it read of the file the person
+ * sees on the card, and only where the page left a file element right after the head of a field its target declares
+ * (`files`). The page itself only ever held a file of zeros of the same name and size (`attach-files.ts`), so nothing of
+ * the real content can leave before the person's press.
+ *
+ * - `assembleHeldParts` — the bytes to send (each file element filled from the approved copy, its head rewritten with the
+ *   app's own name and type), the text the core reads the write's fields from (the file parts left out), and which file
+ *   went into which field (the permit's `files`, the card's rows). Anything else refuses the write.
+ * - `attachCardItem` — the card's row for one file: its heading, then the name, size, folder and when it last changed.
+ */
+
+/** Limits: one file (as read from the company folder), files put into the page in one run, a body that carries files. */
+export const BROWSER_ATTACH_LIMITS = Object.freeze({
+  fileBytes: 10 * 1024 * 1024,
+  perRun: 8,
+  bodyBytes: 25 * 1024 * 1024,
+})
+
+/** A file from the company folder as main read it once (its copy: never read again for this run). */
+export interface AttachedFile {
+  /** The name the site gets (the file's own name; never a path). */
+  name: string
+  /** The content type the app gives it (from the name's extension; the page's guess is never used). */
+  type: string
+  bytes: Uint8Array
+  /** sha256 of `bytes`, lower-case hex. */
+  sha256: string
+  /** The folder it is in, as a company path ('' = the company folder itself): the card shows it. */
+  folder: string
+  /** When it last changed (ISO), as read with the copy. */
+  modified: string
+}
+
+/** A held write's body as Chromium hands it over: text the window could read, or a file element left without bytes. */
+export type HeldPart = { kind: 'bytes'; bytes: Uint8Array } | { kind: 'file' }
+
+export type AssembledBody =
+  | {
+    ok: true
+    /** Exactly what is sent (and what the press's fingerprint is made of). */
+    body: Uint8Array
+    /** The body with every filled file part left out, as text: what the core reads the write's fields from. */
+    fieldsText: string
+    /** Each filled field and the file that went into it, in the page's order. */
+    files: ReadonlyArray<{ field: string; file: AttachedFile }>
+  }
+  /**
+   * `file`: a file element for a field its target does not declare, with no approved file, or given twice; `unreadable`:
+   * a body whose shape is not the one Chromium makes (no head right before the element, a head the app does not know,
+   * too large).
+   */
+  | { ok: false; problem: 'file' | 'unreadable' }
+
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  heic: 'image/heic', txt: 'text/plain', csv: 'text/csv', zip: 'application/zip',
+  doc: 'application/msword', xls: 'application/vnd.ms-excel', ppt: 'application/vnd.ms-powerpoint',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+
+/** The content type the app sends a file with, from its name's extension (unknown: plain bytes). */
+export function attachContentType(name: string): string {
+  const ext = /\.([A-Za-z0-9]+)$/.exec(name)?.[1].toLowerCase()
+  return (ext && CONTENT_TYPES[ext]) || 'application/octet-stream'
+}
+
+// Bytes as a one-byte-per-character string (each byte 0–255 one char) and back: lossless, so offsets match the bytes.
+const latin1 = (b: Uint8Array): string => {
+  let s = ''
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
+  return s
+}
+const bytesOf = (s: string): Uint8Array => {
+  const out = new Uint8Array(s.length)
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff
+  return out
+}
+const utf8 = new TextEncoder()
+const fromUtf8 = (latin: string): string | null => {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytesOf(latin)) } catch { return null }
+}
+
+/** Whether `needle` occurs anywhere in `hay`. */
+function holds(hay: Uint8Array, needle: Uint8Array): boolean {
+  outer: for (let i = hay.indexOf(needle[0]); i !== -1 && i + needle.length <= hay.length; i = hay.indexOf(needle[0], i + 1)) {
+    for (let j = 1; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer
+    return true
+  }
+  return false
+}
+
+/** The name in a multipart head, escaped as Chromium does (`"` and line breaks percent-encoded). */
+const headName = (name: string) => name.replace(/"/g, '%22').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+
+/**
+ * The file part's head the page made, read where Chromium puts it: the end of the text right before the file element,
+ * from the last delimiter to the blank line. Only a `form-data` disposition with a name and a filename, and at most a
+ * Content-Type besides: anything else is not a head the app rewrites.
+ */
+function fileHeadBefore(text: string, boundary: string): { start: number; field: string } | null {
+  if (!text.endsWith('\r\n\r\n')) return null
+  const delimiter = `--${boundary}\r\n`
+  const at = text.lastIndexOf(delimiter)
+  if (at === -1 || (at !== 0 && text.slice(at - 2, at) !== '\r\n')) return null
+  const head = fromUtf8(text.slice(at + delimiter.length, text.length - 4))
+  if (head === null) return null
+  const lines = head.split('\r\n')
+  const disposition = lines.filter(l => /^content-disposition:/i.test(l))
+  if (disposition.length !== 1 || lines.some(l => !/^content-(disposition|type):/i.test(l))) return null
+  const m = /^content-disposition:\s*form-data;\s*name="([^"]*)";\s*filename="[^"]*"$/i.exec(disposition[0])
+  if (!m) return null
+  return { start: at, field: m[1] }
+}
+
+/** Drops from multipart text every part that is an empty file field (`filename=""`, nothing in it): an optional 添付 left empty. */
+function withoutEmptyFileFields(text: string, boundary: string): string {
+  const parts = text.split(`--${boundary}`)
+  if (parts.length < 2) return text
+  const kept = [parts[0]]
+  for (const part of parts.slice(1, -1)) {
+    const end = part.indexOf('\r\n\r\n')
+    const head = end === -1 ? '' : part.slice(0, end)
+    const empty = end !== -1 && part.slice(end + 4) === '\r\n' && /;\s*filename=""\s*(\r\n|$)/i.test(head)
+    if (!empty) kept.push(part)
+  }
+  kept.push(parts[parts.length - 1])
+  return kept.join(`--${boundary}`)
+}
+
+/**
+ * The write to send, built from the parts Chromium held: each file element filled from the approved file of its field.
+ * `declared`: the target's `files` (absent: no file may go). `approved`: the file the person will see on the card, per
+ * field (the field the window put it into). Every file element must come right after the head of a declared field that
+ * has an approved file, each field at most once, and nothing but text may sit between them; otherwise the write is refused.
+ * A file the page read into memory and sent as bytes is not filled here: its part stays in `fieldsText` and the core
+ * refuses it as before (`file`).
+ */
+export function assembleHeldParts(input: {
+  contentType: string
+  parts: readonly HeldPart[]
+  declared: Readonly<Record<string, string>> | undefined
+  approved: ReadonlyMap<string, AttachedFile>
+}): AssembledBody {
+  const m = /^multipart\/form-data;.*\bboundary=(?:"([^"]+)"|([^;\s]+))/i.exec(input.contentType)
+  const boundary = m ? (m[1] ?? m[2]) : null
+  if (!boundary) return { ok: false, problem: 'unreadable' }
+  const declared = input.declared ?? {}
+  const own = (k: string) => Object.prototype.hasOwnProperty.call(declared, k)
+  const texts = input.parts.map(p => (p.kind === 'bytes' ? latin1(p.bytes) : null))
+  const send: Uint8Array[] = []
+  const fields: string[] = []
+  const files: Array<{ field: string; file: AttachedFile }> = []
+  /** Where the current text starts (a text right after a filled file part has its part's closing line break dropped). */
+  let from = 0
+  for (let i = 0; i < input.parts.length; i++) {
+    const text = texts[i]
+    if (text !== null) {
+      const next = input.parts[i + 1]
+      if (next?.kind === 'file') continue // sent with the file that follows it
+      send.push(bytesOf(text))
+      fields.push(text.slice(from))
+      from = 0
+      continue
+    }
+    // A file element: the head is the end of the text right before it; the text right after it closes the part.
+    const before = i > 0 ? texts[i - 1] : null
+    const after = texts[i + 1] ?? null
+    if (before === null || after === null || !after.startsWith(`\r\n--${boundary}`)) return { ok: false, problem: 'unreadable' }
+    const head = fileHeadBefore(before, boundary)
+    if (!head) return { ok: false, problem: 'unreadable' }
+    const file = input.approved.get(head.field)
+    if (!own(head.field) || !file || files.some(f => f.field === head.field)) return { ok: false, problem: 'file' }
+    // A file holding the page's delimiter would end its part early: what follows would reach the site as fields the core
+    // never read (Codex review). The page chose the delimiter; such a write is not sent.
+    if (holds(file.bytes, utf8.encode(`--${boundary}`))) return { ok: false, problem: 'unreadable' }
+    const delimiter = `--${boundary}\r\n`
+    const rebuilt = `${delimiter}Content-Disposition: form-data; name="${head.field}"; filename="${headName(file.name)}"\r\nContent-Type: ${file.type}\r\n\r\n`
+    send.push(bytesOf(before.slice(0, head.start)), utf8.encode(rebuilt), file.bytes)
+    fields.push(before.slice(from, head.start))
+    files.push({ field: head.field, file })
+    from = 2
+  }
+  const size = send.reduce((n, b) => n + b.length, 0)
+  if (size > BROWSER_ATTACH_LIMITS.bodyBytes) return { ok: false, problem: 'unreadable' }
+  const body = new Uint8Array(size)
+  let at = 0
+  for (const b of send) { body.set(b, at); at += b.length }
+  const fieldsText = fromUtf8(withoutEmptyFileFields(fields.join(''), boundary))
+  if (fieldsText === null) return { ok: false, problem: 'unreadable' }
+  return { ok: true, body, fieldsText, files }
+}
+
+/** A size as the card says it (「820 KB」「1.2 MB」; under 1 KB in bytes). */
+export function attachSizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} バイト`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/**
+ * The card's row for a file the person sends (`label` the target's heading for the field): its name, then size, the
+ * folder it is in and when it last changed, so two files of one name are told apart. Never the full path on the page:
+ * the card is the person's own screen.
+ */
+export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified'>): { label: string; value: string; byAi: false } {
+  const d = new Date(file.modified)
+  const day = Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+  const where = file.folder === '' ? '会社のフォルダ' : `「${file.folder}」`
+  const facts = [attachSizeText(file.bytes.length), `${where}から`, ...(day ? [`${day}に更新`] : [])]
+  return { label: heading, value: `${file.name}（${facts.join('・')}）`, byAi: false }
+}

@@ -45,12 +45,25 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
     anyDestination() {
       return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? LIMIT 1').get(companyId) !== undefined
     },
+    staleUnknown(before, limit) {
+      return (conn.prepare(`SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ?
+        AND ((state = 'unknown' AND COALESCE(settled_at, created_at) < ?) OR (state = 'sending' AND created_at < ?))
+        ORDER BY COALESCE(settled_at, created_at), rowid LIMIT ?`)
+        .all(companyId, before, before, limit) as CRow[]).map(toCopy)
+    },
     stalePending(before, limit) {
       return (conn.prepare(`SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ? AND state = 'pending' AND created_at < ? ORDER BY created_at, rowid LIMIT ?`)
         .all(companyId, before, limit) as CRow[]).map(toCopy)
     },
     liveDestinations() {
       return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
+    },
+    destinationsOf(pluginId) {
+      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND plugin_id = ? ORDER BY approved_at DESC, rowid DESC`).all(companyId, pluginId) as DRow[]).map(toDestination)
+    },
+    tabHeld(spreadsheetId, tabId) {
+      // Any company's (the unique index is across companies: a tab is one place in one file); only yes or no leaves here.
+      return conn.prepare('SELECT 1 FROM sheet_destinations WHERE spreadsheet_id = ? AND tab_id = ? AND ended_at IS NULL').get(spreadsheetId, tabId) !== undefined
     },
     recordsInTab(destinationId, after, limit, uncertainSince) {
       // "May have written": settled as written, or its cells were set to leave (whatever it ended as: a lost answer, a
