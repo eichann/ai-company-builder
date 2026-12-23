@@ -184,6 +184,8 @@ function shownValue(type: TypeDefinition, field: string, v: string | number | bo
   const def = type.fields[field]
   if (def?.kind === 'person' && typeof v === 'string') return loaded.data.people.find(p => p.id === v)?.name ?? '—'
   if (def?.kind === 'choice' && typeof v === 'string') return def.optionLabels?.[v] ?? v
+  // Numbers as people read them: money in yen with separators (12/23 trial: the band said 「1800000」).
+  if (typeof v === 'number') return def?.money ? `${v.toLocaleString('ja-JP')}円` : v.toLocaleString('ja-JP')
   return v
 }
 
