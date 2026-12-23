@@ -12,6 +12,7 @@ import { AssistantMessageParts } from '../src/features/chat/components/MessagePa
 import { useAppStore } from '../src/stores/appStore'
 import { COMPANY_SKILL_PART_TYPE, type CompanySkillCardRef } from '../shared/browser-show/company-skill-card'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { ReviewActionsContext } from '../src/features/chat/review-context'
 
 useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
 
@@ -54,12 +55,16 @@ if (new URLSearchParams(location.search).get('theme') === 'dark') document.docum
 
 function Preview() {
   const [presses, setPresses] = useState<string[]>([])
+  const [said, setSaid] = useState<string[]>([])
   report = line => setPresses(p => [...p, line])
   return (
     <main className="min-h-screen bg-bg p-8 text-text">
       <p className="mb-4 text-caption text-text-muted">表示確認用の人工データ。本番の Skill は変えません。</p>
-      <section className="mx-auto max-w-xl"><AssistantMessageParts parts={message.parts} isStreaming={false} markdown /></section>
+      <ReviewActionsContext.Provider value={{ confirm: () => {}, requestChanges: () => {}, say: text => setSaid(s => [...s, text]) }}>
+        <section className="mx-auto max-w-xl"><AssistantMessageParts parts={message.parts} isStreaming={false} markdown /></section>
+      </ReviewActionsContext.Provider>
       <ul aria-label="受け取った押し">{presses.map((a, i) => <li key={i}>{a}</li>)}</ul>
+      <ul aria-label="相談に送った言葉">{said.map((a, i) => <li key={i}>{a}</li>)}</ul>
     </main>
   )
 }
