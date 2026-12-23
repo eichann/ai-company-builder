@@ -7,6 +7,7 @@
 // only on a task linking the 来た連絡 it came from; 返事待ちにする is in 「…」 without チームの進め方; the 「…」 of
 // 2026-11-03 (アーカイブ and ［戻す］, 「終わったら」 as one item, 「自分が担当する」 on top, 要らない only on a proposal).
 import { test, expect } from '@playwright/test'
+import { NOT_FOUND_ON_THIS_PC } from '../../shared/thing-words'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 test('prepared things on top; completing on whose OK; 受けられない needs a reason; 延ばす; an unknown result settled', async ({ page }) => {
@@ -1013,6 +1014,19 @@ test('［＋ 新しいファイル］ only on an owner-only task: named, made in
   await create.click()
   await expect(page.locator('#acted')).toHaveText('today 既存.md,today 見積メモ.md,link 営業/.personal/inbox/日付別/2026/20261103/見積メモ.md@3,open /Users/me/company/営業/.personal/inbox/日付別/2026/20261103/見積メモ.md')
   await expect(input).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('a .personal file looked for and not on this PC says so in the words of every card; nothing is said before the look', async ({ page }) => {
+  const state = await openPreview(page, 'task-card', { pc: 'away' })
+  const links = page.getByTestId('task-card').getByRole('complementary', { name: 'つながっているもの' })
+  await expect(links.getByText(NOT_FOUND_ON_THIS_PC)).toBeVisible()
+  await expect(links).not.toContainText('つながりが切れています')
+  if (shots) await links.screenshot({ path: `${shots}/task-card-file-away.png` })
+  await openPreview(page, 'task-card', { pc: 'looking' })
+  await expect(links).toContainText('打ち合わせメモ.md')
+  await expect(links).not.toContainText(NOT_FOUND_ON_THIS_PC)
+  await expect(links).not.toContainText('あなたの Mac だけにあるファイル')
   expectNoPageErrors(state)
 })
 

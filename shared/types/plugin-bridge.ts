@@ -164,7 +164,7 @@ export interface PluginBridgeRequest {
    *   done, as when what a function read changed since; the same is kept with what was changed, made or asked.
    *
    * Bridge 4 (a screen declaring `ui.bridge: 4`):
-   * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest open やること of the person's run
+   * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest やること (open or done) of the person's run
    *   of **this plugin's** step on that record links in the person's own `.personal/`; answer `{ files: [{ path }] }`
    *   (none when the person's run of the step has made nothing). Paths only: the app reads the files on the PC.
    */

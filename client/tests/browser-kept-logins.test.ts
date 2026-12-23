@@ -32,8 +32,21 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const SITE: BrowserSiteSetting = { host: 'manager.example.net', level: 'write', assetHosts: [] }
 const OTHER: BrowserSiteSetting = { host: 'desk.example.net', level: 'read', assetHosts: [] }
-/** Removals run on the disk (fs.promises) after the call: give them real time. */
-const settle = async () => { for (let i = 0; i < 25; i++) await new Promise(resolve => setTimeout(resolve, 2)) }
+/** Every removal a world's kept logins started (they run on the disk after the call). */
+const removals = new Set<Promise<unknown>>()
+/**
+ * Waits for the removals themselves, not for a time: a fixed wait lost the race on a busy CI machine. A turn of the event
+ * loop first and after each round, so a removal started by what a finished one let run is waited for too.
+ */
+const settle = async () => {
+  for (;;) {
+    await new Promise(resolve => setImmediate(resolve))
+    if (removals.size === 0) return
+    const now = [...removals]
+    await Promise.allSettled(now)
+    for (const r of now) removals.delete(r)
+  }
+}
 
 function policy(mode: 'enforce' | 'observe' | 'off', sites: BrowserSiteSetting[] = [SITE], levels: BrowserSiteLevel[] | null = sites.map(s => ({ host: s.host, level: 'read' })), browserMode: 'on' | 'off' = 'on'): AgentPolicy {
   return {
@@ -65,7 +78,8 @@ function world(options: { platformEncloses?: boolean; partitionsDir?: string; in
     },
     async clearPartition(partition) { cleared.push(partition) },
   }
-  const kept = createKeptLogins({ partitionsDir: () => partitions, clearSession: p => shell.clearPartition(p), platformEncloses: options.platformEncloses ?? true, insideCompanyFolder: options.insideCompanyFolder, log: { warn() {} } })
+  const real = createKeptLogins({ partitionsDir: () => partitions, clearSession: p => shell.clearPartition(p), platformEncloses: options.platformEncloses ?? true, insideCompanyFolder: options.insideCompanyFolder, log: { warn() {} } })
+  const kept: typeof real = { ...real, remove: scope => { const run = real.remove(scope); removals.add(run); return run } }
   let user: string | null = 'user-1'
   const changed: string[] = []
   const browser = createBrowserController({

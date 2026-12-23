@@ -571,7 +571,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
                 onSend={() => void send(true)} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.unfilledSend}</MailSendButton>
             </>
             : <MailSendButton key={shownKey} draft={draft} disabled={busy || cannotSend} onSend={pressSend} onEarly={pressedEarly}>
-              {busy ? '送っています…' : earlier ? MAIL_WORDS.resendButton : MAIL_WORDS.confirmSend}
+              {busy && !checking ? '送っています…' : earlier ? MAIL_WORDS.resendButton : MAIL_WORDS.confirmSend}
             </MailSendButton>}
           {step === 'confirm' || earlier
             ? <button type="button" className={BUTTON} disabled={busy} onClick={() => { setStep('view'); if (!replyBox) { setEarlier(null); setResendReason('') } }}>{earlier ? MAIL_WORDS.dontSend : 'やめる'}</button>
