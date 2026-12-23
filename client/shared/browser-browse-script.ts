@@ -533,7 +533,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const DATE_KINDS = ['date', 'month', 'time', 'datetime-local']
   const dateKind = () => {
     const el = typing
-    if (!el || !el.isConnected || el.tagName.toLowerCase() !== 'input') return null
+    // A field the page made unchangeable (read-only, disabled) is never set: as typing would not change it (Codex review).
+    if (!el || !el.isConnected || el.tagName.toLowerCase() !== 'input' || el.readOnly || el.disabled) return null
     const t = (el.getAttribute('type') || '').toLowerCase()
     return DATE_KINDS.includes(t) && el.type === t ? t : null
   }

@@ -31,3 +31,35 @@ test('the window\'s answer about the field is read strictly, and a date is judge
   assert.deepEqual(typedResult('2027-01-20', '2027-01-20'), { result: 'value-same' })
   assert.deepEqual(typedResult('2027-01-20', ''), { result: 'value-empty' })
 })
+
+test('in the window: a date field gets its value as a person\'s choice is (the page hears it); a read-only or disabled one is never set', async () => {
+  const { JSDOM } = await import('jsdom')
+  const { BROWSER_SNAPSHOT_SCRIPT, BROWSE_DATE_KIND_SCRIPT, browseFocusScript, browsePutDateScript } = await import('../shared/browser-browse-script')
+  const { readBrowserPageSnapshot } = await import('../shared/browser-browse')
+  const dom = new JSDOM(`<!doctype html><body>
+    <input type="date" aria-label="希望日"><input type="date" aria-label="締め日" readonly><input type="date" aria-label="開始日"><input type="text" aria-label="お名前">
+    <script>document.querySelector('[aria-label=希望日]').addEventListener('change', e => { window.heard = e.target.value })</script></body>`, { runScripts: 'dangerously', url: 'https://forms.example.test/' })
+  const w = dom.window as unknown as { eval(s: string): unknown; heard?: string; document: Document; Element: { prototype: Record<string, unknown> } }
+  const box = { x: 10, y: 10, left: 10, top: 10, right: 20, bottom: 20, width: 10, height: 10 }
+  w.Element.prototype.getClientRects = function () { return [box] }
+  w.Element.prototype.getBoundingClientRect = function () { return box }
+  w.Element.prototype.scrollIntoView = function () {}
+  ;(w.document as unknown as { elementFromPoint(): null }).elementFromPoint = () => null
+  const snap = readBrowserPageSnapshot(w.eval(BROWSER_SNAPSHOT_SCRIPT), 'forms.example.test')!
+  const kindOf = (name: string) => {
+    const ref = snap.elements.find(e => e.name === name)!.ref
+    w.eval(browseFocusScript(ref))
+    return w.eval(BROWSE_DATE_KIND_SCRIPT)
+  }
+  // Disabled after the snapshot listed it (a disabled field is not listed at all).
+  ;(w.document.querySelector('[aria-label=開始日]') as HTMLInputElement).disabled = true
+  assert.equal(kindOf('希望日'), '"date"')
+  assert.equal(w.eval(browsePutDateScript('2027-01-20')), true)
+  assert.equal((w.document.querySelector('[aria-label=希望日]') as HTMLInputElement).value, '2027-01-20')
+  assert.equal(w.heard, '2027-01-20')
+  for (const name of ['締め日', '開始日', 'お名前']) {
+    assert.equal(kindOf(name), null, name)
+    assert.equal(w.eval(browsePutDateScript('2027-01-20')), false, name)
+  }
+  assert.equal((w.document.querySelector('[aria-label=締め日]') as HTMLInputElement).value, '')
+})
