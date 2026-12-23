@@ -169,7 +169,11 @@ test('the renderer keeps the press main sends (else the card never shows ［申�
   const press = { seq: 7, line: 'POST /orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
   const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, press }
   assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.press, press)
-  for (const bad of [{ ...press, seq: 0 }, { ...press, verb: '' }, { ...press, items: [] }, { ...press, items: [{ label: 'x', value: 1, byAi: true }] }]) {
+  // What main makes is kept as it is: a write with every part fixed (no rows), a long reason the AI entered (never cut).
+  for (const good of [{ ...press, items: [] }, { ...press, items: [{ label: '理由', value: 'あ'.repeat(5000), byAi: true }] }]) {
+    assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: good })), readBrowserCard)?.press, good)
+  }
+  for (const bad of [{ ...press, seq: 0 }, { ...press, verb: '' }, { ...press, items: 'x' }, { ...press, items: [{ label: 'x', value: 1, byAi: true }] }]) {
     const got = readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: bad })), readBrowserCard)
     assert.ok(got, 'the card itself still shows')
     assert.equal(got.press, undefined)

@@ -18,6 +18,7 @@
  * - **The AI's words** (`BROWSER_WRITE_WORDS`): fixed sentences; never a site's value, a plan's value or a result's detail.
  */
 import type { BrowserCard } from '../../shared/core/browser-card'
+import { BROWSER_PROMISE_LIMITS } from '../../shared/core/browser-run-promise'
 import type { BrowserMap } from '../../shared/core/browser-map'
 import type { BrowserOpenedLine } from '../../shared/core/browser-opened'
 import type { BrowserLineWrite } from '../../shared/core/browser-write-line'
@@ -395,11 +396,13 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
   if (!v || typeof v !== 'object') return null
   const p = v as Record<string, unknown>
   if (!Number.isSafeInteger(p.seq) || (p.seq as number) < 1 || !isStrMax(p.line, 400) || !isStrMax(p.verb, 40) || p.verb === '') return null
-  if (!Array.isArray(p.items) || p.items.length === 0 || p.items.length > 40) return null
+  // As many rows as main can make (the target's open address parts plus the checked fields; none for a write whose every
+  // part is fixed), each value as long as the held body allows: the card shows the write whole, never cut.
+  if (!Array.isArray(p.items) || p.items.length > BROWSER_PROMISE_LIMITS.checkFields + 16) return null
   const items: Array<{ label: string; value: string; byAi: boolean }> = []
   for (const raw of p.items) {
     const i = raw as Record<string, unknown>
-    if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 2000) || typeof i.byAi !== 'boolean') return null
+    if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 1024 * 1024) || typeof i.byAi !== 'boolean') return null
     items.push({ label: i.label, value: i.value, byAi: i.byAi })
   }
   return { seq: p.seq as number, line: p.line, verb: p.verb, items }
