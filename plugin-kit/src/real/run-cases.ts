@@ -110,7 +110,9 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
         return req('POST', `${api}/records/query`, { type: r[s.action], ...(r.state !== undefined ? { state: Array.isArray(r.state) ? r.state : [r.state] } : {}), ...(s.action === 'count' ? { countOnly: true } : {}) })
       case 'screen': {
         const call = r.screen as { op: string; args?: Record<string, unknown> }
-        return req('POST', `${api}/plugin-bridge`, { pluginId: w.pluginId, version: manifestVersion, op: call.op, args: call.args ?? {} })
+        // A screen step is a person's press on the screen: the app marks such a call (a change of a ui.app 3 screen without
+        // the mark is refused NOT_PRESSED). A compute step below is no press: computations need none.
+        return req('POST', `${api}/plugin-bridge`, { pluginId: w.pluginId, version: manifestVersion, op: call.op, args: call.args ?? {}, pressed: true })
       }
       case 'reconcile': return req('POST', `${api}/plugins/${w.pluginId}/operations/${savedId(r.reconcile, 'operation')}/reconcile`)
       case 'outside': {
