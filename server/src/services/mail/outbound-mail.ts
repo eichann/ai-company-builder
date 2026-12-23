@@ -62,7 +62,7 @@ import { logError, logId, logCode } from '../../lib/error-log'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { primed, recordReader, type ConcernedReading } from '../record-access'
-import { actorGone, credentialGone, listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
+import { actorGone, credentialGone, listReadsSources, placeOfRow, placeWithin, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
 import { findMeetingOutput } from '../meeting-outputs'
@@ -339,6 +339,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   const refOf = (scope: string, source: RecipientSource, email: string) => `r${deps.digest(`${scope}\n${source}\n${email}`).slice(0, 24)}`
+  /**
+   * An address at its source: how a draft's recipient is found among the ones offered now. Not its ref: refs carry what
+   * the mail is about, and a draft tied to a まとまり later (`linkReused`) keeps the refs its version was made with.
+   */
+  const atSource = (r: Pick<OutboundRecipientRow, 'source' | 'email'>) => `${r.source}|${r.email}`
   // A reply's 連絡 is part of its context (a draft without one keeps the scope — and the refs — it always had).
   const contextScope = (userId: string, meetingId: string | null, bundleId: string | null, interactionId: string | null = null) =>
     `${userId}|${meetingId ?? ''}|${bundleId ?? ''}${interactionId ? `|${interactionId}` : ''}`
@@ -980,8 +985,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const fresh = await collect(member, draftCtx(member.companyId, d.mail), need)
     const contactSources = deps.contactSources?.(member.companyId) ?? []
     if (all.some(r => fresh.unreadable.includes(r.source))) return refuse('conflict', unverifiableText(contactSources), { code: 'RECIPIENTS_UNVERIFIABLE' })
-    const now = new Set(fresh.recipients.map(r => `${r.ref}|${r.email}`))
-    const gone = all.filter(r => !now.has(`${r.ref}|${r.email}`)).map(r => r.ref)
+    const now = new Set(fresh.recipients.map(atSource))
+    const gone = all.filter(r => !now.has(atSource(r))).map(r => r.ref)
     if (gone.length > 0) {
       return refuse('conflict', recipientGoneText(contactSources), { code: 'RECIPIENT_GONE', goneRefs: gone })
     }
@@ -1400,6 +1405,35 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return draftAnswer(member, mail)
   }
 
+  /**
+   * The member's own mail of a meeting, found again when it is asked for once the meeting belongs to a まとまり: tied to that
+   * まとまり, so its screen shows the mail instead of saying there is none. `bundle` is one the member reads now
+   * (`contextOf`), and the mail is theirs. Nobody sees the mail who did not before: its place stays, and it is not tied
+   * when its place is wider than the まとまり's (a new mail about it would be placed there) nor to a second まとまり. A
+   * send under way or not known is left alone (its result is written on the record version it started from).
+   * Returns the row as it is afterwards; a tie that cannot be written leaves the mail as it was.
+   */
+  function linkReused(member: Member, actor: ActorInput, mail: OutboundMailRow, bundle: RecordRow | null): OutboundMailRow {
+    if (!bundle || mail.bundleId !== null || mail.authorId !== member.userId) return mail
+    const handle = companyData.forCompany(member.companyId)
+    const own = ownDraft(member, mail.messageId)
+    const row = handle.records.byIds([mail.messageId]).find(r => r.removedAt === null)
+    if (!own || !row || !(own.state === 'sent' || (own.state === 'draft' && acceptedSend(member.companyId, mail.messageId) === null))) return mail
+    // By place alone, as a new mail's is: who of them reads a sent mail is the mail's own rule (mail-reading.ts).
+    const roleOf = (userId: string) => deps.roleOf(member.companyId, userId)
+    if (!placeWithin(member.companyId, handle.scopes.listWithRules(), roleOf, row, { ...bundle, typeAudience: null })) return mail
+    const tied = tryWrite(() => {
+      const r = writer.transition(member.companyId, {
+        recordId: mail.messageId, action: 'edit', expectedVersion: own.recordVersion, to: null, quiet: true,
+        links: { bundle: [bundle.id] }, actor: { id: member.userId, ...actor, source: actor.source ?? null },
+      })
+      if (!r.ok) throw new WriteFailed(r)
+      handle.outbound.setBundle(mail.messageId, bundle.id)
+      return r
+    })
+    return tied.ok ? handle.outbound.mail(mail.messageId) ?? mail : mail
+  }
+
   /** A new version of a draft: the content, the record's fields and the recipients, all or nothing. */
   function newVersion(
     member: Member, actor: ActorInput, d: NonNullable<ReturnType<typeof ownDraft>>, version: number, canonical: string, subject: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[],
@@ -1509,8 +1543,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if ((about.meetingId || about.bundleId || about.interactionId) && 'ok' in contextOf(now, about)) return notFound()
       const sent = sentDomainsFor(now)
       const internal = internalDomains(member.companyId, d.mail.fromEmail)
+      // The ones on the draft keep the ref it names them by: the form's ticks are found by it.
+      const version = handle.outbound.version(d.mail.messageId, Number(still.fields.payload_version ?? 0))
+      const kept = new Map([...(version?.to ?? []), ...(version?.cc ?? [])].map(r => [atSource(r), r.ref]))
       return ok({
-        recipients: got.recipients.map(r => ({ ...r, firstTime: isExternalAddress(r.email, internal) && !sent.has(emailDomain(r.email)) })),
+        recipients: got.recipients.map(r => ({ ...r, ref: kept.get(atSource(r)) ?? r.ref, firstTime: isExternalAddress(r.email, internal) && !sent.has(emailDomain(r.email)) })),
         unreadable: got.unreadable,
       })
     },
@@ -1563,7 +1600,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         const same = findMeetingOutput(handle.records, mine, { type: 'outbound_message', meetingId: ctx.meetingId, title: titleOf(checked.subject) })
         const sameMail = same ? handle.outbound.mail(same.id) : null
         if (sameMail) {
-          const answer = draftAnswer(member, sameMail)
+          const answer = draftAnswer(member, linkReused(member, actor, sameMail, again.bundle))
           return answer.ok ? ok({ ...answer.value, reused: true as const, note: MEETING_OUTPUT_REUSED_NOTE }) : answer
         }
       }
