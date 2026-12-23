@@ -44,6 +44,7 @@ import type { TypeDefinition } from '../../../shared/core/record-types'
 import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../../shared/core/plugin-mapping'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import { outsideOwnedOf, type OutsideOwned } from '../../../shared/core/outside-fields'
+import { RECORD_TITLE_CHANGE } from '../../../shared/core/record-ledger'
 import { effectiveFieldPolicy } from '../../../shared/core/plugin-policies'
 import { stepRunNameProblems } from '../../../shared/core/plugin-run-step-name'
 import { isYamlMap, parseYamlLite } from '../../../shared/core/yaml-lite'
@@ -586,36 +587,62 @@ export function createPluginService(deps: PluginServiceDeps) {
     outsideLabel,
     /**
      * The parts of `recordId` its connected service owns (shared/core/outside-fields.ts), for the record engine's
-     * entry rule: from the business plugin that brought it in and the mapping in force, whether or not the plugin can
-     * run now (an expired key still leaves the next import to write over an ACB-only value). Null when the record is
-     * not linked, the plugin or its package is gone, the link is from an earlier connection (no import reaches it
-     * again), or the mapping cannot be read. Synchronous: the shelf, the mapping and the links are.
+     * entry rule, whether or not the plugin can run now (an expired key still leaves the next import to write over an
+     * ACB-only value). Null when the record is not linked, the plugin is removed or has no mapping, or the link is from
+     * an earlier connection: no import reaches it again.
+     *
+     * The mapping in force decides. When it cannot be read (its package changed or left the shelf, the text no longer
+     * parses), the one the record's last import used does (its receipt names the version; saved versions are kept);
+     * when that cannot be read either, the fields an import is known to have filled (the receipts' changes) are
+     * refused as `unreadable` and ACB's own fields stay free: a value written now would be overwritten in silence.
      */
     outsideOwned(companyId: string, recordId: string): OutsideOwned | null {
-      const repo = companyData.forCompany(companyId).plugins
+      const handle = companyData.forCompany(companyId)
+      const repo = handle.plugins
       const link = repo.linkOfRecord(recordId)
       if (!link) return null
       const install = repo.install(link.pluginId)
       if (!install || install.mappingVersion === 0) return null
-      const found = shelf.find(companyId, install.pluginId, install.version)
-      if (!found || found.fingerprint !== install.fingerprint || found.pkg.manifest.role === 'connector' || !found.pkg.manifest.uses) return null
-      const connector = repo.install(found.pkg.manifest.uses.connector.id)
-      if (!connector || connector.connectionId !== link.connectionId) return null
-      const editing = useForEditing(companyId, found)
-      const row = repo.mapping(install.pluginId, install.mappingVersion)
-      const parsed = row && editing.ok ? parseForCompany(companyId, editing.use, row.text) : null
-      if (!editing.ok || !parsed?.ok) return null
-      const object = parsed.mapping.objects[link.object]
-      if (!object) return null
-      const use = editing.use
-      const update = Object.entries(use.manifest.operations)
-        .find(([, op]) => op.kind === 'update' && op.object === link.object && op.fields === 'mapped')?.[0] ?? null
-      return outsideOwnedOf(object, {
-        pluginId: install.pluginId,
-        service: outsideLabel(companyId, install.pluginId) ?? OUTSIDE_FALLBACK,
-        update,
-        policyOf: field => (update ? effectiveFieldPolicy(use, parsed.mapping, update, field) : 'off'),
-      })
+      const service = outsideLabel(companyId, install.pluginId) ?? OUTSIDE_FALLBACK
+      const current = shelf.find(companyId, install.pluginId, install.version)
+      const uses = current?.pkg.manifest.uses ?? null
+      if (current && (current.pkg.manifest.role === 'connector' || !uses)) return null
+      const connectorId = uses?.connector.id ?? null
+      const connector = connectorId ? repo.install(connectorId) : null
+      if (connector && connector.connectionId !== link.connectionId) return null
+      const read = (found: typeof current, mappingVersion: number): OutsideOwned | null => {
+        if (!found) return null
+        const editing = useForEditing(companyId, found)
+        const row = repo.mapping(install.pluginId, mappingVersion)
+        const parsed = row && editing.ok ? parseForCompany(companyId, editing.use, row.text) : null
+        if (!editing.ok || !parsed?.ok) return null
+        const object = parsed.mapping.objects[link.object]
+        if (!object) return null
+        const use = editing.use
+        const update = Object.entries(use.manifest.operations)
+          .find(([, op]) => op.kind === 'update' && op.object === link.object && op.fields === 'mapped')?.[0] ?? null
+        return outsideOwnedOf(object, {
+          pluginId: install.pluginId, service, update,
+          policyOf: field => (update ? effectiveFieldPolicy(use, parsed.mapping, update, field) : 'off'),
+        })
+      }
+      const now = current && current.fingerprint === install.fingerprint ? read(current, install.mappingVersion) : null
+      if (now) return now
+      // The mapping the record's last import used (its receipt), read as written then.
+      const receipts = handle.records.ledger(recordId).flatMap(e => (e.receipt && e.receipt.plugin === install.pluginId ? [e] : []))
+      const last = receipts.at(-1)?.receipt
+      if (last) {
+        const then = shelf.find(companyId, install.pluginId, last.pluginVersion)
+        const before = then && last.fingerprint.startsWith(`${then.fingerprint}+`) ? read(then, last.mappingVersion) : null
+        if (before) return { ...before, fields: Object.fromEntries(Object.keys(before.fields).map(f => [f, 'read-only' as const])), update: null, unreadable: true }
+      }
+      // Only what an import is known to have filled.
+      // The title an import made (a create's entry does not list it) counts as its own too.
+      const fields: OutsideOwned['fields'] = { title: 'read-only' }
+      for (const e of receipts) for (const c of e.changes) fields[c.field === RECORD_TITLE_CHANGE ? 'title' : c.field] = 'read-only'
+      const links = Object.keys(fields).filter(f => f.startsWith('links.')).map(f => f.slice('links.'.length))
+      for (const f of Object.keys(fields)) if (f.startsWith('links.') || f === 'state' || f.startsWith('place.')) delete fields[f]
+      return { pluginId: install.pluginId, service, update: null, fields, links, unreadable: true }
     },
     /** The member-facing sentences naming the outside system `pluginId` reaches (outside-words.ts). */
     outsideWordsFor(companyId: string, pluginId: string) {

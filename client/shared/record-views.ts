@@ -202,7 +202,7 @@ export interface RecordCardView {
   makePrivate?: MakePrivateOffer
   fields: RecordCardField[]
   /** The connected service that owns some of its fields (the server's `outside`): what ［<service>に保存］ sends to. */
-  outside?: { service: string; pluginId: string; update: string | null }
+  outside?: { service: string; pluginId: string; update: string | null; unreadable?: true }
   history: RecordCardHistoryLine[]
   links: RecordCardLink[]
   /** Google Drive files linked to it (records.md "Drive and PC file links"): the name only for who linked it. */
@@ -410,12 +410,15 @@ export function outsideOf(raw: unknown): OutsideOwned | undefined {
   if (typeof o.fields !== 'object' || o.fields === null || !Array.isArray(o.links)) return undefined
   const fields: OutsideOwned['fields'] = {}
   for (const [k, v] of Object.entries(o.fields as Record<string, unknown>)) if (v === 'writable' || v === 'read-only') fields[k] = v
-  return { service: o.service, pluginId: o.pluginId, update: o.update as string | null, fields, links: o.links.filter((l): l is string => typeof l === 'string') }
+  return {
+    service: o.service, pluginId: o.pluginId, update: o.update as string | null, fields, links: o.links.filter((l): l is string => typeof l === 'string'),
+    ...(o.unreadable === true ? { unreadable: true as const } : {}),
+  }
 }
 
 /** The card's `outside`: where ［<service>に保存］ sends. */
 export function outsideCardOf(o: OutsideOwned): NonNullable<RecordCardView['outside']> {
-  return { service: o.service, pluginId: o.pluginId, update: o.update }
+  return { service: o.service, pluginId: o.pluginId, update: o.update, ...(o.unreadable ? { unreadable: true as const } : {}) }
 }
 
 /** What the person typed for a service-owned field, as the value ［<service>に保存］ sends (empty → null). */

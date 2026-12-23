@@ -114,6 +114,15 @@ describe('a field the connected service owns is never changed in ACB alone', () 
     expect(refusal(r)).toMatchObject({ code: 'OUTSIDE_FIELD_READ_ONLY' })
   })
 
+  it('while the connection\'s setting cannot be read: the import\'s fields are refused with who to ask, ACB\'s own stay free', async () => {
+    const t = task(false)
+    owned.set(t.id, { ...OWN, update: null, fields: { due: 'read-only' }, links: [], unreadable: true })
+    const r = await engine.act(m('u-alice'), HUMAN, t.id, 'set_due', { expectedVersion: versionOf(t.id), args: { due: '2026-12-30' } })
+    expect(refusal(r)).toMatchObject({ code: 'OUTSIDE_FIELD_SETTING_UNREADABLE', fields: ['due'] })
+    expect(refusal(r)?.error).toContain('管理者に相談してください')
+    ok(await engine.act(m('u-alice'), HUMAN, t.id, 'set_tags', { expectedVersion: versionOf(t.id), args: { tags: ['確かめる'] } }))
+  })
+
   it('a service never moves an owned field either', async () => {
     const t = task(false)
     ok(await engine.act(m('u-alice'), HUMAN, t.id, 'wait', { expectedVersion: versionOf(t.id), args: { waiting_on: '先方', wait_until: '2026-12-25' } }))

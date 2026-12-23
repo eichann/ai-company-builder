@@ -174,6 +174,7 @@ export function outsideOwnedRefusal(
     : def?.fields[name]?.label ?? name
   const said = (names: string[]) => names.map(n => `「${label(n)}」`).join('、')
   const fields = [...hit.readOnly, ...hit.writable]
+  if (owned.unreadable) return conflict(OUTSIDE_FIELD.unreadable(said(fields)), OUTSIDE_FIELD.unreadableCode, { fields })
   if (hit.readOnly.length > 0) {
     return conflict(OUTSIDE_FIELD.readOnly(said(hit.readOnly), owned.service), OUTSIDE_FIELD.readOnlyCode, { fields })
   }
@@ -185,6 +186,8 @@ export function outsideOwnedRefusal(
 export const OUTSIDE_FIELD = {
   readOnlyCode: 'OUTSIDE_FIELD_READ_ONLY',
   writableCode: 'OUTSIDE_FIELD_WRITE_THERE',
+  unreadableCode: 'OUTSIDE_FIELD_SETTING_UNREADABLE',
+  unreadable: (labels: string) => `${labels}は、つなぎ方の設定が読めないため、いまは直せません。管理者に相談してください`,
   readOnly: (labels: string, service: string) => `${labels}は${service}の欄です。${service}で直してください（ACB からは直せません）`,
   writable: (labels: string, service: string) => `${labels}は${service}の欄です。欄の［${service}に保存］から直してください（ACB だけは変えていません）`,
   writableAi: (labels: string, service: string) => `${labels}は${service}の欄です。ACB だけは変えられません。つなぎ先の操作で${service}に書き込んでください`,

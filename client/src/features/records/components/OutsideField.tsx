@@ -35,7 +35,8 @@ export function OutsideField({ companyId, recordId, version, field, outside, onS
   const service = outside.service
   const value = <dd className="whitespace-pre-wrap break-words text-small">{field.value || '未入力'}</dd>
   if (edit.rule === 'read-only' || edit.kind === 'other' || outside.update === null) {
-    return <>{value}<dd className="text-caption font-normal text-text-muted">{service}で直してください</dd></>
+    const where = outside.unreadable ? 'つなぎ方の設定が読めないため、いまは直せません。管理者に相談してください' : `${service}で直してください`
+    return <>{value}<dd className="text-caption font-normal text-text-muted">{where}</dd></>
   }
   const update = outside.update
   if (text === null) {

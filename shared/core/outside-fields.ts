@@ -29,6 +29,11 @@ export interface OutsideOwned {
   fields: Record<string, OutsideFieldRule>
   /** Link names the service's associations fill. */
   links: string[]
+  /**
+   * The mapping in force cannot be read (the server's plugins `outsideOwned`): the parts are those the last import's
+   * mapping, or its known writes, name — all read-only, refused in words that send the person to an administrator.
+   */
+  unreadable?: true
 }
 
 /** One mapped field as the mapping reads it (shared/core/plugin-mapping.ts `MappingField`). */
