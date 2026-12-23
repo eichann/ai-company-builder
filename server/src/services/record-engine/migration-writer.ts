@@ -273,7 +273,10 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
           const from = olds.find(r => r.id === placeFrom) as RecordRow
           place = {
             id, type: def.name, scopeId: from.scopeId, path: null, folder: from.folder, personalOwner: from.personalOwner,
-            members: from.members, ...(from.memberSets ? { memberSets: from.memberSets } : {}), audience: from.audience, typeAudience: from.typeAudience,
+            members: from.members, ...(from.memberSets ? { memberSets: from.memberSets } : {}), audience: from.audience,
+            // The new type's own audience is the new type's (read with the row once written), never the old one's: judged
+            // as none here, so an old record read only by its 担当 or roles is never moved somewhere its folder reads it.
+            typeAudience: null,
           }
         }
         // New ⊆ old, for every old record it comes from (a person of two old rows within both).

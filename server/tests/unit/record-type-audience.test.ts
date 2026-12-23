@@ -28,6 +28,7 @@ import { createRecordEngine, type RecordEngine } from '../../src/services/record
 import { createRecordFind, type RecordFind } from '../../src/services/record-find'
 import { currentTypes, ensureCoreTypes } from '../../src/services/record-index'
 import { inheritedAudience } from '../../src/services/record-engine/audience'
+import { placeWithinOld } from '../../src/services/record-engine/migration-writer'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import { createViewersService, type ViewersService } from '../../src/services/viewers'
 import { storeBusinessTypes } from '../../src/services/plugins/plugin-service-common'
@@ -209,6 +210,16 @@ describe('what is made from such a record', () => {
   })
 })
 
+describe('moving to another type (type migration)', () => {
+  it('a record read only by the type\'s people is never judged as fitting a place its folder reads', () => {
+    const id = made()
+    const old = row(id)
+    const deps = { companyData: source, roleOf }
+    expect(placeWithinOld(deps, CO, { ...old, typeAudience: null }, old)).toBe(false)
+    expect(placeWithinOld(deps, CO, old, old)).toBe(true)
+  })
+})
+
 describe('the declaration', () => {
   it('only a person field of the server; never changed by anyone; a parser without the key refuses it', () => {
     expect(parse(TYPE(1, 'audience: [{ field: memo }]')).ok).toBe(false)
@@ -245,9 +256,17 @@ describe('the declaration', () => {
 
 describe('speed', () => {
   it('the read gate over many records stays fast', () => {
-    const n = 3000
-    const tx = sqliteTransactions(conn)
-    tx.run(() => { for (let i = 0; i < n; i++) made({ sales_rep: i % 2 ? 'u-rep1' : 'u-rep2' }, 'u-owner', `契約 ${i}`) })
+    const n = 5000
+    // Written straight into the tables (the engine's create is not what is measured).
+    const rec = conn.prepare("INSERT INTO records (company_id, id, type, type_version, folder, title, created_at, updated_at) VALUES (?, ?, 'contract', 1, '営業部', ?, ?, ?)")
+    const st = conn.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)')
+    conn.transaction(() => {
+      for (let i = 0; i < n; i++) {
+        const id = `contract-${String(i).padStart(12, '0')}`
+        rec.run(CO, id, `契約 ${i}`, TS, TS)
+        st.run(CO, id, 'open', JSON.stringify({ sales_rep: i % 2 ? 'u-rep1' : 'u-rep2' }), TS)
+      }
+    })()
     const reader = recordReader(m('u-rep1'), scopes(), BY_PLACE)
     const started = performance.now()
     const rows = records().candidatePage({ types: ['contract'] } as never, null, n)
@@ -255,6 +274,6 @@ describe('speed', () => {
     const ms = performance.now() - started
     console.log(`type audience: ${n} records read and checked in ${ms.toFixed(0)} ms`)
     expect(kept.length).toBe(n / 2)
-    expect(ms).toBeLessThan(2000)
+    expect(ms).toBeLessThan(3000)
   })
 })
