@@ -75,6 +75,8 @@ describe('watch generations are additive', () => {
       record_ledger: [', asked_by TEXT'],
       // records.md "Audiences".
       records: [', audience_id TEXT'],
+      // records.md "Audiences": a type's own audience and the plugin that stored it.
+      record_types: [', plugin_id TEXT', ', audience TEXT'],
       // identity.md "Approving": the two groups as proposed.
       identity_proposals: [', members_seen TEXT'],
       // identity.md "The mark": whether a member joined carrying the mark.

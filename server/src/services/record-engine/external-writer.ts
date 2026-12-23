@@ -158,14 +158,14 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           typeVersion: def.version, reversesVersion: null, proposedBy: null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
         }
-        const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience })
+        const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience, typeAudience: null })
         const made = deps.transactions.run((): boolean | 'duplicate' => {
           // Again inside the write: a migration started in another process since the check closes the type.
           if (deps.typeRetirement?.(companyId, def.name)) return false
           // A second record with the same values in one of the type's `unique` keys is not made (an import skips it).
           if (records.uniqueClash(def.name, null, fields)) return 'duplicate'
           records.upsert({
-            id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience,
+            id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience, typeAudience: null,
             title: title || def.label, summary: '', createdAt: at, updatedAt: at, removedAt: null,
           })
           records.replaceLinks(id, newLinks)

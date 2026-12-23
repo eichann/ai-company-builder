@@ -21,7 +21,7 @@ import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
 import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
 import { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateMeetingFindings } from './schema/meetings'
-import { migrateAiAskedColumns, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
+import { migrateAiAskedColumns, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeAudience, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
 import { insightSchema, migrateInsightCheckedEvent } from './schema/insights'
@@ -65,7 +65,7 @@ export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/comp
 export { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies } from './schema/permissions'
 export { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables } from './schema/plugins'
 export { migrateMeetingAutoRead, migrateMeetingAutoSeries } from './schema/meetings'
-export { migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
+export { migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeAudience, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
 export { migrateConnectorProviders } from './schema/connectors'
 export { migrateFixedPayloads } from './schema/fixed-payloads'
 export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources } from './schema/outbound-mail'
@@ -330,6 +330,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateRecordViewerSets(conn)
   // Audiences (records.md "Audiences"); after the groups, departments and memberships tables, whose deletions narrow them.
   migrateRecordAudiences(conn)
+  // A type's own audience (records.md "Audiences"); after the plugin role tables its role subjects read.
+  migrateRecordTypeAudience(conn)
   // A step's request closed by a scheduled job's approval (jobs.md "The set watch (schema 5)").
   migratePluginStepRequestCloser(conn)
   // An event's work and a stopped work's closing (outside-works.md "From an event to a work").

@@ -43,6 +43,8 @@ export interface ViewersDeps {
   companyData: CompanyDataSource
   memberships: MembershipRepository
   accounts: AccountDirectory
+  /** A plugin role's words on a type (「法務」), for a type that says who reads it; absent or null = its name. */
+  roleLabel?: (companyId: string, type: string, role: string) => string | null
   /** Whether the company has the shared folder (server.md "Companies without a shared folder"); absent = it has. */
   hasCompanyFolder?: (companyId: string) => boolean
 }
@@ -148,7 +150,8 @@ export function createViewersService(deps: ViewersDeps) {
         return value
       }
 
-      const bundleTypes = new Set([...currentTypes(handle.records).values()].filter(t => implementsInterface(t.definition, 'bundle')).map(t => t.definition.name))
+      const types = currentTypes(handle.records)
+      const bundleTypes = new Set([...types.values()].filter(t => implementsInterface(t.definition, 'bundle')).map(t => t.definition.name))
       const out: ViewersAnswer = { records: {}, files: {} }
       for (const row of handle.records.byIds(recordIds)) {
         if (!callerOverAll.record(row)) continue
@@ -164,10 +167,13 @@ export function createViewersService(deps: ViewersDeps) {
         // One with an audience (records.md "Audiences") likewise: its readers are the place's and the audience's.
         // A record of a concerned type (an approval request, an outbound draft: record-access.ts `CONCERNED_TYPES`) too —
         // read by its people, not its place — so a mixed batch never labels it with a task's readers or the other way.
-        if (row.members !== null || row.audience !== null || CONCERNED_TYPES.has(row.type)) {
+        // A type that says who reads it (`typeAudience`: its 担当, its roles): its own people, in the type's words.
+        if (row.members !== null || row.audience !== null || row.typeAudience !== null || CONCERNED_TYPES.has(row.type)) {
+          const def = row.typeAudience !== null ? types.get(row.type)?.definition : undefined
+          const named = row.typeAudience?.map(s => (s.type === 'field' ? def?.fields[s.id]?.label : deps.roleLabel?.(member.companyId, row.type, s.id)) ?? s.id)
           out.records[row.id] = viewersLabel({
             viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
-            companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf,
+            companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf, ...(named ? { named } : {}),
           })
           continue
         }

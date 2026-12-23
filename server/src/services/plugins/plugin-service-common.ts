@@ -120,7 +120,7 @@ export function businessTypePlan(
  * (`businessTypePlan`): its conflicts are returned, the company's fields stay.
  */
 export function storeBusinessTypes(
-  companyData: CompanyDataSource, companyId: string, types: Record<string, TypeDefinition>, at: string, retiredType?: (name: string) => boolean,
+  companyData: CompanyDataSource, companyId: string, pluginId: string, types: Record<string, TypeDefinition>, at: string, retiredType?: (name: string) => boolean,
 ): string[] {
   const records = companyData.forCompany(companyId).records
   const plan = businessTypePlan(companyData, companyId, types, retiredType)
@@ -128,7 +128,7 @@ export function storeBusinessTypes(
   const keyFields = (name: string) => new Map(Object.entries(currentUnique(records, name) ?? {}).map(([k, u]) => [k, JSON.stringify(u.fields)]))
   const uniqueBefore = new Map(plan.store.map(def => [def.name, keyFields(def.name)]))
   for (const def of plan.store) {
-    records.insertTypeVersion({ name: def.name, version: def.version, definition: canonicalTypeJson(def), source: 'plugin', commitSha: null, createdAt: at })
+    records.insertTypeVersion({ name: def.name, version: def.version, definition: canonicalTypeJson(def), source: 'plugin', commitSha: null, createdAt: at, pluginId })
   }
   // The keys made again from the records' values, in the caller's transaction (every caller writes the version in one).
   const touched = plan.store.filter(def => def.unique || (uniqueBefore.get(def.name)?.size ?? 0) > 0).map(def => def.name)

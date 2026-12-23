@@ -13,7 +13,7 @@ import { createAnthropic } from '@ai-sdk/anthropic'
 import { AGENTS, type AgentCapabilities, type AgentId, type AgentTaskModels } from '../../shared/agents/registry'
 import type { AgentConnection } from './connection'
 import { createClaudeConnection, type ClaudeConnectionConfig } from './claude'
-import { withModelUnavailableWords } from './claude-model-unavailable'
+import { API_KEY_UNAVAILABLE, withModelUnavailableWords } from './model-unavailable'
 import { createCodexConnection } from './codex'
 import { createApiConnection } from './anthropic-api'
 import { generateCodexText, type CodexTextRequest } from './codex-text'
@@ -152,7 +152,7 @@ export const AGENT_FACTORIES: { readonly [K in AgentId]: AgentFactories } = {
     runSecondOpinion: job => runCodexSecondOpinion(job),
   },
   'api-key': {
-    createConnection: host => createApiConnection(host),
+    createConnection: host => withModelUnavailableWords(createApiConnection(host), API_KEY_UNAVAILABLE),
     oneShotText: async request => {
       const apiKey = request.host.apiKey
       if (!apiKey) throw new Error('APIキーが設定されていません。設定からAPIキーを登録してください')

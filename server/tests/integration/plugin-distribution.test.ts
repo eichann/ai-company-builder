@@ -286,7 +286,7 @@ describe('a newer plugin version is checked like a company\'s own type change (2
     const { storeBusinessTypes } = await import('../../src/services/plugins/plugin-service-common')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const pkg = services.pluginShelf.find(UPG, 'sample-flow', '0.4.0').pkg
-    expect(storeBusinessTypes(sqliteCompanyData(db), UPG, pkg.types, ts()).length).toBeGreaterThan(0)
+    expect(storeBusinessTypes(sqliteCompanyData(db), UPG, 'plugin-test', pkg.types, ts()).length).toBeGreaterThan(0)
     expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
   })
 })

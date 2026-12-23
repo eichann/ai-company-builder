@@ -78,6 +78,7 @@ export const EXAMPLE_TYPE: Doc = {
   },
   rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin', skippable: { up_to: { counterpart_kind: { in: ['company'] } }, per_day: 5 } } },
   create_who: ['admin', 'ai'],
+  audience: [{ field: 'assignee' }],
   unique: { one_domain: { fields: ['counterpart_kind', 'domain'], say: '見本' } },
   states: ['open', 'drafting', 'done'], state_labels: { open: '受けた' }, initial: 'open', final: ['done'],
   create_states: ['drafting'], proposal_states: ['drafting'], place_follows: 'customer', auto_match: false,

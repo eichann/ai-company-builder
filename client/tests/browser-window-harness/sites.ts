@@ -33,6 +33,7 @@ const BROWSE_PAGE = `<!doctype html><meta charset="utf-8"><title>events</title>
 <button id="draft" type="button" onclick="window.onbeforeunload = e => { e.preventDefault(); e.returnValue = '' }; setTimeout(() => fetch('/browse-draft', { method: 'POST', body: 'd' }), 4500)">下書き</button>
 <input id="file" type="file" style="display:none"><button id="pick" type="button" onclick="document.getElementById('file').click()">ファイルを選ぶ</button>
 <label for="order">並び順</label><select id="order"><option>新しい順</option><option>古い順</option></select>
+<div id="tick" role="checkbox" aria-checked="false" aria-label="お知らせを受け取る" tabindex="0" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true')">お知らせを受け取る</div>
 <a id="evil" href="https://evil.test/browse-leak">外のサイト</a>
 <a id="next" href="/browse-next">次のページ</a>
 <script>document.addEventListener('click', e => { (window.__clicks = window.__clicks || []).push(e.target.id || e.target.tagName) }, true)</script>`

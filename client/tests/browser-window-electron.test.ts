@@ -469,6 +469,9 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
   assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
   assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
+  // A tick box the page draws itself (aria-checked): seen as not ticked, and ticked after the press.
+  assert.equal(r.tickBefore, false)
+  assert.deepEqual((r.tickResult as { state?: unknown }).state, { role: 'checkbox', on: true })
   // …but no press made a write leave the window: the form's submit, a fetch, a confirm (dismissed, never accepted).
   assert.deepEqual(r.writes, [])
   assert.equal(r.evilHits, 0)

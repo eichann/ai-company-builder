@@ -173,7 +173,7 @@ export function sharing(ctx: EngineContext) {
       if (!inAudience(own, member)) return outsideTypeAudience(def.label)
       const audience = inheritedAudience(records, def, records.linksFrom([row.id]), { folder, personalOwner: null, members: null, audience: own })
       if (audience === 'refused') return bad(followWords(row.type, SHARE_WIDER_THAN_BUNDLE).error, SHARE_WIDER_THAN_BUNDLE.code)
-      const place = { id: row.id, type: row.type, scopeId: null, path: null, folder, personalOwner: null, members: null, audience }
+      const place = { id: row.id, type: row.type, scopeId: null, path: null, folder, personalOwner: null, members: null, audience, typeAudience: null }
       if (typeof current.fields.assignee === 'string' && !canRead(member.companyId, current.fields.assignee, place)) {
         return bad(ASSIGNEE_CANNOT_READ, 'ASSIGNEE_CANNOT_READ')
       }
