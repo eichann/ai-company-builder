@@ -12,13 +12,14 @@
  * ```
  *
  * - The plugin declares the shape only. Which file and which tab is the company's, chosen and approved by an admin.
- * - A cell holds only the record's **current value** of a declared field: no value is ever taken from a caller.
+ * - A cell holds only the record's **current value** of a declared field (a choice in its shown word): no value is ever
+ *   taken from a caller.
  * - Each row is one record, found by the record's own id (never an outside id: it can change or be reused). The row
  *   is `[record id, title, …fields in the declared order]`; the header row is written by the core.
  *
  * `sheetColumns` is the one reading of a row's shape, for the server and its tests alike.
  */
-import type { TypeDefinition, FieldKind } from './record-types'
+import type { FieldDef, FieldKind, TypeDefinition } from './record-types'
 import { ONTOLOGY_NAME_RE } from './record-types'
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { isYamlMap, type YamlValue } from './yaml-lite'
@@ -89,12 +90,16 @@ export function sheetColumns(sheet: PluginSheet, def: TypeDefinition): string[] 
 /**
  * One cell from a record's stored field value: a number stays a number, anything else is text, whole (never cut: a
  * cell is the value or is not written). Cells are sent as typed values (never as something typed in), so a text
- * starting with `=` is never read as a formula. Absent → an empty text (the value was removed).
+ * starting with `=` is never read as a formula. Absent → an empty text (the value was removed). A choice is written in
+ * the word people see (`option_labels`; 「高」, never `high`): the company's own tables look it up by that word. A choice
+ * without one is written as it is.
  */
 export type SheetCell = { number: number } | { text: string }
 /** The longest text one cell holds (the spreadsheet's own limit): a longer value is not copied. */
 export const SHEET_TEXT_MAX = 50000
-export function sheetCell(v: unknown): SheetCell {
+export function sheetCell(v: unknown, field?: Pick<FieldDef, 'optionLabels'>): SheetCell {
+  const labels = field?.optionLabels
+  if (labels && typeof v === 'string' && Object.prototype.hasOwnProperty.call(labels, v)) return { text: labels[v] }
   if (typeof v === 'number' && Number.isFinite(v)) return { number: v }
   if (v === null || v === undefined || typeof v === 'number') return { text: '' }
   const s = typeof v === 'string' ? v : JSON.stringify(v)

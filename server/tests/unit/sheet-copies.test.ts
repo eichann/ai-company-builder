@@ -29,6 +29,9 @@ const DEF = {
   },
 } as unknown as TypeDefinition
 const HEADER = sheetColumns(SHEET, DEF)
+/** The type with words for its choices. */
+const worded = (optionLabels: Record<string, string>) => ({ ...DEF, fields: { ...DEF.fields, confidence: { ...DEF.fields.confidence, optionLabels } } }) as TypeDefinition
+let def: TypeDefinition
 
 let conn: Database.Database
 let source: CompanyDataSource
@@ -123,6 +126,7 @@ beforeEach(() => {
   initDatabase(conn)
   conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'u-admin', TS, TS)
   source = sqliteCompanyData(conn)
+  def = DEF
   tab = { rows: [] }
   verdict = 'company'
   calls = { audience: 0, read: 0, write: 0 }
@@ -152,12 +156,12 @@ beforeEach(() => {
     cells: fakeCells(),
     clock: { now: () => new Date(clockMs).toISOString(), nowMs: () => clockMs },
     ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID() },
-    sheetsFor: (_co, type) => (type === 'deal' && pluginOn ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] : []),
+    sheetsFor: (_co, type) => (type === 'deal' && pluginOn ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def }] : []),
     recordNow: () => (record ? { ...record, fields: { ...record.fields } } : null),
     everyoneReads: () => everyone,
     actorReads: () => actorReads,
     keepsSheets: (_co, userId) => (keeper && userId === 'u-admin') || otherAdmins.has(userId),
-    pluginSheets: (_co, pluginId) => (pluginId === 'sales' ? { enabled: pluginOn, sheets: [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] } : null),
+    pluginSheets: (_co, pluginId) => (pluginId === 'sales' ? { enabled: pluginOn, sheets: [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def }] } : null),
     runNow: (_co, id) => (id === 'run-1' ? { userId: 'u-sato', generation: runState.generation, state: runHolds ? runState.state : 'waiting_person', claimExpiresAt: '2099-01-01T00:00:00.000Z' } : null),
   }
   depsNow = deps
@@ -198,6 +202,24 @@ describe('copying a record into ACB\'s own tab', () => {
     record!.fields = { confidence: 'B' }
     await copy()
     expect(tab!.rows[1]).toEqual(['rec-1', '架空商事の研修', 'B', ''])
+  })
+
+  it('a choice is copied in its shown word; a row copied before in the code, or in a word changed since, is rewritten by the next copy in the same place', async () => {
+    approve()
+    tab!.rows = [HEADER, ['rec-9', '他の案件', 'A', 5], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    def = worded({ B: '中' })
+    expect((await copy())[0].state).toBe('applied')
+    expect(tab!.rows).toEqual([HEADER, ['rec-9', '他の案件', 'A', 5], ['rec-1', '架空商事の研修', '中', 1200000]])
+    // The word changes with a new version of the plugin: the approval stays (the same choice, said otherwise).
+    def = worded({ B: '五分' })
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: '係数表', status: 'behind' }])
+    expect((await copy())[0].state).toBe('applied')
+    expect(tab!.rows[2]).toEqual(['rec-1', '架空商事の研修', '五分', 1200000])
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: '係数表', status: 'copied' }])
+    // Also when the last copy found the row already right (nothing was written).
+    expect((await copy())[0].state).toBe('unchanged')
+    def = worded({ B: '中' })
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: '係数表', status: 'behind' }])
   })
 
   it('the same values are not written again (unchanged)', async () => {

@@ -238,9 +238,9 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   }
 
   /** The record's row now: its version and cells (key, title, declared fields), or null when it is gone. */
-  function rowOf(companyId: string, recordId: string, sheet: PluginSheet): { version: number; cells: SheetCell[] } | null {
+  function rowOf(companyId: string, recordId: string, d: Pick<DeclaredSheet, 'sheet' | 'def'>): { version: number; cells: SheetCell[] } | null {
     const r = deps.recordNow(companyId, recordId)
-    return r ? { version: r.version, cells: [{ text: recordId }, { text: r.title }, ...sheet.fields.map(f => sheetCell(r.fields[f]))] } : null
+    return r ? { version: r.version, cells: [{ text: recordId }, { text: r.title }, ...d.sheet.fields.map(f => sheetCell(r.fields[f], d.def.fields[f]))] } : null
   }
 
   async function copyInto(companyId: string, recordId: string, actor: SheetCopyActor, cause: string, d: DeclaredSheet, version: number | null): Promise<SheetCopyResult | null> {
@@ -273,7 +273,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const id = copy.id
     /** The record's row is still what was read (its version and every cell, the title included: it changes apart). */
     const sameAsNow = (want: { version: number; cells: SheetCell[] }) => {
-      const fresh = rowOf(companyId, recordId, d.sheet)
+      const fresh = rowOf(companyId, recordId, d)
       return !!fresh && fresh.version === want.version && JSON.stringify(fresh.cells) === JSON.stringify(want.cells)
     }
     const refuse = (reason: SheetCopyReason): SheetCopyResult => {
@@ -340,7 +340,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (at.length > 1) return refuse('two-rows')
     if (clearing) return clearRow(at[0] ?? null)
 
-    const want = rowOf(companyId, recordId, d.sheet)
+    const want = rowOf(companyId, recordId, d)
     if (!want) return refuse('not-readable')
     // Only the change it follows: a later one (someone else's, or one seen outside) is not sent with this actor's permission.
     if (version !== null && want.version !== version) return refuse('superseded')
@@ -355,7 +355,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (again) return refuse(again)
     if (!sameAsNow(want)) return refuse('changed-before-send')
     if (at.length === 1 && sameRow(rows[at[0]], want.cells)) {
-      repo.moveCopy(id, 'pending', { state: 'unchanged', recordVersion: want.version, rowNumber: at[0], settledAt: now() })
+      repo.moveCopy(id, 'pending', { state: 'unchanged', recordVersion: want.version, rowNumber: at[0], written: JSON.stringify(want.cells), settledAt: now() })
       return out('unchanged', null)
     }
     // The row is addressed by its place as read above: the spreadsheet has no conditional write. Someone sorting ACB's
@@ -451,7 +451,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   /**
    * Where the record's newest version stands in each of the plugin's approved spreadsheets, read from the control records
    * alone (no call leaves): for the screen's 「係数表に未反映」 (owner decision 12/23 ①: an import's change is not copied;
-   * the next change a person or their AI makes copies it). Nothing is said of a record not every member reads (never
+   * the next change a person or their AI makes copies it). A row whose cells would read otherwise now (a choice's word
+   * changed with a new version of the plugin, a title seen outside) is behind too: the next copy rewrites it. Nothing is said of a record not every member reads (never
    * copied, by design), and no value, row or copier is told.
    */
   function statusOf(companyId: string, pluginId: string, recordId: string): Array<{ label: string; status: SheetCopyStatus }> {
@@ -467,8 +468,11 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       // The open copy is read for this sheet itself (at most one per record): never lost among other sheets' copies.
       const open = repo.openCopy(destination.id, recordId)
       const mine = copies.filter(c => c.destinationId === destination.id)
-      const status: SheetCopyStatus = (open && STILL_OPEN[open.state]) ?? (mine.some(c => (c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')
-        && c.reason !== 'cleared' && (c.recordVersion ?? -1) >= record.version) ? 'copied' : 'behind')
+      const cellsNow = JSON.stringify(rowOf(companyId, recordId, d)?.cells)
+      // The row as last settled (newest first): what it says is judged by that copy alone, never by an older one.
+      const last = mine.find(c => c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')
+      const upToDate = !!last && last.reason !== 'cleared' && (last.recordVersion ?? -1) >= record.version && (last.written === null || last.written === cellsNow)
+      const status: SheetCopyStatus = (open && STILL_OPEN[open.state]) ?? (upToDate ? 'copied' : 'behind')
       return [{ label: d.sheet.label, status }]
     })
   }

@@ -1,7 +1,7 @@
 /**
  * Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts): the admin's approved
  * destinations (never rewritten; ended once) and each copy (控え). Bound to one company (the company handle).
- * The cells sent are kept only in `written` here, never in a log.
+ * The cells sent (or found there already: unchanged) are kept only in `written` here, never in a log.
  */
 export interface SheetDestinationRow {
   id: string
