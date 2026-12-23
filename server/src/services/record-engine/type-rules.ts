@@ -172,32 +172,37 @@ export function recordWaiverUses(waivers: OkWaiverRepository, w: { type: string;
  * person on ACB's own screen, with their role now. Records gone, owner-only or members-only: no.
  */
 export function okGiving(ctx: Pick<EngineContext, 'deps' | 'roles' | 'open'> & Partial<Pick<EngineContext, 'summaryOf'>>) {
+  /**
+   * The one read both answers share: their membership as it is now (none: no longer a member), then the engine's one
+   * read (records switched off: null) — the record gone, not read by them now, owner-only or members-only: null.
+   */
+  function readNow(member: Member, recordId: string) {
+    const now = memberNow(ctx.deps.roleOf, member.companyId, member.userId)
+    const opened = now ? ctx.open(now) : null
+    if (!now || !opened) return null
+    const row = opened.records.byIds([recordId])[0]
+    // The engine's one read of a record by id (`readsRecord`, as the rules ask it).
+    if (!row || !readsRecord(opened.records, opened.reader)(row.id)) return null
+    if (row.personalOwner !== null || row.members !== null) return null
+    return { now, opened, row }
+  }
   return {
     /**
      * A record as `member` reads it now, for 「OK を省いている決まり」's rows: its title, version and the values of `fields`
      * (scalars only) — null when they do not read it, or it is gone, owner-only or members-only.
      */
     okRowOf(member: Member, recordId: string, fields: readonly string[]): { title: string; version: number; values: Record<string, Scalar> } | null {
-      const now = memberNow(ctx.deps.roleOf, member.companyId, member.userId)
-      const opened = now ? ctx.open(now) : null
-      if (!now || !opened || !ctx.summaryOf) return null
-      const row = opened.records.byIds([recordId])[0]
-      if (!row || row.removedAt !== null || !opened.reader.record(row)) return null
-      if (row.personalOwner !== null || row.members !== null) return null
-      const summary = ctx.summaryOf(opened.records, row.id, opened.reader)
+      const read = readNow(member, recordId)
+      if (!read || !ctx.summaryOf) return null
+      const summary = ctx.summaryOf(read.opened.records, read.row.id, read.opened.reader)
       const values: Record<string, Scalar> = {}
       for (const f of fields) { const v = Object.prototype.hasOwnProperty.call(summary.fields, f) ? summary.fields[f] : undefined; if (isScalar(v)) values[f] = v }
       return { title: summary.title, version: summary.version, values }
     },
     givesOkOn(member: Member, recordId: string, by: string): boolean {
-      // Their membership as it is now (none: no longer a member), then the engine's one read (records switched off: null).
-      const now = memberNow(ctx.deps.roleOf, member.companyId, member.userId)
-      const opened = now ? ctx.open(now) : null
-      if (!now || !opened) return false
-      // The record gone or not read by them now: no.
-      const row = opened.records.byIds([recordId])[0]
-      if (!row || !readsRecord(opened.records, opened.reader)(row.id)) return false
-      if (row.personalOwner !== null || row.members !== null) return false
+      const read = readNow(member, recordId)
+      if (!read) return false
+      const { now, row } = read
       return writerOk(ctx, now, { kind: 'human' }, null, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' })(by)
     },
   }
