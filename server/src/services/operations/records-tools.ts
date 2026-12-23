@@ -9,6 +9,8 @@ import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../sh
 import { callOf, implementsInterface, isMoneyField, reaches, type Call, type TypeDefinition } from '../../../shared/core/record-types'
 import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import type { PluginManifest } from '../../../shared/core/plugins'
+import { documentEmptyText, documentInput, fillDocument } from '../../../shared/core/plugin-documents-declaration'
+import { canonicalJson } from '../../../shared/core/fixed-content'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { offeringOnly, shownRulesOnly } from '../../../shared/core/type-rules'
 import { shownUniqueOnly } from '../../../shared/core/type-create'
@@ -22,7 +24,7 @@ import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { ScreenMail } from '../../../shared/types/screen-mails'
 import type { Member } from '../access'
 import type { HeldInWrite } from '../../ports/transactions'
-import { ok, type Outcome, type Refusal } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { createRunsTools, type RunsDeps } from './runs-tools'
@@ -169,6 +171,7 @@ export interface RecordsGrant {
   fingerprint: string
   manifest: PluginManifest
   functions: Record<string, string>
+  templates: Record<string, string>
   types: ReadonlySet<string>
   /** The fields handed of each type handed (null: every field). */
   fields: ReadonlyMap<string, HandedFields>
@@ -301,6 +304,30 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     memberNow: () => deps.memberNow(caller.member.companyId, caller.member.userId),
     versionOf: recordId => { const r = deps.records.get(caller.member, recordId); return r.ok ? r.value.record.version : null },
   })
+  /**
+   * A document of the plugin from one record: its handed fields, and the plugin's function on the fields declared as its
+   * input. After the await, the grant, the membership and the record again: another record now → nothing is handed out.
+   */
+  const document: ToolsOf['compute']['compute']['document'] = async ({ recordId, document: name }) => {
+    const d = own(plugin.manifest.documents ?? {}, name)
+    const page = d && own(plugin.templates, d.template)
+    const c = d && own(plugin.manifest.compute ?? {}, d.compute)
+    const def = d && deps.records.typeOf(caller.member, d.type)
+    const got = recordOf(recordId)?.record
+    if (!d || page === undefined || !c || !def || got?.type !== d.type) return refused()
+    const emptyIn = (names: string[]) => refuse('conflict', documentEmptyText(d.label, names), { code: 'DOCUMENT_EMPTY' })
+    const record = handedRecord(got, fieldsOf(d.type))
+    const given = documentInput(d, def, record.fields ?? {})
+    if ('empty' in given) return emptyIn(given.empty)
+    const ran = await compute.now(d.compute, given.input)
+    if (!ran.ok) return ran
+    const held = await stillNow(record.id)
+    if (!held?.record) return refused()
+    if (canonicalJson(handedRecord(held.record, fieldsOf(d.type))) !== canonicalJson(record)) return refuse('conflict', '作っている間に記録が変わりました。もう一度押してください。', { code: 'DOCUMENT_CHANGED' })
+    const filled = fillDocument(page, def, c, record.fields ?? {}, ran.value.answer)
+    if ('empty' in filled) return emptyIn(filled.empty)
+    return ok({ html: filled.html, name: `${d.label}_${record.title}`, from: { recordId: record.id, version: record.version, pluginVersion: plugin.version, compute: d.compute } })
+  }
   // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
   const read: ReadTools = {
     query(body) {
@@ -740,5 +767,5 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
   }
   // The plugin's person steps as runs its screen starts (runs-tools.ts), on the same grant.
   const runs = createRunsTools(deps, { member: caller.member, plugin, inScope: recordId => recordOf(recordId) !== null, stillNow })
-  return { records: { read, 'declared-action': act, 'approval-request': ask, 'outside-write': outside }, compute: { compute }, approvals: { read: approvals }, runs }
+  return { records: { read, 'declared-action': act, 'approval-request': ask, 'outside-write': outside }, compute: { compute: { run: compute.run, document } }, approvals: { read: approvals }, runs }
 }

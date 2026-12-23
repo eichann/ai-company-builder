@@ -17,7 +17,7 @@
  *   (`onMissing`), so the person reads that an update is needed.
  * - Calls past what runs at once wait their turn (client/shared/bridge-turns.ts); `BUSY` for what is not run.
  */
-import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, NOT_PRESSED_TEXT, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, NOT_PRESSED_TEXT, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeDocumentsMakeArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 import { consultOpenWith } from '../../../shared/document-paragraphs'
 import { BRIDGE_BUSY, createBridgeTurns } from '../../../shared/bridge-turns'
@@ -39,6 +39,8 @@ export interface BridgeHostDeps {
    * a person's press. `pressed` is asked as the call arrives, not when its turn comes: a press while it waited is another one.
    */
   openOutside?: { pressed: () => boolean; open: (recordId: string) => Promise<PluginBridgeAnswer> }
+  /** `documents.make`: made, kept in the person's own folder and opened, only on their press (asked as `openOutside`'s). */
+  makeDocument?: { pressed: () => boolean; make: (args: BridgeDocumentsMakeArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer> }
   /**
    * `ui.open_mail`: ACB's own window for one of the member's mails, where only their press sends. Without it the screen is
    * told the op is not here. The answer never says what the window found (the screen reads `records.mails` again).
@@ -87,6 +89,8 @@ export { CONSULT_QUOTE_MAX } from '../../../shared/document-paragraphs'
 
 /** One `consult.open` per frame within this time: a screen calling it over and over does not keep taking the person's tab. */
 export const CONSULT_OPEN_GAP_MS = 3000
+
+const NOT_HERE: PluginBridgeAnswer = { ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'not on this screen' } }
 
 export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) {
   const turns = createBridgeTurns()
@@ -144,7 +148,8 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       return
     }
     const { id, call } = envelope
-    if (call.op === 'ui.open' && call.args.target === 'outside' && deps.openOutside && !deps.openOutside.pressed()) {
+    const onPress = call.op === 'documents.make' ? deps.makeDocument : call.op === 'ui.open' && call.args.target === 'outside' ? deps.openOutside : undefined
+    if (onPress && !onPress.pressed()) {
       reply(id, { ok: false, error: { code: BRIDGE_ERROR.notPressed, message: NOT_PRESSED_TEXT } })
       return
     }
@@ -155,7 +160,8 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
           : call.op === 'ui.open_mail' ? openMail(call.args)
             : call.op === 'screen.context' ? screenContext(call.args)
               : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? BRIDGE_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))
-              : consultEvents(call.args.after)
+                : call.op === 'documents.make' ? await (deps.makeDocument?.make(call.args) ?? NOT_HERE)
+                  : consultEvents(call.args.after)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
       return answer
     })

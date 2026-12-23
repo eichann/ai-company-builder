@@ -29,6 +29,7 @@ import {
   shownRulesOnly,
   shownUniqueOnly,
   BRIDGE_ERROR, BRIDGE_LOCAL_OPS, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  documentEmptyText, documentInput, fillDocument,
   COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, ActPlan, Member, Outcome, Refusal, World } from './world'
@@ -65,6 +66,8 @@ interface GateContext {
   outsideLabel: string
   creates: ReadonlyMap<string, HandedCreate>
   runFunction: RunFunction | null
+  /** The text of the package's `ui/` pages (`documents` fills the ones it names). */
+  pages: Readonly<Record<string, string>>
   /** The files this member's run of the plugin's step made for a record (paths in their `.personal/`), oldest first. */
   madeFiles: (userId: string, recordId: string) => string[]
 }
@@ -343,6 +346,25 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const r = await computeAt(ctx, a.name, a.input)
     return r.ok ? { ok: true, value: { status: 200, value: { answer: r.value.answer } } } : r
   },
+  // One of the plugin's `documents` from a record (records-tools.ts `document`), asked by the app for `documents.make`.
+  'compute.document': async (ctx, a) => {
+    const { manifest } = ctx.world
+    const d = typeof a.document === 'string' ? own(manifest.documents ?? {}, a.document) : undefined
+    const record = recordOf(ctx, a.recordId)?.record
+    const page = d && own(ctx.pages, d.template)
+    const c = d && own(manifest.compute ?? {}, d.compute)
+    const def = record && ctx.world.typeOf(ctx.member, record.type)
+    if (Object.keys(a).some(k => k !== 'recordId' && k !== 'document') || !d || page === undefined || !c || !def || record?.type !== d.type) return refused()
+    const emptyIn = (names: string[]): Refusal => ({ ok: false, kind: 'conflict', body: { error: documentEmptyText(d.label, names), code: 'DOCUMENT_EMPTY' } })
+    const { fields } = handed(record, ctx.fieldsOf(d.type))
+    const given = documentInput(d, def, fields)
+    if ('empty' in given) return emptyIn(given.empty)
+    const ran = await computeAt(ctx, d.compute, given.input)
+    if (!ran.ok) return ran
+    const filled = fillDocument(page, def, c, fields, ran.value.answer)
+    if ('empty' in filled) return emptyIn(filled.empty)
+    return { ok: true, value: { status: 200, value: { html: filled.html, name: `${d.label}_${record.title}`, from: { recordId: record.id, version: record.version, pluginVersion: manifest.version, compute: d.compute } } } }
+  },
   // A run of a person's step is the person's consultation in the app (the door only lets it start); the kit has none to
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
   // The plugin's writes on a record as records-tools.ts `history` answers them (the shared answer type, one copy): each
@@ -551,7 +573,7 @@ export function opListOf(op: string): OpList | null {
 /** The consult's ops (ACB's chat beside the screen): answered only with a consult channel attached. */
 const CONSULT_OPS: readonly string[] = ['screen.context', 'consult.events']
 
-export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; runFunction?: RunFunction; outsideLabel?: string | null; sha256?: Sha256Hex } = {}) {
+export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; runFunction?: RunFunction; pages?: Readonly<Record<string, string>>; outsideLabel?: string | null; sha256?: Sha256Hex } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -583,7 +605,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, outsideLabel: opts.outsideLabel ?? OUTSIDE_FALLBACK, creates, runFunction: opts.runFunction ?? null, madeFiles }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, outsideLabel: opts.outsideLabel ?? OUTSIDE_FALLBACK, creates, runFunction: opts.runFunction ?? null, pages: opts.pages ?? {}, madeFiles }, args)
   }
 
   /**
@@ -594,6 +616,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     if (isRunOp(op) && RUN_OPS[op].where === 'server') return opts.runs ? runCall(opts.runs, op, args) : unknown()
     return frameAnswer(await call(op, args))
   }
+  let madePage: string | null = null
   const unknown = (): PluginBridgeAnswer => ({ ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'unknown op' } })
 
   /** A record of the plugin's handed types the viewer reads now, or null. */
@@ -732,6 +755,14 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
         if (!answer.ok) log.push({ at, op: c.op, ok: false, code: answer.error.code })
         return { id: envelope.id, ...answer }
       }
+      // documents.make: the page, kept here for the preview to show (the app keeps it in the person's 今日のフォルダ and opens it).
+      if (c.op === 'documents.make') {
+        const answer = await serverCall('compute.document', { ...c.args })
+        if (!answer.ok) return { id: envelope.id, ...said(answer, c.op) }
+        const { html, name } = answer.data as { html: string; name: string }
+        madePage = html
+        return { id: envelope.id, ...said({ ok: true, data: { name: `${name}.html` } }, c.op) }
+      }
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }
     }
@@ -773,6 +804,8 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
       return id ? world.approveOk(id) : Promise.resolve({ ok: false, kind: 'conflict', body: { error: 'OK を待っているお願いはありません', code: 'NOT_PENDING' } } as Refusal)
     },
     get viewer() { return viewer },
+    /** The page the last `documents.make` made, or null. */
+    get madePage() { return madePage },
   }
 }
 

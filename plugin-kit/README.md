@@ -368,6 +368,31 @@ compute:
   「確かめてください」と言います（関数は1つのファイルに1行）。見本の記録を1件その値にして、答えを確かめてください。
   画面（`ui/*.js`）は見ません。表示のために状態を名指しする画面が多く、知らせが増えすぎるためです。
 
+## 資料を作る（documents）
+
+記録から見積書のような1枚を作ります。`plugin.yaml` に書き、画面のボタンから `acb.call('documents.make', { recordId, document: 'quote' })` で呼びます
+（`ui.bridge: 4`。あいさつの `appOps` に `documents.make` があるアプリだけ。人が押した時だけ動きます）。
+アプリが資料を作って本人の今日のフォルダに HTML で置き、開きます。PDF にするのは、開いた画面のボタンです。答えは `{ name }`（ファイルの名前）です。
+
+```yaml
+documents:
+  quote:
+    label: 見積書
+    type: deal                              # 元の記録の型
+    template: ui/quote.html                 # ひな形
+    compute: quote_total                    # 金額を出す業務の関数
+    input: { plan: plan, seats: seats }     # 関数の input: 記録の欄
+```
+
+- 呼ぶ時に渡せるのは、記録と資料の名前だけです。金額や宛名は渡せません。宛名・期限・条件は記録の欄に、自社の名前や住所はひな形に書きます。
+- ひな形の入れる場所には、**中身のない要素の最後**に印を書きます。
+  記録の欄は `<p class="to" data-acb-value="field.customer_name"></p>`、関数の答えは `<td data-acb-value="answer.total"></td>`、
+  明細は `<template data-acb-each="answer.lines"><tr><td data-acb-value="item.name"></td></tr></template>`（答えの並びの1つごと）。
+  欄は画面に渡している物で、文字・数・日付・選択だけです。数は `1,234,000`、日付は `2027年1月9日`、選択は `option_labels` の言葉になります。
+- 値は文字としてだけ入ります。ひな形にプログラムやほかのページは入れられません。見た目は `<style>` に書きます（別のファイルの css は読めません）。画像は `data:` で入れます。
+- 入れる値が空なら作らず、どの欄かを言います（`DOCUMENT_EMPTY`）。
+- 下見（preview）では、作ったページを `/__kit/document` で見られます。1ファイルのデモでは作れません。
+
 ## 橋の4版（ui.bridge: 4）: つながっている物・見ている人・承認の様子・その場で直す
 
 `ui` に `bridge: 4` と書いた画面だけが使えます。アプリは中身を見ずにサーバーへ渡すので、サーバーが答えれば使えます。

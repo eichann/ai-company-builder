@@ -11,6 +11,7 @@ import {
 } from './plugin-declaration'
 import { computeProblems } from './plugin-compute-declaration'
 import { sheetsProblems } from './plugin-sheets-declaration'
+import { documentsProblems } from './plugin-documents-declaration'
 import { handedTypes, handsProblems } from './plugin-hands-declaration'
 import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
@@ -35,6 +36,8 @@ export function validatePluginPackage(input: {
   ui?: readonly string[]
   /** Contract 2: `functions/<file>.js` → its text (the 業務の関数 `compute` names). */
   functions?: Record<string, string>
+  /** The text of the `ui/` pages (`ui/quote.html` → its text), for the ones `documents` fills. */
+  pages?: Record<string, string>
   /** Whether the reader holds a type's `rules` (`TypeParseOptions`); without it a type with rules is refused. */
   typeRules?: boolean
 }): PluginParsed<PluginPackage> {
@@ -103,9 +106,10 @@ export function validatePluginPackage(input: {
     const bridgeTypes = manifest.hands?.bridge !== undefined ? new Set(handedTypes(manifest, 'bridge').keys()) : null
     errors.push(...computeProblems(manifest.compute, manifest.ui?.bridge ?? null, manifest.types, bridgeTypes, input.functions ?? {}))
     errors.push(...sheetsProblems(manifest.sheets, owned))
+    errors.push(...documentsProblems(manifest.documents, manifest.ui?.bridge ?? null, owned, handedTypes(manifest, 'bridge'), manifest.compute ?? {}, input.pages ?? {}))
     if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
   }
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned, ...(Object.keys(input.functions ?? {}).length > 0 ? { functions: { ...input.functions } } : {}) } }
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned, ...(Object.keys(input.functions ?? {}).length > 0 ? { functions: { ...input.functions } } : {}), ...(manifest.documents ? { templates: Object.fromEntries(Object.values(manifest.documents).map(d => [d.template, input.pages![d.template]])) } : {}) } }
 }
 
 /**

@@ -50,6 +50,12 @@ test('the four slots show the plugin\'s screens where it declared them, and none
   await expect(sectionFrame.locator('#answer')).toHaveText('記録：春の特番')
   await expect(received).toContainText('main co-preview slots-sample@0.1.0 records.get {"recordId":"program_plan-abc123"}')
 
+  // Its button makes a document of the record: one press makes it in the member's 今日のフォルダ and opens it.
+  await sectionFrame.getByRole('button', { name: '見積書を作る' }).click()
+  await expect(sectionFrame.locator('#made')).toHaveText('作りました：見積書_春の特番.html')
+  await expect(received).toContainText('make co-preview slots-sample@0.1.0 {"recordId":"program_plan-abc123","document":"quote"}')
+  await expect(received).toContainText('open file /Users/me/会社/営業部/.personal/inbox/日付別/2026/20261224/ページ/見積書_春の特番.html')
+
   // ① The tab with the declared name, next to the core's; ② its peek on hover lists the member's
   // turn among items implementing `request` only, with the count on the tab.
   const tab = page.getByRole('button', { name: /番組/ })

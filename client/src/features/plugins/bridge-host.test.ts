@@ -29,7 +29,7 @@ test('the port is handed once, with the hello and nothing else', () => {
   assert.equal(host.handOver(f.target), false)
   assert.equal(host.handOver(frame().target), false)
   assert.equal(f.posts.length, 1)
-  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail'] })
+  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail', 'documents.make'] })
   assert.equal(f.posts[0].ports.length, 1)
   f.posts[0].ports[0].close()
   host.close()
@@ -40,7 +40,7 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
     const host = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }), context })
     const f = frame()
     host.handOver(f.target)
-    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail'], context })
+    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail', 'documents.make'], context })
     f.posts[0].ports[0].close()
     host.close()
   }
@@ -266,6 +266,34 @@ test('［外で開く］ asks whether it was pressed as the call arrives: a pres
     acts.forEach(done => { done() })
     await until(() => got.some(a => a.id === 21))
     assert.deepEqual([got.find(a => a.id === 21)?.ok, opened], [true, [REC]])
+  } finally {
+    port.close()
+    host.close()
+  }
+})
+
+test('documents.make: only on a press, only a record and a document\'s name, and never the server\'s own op from a screen', async () => {
+  let pressed = false
+  const asked: unknown[] = []
+  const sent: string[] = []
+  const host = createBridgeHost({
+    call: async op => { sent.push(op); return { ok: true, data: null } },
+    open: () => ({ ok: true, data: null }),
+    makeDocument: { pressed: () => pressed, make: args => { asked.push(args); return { ok: true, data: { name: '見積書.html' } } } },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  const code = (r: unknown) => (r as { error?: { code: string } }).error?.code
+  try {
+    const args = { recordId: REC, document: 'quote' }
+    assert.equal(code(await ask(port, { id: 1, op: 'documents.make', args })), 'NOT_PRESSED')
+    pressed = true
+    assert.deepEqual(await ask(port, { id: 2, op: 'documents.make', args }), { id: 2, ok: true, data: { name: '見積書.html' } })
+    for (const [i, bad] of [{ ...args, total: 1 }, { ...args, html: '<p>' }, { recordId: 'x', document: 'quote' }, { recordId: REC }].entries())
+      assert.equal(code(await ask(port, { id: 10 + i, op: 'documents.make', args: bad })), 'BAD_REQUEST', JSON.stringify(bad))
+    assert.equal(code(await ask(port, { id: 20, op: 'compute.document', args })), 'UNKNOWN_OP')
+    assert.deepEqual([asked, sent], [[args], []])
   } finally {
     port.close()
     host.close()

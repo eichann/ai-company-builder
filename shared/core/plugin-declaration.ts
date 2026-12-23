@@ -13,6 +13,7 @@ import type { PluginBrowser } from './plugin-browser-declaration'
 import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
 import type { PluginSheet } from './plugin-sheets-declaration'
+import type { PluginDocument } from './plugin-documents-declaration'
 import type { JobMissed, PluginStepWhen } from './triggers'
 
 /**
@@ -773,6 +774,8 @@ export interface PluginManifest {
   compute?: Record<string, PluginCompute>
   /** Contract 2, business plugins: the sheets the core copies records into (plugin-sheets-declaration.ts). Absent: not written. */
   sheets?: Record<string, PluginSheet>
+  /** Contract 2, business plugins: the documents made from a record (plugin-documents-declaration.ts). Absent: not written. */
+  documents?: Record<string, PluginDocument>
 }
 
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }
@@ -823,4 +826,6 @@ export interface PluginPackage {
   types: Record<string, TypeDefinition>
   /** A business plugin's 業務の関数 files (`functions/<name>.js` → text), checked with the declaration. Absent: none. */
   functions?: Record<string, string>
+  /** The pages its `documents` fill (`ui/<name>.html` → text), checked with the declaration. Absent: none. */
+  templates?: Record<string, string>
 }

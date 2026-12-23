@@ -3,7 +3,7 @@
 // Styling is kept to the existing tabs and cards (the visual pass comes later).
 import { useState, type ReactNode } from 'react'
 import { PuzzlePiece, X } from '@phosphor-icons/react'
-import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
+import type { BridgeFrameOpen, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import type { PluginScreens } from '../../../../shared/plugin-screens'
 import { PLUGIN_SCREENS_OFFLINE_TEXT } from '../../../../shared/plugin-screens'
 import type { TaskListItem } from '../../../../shared/tasks'
@@ -13,7 +13,7 @@ import { PEEK_GROUP_LABELS, type FileActionSlot, type RecordSectionSlot } from '
 import { PluginCalmMessage, PluginFrame } from './PluginFrame'
 import { Dialog } from '../../../shared/ui/Dialog'
 
-type OpenFromPlugin = (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+type OpenFromPlugin = (target: BridgeFrameOpen) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
 export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, demoStandIns, port, at, above }: {

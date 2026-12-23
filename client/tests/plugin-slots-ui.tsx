@@ -34,6 +34,7 @@ import { FileLinkRow } from '../src/features/records/components/RecordRows'
 
 const COMPANY = 'co-preview'
 const ROOT = '/Users/me/会社'
+const TODAY = '営業部/.personal/inbox/日付別/2026/20261224'
 const REF = { id: 'slots-sample', version: '0.1.0' }
 const params = new URLSearchParams(location.search)
 const MANUAL = params.get('manual') === '1'
@@ -63,6 +64,10 @@ installElectronAPI({
     report(`main ${companyId} ${plugin.id}@${plugin.version} ${op} ${JSON.stringify(args)}`)
     if (op === 'records.get') return { ok: true, data: { record: { id: 'program_plan-abc123', title: '春の特番' } } }
     return { ok: true, data: { total: 3, records: [] } }
+  },
+  makePluginDocument: async (companyId, plugin, args, rootPath, todayFolder) => {
+    report(`make ${companyId} ${plugin.id}@${plugin.version} ${JSON.stringify(args)}`)
+    return { ok: true, data: { path: `${rootPath}/${todayFolder}/ページ/見積書_春の特番.html`, name: '見積書_春の特番.html' } }
   },
   getRecordCard: async (_companyId, recordId) => (MANUAL ? {
     success: true,
@@ -122,7 +127,7 @@ function Preview() {
   useCommandHandler('record.open', ({ recordId }) => report(`open record ${recordId}`))
   useCommandHandler('file.open', ({ path }) => report(`open file ${path}`))
   const plugins = pluginSlots({
-    companyId: COMPANY, rootPath: ROOT, plugins: screens, taskItems: TASKS, onFileAction: setFileAction,
+    companyId: COMPANY, rootPath: ROOT, todayFolder: () => TODAY, plugins: screens, taskItems: TASKS, onFileAction: setFileAction,
     frameUrl: src => src.replace('acb-plugin://', '/__plugin/'), at,
   })
   const openAt = (recordId: string, companyId = COMPANY) => {

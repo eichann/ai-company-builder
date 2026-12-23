@@ -66,6 +66,8 @@ const BRIDGE_4_OK = ['records.ok_needed', 'records.request_ok', 'records.ok_stat
 const BRIDGE_4_MAILS = ['records.mails'] as const
 /** Bridge 4: the outside service's own page of a record (the server builds the URL, the app opens it). */
 const BRIDGE_4_OUTSIDE = ['outside.page'] as const
+/** Bridge 4: one of the plugin's `documents` filled from a record. A screen asks the app's `documents.make`, which keeps it on the PC. */
+const BRIDGE_4_DOCUMENT = ['compute.document'] as const
 /** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
 export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_AROUND,
@@ -77,6 +79,7 @@ export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_OK,
   ...BRIDGE_4_MAILS,
   ...BRIDGE_4_OUTSIDE,
+  ...BRIDGE_4_DOCUMENT,
 ] as const
 /**
  * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen

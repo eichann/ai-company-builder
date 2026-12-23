@@ -1,6 +1,6 @@
 import { PuzzlePiece } from '@phosphor-icons/react'
 import { useCallback, useRef, useState } from 'react'
-import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
+import type { BridgeFrameOpen, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import { PLUGIN_NEEDS_APP_TEXT, PLUGIN_PART_MISSING_TEXT } from '../../../../shared/plugin-screens'
 import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '../../../../shared/plugin-bridge'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
@@ -19,7 +19,7 @@ interface Props {
   /** The frame's accessible name (the tab's or section's label). */
   title: string
   /** `ui.open`: the core app opens it (only what the person may open there). */
-  onOpen: (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  onOpen: (target: BridgeFrameOpen) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
   /** Where it is shown (A6's slots), handed in the hello; fixed for the frame's life. */
   context?: BridgeFrameContext
   className?: string
@@ -89,6 +89,10 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
             const now = latest.current
             return openPluginOutside(now.companyId, now.plugin, recordId, now.port)
           },
+        },
+        makeDocument: {
+          pressed: () => pressedAndSeen(node),
+          make: args => latest.current.onOpen({ target: 'new_document', plugin: latest.current.plugin, ...args }),
         },
         // ACB's own window for the member's mail (the inbox's card): it reads the mail with their session, and only their press sends.
         openMail: ({ recordId }) => { void runCommand('card.open', { kind: 'mail', id: recordId }).catch(() => {}) },

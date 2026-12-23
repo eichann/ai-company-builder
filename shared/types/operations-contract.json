@@ -3950,6 +3950,48 @@
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
+    },
+    {
+      "name": "compute.document",
+      "kind": "compute",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "document": { "type": "string" }
+        },
+        "required": ["recordId", "document"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "FilledDocument"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "compute": { "type": "string" },
+              "pluginVersion": { "type": "string" },
+              "recordId": { "type": "string" },
+              "version": { "type": "number" }
+            },
+            "required": ["compute", "pluginVersion", "recordId", "version"]
+          },
+          "html": { "type": "string" },
+          "name": { "type": "string" }
+        },
+        "required": ["from", "html", "name"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   ]
 }
