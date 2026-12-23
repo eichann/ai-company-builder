@@ -1,0 +1,101 @@
+/**
+ * Unit Test: whether a record's newest version is in its plugin's company spreadsheet (services/sheet-copies.ts `statusOf`),
+ * for the screen's 「係数表に未反映」 (owner decision 12/23 ①). The control records are the real SQLite tables.
+ */
+import { beforeEach, describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
+import { initDatabase } from '../../src/db'
+import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import type { CompanyDataSource } from '../../src/ports/company-data'
+import type { SheetCopyRow, SheetCopyState } from '../../src/ports/sheet-copies'
+import { sheetShape, type PluginSheet } from '../../../shared/core/plugin-sheets-declaration'
+import type { TypeDefinition } from '../../../shared/core/record-types'
+import { createSheetCopyService } from '../../src/services/sheet-copies'
+import type { SheetCells } from '../../src/ports/spreadsheet-cells'
+
+const TS = '2026-12-23T00:00:00.000Z'
+const CO = 'co-a'
+const SHEET: PluginSheet = { label: '係数表', type: 'deal', fields: ['amount'] }
+const DEF = { name: 'deal', label: '案件', storage: 'server', fields: { amount: { label: '金額', kind: 'number', source: 'server' } } } as unknown as TypeDefinition
+
+let source: CompanyDataSource
+let version: number | null
+let everyone: boolean
+let n = 0
+// No call may leave for a status: every call of the cells fails the test.
+const noCalls = new Proxy({}, { get: (_t, name) => () => { throw new Error(`a status made a call: ${String(name)}`) } }) as SheetCells
+const status = () => createSheetCopyService({
+  companyData: source,
+  cells: noCalls,
+  clock: { now: () => TS, nowMs: () => Date.parse(TS) },
+  ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID() },
+  actorReads: () => true,
+  runNow: () => null,
+  sheetsFor: (_co, type) => (type === 'deal' ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] : []),
+  everyoneReads: () => everyone,
+  recordNow: () => (version === null ? null : { type: 'deal', title: '架空商事', version, fields: {} }),
+}).statusOf(CO, 'sales', 'rec-1')
+
+function approve() {
+  expect(source.forCompany(CO).sheetCopies.insertDestination({
+    id: 'dest-1', pluginId: 'sales', sheet: 'forecast', spreadsheetId: 'sheet-file-0000001', tabId: 7,
+    shape: sheetShape(SHEET, DEF), audience: '{"groups":[]}', approvedBy: 'u-admin', approvedAt: TS,
+  })).toBe(true)
+}
+function copied(state: SheetCopyState, recordVersion: number | null, reason: string | null = null) {
+  n++
+  const row: SheetCopyRow = {
+    id: `c-${n}`, destinationId: 'dest-1', recordId: 'rec-1', recordVersion, state, reason, cause: 'correct', actorKind: 'human', actorId: 'u-sato',
+    runId: null, rowNumber: 1, written: null, createdAt: `2026-12-23T00:00:${String(n).padStart(2, '0')}.000Z`, settledAt: TS,
+  }
+  expect(source.forCompany(CO).sheetCopies.insertCopy(row)).toBe(true)
+}
+
+beforeEach(() => {
+  const conn = new Database(':memory:')
+  initDatabase(conn)
+  conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'u-admin', TS, TS)
+  source = sqliteCompanyData(conn)
+  version = 3
+  everyone = true
+})
+
+describe('where a record\'s copy stands in its plugin\'s spreadsheet', () => {
+  it('nothing is said without an approved destination, of a record not everyone reads, or of a removed one', () => {
+    expect(status()).toEqual([])
+    approve()
+    everyone = false
+    expect(status()).toEqual([])
+    everyone = true; version = null
+    expect(status()).toEqual([])
+  })
+
+  it('an approved sheet with no copy yet (an import changed it) is behind; the newest version copied is copied', () => {
+    approve()
+    expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
+    copied('applied', 2)
+    expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
+    copied('applied', 3)
+    expect(status()).toEqual([{ label: '係数表', status: 'copied' }])
+    // The record changed again without a copy (an import): behind once more.
+    version = 4
+    expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
+  })
+
+  it('a refused or failed copy after an older one stays behind; an emptied row is not a copy', () => {
+    approve()
+    copied('applied', 2)
+    copied('refused', 3, 'audience-outside')
+    expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
+    copied('applied', 3, 'cleared')
+    expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
+  })
+
+  it('a copy being made, or one whose answer was lost, says so', () => {
+    approve()
+    copied('pending', null)
+    expect(status()).toEqual([{ label: '係数表', status: 'on-its-way' }])
+    source.forCompany(CO).sheetCopies.moveCopy(`c-${n}`, 'pending', { state: 'unknown' })
+    expect(status()).toEqual([{ label: '係数表', status: 'unsure' }])
+  })
+})

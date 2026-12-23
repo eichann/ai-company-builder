@@ -1,13 +1,13 @@
 /**
- * The words of scheduled jobs (定期の仕事, `.claude/rules/jobs.md` "The screens", PR 4): what a definition,
- * a state and an occurrence say in plain Japanese, for the admin console's 「定期の仕事」 and the app's
+ * The words of scheduled jobs (自動の仕事, `.claude/rules/jobs.md` "The screens", PR 4): what a definition,
+ * a state and an occurrence say in plain Japanese, for the admin console's 「自動の仕事」 and the app's
  * 「受け取る」 — one copy, so the person accepting reads the same sentences the admin approved.
  *
  * Words only: no rule is decided here (the parser is `jobs.ts`, the slots `job-schedule.ts`). Pure
  * (server/tests/unit/core-purity.test.ts).
  */
 import { CLOUD_NIGHT, CLOUD_NIGHT_MINUTES_PER_MEMBER, CLOUD_NIGHT_RUNS_PER_MEMBER } from './cloud-run-limits'
-import { JOB_MINUTES_ROUTE, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobTrigger, type JobWeekday } from './jobs'
+import { JOB_MINUTES_ROUTE, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, jobDeliveryLabel, jobSetWatchLine, type JobCheck, type JobSetTrigger, type JobSetWatchLine, type JobRecordTrigger, type JobStopCause, type JobDefinition, type JobGrant, type JobMissed, type JobOccurrenceState, type JobPauseReason, type JobRun, type JobStepRun, type JobTrigger, type JobWeekday } from './jobs'
 
 /** A weekday as people say it (also the card's choices, UX 段3 #13). */
 export const JOB_WEEKDAY_WORDS: Record<JobWeekday, string> = { mon: '月曜', tue: '火曜', wed: '水曜', thu: '木曜', fri: '金曜', sat: '土曜', sun: '日曜' }
@@ -57,7 +57,7 @@ export function jobSetTriggerText(trigger: JobSetTrigger): string {
  * What an event-triggered job never runs for (owner decision ②, the memo's 「制約として画面と例に書く」): shown with its
  * trigger on every screen that shows one.
  */
-export const JOB_EVENT_NOTE = '見張るのは選んだやること1つだけです（名前を変えても同じもの）。人（と、その人の相談の中の AI）が変えたときに動きます。定期の仕事や「AI の番」が変えたとき、業務の画面から変えたとき、取り込みで入ったときは動きません。同じやることで動くのは1回だけ、止めている間の出来事は再開しても動きません'
+export const JOB_EVENT_NOTE = '見張るのは選んだやること1つだけです（名前を変えても同じもの）。人（と、その人の相談の中の AI）が変えたときに動きます。自動の仕事や「AI の番」が変えたとき、業務の画面から変えたとき、取り込みで入ったときは動きません。同じやることで動くのは1回だけ、止めている間の出来事は再開しても動きません'
 
 /** 「毎週火曜の1営業日前 09:00」, 「毎営業日 09:00」, 「毎月末日 09:00（休みの日なら前の営業日）」; an event: `jobRecordTriggerText`. */
 export function jobTriggerText(trigger: JobTrigger): string {
@@ -166,10 +166,30 @@ export function jobGrantLines(grant: JobGrant, trigger?: JobTrigger): string[] {
   return lines
 }
 
+const STEP_TOOL_WORDS: Record<string, string> = {
+  records: 'やること・記録を読む',
+  approvals: '承認のお願いを読む',
+  outbound_draft: 'メールの下書きを作る（送るのは人）',
+}
+
+/**
+ * What a business plugin's step started by `when:` (schema 7) lets its run do, line by line, in place of the grant's lines
+ * (its grant is empty: what it may do is the step's, `run`): its tools, how many kinds of records it may make and of steps it
+ * may take (kinds by count: their names are the plugin's), what leaves, and its limit — one run a day, never sent back.
+ */
+export function jobStepLines(run: Pick<JobStepRun, 'tools' | 'creates' | 'actions'>, limits: JobGrant['limits']): string[] {
+  const lines = run.tools.filter(t => STEP_TOOL_WORDS[t]).map(t => `道具：${STEP_TOOL_WORDS[t]}`)
+  lines.push(run.creates.length > 0 ? `作れる記録：${run.creates.length}種類（手順が決めたものだけ）` : '作れる記録：なし')
+  if (run.actions.length > 0) lines.push(`進められる操作：${run.actions.length}種類（手順が決めたものだけ）`)
+  lines.push(run.tools.includes('outbound_draft') ? '外に送るもの：下書きまで（送るのは人）' : '外に送るもの：なし')
+  lines.push(`上限：1つの仕事は ${jobMinutesText(limits.minutes)}まで（途中で止まった仕事はやり直せません。次の時刻の仕事で動きます）`)
+  return lines
+}
+
 /** Where it runs. */
 export function jobPlacementText(placement: JobDefinition['placement']): string {
   if (placement === 'cloud') return '責任者専用のクラウドの実行係（PC を閉じていても動きます）'
-  if (placement === 'auto') return '自動：責任者の PC で始め、PC が使えなくなったら責任者専用のクラウドの実行係が続きを進めます'
+  if (placement === 'auto') return 'おまかせ：責任者の PC で始め、PC が使えなくなったら責任者専用のクラウドの実行係が続きを進めます'
   return placement === 'e' ? 'サーバー（AI は使いません）' : '責任者の PC'
 }
 
@@ -232,7 +252,7 @@ export function jobWaitingText(waiting: 'NOT_APPROVED' | 'NOT_ACCEPTED' | 'PAUSE
     case 'NOT_APPROVED': return 'まだ承認されていません'
     case 'NOT_ACCEPTED': return '責任者の受け取り待ちです（受け取るまで動きません）'
     case 'PAUSED': return jobPauseReasonText(pausedReason)
-    case 'COMPANY_STOPPED': return '「定期の仕事をすべて止める」が入っています'
+    case 'COMPANY_STOPPED': return '「自動の仕事をすべて止める」が入っています'
     default: return '動いています'
   }
 }
@@ -251,7 +271,7 @@ export function jobRunsText(waiting: 'NOT_APPROVED' | 'NOT_ACCEPTED' | 'PAUSED' 
 
 const OUTCOME_WORDS: Record<string, string> = {
   JOB_PAUSED: '仕事が止まっていたため動かしませんでした',
-  COMPANY_STOPPED: '「定期の仕事をすべて止める」が入っていたため動かしませんでした',
+  COMPANY_STOPPED: '「自動の仕事をすべて止める」が入っていたため動かしませんでした',
   NOT_ACCEPTED: '責任者の受け取り前だったため動かしませんでした',
   JOB_VERSION_CHANGED: '別の版が承認されたため、この回は動かしませんでした',
   OWNER_LEFT: '責任者が会社を離れていたため動かしませんでした',
@@ -265,6 +285,7 @@ const OUTCOME_WORDS: Record<string, string> = {
   RUN_FAILED: 'AI がこの回を終えられなかったため、人が確かめる必要があります',
   TIME_LIMIT: '承認された時間を過ぎたため AI を止めました。人が確かめる必要があります',
   RESULT_UNKNOWN: '外への操作が済んだか分からないまま時間が来ました。人が確かめる必要があります',
+  STEP_UNAVAILABLE: '業務が止まっているか、手順が変わったため、始めませんでした。続けるには管理者に相談してください',
   PLACE_NOT_USABLE: '責任者が選んだ置き先が使えなくなっていました（使える期間が過ぎたか、消されました）。責任者が「受け取る」から選び直してください',
   EVENT_RECORD_GONE: 'きっかけの記録が見られなくなっていたため見送りました',
   EVENT_NOT_ASSIGNEE: 'きっかけの記録の担当が、責任者ではなくなっていたため見送りました',
@@ -273,7 +294,7 @@ const OUTCOME_WORDS: Record<string, string> = {
   EVENT_NOT_NEEDED: 'きっかけのやることがその状態ではなくなったため、AI を動かしませんでした',
   EVENT_DONE_MARK: 'きっかけのやることにファイルがもうつながっていたため、AI を動かしませんでした',
   MADE_THEN_STOPPED: '途中で続けられなくなりましたが、外にすでに作ったものがあります。人が確かめる必要があります',
-  SET_WATCH_NOT_OPENED: 'この定期の仕事の条件が、いまのサーバーで使える組み合わせではなくなったため、動かしませんでした',
+  SET_WATCH_NOT_OPENED: 'この自動の仕事の条件が、いまのサーバーで使える組み合わせではなくなったため、動かしませんでした',
   SET_WATCH_MEETING_CHANGED: 'きっかけのやることにつながる会議が変わったため、この回は見送りました',
   RECORD_SWITCH_OFF: '責任者が「使う記録」でやることをオフにしていたため見送りました（会社が必須にした仕事はオフでも動きます）',
 }
@@ -339,10 +360,10 @@ export function jobSlotText(slot: string): string {
 }
 
 const RETRY_BLOCK_WORDS: Record<string, string> = {
-  NOT_RETRYABLE: 'この回は「もう一度」できません（人が確かめる回と、期限切れの回だけです）',
+  NOT_RETRYABLE: 'この回は「もう一度」できません（できるのは人が確かめる回と期限切れの回です。業務プラグインの自動の仕事は、一度始まった回は次の回で動きます）',
   NOT_LATEST: 'このあとの回がもう来ているため、この回は「もう一度」できません',
   JOB_PAUSED: '仕事が止まっています。再開してから押してください',
-  JOB_STOPPED: '「定期の仕事をすべて止める」が入っています',
+  JOB_STOPPED: '「自動の仕事をすべて止める」が入っています',
   AI_STOPPED: '責任者の AI が止められています（緊急停止）',
   JOB_VERSION_CHANGED: 'この回のあとに別の版が承認されたため、「もう一度」できません',
   JOB_NOT_ACCEPTED: '責任者がまだ今の版を受け取っていません',
@@ -354,7 +375,8 @@ const RETRY_BLOCK_WORDS: Record<string, string> = {
   NEXT_SLOT_SOON: '次の回が近いため、もう一度はできません（次の回が動きます）',
   SOURCE_CHANGED: 'きっかけのやることが変わったため（状態・担当・見張り・ファイルのつながりなど）、もう一度はできません',
   RECORDS_OFF: '記録の機能がオフのため、もう一度はできません',
-  JOB_SCHEMA_UNKNOWN: 'この定期の仕事は新しい版のサーバーで作られたため、このサーバーでは「もう一度」できません',
+  JOB_SCHEMA_UNKNOWN: 'この自動の仕事は新しい版のサーバーで作られたため、このサーバーでは「もう一度」できません',
+  STEP_UNAVAILABLE: '業務が止まっているか、手順が変わったため、いまは動かせません。続けるには管理者に相談してください',
 }
 
 /** Why 「もう一度」 cannot be pressed now, in plain words (`JOB_RETRY_BLOCKS`). */
@@ -404,7 +426,7 @@ export function setWatchConditionLines(trigger: JobSetTrigger): string[] {
   if (line === null) return []
   if (line === 'first_read') {
     return [
-      '会議に出た人（担当を含む）のだれかの AI が議事録を読み終えたとき（その人の「AI の番」での読み取りか、その人の相談の中の AI）。責任者の PC がもう一度読むことはありません。人が変えたとき、会議に出ていない人の AI、定期の仕事、取り込みでは動きません',
+      '会議に出た人（担当を含む）のだれかの AI が議事録を読み終えたとき（その人の「AI の番」での読み取りか、その人の相談の中の AI）。責任者の PC がもう一度読むことはありません。人が変えたとき、会議に出ていない人の AI、自動の仕事、取り込みでは動きません',
       '責任者がその会議に出た人（または担当）で、今もその会議を読めるときだけ',
       'その会議の一生で初めての読み終わりだけ（読み直しても動きません）',
       '1つの会議につき1回だけ（仕事を直しても作り直しても、「議事録を確認する」を完了しても、同じ会議で二度は動きません）',
@@ -412,7 +434,7 @@ export function setWatchConditionLines(trigger: JobSetTrigger): string[] {
     ]
   }
   return [
-    '人（と、その人の相談の中の AI）が完了したときだけ。定期の仕事・「AI の番」・業務の画面・取り込みでの完了では動きません',
+    '人（と、その人の相談の中の AI）が完了したときだけ。自動の仕事・「AI の番」・業務の画面・取り込みでの完了では動きません',
     '作られたときから責任者が担当の「議事録を確認する」だけ（途中で担当になったものでは動きません）',
     'その「議事録を確認する」の一生で初めての完了だけ（開き直してまた完了しても動きません）',
     '1つの会議につき1回だけ（仕事を直しても作り直しても、同じ会議で二度は動きません）',
@@ -509,12 +531,12 @@ export function setWatchReasonLabels(d: JobDefinition): string[] {
 }
 
 /**
- * The permanent hint in 設定 → 「定期の仕事」 (owner memo 「4b-4 挟む部分」 S11 #4, OD2 withdrawn): a meeting finds its attendee by the
+ * The permanent hint in 設定 → 「自動の仕事」 (owner memo 「4b-4 挟む部分」 S11 #4, OD2 withdrawn): a meeting finds its attendee by the
  * Google address the invitation went to, so another address means the job never runs — and, on purpose, no per-meeting notice
  * says so (it could tell of a meeting the person is not on). Always the same words, never about one meeting.
  */
 export const JOB_GOOGLE_ADDRESS_NOTE =
-  '会議をきっかけに動く定期の仕事は、カレンダーの招待が届く Google のアドレスと、ACB でつないでいる Google のアドレスが同じときだけ動きます。違うと会議の参加者として見つからず、何も作られません（設定 →「Google」で、つないでいるアドレスを確かめられます）。'
+  '会議をきっかけに動く自動の仕事は、カレンダーの招待が届く Google のアドレスと、ACB でつないでいる Google のアドレスが同じときだけ動きます。違うと会議の参加者として見つからず、何も作られません（設定 →「Google」で、つないでいるアドレスを確かめられます）。'
 
 /** Below this confidence a judgement is marked as one the AI was unsure of (memo S2 J4). */
 export const SET_WATCH_UNSURE_BELOW = 0.5
@@ -532,5 +554,21 @@ export function setWatchJudgementText(report: { decision: string; confidence: nu
     case 'decline': return `AI はたたき台を作りませんでした${unsure}${updates}`
     case 'gate_failed': return 'AI が判断できなかったため、たたき台は作っていません'
     default: return 'このアプリでは表示できない判断です'
+  }
+}
+
+/**
+ * The sentence a stop's cause adds to its notice (`JOB_STOP_CAUSES`; words from the owner's list 「自動の仕事_画面の言葉の正」 §5):
+ * what was recorded, never a machine's guess said as fact (「PC が閉じていた」 is never said). `whose`: 「あなたの」 for the
+ * responsible person, 「佐藤さんの」 for anyone else.
+ */
+export function jobStopCauseText(cause: JobStopCause, whose: string): string {
+  switch (cause) {
+    case 'NO_APP_ACTIVITY': return `この時刻に${whose} ACB が動いていた記録がありません。`
+    case 'APP_NOT_TAKEN': return `この時刻に${whose} ACB は動いていましたが、この仕事は始まりませんでした。`
+    case 'PROCEDURE_NOT_HERE': return `${whose} PC に、この仕事の手順がまだ届いていませんでした。`
+    case 'NOT_SYNCED': return `${whose} PC で、同期がまだ終わっていませんでした。`
+    case 'OFFLINE': return `${whose} ACB が、サーバーにつながっていませんでした。`
+    case 'CLOCK_NOT_TRUSTED': return `${whose} PC の時計がずれていたため、始めませんでした。`
   }
 }

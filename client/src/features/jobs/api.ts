@@ -1,4 +1,4 @@
-// Settings → 「定期の仕事」's access to the main process (src/shared/ipc/electron-api.ts): small ports,
+// Settings → 「自動の仕事」's access to the main process (src/shared/ipc/electron-api.ts): small ports,
 // each function taking its port last (default window.electronAPI). Main asks the company server with
 // the member's session.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
@@ -73,7 +73,7 @@ export function sendJobFeedback(companyId: string, occurrenceId: string, kind: '
   return writes.sendJobFeedback(companyId, occurrenceId, kind)
 }
 
-/** The member's own proposals (「AIへの相談」から定期の仕事, jobs.md "Member proposals") and their 「取り下げる」. */
+/** The member's own proposals (「AIへの相談」から自動の仕事, jobs.md "Member proposals") and their 「取り下げる」. */
 export type JobProposalReads = ElectronPort<'getMyJobProposals'>
 export type JobProposalWrites = ElectronPort<'withdrawJobProposal'>
 

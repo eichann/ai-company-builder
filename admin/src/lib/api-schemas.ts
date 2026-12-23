@@ -28,6 +28,7 @@ import type { BrowserDeviceView, BrowserDevicesList } from '../../../shared/type
 import type { BrowserSiteGrantsView } from '../../../shared/types/browser-site-grants'
 import type { BrowserRecordingDetail, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
 import type { BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
+import type { BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
 import type { RecordQueryResult } from '../../../shared/types/records'
 import type { AgentStopView } from '../../../shared/types/agent-stop'
 import type { FeaturesView } from '../../../shared/types/features'
@@ -393,6 +394,8 @@ export const browserRecordingSchema = topLevel<BrowserRecordingDetail>({
   id: str, userId: str, name: nullableStr, domain: str, lines: num, createdAt: str, deleteAt: str, mine: bool, content: obj,
 })
 export const browserRecordingDeletedSchema = topLevel<{ deleted: true }>({ deleted: z.literal(true) })
+// 「外部の読み込み先」 waiting for an owner / admin (shared/types/browser-blocked-hosts.ts)
+export const browserBlockedHostsSchema = topLevel<BrowserBlockedHostsView>({ items: list })
 // 「Skill の承認」 (shared/types/browser-skills.ts)
 export const browserSkillsSchema = topLevel<BrowserSkillsView>({ items: list, complete: z.optional(z.boolean()) })
 export const browserSkillSchema = topLevel<BrowserSkillView>({
@@ -453,7 +456,7 @@ export const outsideWorksSchema = topLevel<OutsideWorksPage>({ works: list, next
 export const outsideWorkCountsSchema = topLevel<OutsideWorkCountsView>({ days: list, kinds: list })
 export const groupDeletedSchema = topLevel<{ deleted: true }>({ deleted: bool })
 
-// 定期の仕事 (shared/types/jobs.ts)
+// 自動の仕事 (shared/types/jobs.ts)
 const jobShape = {
   id: str, name: str, state: str, actingUserId: str, latestVersion: z.number(), approvedVersion: z.nullable(z.number()), accepted: z.boolean(),
   pausedReason: nullableStr, waiting: nullableStr, createdBy: str, createdAt: str, updatedAt: str,
@@ -517,6 +520,8 @@ export const pluginStepSkillsSchema = topLevel<PluginStepSkillsView>({ steps: li
 export const stepJobSchema = topLevel<StepJobView>({
   step: str, label: str, responsible: nullableStr, jobId: nullableStr,
   state: z.nullable(z.enum(['draft', 'active', 'paused', 'retired'])),
+  suggested: z.array(str),
+  choosable: z.array(str),
 })
 export const pluginStepJobsSchema = topLevel<PluginStepJobsView>({ steps: z.array(stepJobSchema) })
 export const stepJobClearedSchema = topLevel<{ cleared: boolean }>({ cleared: bool })

@@ -1,4 +1,4 @@
-// 「定期の仕事」 (jobs.md "The screens", PR 4): the form makes only the server's operation (no AI powers)
+// 「自動の仕事」 (jobs.md "The screens", PR 4): the form makes only the server's operation (no AI powers)
 // through the shared parser; editing a name or a time keeps what the responsible person accepted; approval
 // sends the version shown and says whether they must accept again — and never accepts with the same press, also for
 // one's own job (its 受け取る is a press of its own); the company-wide stop asks first;
@@ -363,14 +363,14 @@ describe('the page', () => {
     renderInCompany(<JobsRoute />)
     await userEvent.click(within(await toDo('週の報告')).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByRole('note')).toHaveTextContent('アプリの「設定」→「仕事」→「定期の仕事」で選んで受け取って')
+    expect(await within(dialog).findByRole('note')).toHaveTextContent('アプリの「設定」→「仕事」→「自分の自動の仕事」で選んで受け取って')
     expect(dialog).toHaveTextContent('Google Drive のフォルダ')
     await userEvent.click(within(dialog).getByRole('button', { name: '承認する' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(base, ''))).toEqual([`/jobs/${JOB_ID}/approve`]))
     expect(calls.some((c) => c.url.includes('/me/jobs/'))).toBe(false)
     // Accepted in the app (where the place is chosen): 「今あなたがすること」 says so and offers no 受け取る here.
     const own = await screen.findByRole('listitem', { name: /置き先を選んで受け取ると動きます/ })
-    expect(own).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「定期の仕事」で置き先を選んで受け取ると動きます')
+    expect(own).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で置き先を選んで受け取ると動きます')
     expect(screen.queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
   })
 
@@ -901,12 +901,12 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
   it('refusals in plain Japanese: a definition by its problem codes, a job code by the server’s sentence, 「もう一度」 by its code', async () => {
     const refused = (status: number, body: Record<string, unknown>) => new ApiError(status, String(body.error ?? ''), body)
     // The rollback floor does not know schema 3 yet.
-    expect(describeJobError(refused(400, { error: '定期の仕事の内容に正しくないところがあります。', code: 'BAD_JOB_DEFINITION', problems: ['schema.UNKNOWN'] }))).toMatch(/サーバーの更新が必要です/)
+    expect(describeJobError(refused(400, { error: '自動の仕事の内容に正しくないところがあります。', code: 'BAD_JOB_DEFINITION', problems: ['schema.UNKNOWN'] }))).toMatch(/サーバーの更新が必要です/)
     expect(describeJobError(refused(400, { error: 'x', code: 'BAD_JOB_DEFINITION', problems: ['grant.creates.EVENT_NEEDS_TASK'] }))).toMatch(/やることを1つ作ります/)
     expect(describeJobError(refused(409, { error: '画面に出ていた内容と違います。読み直してから、もう一度ためしてください。', code: 'JOB_VERSION_FINGERPRINT' }))).toBe('画面に出ていた内容と違います。読み直してから、もう一度ためしてください。')
     expect(describeJobError(refused(409, { error: 'x', code: 'SOURCE_CHANGED' }))).toMatch(/きっかけのやることが変わったため/)
     // A resume refused because the pause changed meanwhile (SERVERCORE-1): the server's sentence, not the general 409 words.
-    expect(describeJobError(refused(409, { error: '再開の確認をしている間に、この定期の仕事がほかの理由で止められたか、内容が変わりました。', code: 'JOB_PAUSE_CHANGED' }))).toMatch(/再開の確認をしている間に/)
+    expect(describeJobError(refused(409, { error: '再開の確認をしている間に、この自動の仕事がほかの理由で止められたか、内容が変わりました。', code: 'JOB_PAUSE_CHANGED' }))).toMatch(/再開の確認をしている間に/)
     // A code it does not know: the general words, never the server's text.
     expect(describeJobError(refused(409, { error: 'Something internal', code: 'SOMETHING_ELSE' }))).toBe('ほかの変更と競合しました。ページを再読み込みしてからやり直してください。')
     // Whatever the status (independent review): a 400 / 422 / 429 with a code it does not know, or none, never shows the text.
@@ -919,7 +919,7 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
       ...companyRoutes(),
       [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [] }) },
       [`POST ${base}/records/query`]: { body: ok({ total: 1, records: [{ id: START, type: 'task', title: '面談の準備' }] }) },
-      [`POST ${base}/jobs`]: { status: 400, body: { error: '定期の仕事の内容に正しくないところがあります。', code: 'BAD_JOB_DEFINITION', problems: ['schema.UNKNOWN'] } },
+      [`POST ${base}/jobs`]: { status: 400, body: { error: '自動の仕事の内容に正しくないところがあります。', code: 'BAD_JOB_DEFINITION', problems: ['schema.UNKNOWN'] } },
     })
     renderInCompany(<JobsRoute />)
     await userEvent.click(await screen.findByRole('button', { name: '自動の仕事を作る' }))

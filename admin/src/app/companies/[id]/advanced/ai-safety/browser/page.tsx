@@ -8,6 +8,7 @@ import { Browsers, CaretRight, ClockCounterClockwise, Desktop, Globe, Key, Plus,
 import { RadioCard } from '@/components/app/radio-card'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { AdvancedCrumb } from '@/components/advanced/crumb'
+import { BrowserBlockedHosts } from '@/components/advanced/browser-blocked-hosts'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -31,11 +32,11 @@ import {
   BROWSER_MODES,
   BROWSER_MODE_HELP,
   BROWSER_MODE_LABELS,
-  BROWSER_NOT_YET_NOTE,
   BROWSER_DEVELOPER_PARTS_HELP,
   BROWSER_STORED_PARTS_NOTE,
   BROWSER_PARTS_NOTE,
   BROWSER_SITES_HELP,
+  BROWSER_WHERE_AI_RUNS_NOTE,
   BROWSER_SITE_LIMIT,
   BROWSER_TITLE,
   SITE_PARTS_APP_DEFAULT_BUTTON,
@@ -103,6 +104,7 @@ export default function AgentBrowserPage() {
       ) : view.data ? (
         <div className="space-y-6 pb-4">
           <BrowserSubPages companyId={companyId} />
+          <BrowserBlockedHosts companyId={companyId} onChanged={view.reload} />
           <SettingsForm key={JSON.stringify(view.data.settings)} saved={view.data} onSaved={(next) => view.setData(() => next)} />
           <OverridesCard view={view.data} onSaved={(next) => view.setData(() => next)} />
           <HistoryCard history={view.data.history} />
@@ -184,7 +186,7 @@ function SettingsForm({ saved, onSaved }: { saved: AgentBrowserView; onSaved: (n
             会社全体
           </CardTitle>
           <CardDescription>メンバーごとに変える場合は、下の「メンバーごとの動作」で指定します。</CardDescription>
-          <p className="text-sm font-medium text-foreground">{BROWSER_NOT_YET_NOTE}</p>
+          <p className="text-sm font-medium text-foreground">{BROWSER_WHERE_AI_RUNS_NOTE}</p>
         </CardHeader>
         <div role="radiogroup" aria-label="会社全体" className="grid gap-3 border-t px-5 py-4 md:grid-cols-2">
           {BROWSER_MODES.map((m) => (

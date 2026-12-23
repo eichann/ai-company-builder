@@ -378,7 +378,7 @@ export const mappingCheckPassed: PluginMappingCheck = {
   reachable: true, reason: null, objects: { deal: { errors: [], warnings: [] } }, checkedAt: '2026-11-20T01:30:00.000Z',
 }
 
-// ── 12節 定期の仕事 ──────────────────────────────────────────────────────────
+// ── 12節 自動の仕事 ──────────────────────────────────────────────────────────
 const JOB_AT = '2026-11-16T01:00:00.000Z'
 const weekly = {
   schema: 1, name: '週報を作る', actingUser: people.yamada.userId,

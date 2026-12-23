@@ -281,7 +281,7 @@ export const scenes: Scene[] = [
   },
   {
     id: 'groups-page',
-    about: '「見える人のまとまり」 with two groups.',
+    about: '「グループ管理」 with two groups.',
     path: at('/groups'),
     api: {
       [`GET ${API}/groups`]: ok({
@@ -292,7 +292,7 @@ export const scenes: Scene[] = [
       }),
     },
     annotations: [
-      { box: 'role=button[name="まとまりを作る"]' },
+      { box: 'role=button[name="グループを作る"]' },
     ],
   },
 
@@ -343,7 +343,8 @@ export const scenes: Scene[] = [
     about: '「使う機能」 in 検証A社\'s first month: 会議と議事録 and プロジェクト on.',
     path: at('/advanced/features'),
     api: { [`GET ${API}/features`]: ok(firstMonthFeatures) },
-    crop: { target: 'role=list[name="使う機能"]', padding: 24 },
+    viewport: { width: 1280, height: 1600 },
+    crop: { target: 'role=list[name="使う記録"]', padding: 24 },
   },
   {
     id: 'advanced-work-auto',
@@ -529,14 +530,14 @@ export const scenes: Scene[] = [
   // ── 13節 ブラウザ操作 ─────────────────────────────────────────────────────
   {
     id: 'browser-settings',
-    about: '「ブラウザ操作」 with an example site: the company switch, the site list with its level, and the note that the AI\'s part is being prepared.',
+    about: '「ブラウザ操作」 with an example site: the company switch, the site list with its level, and the note saying from which PCs the AI operates.',
     path: at('/advanced/ai-safety/browser'),
     api: { [`GET ${API}/agent-browser`]: ok(browserOn) },
     viewport: { width: 1280, height: 1300 },
     crop: { target: `role=main >> ${CARD} >> nth=0`, to: 'role=button[name="サイトを追加"]', padding: { x: 24, y: 24 } },
     annotations: [
-      { box: 'text=/AI がサイトを操作する機能は準備中です。/' },
-      { marker: { target: 'text=/AI がサイトを操作する機能は準備中です。/', label: '1', at: 'left' } },
+      { box: 'text=/AI がサイトを操作するのは/' },
+      { marker: { target: 'text=/AI がサイトを操作するのは/', label: '1', at: 'left' } },
       { marker: { target: 'role=textbox[name="サイト 1 の操作するサイト"]', label: '2', at: 'left' } },
       { marker: { target: 'text="段階"', label: '3', at: 'right' } },
       { box: 'role=button[name="サイトを追加"]' },

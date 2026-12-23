@@ -62,7 +62,8 @@ jobs:
           node-version: 20
       - name: Install the kit
         working-directory: core
-        run: pnpm install --frozen-lockfile --filter @ai-company-builder/plugin-kit... --filter @ai-company-builder/server...
+        # client: the demo (demo/script.yaml, played by test-ui) is built from the real app's renderer.
+        run: pnpm install --frozen-lockfile --filter @ai-company-builder/plugin-kit... --filter @ai-company-builder/server... --filter @ai-company-builder/client...
       - name: Install the browser for the screen tests
         working-directory: core/plugin-kit
         run: npx playwright install --with-deps chromium

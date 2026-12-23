@@ -1,5 +1,5 @@
 /**
- * API contract of scheduled jobs (定期の仕事, B PR 3a, `.claude/rules/jobs.md`). Definitions and
+ * API contract of scheduled jobs (自動の仕事, B PR 3a, `.claude/rules/jobs.md`). Definitions and
  * approval (PR 3a); the occurrences the clock makes (PR 3b). Mounted at /api/companies/:companyId.
  *
  *   GET  /jobs                        owner/admin: every job; anyone else: the jobs they are responsible for
@@ -10,7 +10,7 @@
  *   POST /me/jobs/:jobId/accept { version, fingerprint?, place? } the version's responsible person only (`place`: the
  *                                     deliverable place outside they chose, when the version names one)
  *   POST /jobs/:jobId/pause | resume  owner/admin; the responsible person for their own
- *   PUT  /jobs-stop { stopped }       owner/admin: 「定期の仕事をすべて止める」
+ *   PUT  /jobs-stop { stopped }       owner/admin: 「自動の仕事をすべて止める」
  *   GET  /jobs/:jobId/occurrences     the same people as GET /jobs/:jobId: its occurrences (回), newest first (PR 3b)
  *   GET  /me/job-turns                the caller's PC-job occurrences to claim now (PR 5a)
  *   POST /job-run-claims { occurrenceId, deviceId, conversationId, checks, checkedCommit?, kinds? }   claim one (PR 5a; 503 AI_STOPPED while stopped;
@@ -57,7 +57,7 @@ export interface JobVersionView {
 
 export interface JobView {
   id: string
-  /** The newest version's name; 「定期の仕事」 for a responsible person who cannot read every place it names. */
+  /** The newest version's name; 「自動の仕事」 for a responsible person who cannot read every place it names. */
   name: string
   state: JobState
   /** The responsible person of the newest version. */
@@ -90,7 +90,7 @@ export interface JobView {
   /** The newest occurrence (slot, state, code only), or null. Absent before PR 4. */
   lastOccurrence?: { dueSlot: string; state: JobOccurrenceState; outcomeCode: string | null; kind?: 'event' } | null
   /**
-   * The approved version (PR 4): its responsible person and its name — 「定期の仕事」 for a non-admin who cannot
+   * The approved version (PR 4): its responsible person and its name — 「自動の仕事」 for a non-admin who cannot
    * read every place that version names. null: none approved. Absent before PR 4.
    */
   approved?: { responsibleUserId: string; name: string } | null
@@ -136,7 +136,7 @@ export interface JobProposalSummary {
 }
 
 export interface JobList {
-  /** 「定期の仕事をすべて止める」 is on. */
+  /** 「自動の仕事をすべて止める」 is on. */
   stopped: boolean
   /** Owner/admin may create, edit, approve and stop. */
   canManage: boolean
@@ -187,7 +187,7 @@ export interface JobOccurrenceView {
  * `GET /me/job-occurrences` (stage 4b-1, owner memo 「段4b 設計メモ」 D11): an event occurrence run by the PC that the
  * caller ran as its pinned version's responsible person — also after the job was handed to someone else — while they
  * read its record. `jobId` to press on it (`…/occurrences/:id/retry | …/reconcile`), `name` the name of the version they
- * ran (「定期の仕事」 when it names a place they cannot read now); never the job's newer versions. The 「もう一度」 fields
+ * ran (「自動の仕事」 when it names a place they cannot read now); never the job's newer versions. The 「もう一度」 fields
  * are those their rights cover.
  */
 export interface MyJobOccurrenceView extends JobOccurrenceView {
@@ -247,7 +247,7 @@ export interface JobTurnView {
   jobVersion: number
   /** The approved version's fingerprint (`sha256:<hex>`). */
   fingerprint: string
-  /** The job's name by the usual rule (「定期の仕事」 when the newest version names a place they cannot read). */
+  /** The job's name by the usual rule (「自動の仕事」 when the newest version names a place they cannot read). */
   name: string
   dueSlot: string
   dueAt: string
@@ -283,7 +283,7 @@ export interface JobTurnView {
    * do — the app reads the step's file from the installed plugin and checks its fingerprint before the AI starts. Only to an
    * app that names `plugin_step`.
    */
-  step?: JobStepRun
+  step?: JobStepRun & { version: string; file: string }
   grant: JobGrant
   /**
    * The deliverable place outside the responsible person chose (`grant.deliverTo` with its `ref`): the one place

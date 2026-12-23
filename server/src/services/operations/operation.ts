@@ -13,6 +13,7 @@
  * operation file never sees the member, the plugin or the services — it imports only this file, zod and shared/
  * (tests/unit/door-paths.test.ts).
  */
+import type { LedgerCause, LedgerValue } from '../../../shared/core/record-ledger'
 import type { z } from 'zod'
 import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
@@ -64,6 +65,15 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** The plugin's writes to the outside system on a record of the scope: where each went, when, and how it ended. */
+  history(recordId: string): Outcome<RecordHistoryAnswer>
+  /** A record of the scope's own 経緯, as the reader is shown it: the handed fields' and the state's changes, newest first. */
+  trail(recordId: string): Outcome<RecordTrailAnswer>
+  /** Which records of a handed type the caller reads changed after the cursor: ids and versions only, oldest change first. */
+  changes(body: { type: string; cursor?: string }): Outcome<ChangesAnswer>
+  /** The state of a request the caller made from this plugin's screens, alone. */
+  approvalState(approvalId: string): Promise<Outcome<{ state: ApprovalView['state'] }>>
+  okNeeded(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<{ oks: Array<{ rule: string; label: string; say: string }>; more: boolean }>>
   /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
   madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
   /**
@@ -114,6 +124,65 @@ export interface ApprovalStatusLine {
   at?: string
   note?: string
 }
+/** How one write ended at one place: done, failed, not known, still on its way, or not tried (the one before failed). */
+export type WriteResult = 'done' | 'failed' | 'unknown' | 'waiting' | 'skipped'
+export interface RecordHistoryEntry {
+  id: string
+  at: string
+  /** The plugin's operation (`update_deal`), or `undo`. */
+  operation: string
+  /** A person, or their AI. */
+  by: 'person' | 'ai'
+  /** Their name, only when they read the record now; else null. */
+  byName: string | null
+  /** The handed fields it wrote (names only). */
+  fields: string[]
+  /** ACB's record before → after, of the handed fields only, as the record's 経緯 shows them to this reader (empty: not in ACB yet). */
+  changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
+  /** The reason written with the change (its 経緯's note); null when ACB's record has no entry for it. */
+  note: string | null
+  /** The records the change named as its source (its materials), each one this reader reads now. */
+  from: string[]
+  /** The outside system first, then ACB's record. */
+  targets: [{ place: 'outside'; label: string; result: WriteResult }, { place: 'acb'; result: WriteResult }]
+  undoable: boolean
+}
+/** Where the record's newest version stands in one of the plugin's company spreadsheets (services/sheet-copies.ts `statusOf`). */
+export interface RecordSheetStatus {
+  /** The sheet's own label (係数表). */
+  label: string
+  /** copied: its newest version is there; behind: not yet (an import, or a copy that did not go); on-its-way; unsure: a copy's answer was lost. */
+  status: 'copied' | 'behind' | 'on-its-way' | 'unsure'
+}
+/** `sheets` came after released apps read this answer: optional, so they read it as before (operations contract). */
+export interface RecordHistoryAnswer { entries: RecordHistoryEntry[]; sheets?: RecordSheetStatus[] }
+
+/** One change of a record's own 経緯 a screen is told of (`records.trail`). */
+export interface RecordTrailEntry {
+  /** The record's version this change made. */
+  version: number
+  at: string
+  /** The type's action (`set_confidence`) or the core's own (`create`, `undo`). */
+  action: string
+  /** Who caused it (shared/core/record-ledger.ts `ledgerCause`): a person, through a plugin's screen, their AI, a run, the server, outside. */
+  by: LedgerCause
+  /** A person's or an AI's owner's name, only when they read the record now; else null. */
+  byName: string | null
+  /** The handed fields' and the state's values before → after, as the 経緯 shows them to this reader. */
+  changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
+  /** The reason written with it; null unless every field it changed is shown here. */
+  note: string | null
+  /** The records it named as its source, each one this screen may open now. */
+  from: string[]
+}
+export interface RecordTrailAnswer { entries: RecordTrailEntry[]; more: boolean }
+export interface ChangesAnswer {
+  changed: Array<{ id: string; type: string; version: number }>
+  /** Where the next call starts (opaque: pass it back as given); the same when nothing changed. */
+  cursor: string
+  /** More changed than one answer holds: call again with `cursor`. */
+  more: boolean
+}
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
   act(recordId: string, action: string, body: Record<string, unknown> & { computed?: unknown }): Promise<Outcome<{ record: HandedRecord; entry: LedgerEntry | null }>>
@@ -123,6 +192,8 @@ export interface DeclaredActionTools {
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */
   request(recordId: string | null, operation: string, input: Record<string, unknown>, computed?: unknown): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
+  /** Make (never run) an OK request for an action on a record of the scope whose type's rule needs one; the answer as `request`'s. */
+  requestAction(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
 }
 
 /** A write's answer to a screen: its id and where it stands (never the values before or the card), and the record's version. */

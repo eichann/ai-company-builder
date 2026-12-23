@@ -254,17 +254,48 @@ jobs:
           echo "::error::Sync harness shards did not pass ($SHARDS)"
           exit 1
 
-  test-server:
-    name: Server tests
+  test-server-shard:
+    name: Server tests ${{ matrix.shard }}/2
+    # The server's vitest suite over two runners (vitest --shard splits the test files). One runner
+    # reached the 15-minute limit with every test passed and was cancelled (2026-12-23, run 51126670213).
+    # The aggregate check is `test-server` below; Merge gate (Linux) counts this job.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
-      - run: npx vitest run
+      - env:
+          SHARD: ${{ matrix.shard }}
+        run: npx vitest run --shard="$SHARD/2"
         working-directory: server
+
+  test-server:
+    name: Server tests
+    # The aggregate check, under the name the check had before the split (old pull requests, settings
+    # and scripts that name it still get an answer): green when both shards passed, or when they were
+    # skipped because the run did not ask for them; red for a failed or cancelled shard. On ubuntu.
+    needs: [changes, test-server-shard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          SHARDS: ${{ needs.test-server-shard.result }}
+          WANTED: ${{ needs.changes.outputs.server }}
+        run: |
+          echo "shards: $SHARDS (server changed: ${WANTED:-unknown})"
+          case "$SHARDS" in
+            success) exit 0 ;;
+            skipped) [ "$WANTED" = false ] && exit 0 ;;
+          esac
+          echo "::error::Server tests did not pass ($SHARDS)"
+          exit 1
 
   test-admin:
     name: Admin tests
@@ -324,6 +355,7 @@ jobs:
             plugin-kit/.acb-kit/sample-corporate-sales.demo.html
             plugin-kit/.acb-kit/sample-time-sheet.demo.html
             plugin-kit/.acb-kit/sample-mentor-match.demo.html
+            plugin-kit/.acb-kit/sample-show-making.demo.html
           retention-days: 7
 
   model-browser-plan:
@@ -386,7 +418,7 @@ jobs:
     # The macOS jobs of main are ci-mac.yml's "Mac gate (macOS)", not this check: main's Linux answer
     # must not wait for the Mac.
     needs: [changes, test-client-linux, ui-client, bundle-size, sync-harness-shard,
-            test-server, test-admin, plugin-kit, model-browser-plan, model-drive-view]
+            test-server-shard, test-admin, plugin-kit, model-browser-plan, model-drive-view]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -402,7 +434,7 @@ jobs:
           const area = {
             'test-client-linux': 'client', 'ui-client': 'ui', 'bundle-size': 'ui',
             'sync-harness-shard': 'sync',
-            'test-server': 'server', 'test-admin': 'admin', 'plugin-kit': 'kit',
+            'test-server-shard': 'server', 'test-admin': 'admin', 'plugin-kit': 'kit',
             'model-browser-plan': 'model', 'model-drive-view': 'model',
           }
           for (const [job, a] of Object.entries(area)) {

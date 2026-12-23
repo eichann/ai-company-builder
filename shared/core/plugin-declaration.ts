@@ -5,6 +5,7 @@
  * reads (contract, actors, the fixed endpoints, `available_to`). Parsing is in
  * `plugin-manifest.ts`; the overview and owner rules are in `plugins.ts`.
  */
+import type { WhoSubject } from './who-subjects'
 import { AI_RUN_FAILURE_CLASSES, type AiRunFailureClass } from './ai-runs'
 import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from './record-types'
 import type { PluginBrowser } from './plugin-browser-declaration'
@@ -619,6 +620,17 @@ export interface PluginStepCommon {
    */
   actions?: string[]
   creates?: string[]
+  /**
+   * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
+   * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
+   */
+  browserSkills?: string[]
+  /**
+   * `runs_as`: who runs or uses the step, in the "who" vocabulary (shared/core/who-subjects.ts; `role` of the plugin's
+   * `roles`, or `user`) — a hint the FDE / AI writes while building. The admin's choice is pre-filled from the people it
+   * names (a `when:` step's 動かす人, a browser step's 使える人), never granted by it. Absent = no suggestion (the admin picks).
+   */
+  runsAs?: WhoSubject[]
 }
 
 /**

@@ -50,6 +50,23 @@ export interface SheetCopyRow {
 }
 
 export interface SheetCopyRepository {
+  /** Any destination of the company still approved (a cheap check before following a change). */
+  anyLive(): boolean
+  /** Every destination of the company still approved. */
+  liveDestinations(): SheetDestinationRow[]
+  /** Every destination of the company, approved or ended: the sweep looks after all their tabs (rows stay after an approval ends). */
+  allDestinations(): SheetDestinationRow[]
+  /** Any destination at all, approved or ended (a cheap check before a sweep). */
+  anyDestination(): boolean
+  /** Wanted copies (`pending`) written before `before` and never made (a stop cut them off), oldest first, at most `limit`. */
+  stalePending(before: string, limit: number): SheetCopyRow[]
+  /**
+   * The records of a destination whose values may be in its tab now: their latest copy that wrote or may have written
+   * a row (applied, unchanged, checked, or any copy whose cells were about to leave) did not empty it (reason
+   * `cleared`) — or that had a copy since `uncertainSince` whose cells left without a sure answer (it may still land
+   * after the row was emptied). By record id after `after`, at most `limit` (a sweep pages through all of them).
+   */
+  recordsInTab(destinationId: string, after: string, limit: number, uncertainSince: string): string[]
   /** The destination in force for a plugin's sheet, or null. */
   liveDestination(pluginId: string, sheet: string): SheetDestinationRow | null
   destination(id: string): SheetDestinationRow | null
@@ -61,6 +78,8 @@ export interface SheetCopyRepository {
   insertCopy(row: SheetCopyRow): boolean
   /** The open copy of a destination and record, or null. */
   openCopy(destinationId: string, recordId: string): SheetCopyRow | null
+  /** The record's newest copy in a destination (any state), or null. */
+  lastCopy(destinationId: string, recordId: string): SheetCopyRow | null
   /** Move a copy from one state to another (compare-and-set); false when it was not in `from` anymore. */
   moveCopy(id: string, from: SheetCopyState, to: Partial<Pick<SheetCopyRow, 'state' | 'reason' | 'recordVersion' | 'rowNumber' | 'written' | 'settledAt'>> & { state: SheetCopyState }): boolean
   /** A record's copies, newest first. */

@@ -1,5 +1,5 @@
 /**
- * 「定期の仕事」's form (jobs.md "The screens"): what the page lets an owner / admin choose, turned into a
+ * 「自動の仕事」's form (jobs.md "The screens"): what the page lets an owner / admin choose, turned into a
  * definition the shared parser (`parseJobDefinition`, the server's own) accepts — never a second copy of its
  * rules. Two kinds: the server's operation (a やること for the responsible person, placement `e`, no AI) and,
  * since B PR 5a-2, a PC job (placement `a`): a Skill as the procedure, a check before the AI (new files in a
@@ -597,7 +597,7 @@ export function setWatchOverlaps(d: JobDefinition, jobId: string | null, jobs: R
  * Where a member accepts their own 自動の仕事 in the app: the app's own label, said as the app shows it today (it is renamed
  * with the app, not here — design memo 12-23 §9 「言葉の係」).
  */
-export const APP_MY_JOBS = '「設定」→「仕事」→「定期の仕事」'
+export const APP_MY_JOBS = '「設定」→「仕事」→「自分の自動の仕事」'
 
 /**
  * 「今あなたがすること」 (design memo 12-23 §3-1, PR 10): the things on the 自動の仕事 screen only the owner / admin reading it can

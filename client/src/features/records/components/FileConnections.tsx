@@ -1,3 +1,4 @@
+import { CALM } from '../../../../shared/thing-words'
 import { LinkedColumn } from '../../../shared/ui/LinkedColumn'
 import { useFileRecords } from '../hooks/useFileRecords'
 import { recordRow } from './linkRows'
@@ -17,7 +18,7 @@ export function FileConnections({ companyId, companyPath }: Props) {
   if (result === null || !result.success) {
     return (
       <section aria-label="つながっているもの">
-        <p className="text-caption font-normal text-gray-400">{result === null ? '読み込んでいます' : result.error}</p>
+        <p className="text-caption font-normal text-gray-400">{result === null ? CALM.loading : result.error}</p>
       </section>
     )
   }

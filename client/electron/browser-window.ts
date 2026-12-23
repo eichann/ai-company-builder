@@ -21,12 +21,13 @@
 // frame of another origin is still in the page (agent-browser.md "Login helpers").
 // The window's DevTools connection has one holder at a time (`createPageDebugger`): the `ai`-mode gate, or a recording
 // the person makes (agent-browser.md "Recording": observe only, the person's requests go out as in `human` mode).
+import { createHash } from 'node:crypto'
 import net from 'node:net'
 import { BrowserWindow, nativeImage, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
-  BROWSER_WORDS, browserProxyScript, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
+  BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
   foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, proxyHelperHosts, windowNavigationAllowed,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWindowState, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
@@ -37,7 +38,7 @@ import {
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
 import {
-  browserDialog, readBrowserAim, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
@@ -45,9 +46,10 @@ import {
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
-import type { BrowserWorkHooks, HeldBody, HeldPageWriteAnswer } from '../shared/browser-frame-writes'
+import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { appLog } from './app-log'
+import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 
 /** What `ai` mode needs: the approved step's decider (none = no write) and the emergency stop. */
 export interface BrowserAiGate {
@@ -196,6 +198,10 @@ interface SessionState extends BrowserWindowState {
   contentsId: number | null
   tally: ReturnType<typeof createRefusalTally>
   flushTimer: ReturnType<typeof setTimeout> | null
+  /** 「外部の読み込み先」 refused since the last flush (`blockedLoadOf`). */
+  blocked: ReturnType<typeof createBlockedCollector>
+  /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
+  onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -251,6 +257,11 @@ export function createBrowserWindowShell(options: {
   const flush = (state: SessionState) => {
     if (state.flushTimer) { clearTimeout(state.flushTimer); state.flushTimer = null }
     for (const line of state.tally.drain()) log.warn(`[browser] ${line}`)
+    // What the window refused that the admin could add, told with the log's rhythm (never per request).
+    const found = state.blocked.drain()
+    if (found.length > 0) {
+      try { state.onBlocked?.(found) } catch { /* the controller's report never breaks the window */ }
+    }
   }
   const refuse = (state: SessionState, host: string, reason: string) => {
     state.tally.add(host, reason)
@@ -274,20 +285,29 @@ export function createBrowserWindowShell(options: {
     const ses = session.fromPartition(partition)
     let state = states.get(partition)
     if (state) return { ses, state }
-    const created: SessionState = { site: null, mode: 'human', aiGateReady: false, helpers: [], contentsId: null, tally: createRefusalTally(), flushTimer: null }
+    const created: SessionState = {
+      site: null, mode: 'human', aiGateReady: false, helpers: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
+      blocked: createBlockedCollector(), onBlocked: null,
+    }
     states.set(partition, created)
     state = created
     // The one request hook of this session. With no window (site null) it refuses everything:
     // a service worker left running must not reach anywhere.
     ses.webRequest.onBeforeRequest((details, callback) => {
-      const decision = decideWindowRequest(created, {
+      const request = {
         url: details.url, method: details.method, resourceType: details.resourceType,
         fromWindow: details.webContentsId !== undefined && details.webContentsId === created.contentsId,
         // Only `ai` mode asks it (another frame's request is not the gate's to see then).
         pageFrame: created.mode === 'ai' ? fromPageFrame(created, details.webContents, details.frame) : true,
         body: uploadBody(details.uploadData),
-      })
-      if (!decision.allow) refuse(created, hostForLog(details.url), decision.reason)
+      }
+      const decision = decideWindowRequest(created, request)
+      if (!decision.allow) {
+        // Collected only: the request is refused all the same (nothing is ever allowed from here).
+        const found = blockedLoadOf(decision, request)
+        if (found) created.blocked.add(found)
+        refuse(created, hostForLog(details.url), decision.reason)
+      }
       callback({ cancel: !decision.allow })
     })
     // The one response header hook: no reporting endpoints, no DNS prefetch of a page's links.
@@ -767,6 +787,8 @@ export function createBrowserWindowShell(options: {
       const { ses, state } = guarded(spec.partition)
       state.site = spec.site
       state.helpers = helpersOf(spec.site)
+      state.blocked.drain()
+      state.onBlocked = spec.onBlocked ?? null
       state.mode = 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
@@ -906,6 +928,7 @@ export function createBrowserWindowShell(options: {
         pageDebugger.windowClosed()
         revoke()
         flush(state)
+        state.onBlocked = null
         spec.onClosed()
       })
       // Nothing loads before the session's connections are routed: the site's hosts or the refusing proxy.
@@ -1007,7 +1030,8 @@ export function createBrowserWindowShell(options: {
             onPageWrite: () => { pageWrites++ },
             // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
             ...(work ? {
-              hold: { hooks: work, send: sendHeld },
+              // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
+              hold: { hooks: work, send: workWindowSend(work, sendHeld) },
               decideRead: read => { try { const u = new URL(read.url); return !work.neverRead(`${u.pathname}${u.search}`) } catch { return false } },
             } : {}),
           })
@@ -1051,6 +1075,11 @@ export function createBrowserWindowShell(options: {
           browsing = false
           if (!contents.isDestroyed()) contents.setBackgroundThrottling(true)
           if (state.contentsId === contentsId) await setMode('human')
+        },
+        // The account marker's content, digested here (never kept, logged or sent as itself).
+        async accountMarker(meta: string) {
+          const v = await inWorld(browserAccountMarkerScript(meta))
+          return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
         },
         async snapshot() {
           const text = await inWorld(BROWSER_SNAPSHOT_SCRIPT)

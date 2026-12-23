@@ -20,6 +20,9 @@ const JOB = `job.${'1'.repeat(32)}`
 const NEW_TABLES = ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_settings']
 /** Tables later builds add (each its own additive `CREATE TABLE IF NOT EXISTS`): expected beside the job tables. */
 const LATER_TABLES = [
+  // 事前テスト (db/schema/browser-frames.ts `migrateBrowserFrameTrials`): a run under test and its one result.
+  'browser_frame_trials',
+  'browser_frame_trial_results',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
   'compute_confirmations',
   // google-drive.md "Picker and its token": the one-time pick tickets.
@@ -61,6 +64,8 @@ const LATER_TABLES = [
   'agent_browser_history',
   // agent-browser.md "A domain's parts and login helpers" (redesign step ②): each registered domain's 詳しい設定.
   'agent_browser_site_parts',
+  // 「外部の読み込み先」 a registered domain's pages tried to load and a member's window refused, for an admin to decide.
+  'browser_blocked_hosts',
   // agent-browser.md "Plans, executions, permits and locks": plans, executions, reports, target locks, type grants.
   'browser_plans',
   'browser_executions',
@@ -111,6 +116,8 @@ const LATER_TABLES = [
   'browser_frame_presses',
   // 申請の1回の土台 (shared/core/browser-request.ts): one application as one operation.
   'browser_requests',
+  'browser_request_writes',
+  'browser_request_cards',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.
@@ -173,6 +180,10 @@ const LATER_TABLES = [
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
   'sheet_destinations',
   'sheet_copies',
+  // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
+  'ok_waivers',
+  'ok_waiver_uses',
+  'ok_waiver_declines',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

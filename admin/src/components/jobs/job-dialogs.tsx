@@ -1,6 +1,6 @@
 'use client'
 
-// 「定期の仕事」's dialogs (jobs.md "The screens"): the form that makes a version, the approval that shows
+// 「自動の仕事」's dialogs (jobs.md "The screens"): the form that makes a version, the approval that shows
 // exactly the version approved (and whether its responsible person must accept again), and an owner/admin's own
 // 「受け取る」 as the responsible person — a press of its own, never part of the approval. The occurrences are
 // job-occurrences.tsx. The definition is checked by the shared parser before it is sent; the server decides.
