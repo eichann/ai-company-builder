@@ -1156,7 +1156,7 @@ contract.type IpcInvokeChannels.'browserLines:cancelWrite' = 'browserLines:cance
 contract.type IpcInvokeChannels.'browserLines:card' = 'browserLines:card': { args: [companyId: string, planId: string]; result: BrowserInspectionGetResult }
 contract.type IpcInvokeChannels.'browserLines:confirmValue' = 'browserLines:confirmValue': { args: [companyId: string, cardId: string, name: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:confirmWrite' = 'browserLines:confirmWrite': { args: [companyId: string, cardId: string, result: 'done' | 'not_done']; result: BrowserWriteGetResult }
-contract.type IpcInvokeChannels.'browserLines:decide' = 'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned']; result: { ok: true } | { ok: false; message: string } }
+contract.type IpcInvokeChannels.'browserLines:decide' = 'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn']; result: { ok: true } | { ok: false; message: string; waiting?: true } }
 contract.type IpcInvokeChannels.'browserLines:pressWrite' = 'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:runWrite' = 'browserLines:runWrite': { args: [companyId: string, cardId: string, contentHash: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:waiting' = 'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
@@ -2125,7 +2125,7 @@ preload createTask : (companyId: string, input: TaskCreateInput) => Promise<Task
 preload createWork -> invoke works:create($0, $1)
 preload createWork : (companyId: string, input: unknown) => Promise<WorkCreateResult>
 preload decideBrowserStop -> invoke browserLines:decide($0, $1, $2)
-preload decideBrowserStop : (companyId: string, cardId: string, choice: "stop" | "proceed" | "login" | "returned") => Promise<{ ok: true; } | { ok: false; message: string; }>
+preload decideBrowserStop : (companyId: string, cardId: string, choice: "stop" | "proceed" | "login" | "returned" | "signedIn") => Promise<{ ok: true; } | { ok: false; message: string; waiting?: true | undefined; }>
 preload decideDriveOverwrite -> invoke google:decideDriveOverwrite($0, $1, $2, $3)
 preload decideDriveOverwrite : (companyId: string, confirmationId: string, action: "confirm" | "decline", trust?: boolean | undefined) => Promise<DriveOverwriteDecisionResult>
 preload declineMinutesBundle -> invoke minutes:noBundle($0, $1)

@@ -1271,6 +1271,7 @@ registerCompanySkillIpc(ipc, { companySkill, showsConsultation: (event, companyI
 // window and sends it from the card; the recording is the one Settings shows (one per member and company).
 const showExample = createShowExample({
   readiness: (companyId, host) => browserDevice.readinessAnswer(companyId, host),
+  askAdmins: (companyId, host) => browserDevice.askAdmins(companyId, host),
   sites: companyId => browser.sites(companyId).sites.map(s => s.host), recordings: browserRecordings,
   newId: () => randomUUID(), now: () => new Date().toISOString(),
 })

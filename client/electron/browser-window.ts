@@ -1388,6 +1388,8 @@ export function createBrowserWindowShell(options: {
           undo()
           return no('failed')
         },
+        // Where the window is now, whoever holds it (a login card's check that the person left the sign-in page: D-2).
+        address: () => (closed() || contents.isDestroyed() ? null : contents.getURL() || null),
         // After a write run's held writes were answered (the page goes on with the site's answer): the same settle.
         async settled(signal) {
           if (!browseReady() || signal.aborted) return

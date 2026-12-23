@@ -44,6 +44,7 @@ import type { BrowserWriteSteps } from '../shared/browser-runner'
 import type { BrowserWriteView } from '../shared/browser-line-writes'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { BROWSER_STOP_WORDS } from '../shared/browser-operator-trail'
 import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
 import type { AttachedFile } from '../shared/browser-attach'
 
@@ -568,6 +569,8 @@ interface WorkWorld {
   typed: string[]
   /** The window's attach answers this (after telling the run, as when the page moved its fields meanwhile). */
   attachFails?: 'moved' | 'failed'
+  /** Where the site's window is now (absent: the window cannot tell). */
+  address?: string
 }
 
 const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
@@ -645,6 +648,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     } : {}),
     pageClean: () => true,
     closed: () => false,
+    address: () => w.address ?? null,
   }
   const api = {
     async runStart(_c: string, body: { host: string; write?: true; frameRunId?: string }) { w.calls.push(`runStart ${body.write ? 'write' : ''} ${body.frameRunId ?? ''}`.trim()); return w.runStart(body) },
@@ -2007,6 +2011,37 @@ test('a login stop of a run that wrote nothing goes on once the member came back
   assert.equal(material.person.decided, undefined)
   assert.deepEqual((world.w.promises.at(-1) as { decisions: string[] }).decisions, [])
   assert.equal((await again()).words, W.badDecision)
+})
+
+test('coming back while the site\'s window still shows the sign-in page it stopped on keeps the card waiting; once it left, the return counts (D-2)', async () => {
+  const world = workWorld({ now: () => 1_000_000, promise: true, answers: [STOP_LOGIN] })
+  await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  // The same page (its query changes on each visit): not done yet, and asked again at the next return.
+  world.w.address = `https://${HOST}/coupons/new?next=%2Fhome`
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned'), { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet })
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned'), { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet })
+  world.w.address = `https://${HOST}/home`
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned'), { ok: true })
+})
+
+test('［ログインが済んだので続ける］ goes on whatever the window\'s address says, only while the card waits; not signed in after all, the next run meets the sign-in page and stops again before anything (owner 12-23)', async () => {
+  // The window stays on the sign-in page whatever happens (a site that keeps its address, or the person did not sign in).
+  const world = workWorld({ now: () => 1_000_000, promise: true, answers: [PLAN, CLICK_SAVE, DONE], signInFrom: 1 })
+  world.w.address = `https://${HOST}/coupons/new`
+  const first = await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  assert.ok(first.includes(W.loginFooter), first)
+  // Not before the card waits (its ［開いてログインする］ was not pressed).
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'signedIn')?.ok, false)
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned'), { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet })
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'signedIn'), { ok: true })
+  // Once only.
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'signedIn')?.ok, false)
+  const again = await world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'タグを作って', skill: 'coupons', items: [], decision: PREVIEW_CARD, signal: new AbortController().signal, onCard: () => {} })
+  assert.ok(again.words.includes(W.loginFooter), again.words)
+  assert.deepEqual(world.w.site.requests, [], 'nothing reached the site')
+  assert.equal(world.w.calls.some(c => c.startsWith('framePermit') || c.startsWith('step')), false, world.w.calls.join('\n'))
 })
 
 test('a login card waits for the member ten minutes after the press; past that, coming back sends nothing', async () => {

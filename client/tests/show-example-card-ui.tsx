@@ -19,6 +19,7 @@ const HOST = 'shop.example.test'
 const card: ShowExampleCardRef = {
   id: '1', companyId: 'co-preview', conversationId: 'conv-preview', host: HOST, test: 'none',
   lines: [{ who: 'admin', words: 'このサイトを AI に変えてもらう許可（変えてよい）が、まだありません。管理者に付けてもらってください。' }],
+  asked: '管理者にお願いしました。使えるようになったら、もう一度頼んでください。',
   at: '2026-12-23T01:00:00.000Z',
 }
 const review = (ids: number[]): BrowserRecordingView => ({

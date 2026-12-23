@@ -353,6 +353,11 @@ export interface BrowserBrowseSurface {
    * with a name; `failed`: not done. Optional: a surface without it attaches nothing.
    */
   attach?(ref: number, standIn: string, signal: AbortSignal, hold: (field: string) => () => void): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
+  /**
+   * The address the window shows now, in any mode (the person's own sign-in too), or null when it has none: only where it
+   * is (a login card waits until the window has left the sign-in page it stopped on; D-2). Never the page's content.
+   */
+  address?(): string | null
   /** The page settles again (the same rule as after an action: a moment, then until it stops loading, ≤ `settleMs`). */
   settled?(signal: AbortSignal): Promise<void>
   /**

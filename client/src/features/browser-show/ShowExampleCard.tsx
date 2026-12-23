@@ -66,6 +66,7 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
           <ul className="text-small text-text">
             {card.lines.map(l => <li key={l.words}>{`${WHO[l.who]}：${l.words}`}</li>)}
           </ul>
+          {card.asked && <p className={`mt-1 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.ok}`}>{card.asked}</p>}
         </div>
       )}
       {ended && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${ended === 'sent' ? STATE_BOX.ok : STATE_BOX.plain}`}>{ended === 'sent' ? W.sentAi : W.dropped}</div>}

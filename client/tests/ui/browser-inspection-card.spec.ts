@@ -169,6 +169,29 @@ test('a stop without a question: its fixed words first, only the next step\'s bu
   expectNoPageErrors(state)
 })
 
+// D-2 (owner 12-23): coming back while the site's window is still on its sign-in page keeps the card waiting with one line
+// and offers ［ログインが済んだので続ける］ (a site may keep its address after sign-in); that press sends the continuation once.
+test('a login card the member came back to too early: the line says the window is still on the sign-in page, and ［ログインが済んだので続ける］ goes on', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume', still: '1' }))
+  const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
+  const goOn = card.getByRole('button', { name: 'ログインが済んだので続ける' })
+  await expect(goOn).toHaveCount(0)
+  await card.getByRole('button', { name: '開いてログインする' }).click()
+  await expect.poll(() => calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} login`, 'openBrowserSite shop.example.test'])
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(card.getByText('サイトの窓は、まだログインの画面のままです。ログインを済ませてから、ACB の画面に戻ってください。')).toBeVisible()
+  await expect(goOn).toBeVisible()
+  expect(await said(page)).toEqual([])
+  await card.screenshot({ path: test.info().outputPath(`login-still-${process.env.THEME ?? 'light'}.png`) })
+  await goOn.click()
+  await expect(card.getByRole('status').filter({ hasText: '続きから再開しています。' })).toBeVisible()
+  await expect(goOn).toHaveCount(0)
+  expect(await said(page)).toEqual(['shop.example.test のログインの画面から ACB に戻りました。さっきの頼みを、続きから進めてください。'])
+  const id = `bo_${'5d'.repeat(16)}`
+  expect(await calls(page)).toEqual([`decideBrowserStop ${id} login`, 'openBrowserSite shop.example.test', `decideBrowserStop ${id} returned`, `decideBrowserStop ${id} signedIn`])
+  expectNoPageErrors(state)
+})
+
 // ログインで止まったら続きから (design memo 12-23, choice A): ［開いてログインする］, then coming back to ACB sends the fixed
 // plain words (the site's name, no card id or tool word) once — the member's own act; nothing before they left and came back.
 test('a login stop of a run that wrote nothing: ［開いてログインする］, and coming back to ACB sends the continuation once', async ({ page }) => {

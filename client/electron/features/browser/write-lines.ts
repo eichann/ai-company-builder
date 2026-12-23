@@ -114,7 +114,7 @@ export interface BrowserWriteLinesDeps {
    * kept by the work wiring for the request that continues it. The same window rule as every card (its consultation's).
    */
   stopCards?: {
-    decide(companyId: string, cardId: string, choice: unknown): { ok: true } | { ok: false; message: string } | null
+    decide(companyId: string, cardId: string, choice: unknown): { ok: true } | { ok: false; message: string; waiting?: true } | null
     placeOf(companyId: string, cardId: string): { conversationId: string | null } | null
   }
 }
@@ -474,7 +474,7 @@ export function wireBrowserWriteLines<E extends IpcInvokeEvent>(ipc: IpcRegistra
 
   // ［そのまま進める］［やめる］ on a stopped card that asks to decide (a `bo_` or `bf_` card): its fixed answer, from a window
   // showing its consultation. Nothing reaches the site or an AI here; the member's message then says which card it was.
-  ipc.handle('browserLines:decide', async (event, companyId, cardId, choice): Promise<{ ok: true } | { ok: false; message: string }> => {
+  ipc.handle('browserLines:decide', async (event, companyId, cardId, choice): Promise<{ ok: true } | { ok: false; message: string; waiting?: true }> => {
     if (typeof companyId !== 'string' || !BROWSER_COMPANY_ID_RE.test(companyId) || typeof cardId !== 'string' || !STOP_CARD_RE.test(cardId) || !deps.stopCards) return { ok: false, message: MESSAGES.badInput }
     const place = deps.stopCards.placeOf(companyId, cardId)
     if (!place) return { ok: false, message: CW.gone }

@@ -67,7 +67,7 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions 
  * AI asks again. The sign is the member's own act: a page cannot move ACB's window focus, and no cookie or load of the page
  * counts (Codex review 2, 5). Only the first `returned` main answers ok sends anything (another window, a late focus: none).
  */
-function decideLogin(companyId: string, cardId: string, choice: 'login' | 'returned', decisions?: BrowserStopDecisions) {
+function decideLogin(companyId: string, cardId: string, choice: 'login' | 'returned' | 'signedIn', decisions?: BrowserStopDecisions) {
   return (decisions ? decideBrowserStop(companyId, cardId, choice, decisions) : decideBrowserStop(companyId, cardId, choice))
     .catch(() => ({ ok: false as const, message: W.loginGone }))
 }
@@ -78,6 +78,8 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
 }) {
   const [state, setState] = useState<'idle' | 'waiting' | 'sent' | 'gone'>('idle')
   const [gone, setGone] = useState<string | null>(null)
+  // The site's window was still on its sign-in page when the member came back: ［ログインが済んだので続ける］ is offered.
+  const [notYet, setNotYet] = useState(false)
   const goesOn = resume && !!cardId && !!say
   // Came back (ACB's window takes the focus again — it can only after losing it): the member's own act, answered by main once.
   const asked = useRef(false)
@@ -87,10 +89,24 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
     asked.current = true
     void decideLogin(companyId, cardId, 'returned', decisions).then((r) => {
       if (r.ok) { setState('sent'); say(loginResumeMessage(host)); return }
+      // The site's window is still on its sign-in page: the card keeps waiting (the next return is asked again).
+      if ('waiting' in r && r.waiting) { setGone(r.message); setNotYet(true); asked.current = false; return }
       setGone(r.message)
       setState('gone')
     })
   }, { enabled: waiting })
+  // The member says the sign-in is done (a site may keep its address after it): goes on whatever the address says. Not
+  // signed in after all: the next run meets the sign-in page and stops again before anything.
+  const goOn = () => {
+    if (!cardId || !say || asked.current) return
+    asked.current = true
+    void decideLogin(companyId, cardId, 'signedIn', decisions).then((r) => {
+      asked.current = false
+      if (r.ok) { setState('sent'); say(loginResumeMessage(host)); return }
+      setGone(r.message)
+      setState('gone')
+    })
+  }
   // The wait is kept in main before the site's window opens, so coming back is never missed (Codex, independent review).
   const open = () => {
     if (!goesOn || state === 'gone') { void openBrowserSite(companyId, host); return }
@@ -107,7 +123,8 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
         ? <p role="status" className="mt-1 text-small text-text-muted">{W.loginResuming}</p>
         : state === 'gone'
           ? <p role="status" className="mt-1 text-small text-text-muted">{gone ?? W.loginGone}</p>
-          : <p className="mt-1 text-small text-text-muted">{goesOn ? W.loginNote : W.loginAskAgain}</p>}
+          : <p className="mt-1 text-small text-text-muted">{gone ?? (goesOn ? W.loginNote : W.loginAskAgain)}</p>}
+      {waiting && notYet && <Button size="sm" variant="primary" className="mt-1" onClick={goOn}>{W.loginDoneGoOn}</Button>}
       {shot}
     </div>
   )

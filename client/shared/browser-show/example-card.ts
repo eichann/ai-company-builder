@@ -29,6 +29,8 @@ export interface ShowExampleCardRef {
   test: ShowExampleTest
   /** What the server said is still missing (at most 4), when the card was made. */
   lines: ShowExampleLine[]
+  /** The admins were asked for the missing part before the card was drawn: the server's sentence (step 3). */
+  asked?: string
   at: string
 }
 
@@ -52,7 +54,7 @@ export function readShowExampleCard(data: unknown): ShowExampleCardRef | undefin
   }
   return {
     id: d.id, companyId: d.companyId, conversationId: typeof d.conversationId === 'string' && d.conversationId.length <= 200 ? d.conversationId : null,
-    host: d.host, test: d.test, lines, at: d.at,
+    host: d.host, test: d.test, lines, ...(str(d.asked, 300) ? { asked: d.asked } : {}), at: d.at,
   }
 }
 

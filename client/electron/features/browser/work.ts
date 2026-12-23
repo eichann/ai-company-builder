@@ -238,8 +238,22 @@ interface Decidable {
    * `used` when the new run starts. It never carries a decision: the next run gets no 「そのまま進める」 (Codex review 1).
    */
   login?: 'shown' | 'waiting' | 'returned'
+  /**
+   * A login card: the sign-in page the run stopped on (its origin and path only). Coming back to ACB counts as `returned`
+   * only once the site's window has left it (owner 12-23, D-2): still there, the card keeps waiting.
+   */
+  signInAt?: string
   /** When the card was kept (a login card's whole life is bounded by it). */
   shownAt: number
+}
+
+/**
+ * A page's place as a login card compares it: its origin and path (a sign-in page's query changes on each visit). The
+ * snapshot's address is a path of the operated host; the window's is whole (another host: a sign-in provider's page).
+ */
+function signInPlace(address: string | null, host: string): string | null {
+  if (!address) return null
+  try { const u = new URL(address, `https://${host}/`); return u.protocol === 'https:' ? `${u.origin}${u.pathname}` : null } catch { return null }
 }
 
 /** A request's task as a card keeps it: spaces folded (the same request asked again matches). */
@@ -363,10 +377,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
 
   /** Stopped cards that ask the member to decide, and their answers (main's memory, per member; agent-browser.md "The stopped card's answer"). */
   const decidables = new Map<string, Decidable>()
-  const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used' | 'login' | 'shownAt'> & { login?: 'shown' }) => {
+  const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used' | 'login' | 'shownAt' | 'signInAt'> & { login?: 'shown'; signInAt?: string | null }) => {
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
-    decidables.set(k, { ...d, choice: null, at: now(), shownAt: now(), used: false })
+    const { signInAt, ...rest } = d
+    decidables.set(k, { ...rest, ...(signInAt ? { signInAt } : {}), choice: null, at: now(), shownAt: now(), used: false })
     while (decidables.size > KEPT_CARDS) decidables.delete(decidables.keys().next().value as string)
   }
 
@@ -439,7 +454,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     /** Why `current()` said no (the AI stop, the member's stop or the consultation closed, the window, the context). */
     whyNot: () => WorkStopReason
     log: BrowserRunLogStep[]
-  }): Promise<{ kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null } | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }> {
+  }): Promise<{ kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null } | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }> {
     const history: BrowserBrowseHistoryEntry[] = []
     let notes = ''
     // The app's one re-ask after an answer out of its form (fixed words), or null: one per slip, within the run's steps.
@@ -466,7 +481,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
       if (browserPageAsksSignIn(shown)) {
         o.trail.end('stop', null)
-        return { kind: 'answer', answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(o.items.length), question: null }, screen: null }
+        return { kind: 'answer', answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(o.items.length), question: null }, screen: null, signInAt: signInPlace(shown.address, o.host) }
       }
       // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
       // goes with the page (a press by position is measured in its pixels).
@@ -505,8 +520,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const answer = parsed.answer
       if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
         o.trail.end(answer.do, parsed.reason)
-        // The screen this answer was given on: what a stopped card shows the member (memory only).
-        return { kind: 'answer', answer, screen: image }
+        // The screen this answer was given on: what a stopped card shows the member (memory only); a login stop, where.
+        return { kind: 'answer', answer, screen: image, signInAt: answer.do === 'stop' && answer.why === 'need-login' ? signInPlace(page.address, o.host) : null }
       }
       if (answer.do === 'attach') {
         // A file into a file field: the page may send it at once (its own upload), so it waits like a press while a held
@@ -884,7 +899,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const shot = previewed.kind === 'answer' ? stopScreen(previewed.screen) : null
           keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot))
           if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: previewNext.question, trial, task: sameTask(input.task) })
-          if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task) })
+          if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: previewed.kind === 'answer' ? previewed.signInAt : null })
           input.onCard(previewRan.runId)
           asked = previewNext?.kind === 'decide' || (previewNext?.kind === 'login' && previewNext.resume === true)
         }
@@ -1214,7 +1229,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       e.next = workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
       if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: e.next.question, trial, task: sameTask(input.task) })
-      if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task) })
+      if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: worked.kind === 'answer' ? worked.signInAt : null })
       // The screen it stopped on goes beside what the card asks (memory only, this member's card).
       e.screen = e.next && worked.kind === 'answer' ? stopScreen(worked.screen) : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
@@ -1303,7 +1318,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     /** Set to the operator run's id once the server gave it (a stopped preview's card is named by it). */
     ran?: { runId: string | null }
   }): Promise<
-    | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null }
+    | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null }
     | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }
     | { kind: 'refused'; words: string; why: WorkStopReason }
   > {
@@ -1589,7 +1604,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
      * ACB's window): `returned` is answered ok **once**, within the wait, and only that answer lets the renderer send the
      * continuation — a second window, a second focus or a late one gets the gone words (Codex review 7).
      */
-    decide(companyId: string, cardId: string, choice: unknown): { ok: true } | { ok: false; message: string } | null {
+    decide(companyId: string, cardId: string, choice: unknown): { ok: true } | { ok: false; message: string; waiting?: true } | null {
       const userId = deps.userId()
       if (!userId) return null
       const d = decidables.get(key(userId, companyId, cardId))
@@ -1603,7 +1618,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           d.at = now()
           return { ok: true }
         }
-        if (choice === 'returned' && d.login === 'waiting' && now() - d.at <= LOGIN_WAIT_MS) {
+        if ((choice === 'returned' || choice === 'signedIn') && d.login === 'waiting' && now() - d.at <= LOGIN_WAIT_MS) {
+          // Still on the sign-in page it stopped on (the window's address only: origin and path): not done yet — the card
+          // keeps waiting, the next return is asked again. A window that is gone or cannot tell: the person's return counts.
+          // ［ログインが済んだので続ける］ (`signedIn`, the person's own press on the card) goes on whatever the address says
+          // (a site may keep its address after sign-in): not signed in after all, the operator meets the sign-in page and
+          // stops again before anything (owner 12-23).
+          const at = choice === 'returned' && d.signInAt ? signInPlace(deps.window(companyId, d.host)?.address?.() ?? null, d.host) : null
+          if (at !== null && at === d.signInAt) return { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet }
           d.login = 'returned'
           d.at = now()
           return { ok: true }
