@@ -11,6 +11,7 @@ import { normalizePermissionMode } from '../../../shared/permission-mode'
 import type { ChatServerConfig } from '../../chat-server'
 import type { ChatHistoryStore } from '../../chat-history-store'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
+import type { AppCardPart, AppCardSink } from '../../../shared/app-card'
 import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
 import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
@@ -100,6 +101,11 @@ export interface ChatServerConfigDeps {
   agentPolicy: AgentPolicyStore
   /** The emergency stop (services/agent-stop.ts); absent = nothing is stopped. */
   agentStop?: Pick<AgentStop, 'prepareTurn' | 'oneShotAiAllowed'>
+  /**
+   * Before a turn decides its tools: this PC's registration asked again when it may have become usable
+   * (features/browser/ai-switch.ts `createFreshBeforeTurn`), so the browser tools reach the next turn without a restart.
+   */
+  browserFreshBeforeTurn?: (companyId: string) => Promise<void>
   /** The server's URL (its host is always reachable from the sandbox). */
   serverUrl: () => string
   /** The key broker's tokens (services/broker-token-store.ts). */
@@ -165,6 +171,8 @@ export interface ChatServerConfigDeps {
   paragraphRewrites?: RecordToolProviderDeps['paragraphRewrites']
   /** The records tool created a record in a consultation (its success, by id): とまり's 「作ったもの」 (owner 2026-12-17 B). */
   recordMade?: (companyId: string, conversationId: string, recordId: unknown) => void
+  /** A card the record tools put into a consultation's reply (a business plugin's run opens a confirm for a mail draft: plugin-steps/runs.ts). */
+  cardShown?: (conversationId: string, part: AppCardPart) => void
   /** Keep a `.personal` file's current version before the AI changes it (features/backups/ai-write-keeper.ts); false: not kept. */
   aiWriteKeeper?: { keep(root: string, file: string): Promise<boolean>; written(file: string): void }
 }
@@ -287,7 +295,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         instructions: companyFilesInstructions(notDownloaded),
       }
     },
-    createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, companyRoot, department, largeContext, jobProposals, ownWords, memberMessageId, onAppCard, onConsultationRead }, signal) => {
+    createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, companyRoot, department, largeContext, jobProposals, ownWords, memberMessageId, onAppCard: toReply, onConsultationRead }, signal) => {
+      // Every card goes to the reply as before; main hears of it too (after: a failure there never loses the card).
+      const onAppCard: AppCardSink | undefined = toReply && deps.cardShown
+        ? part => { toReply(part); try { deps.cardShown?.(conversationId, part) } catch { /* a run's confirm never stops the reply */ } }
+        : toReply
       // A turn that may only read (とまり's summing up): a read token, so nothing is written through it whatever is asked.
       const readOnly = narrowedReadOnly(deps.narrowing, conversationId, memberMessageId)
       const opened = await deps.records.openTurnFor(companyId, { conversationId, agent, scope: actions && !readOnly ? 'act' : 'read', ...(requireRun ? { requireRun } : {}), ...(memberTurn && actions && !readOnly ? { memberTurn } : {}), ...(renewExpired ? { renewExpired } : {}) })
@@ -357,7 +369,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       deps.toolApprovals.cancel(appSessionId)
       deps.cancelChoicePrompts(appSessionId)
     },
-    prepareAgentStop: deps.agentStop ? companyId => deps.agentStop!.prepareTurn(companyId) : undefined,
+    // The stop's refresh and this PC's registration are asked side by side, both before the turn decides its tools.
+    prepareAgentStop: deps.agentStop || deps.browserFreshBeforeTurn ? async companyId => {
+      const [stop] = await Promise.all([deps.agentStop?.prepareTurn(companyId), deps.browserFreshBeforeTurn?.(companyId).catch(() => undefined)])
+      return stop ?? { toolStopped: () => null }
+    } : undefined,
     oneShotAiAllowed: deps.agentStop ? () => deps.agentStop!.oneShotAiAllowed() : undefined,
     onToolEvent: event => deps.agentEvents.record(event),
     toolEventPaths: () => deps.agentEvents.paths(),

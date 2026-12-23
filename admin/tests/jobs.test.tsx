@@ -15,14 +15,17 @@ import type { JobView } from '@/lib/api'
 import { ApiError } from '@/lib/api'
 import { JOB_REFUSED_GENERAL, describeJobError } from '@/lib/errors'
 import {
-  DELIVERY_PLACE_CHOICES, JOB_FORM_CANNOT_EDIT, JOB_VERSION_HIDDEN, jobEditForm, definitionFromForm, editableDefinition, emptyJobForm, formFromDefinition, hiddenVersion, jobProblemText, needsNewerScreen,
+  DELIVERY_PLACE_CHOICES, JOB_FORM_CANNOT_EDIT, adminJobToDo, JOB_VERSION_HIDDEN, jobEditForm, definitionFromForm, editableDefinition, emptyJobForm, formFromDefinition, hiddenVersion, jobProblemText, needsNewerScreen,
   setComboOf, setWatchTriggerText, setWatchOverlaps, switchJobForm,
 } from '@/lib/jobs'
-import { JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_SET_WATCH_OPENED, jobConsentCanonical, type JobDefinition, type JobSetTrigger } from '../../shared/core/jobs'
+import { JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_SET_WATCH_OPENED, JOB_SYSTEM_PAUSE_REASONS, jobConsentCanonical, type JobDefinition, type JobSetTrigger } from '../../shared/core/jobs'
 import { SET_WATCH_SEEN_NOTE, jobSetTriggerText, setWatchConditionLines } from '../../shared/core/job-words'
 import { base, companyRoutes, renderInCompany } from './company-harness'
 import { company, managerCapabilities, ok } from './fixtures'
 import { mockApi } from './mock-api'
+
+/** The 「今あなたがすること」 row about the job named `name` (the jobs list's own row is named by the bare name). */
+const toDo = (name: string) => screen.findByRole('listitem', { name: new RegExp(`「${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}」`) })
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -177,6 +180,58 @@ describe('the form', () => {
   })
 })
 
+// 「今あなたがすること」 (design memo 12-23 §3-1, PR 10): only what the reader can move, each with its one press; waiting on
+// someone else is the row's line, never a to-do; nothing to do is said as such.
+describe('今あなたがすること', () => {
+  const j = (id: string, over: Record<string, unknown> = {}) => jobView({ id, name: id, ...over }) as unknown as JobView
+
+  it('lists what stopped first, then approvals (a member\'s proposal and a version the dialog must judge too), then one\'s own 受け取る — and nothing that waits on someone else or is retired', () => {
+    const items = adminJobToDo([
+      j('mine', { approvedVersion: 1, waiting: 'NOT_ACCEPTED', you: { named: true, controls: true, mustAccept: true } }),
+      j('new', { approvedVersion: null, state: 'draft', waiting: 'NOT_APPROVED' }),
+      j('proposed', { approvedVersion: null, state: 'draft', waiting: 'NOT_APPROVED', proposal: { id: 'p', proposerId: 'u_member', submittedVersion: 1, state: 'submitted', returnReason: null } }),
+      j('left', { state: 'paused', pausedReason: 'OWNER_LEFT', waiting: 'PAUSED' }),
+      j('paused-by-admin', { state: 'paused', pausedReason: 'ADMIN', waiting: 'PAUSED' }),
+      j('theirs', { approvedVersion: 1, waiting: 'NOT_ACCEPTED', you: { named: false, controls: false, mustAccept: false } }),
+      j('gone', { state: 'retired', approvedVersion: null }),
+      j('unreadable', { approvedVersion: null, state: 'draft', needsUpdate: true }),
+      j('chain', { chainStopped: { why: '見張っていたやることが消えました' } }),
+      j('mine-in-app', { approvedVersion: 1, waiting: 'NOT_ACCEPTED', you: { named: true, controls: true, mustAccept: true }, deliverTo: { connector: 'google', kind: 'drive_folder', label: 'x', chosen: false, usable: false, name: null, expiresAt: null } }),
+    ], true, JOB_SYSTEM_PAUSE_REASONS)
+    expect(items.map((i) => ('job' in i ? `${i.kind}:${i.job.id}` : i.kind))).toEqual([
+      'company-stopped', 'server-stopped:left', 'chain-stopped:chain', 'approve:new', 'approve:proposed', 'approve:unreadable', 'accept:mine', 'accept-in-app:mine-in-app',
+    ])
+  })
+
+  it('a job that runs and waits on nobody: nothing to do, said in one calm line; the row has no 承認する of its own', async () => {
+    mockApi({ ...companyRoutes(), [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [jobView()] }) } })
+    renderInCompany(<JobsRoute />)
+    const card = await screen.findByLabelText('今あなたがすること')
+    expect(card).toHaveTextContent('いま対応が必要なことはありません。')
+    expect(within(await screen.findByRole('listitem', { name: '週の報告' })).queryByRole('button', { name: '承認する' })).toBeNull()
+  })
+
+  it('a job waiting for another person\'s 受け取る: their name on the row, nothing for the reader to press', async () => {
+    mockApi({ ...companyRoutes(), [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [jobView({ waiting: 'NOT_ACCEPTED', accepted: false, approved: { responsibleUserId: 'u_member', name: '週の報告' } })] }) } })
+    renderInCompany(<JobsRoute />)
+    expect(await screen.findByLabelText('今あなたがすること')).toHaveTextContent('いま対応が必要なことはありません。')
+    expect(await screen.findByRole('listitem', { name: '週の報告' })).toHaveTextContent('田中 太郎さんが受け取ると動きます')
+  })
+
+  it('the company\'s stop is the first thing to do, and its press lets the jobs run again', async () => {
+    const { calls } = mockApi({
+      ...companyRoutes(),
+      [`GET ${base}/jobs`]: { body: ok({ stopped: true, canManage: true, jobs: [jobView({ waiting: 'COMPANY_STOPPED' })] }) },
+      [`PUT ${base}/jobs-stop`]: { body: ok({ stopped: false }) },
+    })
+    renderInCompany(<JobsRoute />)
+    const item = await screen.findByRole('listitem', { name: /すべて止めています/ })
+    expect(screen.queryByRole('button', { name: 'すべて止める' })).toBeNull()
+    await userEvent.click(within(item).getByRole('button', { name: '動かせるようにする' }))
+    await waitFor(() => expect(calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.url.replace(base, ''), c.body])).toEqual([['PUT', '/jobs-stop', { stopped: false }]]))
+  })
+})
+
 describe('the page', () => {
   it('creates a job: the definition the form made is what is sent', async () => {
     const { calls } = mockApi({
@@ -210,7 +265,7 @@ describe('the page', () => {
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '週の報告' })
     expect(within(row).getByText(/新しい版（第2版）が承認待ちです/)).toBeInTheDocument()
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(row.getAttribute('aria-label')!)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('毎週月曜 09:00')).toBeInTheDocument()
     expect(within(dialog).getByRole('note')).toHaveTextContent('田中 太郎さんが内容を確かめて「受け取る」を押すまで動きません')
@@ -236,7 +291,7 @@ describe('the page', () => {
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '週の報告' })
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(row.getAttribute('aria-label')!)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     const lines = await within(dialog).findByLabelText('クラウドで動かす')
     for (const head of ['動く場所：', 'だれの契約で：', '使える量が尽きたとき：', '読むもの：', '時間の決まり：', '止め方：']) {
@@ -258,17 +313,17 @@ describe('the page', () => {
       [`POST ${base}/me/jobs/${JOB_ID}/accept`]: { body: ok({ ...approvedMine, accepted: true, waiting: null, you: { named: true, controls: true, mustAccept: false } }) },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(within(await screen.findByRole('listitem', { name: '週の報告' })).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo('週の報告')).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByRole('note')).toHaveTextContent('あなたの権限で動かすことへの同意（「受け取る」）は、承認とは別に押します')
     await userEvent.click(within(dialog).getByRole('button', { name: '承認する' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     // The approval only: nothing is accepted with the same press.
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(base, ''))).toEqual([`/jobs/${JOB_ID}/approve`])
-    // The list says it waits for their own 受け取る and offers it as its own button.
-    const row = await screen.findByRole('listitem', { name: '週の報告' })
-    expect(within(row).getByRole('status')).toHaveTextContent('「責任者として受け取る」を押すまで動きません')
-    await userEvent.click(within(row).getByRole('button', { name: '責任者として受け取る' }))
+    // 「今あなたがすること」 says it waits for their own 受け取る and offers it as its own button.
+    const own = await screen.findByRole('listitem', { name: /内容を確かめて受け取ると動きます/ })
+    expect(own).toHaveTextContent('「週の報告」はあなたが責任者です')
+    await userEvent.click(within(own).getByRole('button', { name: '責任者として受け取る' }))
     const accepting = await screen.findByRole('dialog')
     expect(within(accepting).getByText('責任者として、この仕事をあなたの権限で動かすことに同意します。承認とは別の操作です。')).toBeInTheDocument()
     expect(await within(accepting).findByRole('note')).toHaveTextContent('あなたの名前と権限で動きます')
@@ -280,7 +335,7 @@ describe('the page', () => {
     // Said to the server as a press of its own (it refuses the approver's acceptance without it).
     expect(calls.find((c) => c.url.includes('/accept'))!.headers['X-ACB-Job-Accept']).toBe('separate')
     expect(calls.find((c) => c.url.endsWith('/approve'))!.headers['X-ACB-Job-Accept']).toBeUndefined()
-    await waitFor(() => expect(within(screen.getByRole('listitem', { name: '週の報告' })).queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument())
   })
 
   it('one\'s own job that puts into a place outside: approved only — the place is chosen in one\'s app when accepting', async () => {
@@ -306,17 +361,17 @@ describe('the page', () => {
       },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(within(await screen.findByRole('listitem', { name: '週の報告' })).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo('週の報告')).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByRole('note')).toHaveTextContent('アプリの「設定」→「仕事」→「自分の自動の仕事」で選んで受け取って')
     expect(dialog).toHaveTextContent('Google Drive のフォルダ')
     await userEvent.click(within(dialog).getByRole('button', { name: '承認する' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(base, ''))).toEqual([`/jobs/${JOB_ID}/approve`]))
     expect(calls.some((c) => c.url.includes('/me/jobs/'))).toBe(false)
-    // Accepted in the app (where the place is chosen): the list says so and offers no 受け取る here.
-    const row = await screen.findByRole('listitem', { name: '週の報告' })
-    await waitFor(() => expect(within(row).getByRole('status')).toHaveTextContent('アプリの「設定」→「仕事」→「自分の自動の仕事」で置き先を選んで受け取るまで動きません'))
-    expect(within(row).queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
+    // Accepted in the app (where the place is chosen): 「今あなたがすること」 says so and offers no 受け取る here.
+    const own = await screen.findByRole('listitem', { name: /置き先を選んで受け取ると動きます/ })
+    expect(own).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で置き先を選んで受け取ると動きます')
+    expect(screen.queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
   })
 
   it('back to the accepted consent (v1 A accepted, v2 B not accepted, v3 A): the server\'s answer decides — no new acceptance asked', async () => {
@@ -329,7 +384,7 @@ describe('the page', () => {
       [`POST ${base}/jobs/${JOB_ID}/approve`]: { body: ok({ ...pending, approvedVersion: 3, accepted: true, waiting: null }) },
     })
     renderInCompany(<JobsRoute />)
-    await userEvent.click(within(await screen.findByRole('listitem', { name: '週の報告' })).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo('週の報告')).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByRole('note')).toHaveTextContent('すでに受け取っています')
     await userEvent.click(within(dialog).getByRole('button', { name: '承認する' }))
@@ -513,7 +568,7 @@ describe('a definition of a shape this console does not read', () => {
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '週の報告' })
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(row.getAttribute('aria-label')!)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('この画面では編集できません。画面を新しくしてください')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: '承認する' })).toBeDisabled()
@@ -665,7 +720,7 @@ describe('an event job', () => {
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '週の報告' })
     expect(row).toHaveTextContent('見張っているやること（責任者が担当）が「完了」になったとき')
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(row.getAttribute('aria-label')!)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(/「AI の番」が変えたとき/)).toBeInTheDocument()
     expect(dialog).toHaveTextContent('上限：1日 2回まで（超えた出来事は動かさず、責任者に知らせます）')
@@ -794,8 +849,8 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '週の報告' })
-    expect(row).toHaveTextContent('次の回：承認すると決まります')
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    expect(row).toHaveTextContent('次は 承認すると決まります')
+    await userEvent.click(within(await toDo(row.getAttribute('aria-label')!)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(/見張っているやることが今もその状態で、担当が責任者のままのときだけ、AI が動きます/)).toBeInTheDocument()
     expect(dialog).toHaveTextContent('ファイルがもうつながっていれば、AI は動きません')
@@ -813,7 +868,7 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '週の報告' })
-    expect(row).toHaveTextContent('次の回：見張っているやることが、きっかけの状態になったとき')
+    expect(row).toHaveTextContent('次は 見張っているやることが、きっかけの状態になったとき')
   })
 
   it('a version hidden from this viewer (a やること they cannot read): said as such — no words, no form over it, no approval', async () => {
@@ -836,7 +891,7 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
     expect(within(dialog).queryByRole('button', { name: '保存' })).toBeNull()
     await userEvent.click(within(dialog).getByRole('button', { name: /close|閉じる/i }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(row.getAttribute('aria-label')!)).getByRole('button', { name: '承認する' }))
     dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(JOB_VERSION_HIDDEN)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: '承認する' })).toBeDisabled()
@@ -917,7 +972,7 @@ describe('an event run by the responsible person’s PC AI (schema 3)', () => {
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '週の報告' })
-    expect(row).toHaveTextContent('次の回：表示できません')
+    expect(row).toHaveTextContent('次は 表示できません')
     const neutral = retryConfirmText(undefined)
     expect(neutral).not.toMatch(/数分のうちに|PC/)
     expect(neutral).toMatch(/もう一度動かします/)
@@ -1062,7 +1117,7 @@ describe('a set watch — 「これから来る、条件に合うもの全部」
     // The responsible person's trigger, never 「自分が…」 read by the admin as themselves.
     expect(row).toHaveTextContent(`いつ：${setWatchTriggerText(OPENED())}`)
     expect(setWatchTriggerText(OPENED())).toMatch(/^責任者が担当の「議事録を確認する」/)
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(row.getAttribute('aria-label')!)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     // Three lines first (使い心地のメモ #37); the whole consent behind ［くわしく］, unchanged.
     const summary = within(dialog).getByRole('list', { name: '要点' })
@@ -1111,7 +1166,7 @@ describe('a set watch — 「これから来る、条件に合うもの全部」
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '提案書のたたき台' })
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(row.getAttribute('aria-label')!)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     await waitFor(() => expect(within(dialog).getAllByRole('alert')).toHaveLength(2))
     const [person, step] = within(dialog).getAllByRole('alert')
@@ -1140,8 +1195,8 @@ describe('a set watch — 「これから来る、条件に合うもの全部」
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '提案書のたたき台' })
-    expect(row).toHaveTextContent('次の回：条件に合うものが来たとき（回は、その会議に出た人にだけ見えます）')
-    expect(row).toHaveTextContent('前の回：あなたに見える回はまだありません')
+    expect(row).toHaveTextContent('次は 条件に合うものが来たとき（回は、その会議に出た人にだけ見えます）')
+    expect(row).toHaveTextContent('前回 あなたに見える回はまだありません')
     await userEvent.click(within(row).getByRole('button', { name: '回の記録' }))
     expect(await within(row).findByText('あなたに見える回はありません。')).toBeInTheDocument()
     expect(row).toHaveTextContent(SET_WATCH_SEEN_NOTE)

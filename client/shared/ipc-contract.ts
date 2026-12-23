@@ -112,6 +112,7 @@ import type { BrowserWriteGetResult } from './browser-line-writes'
 import type { BrowserWaitingListResult } from './browser-waiting-cards'
 import type { BrowserPcResult } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
+import type { CompanySkillPressResult, CompanySkillState } from './browser-show/company-skill-card'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
 import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
@@ -1179,6 +1180,10 @@ export interface IpcInvokeChannels {
   'browserRecording:send': { args: [companyId: string]; result: BrowserRecordingResult }
   /** ［捨てる］. */
   'browserRecording:discard': { args: [companyId: string]; result: BrowserRecordingResult }
+  /** 「手順ができました」's ［会社で使えるようにする］: the person's press on their own draft at that version (features/browser/show). */
+  'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string]; result: CompanySkillPressResult }
+  /** The card drawn again: its request's state (the member's own requests only). */
+  'browserShow:companySkillState': { args: [companyId: string, draftId: string]; result: CompanySkillState }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */
   'aiTurns:pluginTurns': { args: [companyId: string]; result: QueuedPluginStep[] }
   /** The `start: person` steps at a record's state (its card's buttons). */
@@ -1792,6 +1797,8 @@ export interface ElectronAPI {
   editBrowserRecording: Invoke<'browserRecording:edit'>
   sendBrowserRecording: Invoke<'browserRecording:send'>
   discardBrowserRecording: Invoke<'browserRecording:discard'>
+  makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
+  companySkillState: Invoke<'browserShow:companySkillState'>
   listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
   listPersonSteps: Invoke<'pluginSteps:onRecord'>
   startPersonStep: Invoke<'pluginSteps:start'>

@@ -26,6 +26,7 @@ import { NUDGE_PROPOSAL_CARD } from './nudge-proposals'
 import { HAND_PROPOSAL_CARD } from './hand-proposals'
 import { WORK_PROPOSAL_CARD } from './work-proposals'
 import { PARAGRAPH_PROPOSAL_CARD } from './paragraph-proposals'
+import { COMPANY_SKILL_CARD } from './browser-show/company-skill-card'
 
 export const APP_CARD_KINDS = [
   PLUGIN_OPERATION_CARD,
@@ -46,6 +47,7 @@ export const APP_CARD_KINDS = [
   HAND_PROPOSAL_CARD,
   WORK_PROPOSAL_CARD,
   PARAGRAPH_PROPOSAL_CARD,
+  COMPANY_SKILL_CARD,
 ] as const
 
 type Kind = typeof APP_CARD_KINDS[number]

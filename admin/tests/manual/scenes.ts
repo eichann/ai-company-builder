@@ -495,11 +495,11 @@ export const scenes: Scene[] = [
   },
   {
     id: 'jobs-list',
-    about: '「自動の仕事」: one runs on 山田さん\'s PC, one waits for the owner\'s own 受け取る, one waits for approval.',
+    about: '「自動の仕事」: 「今あなたがすること」 on top (the owner\'s own 受け取る, an approval), then every job — one runs on 山田さん\'s PC, one waits for approval.',
     path: at('/jobs'),
     api: { [`GET ${API}/jobs`]: ok(jobList) },
     viewport: { width: 1280, height: 1700 },
-    crop: { target: `${CARD}:has-text("週報を作る")`, padding: { x: 40, y: 16 } },
+    crop: { target: 'role=main', padding: { x: 0, y: 0 } },
     annotations: [
       { marker: { target: 'role=main >> text="PC で動きます"', label: '1', at: 'right' } },
       { box: 'role=button[name="責任者として受け取る"]' },

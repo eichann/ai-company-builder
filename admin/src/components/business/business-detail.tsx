@@ -13,6 +13,7 @@ import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { ErrorState, ListSkeleton } from '@/components/app/states'
 import { AcknowledgeDialog, ImportReportView, MappingEditor, type AckRequest } from '@/components/business/mapping-editor'
 import { MoneyBatchesSection } from '@/components/business/money-batches'
+import { SheetCopiesSection } from '@/components/business/sheet-copies'
 import { RolesSection } from '@/components/business/roles'
 import { StepRunsSection } from '@/components/business/step-runs'
 import { StepJobsSection } from '@/components/business/step-jobs'
@@ -302,6 +303,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
         <>
           {versionCard}
           {connectorCard}
+          {install && <SheetCopiesSection pluginId={item.id} nameOf={nameOf} />}
           {install && (
             install.enabled ? (
               <SettingsCard title="危険な操作" danger>

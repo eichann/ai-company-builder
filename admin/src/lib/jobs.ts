@@ -592,3 +592,49 @@ export function setWatchOverlaps(d: JobDefinition, jobId: string | null, jobs: R
     steps: steps.filter(s => s.skill !== null && names.includes(s.skill)).map(s => ({ plugin: s.plugin, step: s.step })),
   }
 }
+
+/**
+ * Where a member accepts their own 自動の仕事 in the app: the app's own label, said as the app shows it today (it is renamed
+ * with the app, not here — design memo 12-23 §9 「言葉の係」).
+ */
+export const APP_MY_JOBS = '「設定」→「仕事」→「自分の自動の仕事」'
+
+/**
+ * 「今あなたがすること」 (design memo 12-23 §3-1, PR 10): the things on the 自動の仕事 screen only the owner / admin reading it can
+ * move, each with the one press that moves it — read off the jobs list the server answers, never a second copy of its rules
+ * (the server still decides every press). Waiting on someone else (a member's 受け取る) is not here: that row says who.
+ * Order: what stopped first (the company's stop, a job the server stopped, an event job's stopped chain), then approvals (a
+ * member's proposal too: the same approval as its 「届いた案」 row, which stays the place to read it and to return it), then the
+ * viewer's own 受け取る.
+ */
+export type AdminJobToDo =
+  | { kind: 'company-stopped' }
+  | { kind: 'server-stopped'; job: AdminToDoJob }
+  | { kind: 'chain-stopped'; job: AdminToDoJob; why: string }
+  | { kind: 'approve'; job: AdminToDoJob }
+  | { kind: 'accept'; job: AdminToDoJob }
+  | { kind: 'accept-in-app'; job: AdminToDoJob }
+
+type AdminToDoJob = {
+  id: string; name: string; state: string; approvedVersion: number | null; latestVersion: number; pausedReason: string | null
+  you?: { mustAccept: boolean }; deliverTo?: unknown; chainStopped?: { why: string } | null
+  proposal?: { state: string } | null
+}
+
+export function adminJobToDo<J extends AdminToDoJob>(jobs: readonly J[], companyStopped: boolean, systemPauses: readonly string[]): AdminJobToDo[] {
+  const live = jobs.filter(j => j.state !== 'retired')
+  const out: AdminJobToDo[] = companyStopped ? [{ kind: 'company-stopped' }] : []
+  for (const job of live) if (job.state === 'paused' && job.pausedReason !== null && systemPauses.includes(job.pausedReason)) out.push({ kind: 'server-stopped', job })
+  for (const job of live) if (job.chainStopped) out.push({ kind: 'chain-stopped', job, why: job.chainStopped.why })
+  // Every version waiting for approval, as the rows offered it: `needsUpdate` describes the shown (approved) version, not the
+  // newest draft, so the approval dialog — which reads the newest version — decides whether this console can approve it.
+  for (const job of live) {
+    if (job.approvedVersion === null || job.latestVersion > job.approvedVersion) out.push({ kind: 'approve', job })
+  }
+  for (const job of live) {
+    if (job.you?.mustAccept !== true) continue
+    // A place outside to choose, or the viewer's own proposal: accepted in the app (jobs.md "Member proposals").
+    out.push(job.deliverTo || job.proposal ? { kind: 'accept-in-app', job } : { kind: 'accept', job })
+  }
+  return out
+}

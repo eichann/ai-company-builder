@@ -23,6 +23,7 @@ import {
   agentBrowserSchema,
   browserDeviceSchema,
   browserDevicesSchema,
+  browserDevicesEnabledSchema,
   browserSiteGrantsSchema,
   browserRecordingDeletedSchema,
   browserSkillRevokedSchema,
@@ -77,6 +78,9 @@ import {
   pluginAudienceSchema,
   pluginMappingCheckSchema,
   pluginMoneyBatchesSchema,
+  pluginSheetsSchema,
+  sheetCheckSchema,
+  sheetEmptySchema,
   pluginRolesSchema,
   pluginSchema,
   pluginStepSkillsSchema,
@@ -994,6 +998,9 @@ export const browserPcsApi = {
   /** 使えるようにする: from 確認待ち only. */
   enable: (companyId: string, deviceId: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/enable`, browserDeviceSchema, { method: 'POST' }),
+  /** まとめて使えるようにする: every listed PC still 確認待ち, or none (a changed one: 409, read the list again). */
+  enableMany: (companyId: string, deviceIds: string[]) =>
+    getData(`/api/companies/${enc(companyId)}/browser-devices-enable`, browserDevicesEnabledSchema, { method: 'POST', body: { deviceIds } }),
   /** 止める: final (the member registers again to use the PC again). */
   revoke: (companyId: string, deviceId: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/revoke`, browserDeviceSchema, { method: 'POST' }),
@@ -1625,6 +1632,9 @@ export type {
   PluginProblem,
   PluginReadScopeView,
   PluginMoneyBatchesView,
+  PluginSheetsView,
+  SheetAudienceVerdict,
+  SheetDestinationView,
   PluginRolesView,
   PluginStepSkillsView,
   PluginStepJobsView,
@@ -1678,6 +1688,20 @@ export const pluginsApi = {
   /** One money field's threshold (whole yen) and window, or null to approve its changes one by one again. */
   setMoneyBatch: (companyId: string, pluginId: string, field: string, setting: { thresholdYen: number; window: 'day' | 'week' } | null) =>
     getData(`${pluginPath(companyId, pluginId)}/money-batches/${enc(field)}`, pluginMoneyBatchesSchema, { method: 'PUT', body: setting ?? { setting: null } }),
+  /** The business's sheets copied into company spreadsheets: where each is copied, and places with rows left to empty. */
+  sheets: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/sheets`, pluginSheetsSchema),
+  /** Who can open the file at `link`, read with the admin's own Google account (nothing is written). */
+  checkSheetFile: (companyId: string, pluginId: string, sheet: string, link: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/check`, sheetCheckSchema, { method: 'POST', body: { link } }),
+  /** Copy the sheet into the file at `link`: ACB's tab is added with its headings (the groups are those the admin saw). */
+  approveSheet: (companyId: string, pluginId: string, sheet: string, link: string, groups: string[]) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/approve`, pluginSheetsSchema, { method: 'POST', body: { link, groups } }),
+  /** Stop copying the sheet (rows already written stay until emptied). */
+  endSheet: (companyId: string, pluginId: string, sheet: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/end`, pluginSheetsSchema, { method: 'POST', body: {} }),
+  /** 「残った内容を消す」: rows that must leave, emptied with the pressing admin's own Google account. */
+  emptySheetPlace: (companyId: string, pluginId: string, destinationId: string) =>
+    getData(`/api/companies/${enc(companyId)}/plugins/${enc(pluginId)}/sheet-places/${enc(destinationId)}/empty`, sheetEmptySchema, { method: 'POST', body: {} }),
   /** A business plugin's steps a company may run with one of its Skills (plan C5): each step and the company's Skill. */
   stepSkills: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/step-skills`, pluginStepSkillsSchema),
   /** The company's Skill for an overridable step (null = the business's own procedure). */

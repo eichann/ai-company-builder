@@ -312,3 +312,14 @@ export function pluginStepPersonMessage(input: { label: string; recordId: string
     '-----',
   ].join('\n')
 }
+
+/**
+ * What a business plugin step's consultation is told about sites, every turn (trial 12/23, hole 18). The guard is the
+ * agent's launch (only the app's MCP servers, `appMcpOnly`); this says what to do instead, so the AI stops with the
+ * person's next action rather than looking for another way in.
+ */
+export function pluginStepSiteInstruction(acbBrowser: boolean): string {
+  return acbBrowser
+    ? '\n\nこの手順でサイトを開いたり入力したりするときは、ACB のブラウザ操作の道具（acb_browser）だけを使ってください。ほかの方法（コマンドでブラウザを動かす、など）でサイトを開かないでください。'
+    : '\n\nこの相談では、ACB のブラウザ操作の道具が使えません（この PC がブラウザ操作に使えるようになっていない、など）。手順の中でサイトを開いたり入力したりする所まで来たら、ほかの方法（コマンドでブラウザを動かす、など）でサイトを開かず、そこで止めてください。そして「設定の「ブラウザ操作」の「この PC」を確かめてください。使えるようになったら、もう一度この手順を始めてください」とユーザーに伝えてください。サイトを使わない所は、そのまま進めてかまいません。'
+}
