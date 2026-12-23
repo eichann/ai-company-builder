@@ -307,6 +307,11 @@ export interface NotificationItem {
     changed?: string[]
     /** Where it wrote outside, by the outside system's display name (「顧客の台帳」); absent when unknown. */
     place?: string
+    /**
+     * Every place it wrote, in order: the outside system, then the company spreadsheets already holding this version
+     * (「顧客の台帳・係数表」). Absent from a server before it (then `place` alone) and when none is known.
+     */
+    places?: string[]
   }
   /**
    * An unread notice whose matter is settled now (`shared/core/notification-settle.ts`: the meeting was taken up

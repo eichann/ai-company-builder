@@ -142,6 +142,11 @@ export interface NotificationServiceDeps {
    * `outsideName`), or null: `ai_changed` says where the AI wrote (「顧客の台帳」). Absent → not said.
    */
   outsideLabelOf?: (companyId: string, pluginId: string) => string | null
+  /**
+   * The labels of a business plugin's company spreadsheets that already hold this version of the record
+   * (services/sheet-copies.ts `writtenAt`): `ai_changed` names them after the outside system. Absent → none named.
+   */
+  sheetsWrittenOf?: (companyId: string, pluginId: string, recordId: string, version: number, fields: readonly string[], everyoneReadsMemo: Map<string, boolean>) => string[]
   /** The limits on receiving a push in force (lib/config.ts `pushLimits`): `push_refused` says them. Absent → no numbers. */
   pushLimits?: () => PushLimitSettings
   /**
@@ -1155,6 +1160,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const places = new Map<string, string | null>()
       const placeOf = (pluginId: string) => { if (!places.has(pluginId)) places.set(pluginId, deps.outsideLabelOf?.(member.companyId, pluginId) ?? null); return places.get(pluginId) ?? null }
       const turnsOver = aiStartsOver(rows, ledgerOf)
+      const sheetReads = new Map<string, boolean>()
       const visible = rows.filter(r => {
         if (r.kind === 'job_set_declined') return r.recordId === '' && setDeclined(r) !== null
         if (r.kind === 'job_chain_stopped') return r.recordId === '' && chainStopped(r) !== null
@@ -1321,10 +1327,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           const op = handle.plugins.operation(r.dedupeKey?.slice('ai_changed:'.length) ?? '')
           if (op && op.recordId === rec.id) {
             // What it changed (the type's labels) and where it wrote: the inbox sums a row's changes up 「3か所直しました（顧客の台帳）」.
-            const changed = (ledgerOf(rec.id).find(e => e.version === r.recordVersion)?.changes ?? [])
-              .filter(c => c.field !== 'state').map(c => def?.fields[c.field]?.label ?? c.field)
+            const changes = ledgerOf(rec.id).find(e => e.version === r.recordVersion)?.changes ?? []
+            const changed = changes.filter(c => c.field !== 'state').map(c => def?.fields[c.field]?.label ?? c.field)
             const place = placeOf(op.pluginId)
-            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}) }
+            // Every place it wrote, the outside system first (`place` stays for apps before `places`).
+            const places = [...(place ? [place] : []), ...(deps.sheetsWrittenOf?.(member.companyId, op.pluginId, rec.id, r.recordVersion, changes.map(c => c.field), sheetReads) ?? [])]
+            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}), ...(places.length > 0 ? { places } : {}) }
             if (aiChange.undone) text = `${text}（元に戻しました）`
           }
         }

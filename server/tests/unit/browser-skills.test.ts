@@ -79,8 +79,9 @@ function put(companyId: string, skill: string, declaration: string, text = 'v1')
 async function land(by: Member, declaration: string, text = 'v1', opts: { thenCurrent?: () => void; path?: string; elsewhere?: { paths: string[]; complete: boolean } } = {}) {
   const path = opts.path ?? P
   const before = store[by.companyId]?.[path]?.declaration ?? null
+  const previousFiles = store[by.companyId]?.[path]?.files ?? null
   const content = {
-    ...put(by.companyId, path, declaration, text), declarationChanged: before !== declaration, previousDeclaration: before,
+    ...put(by.companyId, path, declaration, text), declarationChanged: before !== declaration, previousDeclaration: before, previousFiles,
     sameElsewhere: opts.elsewhere ?? { paths: [], complete: true },
   }
   // Another change landing after this one, before it is read (the server reads its copy again: `current`).
@@ -343,12 +344,15 @@ describe('who changed the declaration', () => {
 
 describe('only the steps\' text changed', () => {
   const textNotices = (userId: string) => noticesOf(userId).filter(n => n.k.startsWith('browser_skill:text:'))
-  it('frames still given; the card needed once even when pre-approved; owners / admins told once', async () => {
+  const bob: Member = { companyId: CO, userId: 'u-bob', role: 'member' }
+  const preApprove = async () => value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'pre_approved' }))
+
+  it('told once; the list says so until an owner / admin approves again — a run\'s press does not clear it', async () => {
     put(CO, SKILL, yaml())
-    value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'pre_approved' }))
+    await preApprove()
     await land(editor, yaml(), 'v2')
     const after = value(await svc.approvedFrames(owner, SKILL))
-    expect(after).toMatchObject({ mode: 'pre_approved', textChanged: true, needsRunCard: true })
+    expect(after).toMatchObject({ mode: 'pre_approved', textChanged: true })
     expect(value(await svc.list(owner)).items[0].status).toBe('text_changed')
     const keys = textNotices(owner.userId).map(n => n.k)
     expect(keys).toHaveLength(1)
@@ -359,15 +363,97 @@ describe('only the steps\' text changed', () => {
     await svc.approvedFrames(owner, SKILL)
     await svc.list(owner)
     expect(textNotices(owner.userId)).toHaveLength(1)
-    // Step ⑤ showed the card: no more card, until the text moves again.
+    // A run's card pressed for this version is that member's, never the approval: still text_changed, told no more.
     expect(svc.runCardShown(owner, SKILL, after.declarationHash, after.files)).toBe(true)
-    expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
+    expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
+    expect(value(await svc.list(owner)).items[0].status).toBe('text_changed')
+    expect(textNotices(owner.userId)).toHaveLength(1)
     put(CO, SKILL, yaml(), 'v3')
-    expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
+    expect(value(await svc.approvedFrames(owner, SKILL)).textChanged).toBe(true)
     expect(textNotices(owner.userId)).toHaveLength(2)
     // Approving again counts the text as seen.
-    value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'pre_approved' }))
+    await preApprove()
     expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
+  })
+
+  it('somebody else changed the text: the card once per member and version (owner decision 2026-12-23)', async () => {
+    join(CO, bob.userId, 'member')
+    put(CO, SKILL, yaml())
+    await preApprove()
+    await land(editor, yaml(), 'v2')
+    const forAdmin = value(await svc.approvedFrames(admin, SKILL))
+    expect(forAdmin).toMatchObject({ textChanged: true, needsRunCard: true })
+    // The admin's press is theirs alone: the next run of theirs has no card, Bob still gets his own.
+    expect(svc.runCardShown(admin, SKILL, forAdmin.declarationHash, forAdmin.files)).toBe(true)
+    expect(value(await svc.approvedFrames(admin, SKILL)).needsRunCard).toBe(false)
+    expect(value(await svc.approvedFrames(bob, SKILL)).needsRunCard).toBe(true)
+    // The member who changed it gets no card for their own text.
+    expect(value(await svc.approvedFrames(editor, SKILL)).needsRunCard).toBe(false)
+    // A version nobody is known to have landed counts as somebody else's: the card again, for the admin and the editor too.
+    put(CO, SKILL, yaml(), 'v3')
+    expect(value(await svc.approvedFrames(admin, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(editor, SKILL)).needsRunCard).toBe(true)
+    // An owner / admin approving that version ends it for everyone.
+    await preApprove()
+    expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
+  })
+
+  it('no card for the text alone when owners / admins changed it, or the member running it, alone', async () => {
+    join(CO, bob.userId, 'member')
+    put(CO, SKILL, yaml())
+    await preApprove()
+    await land(admin, yaml(), 'v2')
+    await land(owner, yaml(), 'v3')
+    expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
+    // The same member twice on top of the approved text: still their own.
+    await preApprove()
+    await land(editor, yaml(), 'v4')
+    await land(editor, yaml(), 'v5')
+    expect(value(await svc.approvedFrames(editor, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
+    expect(value(await svc.approvedFrames(bob, SKILL)).needsRunCard).toBe(true)
+  })
+
+  it('somebody else\'s text stays known under a later change (review of #1653): an admin\'s fix on top of a member\'s, another member\'s line on top', async () => {
+    join(CO, bob.userId, 'member')
+    put(CO, SKILL, yaml())
+    await preApprove()
+    // A member changes the address in v2; an admin fixes a typo in v3: the member's change is still in it.
+    await land(editor, yaml(), 'v2')
+    await land(admin, yaml(), 'v3')
+    expect(value(await svc.approvedFrames(bob, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(owner, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(editor, SKILL)).needsRunCard).toBe(false)
+    // Bob edits one line on top: the version holds the editor's text too, so Bob gets his card as well.
+    await land(bob, yaml(), 'v4')
+    expect(value(await svc.approvedFrames(bob, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(editor, SKILL)).needsRunCard).toBe(true)
+  })
+
+  it('an admin\'s change of the declaration alone does not approve a member\'s text in the same version (review of #1653)', async () => {
+    join(CO, bob.userId, 'member')
+    put(CO, SKILL, yaml())
+    await preApprove()
+    // A member changes the address in the text (v2); an admin then changes only the count (v3, a new declaration).
+    await land(editor, yaml(), 'v2')
+    await land(admin, yaml(2), 'v3')
+    const forAdmin = value(await svc.approvedFrames(admin, SKILL))
+    expect(forAdmin).toMatchObject({ textChanged: true, needsRunCard: true })
+    expect(svc.runCardShown(admin, SKILL, forAdmin.declarationHash, forAdmin.files)).toBe(true)
+    expect(value(await svc.approvedFrames(admin, SKILL)).needsRunCard).toBe(false)
+    expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
+    // The admin's change on text that was all approved approves it, as before (only the first-run card of a new declaration).
+    await preApprove()
+    await land(admin, yaml(3), 'v4')
+    expect(value(await svc.approvedFrames(bob, SKILL)).textChanged).toBe(false)
+  })
+
+  it('a text changed before the first run is told too (the files at the approval itself, apart from the first run\'s card)', async () => {
+    await land(admin, yaml(2))
+    expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: false, needsRunCard: true })
+    await land(editor, yaml(2), 'v2')
+    expect(value(await svc.approvedFrames(owner, SKILL)).textChanged).toBe(true)
+    expect(value(await svc.list(owner)).items[0].status).toBe('text_changed')
+    expect(textNotices(owner.userId)).toHaveLength(1)
   })
 
   it('an admin\'s own text change tells the other owners / admins, not them', async () => {
@@ -381,11 +467,44 @@ describe('only the steps\' text changed', () => {
 
   it('runCardShown does nothing for another declaration', async () => {
     put(CO, SKILL, yaml())
-    value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'pre_approved' }))
+    await preApprove()
     put(CO, SKILL, yaml(), 'v2')
     expect(svc.runCardShown(owner, SKILL, `sha256:${'1'.repeat(64)}`, store[CO][P].files)).toBe(false)
-    expect(value(await svc.approvedFrames(owner, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
   })
+})
+
+describe('a Skill\'s steps on the admin page', () => {
+  const was = source.stepFiles
+  const withSteps = async (work: () => Promise<void>) => {
+    source.stepFiles = async (_companyId, content) => [{ name: 'SKILL.md', text: `steps of ${content.files}` }]
+    try { await work() } finally { source.stepFiles = was }
+  }
+
+  it('today\'s steps, who changed them when, and the steps the approval saw — owners / admins only', () => withSteps(async () => {
+    put(CO, SKILL, yaml())
+    const approvedFiles = store[CO][P].files
+    value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: approvedFiles, mode: 'pre_approved' }))
+    now += 60_000
+    await land(editor, yaml(), 'v2')
+    const s = value(await svc.steps(admin, P))
+    expect(s).toMatchObject({
+      skill: P, files: store[CO][P].files, textChanged: true, editedAt: iso(now),
+      editedBy: { name: `Name ${editor.userId}`, wasAdmin: false },
+      now: [{ name: 'SKILL.md', text: `steps of ${store[CO][P].files}` }],
+      atApproval: { steps: [{ name: 'SKILL.md', text: `steps of ${approvedFiles}` }], approvedByName: `Name ${owner.userId}` },
+    })
+    expect(code(await svc.steps(editor, P))).toBe('BROWSER_SKILL_FORBIDDEN')
+    expect(code(await svc.steps(admin, '../x'))).toBe('BROWSER_SKILL_BAD_REQUEST')
+  }))
+
+  it('an approval from before the steps were kept says so; a version nobody is known to have landed has no editor', () => withSteps(async () => {
+    put(CO, SKILL, yaml())
+    conn.prepare(`INSERT INTO browser_skill_approvals (company_id, skill_path, declaration_hash, mode, how, approved_by, approved_at, files_seen) VALUES (?, ?, ?, 'per_run', 'approved', ?, ?, ?)`)
+      .run(CO, P, await hashOf(owner), owner.userId, iso(now), store[CO][P].files)
+    const s = value(await svc.steps(owner, SKILL))
+    expect(s).toMatchObject({ editedBy: null, editedAt: null, textChanged: false, atApproval: { steps: null } })
+  }))
 })
 
 describe('the server\'s own copy', () => {
@@ -398,6 +517,21 @@ describe('the server\'s own copy', () => {
     delete store[CO][P]
     expect(code(await svc.approvedFrames(owner, SKILL))).toBe('BROWSER_SKILL_NOT_FOUND')
     expect(code(await svc.approvedFrames(owner, '../x'))).toBe('BROWSER_SKILL_NOT_FOUND')
+  })
+
+  it('the triggers keep who changed a version, who saw it, and what an approval saw', async () => {
+    put(CO, SKILL, yaml())
+    value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'per_run' }))
+    await land(editor, yaml(), 'v2')
+    const f = value(await svc.approvedFrames(owner, SKILL))
+    svc.runCardShown(owner, SKILL, f.declarationHash, f.files)
+    expect(() => conn.prepare(`UPDATE browser_skill_approvals SET approved_files = 'git:0'`).run()).toThrow(/never change/)
+    expect(() => conn.prepare(`UPDATE browser_skill_text_editors SET by_admin = 1`).run()).toThrow(/never changes/)
+    expect(() => conn.prepare(`UPDATE browser_skill_text_seen SET user_id = 'u-x'`).run()).toThrow(/never changes/)
+    expect(() => conn.prepare(`UPDATE browser_skill_approval_steps SET steps = '[]'`).run()).toThrow(/never change/)
+    // A second landing of the same version keeps the first editor (an owner then could not turn a member's text into theirs).
+    await land(owner, yaml(), 'v2')
+    expect(conn.prepare('SELECT edited_by FROM browser_skill_text_editors WHERE files = ?').get(f.files)).toEqual({ edited_by: editor.userId })
   })
 
   it('the trigger keeps an approval fixed', () => {

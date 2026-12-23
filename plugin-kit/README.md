@@ -165,6 +165,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | `records.act` | `{ recordId, action, expectedVersion, note?, args?, links?, decision? }` | 型の操作を実行する。操作の `via` に `plugin` が要ります |
 | `approvals.request` | `{ recordId, operation, input }` | 外への操作の承認をお願いする。その操作の `via` に `plugin` が要ります。実行はしません |
 | `ui.open` | `{ target: record / consultation, recordId }`、`{ target: file, path }` | アプリの画面で開く |
+| `ui.open` | `{ target: outside, recordId }`（`ui.app: 3` 以上） | その記録の、つなぎ先の画面を本人のブラウザで開く（アドレスは画面に返りません）。**押されたその場で呼んでください**：画面が見えていて、画面の中のボタンが押された直後（数秒）だけ開きます。読み込み中・時間をおいて・ほかの所を押した後は `NOT_PRESSED` で断られます。断られたときは、答えの文（`error.message`）をそのまま画面に出してください |
 
 アプリの操作 `screen.context`・`consult.events`・`documents.read`・`consult.open` は、アプリのあいさつ（`acb.ready` の前に届く物）の `appOps` に入っている時だけ呼びます。入っていない古いアプリでは呼びません。
 
@@ -493,6 +494,7 @@ ACB の中だけのプラグイン（つなぎ先なし）でも使えます（`
 
 - 読めるのは、手順のどれかが道具 `outbound_draft`（メールの下書きを作る）を持つプラグインの画面だけです。ほかの画面からは断ります。
 - 宛先は名前だけです。メールアドレス・送る時の印・AI が調べたことは渡しません。同僚のメールは入りません。
+- 会議のメール（お礼など）は、その会議がこの記録につながった時から入ります。案件が決まる前に下書きができていても、つなぎ直しは要りません。
 - **宛先の名前は、無い（`null`）ことがよくあります**（カレンダーの参加者は、アドレスしか分からないことが多いため）。名前をそのままつなぐと「（、 あて）」のように空で出ます。
   全員の名前がある時だけ名前を出し、1人でも無ければ「宛先 2人」のように `to.length` で人数を出してください。だれ宛てかは、`ui.open_mail` で開く ACB の窓に、アドレスで出ます。
 - 画面からは送れません。送るのは ACB の窓で、その人が押します。窓を開くには、アプリの操作 `ui.open_mail` を使います（あいさつの

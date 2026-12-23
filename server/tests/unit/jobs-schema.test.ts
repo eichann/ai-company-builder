@@ -101,6 +101,10 @@ const LATER_TABLES = [
   'browser_skill_requests',
   // agent-browser.md "A Skill's browser declaration and its approval": which version of a Skill's declaration is approved.
   'browser_skill_approvals',
+  // Who changed a Skill's steps, what each member saw, the steps an approval saw (`migrateBrowserSkillTextVersions`).
+  'browser_skill_text_editors',
+  'browser_skill_text_seen',
+  'browser_skill_approval_steps',
   // agent-browser.md "The operator's window tools": the operator's runs and their log.
   'browser_runs',
   'browser_run_log',

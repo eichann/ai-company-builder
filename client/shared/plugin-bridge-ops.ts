@@ -18,9 +18,12 @@ import { readConsultEventsArgs } from './screen-events'
 export const APP_BRIDGE_VERSION = 1
 /**
  * The app's own part of a screen (`ui.app`: the `ui.*` ops, the places, the file kinds, the hello) this app has.
- * 2: it holds a screen's runs (`runs.*`, shared/core/run-events.ts), answered by main (features/plugin-steps/runs.ts).
+ * 2 (app 0.9.0): it holds a screen's runs (`runs.*`, shared/core/run-events.ts), answered by main (features/plugin-steps/runs.ts).
+ * 3 (the release after 0.9.0): it opens a record's outside page itself (`ui.open { target: 'outside' }`, main asks the
+ * server's `outside.page`) and never relays that op from a screen; the server answers it only to a part-3 screen
+ * (shared/types/plugin-bridge.ts `OUTSIDE_PAGE_NEEDS_UI_APP`), as 0.9.0 would hand the URL over.
  */
-export const APP_UI_VERSION = 2
+export const APP_UI_VERSION = 3
 
 /**
  * A business plugin's run (`runs.*`, and `ui.confirm`: the core's send sheet for the run's open confirm): main holds it
@@ -74,13 +77,22 @@ export interface BridgeScreenContext {
 export const SCREEN_CONTEXT_MAX_FIELDS = 40
 export const SCREEN_CONTEXT_MAX_SELECTED = 50
 
-/** `ui.open`: open something in the core app (only what the person may open there). */
+/**
+ * Server ops only the app itself asks, never relayed from a screen: `outside.page`'s answer holds the outside id and
+ * account (the page's URL), which no screen is handed. A screen asks `ui.open { target: 'outside' }` and main opens it.
+ */
+export const BRIDGE_APP_ONLY_SERVER_OPS = ['outside.page'] as const
+
+/** `ui.open`: open something in the core app (only what the person may open there); `outside`: the record's page on its outside service, in the browser. */
 export type BridgeUiOpenArgs =
   | { target: 'record'; recordId: string }
   | { target: 'file'; path: string }
   | { target: 'consultation'; recordId: string
     /** `consult.open` only (never a screen's `ui.open`): the paragraph quoted, with where it is from. */
     quote?: { source: string; text: string } }
+  | { target: 'outside'; recordId: string }
+/** What the core app's screen opens itself (`outside` is main's: plugins:openOutside). */
+export type BridgeUiOpenInApp = Exclude<BridgeUiOpenArgs, { target: 'outside' }>
 
 /**
  * `ui.open_mail` (v3 段15): open one of the member's mails (`records.mails`' id) in ACB's own window — the inbox's card,
@@ -114,7 +126,14 @@ export const BRIDGE_ERROR = {
   notAvailable: 'NOT_AVAILABLE',
   offline: 'OFFLINE',
   failed: 'FAILED',
+  /** Something only a person starts was asked with nobody pressing, or from a screen not seen (pressed.ts `pressedAndSeen`). */
+  notPressed: 'NOT_PRESSED',
 } as const
+
+/** The fixed words of `NOT_PRESSED`: the screen may show them as they are (nothing of the screen's rides on them). */
+export const NOT_PRESSED_TEXT = 'ボタンを押したときだけできます。もう一度押してください。'
+/** The fixed words where this app (or the demo page) cannot open a record's outside page. */
+export const OUTSIDE_NOT_HERE_TEXT = 'この画面からは、つなぎ先の画面を開けません。'
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
 
@@ -124,7 +143,7 @@ const extraKeys = (o: Record<string, unknown>, allowed: readonly string[]): stri
 }
 
 function uiOpenArgs(a: Record<string, unknown>): Parsed<BridgeUiOpenArgs> {
-  if (a.target === 'record' || a.target === 'consultation') {
+  if (a.target === 'record' || a.target === 'consultation' || a.target === 'outside') {
     const extra = extraKeys(a, ['target', 'recordId'])
     if (extra) return { ok: false, error: extra }
     if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
@@ -203,6 +222,7 @@ function isPlain(v: object): boolean {
 /** Read one call; `error` is `unknown op` for a name that is none, or an app op this app does not have. */
 export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> {
   if (typeof op !== 'string' || !OP_RE.test(op) || (isAppOp(op) && !(BRIDGE_LOCAL_OPS as readonly string[]).includes(op))) return { ok: false, error: 'unknown op' }
+  if ((BRIDGE_APP_ONLY_SERVER_OPS as readonly string[]).includes(op)) return { ok: false, error: 'unknown op' }
   const a = args === undefined ? {} : args
   if (!isObj(a)) return { ok: false, error: 'args must be an object' }
   const lost = notCarried(a)

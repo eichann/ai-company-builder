@@ -17,7 +17,7 @@
  *   (`onMissing`), so the person reads that an update is needed.
  * - At most `maxInFlight` calls at once (`BUSY` beyond).
  */
-import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 import { consultOpenWith } from '../../../shared/document-paragraphs'
 
@@ -32,7 +32,9 @@ export interface BridgeHostDeps {
   /** A server operation, sent through main (`plugins:bridge`). */
   call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
   /** `ui.open`: the core app opens it, only what the person may open. */
-  open: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  open: (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  /** `ui.open { target: 'outside' }`: main asks for the record's outside page and opens it (`plugins:openOutside`). */
+  openOutside?: (recordId: string) => Promise<PluginBridgeAnswer>
   /**
    * `ui.open_mail`: ACB's own window for one of the member's mails, where only their press sends. Without it the screen is
    * told the op is not here. The answer never says what the window found (the screen reads `records.mails` again).
@@ -109,6 +111,11 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
     return { ok: true, data: { accepted: true } }
   }
 
+  function openOn(target: BridgeUiOpenArgs): PluginBridgeAnswer | Promise<PluginBridgeAnswer> {
+    if (target.target !== 'outside') return deps.open(target)
+    return deps.openOutside ? deps.openOutside(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }
+  }
+
   function openMail(target: BridgeOpenMailArgs): PluginBridgeAnswer {
     if (!deps.openMail) return { ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'not on this screen' } }
     deps.openMail(target)
@@ -144,7 +151,7 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       const { call } = envelope
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
-        : call.op === 'ui.open' ? await deps.open(call.args)
+        : call.op === 'ui.open' ? await openOn(call.args)
           : call.op === 'ui.open_mail' ? openMail(call.args)
             : call.op === 'screen.context' ? screenContext(call.args)
               : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? CONSULT_OPEN_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))

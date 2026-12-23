@@ -6,6 +6,7 @@
  *   GET  /browser-skill-approvals          the company Skills with `browser.yaml`, as the server reads them now
  *   POST /browser-skill-approvals          { skill, declarationHash, files, mode }: approve exactly the version seen
  *   POST /browser-skill-approvals/revoke   { skill }: take the approval back
+ *   GET  /browser-skill-approvals?steps=   a Skill's steps now, who changed them when, and the steps its approval saw
  *   GET  /browser-skill-approvals?flow=    a browser flow (`flow.yaml`) as read now, its steps' approvals and its own
  *   POST /browser-skill-approvals          { flow, flowHash, children }: approve a flow over exactly the steps' approvals seen
  *   POST /browser-skill-approvals/revoke   { flow }: take a flow's approval back
@@ -23,7 +24,10 @@ const isFlowBody = (body: unknown): boolean => typeof body === 'object' && body 
 
 browserSkillsRoute.get('/browser-skill-approvals', companyMember, async (c) => {
   const flow = c.req.query('flow')
-  const r = flow !== undefined ? await browserFlows.view(c.var.member, flow) : await browserSkills.list(c.var.member)
+  const steps = c.req.query('steps')
+  const r = flow !== undefined ? await browserFlows.view(c.var.member, flow)
+    : steps !== undefined ? await browserSkills.steps(c.var.member, steps)
+      : await browserSkills.list(c.var.member)
   if (!r.ok) return refusal(c, r)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: r.value })
