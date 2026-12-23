@@ -20,7 +20,7 @@ import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-ca
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
 import { workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
-import type { BrowserOperatorTrail, BrowserStopNext } from '../shared/browser-operator-trail'
+import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -103,6 +103,7 @@ if (PRESS) frameStep = 'running'
 // The answers go to the conversation's send (`window.__said`); every call that could write or open anything is recorded
 // (`window.__calls`).
 const STOP = params.get('stop')
+const STILL_SIGN_IN = params.get('still') === '1'
 const WORK_STOP = STOP === 'work' || STOP === 'wrote'
 const STOP_ID = WORK_STOP ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
 const QUESTION = '同じ名前のタグ「見本セミナー参加」がもうあります。そのタグを使ってよいですか？'
@@ -148,7 +149,11 @@ installElectronAPI({
   cancelBrowserPlan: async () => { calls.push('cancelBrowserPlan'); return { ok: false, message: 'x' } as never },
   openBrowserSite: async (_c, host) => { calls.push(`openBrowserSite ${host}`); return { ok: true } as never },
   // The stopped card's answer is kept in main, bound to the card (agent-browser.md "The stopped card's answer").
-  decideBrowserStop: async (_c, id, choice) => { calls.push(`decideBrowserStop ${id} ${choice}`); return { ok: true } },
+  // `?still=1` (with `stop=resume`): the site's window is still on its sign-in page when the member comes back (D-2).
+  decideBrowserStop: async (_c, id, choice) => {
+    calls.push(`decideBrowserStop ${id} ${choice}`)
+    return STILL_SIGN_IN && choice === 'returned' ? { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet } : { ok: true }
+  },
   allowBrowserWrite: async () => { calls.push('allowBrowserWrite'); return { ok: false, message: 'x' } },
   pressBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`pressBrowserWrite ${seq} ${yes}`); pressed = yes; return { ok: true, view: frameView() } },
   getBrowserInspection: async () => (STOP ? { ok: true, view: stoppedPreview } : state === 'gone' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.gone }
