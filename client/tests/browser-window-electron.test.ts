@@ -58,6 +58,7 @@ interface Result {
   signIns: Record<string, unknown>
   recording: Record<string, unknown>
   browse: Record<string, unknown>
+  draftPages: Record<string, unknown>
   work: Record<string, unknown>
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
@@ -172,6 +173,23 @@ test('a kept login lives in Partitions/<its name> (its page-less sessions in mem
   assert.equal(kept.folderLeft, false)
   assert.equal(kept.cookiesAfter, 0, 'the live session holds nothing either')
   assert.equal(kept.reusable, null, 'a removed partition is never used again in this run')
+})
+
+test('a draft\'s 送らない試し: the window goes only to the pages its author showed — the page\'s link, ［go］, ［back］ and the first page alike; without the list, as before', { skip }, () => {
+  const r = result.draftPages as Record<string, unknown>
+  assert.equal(r.entered, true)
+  // The member's page was not shown: the run starts on the listed page.
+  assert.equal(r.urlAtStart, 'https://op.test/browse')
+  assert.equal(r.urlAfterLink, 'https://op.test/browse')
+  assert.equal(r.go, 'failed')
+  assert.equal(r.urlAfterGo, 'https://op.test/browse')
+  // Back would be the member's own page from before the run: not shown, so not gone to.
+  assert.equal(r.back, 'failed')
+  assert.equal(r.urlAfterBack, 'https://op.test/browse')
+  assert.equal(r.goListed, 'ok')
+  assert.equal(r.enteredPlain, true)
+  assert.equal(r.goPlain, 'ok')
+  assert.equal(r.urlAfterPlain, 'https://op.test/browse-next')
 })
 
 test('the window itself refuses popups, navigations and frames off the operated host (not only the request hook)', { skip }, () => {

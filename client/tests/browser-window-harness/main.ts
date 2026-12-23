@@ -209,6 +209,7 @@ async function run() {
   result.runner = await runnerScenarios(win, site, sites, js, partition)
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
+  result.draftPages = await draftPagesScenario(win)
   result.work = await workScenarios(win, sites)
   result.workPress = await workPressScenario(win, sites)
   result.attach = await attachScenario(win, sites, dir)
@@ -545,6 +546,41 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
   } finally {
     await win.browse.leave()
   }
+  await page.loadURL('https://op.test/')
+  await wait(500)
+  return out
+}
+
+/**
+ * A draft's 送らない試し (design 12-23 §2): the window's page goes only to the pages its author showed (`pages`), whether the
+ * page, the operator's ［go］ or ［back］ or the run's first load asks; the run starts on a listed page; without the list
+ * (after leaving) the same pages open as before.
+ */
+async function draftPagesScenario(win: BrowserShellWindow) {
+  const out: Record<string, unknown> = {}
+  const page = win.webContents
+  const signal = new AbortController().signal
+  // The member was on a page the author did not show (it stays in the history behind the run's first page).
+  await page.loadURL('https://op.test/browse-next')
+  await wait(500)
+  const hooks = { holdWrite: async (): Promise<HeldPageWriteAnswer> => ({ kind: 'fail' }), neverRead: () => false, trial: true as const, pages: ['/browse'] }
+  out.entered = await win.browse.enter(() => false, hooks)
+  out.urlAtStart = page.getURL()
+  // The page's own link to a page not shown: refused by the window, the page stays.
+  await page.executeJavaScript(`document.getElementById('next').click()`, true).catch(() => {})
+  await wait(800)
+  out.urlAfterLink = page.getURL()
+  out.go = (await win.browse.act({ do: 'go', path: '/browse-next' }, signal)).outcome
+  out.urlAfterGo = page.getURL()
+  out.back = (await win.browse.act({ do: 'back' }, signal)).outcome
+  out.urlAfterBack = page.getURL()
+  out.goListed = (await win.browse.act({ do: 'go', path: '/browse' }, signal)).outcome
+  await win.browse.leave()
+  // Without a list (a Skill's run, the member's own window): the same page opens as before.
+  out.enteredPlain = await win.browse.enter(() => false)
+  out.goPlain = (await win.browse.act({ do: 'go', path: '/browse-next' }, signal)).outcome
+  out.urlAfterPlain = page.getURL()
+  await win.browse.leave()
   await page.loadURL('https://op.test/')
   await wait(500)
   return out

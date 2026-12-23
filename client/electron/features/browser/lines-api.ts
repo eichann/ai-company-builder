@@ -89,7 +89,7 @@ const refusedLocally: BrowserLinesAnswer = { kind: 'refused', code: null }
  * in the approve body, from main's memory (never an AI tool's answer).
  */
 export interface BrowserFramesApi {
-  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1; trial?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string }): Promise<BrowserLinesAnswer>
+  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1; trial?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string } | { draft: { id: string; version: string }; conversationId?: string; trial: 1 }): Promise<BrowserLinesAnswer>
   frameApprove(companyId: string, runId: string, body: { planHash: string; approvalToken: string }): Promise<BrowserLinesAnswer>
   framePermit(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }
     /** A write carrying files: the sha256 of each, by field (the server checks the frame declares each field). */

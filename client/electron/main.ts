@@ -1338,6 +1338,8 @@ const browserWorks = wireBrowserWork({
   parentEnv: () => shellEnv.env(),
   // A Skill's steps from the member's own company folder (the name is a valid Skill name; every path through the allowed roots).
   skillSteps: (companyRoot, skill) => readBrowserSkillSteps(companyRoot, skill, p => allowedRoots.validate(p)),
+  // A draft's 送らない試し reads the member's own draft from the server (its version and SKILL.md), checked against the start's seal.
+  draft: (companyId, draftId) => browserSkillDraftsHttp.get(companyId, draftId),
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
