@@ -1,6 +1,7 @@
 // Whether a file of the company folder sits in a private folder (one only some members read): the one check behind what
 // the browser's file card and a mail draft's card say about a file that is about to leave the company. Decided by main
 // from the file's place and the private folders the server lists for this member, never by the AI.
+// Limit: it looks only at where the file is now; a copy, a remade file or a hard link elsewhere is not known.
 import fs from 'node:fs'
 import path from 'node:path'
 import { lookalikeKey, pathKey } from '../../shared/core/paths'

@@ -1112,6 +1112,25 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     ]) expect(gmailCallAllowed(bad), JSON.stringify(bad)).toBe(false)
   })
 
+  it('the mark is the author\'s alone: a colleague who opens the sent mail gets its files without it', async () => {
+    const d = await draft()
+    const file = pdf(1000, 'origin-sent')
+    const marked = (await ai(token, 'POST', `/outbound/${d.id}/attachments`, { expectedVersion: 1, name: NAME, contentBase64: file.toString('base64'), origin: 'private' })).body.data.draft
+    // The colleague is on CC, so the sent mail opens for them in full.
+    const typed = await person('m-sato', 'POST', `/outbound/${d.id}/recipients`, { email: EMAILS['m-tanaka'] })
+    const v = (await person('m-sato', 'PUT', `/outbound/${d.id}`, { expectedVersion: marked.version, ccRefs: [typed.body.data.recipient.ref] })).body.data.draft
+    expect(v.cc.map((r: Json) => r.email)).toEqual([EMAILS['m-tanaka']])
+    const sent = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: v.hash, attachmentsShown: [sha(file)] })
+    expect(sent.body.data?.outcome, sent.text).toBe('sent')
+    const files = async (user: string) => (await person(user, 'GET', `/outbound/${d.id}`)).body.data.draft.attachments
+    expect(await files('m-sato')).toMatchObject([{ sha256: sha(file), origin: 'private' }])
+    expect(await files('m-tanaka')).toEqual([{ name: NAME, size: file.byteLength, sha256: sha(file), bytesDeleted: false }])
+    // The same once the file itself is gone (the other way a file is listed).
+    db.prepare('UPDATE outbound_mail_attachments SET bytes = NULL, bytes_deleted_at = ? WHERE company_id = ? AND message_id = ?').run(new Date().toISOString(), CO, d.id)
+    expect(await files('m-sato')).toMatchObject([{ bytesDeleted: true, origin: 'private' }])
+    expect((await files('m-tanaka')).map((a: Json) => [a.bytesDeleted, 'origin' in a])).toEqual([[true, false]])
+  })
+
   it('a person takes a file off (a new version); the bytes of files no longer in it go when the draft is discarded, the rest 30 days after', async () => {
     const d = await draft()
     const keep = pdf(1000, 'keep')
