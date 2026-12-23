@@ -344,3 +344,34 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
     }
   })
 })
+
+describe('a department manager who does not read the deal\'s place gives no OK through a plugin write (owner decision 2026-12-13)', () => {
+  it('their own write is answered as a missing record, without the place, and nothing is sent', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+      .replace('states: [open', 'rules:\n  first: { when: { amount: { gte: 1 } }, ok_by: dept_manager, say: 金額には OK が要ります }\nstates: [open')
+    const parsed = parseTypeFile('deal', text, { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    // A manager of 営業部 who is not among the readers of its read-restricted folder.
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-ro-blind', 'ro-blind', CO, 'member', ts(), ts())
+    db.prepare('INSERT INTO department_managers (company_id, department_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(CO, 'ro-d-sales', 'ro-blind', ts())
+    try {
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+      const id = recordOf('1000000003')
+      const before = fake.deal('1000000003')!.properties.amount
+      const own = await call({
+        user: 'ro-blind', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/update_deal`,
+        body: { expectedVersion: versionOf(id), fields: { amount: 1350000 } },
+      })
+      expect(own.status).toBe(404)
+      expect(JSON.stringify(own.body)).not.toContain('営業部')
+      expect(fake.deal('1000000003')!.properties.amount).toBe(before)
+    } finally {
+      store(row.definition)
+      db.prepare('DELETE FROM department_managers WHERE company_id = ? AND user_id = ?').run(CO, 'ro-blind')
+      db.prepare('DELETE FROM memberships WHERE id = ?').run('m-ro-blind')
+    }
+  })
+})
