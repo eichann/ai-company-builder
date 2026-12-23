@@ -18,7 +18,7 @@ import { isStateStep, validatePluginPackage, type PluginPackage } from '../../..
 import {
   JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, jobConsentCanonical, parseJobDefinition, type JobDefinition,
 } from '../../../shared/core/jobs'
-import { triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
+import { jobStepCeiling, triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
 import { stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
 
 const DIR = join(__dirname, '../fixtures/plugins/sample-flow')
@@ -91,7 +91,7 @@ describe('a step started by when: (the time)', () => {
     expect(errorsOf(swap(when, 'when: { every: week, weekday: someday, at: "08:00" }'))).toMatch(/weekday は mon/)
     expect(errorsOf(swap(when, 'when: { every: day, at: "08:00", weekday: mon }'))).toMatch(/知らない項目「weekday」/)
     expect(errorsOf(swap(when, 'when: "0 8 * * *"'))).toMatch(/when は \{ every: day/)
-    expect(errorsOf(swap(when, 'when: { minutes_read: { about: deal } }'))).toMatch(/出来事のきっかけはまだ使えません/)
+    expect(errorsOf(swap(when, 'when: { mail_from_counterpart: {} }'))).toMatch(/このきっかけはまだ使えません/)
     expect(errorsOf(`${MORNING}\nfor: { type: deal, state: open }`)).toMatch(/for と when のどちらか一方/)
     expect(errorsOf(swap('start: ai_turn', 'start: person'))).toMatch(/when は start: ai_turn の手順だけ/)
   })
@@ -100,6 +100,9 @@ describe('a step started by when: (the time)', () => {
     expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, web_research]'))).toMatch(/「web_research」: when の手順には書けません/)
     expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, plugin_operations]'))).toMatch(/「plugin_operations」: when の手順には書けません/)
     expect(errorsOf(`${MORNING}\nconnector_roles: [mail.read]`)).toMatch(/connector_roles: when の手順には書けません/)
+    // The PC's run is given no file tool: declared, they would pass here and then do nothing.
+    expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, files_read]'))).toMatch(/「files_read」: when の手順には書けません/)
+    expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, files_write]'))).toMatch(/「files_write」: when の手順には書けません/)
     expect(errorsOf(swap('actions: []\n', ''))).toMatch(/actions）と作ってよい型（creates）を書いてください/)
     expect(errorsOf(swap('creates: [task]', ''))).toMatch(/actions）と作ってよい型（creates）を書いてください/)
     // Without records there is nothing to say.
@@ -113,6 +116,24 @@ describe('a step started by when: (the time)', () => {
     expect(stepRunMayWrite(step, { kind: 'action', type: 'deal', action: 'close' })).toBe(false)
     expect(stepRunMayWrite(step, { kind: 'create', type: 'task' })).toBe(true)
     expect(stepRunMayWrite(step, { kind: 'create', type: 'deal' })).toBe(false)
+  })
+})
+
+describe('a step started by a meeting\'s minutes (when: { minutes_read: { about } }, 2c)', () => {
+  const when = 'when: { every: day, at: "08:00", business_days_only: true }'
+  it('takes one of the plugin\'s own types, defaults to 24 hours, and becomes a step_event job', () => {
+    const step = stepOf(swap(when, 'when: { minutes_read: { about: deal } }'))
+    expect(step.when).toEqual({ kind: 'event', event: 'minutes_read', about: 'deal' })
+    expect(step.missed).toEqual({ policy: 'latest_only', expiresAfterMinutes: 1440 })
+    const r = triggeredStepJob({ pluginId: 'sample-flow', stepName: 'morning_follow_up', step, procedure: { source: 'plugin', fingerprint: 'b'.repeat(64) }, actingUser: 'u-sales' })
+    expect(r.ok && r.definition.trigger).toEqual({ kind: 'step_event', event: 'minutes_read', about: 'deal' })
+  })
+  it('refuses a type not the plugin\'s, another key, or the event beside a time', () => {
+    // A core type (or a typo) would make every meeting "unclear": only the plugin's own types.
+    expect(errorsOf(swap(when, 'when: { minutes_read: { about: project } }'))).toMatch(/about は、このプラグインの型（types）の1つ/)
+    expect(errorsOf(swap(when, 'when: { minutes_read: { about: deal, state: open } }'))).toMatch(/知らない項目「state」/)
+    expect(errorsOf(swap(when, 'when: { minutes_read: { about: deal }, every: day }'))).toMatch(/知らない項目「every」/)
+    expect(errorsOf(swap(when, 'when: { minutes_read: deal }'))).toMatch(/minutes_read: \{ about: 型 \}/)
   })
 })
 
@@ -171,5 +192,18 @@ describe('the job a when step becomes (schema 7)', () => {
   it('is checked by a kind no released app names on its claim', () => {
     const named: readonly string[] = [...JOB_PC_CHECK_KINDS, ...JOB_EVENT_CHECK_KINDS, JOB_SET_CHECK_KIND]
     expect(named).not.toContain(JOB_STEP_CHECK_KIND)
+  })
+})
+
+describe('the ceiling of a timed step\'s run (jobStepCeiling)', () => {
+  const installed = {
+    label: '朝', start: 'ai_turn' as const, procedure: { default: 'steps/a.md', overridable: false }, tools: ['records', 'outbound_draft'],
+    connectorRoles: ['mail.read'], actions: ['task.set_due', 'task.close'], creates: ['task', 'decision'],
+    when: { kind: 'time' as const, time: { every: 'day' as const, at: '08:00', businessDaysOnly: false } }, missed: { policy: 'latest_only' as const, expiresAfterMinutes: 120 },
+  }
+  it('is what both the installed step and the accepted run allow, with no connector role', () => {
+    const c = jobStepCeiling(installed, { tools: ['records'], actions: ['task.set_due'], creates: ['task'] })
+    expect(c).toMatchObject({ tools: ['records'], actions: ['task.set_due'], creates: ['task'], connectorRoles: [] })
+    expect(jobStepCeiling(installed, { tools: ['records'], actions: [], creates: [] })).toMatchObject({ actions: [], creates: [] })
   })
 })

@@ -21,6 +21,7 @@ import type { BrowserOperatorToolset } from '../shared/browser-operator-toolsets
 import type { CreatePrivateFolderRequest, SetPrivateFolderMembersRequest } from '../shared/private-folder-ui'
 import type { GoogleFeature, GoogleRelayService } from '../shared/google'
 import type { MailAwaitReply, MailDraftEdit, MailReplyInput } from '../shared/outbound-mail'
+import type { OkWaiverGrantInput } from '../shared/approvals'
 import type { AbsenceAddInput } from '../shared/absences'
 import type { SetWatchChoice } from '../shared/job-proposals'
 import type { WorkAct } from '../shared/work-proposals'
@@ -55,6 +56,7 @@ import type { InsightTuning } from '../../shared/core/insights'
 // lane C ▼
 import type { BrowserConfirmResult } from '../shared/browser-plans'
 import type { BrowserRecordingEdit } from '../shared/browser-recorder'
+import type { ShowExampleCall } from '../shared/browser-show/example-card'
 // lane C ▲
 // Use require for CommonJS compatibility in Electron preload
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -232,6 +234,11 @@ const api: ElectronAPI = {
   sendBackApproval: (companyId: string, approvalId: string, reason: string) => invoke('approvals:sendBack', companyId, approvalId, reason),
   withdrawApproval: (companyId: string, approvalId: string) => invoke('approvals:withdraw', companyId, approvalId),
   sameAsApproval: (companyId: string, approvalId: string, recordId: string, linkMeeting: boolean) => invoke('approvals:sameAs', companyId, approvalId, recordId, linkMeeting),
+  getOkWaivers: (companyId: string) => invoke('okWaivers:list', companyId),
+  grantOkWaiver: (companyId: string, input: OkWaiverGrantInput) => invoke('okWaivers:grant', companyId, input),
+  declineOkWaiver: (companyId: string, type: string, rule: string) => invoke('okWaivers:decline', companyId, type, rule),
+  endOkWaiver: (companyId: string, waiverId: string) => invoke('okWaivers:end', companyId, waiverId),
+  stopAllOkWaivers: (companyId: string) => invoke('okWaivers:stopAll', companyId),
   getAbsences: (companyId: string) => invoke('absences:get', companyId),
   addAbsence: (companyId: string, input: AbsenceAddInput) => invoke('absences:add', companyId, input),
   removeAbsence: (companyId: string, absenceId: string) => invoke('absences:remove', companyId, absenceId),
@@ -649,20 +656,30 @@ const api: ElectronAPI = {
   confirmBrowserWrite: (companyId: string, cardId: string, result: 'done' | 'not_done') => invoke('browserLines:confirmWrite', companyId, cardId, result),
   cancelBrowserWrite: (companyId: string, cardId: string) => invoke('browserLines:cancelWrite', companyId, cardId),
   allowBrowserWrite: (companyId: string, cardId: string, allow: boolean) => invoke('browserLines:allowWrite', companyId, cardId, allow),
-  decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop') => invoke('browserLines:decide', companyId, cardId, choice),
+  pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed),
+  listWaitingBrowserCards: (companyId: string) => invoke('browserLines:waiting', companyId),
+  onWaitingBrowserCardsChanged: callback => subscribe('browserLines:waitingChanged', callback),
+  decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn') => invoke('browserLines:decide', companyId, cardId, choice),
   getBrowserPc: (companyId: string) => invoke('browserDevice:get', companyId),
   registerBrowserPc: (companyId: string, label: string) => invoke('browserDevice:register', companyId, label),
   withdrawBrowserPc: (companyId: string) => invoke('browserDevice:withdraw', companyId),
+  getBrowserSiteReadiness: (companyId: string, host: string) => invoke('browserDevice:readiness', companyId, host),
+  askAdminsForBrowserSite: (companyId: string, host: string) => invoke('browserDevice:ask', companyId, host),
   getBrowserRecording: (companyId: string) => invoke('browserRecording:get', companyId),
   startBrowserRecording: (companyId: string, host: string) => invoke('browserRecording:start', companyId, host),
   stopBrowserRecording: (companyId: string) => invoke('browserRecording:stop', companyId),
   editBrowserRecording: (companyId: string, change: BrowserRecordingEdit) => invoke('browserRecording:edit', companyId, change),
   sendBrowserRecording: (companyId: string) => invoke('browserRecording:send', companyId),
   discardBrowserRecording: (companyId: string) => invoke('browserRecording:discard', companyId),
+  makeCompanySkill: (companyId: string, draftId: string, version: string, conversationId?: string | null) => invoke('browserShow:makeCompanySkill', companyId, draftId, version, conversationId ?? null),
+  companySkillState: (companyId: string, draftId: string, conversationId?: string | null) => invoke('browserShow:companySkillState', companyId, draftId, conversationId ?? null),
+  showExample: (companyId: string, conversationId: string | null, call: ShowExampleCall) => invoke('browserShow:example', companyId, conversationId, call),
   listPluginStepTurns: (companyId: string) => invoke('aiTurns:pluginTurns', companyId),
   listPersonSteps: (companyId: string, recordId: string) => invoke('pluginSteps:onRecord', companyId, recordId),
   startPersonStep: (companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string) => invoke('pluginSteps:start', companyId, recordId, pluginId, step, companyRoot),
   readStepDeliverables: (companyId: string, recordId: string) => invoke('pluginSteps:deliverables', companyId, recordId),
+  rewriteParagraph: (companyId: string, cardId: string) => invoke('documents:rewriteParagraph', companyId, cardId),
+  undoParagraph: (companyId: string, cardId: string) => invoke('documents:undoParagraph', companyId, cardId),
   readStepContinuation: (companyId: string, recordId: string) => invoke('pluginSteps:continuation', companyId, recordId),
   continueStep: (companyId: string, recordId: string, companyRoot?: string) => invoke('pluginSteps:continue', companyId, recordId, companyRoot),
   // lane C ▲

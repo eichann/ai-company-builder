@@ -18,7 +18,7 @@ import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-nam
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
-import type { Member } from './access'
+import { memberNow, type Member } from './access'
 import { refuse, type Refusal } from './outcome'
 import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugins/plugin-operation-common'
 import { installsAsPrepared, withNow } from './plugins/plugin-connector'
@@ -169,10 +169,20 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return row
   }
 
+  /**
+   * The meeting a change rests on (「元の会議」, `basis.meetingId` as an approval request names it), with the member as
+   * their membership says now (removed or demoted while the write was awaited: by what they hold now); null: no longer
+   * a member. Whether they may name it is the writer's (record-engine/evidence.ts `meetingMaterial`), right before it writes.
+   */
+  function basisOf(member: Member, meetingId: string): { actor: Member; meetingId: string } | null {
+    const actor = memberNow(deps.roleOf, member.companyId, member.userId)
+    return actor === null ? null : { actor, meetingId }
+  }
+
   /** Would the member see a record the plugin made in `folder` now? Its folder **and** the plugin's audience. */
   function newRecordReadable(member: Member, pluginId: string, folder: string): boolean {
     const handle = companyData.forCompany(member.companyId)
-    return recordReader(member, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId) })
+    return recordReader(member, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId), typeAudience: null })
   }
 
   function valuesOf(companyId: string, recordId: string): { version: number; fields: Record<string, LedgerValue> } {
@@ -405,7 +415,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }
 
-  return { readable, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  return { readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>

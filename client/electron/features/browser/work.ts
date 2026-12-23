@@ -20,11 +20,11 @@
 // memory, per signed-in member); the consultation AI gets `workWordsForAi`. No Electron.
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
-import { BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browseLogStep, pageWithScreen, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
+import { BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, pageWithScreen, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
-  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workRetrySentence, workStopNext,
-  workWordsForAi, workWriteLine,
+  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workRetrySentence, workReceipts, workStopNext,
+  workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
   type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason, type WorkWriteSeen,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
@@ -32,16 +32,25 @@ import { browserSkillRef } from '../../../../shared/core/browser-skill'
 import { browserSkillStepsCheck, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserFrameApproveMs, browserRunBudget, type BrowserRunBudget } from '../../../../shared/core/browser-run-budget'
-import type { BrowserFrameRunStart, BrowserFrameView } from '../../../../shared/types/browser-frames'
+import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameView } from '../../../../shared/types/browser-frames'
+import type { BrowserTrialStop } from '../../../../shared/core/browser-trial'
+import type { BrowserPermitCheck } from '../../../../shared/core/browser-run-promise'
 import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
 import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import type { BrowserWriteGetResult, BrowserWriteResultView, BrowserWriteView } from '../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
-import { answerProblemOf, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
+import { answerProblemOf, BROWSER_STOP_WORDS, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
-import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PromiseAsk, type WriterPromise } from './frame-writes'
+import type { PreparedAttach, RunAttachments } from './attach-files'
+import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
+import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
+import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
+import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
+import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
+import { pressValueShowable, WORK_VALUE_ASK, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
+import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
@@ -90,6 +99,16 @@ export interface BrowserWorkDeps {
   toolset?: () => BrowserOperatorToolset
   /** This PC's log (which tool set each operator run used; agent-browser.md "The operator's tool sets"); absent: the console. */
   log?: Pick<SafeLog, 'info'>
+  /**
+   * A card of this company began or stopped waiting for the person (`waiting` lists them): main.ts tells the app's window,
+   * so 受け箱 and a business plugin's screen show it at once. Absent: nobody is told.
+   */
+  onWaiting?(companyId: string): void
+  /**
+   * The files of one run that the person sends (design 「ブラウザの添付」 12-23; attach-files.ts), read from this company
+   * folder. Absent: a request naming files is refused before anything opens.
+   */
+  attachments?(companyId: string, companyRoot: string): RunAttachments
 }
 
 export interface BrowserWorkInput {
@@ -103,11 +122,29 @@ export interface BrowserWorkInput {
   said?: readonly string[]
   values?: ReadonlyArray<{ label: string; value: string }>
   /**
+   * The person's own words of this turn (main's marks, redeemed by the chat server; never the AI's): a value holding a
+   * private folder's name goes without asking when these hold that name. Absent / null: none.
+   */
+  ownWords?: OwnWords | null
+  /** The consultation's choice card (the person's press, never the AI's): asks once before a value goes that needs it. */
+  askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult>
+  /**
    * The stopped card this request continues (its `bo_` / `bf_` id), which the member answered ［そのまま進める］ here
    * (agent-browser.md "The stopped card's answer"); absent / null: none.
    */
   decision?: string | null
   items: readonly string[]
+  /**
+   * Files of the company folder the person sends with the write (company paths; design 「ブラウザの添付」 12-23): each read
+   * once at the start (a file that cannot go refuses the request before anything opens), offered to the operator by number,
+   * and sent only within a write the person presses for on the card that shows it.
+   */
+  files?: readonly string[]
+  /**
+   * 事前テスト (design memo 「段14」): run the Skill like the real thing up to the first write that fits a frame, and send
+   * nothing — the server judges that write as a permit would and keeps the result. Only with a Skill.
+   */
+  trial?: boolean
   signal: AbortSignal
   /** Puts the card's reference (the frames run's id) into the reply. */
   onCard(runId: string): void
@@ -117,6 +154,8 @@ const STOP_CHECK_MS = 500
 const KEPT_CARDS = 100
 /** How long a stopped card's answer may be continued (the member's ［そのまま進める］ → the AI's new request). */
 const DECISION_MS = 30 * 60_000
+/** How long a login card waits, after ［開いてログインする］, for the member to come back to ACB (then they ask again). */
+const LOGIN_WAIT_MS = 10 * 60_000
 /** How long the card waits for the person's ［書いてよい］／［書かない］ about a write outside the promise (never past the run). */
 const ASK_MS = 10 * 60_000
 const IDLE_MAX_MS = 45_000
@@ -155,20 +194,84 @@ interface Entry {
   trails: OperatorTrailRecorder[]
   /** What the stopped card asks of the member first (its question, or the window), or null. */
   next: BrowserStopNext | null
+  /** Since when, and until when (ms), the card waits for the person now (a press, ［任せる］ or an ask); null: it does not. */
+  waits?: { since: number; until: number } | null
   /** The screen the operator last looked at when it stopped to ask (beside `next` only; memory only). */
   screen: BrowserStopScreen | null
   /** A write outside the run's promise the card asks about now (its line and items; the person's card only), or null. */
   ask?: { line: string; items: string[] } | null
   /** The card's ［書いてよい］／［書かない］, waited for by the writer (set while `ask` is up). */
   answerAsk?: ((allow: boolean) => void) | null
+  /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
+  press?: { seq: number; line: string; verb: string; items: PressCardItem[] } | null
+  /**
+   * The card's ［申請する］ (true) or ［やめる］ (false), waited for by the writer (set while `press` is up): `pressed` once the
+   * server took the press, `denied`, `failed` (not taken), `gone` (the wait ended meanwhile). The one-time value stays in
+   * the closure behind it.
+   */
+  answerPress?: ((pressed: boolean) => Promise<'pressed' | 'denied' | 'failed' | 'gone'>) | null
 }
+
+/** The registration's answer (`POST …/presses`), read strictly; null when it is not one. */
+const pressRegisteredOf = (v: unknown): { press: number; pressToken: string; expiresAt: string } | null => {
+  const r = v as Record<string, unknown> | null
+  return r && Number.isSafeInteger(r.press) && (r.press as number) >= 1 && typeof r.pressToken === 'string' && /^[0-9a-f]{64}$/.test(r.pressToken)
+    && typeof r.expiresAt === 'string' && Number.isFinite(Date.parse(r.expiresAt))
+    ? { press: r.press as number, pressToken: r.pressToken, expiresAt: r.expiresAt } : null
+}
+/** How many times the person's press is sent when no answer came (the server answers the same press the same). */
+const PRESS_TRIES = 3
 
 /**
  * A stopped card that asks the member to decide (agent-browser.md "The stopped card's answer"): what the next request must
  * match to continue it — the site, the Skill as the AI named it, the consultation — and the operator's question, which goes
  * back only to the next run's operator (never to the consultation AI). `choice` once the member pressed.
  */
-interface Decidable { host: string; skill: string | null; conversationId: string | null; question: string; choice: 'proceed' | 'stop' | null; at: number; used: boolean }
+interface Decidable {
+  host: string; skill: string | null; conversationId: string | null; question: string; choice: 'proceed' | 'stop' | null; at: number; used: boolean
+  /**
+   * The request the card stopped (its task, spaces folded): a request that names no card takes the member's ［そのまま進める］
+   * only when it is that same request again (Codex review of D-1: never another request in the same consultation).
+   */
+  task: string
+  /** A 事前テスト card pressed, then a real request without its number: refused once with the trial words, then left alone. */
+  warned?: true
+  /**
+   * The card came from a 事前テスト (a run that sends nothing): it is continued only as a 事前テスト again, never as a run
+   * that writes — whatever the request says (the card, not the AI's words, decides what kind of run continues it).
+   */
+  trial: boolean
+  /**
+   * A login card (`need-login` of a run that wrote nothing; design memo 「ログインで止まったら続きから」 12-23): `waiting` once
+   * the member pressed ［開いてログインする］, `returned` once they came back to ACB (the one continuation, sent once), then
+   * `used` when the new run starts. It never carries a decision: the next run gets no 「そのまま進める」 (Codex review 1).
+   */
+  login?: 'shown' | 'waiting' | 'returned'
+  /**
+   * A login card: the sign-in page the run stopped on (its origin and path only). Coming back to ACB counts as `returned`
+   * only once the site's window has left it (owner 12-23, D-2): still there, the card keeps waiting.
+   */
+  signInAt?: string
+  /** When the card was kept (a login card's whole life is bounded by it). */
+  shownAt: number
+}
+
+/**
+ * A page's place as a login card compares it: its origin and path (a sign-in page's query changes on each visit). The
+ * snapshot's address is a path of the operated host; the window's is whole (another host: a sign-in provider's page).
+ */
+function signInPlace(address: string | null, host: string): string | null {
+  if (!address) return null
+  try { const u = new URL(address, `https://${host}/`); return u.protocol === 'https:' ? `${u.origin}${u.pathname}` : null } catch { return null }
+}
+
+/** A request's task as a card keeps it: spaces folded (the same request asked again matches). */
+/**
+ * An address the operator goes to as text: each run of `%XX` read as letters where it decodes (one bad run does not keep
+ * the others encoded), `+` as a space.
+ */
+const decodedPath = (path: string) => path.replace(/\+/g, ' ').replace(/(?:%[0-9A-Fa-f]{2})+/g, run => { try { return decodeURIComponent(run) } catch { return run } })
+const sameTask = (task: string) => task.normalize('NFC').replace(/\s+/g, ' ').trim()
 
 /** A server refusal → the consultation AI's fixed words (busy: with roughly when the domain frees up, when the server said). */
 function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: number): string {
@@ -181,6 +284,9 @@ function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: numbe
   if (code === 'BROWSER_AI_STOPPED') return W.stopped
   if (code.startsWith('BROWSER_DEVICE_')) return W.pc
   if (code === 'BROWSER_SKILL_AMBIGUOUS') return W.skillAmbiguous
+  // What the person does next, when the server says which (trial 12/23: the reason was only on the admin's screen).
+  if (code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED') return W.skillSiteNotRegistered
+  if (code === 'BROWSER_SKILL_NOT_APPROVED') return W.skillNotApproved
   if (code.startsWith('BROWSER_SKILL_')) return W.skill
   return W.failed
 }
@@ -194,6 +300,23 @@ const frameStartOf = (v: unknown): BrowserFrameRunStart | null => {
   return r && typeof r.runId === 'string' && /^bf_[0-9a-f]{32}$/.test(r.runId) && Array.isArray(r.frames) && typeof r.planHash === 'string' ? r : null
 }
 const workFrames = (frames: readonly BrowserFrameView[]): WorkFrame[] => frames.map(workFrameOf)
+/**
+ * How a run under test ended before any write fit a frame (the end's `stop`): the window lost its hold on the page (a held
+ * write may have left on its own) or closed → `window-lost` (unknown, never green); the login; the run's time or steps;
+ * the operator's own finish or stop → no fitting write was reached. A run that never got going, or that the member, the AI
+ * stop or the app ended (refused, the network, the stop button, a changed context): null — the server's own `ended`.
+ */
+export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | { kind: 'end'; end: WorkEnd } | { kind: 'answer'; answer: { do: string; why?: unknown } }, gaveUp: boolean): BrowserTrialStop | null {
+  if (gaveUp) return 'window-lost'
+  const why = worked.kind === 'refused' ? worked.why
+    : worked.kind === 'end' ? (worked.end.kind === 'stopped' ? worked.end.why : worked.end.kind === 'unknown' ? 'window-closed' : null)
+      : worked.answer.do === 'stop' ? worked.answer.why : null
+  if (why === 'window-closed') return 'window-lost'
+  if (why === 'need-login') return 'need-login'
+  if (why === 'timeout' || why === 'rounds') return 'time'
+  if (why === 'stop-button' || why === 'ai-stopped' || why === 'context-changed' || why === 'network' || why === 'server-refused') return null
+  return 'no-write'
+}
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
 /** The screen the operator stopped on, as its card keeps it (memory only). */
 const stopScreen = (image: BrowserOperatorImage | null | undefined) => browserStopScreen(image, bytes => Buffer.from(bytes).toString('base64'))
@@ -239,6 +362,19 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     while (entries.size > KEPT_CARDS) entries.delete(entries.keys().next().value as string)
   }
 
+  /** The card waits for the person from now until `until` (ms): the app's window is told (受け箱, a plugin's screen). */
+  const waitFrom = (e: Entry, until: number) => {
+    e.waits = { since: now(), until }
+    deps.onWaiting?.(e.companyId)
+  }
+  /** It no longer waits (pressed, answered, its time, the run cut). */
+  const waitEnds = (e: Entry) => {
+    // Another wait of the same card still open (a press while an ask is up): it stays listed.
+    if (!e.waits || (e.press && e.answerPress) || (e.ask && e.answerAsk) || e.decide) return
+    e.waits = null
+    deps.onWaiting?.(e.companyId)
+  }
+
   function viewOf(e: Entry): BrowserWriteView {
     // A write in doubt: ［済んでいた］［されていなかった］ from its time (the server decides at the press).
     const result = e.result && e.inDoubt
@@ -249,15 +385,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       sentences: [...e.sentences], card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
       result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
       ...(e.ask ? { ask: { line: e.ask.line, items: [...e.ask.items] } } : {}),
+      ...(e.press ? { press: { seq: e.press.seq, line: e.press.line, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
     }
   }
 
   /** Stopped cards that ask the member to decide, and their answers (main's memory, per member; agent-browser.md "The stopped card's answer"). */
   const decidables = new Map<string, Decidable>()
-  const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used'>) => {
+  const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used' | 'login' | 'shownAt' | 'signInAt'> & { login?: 'shown'; signInAt?: string | null }) => {
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
-    decidables.set(k, { ...d, choice: null, at: now(), used: false })
+    const { signInAt, ...rest } = d
+    decidables.set(k, { ...rest, ...(signInAt ? { signInAt } : {}), choice: null, at: now(), shownAt: now(), used: false })
     while (decidables.size > KEPT_CARDS) decidables.delete(decidables.keys().next().value as string)
   }
 
@@ -299,6 +437,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     frames: () => WorkFrame[] | null
     writes: () => WorkWriteSeen[]
     locked: () => boolean
+    /**
+     * Whether `text` the operator would put into the site — typed, an address it goes to, a value of its plan — carries one
+     * of the work's file labels or 「限られたフォルダ」 (`carriesFileLabel`): never done; absent: no files.
+     */
+    typesLabel?: (text: string) => boolean
+    /** The work's files by number (`attachOperatorLabel`: never a name) and how one goes into a file field; absent: none. */
+    attach?: { labels: readonly string[]; put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }> }
     /** How many held writes are being sent now (0 in the preview). */
     sending?: () => number
     /**
@@ -326,11 +471,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     /** Why `current()` said no (the AI stop, the member's stop or the consultation closed, the window, the context). */
     whyNot: () => WorkStopReason
     log: BrowserRunLogStep[]
-  }): Promise<{ kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null } | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }> {
+  }): Promise<{ kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null } | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }> {
     const history: BrowserBrowseHistoryEntry[] = []
     let notes = ''
     // The app's one re-ask after an answer out of its form (fixed words), or null: one per slip, within the run's steps.
     let retry: string | null = null
+    /** The plan carried a label once already (`plan-label`): a second one ends the run. */
+    let planLabelAsked = false
     const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
     // Whether the last thing done was an action that may make the page write (a press, typing, a choice, back).
     let acted = false
@@ -350,6 +497,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const shown: BrowserPageSnapshot | null = await o.win.snapshot()
       if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
       if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
+      // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
+      if (browserPageAsksSignIn(shown)) {
+        o.trail.end('stop', null)
+        return { kind: 'answer', answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(o.items.length), question: null }, screen: null, signInAt: signInPlace(shown.address, o.host) }
+      }
       // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
       // goes with the page (a press by position is measured in its pixels).
       const image = (await o.win.screenshot?.(shown)) ?? null
@@ -363,7 +515,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         material: workMaterial({
           phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan, frames: o.frames(), page,
           history: toolsetHistory(o.toolset, history),
-          writes: o.writes(), notes, round, rounds: o.budget.steps, retry,
+          writes: o.writes(), notes, round, rounds: o.budget.steps, retry, ...(o.attach ? { files: o.attach.labels } : {}),
         }),
         image,
       })
@@ -371,7 +523,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
       if (!step.ok) return { kind: 'end', reason: 'operator-failed', end: stopped('operator') }
       const read = readToolsetAnswer(o.toolset, step.text, { page, history, host: o.host })
-      const parsed = 'problem' in read ? read : parseWorkAnswer(read.text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host })
+      const parsed = 'problem' in read ? read : parseWorkAnswer(read.text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0 })
       if ('problem' in parsed) {
         // Out of form: asked again once (the next of the run's steps, the same page, the rule it broke in fixed words);
         // a second slip in a row ends the run, the card's trail naming the rule.
@@ -385,12 +537,42 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       o.trail.notes(parsed.notes)
       o.trail.unlisted(parsed.unlisted)
       const answer = parsed.answer
+      // A plan whose values carry a file's label would promise the person text the run never types (independent review of
+      // #1629): asked again once like an answer out of form, then the run ends naming it.
+      if (answer.do === 'plan' && o.typesLabel && answer.values.some(v => o.typesLabel?.(v.value))) {
+        if (!planLabelAsked && round < o.budget.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label', o.toolset); continue }
+        o.trail.problem('plan-label')
+        return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
+      }
       if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
         o.trail.end(answer.do, parsed.reason)
-        // The screen this answer was given on: what a stopped card shows the member (memory only).
-        return { kind: 'answer', answer, screen: image }
+        // The screen this answer was given on: what a stopped card shows the member (memory only); a login stop, where.
+        return { kind: 'answer', answer, screen: image, signInAt: answer.do === 'stop' && answer.why === 'need-login' ? signInPlace(page.address, o.host) : null }
+      }
+      if (answer.do === 'attach') {
+        // A file into a file field: the page may send it at once (its own upload), so it waits like a press while a held
+        // write is being sent, and a write it makes names it. Not in the stored run log (its words are the read run's).
+        // The same wait as a press's (Codex review): a write an earlier action may still start is held and shown first, so
+        // a second file never takes a field's place before the write that carries the first is read.
+        if (!o.attach || (o.sending?.() ?? 0) > 0 || (lastPress && (o.heldCount?.() ?? 0) === lastPress.since && await o.writeCameLate?.(lastPress.since, lastPress.at))) {
+          history.push({ do: 'attach', ref: answer.ref, outcome: 'refused', why: 'sending' })
+          continue
+        }
+        if (o.actions) o.actions.n = history.length + 1
+        lastPress = { since: o.heldCount?.() ?? 0, at: performance.now() }
+        const put = await o.attach.put(answer.ref, answer.file, o.cut.signal)
+        acted = true
+        history.push({ do: 'attach', ref: answer.ref, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
+        continue
       }
       const action: BrowserBrowseAction = answer
+      // A file's label is never typed into the site, nor sent in an address it goes to (the person asked for their values,
+      // not the app's words for a file); the card says the app held it back.
+      if (o.typesLabel && ((action.do === 'type' && o.typesLabel(action.text)) || (action.do === 'go' && o.typesLabel(decodedPath(action.path))))) {
+        history.push({ do: action.do, ...('ref' in action ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
+        o.trail.labelHeld()
+        continue
+      }
       const mayWrite = action.do !== 'wait' && action.do !== 'go'
       // After the held writes: while one is being sent, nothing that could make another write is done (a press queued
       // behind it would be sent as a second write: seen on a real window); a press after one that has made no write yet
@@ -519,6 +701,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const userId = deps.userId()
     if (!userId || !BROWSER_COMPANY_ID_RE.test(input.companyId)) return said(W.failed)
     if (input.skill !== null && browserSkillRef(input.skill) !== input.skill) return said(W.badInput)
+    const trial = input.trial === true
+    if (trial && input.skill === null) return said(TW.needsSkill)
     const { companyId } = input
     const host = input.site
     if (!deps.registered(companyId, host)) return said(W.notAllowed)
@@ -529,11 +713,32 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     let decision: Decidable | null = null
     if (input.decision !== undefined && input.decision !== null) {
       const d = decidables.get(key(userId, companyId, input.decision))
-      if (!d || d.used || d.choice !== 'proceed' || d.host !== host || d.skill !== input.skill || now() - d.at > DECISION_MS
+      // A login card continues only after the member came back to ACB from its ［開いてログインする］; a decide card only
+      // after ［そのまま進める］. The AI naming a card is never enough.
+      const pressed = d ? (d.login !== undefined ? d.login === 'returned' : d.choice === 'proceed') : false
+      if (!d || d.used || !pressed || d.host !== host || d.skill !== input.skill || now() - d.at > DECISION_MS
         || (d.conversationId !== null && d.conversationId !== input.conversationId)) return said(W.badDecision)
+      // A 事前テスト's card goes on only as a 事前テスト (it never becomes a run that writes), and a real card never as one.
+      if (d.trial !== trial) return said(d.trial ? TW.decisionTrial : W.badDecision)
       // Used once the run really starts (below): a refusal before that (no window, busy, the Skill) keeps the answer.
       decision = d
-      decided = { question: d.question, answer: 'proceed' }
+      // A login carries no decision of the person's (Codex review 1): nothing goes to the operator or into the promise.
+      if (d.login === undefined) decided = { question: d.question, answer: 'proceed' }
+    } else if (input.conversationId) {
+      // No card named: the member's ［そのまま進める］ in this very consultation is found here (whole-picture check 4, item 9:
+      // the member's bubble carries no card number and no tool word). Only the one card they pressed in this consultation,
+      // for this site, Skill and kind of run, unused and in time; two such cards: none is taken (the AI goes on without).
+      const mine = `${userId}|${companyId}|`
+      const task = sameTask(input.task)
+      const pressed = [...decidables.entries()].filter(([k, d]) => k.startsWith(mine) && d.login === undefined && !d.used && d.choice === 'proceed'
+        && d.conversationId === input.conversationId && d.host === host && d.skill === input.skill && d.task === task && now() - d.at <= DECISION_MS)
+      const d = pressed.length === 1 ? pressed[0][1] : null
+      // A 事前テスト's card goes on only as a 事前テスト: a real request right after it is stopped once with the trial words.
+      if (d && d.trial && !trial && !d.warned) { d.warned = true; return said(TW.decisionTrialPressed) }
+      if (d && d.trial === trial) {
+        decision = d
+        decided = { question: d.question, answer: 'proceed' }
+      }
     }
     const operator = deps.operator()
     if (!operator) return said(W.noOperator)
@@ -562,9 +767,56 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       : !stillCurrent() ? 'context-changed' : win.closed() || deps.window(companyId, host) !== win ? 'window-closed' : 'context-changed')
     let frameRun: BrowserFrameRunStart | null = null
     let entry: Entry | null = null
+    // 事前テスト: what the first fitting write came to (`reached`: one was handed to the server) and how a test ended without one.
+    const tried: { reached: boolean; result: WorkTrialSeen | null; line: string | null } = { reached: false, result: null, line: null }
+    let trialStop: BrowserTrialStop | null = null
+    // The files the person sends: read once here, before anything opens (one that cannot go refuses the request).
+    let runFiles: RunAttachments | null = null
+    const prepared: PreparedAttach[] = []
     try {
       const resolved = await operator.resolve(deps.cliPath(), deps.parentEnv())
       if (!resolved.ok) return said(W.noOperator)
+      if (input.files && input.files.length > 0) {
+        if (!input.companyRoot || !deps.attachments) return said(W.attachUnavailable)
+        runFiles = deps.attachments(companyId, input.companyRoot)
+        for (const [i, f] of input.files.entries()) {
+          const p = await runFiles.prepare(f)
+          if (!p.ok) return said(W.attachRefused(i + 1, p.why))
+          prepared.push(p.prepared)
+        }
+      }
+      // What the operator is told never names a file the person sends, only its label (independent review of #1617).
+      // What the consultation AI wrote for it: the request, the person's limits and the headings to read. Never the person's
+      // values: they are what reaches the site, exactly as asked (the person sees them on the card and presses that write);
+      // and the operator never types a label (`typesLabel`), so a label is never a value either.
+      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders }))
+      const hide = (t: string) => (labelled.length > 0 ? withFileLabels(t, labelled) : t)
+      const personValues = (input.values ?? []).map(v => v.value)
+      const labelCheck = { files: labelled.length, hidFolder: labelled.some(l => l.privateFolders.length > 0), values: personValues }
+      const typesLabel = labelled.length === 0 ? undefined : (text: string) => carriesFileLabel(text, labelCheck)
+      // The person's values go as said, but not a sent file's folder and name together (refused: the consultation AI calls
+      // again with the name only), and a private folder's name only when the person's own words of this turn hold it or
+      // they press for it once here, before anything opens (independent review of #1629).
+      const withPath = valueWithFilePath(personValues, labelled)
+      if (withPath >= 0) return said(W.valueHasPath(withPath + 1))
+      // Their own words count only when they do not also say to leave something out (then they are asked).
+      const ownSaid = (name: string) => isOwnWordsFragment(name, input.ownWords) && !ownWordsWithhold(input.ownWords?.texts ?? [])
+      const toAsk = (input.values ?? []).flatMap(v => (privateNamesIn(v.value, labelled).some(n => !ownSaid(n)) ? [v] : []))
+      if (toAsk.length > 0) {
+        if (!input.askPerson) return said(W.valueNeedsPerson)
+        // The question shows each value exactly: one with an invisible or text-turning character cannot be, so it is refused.
+        if (!toAsk.every(v => pressValueShowable(v.label) && pressValueShowable(v.value))) return said(W.valueNotShowable)
+        const answer = await input.askPerson([{
+          question: workValueQuestion(toAsk), header: WORK_VALUE_ASK.header, multiSelect: false,
+          options: [{ label: WORK_VALUE_ASK.yes, description: WORK_VALUE_ASK.yesAbout }, { label: WORK_VALUE_ASK.no, description: WORK_VALUE_ASK.noAbout }],
+        }], cut.signal).catch((): ChoiceResult => ({ cancelled: 'unavailable' }))
+        const yes = 'answers' in answer && answer.answers.length === 1 && answer.answers[0].selected.length === 1 && answer.answers[0].selected[0] === WORK_VALUE_ASK.yes && !answer.answers[0].other
+        if (!yes) return said(W.valueNotAllowed)
+      }
+      /** The operator's words for the person's card: each file's label shown with its name (`withFileNames`). */
+      const forCard = (t: string) => withFileNames(t, labelled, personValues)
+      const operatorTask = hide(input.task)
+      const operatorItems = (input.items ?? []).map(hide)
       // This member's own leftover ends on this company (a lost `end` / `finish`) go first, so the lock they hold is let go.
       await deps.pendingEnds?.flush(userId, companyId)
       // When the frames run was asked for: the card waits no longer than the server keeps a waiting run (counted from then).
@@ -617,10 +869,18 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // [a Skill] the server builds the frames from the approved declaration it reads itself, and says which Skill a name
       // means (its path: the company's or a department's; a name two Skills share is refused, never guessed).
       if (input.skill !== null) {
-        const started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation })
+        const asTrial = trial ? { trial: 1 as const } : {}
+        let started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, ...asTrial })
+        // A Skill whose write the person sends from ACB: this app knows the press, so it asks again saying so (`press: 1`),
+        // only after the server's refusal (an older server refuses the key; an older app never says it).
+        if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
+          started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, press: 1, ...asTrial })
+        }
         if (started.kind !== 'ok') return said(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
         if (!frameRun || frameRun.host !== host) return said(W.failed)
+        // A test only on a run the server marked under test (it permits nothing there); never the other way round either.
+        if (trial !== (frameRun.trial === true)) return said(W.failed)
       }
       // Checked before anything is asked of the member (an earlier write in doubt), so nobody answers for a run that cannot start.
       // The steps of exactly the Skill the server's frames come from (never the name the AI typed), and only exactly the text
@@ -650,7 +910,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (earlier) return stoppedBefore(earlier)
       }
       if (decision) decision.used = true
-      const person: WorkPerson = { said: input.said ?? [], values: input.values ?? [], ...(decided ? { decided: [decided] } : {}) }
+      // A value's label names a field, it is never typed: told to the operator with the files hidden like the request (Codex
+      // review of #1629). The promise keeps the labels as said (a Skill's field binds by its label).
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value })), ...(decided ? { decided: [decided] } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -666,7 +928,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
-          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: null, items: input.items, steps,
+          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
         })
@@ -683,14 +945,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const shot = previewed.kind === 'answer' ? stopScreen(previewed.screen) : null
           keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot))
-          if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: previewNext.question })
+          if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: previewNext.question, trial, task: sameTask(input.task) })
+          if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: previewed.kind === 'answer' ? previewed.signInAt : null })
           input.onCard(previewRan.runId)
-          asked = previewNext?.kind === 'decide'
+          asked = previewNext?.kind === 'decide' || (previewNext?.kind === 'login' && previewNext.resume === true)
         }
         // The preview's run must have let the domain go before the frames run starts (one lock across both, Codex review).
         if (!previewFinished.ok) return said(W.offline)
         if (previewed.kind === 'end') return said(workWordsForAi(previewed.end, input.items, []))
-        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked))
+        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked && previewed.answer.why === 'need-login' ? 'login' : asked))
         if (previewed.answer.do !== 'plan') return said(W.failed)
         plan = previewed.answer
         // [ad hoc] the frames from the plan, checked by the server with the declaration's rules; never pre-approvable.
@@ -700,14 +963,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           if (started.kind !== 'ok') return said(refusedWords(started, now()))
           frameRun = frameStartOf(started.value)
           if (!frameRun || frameRun.host !== host || !frameRun.needsApproval) return said(W.failed)
-          const earlier = await askEarlier(frameRun, plan.summary)
+          const earlier = await askEarlier(frameRun, forCard(plan.summary))
           if (earlier) return stoppedBefore(earlier)
         }
       }
       const run = frameRun as BrowserFrameRunStart
       entry = {
         userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [],
-        sentences: workPlanSentences({ summary: plan?.summary ?? input.task, affects: plan?.affects ?? '', frames: workFrames(run.frames) }),
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) })],
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
         inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
       }
@@ -722,7 +985,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(v.normalize('NFC'), 'utf8').digest('hex')}`
       const built = buildBrowserRunPromise({
         // A plan exists only from a preview, which runs only for a run with a card: a pre-approved run promises nothing read.
-        frames: workFrames(run.frames), person: person.values, preview: plan ? plan.values : null, decisions: decided ? ['proceed'] : [], digest,
+        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? plan.values : null, decisions: decided ? ['proceed'] : [], digest,
       })
       let promised: BrowserRunPromiseInput | null = null
       /** When the work's operator run stops operating (its deadline, set once it started). */
@@ -747,12 +1010,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const until = Math.min(now() + ASK_MS, Date.parse(run.expiresAt) || now() + ASK_MS, workUntil.at)
           let timer: ReturnType<typeof setTimeout> | undefined
           let onCut = () => {}
-          const done = (a: boolean) => { clearTimeout(timer); cut.signal.removeEventListener('abort', onCut); e.ask = null; e.answerAsk = null; resolve(a) }
+          const done = (a: boolean) => { clearTimeout(timer); cut.signal.removeEventListener('abort', onCut); e.ask = null; e.answerAsk = null; waitEnds(e); resolve(a) }
           timer = setTimeout(() => done(false), Math.max(0, until - now()))
           onCut = () => done(false)
           cut.signal.addEventListener('abort', onCut, { once: true })
           e.ask = { line: q.line, items: q.items }
           e.answerAsk = done
+          waitFrom(e, until)
           if (cut.signal.aborted) done(false)
         })
         if (!allowed) return 'denied'
@@ -761,6 +1025,56 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         added.push(q.addition)
         return 'allowed'
       }
+      /**
+       * The person's press for a held write of a `confirm: person` frame (browser design 12-22 §2): registered with the
+       * server (its one-time value kept in this closure only), the card shown until the press's time, the run's time or the
+       * work's operating time, whichever is first; the person's ［申請する］ sent with that value and the fingerprint.
+       */
+      const askPress = async (q: PressAsk): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }> => {
+        const api = deps.api
+        if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
+        const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+        const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
+        if (!r) return { kind: 'failed' }
+        if (cut.signal.aborted || !current()) return { kind: 'denied' }
+        const token = r.pressToken
+        return new Promise((resolve) => {
+          const until = Math.min(Date.parse(r.expiresAt), now() + BROWSER_PRESS_HOLD_MS, Date.parse(run.expiresAt) || now() + BROWSER_PRESS_HOLD_MS, workUntil.at)
+          let timer: ReturnType<typeof setTimeout> | undefined
+          let onCut = () => {}
+          let open = true
+          const finish = (a: { kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }) => {
+            if (!open) return
+            open = false
+            clearTimeout(timer)
+            cut.signal.removeEventListener('abort', onCut)
+            e.press = null
+            e.answerPress = null
+            waitEnds(e)
+            resolve(a)
+          }
+          timer = setTimeout(() => finish({ kind: 'denied' }), Math.max(0, until - now()))
+          onCut = () => finish({ kind: 'denied' })
+          cut.signal.addEventListener('abort', onCut, { once: true })
+          e.press = { seq: r.press, line: q.line, verb: q.verb, items: q.items }
+          waitFrom(e, until)
+          e.answerPress = async (pressed) => {
+            if (!open) return 'gone'
+            if (!pressed) { finish({ kind: 'denied' }); return 'denied' }
+            for (let i = 0; i < PRESS_TRIES; i++) {
+              const a = await api.framePress!(companyId, run.runId, r.press, { pressToken: token, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+              // The wait ended meanwhile (the run stopped, its time): the writer sends nothing for it.
+              if (!open) return 'gone'
+              if (a.kind === 'ok') { finish({ kind: 'pressed', seq: r.press }); return 'pressed' }
+              if (a.kind === 'refused') break
+            }
+            finish({ kind: 'failed' })
+            return 'failed'
+          }
+          if (cut.signal.aborted) finish({ kind: 'denied' })
+        })
+      }
+      const writerPress: WriterPress = { ask: askPress, sha256Hex: (d) => createHash('sha256').update(d).digest('hex') }
       const writerPromise: WriterPromise | null = promised
         ? { state: () => browserPromiseState(promised as BrowserRunPromiseInput, added), digest, ask: askPerson }
         : null
@@ -768,12 +1082,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The plan card: ［任せる］ (the one-time value, from here only) or ［やめる］, the turn's stop, or the server's 10 minutes.
       if (run.needsApproval) {
         const decision = await new Promise<'approved' | 'cancelled'>((resolve) => {
-          const timer = setTimeout(() => resolve('cancelled'), Math.max(0, frameAskedAt + browserFrameApproveMs(input.skill !== null ? 'skill' : 'adhoc') - now()))
+          const until = frameAskedAt + browserFrameApproveMs(input.skill !== null ? 'skill' : 'adhoc')
+          let timer: ReturnType<typeof setTimeout> | undefined
           let onCut = () => {}
-          const done = (d: 'approved' | 'cancelled') => { clearTimeout(timer); cut.signal.removeEventListener('abort', onCut); e.decide = null; resolve(d) }
+          const done = (d: 'approved' | 'cancelled') => { clearTimeout(timer); cut.signal.removeEventListener('abort', onCut); e.decide = null; waitEnds(e); resolve(d) }
+          timer = setTimeout(() => done('cancelled'), Math.max(0, until - now()))
           onCut = () => done('cancelled')
           cut.signal.addEventListener('abort', onCut, { once: true })
           e.decide = done
+          waitFrom(e, until)
           if (cut.signal.aborted) done('cancelled')
         })
         e.approvalToken = null
@@ -819,6 +1136,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const workLog: BrowserRunLogStep[] = []
       const actions = { n: 0 }
+      // The Skill's account marker: read when the work enters the window, then before each permit; a write is sent only
+      // while it reads the same (a window without the reader, a page without the marker: nothing is sent).
+      const marker = typeof run.accountMarker === 'string' && run.accountMarker !== '' ? run.accountMarker : null
+      const account: { first: string | null | undefined } = { first: undefined }
+      const readAccount = async () => (marker && win.accountMarker ? await win.accountMarker(marker).catch(() => null) : null)
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
@@ -841,14 +1163,54 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           return readBackUnchanged(sent, was, (await readBoth(heldPath)).text) ? 'unchanged' : null
         },
         promise: () => writerPromise,
+        press: () => writerPress,
+        // The files this run put into the page, by field: a write carrying one is built from these copies.
+        ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
+        // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.
+        ...(trial ? {
+          trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => {
+            if ('local' in q) tried.result = { outcome: 'refused', code: q.local, card: null }
+            else {
+              const a = deps.api.frameTrialCheck
+                ? await deps.api.frameTrialCheck(companyId, run.runId, q).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+                : { kind: 'no-answer' as const }
+              tried.result = a.kind === 'ok' ? workTrialSeenOf(a.value) : null
+            }
+            const f = run.frames[q.frame - 1]
+            tried.line = workWriteLine(f?.method ?? 'POST', f?.path ?? null, f?.query ?? null)
+            tried.reached = true
+            // Nothing more of this run is tried: the operator stops here.
+            cut.abort()
+          },
+        } : {}),
+        ...(marker ? { sameAccount: async () => { const now = await readAccount(); return now !== null && account.first !== undefined && now === account.first } } : {}),
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       const worked = await runOperator({
-        phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
+        trial,
+        phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
+        ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
+        ...(typesLabel ? { typesLabel } : {}),
+        // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).
+        ...(marker ? { onEntered: async () => { await win.settled?.(cut.signal).catch(() => {}); if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
+      if (trial) {
+        // The test's one result: the server's judgment of the first fitting write, or how the run ended before one.
+        const stop: BrowserTrialStop | null = tried.reached ? null : trialStopOf(worked, writer.gaveUp())
+        if (stop) trialStop = stop
+        // The window lost its hold on the page (a write may have left on its own): unknown, whatever the server judged —
+        // the card never says nothing was sent then (Codex review).
+        const seen: WorkTrialSeen = writer.gaveUp() ? { outcome: 'unknown', code: 'window-lost', card: null }
+          : tried.result ?? (tried.reached ? { outcome: 'stopped', code: 'no-answer', card: null } : { outcome: stop === 'window-lost' ? 'unknown' : 'stopped', code: stop, card: null })
+        e.card = workTrialCard(seen, tried.line)
+        e.readAt = new Date(now()).toISOString()
+        e.phase = 'finished'
+        e.result = { outcome: 'stopped', headline: e.card.headline, done: [], notDone: tried.line ? [tried.line] : [], unknown: [], byHand: [], confirm: null }
+        return said(TW.forAi[seen.outcome])
+      }
       const held = writer.records()
       /**
        * The write ledger's machine check (agent-browser.md "The write ledger across requests"): the write in doubt (the one
@@ -887,7 +1249,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const unreadAddresses = reads.filter(r => !r.after).map(r => r.pattern)
       // Sent is not done (agent-browser.md "Sent is not done"): what reading back says of the writes the site took.
-      const business = workBusinessOf(doneRecords.length, reads)
+      // None of the run's writes reached the site (the operator ended before the send): said as it is (trial 12/23).
+      const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length)
       // A held write refused as outside the frames is why the operator then stopped: said first (incident 2026-11-27).
       const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' }
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
@@ -897,10 +1260,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
             : worked.answer.do === 'done' ? { kind: 'done', business } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome))
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
+      // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
+      const receipts = workReceipts(records, workFrames(run.frames))
       e.card = workResultCard({
         end, summary: answer?.do === 'done' ? answer.result : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}) })),
-        afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null,
+        afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts,
       })
       // Said once on the card, so the person knows the app (not the site's answer) found it done.
       if (landed) e.card = { ...e.card, headline: `${e.card.headline}${CW.readBackDone}` }
@@ -910,7 +1275,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       e.next = workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
-      if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: e.next.question })
+      if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: e.next.question, trial, task: sameTask(input.task) })
+      if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: worked.kind === 'answer' ? worked.signInAt : null })
       // The screen it stopped on goes beside what the card asks (memory only, this member's card).
       e.screen = e.next && worked.kind === 'answer' ? stopScreen(worked.screen) : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
@@ -920,7 +1286,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The server's own time for the answer (and whatever it already knows of that write) drives the card's buttons.
       if (e.inDoubt) await syncDoubt(e)
       const unread = answer && answer.do !== 'plan' ? answer.unread : []
-      return said(worked.kind === 'refused' ? worked.words : workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide'))
+      return said(worked.kind === 'refused' ? worked.words : workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts))
     } finally {
       clearInterval(watchStop)
       input.signal.removeEventListener('abort', onTurn)
@@ -928,18 +1294,39 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (entry?.decide) entry.decide('cancelled')
       if (entry && entry.phase !== 'finished' && entry.phase !== 'failed') entry.phase = 'failed'
       busyWindows.delete(windowKey)
+      // The stand-ins go with the run (the window has left the page by now: runOperator awaits it).
+      if (runFiles) void runFiles.dispose().catch(() => {})
       // The frames run ends with the task: its unused frames vanish (a write on its way is left to its report or time-out).
       // An end lost to the network is kept and sent again until the run's own hour (agent-browser.md "Letting a domain go").
       if (frameRun) {
         const ending = frameRun
         const until = Date.parse(ending.expiresAt)
-        void sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId))
+        const stopped = trialStop
+        void sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined))
       }
+    }
+  }
+
+  /**
+   * The work's files as the operator uses them: by number, each put into a file field as its stand-in only (the window
+   * checks it is one), the field it went into kept so a write carrying it is built from the copy.
+   */
+  function attachOf(win: BrowserBrowseSurface, files: RunAttachments, list: readonly PreparedAttach[]): NonNullable<Parameters<typeof operate>[0]['attach']> {
+    return {
+      labels: list.map((p, i) => attachOperatorLabel(i + 1, p.file)),
+      async put(ref, n, signal) {
+        const p = list[n - 1]
+        if (!p || !win.attach) return { ok: false, why: 'failed' }
+        const r = await win.attach(ref, p.standIn, signal, field => files.keep(p, field))
+        return r.ok ? { ok: true } : r
+      },
     }
   }
 
   /** One browse run of the task (the server's run and lock, the window in `ai` mode), its log and lock always told. */
   async function runOperator(o: {
+    /** A run under test: the window gets no way to send (`BrowserWorkHooks.trial`). */
+    trial?: boolean
     phase: 'preview' | 'work'
     userId: string
     companyId: string
@@ -959,12 +1346,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     frameRunId: string | null
     /** Told when the app stops operating this run (its deadline), once it started. */
     onDeadline?: (at: number) => void
+    /** Awaited once the window is entered, before the operator's first look (the work reads the account marker here). */
+    onEntered?: () => Promise<void>
     cut: AbortController
     current: () => boolean
     whyNot: () => WorkStopReason
     conversation: { conversationId?: string }
     neverReadFits: (pathAndQuery: string) => boolean
     writer: FrameWriter | null
+    /** The work's files (operate's `attach`); absent: none. */
+    attach?: Parameters<typeof operate>[0]['attach']
+    typesLabel?: Parameters<typeof operate>[0]['typesLabel']
     log?: BrowserRunLogStep[]
     actions?: { n: number }
     trail: OperatorTrailRecorder
@@ -973,7 +1365,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     /** Set to the operator run's id once the server gave it (a stopped preview's card is named by it). */
     ran?: { runId: string | null }
   }): Promise<
-    | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null }
+    | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null }
     | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }
     | { kind: 'refused'; words: string; why: WorkStopReason }
   > {
@@ -991,6 +1383,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     o.onDeadline?.(deadline)
     const log = o.log ?? []
     const writer = o.writer
+    // While the person answers a card (a press, 「書いてよい」) the operator takes no step, so nothing renews the run's lease:
+    // kept here (`{ wait: true }`, no step) so a card shown for its ten minutes is still pressable then (whole-picture check 4,
+    // item 4). An older server takes a step for it; a refusal changes nothing here (the run's next step or permit says so).
+    const leaseMs = typeof (answered as { leaseMs?: unknown } | null)?.leaseMs === 'number' && Number.isFinite((answered as { leaseMs: number }).leaseMs) && (answered as { leaseMs: number }).leaseMs > 0
+      ? (answered as { leaseMs: number }).leaseMs : BROWSER_RUN_LIMITS.leaseMs
+    let keeping = false
+    const keepLease = writer ? setInterval(() => {
+      if (keeping || writer.asking() === 0) return
+      keeping = true
+      void deps.api.runContinue(o.companyId, browseRunId, { wait: true }).catch(() => {}).finally(() => { keeping = false })
+    }, Math.max(1, Math.floor(leaseMs / 3))) : null
     let outcome: BrowserRunOutcome = 'failed'
     let reason: BrowserRunEndReason | undefined
     let entered = false
@@ -1005,16 +1408,19 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // original may have gone out on its own (not parked yet); otherwise a held write not sent is not sent, one on its
         // way keeps its own result (agent-browser.md "Writes within frames, in the app").
         detached: (originalMayHaveGone: boolean) => { if (originalMayHaveGone) writer?.abandon('detached'); else writer?.close() },
+        ...(o.trial ? { trial: true as const } : {}),
       }
       if (!(await o.win.enter(() => deps.stopped(o.companyId) || !o.current(), hooks))) {
         reason = 'refused'
-        return { kind: 'end', reason, end: { kind: 'stopped', why: 'blocked' } }
+        // On a company account screen (or moving there) the AI never starts: the card asks the person to log in.
+        return { kind: 'end', reason, end: { kind: 'stopped', why: o.win.signingIn?.() ? 'need-login' : 'blocked' } }
       }
+      if (o.onEntered) await o.onEntered().catch(() => {})
       const got = await operate({
         phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),
         task: o.task, person: o.person, skill: o.skill, plan: o.plan, items: o.items, steps: o.steps, adhoc: o.adhoc,
         frames: () => (typeof o.frames === 'function' ? o.frames() : o.frames),
-        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}),
+        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}), ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}),
         ...(writer ? {
           sending: () => writer.sending(), heldCount: () => writer.heldCount(),
           writeCameLate: (since: number, at: number) => writeCameLate(writer, since, at, o.cut.signal),
@@ -1031,6 +1437,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       return got
     } finally {
+      if (keepLease) clearInterval(keepLease)
       // Nothing more is held; a write on its way finishes (its result recorded) before the window is given back — unless
       // the run already gave its writes up (a wait during the work ran out: they are kept unknown, never waited for twice).
       if (writer) {
@@ -1113,7 +1520,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const open = new Set(openRefusals(records))
     const unknown = records.filter(r => r.outcome === 'unknown' || open.has(r)).map(r => r.line)
     return {
-      outcome: end.kind === 'done' ? 'succeeded' : end.kind === 'unknown' ? 'unknown' : records.some(r => r.outcome === 'done') ? 'partial' : 'stopped',
+      outcome: end.kind === 'done' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded') : end.kind === 'unknown' ? 'unknown' : records.some(r => r.outcome === 'done') ? 'partial' : 'stopped',
       headline: headline ?? (end.kind === 'stopped' ? W.stoppedBy[end.why] : end.kind === 'unknown' ? CW.unknown : CW.doneUnconfirmed),
       done: records.filter(r => r.outcome === 'done').map(r => r.line),
       notDone: records.filter(r => r.outcome === 'not-sent' || r.outcome === 'refused' || (r.outcome === 'site-refused' && !open.has(r))).map(r => r.line),
@@ -1219,15 +1626,59 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       return { ok: true, view: viewOf(e) }
     },
     /**
+     * ［申請する］ (true) or ［やめる］ (false) on the card for a write the person sends from ACB (a window showing its
+     * consultation, the caller checked), naming the registration the card showed (`seq`: a card replaced meanwhile is never
+     * pressed). One press wins: a second, from another window, waits for it. The AI's tools never reach this.
+     */
+    async press(companyId: string, runId: string, seq: unknown, pressed: unknown): Promise<BrowserWriteGetResult | null> {
+      const e = mine(deps.userId(), companyId, runId)
+      if (!e) return null
+      if (e.pressing) { await e.pressing.catch(() => {}); return { ok: true, view: viewOf(e) } }
+      if (typeof pressed !== 'boolean' || !e.press || !e.answerPress || e.press.seq !== seq) return { ok: false, message: CW.pressGone }
+      const answered = e.answerPress(pressed)
+      e.pressing = answered
+      const a = await answered.finally(() => { e.pressing = null })
+      if (a === 'failed') return { ok: false, message: CW.pressFailed }
+      if (a === 'gone') return { ok: false, message: CW.pressGone }
+      return { ok: true, view: viewOf(e) }
+    },
+    /**
      * ［そのまま進める］／［やめる］ on a stopped card that asks the member to decide (agent-browser.md "The stopped card's answer"):
      * kept as the card's fixed answer, once. Only a later request that names this card (`decision`) continues it; nothing here
      * reaches the site or an AI.
+     *
+     * A login card instead takes `login` (［開いてログインする］ pressed: it waits) and then `returned` (the member came back to
+     * ACB's window): `returned` is answered ok **once**, within the wait, and only that answer lets the renderer send the
+     * continuation — a second window, a second focus or a late one gets the gone words (Codex review 7).
      */
-    decide(companyId: string, cardId: string, choice: unknown): { ok: true } | { ok: false; message: string } | null {
+    decide(companyId: string, cardId: string, choice: unknown): { ok: true } | { ok: false; message: string; waiting?: true } | null {
       const userId = deps.userId()
       if (!userId) return null
       const d = decidables.get(key(userId, companyId, cardId))
       if (!d) return null
+      if (d.login !== undefined) {
+        if (d.used) return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
+        if (choice === 'login') {
+          // Pressed again restarts the wait, never past the card's own time (Codex review: no reviving an old card).
+          if (d.login === 'returned' || now() - d.shownAt > DECISION_MS) return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
+          d.login = 'waiting'
+          d.at = now()
+          return { ok: true }
+        }
+        if ((choice === 'returned' || choice === 'signedIn') && d.login === 'waiting' && now() - d.at <= LOGIN_WAIT_MS) {
+          // Still on the sign-in page it stopped on (the window's address only: origin and path): not done yet — the card
+          // keeps waiting, the next return is asked again. A window that is gone or cannot tell: the person's return counts.
+          // ［ログインが済んだので続ける］ (`signedIn`, the person's own press on the card) goes on whatever the address says
+          // (a site may keep its address after sign-in): not signed in after all, the operator meets the sign-in page and
+          // stops again before anything (owner 12-23).
+          const at = choice === 'returned' && d.signInAt ? signInPlace(deps.window(companyId, d.host)?.address?.() ?? null, d.host) : null
+          if (at !== null && at === d.signInAt) return { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet }
+          d.login = 'returned'
+          d.at = now()
+          return { ok: true }
+        }
+        return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
+      }
       if (choice !== 'proceed' && choice !== 'stop') return { ok: false, message: CW.askGone }
       if (d.choice !== null && d.choice !== choice) return { ok: false, message: CW.askGone }
       d.choice = choice
@@ -1246,6 +1697,26 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (!e) return null
       if (e.phase === 'ready' && e.decide) e.decide('cancelled')
       return { ok: true, view: viewOf(e) }
+    },
+    /**
+     * The signed-in member's cards of the company that wait for them now (受け箱 and a business plugin's screen list them):
+     * the site, what it waits for and until when — never what the site showed or what is sent. Oldest first.
+     */
+    waiting(companyId: string): BrowserWaitingCard[] {
+      const userId = deps.userId()
+      if (!userId) return []
+      const at = now()
+      const out: BrowserWaitingCard[] = []
+      for (const e of entries.values()) {
+        if (e.userId !== userId || e.companyId !== companyId || !e.waits || e.waits.until <= at) continue
+        const kind = e.press && e.answerPress ? 'press' : e.ask && e.answerAsk ? 'ask' : e.phase === 'ready' && e.decide ? 'approve' : null
+        if (!kind) continue
+        out.push({
+          cardId: e.runId, kind, host: e.host, verb: kind === 'press' ? e.press!.verb : null,
+          until: new Date(e.waits.until).toISOString(), since: new Date(e.waits.since).toISOString(),
+        })
+      }
+      return out.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
     },
     /** The card's consultation (the caller lets only a window showing it read or press the card). */
     placeOf(companyId: string, runId: string): { conversationId: string | null } | null {

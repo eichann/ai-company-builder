@@ -12,6 +12,7 @@
  */
 import { existsSync } from 'fs'
 import { BROWSER_SKILL_FILE, BROWSER_SKILL_LIMITS, browserSkillPathOf, parseBrowserSkillPath, type BrowserSkillPlace } from '../../shared/core/browser-skill'
+import { BROWSER_FLOW_FILE, BROWSER_FLOW_LIMITS } from '../../shared/core/browser-flow'
 import { isValidFolderName } from '../../shared/core/names'
 import { isSameOrAncestorPath, pathKey } from '../../shared/core/paths'
 import { companyRepoPath } from '../lib/config'
@@ -258,6 +259,36 @@ export function browserSkillSource(deps: { companyData: CompanyDataSource; hasCo
       const department = shelfDepartment(companyId, place.department)
       if (department === undefined) return null
       return shelfRead(companyId, { departmentId: department?.id ?? null, name: place.name })
+    },
+
+    async flow(companyId, path) {
+      const place = placeOf(companyId, path)
+      if (!place) return null
+      const git = await repoOf(companyId)
+      if (git) {
+        const tree = await entryOf(git.repo, git.ref, place.path, 'tree')
+        const blob = tree ? await entryOf(git.repo, tree, BROWSER_FLOW_FILE, 'blob') : null
+        if (!tree || !blob) return null
+        try {
+          const size = Number((await gitAsync(['-C', git.repo, 'cat-file', '-s', blob], GIT)).trim())
+          if (!Number.isFinite(size)) return null
+          const text = size > BROWSER_FLOW_LIMITS.bytes ? 'too-large' : (await gitBufferAsync(['-C', git.repo, 'cat-file', 'blob', blob])).toString('utf8')
+          return { path: place.path, text, files: `git:${tree}` }
+        } catch {
+          return null
+        }
+      }
+      if (deps.hasCompanyFolder(companyId)) return null
+      const department = shelfDepartment(companyId, place.department)
+      if (department === undefined) return null
+      const shelf = deps.companyData.forCompany(companyId).skillShelf
+      const row = shelf.itemAt('skill', department?.id ?? null, place.name)
+      const at = row?.currentVersion
+      const path_ = row && at ? shelfPathOf(companyId, { departmentId: department?.id ?? null, name: place.name }) : null
+      const stored = row && at ? shelf.versionFiles(row.id, at)?.find(f => f.path === BROWSER_FLOW_FILE) : undefined
+      if (!path_ || !at || !stored) return null
+      const bytes = Buffer.from(stored.base64, 'base64')
+      return { path: path_, text: bytes.length > BROWSER_FLOW_LIMITS.bytes ? 'too-large' : bytes.toString('utf8'), files: `shelf:${at}` }
     },
 
     async shelfLanded(companyId, item, versions) {

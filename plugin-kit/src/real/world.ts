@@ -50,6 +50,8 @@ export interface RealWorldOptions {
   core?: string
   /** Where the world's files go (default: a new folder under the system's temp folder). */
   home?: string
+  /** Keep the practice Google of the sample's meetings after the company is made (a step that asks the calendar who came). */
+  keepGoogle?: boolean
   log?: (line: string) => void
 }
 
@@ -141,7 +143,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   const base = `http://127.0.0.1:${port}`
   let sinkProc: (Running & { url: string }) | null = null
   let serverProc: Running | null = null
-  /** Only until the company is made (meetings.ts). */
+  /** Only until the company is made (meetings.ts), unless it is kept (`keepGoogle`). */
   let googleProc: (Running & { url: string; meetings: Planned[] }) | null = null
   /** Every connection refused off this machine, over every start of the server (a restart keeps them). */
   const refused: string[] = []
@@ -149,12 +151,14 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     if (!serverProc) return
     for (const l of serverProc.log.splice(0)) if (l.startsWith('[outside-guard] refused ')) refused.push(l.slice('[outside-guard] refused '.length))
   }
-  const stopAll = async () => {
+  const stopAll = async (keepGoogle = false) => {
     takeRefused()
     await serverProc?.stop()
     await sinkProc?.stop()
-    await googleProc?.stop()
-    googleProc = null
+    if (!keepGoogle) {
+      await googleProc?.stop()
+      googleProc = null
+    }
     takeRefused()
   }
   /** The shelf's packages (`<id>@<version>`): the plugin's versions and its connector (when it has one). */
@@ -173,7 +177,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   // The start, put aside: both processes stopped, the data folder copied (fromCopy: put back).
   const restart = async (fromCopy: boolean) => {
     try {
-      await stopAll()
+      await stopAll(opts.keepGoogle)
       if (fromCopy) {
         rmSync(dirs.data, { recursive: true, force: true })
         cpSync(dirs.saved, dirs.data, { recursive: true })
@@ -202,7 +206,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   try {
     if (fixture.data.records.some(r => r.type === MEETING_TYPE)) googleProc = await startPracticeGoogle(fixture.data, base, join(dirs.secrets, 'google-seed.json'))
     await startAll()
-    ids = await seedCompany({ google: googleProc, base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
+    ids = await seedCompany({ google: googleProc, keepGoogle: opts.keepGoogle ?? false, base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
     await restart(false)
     writeFileSync(join(dirs.secrets, 'accounts.json'), JSON.stringify(accounts, null, 2), { mode: 0o600 })
   } catch (err) {
@@ -260,6 +264,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
 interface SeedInput {
   /** The practice Google holding the sample's meetings (absent: the sample has none). */
   google: { url: string; meetings: Planned[] } | null
+  keepGoogle: boolean
   base: string
   /** The shelf's packages (`<id>@<version>`), waited for before the first install. */
   shelf: string[]
@@ -465,10 +470,22 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
   const pending = data.records.filter(r => !importedTypes.has(r.type) && r.type !== MEETING_TYPE)
   const toMake = pending.length
   const meetingsOf = (rec: (typeof data.records)[number]) => data.records.filter(r => r.type === MEETING_TYPE && targetsOf(rec).includes(r.id))
+  /**
+   * A type that only some may make (`create_who` without anyone or admin): one of the sample's holders of a role it names,
+   * the record's assignee first — the kit's owner would be refused (CREATE_NOT_ALLOWED). Null: the owner may make it.
+   */
+  const creatorOf = (rec: (typeof data.records)[number]): Req | null => {
+    const who = types.get(rec.type)?.createWho
+    if (!who || who.includes('anyone') || who.includes('admin')) return null
+    const holders = who.flatMap(w => (w.startsWith('role:') ? data.roles?.[w.slice('role:'.length)] ?? [] : []))
+    const person = holders.find(p => p === rec.fields?.assignee) ?? holders[0]
+    if (!person) throw new Error(`${rec.id} の型「${rec.type}」は create_who（${who.join(', ')}）の人しか作れませんが、見本の会社にその役割の人がいません。見本の roles に1人足すか、create_who に admin を足してください`)
+    return client(base, sessions.get(person)!)
+  }
   /** The kit's owner makes a record — or, for one linked to meetings, somebody who attended them all: nobody else sees a meeting. */
   const makerOf = (rec: (typeof data.records)[number]): Req => {
     const meetings = meetingsOf(rec)
-    if (!meetings.length) return owner
+    if (!meetings.length) return creatorOf(rec) ?? owner
     const all = data.people.map(p => p.id).filter(p => meetings.every(m => m.held?.attendees.includes(p)))
     const who = all.find(p => p === rec.fields?.assignee) ?? all[0]
     if (!who) throw new Error(`${rec.id} がつながる会議 ${meetings.map(m => m.id).join(', ')} の全部に出た人がいません。会議を見られる人が作るので、held.attendees に同じ人を1人足してください`)
@@ -502,7 +519,7 @@ async function seedCompany(i: SeedInput): Promise<{ companyId: string; userIds: 
   await makeReady()
   // Then the meetings (one belongs to a まとまり that is there, and may move it on), then what links to a meeting.
   if (i.google) {
-    await makeMeetings({ base, api, owner, sessions, googleUrl: i.google.url, meetings: i.google.meetings, data, recordIds, notes: i.notes })
+    await makeMeetings({ base, api, owner, sessions, googleUrl: i.google.url, meetings: i.google.meetings, data, recordIds, notes: i.notes, keepGoogle: i.keepGoogle })
     say(`会議を入れました: ${i.google.meetings.length} 件`)
     await makeReady()
   }

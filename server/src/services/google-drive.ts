@@ -35,7 +35,7 @@
 import { GOOGLE_SCOPE, googleCompanyFeatureOn } from '../../shared/core/google'
 import {
   checkDriveFileName, checkDrivePutContent, DRIVE_DOC_MIME, DRIVE_OVERWRITE_CONFIRM_TTL_MS, DRIVE_DOC_REFUSED_OUTSIDE, drivePickableFor, drivePickRefusedText, driveFolderSharingText, isDrivePickPurpose, type DriveFolderSharing, type DrivePickPurpose, type DrivePickRefusedWhy, DRIVE_FOLDER_MIME, DRIVE_PICK_MAX_FILES, DRIVE_PICK_SAVING_GRACE_MS, DRIVE_PICK_TICKET_KEPT_AFTER_MS, DRIVE_PICK_TICKETS_OPEN_MAX, DRIVE_PICK_TICKET_TTL_MS, DRIVE_PICK_TTL_MS, DRIVE_VIEW_MIMES, DRIVE_VIEW_PICK_TTL_MS, drivePreselectIds, isDriveViewMime, isDrivePickTicket, DRIVE_PICKABLE_MIMES, DRIVE_PUT_MAX_BYTES, DRIVE_READ_AS,
-  DRIVE_READ_PDF_MAX_BYTES, DRIVE_READ_TEXT_MAX, DRIVE_TEXT_FOOTER, DRIVE_TEXT_HEADER, driveAudience, driveAudienceUnion, type DriveAudience, driveDocFetchesOutside, driveFolderReachesOutside, drivePutForm, driveRevisionOf, isDriveId, isDrivePickMode,
+  DRIVE_ATTACH_EXPORT, driveAttachHow, DRIVE_READ_PDF_MAX_BYTES, DRIVE_READ_TEXT_MAX, DRIVE_TEXT_FOOTER, DRIVE_TEXT_HEADER, driveAudience, driveAudienceUnion, type DriveAudience, driveDocFetchesOutside, driveFolderReachesOutside, drivePutForm, driveRevisionOf, isDriveId, isDrivePickMode,
   type DrivePermissionLike,
 } from '../../shared/core/google-drive'
 import { mayHaveLeft, sendOutcomeOf, storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
@@ -43,7 +43,8 @@ import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import { INSTRUCTION_LIKE_WORDS } from '../../shared/core/instruction-like'
 import { neutralizeOutsideText, outsideTextFlags } from '../../shared/core/outside-text'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
-import type { DriveAiStatus, DriveOverwriteConfirmation, DriveOverwriteDecision, DriveTrustedFolder, DriveOwnFile, DriveOwnFiles, DrivePick, DrivePickerPageConfig, DrivePickTicketStarted, DrivePickTicketState, DrivePicksResult, DrivePutAnswer, DrivePutView, DriveReadAnswer, DriveUpdatableFile } from '../../shared/types/google-drive'
+import { ATTACH_LIMITS, attachFileName, attachMimeType } from '../../shared/core/attach-limits'
+import type { DriveAiStatus, DriveAttachCopy, DriveOverwriteConfirmation, DriveOverwriteDecision, DriveTrustedFolder, DriveOwnFile, DriveOwnFiles, DrivePick, DrivePickerPageConfig, DrivePickTicketStarted, DrivePickTicketState, DrivePicksResult, DrivePutAnswer, DrivePutView, DriveReadAnswer, DriveUpdatableFile } from '../../shared/types/google-drive'
 import type { Clock, IdGenerator, MonotonicWait } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { DriveConfirmAudience, DriveDocBaseline, DriveOverwriteConfirmationRow, DrivePickRow, DrivePutRow, DriveViewPickRow, GoogleDriveRepository, PickTicketDirectory } from '../ports/google-drive'
@@ -362,7 +363,7 @@ const CONFIRMATIONS_KEPT_AFTER_MS = 7 * 24 * 60 * 60 * 1000
  */
 export const PUT_INTERRUPTED_AFTER_MS = 15 * 60_000
 /** A scheduled job's run found its folder pick gone (it renews with every put; 90 days without one end it). */
-const JOB_FOLDER_LAPSED = '責任者が選んだ置き先のフォルダが使えなくなっています（90日のあいだ何も置かれなかったか、選び直しが要ります）。この回では置けません。もう一度置こうとせず、置けなかったことを報告してください。責任者が「定期の仕事」の「置き先を選び直す」で選び直すと、次の回から置けます。'
+const JOB_FOLDER_LAPSED = '責任者が選んだ置き先のフォルダが使えなくなっています（90日のあいだ何も置かれなかったか、選び直しが要ります）。この回では置けません。もう一度置こうとせず、置けなかったことを報告してください。責任者が設定の「自分の自動の仕事」の「置き先を選び直す」で選び直すと、次の回から置けます。'
 /** No live view pick of this video for this member and Google account (google-drive.md "Viewing a video"). */
 const VIEW_NOT_PICKED = 'この動画は、まだ ACB で再生できるよう選ばれていません（最後に再生してから90日たったときも、選び直しが要ります）。資料の動画のところから、もう一度選んでください。'
 const VIEW_TICKET_BAD = 'purpose view needs mode files and exactly one Drive id in fileIds'
@@ -394,6 +395,60 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
   const AI_STOPPED = refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' })
   const drive = (companyId: string, userId: string, req: Omit<GoogleRequest, 'api' | 'scope'>) =>
     google.request(companyId, userId, { api: 'drive', scope: GOOGLE_SCOPE.driveFile, ...req })
+
+  /** Copies being made for browser writes, per member (`attachCopy`): one at a time — each holds the file in memory. */
+  const attaching = new Map<string, number>()
+  const ATTACH_COPIES_AT_ONCE = 1
+
+  async function attachCopyOf(member: Member, fileId: string, mayAttach: () => boolean, notPicked: () => Outcome<never>, signal?: AbortSignal): Promise<Outcome<DriveAttachCopy>> {
+    const noAccess = 'このファイルを Google Drive から開けませんでした（消されたか、見られなくなった可能性があります）。'
+    const gone = () => refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
+    const tooLarge = () => refuse('bad-request', `このファイルは大きすぎて添付できません（${ATTACH_LIMITS.fileBytes / 1024 / 1024} MB まで）。`, { code: 'DRIVE_FILE_TOO_LARGE' })
+    const metaOf = () => drive(member.companyId, member.userId, {
+      method: 'GET', path: `/drive/v3/files/${fileId}`, query: { fields: 'id,name,mimeType,trashed,modifiedTime,size', supportsAllDrives: 'true' }, operation: 'drive.files.get', ...(signal ? { signal } : {}),
+    })
+    const m = await metaOf()
+    if (!m.ok) return googleRefusal(m, noAccess)
+    const f = isObj(m.json) ? m.json : {}
+    if (f.trashed === true) return gone()
+    const mimeType = str(f.mimeType) ?? ''
+    const how = driveAttachHow(mimeType)
+    if (!how) return refuse('bad-request', 'この種類のファイルは添付できません（Google フォームや図形描画など）。', { code: 'DRIVE_TYPE_NOT_ATTACHABLE' })
+    if (how === 'download') {
+      // Drive gives every file it holds as bytes a size: none, or not a number, is not a file that can be sent.
+      const raw = str(f.size)
+      const size = raw !== null && /^\d{1,15}$/.test(raw) ? Number(raw) : NaN
+      if (!Number.isSafeInteger(size)) return gone()
+      if (size > ATTACH_LIMITS.fileBytes) return tooLarge()
+    }
+    const r = how === 'export-pdf'
+      ? await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}/export`, query: { mimeType: DRIVE_ATTACH_EXPORT[mimeType] }, binary: true, operation: 'drive.files.export', ...(signal ? { signal } : {}) })
+      : await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}`, query: { alt: 'media', supportsAllDrives: 'true' }, binary: true, operation: 'drive.files.download', ...(signal ? { signal } : {}) })
+    if (!r.ok) {
+      // Google's own export limit, or an answer past what the app reads: the same refusal as the size.
+      if (r.reason === 'answer-too-large' || (r.kind === 'refused' && r.googleReason === 'exportSizeLimitExceeded')) return tooLarge()
+      return googleRefusal(r, noAccess)
+    }
+    const bytes = r.bytes ?? new Uint8Array()
+    if (bytes.byteLength > ATTACH_LIMITS.fileBytes) return tooLarge()
+    // The name and time as they are after the bytes: a file changed while it was sent is not handed out as the one read.
+    const again = await metaOf()
+    if (!again.ok) return googleRefusal(again, noAccess)
+    const g = isObj(again.json) ? again.json : {}
+    if (str(g.modifiedTime) !== str(f.modifiedTime) || str(g.mimeType) !== mimeType) {
+      return refuse('conflict', 'ファイルを用意している間に Google Drive で変わりました。もう一度お試しください。', { code: 'DRIVE_FILE_CHANGED' })
+    }
+    // Asked again after Google answered: the AI stopped meanwhile, the pick taken away, the member gone — nothing of it.
+    if (aiStopped(member, 'drive-read')) return AI_STOPPED
+    if (!deps.memberOf(member.companyId, member.userId)) return gone()
+    if (!mayAttach()) return notPicked()
+    const own = str(g.name) ?? ''
+    const name = attachFileName(how === 'export-pdf' && !/\.pdf$/i.test(own) ? `${own}.pdf` : own)
+    return ok({
+      name, mimeType: how === 'export-pdf' ? 'application/pdf' : attachMimeType(mimeType), modifiedTime: str(g.modifiedTime) ?? null,
+      sha256: deps.sha256(bytes), bytesBase64: Buffer.from(bytes).toString('base64'), from: 'Google Drive',
+    })
+  }
 
   /** The company's Google is on (operator, client, switch, vault). */
   async function googleOn(companyId: string): Promise<boolean> {
@@ -1339,6 +1394,40 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     },
 
     /**
+     * POST …/me/google/drive/attach-copy { fileId } (the member's app, session; design 「ブラウザの添付」 12-23): a copy
+     * of a file to send with a browser write the member presses for — only the member's own live file pick (whatever it was
+     * picked for: the person's press on the send card is the gate), or a file their own put made (never a file only linked
+     * to a record, a video's view pick, another member's). Read with their own `drive.file` permission; a Google document,
+     * spreadsheet or presentation exported as a PDF; any other Google type refused; at most `ATTACH_LIMITS.fileBytes`, by
+     * Drive's size before reading and by the bytes after (Google's own export limit is the same refusal). One copy at a
+     * time per member (`DRIVE_ATTACH_BUSY`); the app's request going away stops the call to Google. After Google answered,
+     * the AI's stop (`drive-read`), the membership and the pick are asked again, and the file's name and time are read
+     * again — nothing of it once any changed. The name and type are made safe (`attachFileName`, `attachMimeType`: never a
+     * path). Nothing is kept or renewed, and the name and content are never logged.
+     */
+    async attachCopy(member: Member, body: unknown, signal?: AbortSignal): Promise<Outcome<DriveAttachCopy>> {
+      if (aiStopped(member, 'drive-read')) return AI_STOPPED
+      if (!isObj(body) || !isDriveId(body.fileId)) return refuse('bad-request', 'fileId must be a Drive id')
+      const fileId = body.fileId
+      const h = handle(member.companyId).googleDrive
+      const mayAttach = () => h.pick(member.userId, fileId, clock.now())?.kind === 'file' || !!h.putOfFile(member.userId, fileId)
+      const notPicked = () => refuse('forbidden', 'Google Drive で選んだファイルだけを添付できます。添付したいファイルを Google Drive から選んでから、もう一度お試しください。', { code: 'DRIVE_NOT_PICKED' })
+      if (!mayAttach()) return notPicked()
+      const key = `${member.companyId}\u0000${member.userId}`
+      if ((attaching.get(key) ?? 0) >= ATTACH_COPIES_AT_ONCE) {
+        return refuse('rate-limited', 'いま別のファイルを Google Drive から用意しています。終わってから、もう一度お試しください。', { code: 'DRIVE_ATTACH_BUSY', retryAfterSeconds: 5 })
+      }
+      attaching.set(key, (attaching.get(key) ?? 0) + 1)
+      try {
+        return await attachCopyOf(member, fileId, mayAttach, notPicked, signal)
+      } finally {
+        const n = (attaching.get(key) ?? 1) - 1
+        if (n <= 0) attaching.delete(key)
+        else attaching.set(key, n)
+      }
+    },
+
+    /**
      * POST /api/records-ai/google/drive/put (act token): a PDF / HTML / Markdown / text file as is into a picked folder,
      * or HTML / Markdown converted into a Google document (`as: 'google_doc'`); with `updateFileId`, a new revision of a file an
      * earlier put of this member made in that same folder (google-drive.md "Overwriting"). `scope` (a scheduled
@@ -1371,7 +1460,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       }
       // A scheduled job's run: the one folder its responsible person chose, nothing else.
       if (scope && body.folderId !== scope.folderId) {
-        return refuse('forbidden', 'この定期の仕事が置けるのは、責任者が選んだフォルダだけです。', { code: 'DRIVE_FOLDER_NOT_GRANTED' })
+        return refuse('forbidden', 'この自動の仕事が置けるのは、責任者が選んだフォルダだけです。', { code: 'DRIVE_FOLDER_NOT_GRANTED' })
       }
 
       const h = handle(member.companyId)
@@ -1397,7 +1486,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         }
         // A job's run updates only what runs of the same job made (never a file of a consultation or another job).
         if (scope && (!target.runId || !scope.sameJob(target.runId))) {
-          return refuse('forbidden', 'この定期の仕事が上書きできるのは、この仕事が前に置いたファイルだけです。新しいファイルとして置いてください。', { code: 'DRIVE_FILE_NOT_THIS_JOB' })
+          return refuse('forbidden', 'この自動の仕事が上書きできるのは、この仕事が前に置いたファイルだけです。新しいファイルとして置いてください。', { code: 'DRIVE_FILE_NOT_THIS_JOB' })
         }
         // A file a decision or an attachment rests on keeps its revision: never overwritten (Drive may drop old revisions).
         if (h.records.driveFileFixed(updateFileId as string)) {

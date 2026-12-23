@@ -74,7 +74,7 @@ test.describe('a running turn', () => {
     const row = composer(page)
     await expect(row.getByRole('button', { name: '利用上限: 5時間 24%、1週間 66%' })).toBeVisible()
     await row.getByRole('button', { name: /^モデルと考える強さ：/ }).click()
-    await expect(page.getByRole('menuitemradio', { name: 'Opus 5.5' })).toBeEnabled()
+    await expect(page.getByRole('menuitemradio', { name: 'Opus 5.6' })).toBeEnabled()
     await page.keyboard.press('Escape')
     await send(page, '見積書を作って')
     await expect(page.getByRole('button', { name: /^手分けした作業 過去の見積書と価格表を調べる 作業 4 件（作業中 1）/ })).toBeVisible()
@@ -85,7 +85,7 @@ test.describe('a running turn', () => {
     await expect(working.getByRole('button', { name: /^見積書を作って/ })).toContainText(progress)
     await expect(header.getByRole('button', { name: '停止' })).toBeVisible()
     await row.getByRole('button', { name: /^モデルと考える強さ：/ }).click()
-    await expect(page.getByRole('group', { name: 'モデル（応答中は変えられません）' }).getByRole('menuitemradio', { name: 'Opus 5.5' })).toBeDisabled()
+    await expect(page.getByRole('group', { name: 'モデル（応答中は変えられません）' }).getByRole('menuitemradio', { name: 'Opus 5.6' })).toBeDisabled()
     // Claude Code's effort may still change: the next request takes it.
     await expect(page.getByRole('menuitemradio', { name: 'High', exact: true })).toBeEnabled()
   })

@@ -52,7 +52,7 @@ const admin: Member = { companyId: CO, userId: 'u-admin', role: 'admin' }
 const PERSON = { kind: 'human' as const }
 const AI = { kind: 'ai' as const, source: 'claude' }
 const records = () => source.forCompany(CO).records
-const store = (def: TypeDefinition) => storeBusinessTypes(source, CO, { forecast: def }, TS)
+const store = (def: TypeDefinition) => storeBusinessTypes(source, CO, 'plugin-test', { forecast: def }, TS)
 const make = (fields: Record<string, unknown>, who: Member = alice, by: typeof PERSON | typeof AI = PERSON) =>
   engine.create(who, by, { type: 'forecast', title: '見本の見込み', fields, ...(by.kind === 'ai' ? { folder: '営業部' } : {}) })
 const made = (fields: Record<string, unknown>): string => {

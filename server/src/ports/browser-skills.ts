@@ -24,6 +24,34 @@ export interface BrowserSkillApprovalRow {
 
 export type BrowserSkillApprovalInsert = Omit<BrowserSkillApprovalRow, 'seq' | 'revokedAt' | 'revokedBy'>
 
+/** A flow's approval (`browser_flow_approvals`): the flow's text as approved and each step's Skill approval it pinned. */
+export interface BrowserFlowApprovalRow {
+  seq: number
+  flowPath: string
+  flowHash: string
+  flowText: string
+  children: BrowserFlowPinnedChild[]
+  approvedBy: string
+  approvedAt: string
+  revokedAt: string | null
+  revokedBy: string | null
+}
+/** One step's Skill as a flow approval pinned it: its path, its approved `browser.yaml` hash and that approval's `seq`. */
+export interface BrowserFlowPinnedChild {
+  skill: string
+  declarationHash: string
+  approval: number
+}
+export type BrowserFlowApprovalInsert = Omit<BrowserFlowApprovalRow, 'seq' | 'revokedAt' | 'revokedBy'>
+
+export interface BrowserFlowApprovalRepository {
+  /** The flow's latest row, or null. */
+  latest(flowPath: string): BrowserFlowApprovalRow | null
+  insert(row: BrowserFlowApprovalInsert): BrowserFlowApprovalRow
+  /** Revoke row `seq` when it is still the flow's latest and not revoked; false otherwise. */
+  revoke(seq: number, at: string, by: string): boolean
+}
+
 export interface BrowserSkillApprovalRepository {
   /** The skill's latest row, or null. */
   latest(skillPath: string): BrowserSkillApprovalRow | null
@@ -80,6 +108,11 @@ export interface BrowserSkillSource {
   withName(companyId: string, name: string): Promise<BrowserSkillPaths>
   /** One Skill now, by its path (null: no such Skill, no `browser.yaml` in it, not a Skill path, or a private folder's). */
   read(companyId: string, path: string): Promise<BrowserSkillContent | null>
+  /**
+   * A flow's `flow.yaml` now (shared/core/browser-flow.ts), by its Skill folder's path, with the folder's fingerprint
+   * (null: no such Skill, no `flow.yaml` in it, not a Skill path, or a private folder's; `too-large`: over the file's limit).
+   */
+  flow(companyId: string, path: string): Promise<{ path: string; text: string | 'too-large'; files: string } | null>
   /**
    * What one accepted push to the company repository changed (`<old> <new> <ref>` lines the push checker accepted): the
    * company's and departments' Skills with `browser.yaml` that it touched, each read **at the pushed commit** (not the

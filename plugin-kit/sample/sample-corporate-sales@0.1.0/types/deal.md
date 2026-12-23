@@ -19,7 +19,7 @@ state_labels: { open: 進めている, after_meeting: 打ち合わせのあと, 
 initial: open
 final: [won, lost]
 actions:
-  meeting_held:         { label: 打ち合わせをした, from: [open], to: after_meeting, who: [assignee], via: [screen, plugin] }
+  meeting_held:         { label: 打ち合わせをした, from: [open], to: after_meeting, who: [assignee, ai], via: [screen, plugin] }
   finish_after_meeting: { label: 打ち合わせの反映を終える, from: [after_meeting], to: open, who: [ai], args: { next_step: text } }
   take_back:            { label: 自分で反映する, from: [after_meeting], to: open, who: [assignee], via: [screen, plugin] }
   cannot_reflect:       { label: 反映できずに担当へ渡す, from: [after_meeting], to: open, who: [ai], note: required }
@@ -31,5 +31,5 @@ actions:
 ---
 # 案件
 
-見本の案件。打ち合わせをしたら「打ち合わせのあと」になり、会社の PC の AI が中身を反映して「進めている」に戻す。
+見本の案件。打ち合わせをしたら（会議の要約が読まれて案件につながったときは、本体が AI として押す）「打ち合わせのあと」になり、会社の PC の AI が中身を反映して「進めている」に戻す。
 会議の要約が無いときは、AI が理由を書いて「反映できずに担当へ渡す」。AI が止まったときは担当が「自分で反映する」で引き取る。受注・失注は担当か営業の責任者。金額は承認のお願いでしか変わらない。

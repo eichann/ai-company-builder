@@ -25,7 +25,7 @@ import type { AgentConnection, AgentEvent, AgentHostConfig } from './connection'
 import { fromClaudeRateLimitInfo } from '../../shared/rate-limits'
 import { agentProgressFromSdkMessage } from '../../shared/agent-progress'
 import type { PermissionMode } from '../../shared/permission-mode'
-import { decideReservedWrite, decideToolWrite, realPathOf } from '../write-guard'
+import { decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, notePersonalWrite, realPathOf } from '../write-guard'
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import nodePath from 'node:path'
 
@@ -116,6 +116,12 @@ export const CLAUDE_READ_ONLY_DENIED: readonly string[] = [
 export const CLAUDE_FILE_WRITE_TOOLS: readonly string[] = ['Write', 'Edit', 'MultiEdit']
 export const CLAUDE_FILES_ONLY_TOOLS: readonly string[] = [...CLAUDE_READ_ONLY_TOOLS, ...CLAUDE_FILE_WRITE_TOOLS]
 export const CLAUDE_FILES_ONLY_DENIED: readonly string[] = CLAUDE_READ_ONLY_DENIED.filter(name => !CLAUDE_FILE_WRITE_TOOLS.includes(name))
+/**
+ * Claude Code's own browser integrations, which sit outside ACB's guards (its Chrome extension drives the member's real
+ * Chrome with their own sign-ins). Denied for the whole session of a turn held to the app's MCP servers (`appMcpOnly`),
+ * a second layer under `strictMcpConfig`: a server the CLI adds by itself may not count as "configured".
+ */
+export const CLAUDE_OWN_BROWSER_SERVERS: readonly string[] = ['mcp__claude-in-chrome', 'mcp__Claude_Browser', 'mcp__computer-use']
 const UNATTENDED_REFUSAL = 'この自動の作業では、この道具は使えません。決められた道具だけで進め、できないことは最後にまとめて伝えてください。'
 
 /**
@@ -313,7 +319,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       return CLAUDE_LOGIN_REJECTED_WORDS
     },
     signInAccepted: turn => config.claudeLogin?.accepted(turn.startedAt),
-    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders }) {
+    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders, appMcpOnly }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
       const companyFiles = unattended ? undefined : givenCompanyFiles
@@ -461,6 +467,14 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             confirmedPrivate = true
           }
         }
+        // A `.personal` file (never synced): its current version is kept before the AI changes it, or the call is refused.
+        // Asked right before the call is let through (after the member's answer to any question: they may have saved meanwhile).
+        const keepFirst = async (): Promise<ToolVerdict<object> | null> => {
+          const kept = await keepBeforePersonalWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
+          if (!kept.deny) return null
+          logInfo('hooks', 'refused a write whose current version could not be kept', { tool: logCode(String(input.tool_name)) })
+          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: kept.message } }, 'guard-denied', kept.code)
+        }
         if (input.tool_name === 'Bash') {
           const cmd = String(input.tool_input?.command || '')
           for (const pattern of DANGEROUS_PATTERNS) {
@@ -483,6 +497,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
                   // Stopped while the member was deciding.
                   const stoppedMeanwhile = stoppedVerdict(input.tool_name)
                   if (stoppedMeanwhile) return stoppedMeanwhile
+                  const notKept = await keepFirst()
+                  if (notKept) return notKept
                   return verdict({
                     continue: true,
                     hookSpecificOutput: {
@@ -506,6 +522,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             }
           }
         }
+        const notKept = await keepFirst()
+        if (notKept) return notKept
         // The member just confirmed this very call: do not ask twice.
         if (confirmedPrivate) {
           const stoppedMeanwhile = stoppedVerdict(String(input.tool_name))
@@ -533,6 +551,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           noteToolResult(privateReads.context, privateReads.state, String(input.tool_name), input.tool_response)
         }
         recordToolEnd(toolEvents, input)
+        // A `.personal` file the AI just wrote: that version is its own (not kept again before its next write).
+        if (input.hook_event_name === 'PostToolUse') notePersonalWrite(writeGuard, String(input.tool_name), input.tool_input, typeof input.cwd === 'string' && input.cwd ? input.cwd : workingDirectory)
         // A command the sandbox refused: the AI relays the company's sentence instead of retrying.
         if (enforced && sandbox && input.hook_event_name === 'PostToolUseFailure') {
           const read = sandboxConcern(sandbox.resolved, String(input.tool_name), input.tool_input, sandbox.home) === 'read'
@@ -579,6 +599,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         if (result.approved) {
           const stoppedMeanwhile = stopReason(toolName)
           if (stoppedMeanwhile) return verdict({ behavior: 'deny' as const, message: stoppedMeanwhile }, 'stopped')
+          // The member may have saved a `.personal` file while deciding: kept again right before it runs.
+          const kept = await keepBeforePersonalWrite(writeGuard, toolName, toolInput, workingDirectory)
+          if (kept.deny) return verdict({ behavior: 'deny' as const, message: kept.message }, 'guard-denied', kept.code)
           return verdict({ behavior: 'allow' as const, updatedInput: toolInput }, 'member-allowed')
         }
         return verdict({
@@ -692,6 +715,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         const withPreset = !!standingInstructions && !unattended
         const readOnly = ownTools === 'read'
         const filesOnly = ownTools === 'files'
+        // A business plugin step's consultation (chat-server.ts): the app's MCP servers only, so a site is reached through
+        // ACB's browser operation or not at all — never a browser tool the member installed (trial 12/23, hole 18).
+        const appServersOnly = !!appMcpOnly && !unattended
         const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED.filter(name => !readerTools || !CLAUDE_SUBAGENT_TOOLS.includes(name)) : filesOnly ? CLAUDE_FILES_ONLY_DENIED : []
         // `--add-dir` folders: an unattended step's read places only; an ordinary consultation's department folders, whose
         // Skills (and commands, subagents) Claude Code then lists (plugins.md "Department Skills in a consultation"); a
@@ -733,6 +759,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           ...(readerTools ? { agents: { [READER_SUBAGENT]: claudeReaderAgent(readerTools) } } : {}),
           // Its own read and file-writing tools only (a finishing held to its folder): the same, with Write / Edit.
           ...(filesOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_FILES_ONLY_TOOLS] } : {}),
+          // A step's consultation keeps its own tools but no MCP server except the app's (the member's connectors,
+          // `.mcp.json`, a plugin's): a browser tool of theirs would open a site outside ACB's guards.
+          ...(appServersOnly ? { strictMcpConfig: true } : {}),
           // A set watch's pinned Skill copy lives outside the company folder: its reads are allowed there (the write guard's
           // `readOutside` still checks each one, links followed).
           ...(addedFolders.length > 0 ? { additionalDirectories: addedFolders } : {}),
@@ -756,8 +785,10 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // before 2.1.94 refuses at start (「unknown option」, measured on 2.1.76), where an unknown setting is ignored.
           // Not in an unattended step: nobody reads it there, and the screen drops an empty one.
           settings: {
-            ...(webResearch || sandboxed || unattended || ownDenied.length > 0 ? { permissions: { deny: [...new Set([
+            ...(webResearch || sandboxed || unattended || ownDenied.length > 0 || appServersOnly ? { permissions: { deny: [...new Set([
               ...(webResearch ? CLAUDE_BUILTIN_WEB_TOOLS : []),
+              // Held to the app's MCP servers: the CLI's own browser integrations too.
+              ...(appServersOnly ? CLAUDE_OWN_BROWSER_SERVERS : []),
               // Only its own read tools (とまり): the rest denied too, a second layer under the allowlist.
               ...ownDenied,
               ...(sandboxed && enforced ? enforced.permissionsDeny : []),

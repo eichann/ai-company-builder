@@ -843,6 +843,7 @@ export function createTasksApi(deps: TasksDeps) {
         ...(input.args ? { args: input.args } : {}),
         ...(input.links ? { links: input.links } : {}),
         ...(input.ok ? { ok: input.ok } : {}),
+        ...(input.loseSight === true ? { loseSight: true } : {}),
       }
       const a = await call(companyId, 'POST', `/records/item/${encodeURIComponent(recordId)}/actions/${input.action}`, body)
       if (a?.status !== 200) return failure('act', a)

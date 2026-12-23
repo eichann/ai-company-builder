@@ -62,21 +62,31 @@ export function listedUserIds(row: ListedRow): string[] {
 }
 import type { Member } from './access'
 import type { Role } from '../../shared/core/roles'
+import { subjectsInclude, subjectUserIds, type ResolvedWhoSubject } from '../../shared/core/who-subjects'
 
 /**
  * Is the member in this audience (null = no audience: everyone is)? Owners and admins always. An audience
- * with no subject left is nobody's but theirs.
+ * with no subject left is nobody's but theirs. The one rule for both narrowings of a record: the audience a company
+ * chose (`RecordAudience`) and its type's own (`RecordAccessRow.typeAudience`, asked as `{ subjects: typeAudience }`:
+ * the people its person fields hold and its plugin's role holders, owner decision 2026-12-23 案B; a department manager
+ * only when named). Owners and admins pass both, but 「持ち主だけ」「この人たちだけ」 still decide for them in `byPlace`.
  */
-export function inAudience(audience: RecordAudience | null | undefined, member: { userId: string; role: string }): boolean {
+export function inAudience(audience: { readonly subjects: readonly ResolvedWhoSubject[] } | null | undefined, member: { userId: string; role: string }): boolean {
   // `== null`: a row built without the field has none (as with `members`); the type makes it required.
   if (audience == null || FULL_ACCESS_ROLES.has(member.role)) return true
-  return audience.subjects.some(s => s.type === 'everyone')
-    || listIncludes(audience.subjects.flatMap((s): ListSubject[] => (s.type === 'everyone' ? [] : [{ type: s.type, id: s.id, memberIds: s.memberIds }])), member.userId)
+  // The one matching rule of the "who" vocabulary (shared/core/who-subjects.ts).
+  return subjectsInclude(audience.subjects, member.userId)
 }
+
+/** A record's type's own audience as an audience `inAudience` asks (null: the type declares none). */
+const typeAudienceOf = (r: Pick<RecordAccessRow, 'typeAudience'>) => (r.typeAudience == null ? null : { subjects: r.typeAudience })
+
+/** Both narrowings of a record: the company-chosen audience and its type's own. */
+const withinAudiences = (r: RecordAccessRow, member: { userId: string; role: string }) => inAudience(r.audience, member) && inAudience(typeAudienceOf(r), member)
 
 /** Everyone an audience names now (its people, its groups' and departments'), owners and admins not added. */
 export function audienceUserIds(audience: RecordAudience | null | undefined): string[] {
-  return [...new Set((audience?.subjects ?? []).flatMap(s => (s.type === 'user' ? [s.id] : [...(s.memberIds ?? [])])))]
+  return subjectUserIds(audience?.subjects ?? [])
 }
 
 /**
@@ -185,8 +195,8 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   return {
     member: { companyId: member.companyId, userId: member.userId, role: member.role },
     placeOnly: concerned === BY_PLACE,
-    record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
-    stub: r => concerns !== null && !!concerns.stub && asks(r) && inAudience(r.audience, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
+    record: r => withinAudiences(r, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
+    stub: r => concerns !== null && !!concerns.stub && asks(r) && withinAudiences(r, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
     prime: rows => {
       if (concerns === null) return
       const of = rows.filter(asks)
@@ -222,7 +232,7 @@ export function recordReaders(
   concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
   // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
-  if (row.audience || (concerned !== BY_PLACE && asksRule(row.type))) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
+  if (row.audience || row.typeAudience != null || (concerned !== BY_PLACE && asksRule(row.type))) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
   if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
   if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)

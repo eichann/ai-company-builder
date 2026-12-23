@@ -299,7 +299,7 @@ export function setMeetingAutoReadSetting(companyId: string, mode: MeetingAutoRe
   return port.setMeetingAutoRead(companyId, mode)
 }
 
-/** 「AI から定期の仕事を提案してもらう」: this PC's own setting for the member in this company. */
+/** 「AI から自動の仕事を提案してもらう」: this PC's own setting for the member in this company. */
 export type JobRepeatAskPort = ElectronPort<'getJobRepeatAsk' | 'setJobRepeatAsk'>
 
 export function getJobRepeatAsk(companyId: string, port: JobRepeatAskPort = window.electronAPI) {
@@ -312,7 +312,7 @@ export function setJobRepeatAsk(companyId: string, on: boolean, port: JobRepeatA
 
 /** 「ブラウザ操作」: the sites the member may open now, and hearing that they changed. */
 export type BrowserSiteReads = ElectronPort<'getBrowserSites' | 'onBrowserChanged'>
-/** 「開いてログイン」 and 「ログインを消す」: a window on this computer and the site's login kept there. */
+/** 「開いてログインする」 and 「ログインを消す」: a window on this computer and the site's login kept there. */
 export type BrowserSiteActions = ElectronPort<'openBrowserSite' | 'clearBrowserLogin'>
 
 export function getBrowserSites(companyId: string, reads: BrowserSiteReads = window.electronAPI) {
@@ -329,6 +329,17 @@ export function openBrowserSite(companyId: string, host: string, actions: Browse
 
 export function clearBrowserLogin(companyId: string, host: string, actions: BrowserSiteActions = window.electronAPI) {
   return actions.clearBrowserLogin(companyId, host)
+}
+
+/** A site's 準備の1枚 for AI writes and ［管理者に頼む］ (the server decides what is asked, and of whom). */
+export type BrowserSiteReadinessPort = ElectronPort<'getBrowserSiteReadiness' | 'askAdminsForBrowserSite'>
+
+export function getBrowserSiteReadiness(companyId: string, host: string, port: BrowserSiteReadinessPort = window.electronAPI) {
+  return port.getBrowserSiteReadiness(companyId, host)
+}
+
+export function askAdminsForBrowserSite(companyId: string, host: string, port: BrowserSiteReadinessPort = window.electronAPI) {
+  return port.askAdminsForBrowserSite(companyId, host)
 }
 
 /** 「この PC」: this PC's registration for 「ブラウザ操作」 (state and names only — main keeps the PC's key). */

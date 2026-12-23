@@ -429,6 +429,12 @@ export function sqliteJobRepository(conn: Database.Database, companyId: string, 
     ledgerInto(type, toState, afterSeq, upToSeq, limit) {
       return ledger.eventsInto(type, toState, afterSeq, upToSeq, limit)
     },
+    ledgerActionsIn(type, state, action, afterSeq, upToSeq, limit) {
+      return ledger.actionsIn(type, state, action, afterSeq, upToSeq, limit)
+    },
+    hasMeetingOccurrence(jobId, meetingId) {
+      return conn.prepare(`SELECT 1 FROM ai_job_occurrences WHERE company_id = ? AND job_id = ? AND event_meeting_id = ? LIMIT 1`).get(companyId, jobId, meetingId) !== undefined
+    },
     firstLedgerSeq(recordId, state) {
       return ledger.firstSeq(recordId, state)
     },

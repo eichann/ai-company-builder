@@ -9,7 +9,9 @@ import {
   type BrowserRequest, type BrowserRequestRefusal, type BrowserSiteSetting,
 } from '../../shared/core/browser-operation'
 import { METHOD_OVERRIDE_HEADERS, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
-import type { BrowserSiteParts } from '../../shared/core/browser-site-parts'
+import { exactBrowserHost, type BrowserSiteParts } from '../../shared/core/browser-site-parts'
+import { BROWSER_BLOCKED_LIMITS, type BrowserBlockedKind, type BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
+import { browserSignInPathOk, type BrowserSignInProvider, type BrowserSignIns } from '../../shared/core/browser-sign-ins'
 import type { BrowserPageReadAttempt } from './browser-runner'
 
 // ---------------------------------------------------------------------------
@@ -36,7 +38,7 @@ export type BrowserActionResult = { ok: true } | { ok: false; message: string }
 
 /**
  * The window a run needs (agent-browser.md "The window a run needs"), asked before the run looks for it: `open` (it was),
- * `opened` (opened now through the same path as 「開いてログイン」, the login this app run holds), `none` (nothing to open
+ * `opened` (opened now through the same path as 「開いてログインする」, the login this app run holds), `none` (nothing to open
  * again; `loginRemoved`: the app removed the login kept on this PC for safety, which the run's words then say).
  */
 export type BrowserRunWindow = { kind: 'open' | 'opened' } | { kind: 'none'; loginRemoved: boolean }
@@ -58,12 +60,19 @@ export const BROWSER_WORDS = {
   loginRemoved: 'この PC に覚えていたサイトのログインは、安全のため消しました（会社の「AI の囲い」の設定が変わったか、囲いのない AI がこの PC で動いたため）。',
   /** An AI turn could not start because a kept login could not be removed first. */
   keptNotRemoved: 'この PC に覚えていたサイトのログインを消せなかったため、AI を始めませんでした。もう一度お試しください。',
-  open: '開いてログイン',
+  open: '開いてログインする',
   clearLogin: 'ログインを消す',
   cleared: 'このサイトのログインを消しました。',
   none: 'いま開けるサイトはありません。',
   clearFailed: 'ログインを消せませんでした。もう一度お試しください。',
   notAllowed: 'このサイトは、いまは開けません。会社の設定が変わった可能性があります。',
+  /** The window refused a move while its page was on a company account screen (「ログインの時に移る先」). */
+  signInOff: 'ログインの途中で、登録していないアドレスへ移ろうとしたため、止めました。続けるには、管理者に「ログインの時に移る先」へ足してもらってください。',
+  /** The site itself redirected the window to an address not registered (often its login screen elsewhere). */
+  redirectOff: 'このサイトが、登録していないアドレスへ移ろうとしたため、止めました。会社のアカウントでログインするサイトなら、管理者に「ログインの時に移る先」を書いてもらってください。',
+  /** An AI run could not start: the window is on a company account screen, or still moving. */
+  signingIn: 'サイトの窓がログインの途中です。ログインが済んでから、もう一度頼んでください。',
+  closeNotice: '閉じる',
 } as const
 
 // ---------------------------------------------------------------------------
@@ -74,7 +83,7 @@ export const BROWSER_WORDS = {
  * - `human`: the member operates (browses, logs in); their own writes to the operated host go out as in
  *   any browser, and the site's declared login helpers work (`decideLoginHelper`).
  * - `ai`: every write to the operated host must pass the write gate (`decideAiWrite`); login helpers
- *   are refused entirely.
+ *   and sign-in providers are refused entirely.
  */
 export type BrowserWindowMode = 'human' | 'ai'
 
@@ -86,6 +95,11 @@ export interface BrowserWindowState {
   aiGateReady: boolean
   /** The site's declared login helpers (its bundled declaration's `login_helpers`; none = none). */
   helpers: readonly BrowserLoginHelper[]
+  /**
+   * The company account screens the site's login moves to (「ログインの時に移る先」, `BrowserWindowSite.signIns`):
+   * reachable in `human` mode only, under their paths; none = none.
+   */
+  signIns?: readonly BrowserSignInProvider[]
 }
 
 export interface BrowserWindowRequest extends BrowserRequest {
@@ -100,7 +114,7 @@ export interface BrowserWindowRequest extends BrowserRequest {
   body?: string
 }
 
-export type BrowserWindowRefusal = BrowserRequestRefusal | 'closed' | 'ai-websocket' | 'ai-unchecked-write' | 'ai-outside' | 'ai-other-frame' | LoginHelperRefusal
+export type BrowserWindowRefusal = BrowserRequestRefusal | 'closed' | 'ai-websocket' | 'ai-unchecked-write' | 'ai-outside' | 'ai-other-frame' | LoginHelperRefusal | SignInRefusal
 export type BrowserWindowDecision = { allow: true } | { allow: false; reason: BrowserWindowRefusal }
 
 const READ_METHODS = new Set(['GET', 'HEAD'])
@@ -118,10 +132,14 @@ export const isReadMethod = (method: string): boolean => READ_METHODS.has(method
  * request of a frame the gate does not see (another origin or process: its own
  * DevTools target; the main frame's navigation is the page's own). In
  * `human` mode the site's rule alone: the member's own browsing, a worker's
- * request included, is theirs.
+ * request included, is theirs. A request to a sign-in provider's host is the
+ * sign-in rule's before anything else (`decideSignIn`): in `ai` mode refused,
+ * whatever else would let it through.
  */
 export function decideWindowRequest(state: BrowserWindowState, request: BrowserWindowRequest): BrowserWindowDecision {
   if (!state.site) return { allow: false, reason: 'closed' }
+  const signIn = signInOf(state.signIns ?? [], request.url)
+  if (signIn) return decideSignIn(state.mode, signIn, request)
   const decided = decideBrowserRequest(state.site, request)
   // What the site's rule refuses on a login helper's host is the helper rule's (human mode, under its
   // path), whatever the refusal: a host the site does not list, or a host the admin also lists as an
@@ -140,6 +158,27 @@ export function decideWindowRequest(state: BrowserWindowState, request: BrowserW
     if (!isReadMethod(request.method) && !state.aiGateReady) return { allow: false, reason: 'ai-unchecked-write' }
   }
   return { allow: true }
+}
+
+const BLOCKED_PART_TYPES = new Set(['image', 'stylesheet', 'font'])
+
+/**
+ * A refused request the admin could decide to allow (「外部の読み込み先」, shared/core/browser-blocked-hosts.ts), or null.
+ * Only what a domain's 「詳しい設定」 can add: a GET / HEAD of a program, a picture, a style or a font, by the window's own
+ * page, refused because its host is not listed (`host`) or not for that use (`asset-use`: a program from a host listed
+ * for pictures only). Never a fetch, a frame, a page, a write or a worker's request (no setting lets those through), never
+ * a refusal for another reason (closed, the AI's gate, a login helper's rule), never the path.
+ */
+export function blockedLoadOf(decision: BrowserWindowDecision, request: Pick<BrowserWindowRequest, 'url' | 'method' | 'resourceType' | 'fromWindow'>): BrowserBlockedLoad | null {
+  if (decision.allow || (decision.reason !== 'host' && decision.reason !== 'asset-use')) return null
+  if (!request.fromWindow || !isReadMethod(request.method)) return null
+  const kind = request.resourceType === 'script' ? 'script' : BLOCKED_PART_TYPES.has(request.resourceType) ? 'part' : null
+  if (!kind) return null
+  let url: URL
+  try { url = new URL(request.url) } catch { return null }
+  if (url.protocol !== 'https:' || url.port !== '' || url.username || url.password) return null
+  const host = exactBrowserHost(url.hostname)
+  return host ? { host, kind } : null
 }
 
 /**
@@ -214,20 +253,80 @@ export function decideLoginHelper(
 }
 
 /**
- * Where a frame of the window may navigate now: the site's rule (`navigationAllowed`), and in `human`
- * mode a subframe also to a login helper that may be framed, under its prefix. Never the main frame.
+ * Where a frame of the window may navigate now: the site's rule (`navigationAllowed`); in `human` mode
+ * also any frame — the main one included — to a sign-in provider under one of its paths, and a subframe
+ * to a login helper that may be framed, under its prefix. In `ai` mode nothing more.
  */
 export function windowNavigationAllowed(state: BrowserWindowState, url: string, mainFrame: boolean): boolean {
   if (!state.site) return false
   if (navigationAllowed(state.site, url, mainFrame)) return true
-  if (mainFrame || state.mode !== 'human') return false
+  if (state.mode !== 'human') return false
+  const signIn = signInOf(state.signIns ?? [], url)
+  if (signIn) return signIn.inPrefix
+  if (mainFrame) return false
   const helper = loginHelperOf(state.helpers, url)
   return !!helper && helper.frame && helper.inPrefix
 }
 
-/** The hosts the window's proxy sends DIRECT besides the site's: the login helpers', in `human` mode only. */
-export function proxyHelperHosts(state: Pick<BrowserWindowState, 'mode' | 'helpers'>): string[] {
-  return state.mode === 'human' ? state.helpers.map(h => h.host) : []
+/**
+ * The hosts the window's proxy sends DIRECT besides the site's: the login helpers' and the sign-in
+ * providers', in `human` mode only (a page-less session never gets them: `browserProxyScript` without these).
+ */
+export function proxyHelperHosts(state: Pick<BrowserWindowState, 'mode' | 'helpers' | 'signIns'>): string[] {
+  return state.mode === 'human' ? [...state.helpers.map(h => h.host), ...(state.signIns ?? []).map(p => p.host)] : []
+}
+
+// ---------------------------------------------------------------------------
+// Sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts)
+// ---------------------------------------------------------------------------
+
+export type SignInRefusal = 'ai-sign-in' | 'sign-in-path' | 'sign-in-use'
+
+/** The sign-in provider an address belongs to (https, default port, no user), or null; `inPrefix`: under one of its paths. */
+export function signInOf(signIns: readonly BrowserSignInProvider[], url: string): (BrowserSignInProvider & { inPrefix: boolean }) | null {
+  let parsed: URL
+  try { parsed = new URL(url) } catch { return null }
+  if (parsed.protocol !== 'https:' || parsed.port !== '' || parsed.username || parsed.password) return null
+  const host = normalizeBrowserHost(parsed.hostname)
+  const provider = host ? signIns.find(p => p.host === host) : undefined
+  if (!provider) return null
+  const path = parsed.pathname
+  const inPrefix = !ENCODED_PATH_PART_RE.test(path) && provider.pathPrefixes.some(prefix => path.startsWith(prefix))
+  return { ...provider, inPrefix }
+}
+
+/** Is this address on a sign-in provider's host (any path)? The window is then on, or going to, a company account screen. */
+export function onSignInHost(signIns: readonly BrowserSignInProvider[] | undefined, url: string): boolean {
+  if (!signIns || signIns.length === 0) return false
+  let host: string | undefined
+  try { host = normalizeBrowserHost(new URL(url).hostname) } catch { return false }
+  return !!host && signIns.some(p => p.host === host)
+}
+
+const SIGN_IN_READ_TYPES = new Set(['script', 'stylesheet', 'image', 'font', 'xhr', 'media', 'other'])
+
+/**
+ * One request to a sign-in provider (the window's one rule for them; table-tested in browser-sign-ins.test.ts).
+ * Only in `human` mode — while the AI operates every request there is refused (`ai-sign-in`) —, only from the
+ * window's own page, only under one of its paths; then the page's move there (GET) and its form's send (POST), a
+ * frame (GET), a fetch / XHR (GET, HEAD, POST) and the screen's parts (GET, HEAD). Never a WebSocket, a beacon or a
+ * plug-in object.
+ */
+export function decideSignIn(
+  mode: BrowserWindowMode,
+  provider: BrowserSignInProvider & { inPrefix: boolean },
+  request: { method: string; resourceType: string; fromWindow: boolean },
+): BrowserWindowDecision {
+  if (mode !== 'human') return { allow: false, reason: 'ai-sign-in' }
+  if (!provider.inPrefix) return { allow: false, reason: 'sign-in-path' }
+  if (!request.fromWindow) return { allow: false, reason: 'sign-in-use' }
+  const method = request.method.toUpperCase()
+  const type = request.resourceType
+  if (type === 'mainFrame') return method === 'GET' || method === 'POST' ? { allow: true } : { allow: false, reason: 'sign-in-use' }
+  if (type === 'subFrame') return method === 'GET' ? { allow: true } : { allow: false, reason: 'sign-in-use' }
+  if (type === 'xhr' && method === 'POST') return { allow: true }
+  if ((method === 'GET' || method === 'HEAD') && SIGN_IN_READ_TYPES.has(type)) return { allow: true }
+  return { allow: false, reason: 'sign-in-use' }
 }
 
 /** A frame as the window sees it: its origin (`null` when opaque) and its renderer process. */
@@ -328,6 +427,26 @@ export function hostForLog(url: string): string {
 }
 
 /** Refusals counted per host and reason, logged in one line each (no address, query or body). */
+/**
+ * The 「外部の読み込み先」 a window refused since the last drain (`blockedLoadOf`): each host once (a program wins over a
+ * part), at most `BROWSER_BLOCKED_LIMITS.perReport` hosts; drained with the refusal log's rhythm.
+ */
+export function createBlockedCollector() {
+  const hosts = new Map<string, BrowserBlockedKind>()
+  return {
+    add(found: BrowserBlockedLoad) {
+      if (!hosts.has(found.host) && hosts.size >= BROWSER_BLOCKED_LIMITS.perReport) return
+      if (hosts.get(found.host) !== 'script') hosts.set(found.host, found.kind)
+    },
+    /** What was collected since the last drain, then empty. */
+    drain(): BrowserBlockedLoad[] {
+      const found = [...hosts].map(([host, kind]) => ({ host, kind }))
+      hosts.clear()
+      return found
+    },
+  }
+}
+
 export function createRefusalTally() {
   const counts = new Map<string, number>()
   return {
@@ -433,6 +552,8 @@ export function browserWindowSite(site: BrowserSiteSetting, declared: readonly s
 /** The site as its window applies it, with the login helpers it lends while a person logs in. */
 export interface BrowserWindowSite extends BrowserSiteSetting {
   loginHelpers: BrowserLoginHelper[]
+  /** The company account screens its login moves to (「ログインの時に移る先」); absent = none. */
+  signIns?: BrowserSignInProvider[]
   /**
    * Which parts hosts may load scripts (`decideBrowserRequest`'s `scriptHosts`): set only for a domain the company
    * set — the hosts its admin marked 「プログラムも読み込む」 —, absent when the bundled declaration lends the parts.
@@ -451,7 +572,12 @@ export interface BrowserWindowSite extends BrowserSiteSetting {
  */
 export function browserWindowSiteFrom(
   site: BrowserSiteSetting,
-  sources: { company: BrowserSiteParts | undefined; bundled: { assetHosts: readonly string[]; loginHelpers: readonly BrowserLoginHelper[] } },
+  sources: {
+    company: BrowserSiteParts | undefined
+    bundled: { assetHosts: readonly string[]; loginHelpers: readonly BrowserLoginHelper[] }
+    /** The company's sign-in providers of the domain (the policy's `browserSignIns`); absent = none. */
+    signIns?: BrowserSignIns
+  },
   developer: boolean,
   operated: readonly string[],
 ): { site: BrowserWindowSite; from: 'company' | 'bundled' | 'none' } {
@@ -470,7 +596,16 @@ export function browserWindowSiteFrom(
   const from = own ? 'company' : (chosen.assetHosts.length > 0 || chosen.loginHelpers.length > 0 ? 'bundled' : 'none')
   // The company's parts load scripts only where its admin said so; a development build's extra hosts as before.
   const scriptHosts = own ? assetHosts.filter(h => own.scriptHosts.includes(h) || !own.assetHosts.includes(h)) : undefined
-  return { site: { ...base, assetHosts, loginHelpers, ...(scriptHosts ? { scriptHosts } : {}) }, from }
+  // Sign-in providers, checked against what applies here (the bundled parts and helpers, a development build's extra
+  // hosts included): one host, one rule — a provider that is also a part, a helper or a registered domain is left out.
+  const signIns: BrowserSignInProvider[] = []
+  for (const p of sources.signIns?.host === site.host ? sources.signIns.providers : []) {
+    if (normalizeBrowserHost(p.host) !== p.host || p.host === site.host || operated.includes(p.host)) continue
+    if (assetHosts.includes(p.host) || loginHelpers.some(h => h.host === p.host) || signIns.some(x => x.host === p.host)) continue
+    const pathPrefixes = p.pathPrefixes.filter(browserSignInPathOk)
+    if (pathPrefixes.length > 0) signIns.push({ host: p.host, pathPrefixes })
+  }
+  return { site: { ...base, assetHosts, loginHelpers, ...(scriptHosts ? { scriptHosts } : {}), ...(signIns.length > 0 ? { signIns } : {}) }, from }
 }
 
 /**

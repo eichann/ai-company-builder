@@ -64,6 +64,8 @@ export const COMMANDS = defineCommands([
     id: 'chat.openAbout', title: 'この件の相談を開く', class: 'view',
     args: z.object({
       recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/).describe('The record the consultation is about'),
+      quote: z.object({ source: z.string().min(1).max(300), text: z.string().min(1).max(4000) }).optional()
+        .describe('A paragraph a plugin screen quoted (consult.open): put above the composer\'s text, never replacing it, nothing sent'),
       pane: z.string().optional().describe('The chat pane; the one used last when left out'),
     }),
     target: { arg: 'pane', area: 'chat' },
@@ -158,17 +160,17 @@ export const COMMANDS = defineCommands([
     args: z.object({ recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/) }),
   },
   {
-    // Shows one of the inbox's cards (a mail draft to check, an approval, a 「連絡」) as the middle's one card tab. Only a view: every press is the card's own (気づき D5).
+    // Shows one of the inbox's cards (a mail draft to check, an approval, a 「連絡」, a 「ブラウザ操作」 card waiting for a press) as the middle's one card tab. Only a view: every press is the card's own (気づき D5).
     id: 'card.open', title: '受け箱のカードを開く', class: 'view',
     args: z.object({
-      kind: z.enum(['mail', 'approval', 'contact']).describe('Which card: a mail draft, an approval request, a 連絡'),
-      id: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/).describe('The draft\'s record id, the approval id or the contact (interaction) id'),
+      kind: z.enum(['mail', 'approval', 'contact', 'browser']).describe('Which card: a mail draft, an approval request, a 連絡, a 「ブラウザ操作」 card'),
+      id: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/).describe('The draft\'s record id, the approval id, the contact (interaction) id or the browser card\'s reference'),
     }),
   },
   {
-    // Shows a 「定期の仕事の案」 (not a record: the candidate the chat's card reads) as a tab in the middle, read with the member's
+    // Shows a 「自動の仕事の案」 (not a record: the candidate the chat's card reads) as a tab in the middle, read with the member's
     // session like the card (jobs.md "Member proposals" "Opened large"). Only a view: every press there is the card's own.
-    id: 'jobProposal.open', title: '定期の仕事の案を大きく開く', class: 'view',
+    id: 'jobProposal.open', title: '自動の仕事の案を大きく開く', class: 'view',
     args: z.object({ companyId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), candidateId: z.string().regex(/^jc\.[0-9a-f]{32}$/) }),
   },
   {

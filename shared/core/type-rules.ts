@@ -22,6 +22,11 @@
  * - `ok_by` (who must say OK: a role the plugin declares `role:<name>`, `dept_manager` or `admin`): a write that changes
  *   a field of `when` so that all of `when` holds needs that OK, whatever `need` says (a rule may have `ok_by` without
  *   `need`). Leaving the values as they were, or changing other fields, needs none.
+ * - `skippable` (with `ok_by` only; design 「承認から自動へ」 12/23): the outermost range in which the company may let the
+ *   OK be skipped (`up_to`: `lte` / `lt` on a number or date field, `in` on a choice field) and the most writes a day
+ *   (`per_day`). Writing it changes nothing by itself: a person who gives this OK chooses a range inside it
+ *   (server/src/services/ok-waivers.ts). With it, a write that changes a field of `up_to` while all of `when` holds
+ *   after it needs the OK too — a value approved (or let through) inside the range cannot be moved out of it later.
  * - A write is refused for what it breaks, never for what was already so: a record of before the rule can still have
  *   its other fields changed, and be put right one field at a time. Choosing a value of `when` again, or filling the
  *   last one that kept the rule undecided, is judged whole.
@@ -41,7 +46,16 @@ export interface TypeRule {
   say: string
   /** Who must say OK to a write into `when` (`role:<name>`, `dept_manager`, `admin`); absent: no OK. */
   okBy?: string
+  /** `skippable`: the outermost range the company may skip this OK in, and the most a day (only with `okBy`). */
+  skippable?: RuleSkippable
 }
+
+/** A rule's `skippable` as written: the range's comparisons (all hold) and the most writes a day. */
+export interface RuleSkippable { upTo: RuleWhen[]; perDay: number }
+/** The most a `per_day` may say. */
+export const SKIPPABLE_PER_DAY_MAX = 1000
+/** The comparisons a range may use, by the field's kind: an upper bound on a number or a date, a list on a choice. */
+const RANGE_OPS: Partial<Record<FieldDef['kind'], readonly string[]>> = { number: ['lte', 'lt'], date: ['lte', 'lt'], choice: ['in'] }
 
 export const TYPE_RULES_MAX = 20
 export const RULE_SAY_MAX = 200
@@ -97,7 +111,7 @@ function valueFits(f: FieldDef, v: Scalar, isDate: (v: unknown) => boolean): boo
   }
 }
 
-function parseSide(where: string, side: 'when' | 'need', v: YamlValue | undefined, fields: Record<string, FieldDef>, isDate: (v: unknown) => boolean, err: (m: string) => void): RuleNeed[] {
+function parseSide(where: string, side: 'when' | 'need' | 'up_to', v: YamlValue | undefined, fields: Record<string, FieldDef>, isDate: (v: unknown) => boolean, err: (m: string) => void): RuleNeed[] {
   if (!isYamlMap(v) || Object.keys(v).length === 0) { err(`${where}の ${side} は「欄の名前: 値」の形で、1つは書いてください`); return [] }
   const out: RuleNeed[] = []
   for (const [field, written] of Object.entries(v)) {
@@ -105,7 +119,7 @@ function parseSide(where: string, side: 'when' | 'need', v: YamlValue | undefine
     if (!f || f.source !== 'server') { err(`${where}の ${side} の「${field}」は、この型の欄（source: server）ではありません`); continue }
     if (HIDDEN_FROM_SOME.includes(field)) { err(`${where}の ${side} に「${field}」は書けません（元の記録を読める人にだけ見せる欄です）`); continue }
     if (isYamlMap(written) && 'filled' in written) {
-      if (side === 'when') err(`${where}の when の「${field}」に filled は書けません（空かどうかで分けるのではなく、値で書いてください）`)
+      if (side !== 'need') err(`${where}の ${side} の「${field}」に filled は書けません（空かどうかで分けるのではなく、値で書いてください）`)
       else if (written.filled !== true || Object.keys(written).length !== 1) err(`${where}の need の「${field}」の filled は { filled: true } とだけ書きます`)
       else out.push({ field, op: 'filled', value: true })
       continue
@@ -133,7 +147,7 @@ export function parseTypeRules(raw: YamlValue | undefined, fields: Record<string
     const where = `決まり「${name}」`
     if (!RULE_NAME_RE.test(name)) { err(`${where}の名前は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(r)) { err(`${where}は { when, need, say } の形で書いてください`); continue }
-    const keys = ['when', 'need', 'say', 'ok_by']
+    const keys = ['when', 'need', 'say', 'ok_by', 'skippable']
     for (const k of Object.keys(r)) if (!keys.includes(k)) err(`${where}に知らない項目「${k}」があります`)
     const when = parseSide(where, 'when', r.when, fields, isDate, err) as RuleWhen[]
     const okBy = r.ok_by === undefined ? undefined : typeof r.ok_by === 'string' && OK_BY_RE.test(r.ok_by) ? r.ok_by : null
@@ -144,9 +158,29 @@ export function parseTypeRules(raw: YamlValue | undefined, fields: Record<string
     if (both.length > 0) err(`${where}: 「${both.join('」「')}」が when と need の両方にあります。どちらか一方に書いてください`)
     const say = typeof r.say === 'string' ? r.say.trim() : ''
     if (say === '' || say.length > RULE_SAY_MAX || !ONE_LINE.test(say)) err(`${where}に say（どうすればよいか。1行、${RULE_SAY_MAX} 文字まで）を書いてください`)
-    out[name] = { when, need, say, ...(okBy ? { okBy } : {}) }
+    let skippable: RuleSkippable | undefined
+    if (r.skippable !== undefined) {
+      if (!okBy) err(`${where}の skippable は ok_by と一緒に書きます（OK が要らない決まりには、省く OK がありません）`)
+      else skippable = parseSkippable(where, r.skippable, fields, isDate, err)
+    }
+    out[name] = { when, need, say, ...(okBy ? { okBy } : {}), ...(skippable ? { skippable } : {}) }
   }
   return out
+}
+
+function parseSkippable(where: string, raw: YamlValue, fields: Record<string, FieldDef>, isDate: (v: unknown) => boolean, err: (m: string) => void): RuleSkippable | undefined {
+  if (!isYamlMap(raw)) { err(`${where}の skippable は { up_to: { 欄: { lte: 値 } }, per_day: 数 } の形で書いてください`); return undefined }
+  for (const k of Object.keys(raw)) if (k !== 'up_to' && k !== 'per_day') err(`${where}の skippable に知らない項目「${k}」があります`)
+  const before = { n: 0 }
+  const count = (m: string) => { before.n++; err(m) }
+  const upTo = parseSide(`${where}の skippable`, 'up_to', raw.up_to, fields, isDate, count) as RuleWhen[]
+  for (const c of upTo) {
+    const allowed = RANGE_OPS[fields[c.field]?.kind] ?? []
+    if (!allowed.includes(c.op)) count(`${where}の skippable の「${c.field}」は ${allowed.length > 0 ? allowed.join(' / ') : '範囲にできない欄'}で書いてください（上の限りだけを書きます）`)
+  }
+  const perDay = raw.per_day
+  if (typeof perDay !== 'number' || !Number.isInteger(perDay) || perDay < 1 || perDay > SKIPPABLE_PER_DAY_MAX) count(`${where}の skippable の per_day は 1〜${SKIPPABLE_PER_DAY_MAX} の整数です`)
+  return before.n === 0 && upTo.length > 0 ? { upTo, perDay: perDay as number } : undefined
 }
 
 /** The value as compared: nothing, blank text and an unreadable value are all empty. */
@@ -207,7 +241,9 @@ export function okNeededBy(type: RuledType, before: Values | null, after: Values
   return Object.entries(type.rules ?? {}).flatMap(([rule, r]) => {
     if (!r.okBy) return []
     if (!r.when.every(w => holds(w, valueOf(after, w.field)))) return []
-    if (before !== null && r.when.every(w => valueOf(before, w.field) === valueOf(after, w.field))) return []
+    // With `skippable`, a field of its range changed counts too: the range is part of what the OK was for.
+    const watched = [...r.when, ...(r.skippable?.upTo ?? [])]
+    if (before !== null && watched.every(w => valueOf(before, w.field) === valueOf(after, w.field))) return []
     return [{ rule, by: r.okBy }]
   })
 }
@@ -241,6 +277,8 @@ export function loosenedRules(prev: Pick<RuledType, 'rules'>, next: Pick<RuledTy
     // A field of `when` gone too: empty, it kept the rule undecided, and so refused.
     const same = (before.okBy === undefined || before.okBy === after.okBy) && before.need.every(n => after.need.some(m => within(m, n))) && after.when.every(w => before.when.some(b => within(b, w)))
       && before.when.every(b => after.when.some(w => w.field === b.field))
+      // A range field dropped from `skippable`: a change of it no longer asks the OK again.
+      && (before.skippable?.upTo ?? []).every(b => (after.skippable?.upTo ?? []).some(w => w.field === b.field))
     return same ? [] : [{ rule, gone: false }]
   })
 }

@@ -45,6 +45,7 @@ import type { MembershipRepository } from '../ports/memberships'
 import { logError, logId, type Fixed } from '../lib/error-log'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { createBrowserFlowService } from './browser-flows'
 
 /** True when the declaration before (text) had a write the person sends that `after` no longer asks them for; unreadable before: false. */
 const confirmDroppedBy = (before: string, after: BrowserSkillDeclaration): boolean => {
@@ -293,7 +294,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     })
   }
 
-  return {
+  const service = {
     /** GET /browser-skill-approvals (owner/admin): every company and department Skill with `browser.yaml`, as read now. */
     async list(member: Member): Promise<Outcome<BrowserSkillsView>> {
       if (!hasFullAccess(member.role)) return forbidden()
@@ -337,6 +338,28 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       return ok(viewOf(member.companyId, j))
     },
 
+    /**
+     * 「会社で使えるようにする」 (services/browser-skill-requests.ts): an owner / admin approves the Skill the server itself just
+     * wrote from a request whose `browser.yaml` they pressed for — exactly that text, as the server reads the Skill now
+     * (another declaration there since: refused). Answers the approval's insert, which the caller runs inside its own
+     * transaction (with its own compare-and-set). Its files count as not seen yet (`filesSeen` null): the first run shows
+     * its card once, also when pre-approved, as for an owner / admin's own change.
+     */
+    async approvalOfWritten(member: Member, skillPath: string, declaration: string): Promise<Outcome<(mode: BrowserSkillApprovalMode) => void>> {
+      if (!hasFullAccess(member.role)) return forbidden()
+      const place = browserSkillPlaceOf(skillPath)
+      if (!place) return bad()
+      const j = await readJudged(member.companyId, place)
+      if (!j) return notFound()
+      if (j.problem) return refuse('conflict', BROWSER_SKILL_PROBLEM_WORDS[j.problem], { code: j.problem === 'not-registered' ? 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED' : 'BROWSER_SKILL_BAD_DECLARATION' })
+      if (j.hash !== `sha256:${deps.sha256(declaration)}`) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_CHANGED' })
+      return ok((mode: BrowserSkillApprovalMode) => {
+        repo(member.companyId).insert({
+          skillPath: j.place.path, declarationHash: j.hash, mode, how: 'approved', approvedBy: member.userId, approvedAt: deps.clock.now(), filesSeen: null,
+        })
+      })
+    },
+
     /** POST /browser-skill-approvals/revoke { skill } (owner/admin): take the latest approval back (`skill`: its path). */
     revoke(member: Member, body: unknown): Outcome<{ revoked: true }> {
       if (!hasFullAccess(member.role)) return forbidden()
@@ -370,6 +393,12 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       // Two — or one, when some place could not be looked into (another may stand there) — is never a guess: give the path.
       if (matches.length > 1 || !found.complete) return refuse('conflict', W.ambiguous, { code: 'BROWSER_SKILL_AMBIGUOUS' })
       return ok(matches[0].path)
+    },
+
+    /** The Skill's path if the member reads its place now, else the same answer as a missing Skill: what may be said about it. */
+    readsSkill(member: Member, skill: string): Outcome<string> {
+      const place = browserSkillPlaceOf(skill)
+      return place !== null && mayUse(member, place) ? ok(place.path) : notFound()
     },
 
     /**
@@ -480,6 +509,11 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
         : `ブラウザ操作：${skill}の手順が直りました。次に動かすときは、前もって承認していても、実行の前に確かめのカードが1回出ます`
     },
   }
+  /** A flow's approval over exactly its steps' approvals of this service (services/browser-flows.ts). */
+  const flows = createBrowserFlowService({
+    companyData: deps.companyData, clock: deps.clock, source: deps.source, sha256: deps.sha256, placeOf: browserSkillPlaceOf, skills: service,
+  })
+  return { ...service, flows }
 }
 
 export type BrowserSkillService = ReturnType<typeof createBrowserSkillService>

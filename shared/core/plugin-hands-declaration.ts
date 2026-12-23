@@ -139,8 +139,11 @@ export function handsProblems(hands: PluginHands | undefined, owned: Readonly<Re
           if (!reaches(a, ON_SCREEN)) continue
           for (const f of fieldsOfAction(def, a)) if (!handed.has(f)) errors.push(`${where}: 画面から使う操作「${aname}」は、渡していない欄「${f}」を使います（fields に足すか、操作の via から plugin を外してください）`)
         }
+        // An operation only ever writes a record of a type the connector's objects become (`uses.objects`), so only
+        // those types must hand its `who` field: a plugin's reports and notes are not asked to.
+        const written = new Set(Object.values(uses?.objects ?? {}).map(o => o.recordType))
         for (const [opname, op] of Object.entries(uses?.operations ?? {})) {
-          if (!reaches(op, ON_SCREEN)) continue
+          if (!reaches(op, ON_SCREEN) || !written.has(type)) continue
           for (const w of op.who) {
             if (Object.prototype.hasOwnProperty.call(def.fields, w) && !handed.has(w)) errors.push(`${where}: 画面から承認をお願いする操作「${opname}」の who「${w}」を渡していません`)
           }

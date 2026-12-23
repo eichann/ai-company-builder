@@ -10,6 +10,7 @@
  * Pure (server/tests/unit/core-purity.test.ts).
  */
 import { canonicalJson } from './fixed-content'
+import { ONTOLOGY_NAME_RE } from './record-types'
 import { RECORD_ID_RE } from './records'
 import { isInt, keysExactly, uniqueStrings, type Obj } from './strict-shape'
 
@@ -31,7 +32,7 @@ export type JobTimeTrigger =
   | { every: 'month'; day: number | 'last'; at: string; ifHoliday: 'as_is' | 'before' | 'after' }
 
 /**
- * Schema 2 (stage 4a of event-triggered jobs, owner memo 「出来事で動く定期の仕事」 §3-11 / §10-9): **one watched record**
+ * Schema 2 (stage 4a of event-triggered jobs, owner memo 「出来事で動く自動の仕事」 §3-11 / §10-9): **one watched record**
  * entered state `to` (from `from` when given; only a real change: the state before and after differ).
  *
  * - **What is watched** (owner decision 2026-11-18, after a Codex review — else 「自分が担当のやることが完了したら」 fires on
@@ -98,7 +99,21 @@ export interface JobSetTrigger {
   guards: string[]
 }
 
-export type JobTrigger = JobTimeTrigger | JobRecordTrigger | JobSetTrigger
+/**
+ * A business plugin's step started by an event (schema 7 only; design memo 「when 2b」 §14): `minutes_read` — a meeting's
+ * minutes first read — about the one open record of type `about` (one of the plugin's own types) the meeting is linked to.
+ * Which record it is is the server's to find at the event (exactly one, or nothing runs); the step never chooses.
+ */
+export interface JobStepEventTrigger {
+  kind: 'step_event'
+  event: JobStepEvent
+  about: string
+}
+/** The events a step's `when:` may name today (each opened on its own; the mail and the outside signal come later). */
+export const JOB_STEP_EVENTS = ['minutes_read'] as const
+export type JobStepEvent = typeof JOB_STEP_EVENTS[number]
+
+export type JobTrigger = JobTimeTrigger | JobRecordTrigger | JobSetTrigger | JobStepEventTrigger
 
 /** A missed occurrence: only the latest one runs (`latest_only`), or none (`skip`); either expires. */
 export interface JobMissed { policy: 'latest_only' | 'skip'; expiresAfterMinutes: number }
@@ -108,7 +123,10 @@ export interface JobMissed { policy: 'latest_only' | 'skip'; expiresAfterMinutes
  * §1). One kind today, a time of day in the company's time (the same `JobTimeTrigger` a scheduled job holds); the events
  * (minutes read, a mail from the counterpart, an outside signal) are added beside it as their own kinds, never by changing it.
  */
-export type PluginStepWhen = { kind: 'time'; time: JobTimeTrigger }
+export type PluginStepWhen =
+  | { kind: 'time'; time: JobTimeTrigger }
+  /** 2c: a meeting's minutes first read, about the one open record of the plugin's type `about` it is linked to. */
+  | { kind: 'event'; event: JobStepEvent; about: string }
 
 /**
  * How long a step's time occurrence waits for the responsible person's PC by default (design §4, owner decision 2026-12-22):
@@ -122,6 +140,24 @@ export const STEP_RUNS_PER_DAY_DEFAULT = 20
 /** A trigger of schema 2 / 3 (one watched record's event). */
 export function isRecordTrigger(t: unknown): t is JobRecordTrigger {
   return !!t && typeof t === 'object' && (t as { kind?: unknown }).kind === 'record'
+}
+
+/** A trigger of schema 7 started by an event (`JobStepEventTrigger`). */
+export function isStepEventTrigger(t: unknown): t is JobStepEventTrigger {
+  return !!t && typeof t === 'object' && (t as { kind?: unknown }).kind === 'step_event'
+}
+
+/**
+ * How long a step's event occurrence waits for the responsible person's PC by default (design §14, decided 2026-12-22): a day,
+ * counted from the event. Only the occurrence of that event runs.
+ */
+export const STEP_EVENT_MISSED_DEFAULT: Readonly<JobMissed> = Object.freeze({ policy: 'latest_only', expiresAfterMinutes: 24 * 60 })
+
+export function parseStepEventTrigger(v: Obj, problems: string[]): JobStepEventTrigger | null {
+  if (!keysExactly(v, ['kind', 'event', 'about'], 'trigger', problems)) return null
+  if (!(JOB_STEP_EVENTS as readonly unknown[]).includes(v.event)) { problems.push('trigger.event.BAD'); return null }
+  if (typeof v.about !== 'string' || !ONTOLOGY_NAME_RE.test(v.about)) { problems.push('trigger.about.BAD'); return null }
+  return { kind: 'step_event', event: v.event as JobStepEvent, about: v.about }
 }
 
 /** A trigger of schema 5 (the set watch). */
@@ -248,33 +284,40 @@ export function parseSetTrigger(v: Obj, problems: string[]): JobSetTrigger | nul
 
 /** A time of day (schema 1's trigger): `every` day / week / month, each with exactly its own keys. */
 export function parseTimeTrigger(v: Obj, problems: string[]): JobTimeTrigger | null {
+  // Only this trigger's own problems count: a caller may pass a list that holds others already.
+  const start = problems.length
   if (v.every === 'day') {
     if (!keysExactly(v, ['every', 'at', 'businessDaysOnly'], 'trigger', problems)) return null
     if (typeof v.at !== 'string' || !AT_RE.test(v.at)) problems.push('trigger.at.BAD')
     if (typeof v.businessDaysOnly !== 'boolean') problems.push('trigger.businessDaysOnly.BAD')
-    return problems.length ? null : { every: 'day', at: v.at as string, businessDaysOnly: v.businessDaysOnly as boolean }
+    return problems.length > start ? null : { every: 'day', at: v.at as string, businessDaysOnly: v.businessDaysOnly as boolean }
   }
   if (v.every === 'week') {
     if (!keysExactly(v, ['every', 'weekday', 'at', 'businessDaysBefore'], 'trigger', problems)) return null
     if (!(JOB_WEEKDAYS as readonly unknown[]).includes(v.weekday)) problems.push('trigger.weekday.BAD')
     if (typeof v.at !== 'string' || !AT_RE.test(v.at)) problems.push('trigger.at.BAD')
     if (!isInt(v.businessDaysBefore, 0, 5)) problems.push('trigger.businessDaysBefore.BAD')
-    return problems.length ? null : { every: 'week', weekday: v.weekday as JobWeekday, at: v.at as string, businessDaysBefore: v.businessDaysBefore as number }
+    return problems.length > start ? null : { every: 'week', weekday: v.weekday as JobWeekday, at: v.at as string, businessDaysBefore: v.businessDaysBefore as number }
   }
   if (v.every === 'month') {
     if (!keysExactly(v, ['every', 'day', 'at', 'ifHoliday'], 'trigger', problems)) return null
     if (!(v.day === 'last' || isInt(v.day, 1, 28))) problems.push('trigger.day.BAD')
     if (typeof v.at !== 'string' || !AT_RE.test(v.at)) problems.push('trigger.at.BAD')
     if (!['as_is', 'before', 'after'].includes(v.ifHoliday as string)) problems.push('trigger.ifHoliday.BAD')
-    return problems.length ? null : { every: 'month', day: v.day as number | 'last', at: v.at as string, ifHoliday: v.ifHoliday as 'as_is' | 'before' | 'after' }
+    return problems.length > start ? null : { every: 'month', day: v.day as number | 'last', at: v.at as string, ifHoliday: v.ifHoliday as 'as_is' | 'before' | 'after' }
   }
   problems.push('trigger.every.BAD')
   return null
 }
 
-/** A trigger of a shape this build knows: a time of day (every day / week / month) or, since 4a, a record's event. */
+/**
+ * A trigger of a shape this build knows: a time of day (every day / week / month), since 4a a record's event, since 4b-4 a set
+ * watch (its words; whether the combination is opened is `parseJobDefinition`'s).
+ */
 export function isKnownJobTrigger(t: unknown): t is JobTrigger {
   if (!t || typeof t !== 'object') return false
+  if (isSetTrigger(t)) return true
+  if (isStepEventTrigger(t)) return (JOB_STEP_EVENTS as readonly string[]).includes(t.event) && typeof t.about === 'string'
   if (isRecordTrigger(t)) return JOB_EVENT_TYPES.includes(t.type) && t.event === 'state' && typeof t.to === 'string'
   return isTimeTrigger(t)
 }

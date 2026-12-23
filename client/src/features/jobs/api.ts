@@ -1,4 +1,4 @@
-// Settings → 「定期の仕事」's access to the main process (src/shared/ipc/electron-api.ts): small ports,
+// Settings → 「自動の仕事」's access to the main process (src/shared/ipc/electron-api.ts): small ports,
 // each function taking its port last (default window.electronAPI). Main asks the company server with
 // the member's session.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
@@ -73,7 +73,7 @@ export function sendJobFeedback(companyId: string, occurrenceId: string, kind: '
   return writes.sendJobFeedback(companyId, occurrenceId, kind)
 }
 
-/** The member's own proposals (「AIへの相談」から定期の仕事, jobs.md "Member proposals") and their 「取り下げる」. */
+/** The member's own proposals (「AIへの相談」から自動の仕事, jobs.md "Member proposals") and their 「取り下げる」. */
 export type JobProposalReads = ElectronPort<'getMyJobProposals'>
 export type JobProposalWrites = ElectronPort<'withdrawJobProposal'>
 
@@ -123,4 +123,14 @@ export function listContinuableJobRuns(companyId: string, port: JobCloudPort = w
 }
 export function handJobRunToCloud(companyId: string, occurrenceId: string, port: JobCloudPort = window.electronAPI) {
   return port.handJobRunToCloud(companyId, occurrenceId)
+}
+
+/** The member's 「AI が自動で進める」 (a job that starts on this PC waits for it): read just after 受け取る, and turned on by their press. */
+export type AutoRunPort = ElectronPort<'getWorkSwitches' | 'setWorkSwitch'>
+export function getAutoRun(companyId: string, port: AutoRunPort = window.electronAPI) {
+  // A window without it (a preview page, an older preload): not read, so the condition is said, not judged.
+  return (port.getWorkSwitches?.(companyId) ?? Promise.resolve(null)).then(r => (r?.success ? r.switches.autoRun : null), () => null)
+}
+export function turnOnAutoRun(companyId: string, port: AutoRunPort = window.electronAPI) {
+  return port.setWorkSwitch(companyId, 'autoRun', true).catch(() => null)
 }

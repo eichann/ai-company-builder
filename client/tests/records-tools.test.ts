@@ -475,6 +475,7 @@ test('minutes_read hands each model what fits its context: a 1M-token model the 
 })
 
 test('modelHasLargeContext: the registry\'s 1M models and the chat default; Sonnet, Haiku, Codex\'s live catalog and anything unknown are standard', () => {
+  assert.equal(modelHasLargeContext('claude-code', 'opus-5-6'), true)
   assert.equal(modelHasLargeContext('claude-code', 'opus-5-5'), true)
   assert.equal(modelHasLargeContext('claude-code', 'fable-5'), true)
   assert.equal(modelHasLargeContext('claude-code', undefined), true)

@@ -58,6 +58,7 @@ function TrailRun({ run, titled, asked }: { run: BrowserTrailRun; titled: boolea
       {run.end && run.end.kind !== 'stop' && (
         <p className="mt-1"><span className="text-text">{W.end[run.end.kind]}</span> — {run.end.reason ?? W.noReason}</p>
       )}
+      {run.labelHeld && <p className="mt-1" data-trail-label-held>{W.labelHeld}</p>}
       {!run.end && <p className="mt-1">{run.problem ? <span data-trail-problem>{W.problem(answerProblemWords(run.problem, run.toolset))}</span> : W.appEnded}</p>}
       {run.notes && (
         <div className="mt-1">

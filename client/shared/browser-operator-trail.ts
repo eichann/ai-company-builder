@@ -53,7 +53,7 @@ export interface BrowserTrailStep {
  */
 export const BROWSER_ANSWER_PROBLEMS = [
   'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'focus', 'done', 'stop',
-  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes',
+  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label',
 ] as const
 export type BrowserAnswerProblem = typeof BROWSER_ANSWER_PROBLEMS[number]
 export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem, string>> = {
@@ -80,6 +80,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   'plan-values': 'plan の values が一覧でないか、多すぎました（10個まで）',
   'plan-value': 'plan の values の1つが {"label":"…","value":"…"} の形ではありませんでした',
   'plan-writes': 'plan の writes が決まりに合いませんでした',
+  'plan-label': 'plan の values に、ファイルの呼び名（ファイル1 など）か「限られたフォルダ」が入っていました（入れる値は person.values のとおりに書く）',
 }
 /**
  * The same rules in a tool set's own words (agent-browser.md "The operator's tool sets"): the re-ask and the card name the
@@ -143,6 +144,8 @@ export interface BrowserTrailRun {
   unlisted?: string
   /** The tool set the operator answered in (agent-browser.md "The operator's tool sets"): shown on the card; never at the server. */
   toolset?: BrowserOperatorToolset
+  /** The app held back text that carried a file's label (typed, or an address): the card says so (`BROWSER_TRAIL_WORDS.labelHeld`). */
+  labelHeld?: true
 }
 
 export type BrowserOperatorTrail = BrowserTrailRun[]
@@ -162,6 +165,7 @@ export const BROWSER_TRAIL_WORDS = {
   noSteps: '操作はしていません。',
   problem: (words: string) => `アプリが止めました：係の AI の答えの形が決まりに合いませんでした（${words}）。`,
   unlisted: '画面にはあるが押せる部品として拾えなかった（係の AI の言葉）',
+  labelHeld: '係の AI がファイルの呼び名（ファイル1 など）をサイトに入れようとしたので、アプリが止めました。ファイルの名前を入れたいときは、AI への頼みにその名前を書いてください。',
   toolset: '係の道具',
 } as const
 
@@ -193,6 +197,7 @@ export function createOperatorTrail(phase: BrowserTrailPhase, toolset?: BrowserO
   let notes: string | null = null
   let problem: BrowserAnswerProblem | null = null
   let unlisted: string | null = null
+  let labelHeld = false
   return {
     step(log: BrowserRunLogStep, reason: unknown): void {
       if (steps.length >= L.steps) { more++; return }
@@ -206,10 +211,12 @@ export function createOperatorTrail(phase: BrowserTrailPhase, toolset?: BrowserO
     problem(code: BrowserAnswerProblem): void { problem = code },
     /** The operator said something on the screen has no ref (`unlisted`): its last such words are kept. */
     unlisted(v: unknown): void { const line = trailLine(v); if (line !== null) unlisted = line },
+    /** The app held back text carrying a file's label (`carriesFileLabel`). */
+    labelHeld(): void { labelHeld = true },
     view(): BrowserTrailRun {
       return {
         phase, steps: steps.map(s => ({ ...s })), more, end: end ? { ...end } : null, notes, ...(problem ? { problem } : {}),
-        ...(unlisted !== null ? { unlisted } : {}), ...(toolset ? { toolset } : {}),
+        ...(unlisted !== null ? { unlisted } : {}), ...(toolset ? { toolset } : {}), ...(labelHeld ? { labelHeld: true as const } : {}),
       }
     },
   }
@@ -218,7 +225,7 @@ export type OperatorTrailRecorder = ReturnType<typeof createOperatorTrail>
 
 /** The runs that did anything (a step, an end of its own, notes), for a card; none → null (the card shows no memo). */
 export function trailForCard(runs: readonly BrowserTrailRun[]): BrowserOperatorTrail | null {
-  const shown = runs.filter(r => r.steps.length > 0 || r.more > 0 || r.end !== null || r.notes !== null || r.problem !== undefined || r.unlisted !== undefined).slice(0, L.runs)
+  const shown = runs.filter(r => r.steps.length > 0 || r.more > 0 || r.end !== null || r.notes !== null || r.problem !== undefined || r.unlisted !== undefined || r.labelHeld).slice(0, L.runs)
   return shown.length > 0 ? shown : null
 }
 
@@ -250,10 +257,12 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
     if (r.problem !== undefined && !(BROWSER_ANSWER_PROBLEMS as readonly unknown[]).includes(r.problem)) return null
     if (r.unlisted !== undefined && !(typeof r.unlisted === 'string' && lineOrNull(r.unlisted, L.reason))) return null
     if (r.toolset !== undefined && !(BROWSER_OPERATOR_TOOLSETS as readonly unknown[]).includes(r.toolset)) return null
+    if (r.labelHeld !== undefined && r.labelHeld !== true) return null
     runs.push({
       phase: r.phase as BrowserTrailPhase, steps, more: r.more as number, end, notes: r.notes, ...(r.problem !== undefined ? { problem: r.problem as BrowserAnswerProblem } : {}),
       ...(r.unlisted !== undefined ? { unlisted: r.unlisted as string } : {}),
       ...(r.toolset !== undefined ? { toolset: r.toolset as BrowserOperatorToolset } : {}),
+      ...(r.labelHeld === true ? { labelHeld: true as const } : {}),
     })
   }
   return runs
@@ -271,10 +280,13 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
  *   to the site: the consultation AI asks again, and the new run starts from its own read as every run does.
  * - `question`: the same question after the run already held a write: shown first, without the two answers (they start the
  *   work over as a new run, and the once-rules hold within a run only); the member asks again having seen what was written.
- * - `login`: the site showed its login (`need-login`): ［開いてログイン］, the window's existing 「開いてログイン」.
+ * - `login`: the site showed its login (`need-login`): ［開いてログインする］, the window's existing 「開いてログインする」. `resume`
+ *   (only a run that wrote nothing): after the press, the member coming back to ACB's window sends the consultation fixed words
+ *   and the card's id once (`loginResumeMessage`), so the AI asks again and the work goes on — the member's own act, never
+ *   a sign from the page (design memo 「ログインで止まったら続きから」 12-23, Codex review 2 and 5).
  * Any other stop asks nothing: its fixed words are the first line, and there is no button.
  */
-export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login' }
+export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login'; resume?: true }
 
 /**
  * The screen at the moment a write task stopped to ask (agent-browser.md "The stopped card shows the screen"): the image the
@@ -307,7 +319,22 @@ export const BROWSER_STOP_WORDS = {
   screen: '止まったときの画面（ブラウザ操作の係の AI が見ていたもの）',
   proceed: 'そのまま進める',
   cancel: 'やめる',
-  openSite: '開いてログイン',
+  openSite: '開いてログインする',
+  /** Under ［開いてログインする］ of a run that wrote nothing (`resume`): what happens after the login. */
+  loginNote: 'ログインしたら ACB の画面に戻ってください。続きから再開します。',
+  /** Under ［開いてログインする］ of a run that already wrote: no going on by itself. */
+  loginAskAgain: 'ログインしてから、相談でもう一度頼んでください。',
+  /** Sent the continuation (never "ログインできました": the app cannot know, Codex review 2). */
+  loginResuming: '続きから再開しています。',
+  /**
+   * Came back while the site's window still shows the sign-in page it stopped on (D-2, owner 12-23): the card keeps
+   * waiting; said as what the app saw, never "ログインできていません" (it sees only the address).
+   */
+  loginNotYet: 'サイトの窓は、まだログインの画面のままです。ログインを済ませてから、ACB の画面に戻ってください。',
+  /** The button under that line: goes on whatever the window's address says (a site that keeps its address after sign-in). */
+  loginDoneGoOn: 'ログインが済んだので続ける',
+  /** The wait ended (time, the card gone, already sent once): the member asks again. */
+  loginGone: 'ログインの待ちが終わりました。ログインしてから、相談でもう一度頼んでください。',
   /** Under the two buttons: what they do (fixed words; the question itself is above). */
   /** Only under a run that wrote nothing (`decide`): the answer starts the work over from the site's own state. */
   sendsNote: '押すと、決まった言葉で相談に返事を送ります（問いの文は送りません）。この作業ではサイトにまだ何も書いていないので、続きは AI がサイトを読み直して最初から始めます。',
@@ -324,9 +351,20 @@ export const BROWSER_STOP_WORDS = {
  * (`browserLines:decide`) bound to that card; to go on, the consultation AI names the card (`decision`) in its next request
  * and that run takes the answer into its promise and the question to its operator. To stop, fixed words only.
  */
-export function stopAnswerMessage(answer: 'proceed' | 'cancel', cardId: string): string {
+export function stopAnswerMessage(answer: 'proceed' | 'cancel'): string {
   if (answer === 'cancel') return 'ブラウザ操作の係の AI が止まった作業は、ここでやめます。続けないでください。'
-  return `ブラウザ操作のカード（${cardId}）で［そのまま進める］を押しました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`
+  // No card number and no tool word in the member's own bubble: main finds the card they pressed in this consultation.
+  return '［そのまま進める］を押しました。止まったところから、同じ頼みをもう一度進めてください。'
+}
+
+/**
+ * The member's message when they come back to ACB after ［開いてログインする］ on a card of a run that wrote nothing: fixed
+ * plain words and the site's name — shown in the member's own bubble, so no card id and no tool word (whole-picture check 4,
+ * item 9). The id is not needed: a login card carries no decision of the person's, so the AI simply asks again. It does not
+ * say the login worked (the app cannot know: a run that still finds the login page stops again).
+ */
+export function loginResumeMessage(site: string): string {
+  return `${site} のログインの画面から ACB に戻りました。さっきの頼みを、続きから進めてください。`
 }
 
 /** The operator's question as the card may show it: one line, NFC, no control / bidirectional / zero-width character, ≤ 300; none → null. */
@@ -338,6 +376,7 @@ export function stopQuestion(v: unknown): string | null {
 export function readBrowserStopNext(v: unknown): BrowserStopNext | null {
   if (!isMap(v)) return null
   if (v.kind === 'login' && Object.keys(v).length === 1) return { kind: 'login' }
+  if (v.kind === 'login' && Object.keys(v).length === 2 && v.resume === true) return { kind: 'login', resume: true }
   if ((v.kind === 'decide' || v.kind === 'question') && Object.keys(v).length === 2 && typeof v.question === 'string' && stopQuestion(v.question) === v.question) {
     return { kind: v.kind, question: v.question }
   }

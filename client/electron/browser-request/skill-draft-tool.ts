@@ -12,13 +12,16 @@ import {
 } from '../../shared/browser-skill-drafts'
 import type { BrowserSkillDraftDetail, BrowserSkillDraftsList } from '../../../shared/types/browser-skill-drafts'
 import type { DraftsAnswer } from '../features/browser/skill-drafts'
+import type { AppCardSink } from '../../shared/app-card'
 
 export { BROWSER_SKILL_DRAFT_TOOL }
 
 export const browserSkillDraftSchema = z.object({
-  action: z.enum(BROWSER_SKILL_DRAFT_ACTIONS).describe('list（一覧）／ show（中身を読む）／ save（直す）／ remake（記録から作り直す）／ delete（消す）'),
+  action: z.enum(BROWSER_SKILL_DRAFT_ACTIONS).describe('list（一覧）／ show（中身を読む）／ save（直す）／ remake（記録から作り直す）／ delete（消す）／ offer（会社で使えるようにするカードを出す）／ ask_example（やって見せてもらうカードを出して待つ）'),
+  host: z.string().optional().describe('ask_example のとき：見せてもらうサイト（例：shop.example.com）。'),
+  test: z.enum(['yes', 'none']).optional().describe('ask_example のとき：そのサイトに試験用の区分があるか（先にユーザーに聞く）。'),
   draft: z.string().optional().describe('下書きの id（bd_ で始まる）。show・save・delete で使う。remake では置き換える下書き。'),
-  version: z.string().optional().describe('save のとき：show で読んだ版（sha256: で始まる）。'),
+  version: z.string().optional().describe('save と offer のとき：show で読んだ版（sha256: で始まる）。'),
   name: z.string().optional().describe('Skill の名前（半角の小文字・数字・-・_、64字まで）。save と remake で使える。'),
   steps: z.string().optional().describe('save のとき：SKILL.md の全文。'),
   declaration: z.string().optional().describe('save のとき：browser.yaml の全文（狭める直しだけ）。'),
@@ -36,6 +39,16 @@ export interface BrowserSkillDraftPlans {
   save(companyId: string, draftId: string, body: { expectedVersion: string; name?: string; steps?: string; declaration?: string }): Promise<Answer<BrowserSkillDraftDetail>>
   remake(companyId: string, body: { recordingIds: string[]; name?: string; replaces?: string }): Promise<Answer<BrowserSkillDraftDetail>>
   remove(companyId: string, draftId: string): Promise<Answer<{ deleted: true }>>
+  /**
+   * 「手順ができました」's card for the member's own draft at that version (features/browser/show/company-skill.ts): drawn
+   * from the server's answer into this turn's reply; the words back to the AI. Absent: no card (the action says so).
+   */
+  offer?(input: { companyId: string; conversationId: string | null; draftId: string; version: string; onAppCard: AppCardSink }): Promise<string>
+  /**
+   * 「やって見せてください」 (features/browser/show/example.ts): the card into this turn's reply, then the wait for the member;
+   * the words back to the AI (the draft made from what was sent). Absent: no card (the action says so).
+   */
+  askExample?(input: { companyId: string; conversationId: string | null; host: string; test: 'yes' | 'none'; onAppCard: AppCardSink; signal?: AbortSignal }): Promise<string>
 }
 
 function refusedWords(a: Exclude<Answer<unknown>, { kind: 'ok' }>): string {
@@ -46,7 +59,7 @@ function refusedWords(a: Exclude<Answer<unknown>, { kind: 'ok' }>): string {
 }
 
 /** The tool for one turn of one company. Never throws for the AI. */
-export function createBrowserSkillDraftTool(plans: BrowserSkillDraftPlans, companyId: string): { description: string; execute(args: unknown): Promise<string> } {
+export function createBrowserSkillDraftTool(plans: BrowserSkillDraftPlans, companyId: string, turn: { conversationId: string | null; onAppCard?: AppCardSink; signal?: AbortSignal } = { conversationId: null }): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
   return {
     description: BROWSER_SKILL_DRAFT_DESCRIPTION,
@@ -79,6 +92,15 @@ export function createBrowserSkillDraftTool(plans: BrowserSkillDraftPlans, compa
               recordingIds: input.recordings, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.replaces !== undefined ? { replaces: input.replaces } : {}),
             })
             return a.kind === 'ok' ? draftDetailWords(a.value) : refusedWords(a)
+          }
+          case 'offer': {
+            if (!plans.offer || !turn.onAppCard) return W.noOffer
+            return await plans.offer({ companyId, conversationId: turn.conversationId, draftId: input.draft, version: input.version, onAppCard: turn.onAppCard })
+          }
+          case 'ask_example': {
+            if (!plans.askExample || !turn.onAppCard) return W.noExample
+            // The turn's signal: stopping or closing the consultation ends the wait at once (never a 10-minute 「使用中」).
+            return await plans.askExample({ companyId, conversationId: turn.conversationId, host: input.host, test: input.test, onAppCard: turn.onAppCard, ...(turn.signal ? { signal: turn.signal } : {}) })
           }
           case 'delete': {
             const a = await plans.remove(companyId, input.draft)

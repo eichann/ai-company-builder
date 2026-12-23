@@ -79,6 +79,7 @@ const RUN_REFS: Record<string, string> = {
 /** Services that answer about a record after awaiting the outside, and their read after the await. */
 const READ_AFTER_AWAIT: Record<string, string> = {
   'services/record-access.ts': 'readsRecordNow: the role and the record read again, recordReader decides',
+  'services/sheet-copies.ts': 'createSheetCopyReach: the actor and every member asked again right before the write leaves (copyInto holds())',
   'services/plugins/plugin-import.ts': 'refreshRecord: before each request (precheck) and after each await',
   'services/plugins/plugin-operation-records.ts': 'answerFor: every operation answer after its sends; refusalNow: a refusal built from the outside system',
   'services/plugins/plugin-operation-similar.ts': 'similar records found around an outside search: each read again before it is listed',
@@ -181,7 +182,7 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
 
   it('the operations door asks the bridge grant again after every write it awaits, and after the build of an outside page', () => {
     const bridge = text('services/operations/records-tools.ts')
-    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|checkPlace|outsidePage)\(/g)].length
+    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|checkPlace|runUpdate|undoLast|requestActionApproval|planAction|outsidePage)\(/g)].length
     expect(awaited).toBeGreaterThan(0)
     expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write (or page) is followed by stillNow').toBe(awaited)
     // A 業務の関数's run in the sandbox is awaited too: the grant and the membership asked again right after it.
@@ -324,7 +325,7 @@ describe('a check made before an await is asked again after it (authorization re
     // An approval request: the requester asked in the creating transaction — the token, the operation's own precheck
     const approvals = text('services/approvals.ts')
     // (the operation's own precheck: role, `who`, record), and the approver chosen again for the people as they are now.
-    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,120}if \(still\(\)\)[\s\S]{0,200}resolveApprover\(member, rule, place, [^\n]*\) !== approver[\s\S]{0,1800}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
+    expect(approvals).toMatch(/actorGone\(actor\)[\s\S]{0,120}if \(r\.gone\(\)\)[\s\S]{0,200}resolveApprover\(member, r\.rule, r\.place, [^\n]*\) !== approver[\s\S]{0,1800}writer\.create\(member\.companyId, \{\n\s*type: TYPE/)
     expect(text('services/plugins/plugin-operation-approvals.ts').match(/folder: place, still: \(\) => precheck\.now\?\.\(\) \?\? null/g)).toHaveLength(3)
     // 「同じ」: the person's standing asked again after the plugin's await, the record read and the meeting linked as they are now.
     expect(approvals).toMatch(/async sameAs\([\s\S]{0,3000}await deps\.plugin\([\s\S]{0,900}standing\(now, again\)[\s\S]{0,600}recordReader\(now,/)

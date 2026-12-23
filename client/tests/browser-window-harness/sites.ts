@@ -33,6 +33,7 @@ const BROWSE_PAGE = `<!doctype html><meta charset="utf-8"><title>events</title>
 <button id="draft" type="button" onclick="window.onbeforeunload = e => { e.preventDefault(); e.returnValue = '' }; setTimeout(() => fetch('/browse-draft', { method: 'POST', body: 'd' }), 4500)">下書き</button>
 <input id="file" type="file" style="display:none"><button id="pick" type="button" onclick="document.getElementById('file').click()">ファイルを選ぶ</button>
 <label for="order">並び順</label><select id="order"><option>新しい順</option><option>古い順</option></select>
+<div id="tick" role="checkbox" aria-checked="false" aria-label="お知らせを受け取る" tabindex="0" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true')">お知らせを受け取る</div>
 <a id="evil" href="https://evil.test/browse-leak">外のサイト</a>
 <a id="next" href="/browse-next">次のページ</a>
 <script>document.addEventListener('click', e => { (window.__clicks = window.__clicks || []).push(e.target.id || e.target.tagName) }, true)</script>`
@@ -43,6 +44,12 @@ const BROWSE_PAGE = `<!doctype html><meta charset="utf-8"><title>events</title>
  * whose click handler saves by fetch (a write the gate must hold back however the press reached it); a tree item whose
  * label is data (never a run-log label) and a visible file input with a tabindex (never listed: no file chooser).
  */
+/** A form's date questions: a real date field (takes no typing) and one split into year, month and day boxes. */
+const DATE_PAGE = `<!doctype html><meta charset="utf-8"><title>dates</title>
+<input id="day" type="date" aria-label="希望日">
+<input id="y" type="text" aria-label="年" maxlength="4"><input id="m" type="text" aria-label="月" maxlength="2"><input id="d" type="text" aria-label="日" maxlength="2">
+<script>document.getElementById('day').addEventListener('change', e => { window.__heard = e.target.value })</script>`
+
 const TREE_PAGE = `<!doctype html><meta charset="utf-8"><title>folders</title>
 <style>#tree { cursor: pointer; list-style: none } #card { cursor: pointer; border: 1px solid #888; width: 200px }</style>
 <div id="side"><ul id="tree"><li data-f="1"><span>▸</span><span>キャンペーン</span></li><li data-f="2"><span>▸</span><span>未分類</span></li><li data-f="3"><span>▸</span><span>アーカイブ</span></li></ul></div>
@@ -186,6 +193,18 @@ const WORK_PAGE = `<!doctype html><meta charset="utf-8"><title>work</title><p>wo
   window.lost = () => fetch('/work/lost', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a=1' }).then(r => r.status, () => 'failed')
   window.auto = () => fetch('/work/auto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(r => r.status, () => 'failed')
   window.upload = () => { const f = new FormData(); f.append('name', 'u'); f.append('file', new Blob(['abc']), 'a.txt'); return fetch('/work/save', { method: 'POST', body: f }).then(r => r.status, () => 'failed') }
+</script>`
+
+/**
+ * An application form with a file field (design 「ブラウザの添付」 12-23): its script sends the form as multipart, as most
+ * sites do (`fetch(new FormData(form))`); `zeros` says whether the file the field holds is all zeros (what the page sees).
+ */
+const ATTACH_PAGE = `<!doctype html><meta charset="utf-8"><title>attach</title>
+<form id="f"><input name="title" value="山田商事"><input id="contract" type="file" name="contract"></form>
+<script>
+  window.send = path => fetch(path, { method: 'POST', body: new FormData(document.getElementById('f')) }).then(r => r.status, () => 'failed')
+  window.sendText = path => fetch(path, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'title=x' }).then(r => r.status, () => 'failed')
+  window.zeros = () => { const f = document.getElementById('contract').files[0]; return f ? f.arrayBuffer().then(b => ({ name: f.name, size: f.size, zeros: new Uint8Array(b).every(x => x === 0) })) : null }
 </script>`
 
 /**
@@ -368,12 +387,14 @@ export interface Sites {
   work: WorkHit[]
   /** The copy-and-register flow's writes as the site received them (path and body). */
   flow: Array<{ path: string; body: string }>
+  /** Writes that carried a file, as the site received them (path and body). */
+  attach: Array<{ path: string; body: string }>
   close(): void
 }
 
 export async function startSites(certDir: string, ports: { site: number; evil: number; udp: number }): Promise<Sites> {
   const tls = { key: fs.readFileSync(path.join(certDir, 'key.pem')), cert: fs.readFileSync(path.join(certDir, 'cert.pem')) }
-  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], close: () => {} }
+  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], attach: [], close: () => {} }
   const record = (req: import('node:http').IncomingMessage, body: string) =>
     state.hits.push({ host: (req.headers.host ?? '').split(':')[0], method: req.method ?? '', path: req.url ?? '/', body })
 
@@ -451,6 +472,17 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         res.end(url === '/flow/copy' ? '{"id":99}' : '{"ok":true}')
         return
       }
+      if (host === 'op.test' && url === '/attach') {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(ATTACH_PAGE)
+        return
+      }
+      if (host === 'op.test' && req.method === 'POST' && url.startsWith('/attach/')) {
+        state.attach.push({ path: url, body })
+        res.writeHead(201, { 'content-type': 'application/json' })
+        res.end('{"ok":true}')
+        return
+      }
       if (host === 'op.test' && url === '/work-slow') {
         res.setHeader('content-type', 'text/html; charset=utf-8')
         res.end(SLOW_SAVE_PAGE)
@@ -489,6 +521,11 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         res.end(VERIFY_PAGE)
         return
       }
+      if (host === 'op.test' && url === '/browse-date') {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(DATE_PAGE)
+        return
+      }
       if (host === 'op.test' && url === '/browse-tree') {
         res.setHeader('content-type', 'text/html; charset=utf-8')
         res.end(TREE_PAGE)
@@ -522,6 +559,14 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       if (host === 'helper.test' && url.startsWith('/recaptcha/anchor')) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(CAPTCHA_ANCHOR); return }
       if (host === 'helper.test' && url.startsWith('/recaptcha/api.js')) { res.setHeader('content-type', 'text/javascript'); res.end('window.helperApi = true'); return }
       if (host === 'helper-parts.test' && url.startsWith('/recaptcha/frame.js')) { res.setHeader('content-type', 'text/javascript'); res.setHeader('access-control-allow-origin', '*'); res.end('window.helperPart = true'); return }
+      // A company account screen (「ログインの時に移る先」): its form sends to itself, then back to the site.
+      if (host === 'idp.test' && url === '/login/submit' && req.method === 'POST') { res.writeHead(302, { location: 'https://op.test/after-login' }); res.end(); return }
+      if (host === 'idp.test' && url === '/login/api') { res.end('idp-ok'); return }
+      if (host === 'idp.test') {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end('<!doctype html><meta charset="utf-8"><title>idp</title><form method="post" action="/login/submit"><input name="pw" value="secret-pw-9999"></form>')
+        return
+      }
       if (url === '/worker.js') { res.setHeader('content-type', 'text/javascript'); res.end(WORKER); return }
       if (url.startsWith('/redirect-evil')) { res.writeHead(302, { location: 'https://evil.test/redirected' }); res.end(); return }
       if (url === '/file.csv') { res.setHeader('content-type', 'text/csv'); res.setHeader('content-disposition', 'attachment; filename="file.csv"'); res.end('a,b'); return }

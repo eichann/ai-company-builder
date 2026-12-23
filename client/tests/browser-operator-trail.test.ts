@@ -334,3 +334,13 @@ test('the prompts say the elements come in priority order (open overlays first) 
     assert.match(p, /"unlisted":"/)
   }
 })
+
+test('a trail says when the app held back a file\'s label, and a reader takes only that flag as true', () => {
+  const trail = createOperatorTrail('work')
+  trail.labelHeld()
+  const run = trail.view()
+  assert.equal(run.labelHeld, true)
+  assert.deepEqual(trailForCard([run])?.length, 1)
+  assert.equal(readBrowserOperatorTrail([run])?.[0].labelHeld, true)
+  assert.equal(readBrowserOperatorTrail([{ ...run, labelHeld: 'yes' }]), null)
+})

@@ -45,7 +45,7 @@ export function BrowserRecordingSection({ companyId, sites }: { companyId: strin
   )
 }
 
-function Review({ view, busy, onEdit, onSend, onDiscard }: {
+export function Review({ view, busy, onEdit, onSend, onDiscard }: {
   view: Extract<BrowserRecordingView, { state: 'review' }>
   busy: boolean
   onEdit: (change: BrowserRecordingEdit) => void

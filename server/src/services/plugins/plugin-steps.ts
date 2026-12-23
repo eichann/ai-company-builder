@@ -66,7 +66,7 @@ export const STEP_SKILL_MISSING = {
 } as const
 /** 4b-4 §3 ④: a set watch runs this Skill, so no business plugin step is set to run it (only one of them makes the proposal). */
 export const STEP_SKILL_TAKEN_BY_JOB = {
-  error: 'この Skill は定期の仕事が受け持っています。手順にこの Skill を使うには、その定期の仕事をやめてからにしてください', code: 'STEP_SKILL_TAKEN_BY_JOB',
+  error: 'この Skill は自動の仕事が受け持っています。手順にこの Skill を使うには、その自動の仕事をやめてからにしてください', code: 'STEP_SKILL_TAKEN_BY_JOB',
 } as const
 const NOT_AI_TURN = { error: 'この記録はいま AI の番ではありません', code: 'NOT_AI_TURN' } as const
 const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' } as const
@@ -80,8 +80,10 @@ export interface PluginStepDeps {
   companyData: CompanyDataSource
   /** The jobs' writes of a step started by `when:` (services/jobs.ts): the steps' jobs (`plugin-step-jobs.ts`) are kept here. */
   stepJobWrites: StepJobDeps['jobs']
+  /** The company's members now (plugin-step-jobs.ts: who may be chosen, a step's `runs_as` suggestion). */
+  membersOf?: StepJobDeps['membersOf']
   clock: Clock
-  shelf: Pick<PluginShelf, 'find' | 'isStopped'>
+  shelf: Pick<PluginShelf, 'find' | 'isStopped' | 'stoppedNow' | 'refreshStops'>
   /** The tree id of the company Skill `name` on the shared branch (lib/skill-trees.ts), or null. */
   skillTree: (companyId: string, name: string) => Promise<string | null>
   /** Absentees a member stands in for today (services/absences.ts). */
@@ -138,7 +140,7 @@ const parseFields = (raw: string | undefined): Record<string, unknown> => {
 export function createPluginStepService(deps: PluginStepDeps) {
   const { companyData, clock, shelf } = deps
   /** A step started by `when:` as its one scheduled job: its person, its sync with what is installed (plugin-step-jobs.ts). */
-  const stepJobs = createStepJobs({ companyData, shelf, jobs: deps.stepJobWrites })
+  const stepJobs = createStepJobs({ companyData, shelf, jobs: deps.stepJobWrites, membersOf: deps.membersOf })
   const repo = (companyId: string) => companyData.forCompany(companyId).pluginSteps
 
   /** The installed, switched-on contract-2 business plugin's step, or null. */
@@ -331,8 +333,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * linked from the newest open やること carrying a preparation that **the member's run of this plugin's step on this
      * record** made (the task's first ledger entry's run, as `continuationOf` reads it) — only links into `.personal/` that the
      * member made (their own, on their PC). Another plugin's, another member's, or a link outside `.personal/`: never.
+     * `pluginId` null: any business plugin's step (the member's own consultation asks, not a plugin's screen).
      */
-    madeFiles(member: Member, recordId: string, pluginId: string): { taskId: string; files: Array<{ path: string }> } | null {
+    madeFiles(member: Member, recordId: string, pluginId: string | null): { taskId: string; files: Array<{ path: string }> } | null {
       if (!RECORD_ID_RE.test(recordId) || !readable(member, recordId)) return null
       const handle = companyData.forCompany(member.companyId)
       const taskIds = [...new Set(handle.records.linksTo([recordId]).filter(l => l.name === 'bundle').map(l => l.sourceId))].slice(0, 200)
@@ -346,7 +349,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const first = handle.records.ledger(taskId)[0]
         const run = first?.runId && first.actorId === member.userId ? handle.aiRuns.byId(first.runId) : null
         const bound = run ? parsePluginRunStep(run.step) : null
-        if (!run || !bound || bound.pluginId !== pluginId || run.subject.kind !== 'record' || run.subject.id !== recordId) continue
+        if (!run || !bound || (pluginId !== null && bound.pluginId !== pluginId) || run.subject.kind !== 'record' || run.subject.id !== recordId) continue
         found.push({ taskId, at: task.row.updatedAt })
       }
       found.sort((a, b) => b.at.localeCompare(a.at))

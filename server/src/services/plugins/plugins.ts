@@ -39,6 +39,8 @@
  * and this module installs, turns on / off, sets the read scope and saves mappings.
  */
 import type { PluginPackage } from '../../../shared/core/plugins'
+import type { PluginSheet } from '../../../shared/core/plugin-sheets-declaration'
+import type { TypeDefinition } from '../../../shared/core/record-types'
 import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../../shared/core/plugin-mapping'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import { stepRunNameProblems } from '../../../shared/core/plugin-run-step-name'
@@ -77,7 +79,7 @@ export function createPluginService(deps: PluginServiceDeps) {
   /** The company's retired types for the type plan (`PluginServiceDeps.retiredType`). */
   const retiredIn = (companyId: string) => (type: string) => deps.retiredType?.(companyId, type) ?? false
   const evaluation = createPluginEvaluation(deps)
-  const { parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
+  const { withCompanyWords, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
   const { listItem, detail } = createPluginViews({ ...deps, evaluation })
   const relayScope = createPluginRelayScope(deps)
   const aiTools = createPluginAiTools({ ...deps, evaluation })
@@ -373,7 +375,7 @@ export function createPluginService(deps: PluginServiceDeps) {
           repo.addMapping({ pluginId, version: 1, text: found.recommendedMapping, createdAt: at, createdBy: member.userId },
             history(pluginId, 'mapping', member.userId, at, { version: 1, from: 'recommended' }))
         }
-        if (row.enabled && manifest.role === 'business') storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
+        if (row.enabled && manifest.role === 'business') storeBusinessTypes(companyData, member.companyId, pluginId, found.pkg.types, at, retiredIn(member.companyId))
         return ok('written')
       }))
       if (!written.ok) return written
@@ -391,7 +393,7 @@ export function createPluginService(deps: PluginServiceDeps) {
             if (typeExtensionConflict(member.companyId, found.pkg)) return false
             if (!repo.changeInstall(pluginId, seenOf(seen), { enabled: true }, at, member.userId,
               history(pluginId, 'enable', member.userId, at, { version: seen.version, from: 'install' }))) return false
-            storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
+            storeBusinessTypes(companyData, member.companyId, pluginId, found.pkg.types, at, retiredIn(member.companyId))
             return true
           }))
           if (turned === true) deps.recordsOn?.(member)
@@ -446,7 +448,7 @@ export function createPluginService(deps: PluginServiceDeps) {
           const result = turnOn(false)
           if (result === 'changed') return pluginChanged()
           // Its types are the company's from now on (owner decision 2026-11-01), import or not.
-          if (result === 'on') storeBusinessTypes(companyData, member.companyId, p.found.pkg.types, at, retiredIn(member.companyId))
+          if (result === 'on') storeBusinessTypes(companyData, member.companyId, pluginId, p.found.pkg.types, at, retiredIn(member.companyId))
           return ok(result)
         }))
         if (!turned.ok) return turned
@@ -542,6 +544,41 @@ export function createPluginService(deps: PluginServiceDeps) {
         const manifest = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
         return manifest?.role === 'business' && manifest.types.includes(type)
       })?.pluginId ?? null
+    },
+
+    /** A business plugin installed in the company (the version in force): its declared sheets with their types, and whether it is on. */
+    sheetsOf(companyId: string, pluginId: string): { enabled: boolean; sheets: Array<{ pluginId: string; name: string; sheet: PluginSheet; def: TypeDefinition }> } | null {
+      const install = companyData.forCompany(companyId).plugins.install(pluginId)
+      if (!install) return null
+      const found = shelf.find(companyId, install.pluginId, install.version)
+      if (!found || found.pkg.manifest.role !== 'business') return null
+      const sheets = Object.entries(found.pkg.manifest.sheets ?? {}).flatMap(([name, sheet]) => {
+        const def = found.pkg.types[sheet.type]
+        return def ? [{ pluginId: install.pluginId, name, sheet, def }] : []
+      })
+      return { enabled: install.enabled && found.fingerprint === install.fingerprint, sheets }
+    },
+
+    /**
+     * The sheets (`sheets`, plugin-sheets-declaration.ts) declared for records of `type` by the business plugin that
+     * owns it, while that plugin is on and its package is the one the company chose; [] otherwise. `def` is the
+     * package's type (the sheet's shape, which an approval is bound to); `words` the same with the company's own
+     * choices and their words (what a cell says).
+     */
+    sheetsFor(companyId: string, type: string): Array<{ pluginId: string; name: string; sheet: PluginSheet; def: TypeDefinition; words: TypeDefinition }> {
+      const install = companyData.forCompany(companyId).plugins.installs().find(i => {
+        const manifest = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
+        return manifest?.role === 'business' && manifest.types.includes(type)
+      })
+      if (!install || !install.enabled) return []
+      const found = shelf.find(companyId, install.pluginId, install.version)
+      if (!found || found.fingerprint !== install.fingerprint) return []
+      const def = found.pkg.types[type]
+      if (!def) return []
+      const sheets = Object.entries(found.pkg.manifest.sheets ?? {}).filter(([, sheet]) => sheet.type === type)
+      if (sheets.length === 0) return []
+      const words = withCompanyWords(companyId, { [type]: def })[type]
+      return sheets.map(([name, sheet]) => ({ pluginId: install.pluginId, name, sheet, def, words }))
     },
 
     outsideLabel,

@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs (定期の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): the definition a
+ * Scheduled jobs (自動の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): the definition a
  * job's version holds, one strict parser for it, and the ids of jobs and their occurrences.
  *
  * A definition is data an owner / admin picks from lists — never a cron string, an expression or a
@@ -28,13 +28,14 @@ import { ONTOLOGY_NAME_RE } from './record-types'
 import { RECORD_ID_RE } from './records'
 import { isInt, isObj, keysExactly, uniqueStrings, type Obj } from './strict-shape'
 import {
-  isKnownJobTrigger, isRecordTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseTimeTrigger,
+  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseStepEventTrigger, parseTimeTrigger,
   type JobMissed, type JobTrigger,
 } from './triggers'
 
 // The trigger parts moved to triggers.ts; every caller of jobs.ts keeps reading them here.
 export {
-  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isTimeTrigger, JOB_EVENT_STATES, JOB_EVENT_TYPES, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_WORDS,
+  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, JOB_EVENT_STATES, JOB_EVENT_TYPES, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_WORDS,
+  JOB_STEP_EVENTS, STEP_EVENT_MISSED_DEFAULT, type JobStepEvent, type JobStepEventTrigger,
   JOB_WEEKDAYS, jobSetWatchLine, jobSetWatchOpened, ledgerRowIsEvent, triggerMatches,
   type JobMissed, type JobRecordTrigger, type JobSetTrigger, type JobSetWatchLine, type JobTimeTrigger, type JobTrigger, type JobWeekday, type LedgerEventRow,
 } from './triggers'
@@ -43,7 +44,7 @@ export {
  * The definition shapes this build reads: `1` — a time of day (`JobTimeTrigger`); `2` (stage 4a of event-triggered
  * jobs) — a record's event (`JobRecordTrigger`), run by the server's operation; `3` (stage 4b-1, owner memo 「段4b 設計メモ」
  * D2) — a record's event run by the responsible person's PC AI (a procedure, placement `a`, the check
- * `source_record`); `4` (member proposals, owner memo 「AIへの相談から定期の仕事」 第4版 §10-3) — schema 1's content (a time of day,
+ * `source_record`); `4` (member proposals, owner memo 「AIへの相談から自動の仕事」 第4版 §10-3) — schema 1's content (a time of day,
  * a Skill run by the responsible person's PC AI) with the mark `origin: 'member_proposal'`: a job a member proposed from the AI
  * chat. Every version of such a job stays schema 4 and only the proposal entrance makes one (jobs.md "Member proposals"); `5` (4b-4 PR1, owner memo 「4b-4 商談から提案書」 第6版 §2-1) — the set
  * watch 「これから来る、条件に合うもの全部」 (`JobSetTrigger`): a combination of fixed words that must be one of
@@ -182,6 +183,12 @@ export const JOB_SET_CHECK_KIND = 'matched_record'
  * what triggered the run. A released app of PR5 names only `matched_record`: it is never listed or handed such a turn.
  */
 export const JOB_SET_FIRST_READ_LOCK = 'set_first_read'
+/**
+ * The app's lock for a business plugin's step started by a meeting's minutes (2c, design memo 「when 2b」 §8-5): an app names it
+ * beside `plugin_step` only when it reads that kind of turn (the meeting and the record in its first message). An app that names
+ * only `plugin_step` (the timed steps of 0.9.0) is never listed or handed such a turn.
+ */
+export const JOB_STEP_EVENT_LOCK = 'plugin_step_event'
 /**
  * How long an event occurrence run by the PC waits for the responsible person's app by default (owner memo D6: one day;
  * `missed.expiresAfterMinutes`). The admin form's default (stage 4b-3); the parser keeps the range of every job.
@@ -479,6 +486,8 @@ function parseTrigger(v: unknown, schema: unknown, problems: string[]): JobTrigg
     if (v.kind !== 'record') { problems.push('trigger.kind.BAD'); return null }
     return parseRecordTrigger(v, problems)
   }
+  // Schema 7 (a business plugin's step): a time of day, or since 2c an event (`JobStepEventTrigger`) — that only schema 7 may hold.
+  if (schema === JOB_PLUGIN_STEP_SCHEMA && v.kind === 'step_event') return parseStepEventTrigger(v, problems)
   return parseTimeTrigger(v, problems)
 }
 
@@ -828,7 +837,7 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   const stepJob = input.schema === JOB_PLUGIN_STEP_SCHEMA
   if (stepJob !== (run.kind === 'plugin_step')) problems.push(stepJob ? 'run.STEP_SCHEMA_RUNS_A_STEP' : 'run.PLUGIN_STEP_STEP_SCHEMA_ONLY')
   if (stepJob !== (check.kind === JOB_STEP_CHECK_KIND)) problems.push(stepJob ? 'check.STEP_SCHEMA_NEEDS_PLUGIN_STEP' : 'check.PLUGIN_STEP_STEP_SCHEMA_ONLY')
-  if (stepJob && !isTimeTrigger(trigger)) problems.push('trigger.STEP_TIME_ONLY')
+  if (stepJob && !isTimeTrigger(trigger) && !isStepEventTrigger(trigger)) problems.push('trigger.STEP_TIME_ONLY')
   if (run.kind === 'plugin_step' && placement !== 'a') problems.push('placement.STEP_RUNS_ON_PC')
   if (stepJob && !grantIsEmpty(grant)) problems.push('grant.STEP_GRANTS_NOTHING')
   if (problems.length > 0) return { ok: false, problems }
@@ -979,13 +988,19 @@ export const JOB_ACCEPT_SEPARATELY = '承認はできました。この仕事を
 /** What a screen says where a job's definition is of a shape it cannot show (the admin console, stage 4-0). */
 export const JOB_NEEDS_NEWER_SCREEN = 'この画面では編集できません。画面を新しくしてください'
 /** The same refusal to the desktop app (stage 4a): there the app must be updated, not a screen reloaded. */
-export const JOB_NEEDS_NEWER_APP = 'このアプリでは扱えない定期の仕事です。アプリを新しくしてください'
+export const JOB_NEEDS_NEWER_APP = 'このアプリでは扱えない自動の仕事です。アプリを新しくしてください'
 
-/** A definition as an answer carried it, when this build knows its shape (the admin console); else null. */
+/**
+ * A definition as an answer carried it, when this build knows its shape (the app and the admin console); else null. A set
+ * watch (schema 5) only when it reads whole (`parseJobDefinition`): its words are said only of a combination the core opened.
+ */
 export function knownJobDefinition(d: unknown): JobDefinition | null {
   if (!d || typeof d !== 'object') return null
   if (!(JOB_SCHEMAS as readonly unknown[]).includes((d as { schema?: unknown }).schema)) return null
-  return isKnownJobTrigger((d as { trigger?: unknown }).trigger) ? d as JobDefinition : null
+  const trigger = (d as { trigger?: unknown }).trigger
+  if (!isKnownJobTrigger(trigger)) return null
+  if (isSetTrigger(trigger) && !parseJobDefinition(d).ok) return null
+  return d as JobDefinition
 }
 
 /**
@@ -1088,6 +1103,9 @@ export const JOB_OUTCOME_CODES = [
   'JOB_PAUSED', 'COMPANY_STOPPED', 'NOT_ACCEPTED', 'JOB_VERSION_CHANGED', 'OWNER_LEFT', 'OWNER_RIGHTS_CHANGED',
   'OWNER_ABSENT', 'SUPERSEDED', 'MISSED', 'EXPIRED', 'RECORDS_OFF', 'TASK_NOT_CREATED', 'RUN_FAILED', 'TIME_LIMIT', 'RESULT_UNKNOWN',
   'PLACE_NOT_USABLE',
+  // A timed plugin step's slot while its step may not run (its plugin off or stopped by the operator, its procedure changed,
+  // a company Skill given to it): held and told once while it stays so, never left unmade and silent (UX review 12/23).
+  'STEP_UNAVAILABLE',
   // Stage 4a, an event occurrence skipped right before it acted (not told: owner memo §3-7 / §10-1): its record is not
   // there for the responsible person any more (gone, or no longer theirs to read — the occurrence is then hidden from
   // them too), its assignee is someone else now, its state is now the AI's turn (owner decision ⑧), or the job watches
@@ -1103,8 +1121,24 @@ export const JOB_OUTCOME_CODES = [
   // 「使う記録」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
   // company did not mark the job as required (record-switches.ts `automaticWorkAnswer`).
   'RECORD_SWITCH_OFF',
+  // 2c, a business plugin's step started by a meeting's minutes (schema 7 `step_event`): skipped at once and told to the
+  // responsible person — the meeting was not linked to exactly one open record of the step's type, so whose it is was unclear.
+  'STEP_ABOUT_UNCLEAR',
 ] as const
 export type JobOutcomeCode = typeof JOB_OUTCOME_CODES[number]
+
+/**
+ * Why a PC occurrence did not run, said beside its notice (UX review 12/23: a reason the server or the app knew at the time is
+ * never lost): judged when the notice is written and kept in its key. `NO_APP_ACTIVITY` / `APP_NOT_TAKEN`: nobody claimed it
+ * before it ran out, and the responsible person's ACB was not heard from since its time / was; the others are what the app
+ * said when it gave the run back (`client/electron/features/ai-turns/job-runs.ts`). Never a judgement said as fact.
+ */
+export const JOB_RUN_APP_CAUSES = ['PROCEDURE_NOT_HERE', 'NOT_SYNCED', 'OFFLINE', 'CLOCK_NOT_TRUSTED'] as const
+export const JOB_STOP_CAUSES = ['NO_APP_ACTIVITY', 'APP_NOT_TAKEN', ...JOB_RUN_APP_CAUSES] as const
+export type JobStopCause = typeof JOB_STOP_CAUSES[number]
+export function isJobStopCause(v: unknown): v is JobStopCause {
+  return typeof v === 'string' && (JOB_STOP_CAUSES as readonly string[]).includes(v)
+}
 
 /**
  * 「もう一度」 (B PR 5b, jobs.md "「もう一度」"): the states an owner / admin may send back to `due` — an occurrence that
@@ -1134,6 +1168,8 @@ export const JOB_RETRY_BLOCKS = [
   'JOB_GRANT_EXCEEDS', 'JOB_SKILL_MISSING', 'JOB_PLACE_NOT_USABLE', 'JOB_RESULT_UNKNOWN', 'RETRY_LIMIT', 'NEXT_SLOT_SOON',
   // Stage 4-0: the version is of a shape this server build does not know (a newer build wrote it).
   'JOB_SCHEMA_UNKNOWN',
+  // ［いま動かす］ of a business plugin's timed step: its plugin off or stopped, or its procedure changed, now.
+  'STEP_UNAVAILABLE',
   // Stage 4b-1, an event occurrence run by the PC (owner memo 「段4b 設計メモ」 §4-2): its source record no longer asks for it
   // (not in the trigger's state, another assignee, unreadable for the responsible person, 「AI の番」, another watch, the
   // done mark) — or the company's records are off (C7).
@@ -1177,7 +1213,7 @@ export const JOB_ON_TIME_MS = 10 * 60_000
  * (`CLOCK_ACTOR`) — kind `external`, an `acb:` id, so the cause is `system` (`ledgerCause`), with the
  * run's id beside it.
  */
-export const JOB_ACTOR = Object.freeze({ id: 'acb:job', kind: 'external' as const, source: '定期の仕事' })
+export const JOB_ACTOR = Object.freeze({ id: 'acb:job', kind: 'external' as const, source: '自動の仕事' })
 
 /** The step name of a job's server run (`ai_runs.step`): the server's own operation (placement `e`). */
 export const JOB_SERVER_STEP = 'job-operation'
@@ -1250,6 +1286,27 @@ export function jobRunRouteAllowed(grant: JobGrant, route: string, meetingFound?
   if (!grant.routes.includes(route) || !JOB_RUN_ROUTE_CEILING.includes(route)) return false
   if (route === JOB_MINUTES_ROUTE) return meetingFound?.() === true
   return !JOB_OUTBOUND_ROUTES.includes(route) || grant.outbound === 'draft_only'
+}
+
+/**
+ * The AI routes a business plugin's step started by `when:` may use (schema 7), by the tools its job's run accepted: the turn
+ * start's reads, and each tool's own routes — a write among them is decided again by the step's gate (C4, the installed step
+ * narrowed by the run: `jobStepCeiling`). Never a plugin's operation or call, a key's route, a connector's read or Drive
+ * (`JOB_STEP_RUN_TOOLS` leaves those out: no person is there), never a minutes text (a minutes trigger opens its own).
+ */
+const JOB_STEP_TOOL_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  records: [
+    'GET /my-turn', 'POST /query', 'GET /item/:recordId', 'GET /item/:recordId/history',
+    'POST /item', 'POST /item/:recordId/actions/:action', 'POST /item/:recordId/file-links', 'POST /item/:recordId/file-links/remove', 'POST /decisions',
+  ],
+  approvals: ['GET /approvals', 'GET /approvals/:approvalId'],
+  outbound_draft: JOB_OUTBOUND_ROUTES,
+}
+
+/** May a run of a schema-7 job (its `run`, a plugin step) use this AI route? */
+export function jobStepRouteAllowed(run: Pick<JobStepRun, 'tools'>, route: string): boolean {
+  if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route)) return true
+  return run.tools.some(t => Object.prototype.hasOwnProperty.call(JOB_STEP_TOOL_ROUTES, t) && JOB_STEP_TOOL_ROUTES[t].includes(route))
 }
 
 /**

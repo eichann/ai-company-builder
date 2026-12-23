@@ -15,6 +15,7 @@ import type { Destination } from '../../../shared/frame/destinations'
 import { NoticeSettingsDialog } from '../components/NoticeSettingsDialog'
 import { hasFullAccessIn, readContact, type ContactReads, type ContactWrites } from '../api'
 import { useInboxBrowserPlans, type InboxBrowserPlanList, type InboxPlanStates } from './useInboxBrowserPlans'
+import type { BrowserWaitingCard } from '../../../../shared/browser-waiting-cards'
 import { useContacts } from './useContacts'
 import { ContactCard } from '../components/ContactCard'
 import { CONTACT_ROW_READS, createContactStore, rowContact } from '../contactStore'
@@ -51,6 +52,13 @@ interface InboxSlotInput {
    * press on the card finished it there (approved, sent…), so the inbox goes on to the next row.
    */
   renderApprovalCard: (approvalId: string, onDone: () => void) => ReactNode
+  /**
+   * The member's jobs waiting for their 「受け取る」 (jobs feature, handed in like the approval card): the card stays open
+   * after a press (several may wait), the member closes it.
+   */
+  renderJobAccept: (readKey: string) => ReactNode
+  /** 「OK を省いている決まり」 (a digest's or a stop's row opens it); absent: the row opens nothing. */
+  renderOkWaivers?: (onClose: () => void) => ReactNode
   renderMailDraft: (messageId: string, onDone: () => void) => ReactNode
   /**
    * 「連絡」1枚's top and its reply box (small-fix memo 51), composed by AppShell: the message that came, read now and never
@@ -62,9 +70,13 @@ interface InboxSlotInput {
   renderContactReply?: (interactionId: string, box: { draftId: string | null; preparing: boolean; title: string }, onSent: () => void) => ReactNode
   /**
    * 「ブラウザ操作」's plans, composed by AppShell with a company open; main's list answers empty while the switch is
-   * off on this PC (agent-browser.md "This PC's opt-in"). Absent = no plan row and nothing read. A row opens the plan's own card (`browser-plans`); only the card acts.
+   * off on this PC (agent-browser.md "This PC's registration"). Absent = no plan row and nothing read. A row opens the plan's own card (`browser-plans`); only the card acts.
    */
-  browserPlans?: { list: InboxBrowserPlanList; renderCard: (planId: string, onDone: () => void) => ReactNode; planStates: InboxPlanStates }
+  browserPlans?: {
+    list: InboxBrowserPlanList; renderCard: (planId: string, onDone: () => void) => ReactNode; planStates: InboxPlanStates
+    /** The write run cards on this PC that wait for the member now (main's memory, read live by AppShell): rows that open them. */
+    waiting?: readonly BrowserWaitingCard[]
+  }
   /** The first day (`INBOX_NEWS_SINCE`); only a preview on a fixed clock before it hands another. */
   newsSince?: string
   /** A member's name for 「連絡」1枚's 「田中さんが返します」 (the task list's names, through AppShell); absent = 「ほかの人」. */
@@ -158,6 +170,7 @@ const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> 
   browser: { title: '承認のお願い（ブラウザ操作）', note: '一覧からは任せられません。サイトから読み取った中身と届く時を、カードで確かめてから押してください。' },
   contact: { title: CONTACT_NAME, note: '来た連絡と、その返事・生まれたやることを一緒に見られます。' },
   mail: { title: '送るメールの下書き', note: '一覧からは送れません。宛先と中身を確かめてから送ってください。' },
+  job: { title: '自動の仕事を引き受けてください', note: '内容を確かめて［引き受ける］を押してください。引き受けるまで動きません。' },
 }
 
 const NO_MEETINGS: readonly MeetingNewsRow[] = []
@@ -171,7 +184,7 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * has no notices (no place, no button, ⌘J declined: never an empty frame). The chosen chip lives here, so moving between
  * the places keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderJobAccept, renderOkWaivers, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
   InboxSlot | undefined {
   // Which of the inbox's places is on screen (none: another destination), and whether its list shows.
   const available = !!companyId && notices.available
@@ -198,11 +211,14 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [settings, setSettings] = useState<NoticeSettingsState | null>(null)
+  const [okWaiversOpen, setOkWaiversOpen] = useState(false)
   const [wasShown, setWasShown] = useState(shown)
   const [wasPlace, setWasPlace] = useState(place)
   // The plans are read again when the inbox is shown and when a card closes (approved or run there, or elsewhere).
   const [planReadKey, setPlanReadKey] = useState(0)
   const plans = useInboxBrowserPlans(companyId, browserPlans?.list, planReadKey, browserPlans?.planStates)
+  const waitingCards = browserPlans?.waiting
+  const browserInbox = useMemo(() => (waitingCards && waitingCards.length > 0 ? { ...plans.inbox, cards: waitingCards } : plans.inbox), [plans.inbox, waitingCards])
   // 「連絡」1枚: the contacts the notices name, read into one store the rows and the card share (memory only).
   const contactReads = contactPorts?.reads
   // A contact gone (not the member's to read now): the notices on screen were read before that, so main reads them again;
@@ -214,12 +230,12 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   useEventListener(window, 'online', () => setContactsAgain(k => k + 1))
   const contactsShown = useContacts(contacts, companyId, useMemo(() => contactsToRead(notices, CONTACT_ROW_READS), [notices]), contactsAgain)
   // Rebuilt from every answer main hands over (nothing of its own is kept but the contacts' last answers).
-  const fullView = useMemo(() => inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), undefined, noticesLook),
-    [notices, meetings, plans.inbox, newsSince, contactsShown, noticesLook])
+  const fullView = useMemo(() => inboxView(notices, meetings, browserInbox, newsSince, id => rowContact(contactsShown.get(id)), undefined, noticesLook),
+    [notices, meetings, browserInbox, newsSince, contactsShown, noticesLook])
   // What another list on screen shows is left out of the rows and counts only: opening it there still reads its notices
   // (`card.open` and `seeRecord` look in every row).
-  const view = useMemo(() => (shownElsewhere ? inboxView(notices, meetings, plans.inbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere, noticesLook) : fullView),
-    [fullView, notices, meetings, plans.inbox, newsSince, contactsShown, shownElsewhere, noticesLook])
+  const view = useMemo(() => (shownElsewhere ? inboxView(notices, meetings, browserInbox, newsSince, id => rowContact(contactsShown.get(id)), shownElsewhere, noticesLook) : fullView),
+    [fullView, notices, meetings, browserInbox, newsSince, contactsShown, shownElsewhere, noticesLook])
 
   // What this look shows: the chip's sections with the opened 新着 kept, narrowed to the kind, the first `limit` rows drawn.
   // 連絡 is the same list narrowed to 連絡・メール (the kind chip of that name stays in the whole inbox).
@@ -304,8 +320,9 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
       case 'openPluginScreen': if (!onOpenPluginScreen?.(a.pluginId, a.recordId)) onOpenRecord(a.recordId); break
       case 'openTasks': onOpenTasks(); break
       case 'openJobs': onOpenJobs(); break
+      case 'openOkWaivers': setOkWaiversOpen(true); break
       // Beside the list (`besideCardOf`): only the card's own buttons act.
-      case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': break
+      case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': case 'openJobAccept': break
       case 'none': break
       // Every kind is handled here; a new one (never an approve or a send: model.ts) must be added on purpose.
       default: { const unhandled: never = a; return unhandled }
@@ -378,6 +395,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const onDone = card && doneOf(card)
   const besideCard = card && onDone && (card.kind === 'approval'
     ? renderApprovalCard(card.id, () => onDone())
+    : card.kind === 'job'
+    ? renderJobAccept(card.readKey)
     : card.kind === 'browser'
     ? browserPlans?.renderCard(card.id, () => onDone())
     : card.kind === 'contact'
@@ -397,7 +416,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     </section>
   )
 
-  const dialog = settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)} />
+  const dialog = okWaiversOpen && renderOkWaivers ? renderOkWaivers(() => setOkWaiversOpen(false)) : settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)}
+    {...(renderOkWaivers ? { onOkWaivers: () => { setSettings(null); setOkWaiversOpen(true) } } : {})} />
   const heading = noticesOnly
     // No 「すべて確認した」 (memo 58): what is shown is seen, so there is nothing to clear by hand.
     ? <InboxChips filter={lookFilter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} only={NOTICE_FILTERS} />

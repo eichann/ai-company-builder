@@ -328,7 +328,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
           report.reason = stop
         } else {
           // One transaction: a version whose new `unique` finds records sharing it stores nothing, and nothing is brought in.
-          const stored = refusingUniqueOverlap(() => transactions.run(() => storeBusinessTypes(companyData, companyId, plugin.types, startedAt, type => deps.retiredType?.(companyId, type) ?? false)))
+          const stored = refusingUniqueOverlap(() => transactions.run(() => storeBusinessTypes(companyData, companyId, plugin.pluginId, plugin.types, startedAt, type => deps.retiredType?.(companyId, type) ?? false)))
           if (!Array.isArray(stored)) {
             report.status = 'stopped'
             report.reason = 'unique-overlap'

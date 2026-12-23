@@ -317,6 +317,11 @@ export interface TaskActInput {
   links?: Record<string, string | string[] | null>
   /** Completing on someone's OK (records.md "Completing on someone's OK"). */
   ok?: { by?: string; note?: string }
+  /**
+   * The member said yes to 「…を変えると、あなたはこの記録を見られなくなります」 (the server's `WOULD_LOSE_SIGHT`): sent
+   * only after that confirmation. An older server ignores it (and never asks).
+   */
+  loseSight?: true
 }
 
 /** A record link set or taken off later (`tasks:linkRecord` / `tasks:unlinkRecord`): the link's name on the record and the other record. */

@@ -10,6 +10,7 @@ import { pathKey } from '../../../shared/core/paths'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository } from '../../ports/records'
 import { currentTypes } from '../record-index'
 import { followLinkName } from './bundle-place'
+import { asksRule } from '../record-access'
 
 /**
  * Types made **for** the records they link — an approval of a 案件, a 決めたこと about it, a mail of it. What they
@@ -117,6 +118,7 @@ export function inheritedAudience(
   const from = links.filter(l => l.targetId !== null && takesAudienceThrough(def, l.name))
   if (from.length === 0) return place.audience
   const rows = records.byIds([...new Set(from.map(l => l.targetId as string))])
+  if (fromTypeAudience(def, rows)) return 'refused'
   if (strict) return audienceOfSources(rows, place)
   // A meeting read by a list and a folder at once (no writer makes one today): what is made from it takes the list
   // alone, so it is refused unless the folder is said too.
@@ -126,13 +128,30 @@ export function inheritedAudience(
   return found.every(a => a.id === found[0].id) ? found[0] : 'refused'
 }
 
-/** Would `row` with these links need an audience it does not have? (Linking later never adds one: it is refused.) */
+/**
+ * A source read only by the people its type names (its 担当, its roles: `typeAudience`): what is made from it would be
+ * read by its own place's readers, so it is not made, nor linked to it later — unless its type is read by the people it
+ * concerns anyway. Asked by `inheritedAudience` (made) and `linksNeedAudience` (linked later): one rule.
+ */
+const fromTypeAudience = (def: TypeDefinition, sources: readonly Pick<RecordAccessRow, 'typeAudience'>[]): boolean =>
+  !asksRule(def.name) && sources.some(r => r.typeAudience != null)
+
+/**
+ * Would `row` with these links need an audience it does not have? (Linking later never adds one: it is refused.) Any
+ * type linked to follow a record of a type's own audience too (`fromTypeAudience`): narrowing gives it the folder, never
+ * the type's people. An owner-only one of another type stays its owner's alone, as when it is made.
+ */
 export function linksNeedAudience(
   records: RecordRepository, def: TypeDefinition, links: readonly Pick<RecordLinkRow, 'name' | 'targetId'>[], row: AudiencePlace,
 ): boolean {
-  if (!MADE_FOR_SOURCES.includes(def.name)) return false
+  if (!MADE_FOR_SOURCES.includes(def.name)) return row.personalOwner === null && fromTypeAudienceLinks(records, def, links)
   const needed = inheritedAudience(records, def, links, row)
   return needed === 'refused' || (needed !== null && needed.id !== row.audience?.id)
+}
+
+const fromTypeAudienceLinks = (records: RecordRepository, def: TypeDefinition, links: readonly Pick<RecordLinkRow, 'name' | 'targetId'>[]): boolean => {
+  const ids = [...new Set(links.filter(l => l.targetId !== null && takesAudienceThrough(def, l.name)).map(l => l.targetId as string))]
+  return ids.length > 0 && fromTypeAudience(def, records.byIds(ids))
 }
 
 /** A record with an audience is not shown to others from the record itself (招待・部署に出す・非公開). 409. */

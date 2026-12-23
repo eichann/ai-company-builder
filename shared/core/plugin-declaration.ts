@@ -6,11 +6,13 @@
  * `plugin-manifest.ts`; the overview and owner rules are in `plugins.ts`.
  */
 import type { PluginPages } from './plugin-pages'
+import type { WhoSubject } from './who-subjects'
 import { AI_RUN_FAILURE_CLASSES, type AiRunFailureClass } from './ai-runs'
 import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from './record-types'
 import type { PluginBrowser } from './plugin-browser-declaration'
 import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
+import type { PluginSheet } from './plugin-sheets-declaration'
 import type { JobMissed, PluginStepWhen } from './triggers'
 
 /**
@@ -625,6 +627,17 @@ export interface PluginStepCommon {
    */
   actions?: string[]
   creates?: string[]
+  /**
+   * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
+   * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
+   */
+  browserSkills?: string[]
+  /**
+   * `runs_as`: who runs or uses the step, in the "who" vocabulary (shared/core/who-subjects.ts; `role` of the plugin's
+   * `roles`, or `user`) — a hint the FDE / AI writes while building. The admin's choice is pre-filled from the people it
+   * names (a `when:` step's 動かす人, a browser step's 使える人), never granted by it. Absent = no suggestion (the admin picks).
+   */
+  runsAs?: WhoSubject[]
 }
 
 /**
@@ -758,6 +771,8 @@ export interface PluginManifest {
   hands?: PluginHands
   /** Contract 2, business plugins: its 業務の関数 by name (plugin-compute-declaration.ts). Absent: not written. */
   compute?: Record<string, PluginCompute>
+  /** Contract 2, business plugins: the sheets the core copies records into (plugin-sheets-declaration.ts). Absent: not written. */
+  sheets?: Record<string, PluginSheet>
 }
 
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }

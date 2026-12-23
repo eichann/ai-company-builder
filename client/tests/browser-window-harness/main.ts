@@ -32,6 +32,8 @@ import { BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD } from '../../shared/br
 import { browserRecordingProblem } from '../../../shared/core/browser-recording'
 import { newRecordingDigest } from '../../electron/features/browser/recording'
 import { createFrameWriter } from '../../electron/features/browser/frame-writes'
+import { browserPromiseState } from '../../../shared/core/browser-run-promise'
+import type { HeldPageWrite, HeldPageWriteAnswer } from '../../shared/browser-frame-writes'
 import { wireBrowserWork } from '../../electron/features/browser/work'
 import { createBrowserContext } from '../../electron/features/browser/context'
 import type { PreviewOperator } from '../../electron/features/browser/preview'
@@ -40,9 +42,9 @@ import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../../sh
 
 const dir = process.env.BROWSER_TEST_DIR!
 const [port, evilPort, udpPort] = (process.env.BROWSER_TEST_PORTS ?? '').split(',').map(Number)
-const TRUSTED = ['op.test', 'assets.test', 'evil.test', 'helper.test', 'helper-parts.test']
+const TRUSTED = ['op.test', 'assets.test', 'evil.test', 'helper.test', 'helper-parts.test', 'idp.test']
 app.commandLine.appendSwitch('host-rules', [
-  ...['op.test', 'assets.test', 'untrusted.test', 'helper.test', 'helper-parts.test'].map(h => `MAP ${h} 127.0.0.1:${port}`),
+  ...['op.test', 'assets.test', 'untrusted.test', 'helper.test', 'helper-parts.test', 'idp.test'].map(h => `MAP ${h} 127.0.0.1:${port}`),
   `MAP evil.test 127.0.0.1:${evilPort}`,
 ].join(', '))
 app.setPath('userData', path.join(dir, 'userData'))
@@ -74,7 +76,14 @@ const writeResult = (value: unknown) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
+/**
+ * The first failure is the one told: on the harness's own time limit the app quits, and whatever was still running then
+ * fails with its window gone — that later error must not hide the time limit (main's macOS CI, 2026-12-23).
+ */
+let failed = false
 const fail = (error: unknown) => {
+  if (failed) return
+  failed = true
   writeResult({ error: error instanceof Error ? error.stack : String(error) })
   app.exit(1)
 }
@@ -123,7 +132,7 @@ async function run() {
   const loginHelpers = browserLoginHelpers([LSTEP_DECLARATION.replace('host: manager.linestep.net', 'host: op.test')
     .replace('[d1nhtjid4lgi9y.cloudfront.net, profile.line-scdn.net]', '[assets.test]')
     .replace('host: www.google.com', 'host: helper.test').replace('host: www.gstatic.com', 'host: helper-parts.test')])
-  const shell = createBrowserWindowShell({ show: false, log: { warn: line => { refusalLog.push(String(line)) } }, loginHelpers })
+  const shell = createBrowserWindowShell({ show: false, log: { warn: line => { refusalLog.push(String(line)) } }, loginHelpers, standInRoot: () => path.join(dir, 'stand-ins') })
   const site: BrowserSiteSetting = { host: 'op.test', level: 'write', assetHosts: ['assets.test'] }
   const partition = browserPartition('user-1', 'company-1', 'op.test')
   result.partitionInMemory = !partition.startsWith('persist:')
@@ -203,11 +212,13 @@ async function run() {
   result.humanAgain = await js(`fetch('/human-again', { method: 'POST', body: 'h' }).then(r => r.status, () => 'refused')`)
 
   result.helpers = await helperScenarios(win, js)
+  result.signIns = await signInScenarios(win, site, js)
   result.runner = await runnerScenarios(win, site, sites, js, partition)
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
   result.work = await workScenarios(win, sites)
   result.workPress = await workPressScenario(win, sites)
+  result.attach = await attachScenario(win, sites, dir)
   // The same regression in every tool set (agent-browser.md "The operator's tool sets"): the site starts afresh for each.
   const flows: Record<string, unknown> = {}
   for (const toolset of BROWSER_OPERATOR_TOOLSETS) {
@@ -234,7 +245,7 @@ async function run() {
   result.cookiesAfter = (await ses.cookies.get({})).length
 
   // A window a run opens again is shown without taking the keyboard from the app's window (agent-browser.md "The window a
-  // run needs"); 「開いてログイン」's window takes it.
+  // run needs"); 「開いてログインする」's window takes it.
   // A shell that shows its windows (the main one here keeps them hidden).
   result.focus = await focusScenario(createBrowserWindowShell({ log: { warn() {} }, loginHelpers }), site)
 
@@ -377,6 +388,10 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
   out.typedValue = await page.executeJavaScript(`document.getElementById('q').value`, true)
   out.selected = await act({ do: 'select', ref: first('並び順'), option: '古い順' }, signal)
   out.selectedValue = await page.executeJavaScript(`document.getElementById('order').value`, true)
+  // A tick box the page draws itself: its state is read again after the press.
+  out.tickBefore = (await win.browse.snapshot())?.elements.find(e => e.name === 'お知らせを受け取る')?.checked
+  out.tick = await act({ do: 'click', ref: first('お知らせを受け取る') }, signal)
+  out.tickResult = last
   // The form's submit: its POST is refused by the gate, and the page is left on its error page.
   out.submit = await act({ do: 'click', ref: first('保存して送信') }, signal)
   await act({ do: 'go', path: '/browse' }, signal)
@@ -462,6 +477,23 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
   await win.browse.leave()
   await wait(500)
   out.treeWrites = sites.hits.filter(h => h.method !== 'GET' && h.method !== 'HEAD').slice(treeWritesBefore).map(h => `${h.method} ${h.host}${h.path}`)
+  // Dates: a real date field gets the date the person's words name, in its own form (the page hears the change); words that
+  // name no whole date put nothing in and say so; a date split into boxes is typed part by part as usual.
+  try {
+    await win.browse.enter(() => false)
+    await act({ do: 'go', path: '/browse-date' }, signal)
+    const dates = await snapshot()
+    out.dateUnclear = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '1月20日' }, signal), result: last }
+    out.dateUnclearValue = await page.executeJavaScript(`document.getElementById('day').value`, true)
+    out.date = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '2027年1月20日' }, signal), result: last }
+    out.dateValue = await page.executeJavaScript(`[document.getElementById('day').value, window.__heard]`, true)
+    out.dateParts = []
+    for (const [name, text] of [['年', '2027'], ['月', '01'], ['日', '20']]) {
+      await act({ do: 'type', ref: dates(name), text }, signal)
+      ;(out.dateParts as unknown[]).push(last?.typed?.result)
+    }
+    await win.browse.leave()
+  } catch (error) { out.dateError = String(error) }
   // A long list whose row menu is appended last (production 2026-11-27): the elements are ordered before the cap — the
   // open menu first, then what is on the screen —, so the menu's choices get refs and a press on one reaches the page.
   // Its own failure is its own (never the whole harness's): the assertions name what is missing.
@@ -782,6 +814,73 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
 }
 
 /**
+ * A write carrying a file (design 「ブラウザの添付」 12-23) on the real window: the page's file field holds the run's
+ * stand-in (zeros of the same name and size, put in through DevTools as the window's attach does); its multipart write is
+ * held as parts, and what reaches the site is the body the run built from its copy, only after the person's press. A
+ * write held as parts is never sent without that body, and a body is never sent in place of an ordinary write.
+ */
+async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string) {
+  const out: Record<string, unknown> = {}
+  const page = win.webContents
+  const js = (code: string) => page.executeJavaScript(code, true)
+  const real = new TextEncoder().encode('%PDF-REAL-CONTENT-7f3a')
+  // main's stand-in (attach-files.ts: zeros, 「添付.<ext>」, inside its folder), and a real file of the same name beside it.
+  fs.mkdirSync(path.join(dir, 'stand-ins', 'f-1'), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'stand-ins', 'f-2'), { recursive: true })
+  const standIn = path.join(dir, 'stand-ins', 'f-1', '添付.pdf')
+  fs.writeFileSync(standIn, new Uint8Array(real.length))
+  const notStandIn = path.join(dir, 'stand-ins', 'f-2', '添付.pdf')
+  fs.writeFileSync(notStandIn, real)
+  const sha = (d: Uint8Array) => crypto.createHash('sha256').update(d).digest('hex')
+  const copy = { name: '契約書.pdf', type: 'application/pdf', bytes: real, sha256: sha(real), folder: '法務', modified: new Date().toISOString(), readers: 3 }
+  const permits: unknown[] = []
+  const cards: unknown[] = []
+  const writer = createFrameWriter({
+    companyId: 'company-1', runId: `bf_${'e'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    frames: [{ frame: 1, method: 'POST', path: '/attach/apply', query: null, fields: {}, max: 1, left: 1, body: ['title'], show: { title: '件名' }, confirm: 'person', files: { contract: '契約書' } }],
+    api: {
+      async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+      async frameReport() { return { kind: 'ok', value: {} } },
+    },
+    promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${sha(new TextEncoder().encode(v))}`, ask: async () => 'denied' }),
+    press: () => ({ sha256Hex: sha, ask: async q => { cards.push(q.items); return { kind: 'pressed', seq: 1 } } }),
+    attachments: () => new Map([['contract', copy]]),
+  })
+  let hooks: (held: HeldPageWrite) => Promise<HeldPageWriteAnswer> = held => writer.hold(held)
+  await page.loadURL('https://op.test/attach')
+  out.entered = await win.browse.enter(() => false, { holdWrite: held => hooks(held), neverRead: () => false })
+  // The window's own attach, as the operator's answer reaches it: the snapshot lists the field as `file`.
+  const snap = await win.browse.snapshot()
+  const field = snap?.elements.find(e => e.role === 'file')
+  out.fileField = field ? { role: field.role, name: field.name } : null
+  const held: string[] = []
+  const cut = new AbortController()
+  out.notStandIn = await win.browse.attach?.(field?.ref ?? -1, notStandIn, cut.signal, f => { held.push(f); return () => { held.push(`undo ${f}`) } })
+  out.afterRefused = await js(`zeros()`)
+  out.attached = await win.browse.attach?.(field?.ref ?? -1, standIn, cut.signal, f => { held.push(f); return () => { held.push(`undo ${f}`) } })
+  out.held = held
+  out.pageSees = await js(`zeros()`)
+  out.applied = await js(`send('/attach/apply')`)
+  out.cards = cards
+  out.permits = permits
+  // The window's own send: a parts write without the run's body, and an ordinary write given one, are never sent.
+  const tries: Record<string, unknown> = {}
+  hooks = async held => {
+    const r = await held.send({ ready: async () => true, beforeSend: () => true }, held.body.kind === 'parts' ? undefined : new TextEncoder().encode('title=swapped'))
+    tries[held.url.split('/').pop() as string] = { kind: held.body.kind, sent: r.sent }
+    return { kind: 'fail' }
+  }
+  await js(`send('/attach/raw')`)
+  await js(`sendText('/attach/swap')`)
+  out.tries = tries
+  await win.browse.leave()
+  out.site = sites.attach.map(a => ({ path: a.path, real: a.body.includes('%PDF-REAL-CONTENT-7f3a'), zeros: a.body.includes('\u0000'), name: a.body.includes('filename="契約書.pdf"') }))
+  await page.loadURL('https://op.test/').catch(() => {})
+  await wait(300)
+  return out
+}
+
+/**
  * The write task wired (work.ts) on the real window: the operator presses a save whose page sends its write two seconds
  * later (after main's moment) to a site that answers after 2.5 s, then presses again at once — before that write is even
  * held. The app waits for the first press's write before a second press and does not do it (its own rule, not the
@@ -1074,6 +1173,64 @@ async function helperScenarios(win: BrowserShellWindow, js: (code: string) => Pr
   await js(`(() => { const f = document.createElement('iframe'); f.src = 'https://helper.test/recaptcha/anchor?again=1'; document.body.append(f); return 1 })()`)
   await wait(1500)
   out.againFrames = subframes()
+  await page.loadURL('https://op.test/').catch(() => {})
+  await wait(300)
+  return out
+}
+
+/**
+ * A site's sign-in page (「ログインの時に移る先」): in `human` mode the main page moves there under its paths and the site
+ * takes it back; the AI does not start while the window is there; in `ai` mode nothing reaches it; a recording ends
+ * before the window reaches it, having observed nothing of it.
+ */
+async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, js: (code: string) => Promise<unknown>) {
+  const out: Record<string, unknown> = {}
+  const page = win.webContents
+  const hooks = { stopped: () => false, pageRead: () => true, sessionRequest: () => ({ allow: false as const, reason: 'none' }) }
+  win.updateSite({ ...site, signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] } as BrowserSiteSetting)
+  await wait(300)
+  await page.loadURL('https://op.test/after-login').catch(() => {})
+  await wait(300)
+  await js(`location.href = 'https://idp.test/login/start'; 1`)
+  await wait(1500)
+  out.humanOnIdp = page.getURL()
+  out.signingIn = win.run.signingIn?.() ?? null
+  out.enterOnIdp = await win.run.enterAi(hooks)
+  out.humanFetch = await js(`fetch('/login/api').then(r => r.text(), () => 'refused')`)
+  await js(`document.forms[0].submit(); 1`).catch(() => {})
+  await wait(1500)
+  out.backOnSite = page.getURL()
+  out.enterOnSite = await win.run.enterAi(hooks)
+  await js(`location.href = 'https://idp.test/login/again?ai=1'; 1`)
+  await wait(1200)
+  out.aiUrl = page.getURL()
+  await js(`fetch('https://idp.test/login/api?ai=1', { mode: 'no-cors' }).catch(() => {}); 1`)
+  await wait(500)
+  await win.run.leaveAi()
+  await js(`location.href = 'https://idp.test/other/?outside=1'; 1`)
+  await wait(1200)
+  out.outsidePathUrl = page.getURL()
+  // A recording on the site, then the move to the sign-in page.
+  const recorded: unknown[] = []
+  const ended: string[] = []
+  await win.record.start({ observe: o => recorded.push(o), ended: r => ended.push(r) })
+  await js(`location.href = 'https://idp.test/login/rec'; 1`)
+  await wait(1500)
+  await js(`document.forms[0].submit(); 1`).catch(() => {})
+  await wait(1500)
+  out.recordingEnded = ended
+  out.recordingActive = win.record.active()
+  out.recorded = recorded
+  await win.record.stop()
+  // On the sign-in page, the admin removes it: the window goes back to the site; meanwhile neither the AI nor a recording.
+  await page.loadURL('https://op.test/after-login').catch(() => {})
+  await wait(300)
+  await js(`location.href = 'https://idp.test/login/removed'; 1`)
+  await wait(1500)
+  out.onIdpBeforeRemoval = page.getURL()
+  win.updateSite(site)
+  await wait(1500)
+  out.afterRemoval = page.getURL()
   await page.loadURL('https://op.test/').catch(() => {})
   await wait(300)
   return out

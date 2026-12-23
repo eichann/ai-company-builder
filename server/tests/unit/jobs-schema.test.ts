@@ -20,6 +20,14 @@ const JOB = `job.${'1'.repeat(32)}`
 const NEW_TABLES = ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_settings']
 /** Tables later builds add (each its own additive `CREATE TABLE IF NOT EXISTS`): expected beside the job tables. */
 const LATER_TABLES = [
+  // 事前テスト (db/schema/browser-frames.ts `migrateBrowserFrameTrials`): a run under test and its one result.
+  'browser_frame_trials',
+  'browser_frame_trial_results',
+  // 送らない試し of a draft (the same `migrateBrowserFrameTrials`): which draft a run under test came from, and its one result.
+  'browser_frame_run_drafts',
+  'browser_draft_trial_results',
+  // A browser flow's approval (db/schema/browser-skills.ts): over exactly its steps' Skill approvals.
+  'browser_flow_approvals',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
   'compute_confirmations',
   // google-drive.md "Picker and its token": the one-time pick tickets.
@@ -61,6 +69,10 @@ const LATER_TABLES = [
   'agent_browser_history',
   // agent-browser.md "A domain's parts and login helpers" (redesign step ②): each registered domain's 詳しい設定.
   'agent_browser_site_parts',
+  // 「外部の読み込み先」 a registered domain's pages tried to load and a member's window refused, for an admin to decide.
+  'browser_blocked_hosts',
+  // A registered domain's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts).
+  'agent_browser_sign_ins',
   // agent-browser.md "Plans, executions, permits and locks": plans, executions, reports, target locks, type grants.
   'browser_plans',
   'browser_executions',
@@ -76,6 +88,7 @@ const LATER_TABLES = [
   'browser_line_locks',
   'browser_line_grants',
   'browser_site_grants',
+  'browser_site_grant_history',
   'browser_shape_notices',
   'browser_shape_report_counts',
   // agent-browser.md "This PC's registration": PC registrations, their history, each plan's PC.
@@ -85,6 +98,7 @@ const LATER_TABLES = [
   // agent-browser.md "Recording": the recordings members sent.
   'browser_recordings',
   'browser_skill_drafts',
+  'browser_skill_requests',
   // agent-browser.md "A Skill's browser declaration and its approval": which version of a Skill's declaration is approved.
   'browser_skill_approvals',
   // agent-browser.md "The operator's window tools": the operator's runs and their log.
@@ -109,6 +123,10 @@ const LATER_TABLES = [
   'browser_frame_refusal_checks',
   // browser design 12-22 §2 (`confirm: person`): a held write registered for the person's press.
   'browser_frame_presses',
+  // 申請の1回の土台 (shared/core/browser-request.ts): one application as one operation.
+  'browser_requests',
+  'browser_request_writes',
+  'browser_request_cards',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.
@@ -168,6 +186,13 @@ const LATER_TABLES = [
   'plugin_money_batches',
   // A plugin type's `unique` keys (shared/core/type-create.ts), one per type, key and values.
   'record_unique_keys',
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
+  'sheet_destinations',
+  'sheet_copies',
+  // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
+  'ok_waivers',
+  'ok_waiver_uses',
+  'ok_waiver_declines',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
@@ -206,6 +231,8 @@ const LATER_INDEXES = [
 const LATER_COLUMNS: Record<string, string[]> = {
   // records.md "Audiences".
   records: ['audience_id TEXT'],
+  // records.md "Audiences": a type's own audience and the plugin that stored it.
+  record_types: ['plugin_id TEXT', 'audience TEXT'],
   // google-drive.md "Overwriting": the file a put gave a new revision; "A Google document's own changes": its baseline.
   google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT'],
   // records.md "Delivery order": each row's delivery number and origin mark; "The AI at the member's request": who asked.

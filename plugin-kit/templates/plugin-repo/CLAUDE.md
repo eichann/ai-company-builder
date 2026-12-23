@@ -14,6 +14,9 @@ The core app is not changed here. The kit (`plugin-kit/` of the public core, ver
   functions/<name>.js      a 業務の関数 a table cannot express
   ui/                      screens: html + js + css only; acb-bridge.js, acb-parts.css, acb-tokens.css come from the kit; ui/acb/ = its optional parts
                            (a table…, yours to change), ui/acb-look.css = their sizes and colours (kit README 画面の部品)
+ui-src/<id>@<version>/<entry>/page.tsx  optional: a screen in React with the kit's parts and blocks; `acb-kit build-ui` writes ui/<entry>.js·.css
+                           blocks (@acb/blocks) are a reference for meaning, not a frame: use one when it fits, otherwise write your own
+                           component in ui-src/<id>@<version>/<folder>/*.tsx from @acb/ui parts + token classes (never bend the screen to a block)
 <id>.sample.json           the sample company: people, roles, settings, records (fictional names only);
                            its "real" section says who is in the audience and, with a connector, which one
 connectors/<id>@<version>/ with a connector only: its package the test company installs (a copy; never released from here)
@@ -44,6 +47,9 @@ a connector and for one in ACB only.
 - A screen talks only through `acb.call(op, args)`, with the operations its `ui.bridge` version has (the kit's README).
   No fetch, no outside URL, no inline script, no storage — the app's
   frame refuses them and the checker fails on them.
+- Talking with the AI is ACB's own (とまり, the 「AIへの相談」 panel): never build a chat in a screen (check warns,
+  `ui-chat`). A screen tells ACB what it shows (`acb.screen.context`) and draws what the consult AI's tools hand it
+  (`acb.consult.watch`); sending and approving are the core's sheet (`acb.runs.confirm`).
 - A screen may run an action only if its type lists `plugin` in `via`; an operation only as an
   approval request, and only if its use lists `plugin` in `via`.
 - Every state that is not final needs a way out; a state where the AI holds the turn needs an action a

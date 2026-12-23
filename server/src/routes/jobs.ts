@@ -1,5 +1,5 @@
 /**
- * 定期の仕事 (scheduled jobs, `.claude/rules/jobs.md`; B PR 3a: definitions and approval; PR 3b: the
+ * 自動の仕事 (scheduled jobs, `.claude/rules/jobs.md`; B PR 3a: definitions and approval; PR 3b: the
  * occurrences the clock made). Rules: services/jobs.ts. Mounted at /api/companies/:companyId.
  *
  *   GET  /jobs                         owner/admin: every job; anyone else: the jobs they are responsible for
@@ -11,12 +11,13 @@
  *   POST /jobs/:jobId/pause | resume   owner/admin; the responsible person for their own
  *   POST /me/jobs/:jobId/accept        the version's responsible person { version, fingerprint? } (its own press: X-ACB-Job-Accept)
  *   POST /me/jobs/:jobId/watch         the responsible person of an event job: the next watched やること { version, recordId } (4a)
- *   PUT  /jobs-stop { stopped }        owner/admin: 「定期の仕事をすべて止める」 (its own segment: server.md "Route paths")
+ *   PUT  /jobs-stop { stopped }        owner/admin: 「自動の仕事をすべて止める」 (its own segment: server.md "Route paths")
  *   GET  /me/job-turns                 the caller's PC-job occurrences they may claim now (B PR 5a, services/job-runs.ts)
  *   POST /job-run-claims               the responsible person's app claims one { occurrenceId, deviceId, conversationId }
  *                                      (the run core of services/ai-runs.ts; `/job-run-claims`, not `/jobs/…`: its own segment)
  *   POST /jobs/:jobId/occurrences/:occurrenceId/retry                      owner/admin: 「もう一度」 (B PR 5b, services/job-retry.ts);
- *                                                                           since 4b-1 also an event PC occurrence's responsible person (D11)
+ *                                                                           since 4b-1 also an event PC occurrence's responsible person (D11),
+ *                                                                           and a PC time occurrence's that their PC never took (［いま動かす］)
  *   POST /jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile  owner/admin { done }: its run's unknown outside result;
  *                                                                           since 4b-1 also the pinned responsible person of an event PC occurrence
  *   GET  /me/job-occurrences           the event PC occurrences the caller ran as responsible person (4b-1, D11)
@@ -65,6 +66,14 @@ const refusal: typeof respondRefusal = (c, r) => {
 jobsRoute.get('/jobs', companyMember, async (c) => {
   const result = jobs.list(c.var.member, reads(c))
   if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+// 「自動の仕事」 with each one's 準備の答え (design memo 12-23 §4): read only, uncached.
+jobsRoute.get('/automations', companyMember, async (c) => {
+  const result = jobs.automations(c.var.member)
+  if (!result.ok) return refusal(c, result)
+  c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: result.value })
 })
 

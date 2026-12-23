@@ -4,7 +4,7 @@
  * meetings, those who attended allow it, the server finds them, and one of them has their AI read them and says which
  * まとまり they belong to. Everything through the API, nothing written behind the server.
  *
- * Google is there only while the company is made: afterwards the company's Google is turned off, so the server never
+ * Google is there only while the company is made (unless it is kept, world.ts `keepGoogle`): afterwards the company's Google is turned off, so the server never
  * looks for it again (world.ts restarts it without the practice address).
  */
 import { writeFileSync } from 'node:fs'
@@ -110,6 +110,8 @@ export interface MeetingsInput {
   /** Sample record id → the server's; the meetings are added to it. */
   recordIds: Record<string, string>
   notes: string[]
+  /** The practice Google stays with the company (world.ts `keepGoogle`). */
+  keepGoogle?: boolean
 }
 
 export async function makeMeetings(i: MeetingsInput): Promise<void> {
@@ -158,7 +160,7 @@ export async function makeMeetings(i: MeetingsInput): Promise<void> {
     if (m.bundle) await link(m, me, hit.id)
   }
   // Nothing more is asked of Google: the server must not look for it once the practice one is gone.
-  must(await owner('PUT', `${api}/google/enabled`, { enabled: false }), '練習用の Google を止める')
+  if (!i.keepGoogle) must(await owner('PUT', `${api}/google/enabled`, { enabled: false }), '練習用の Google を止める')
 
   async function link(m: Planned, me: Req, id: string) {
     const bundleId = i.recordIds[m.bundle!]

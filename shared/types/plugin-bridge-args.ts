@@ -119,8 +119,33 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   'outside.page': { required: ['recordId'], checks: { recordId: isRecordId } },
   'runs.start': { required: ['recordId', 'step', 'requestId'], checks: { recordId: isRecordId, step: isName, requestId: v => typeof v === 'string' && REQUEST_ID_RE.test(v) } },
   'runs.list': { required: ['recordId'], checks: { recordId: isRecordId } },
+  // Bridge 4: what a screen reads around a record.
+  'records.linked': { required: ['recordId'], checks: { recordId: isRecordId } },
+  'me.person': { required: [], checks: {} },
+  'approvals.status': { required: ['recordId'], checks: { recordId: isRecordId } },
+  // Bridge 4: 「その場で直す」 and ［元に戻す］ (an update operation's own body; the server checks each field).
+  'records.correct': {
+    required: ['recordId', 'operation', 'expectedVersion', 'fields'],
+    checks: {
+      recordId: isRecordId,
+      operation: isName,
+      expectedVersion: v => Number.isInteger(v) && (v as number) >= 0,
+      fields: v => isObj(v) && Object.keys(v).length >= 1 && Object.keys(v).length <= 30 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) && isFieldValue(x)),
+    },
+  },
+  'records.undo': { required: ['recordId', 'operationId'], checks: { recordId: isRecordId, operationId: v => typeof v === 'string' && REQUEST_ID_RE.test(v) } },
+  // Bridge 4: where the plugin's writes on a record went.
+  'records.history': { required: ['recordId'], checks: { recordId: isRecordId } },
+  'records.trail': { required: ['recordId'], checks: { recordId: isRecordId } },
+  'changes.since': { required: ['type'], checks: { type: isName, cursor: v => typeof v === 'string' && v.length <= 100 } },
   // Bridge 4: what the plugin's own step made for a record.
   'records.made_files': { required: ['recordId'], checks: { recordId: isRecordId } },
+  // An OK for an action (`input`: the action's body `{ expectedVersion, args?, note? }`), and a request's state.
+  'records.ok_needed': { required: ['recordId', 'action', 'input'], checks: { recordId: isRecordId, action: isName, input: isObj } },
+  'records.request_ok': { required: ['recordId', 'action', 'input'], checks: { recordId: isRecordId, action: isName, input: isObj } },
+  'records.ok_status': { required: ['approvalId'], checks: { approvalId: isRecordId } },
+  // Bridge 4: the member's own mails about a record (v3 段15).
+  'records.mails': { required: ['recordId'], checks: { recordId: isRecordId } },
 }
 
 /** A server op's argument keys and which are required, compared with the contract's in tests. */

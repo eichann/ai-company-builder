@@ -74,7 +74,12 @@ test('try: through the shared sign-in entry, the card shows every field, and onl
   const notPressed = await tryBrowserStep({ site: noFile(), skillText: SKILL, values: VALUES, press: false, today })
   assert.equal(notPressed.ok, false)
   assert.deepEqual(notPressed.numbers, [])
-  assert.match(notPressed.log.join(), /押していないので、送っていません/)
+  assert.match(notPressed.log.join(), /［申請する］を押していないので、送っていません/)
+  // A target that names its own button is told with that button, as the person's card names it.
+  const named = await tryBrowserStep({ site: noFile(), skillText: SKILL.replace('confirm: person', 'confirm: person\n    button: 登録する'), values: VALUES, press: true, today })
+  assert.ok(named.ok, named.log.join('\n'))
+  assert.match(named.log.join(), /［登録する］を押した形で/)
+  assert.doesNotMatch(named.log.join(), /［申請する］/)
 
   const otherLabel = await tryBrowserStep({ site: noFile(), skillText: SKILL.replace('amount: 金額', 'amount: 合計'), values: VALUES, press: true, today })
   assert.equal(otherLabel.ok, false)
