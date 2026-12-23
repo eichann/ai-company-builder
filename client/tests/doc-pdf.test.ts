@@ -8,6 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AllowedRoots } from '../electron/allowed-roots'
@@ -18,7 +19,7 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 const quiet = { warn: () => {} }
 const PRINTER = 71
 const bytes = new Uint8Array(Buffer.from('%PDF-1.4 x'))
-const whole: DocPrintOutcome = { ok: true, bytes, blocked: [], missed: 0, broken: 0 }
+const whole: DocPrintOutcome = { ok: true, bytes, blocked: [], missed: 0, broken: 0, hiddenSlides: 0 }
 
 function world(outcome: () => DocPrintOutcome) {
   const base = fs.realpathSync(makeTempDir('acb-doc-pdf-'))
@@ -48,7 +49,9 @@ function world(outcome: () => DocPrintOutcome) {
 test('a whole document comes back as a PDF named after it, and its grant ended with the printing', async () => {
   const w = world(() => whole)
   try {
-    assert.deepEqual(await w.pdf(path.join(w.folder, '提案書.html')), { ok: true, name: '提案書.pdf', bytes })
+    assert.deepEqual(await w.pdf(path.join(w.folder, '提案書.html')), {
+      ok: true, name: '提案書.pdf', bytes, parts: { '提案書.html': createHash('sha256').update('<p>提案</p>').digest('hex') },
+    })
     assert.equal(w.printed[0].served, '<p>提案</p>')
     assert.equal((await w.frames.serve({ url: w.printed[0].url, method: 'GET' })).status, 404)
   } finally { w.done() }
@@ -91,6 +94,8 @@ test('a PDF lacking a part its page wanted is not handed over; the reason names 
     assert.match(await refusal(), /見つからない/)
     outcome = { ...whole, broken: 1 }
     assert.match(await refusal(), /壊れていて/)
+    outcome = { ...whole, hiddenSlides: 4 }
+    assert.match(await refusal(), /印刷に出ないスライドが 4 枚/)
     outcome = { ok: false, why: 'unsettled' }
     assert.match(await refusal(), /動き続けている/)
   } finally { w.done() }

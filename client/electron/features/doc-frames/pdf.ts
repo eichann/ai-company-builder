@@ -9,6 +9,7 @@
  * instead, never a PDF quietly missing something.
  * No Electron here: the shell prints (`DocPrintPort`).
  */
+import { createHash } from 'node:crypto'
 import { blockedWebHost } from '../../../shared/doc-frame'
 import { safeLog, type SafeLog } from '../../app-log'
 import type { DocFrames } from './protocol'
@@ -23,21 +24,23 @@ const QUIET_LIMIT_MS = 10_000
 const SCROLL_STEPS_MAX = 100
 
 export type DocPrintOutcome =
-  /** `blocked`: the addresses its page wanted and was refused (main only); `missed`: how many of its own files were not served; `broken`: its pictures that cannot be drawn. */
-  | { ok: true; bytes: Uint8Array; blocked: string[]; missed: number; broken: number }
+  /** `blocked`: the addresses its page wanted and was refused (main only); `missed`: how many of its own files were not served; `broken`: its pictures that cannot be drawn; `hiddenSlides`: slides the print leaves out. */
+  | { ok: true; bytes: Uint8Array; blocked: string[]; missed: number; broken: number; hiddenSlides: number }
   | { ok: false; why: 'unavailable' | 'unsettled' | 'timeout' | 'failed' }
 
 export interface DocPrintPort {
-  /** Print the document `grantFor` gives an address for (its argument: the printing page's id, the grant's owner). */
-  print(grantFor: (ownerId: number) => string, limitMs: number): Promise<DocPrintOutcome>
+  /** Print the document `grantFor` gives an address for (its argument: the printing page's id, the grant's owner); `signal` ends it early. */
+  print(grantFor: (ownerId: number) => string, limitMs: number, signal?: AbortSignal): Promise<DocPrintOutcome>
 }
 
 /**
- * Run in the loaded page's isolated world: `{ broken }` once its pictures (the ones waiting to be scrolled to
+ * Run in the loaded page's isolated world: `{ broken, hiddenSlides }` once its pictures (the ones waiting to be scrolled to
  * included) and fonts are in and nothing changed for `QUIET_MS` (at most `QUIET_LIMIT_MS`: what then still moves is `printAtRest`'s to see).
  * The page, and what scrolls inside it, is first scrolled through once, for what appears only when it
  * comes into view; entrance animations are taken to their end, so nothing is printed half faded in.
  * `broken` counts the pictures there at the end that cannot be drawn (a damaged file is served all the same).
+ * `hiddenSlides`: the elements of class `slide` not drawn while another is — a deck that shows one slide at a time prints
+ * that one only (the common sign; a deck built another way is not told).
  * Links into the document's own folder are taken off (outside the app their address leads nowhere), and a
  * page without a title is named after its file: Chromium would write the page's address into the PDF.
  */
@@ -76,7 +79,9 @@ export const SETTLE_CODE = `(async () => {
   for (const link of document.querySelectorAll('a[href]')) {
     if (!link.getAttribute('href').startsWith('#') && link.protocol === location.protocol) link.removeAttribute('href')
   }
-  return { broken: drawn.filter(ok => !ok).length }
+  const slides = [...document.querySelectorAll('.slide')]
+  const hidden = slides.filter(e => !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).length
+  return { broken: drawn.filter(ok => !ok).length, hiddenSlides: hidden < slides.length ? hidden : 0 }
 })()`
 
 /**
@@ -112,7 +117,7 @@ const WHY_WORDS: Readonly<Record<Extract<DocPrintOutcome, { ok: false }>['why'],
 }
 
 /** What the page lacks, in words the AI can act on and a member can read; null when nothing is. */
-function lacking({ blocked, missed, broken }: Extract<DocPrintOutcome, { ok: true }>): string | null {
+function lacking({ blocked, missed, broken, hiddenSlides }: Extract<DocPrintOutcome, { ok: true }>): string | null {
   if (blocked.length > 0) {
     const hosts = [...new Set(blocked.map(blockedWebHost).filter(host => host !== null))]
     const named = hosts.length === 0 ? '' : `（${hosts.slice(0, HOSTS_NAMED_MAX).join('、')}${hosts.length > HOSTS_NAMED_MAX ? ' など' : ''}）`
@@ -120,24 +125,49 @@ function lacking({ blocked, missed, broken }: Extract<DocPrintOutcome, { ok: tru
   }
   if (missed > 0) return 'ページが使っている画像などのファイルが見つからないため、PDF にしていません。ページと同じフォルダ（またはその中のフォルダ）に置いてください。'
   if (broken > 0) return 'ページの画像に、壊れていて表示できないものがあるため、PDF にしていません。画像を入れ直してください。'
+  if (hiddenSlides > 0) return `印刷に出ないスライドが ${hiddenSlides} 枚あるため、PDF にしていません。印刷のとき（@media print）は、すべてのスライドを順に並べて出すページにしてください。`
   return null
 }
 
-export type DocPdf = { ok: true; name: string; bytes: Uint8Array } | { ok: false; message: string }
+/** The files a PDF was made from: each one's place below the document's folder → the sha256 of what was printed. */
+export type DocParts = Readonly<Record<string, string>>
+
+export type DocPdf = { ok: true; name: string; bytes: Uint8Array; parts: DocParts } | { ok: false; message: string }
+
+const sha256Of = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+/** Whether a document is still what its PDF was made from: every file its page used is there with the same bytes. */
+export function createDocUnchanged(frames: Pick<DocFrames, 'check' | 'readPart'>) {
+  return async (filePath: string, parts: DocParts): Promise<boolean> => {
+    const checked = await frames.check(filePath)
+    if (!checked.ok) return false
+    for (const [file, sha256] of Object.entries(parts)) {
+      const bytes = await frames.readPart(checked.doc, file)
+      if (!bytes || sha256Of(bytes) !== sha256) return false
+    }
+    return true
+  }
+}
 
 export function createDocPdf(deps: { frames: Pick<DocFrames, 'check' | 'grant' | 'revoke'>; shell: DocPrintPort; log?: Pick<SafeLog, 'warn'> }) {
   const log = deps.log ?? safeLog
   /** The PDF of the document at `filePath` (absolute, in a company folder), named after it, or why there is none. */
-  return async function docPdf(filePath: string): Promise<DocPdf> {
+  return async function docPdf(filePath: string, signal?: AbortSignal): Promise<DocPdf> {
     const checked = await deps.frames.check(filePath)
     if (!checked.ok) return { ok: false, message: checked.message }
     let ownerId: number | null = null
     let printed: DocPrintOutcome
+    const parts = new Map<string, string>()
+    // A file served twice with other bytes: which of them the page shows is not known, so it matches nothing later.
+    const onServed = (file: string, bytes: Uint8Array) => {
+      const sha256 = sha256Of(bytes)
+      parts.set(file, (parts.get(file) ?? sha256) === sha256 ? sha256 : '')
+    }
     try {
       printed = await deps.shell.print(id => {
         ownerId = id
-        return deps.frames.grant(checked.doc, id)
-      }, DOC_PRINT_LIMIT_MS)
+        return deps.frames.grant({ ...checked.doc, onServed }, id)
+      }, DOC_PRINT_LIMIT_MS, signal)
     } catch {
       printed = { ok: false, why: 'failed' }
     } finally {
@@ -149,6 +179,6 @@ export function createDocPdf(deps: { frames: Pick<DocFrames, 'check' | 'grant' |
     }
     const lacks = lacking(printed)
     if (lacks) return { ok: false, message: lacks }
-    return { ok: true, name: checked.doc.name.replace(/\.html?$/i, '.pdf'), bytes: printed.bytes }
+    return { ok: true, name: checked.doc.name.replace(/\.html?$/i, '.pdf'), bytes: printed.bytes, parts: Object.fromEntries(parts) }
   }
 }

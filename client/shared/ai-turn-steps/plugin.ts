@@ -196,7 +196,7 @@ export function pluginStepFirstMessage(input: {
 
 /** Every automatic run of a plugin step (the app gives it no shell): said by the core, whatever the procedure says. */
 export const AUTOMATIC_NO_SHELL_RULE =
-  '- この自動の実行では、スクリプトやコマンド（シェル）は動かせません。手順書にスクリプトや PDF を作る手順があっても、ここでは実行しないでください。'
+  '- この自動の実行では、スクリプトやコマンド（シェル）は動かせません。手順書にスクリプトを動かす手順があっても、ここでは実行しないでください。メールに付ける PDF にスクリプトは要りません：HTML の資料をそのまま下書きの attachments に渡せば、アプリが PDF にして付けます。'
 
 /** The words of the person's button that finishes what an automatic run prepared (plugin-steps.md "続きをする"). */
 export const CONTINUE_LABEL = '続きをする'
@@ -209,8 +209,8 @@ export const CONTINUE_LABEL = '続きをする'
 export const PREPARE_ONLY_RULE = [
   'この実行は準備だけです（そのあとは私が「' + CONTINUE_LABEL + '」で仕上げます）：',
   '- 材料を集め、下書き（たとえば提案書の HTML）を上の置き場所のフォルダに書いてください。',
-  '- 確かめる点を書いてください。そのうち1つは必ず「残り（スクリプトの実行・PDF にすること など）は「' + CONTINUE_LABEL + '」で一緒に仕上げます」とはっきり書いてください。',
-  '- 手順書のうち、スクリプトや PDF など自動ではできない部分は飛ばし、できたところまでで渡してください。',
+  '- 確かめる点を書いてください。そのうち1つは必ず「残り（スクリプトの実行 など）は「' + CONTINUE_LABEL + '」で一緒に仕上げます」とはっきり書いてください。',
+  '- 手順書のうち、スクリプトなど自動ではできない部分は飛ばし、できたところまでで渡してください。',
 ].join('\n')
 
 /** Where a step's run or consultation saves files (the app refuses anywhere else). */
@@ -292,7 +292,7 @@ export function pluginStepContinueMessage(input: {
     left.files.length > 0 ? ['置き場所にあるファイル：', ...left.files.map(f => `- ${f}`)].join('\n') : '置き場所にファイルはまだありません。',
     left.questions ? `確かめる点：\n${left.questions.trim()}` : '確かめる点はありません。',
     left.drafts.length > 0 ? ['メールの下書き：', ...left.drafts.map(d => `- ${d.id}（${d.title}）`)].join('\n') : 'メールの下書きはまだありません。',
-    'いまは私がいるので、自動ではできなかった部分（スクリプトの実行・PDF にすることなど）も手順書どおりに進めてください。確かめる点は私に聞いてください。終わったら、できたファイルをそのやることにつなぎ、メールの下書きに付け直してください。',
+    'いまは私がいるので、自動ではできなかった部分（スクリプトの実行など）も手順書どおりに進めてください。確かめる点は私に聞いてください。終わったら、できたファイルをそのやることにつなぎ、メールの下書きに付け直してください。',
     '',
     input.person,
   ].join('\n\n')

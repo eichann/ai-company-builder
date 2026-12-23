@@ -66,6 +66,8 @@ interface Grant {
   realFolder: string
   /** No script runs in it (`script-src 'none'`): the user manual, which has none of its own. */
   noScripts?: boolean
+  /** Told each file served to it (the segments below the folder joined by `/`): what a print was made from. */
+  onServed?: (file: string, bytes: Uint8Array) => void
 }
 
 /** A document `check` let through, before it is granted (`name`: the file's name in its folder). */
@@ -218,8 +220,13 @@ export function createDocFrames(deps: DocFrameDeps) {
     grant(doc: OpenableDocument, ownerId: number): string {
       let token = newToken()
       while (grants.has(token)) token = newToken()
-      grants.set(token, { ownerId, name: doc.name, root: doc.root, folder: doc.folder, realFolder: doc.realFolder, noScripts: doc.noScripts })
+      grants.set(token, { ownerId, name: doc.name, root: doc.root, folder: doc.folder, realFolder: doc.realFolder, noScripts: doc.noScripts, onServed: doc.onServed })
       return docFrameUrl(token, doc.name)
+    },
+
+    /** The bytes now of a file a checked document's page used (as `onServed` named it), under the rules it was served by; null when it is not served any more. */
+    async readPart(doc: OpenableDocument, file: string): Promise<Uint8Array | null> {
+      return (await readInside({ ...doc, ownerId: 0 }, file.split('/')))?.bytes ?? null
     },
 
     /** Revoke every grant of a view (it closed, was destroyed or its page crashed). */
@@ -252,6 +259,7 @@ export function createDocFrames(deps: DocFrameDeps) {
         if (!read) log.warn('[doc-frame] refused a request')
         return notFound()
       }
+      grant.onServed?.(parsed.segments.join('/'), read.bytes)
       if (parsed.segments.length === 1 && parsed.segments[0] === grant.name) {
         try {
           documentServed?.(grant.ownerId, read.bytes, read.version)

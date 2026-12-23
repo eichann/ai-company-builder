@@ -286,7 +286,7 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
       resetListeners.push(listener)
     },
     watch: watchWindow,
-    async print(grantFor, limitMs): Promise<DocPrintOutcome> {
+    async print(grantFor, limitMs, signal): Promise<DocPrintOutcome> {
       prepared ??= prepare()
       try {
         await prepared
@@ -294,6 +294,7 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
         prepared = null
         return { ok: false, why: 'unavailable' }
       }
+      if (signal?.aborted) return { ok: false, why: 'failed' }
       const win = new BrowserWindow({
         ...PRINT_WINDOW, useContentSize: true, show: false, focusable: false, skipTaskbar: true,
         // Never shown, so never "in front": its scripts and timers must not be slowed down as a background page's.
@@ -321,15 +322,16 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
           // Not awaited: it is answered only once a page is there.
           contents.debugger.sendCommand('Emulation.setEmulatedMedia', { media: 'print' }).catch(() => {})
           await contents.loadURL(url)
-          const settled = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) as { broken: number }
+          const settled = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) as { broken: number; hiddenSlides: number }
           // A4 with the default margins unless the page's own @page says otherwise.
           const bytes = await printAtRest(async () => new Uint8Array(await contents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: 'A4' })))
-          return bytes ? { ok: true, bytes, blocked: [...blocked], missed, broken: settled.broken } : { ok: false, why: 'unsettled' }
+          return bytes ? { ok: true, bytes, blocked: [...blocked], missed, ...settled } : { ok: false, why: 'unsettled' }
         })().catch((): DocPrintOutcome => ({ ok: false, why: 'failed' }))
         // A page spinning its CPU never answers, and a crashed one may not reject: both end here.
         const ended = new Promise<DocPrintOutcome>(resolve => {
           timer = setTimeout(() => resolve({ ok: false, why: 'timeout' }), limitMs)
           contents.once('render-process-gone', () => resolve({ ok: false, why: 'failed' }))
+          signal?.addEventListener('abort', () => resolve({ ok: false, why: 'failed' }), { once: true })
         })
         return await Promise.race([work, ended])
       } finally {

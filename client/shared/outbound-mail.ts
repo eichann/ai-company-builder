@@ -113,6 +113,13 @@ export const MAIL_WORDS = {
   attachmentOpened: 'ファイルを開きました。',
   /** A file from a folder only some members read; never the folder's name. */
   attachmentOrigin: { private: '限られた人だけが見られる資料です', unknown: '限られた資料かどうか確かめられませんでした' },
+  /** A PDF this app made from a document, and when; `asOf`: the document changed or went since, and no new one could be made. */
+  attachmentMade: ({ at, asOf }: { at: string; asOf?: true }) => {
+    const d = new Date(at)
+    const when = `${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+    return asOf ? `${when} に作った PDF です。もとの資料から作り直せなかったため、このときのままです。` : `資料から作った PDF（${when}）`
+  },
+  attachmentsChecking: '付いているファイルを確かめています。もとの資料が変わっていれば、PDF を作り直します。',
   alreadySentOpen: '開く',
   alreadySentAsk: '送る前に、先に送られたメールを確かめてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
   /** The earlier mail is its parties' alone (当事者だけ): nothing to open, so nothing to check first. */
@@ -296,6 +303,10 @@ const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: when
 export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。'
 
 /** 「開いて確かめる」: the file was saved on this PC and handed to the viewer, or why not. */
+/** The app's own refusal of a send: a document changed after its attached PDF was made (features/outbound-mail/made-pdfs.ts). */
+export const DOCUMENT_CHANGED = 'DOCUMENT_CHANGED'
+export const DOCUMENT_CHANGED_TEXT = 'もとの資料が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。'
+
 export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string; code?: string }
 
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */

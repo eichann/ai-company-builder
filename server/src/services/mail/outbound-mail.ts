@@ -1752,7 +1752,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
     /**
      * A PDF attached (person or their AI): POST /outbound/:id/attachments { expectedVersion, name,
-     * contentBase64 } → a new version whose fixed content names the file (name, size, sha256).
+     * contentBase64, origin?, replaces? } → a new version whose fixed content names the file (name, size, sha256).
      * The same bytes attached already change nothing — unless retention deleted them: then they
      * are kept again with a new version (so the idle clock starts over).
      */
@@ -1767,6 +1767,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!name) return bad('ファイルの名前は「.pdf」で終わる名前にしてください（120 文字まで）。', 'ATTACHMENT_INVALID')
       if (body.origin !== undefined && !isAttachmentOrigin(body.origin)) return bad('origin: private or unknown', 'ATTACHMENT_INVALID')
       const origin = body.origin
+      if (body.replaces !== undefined && (typeof body.replaces !== 'string' || !SHA256_HEX_RE.test(body.replaces))) return bad('replaces: the sha256 of a file of this draft', 'ATTACHMENT_INVALID')
+      const replaces = body.replaces
       const bytes = base64Bytes(body.contentBase64)
       if (!bytes) return bad('ファイルの中身を読めませんでした（10 MB までの PDF だけ付けられます）。', 'ATTACHMENT_INVALID')
       if (!looksLikePdf(bytes)) return bad('付けられるのは PDF のファイルだけです。', 'ATTACHMENT_INVALID')
@@ -1778,6 +1780,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const store = (handle: ReturnType<CompanyDataSource['forCompany']>) => handle.outbound.putAttachment({ messageId: d.mail.messageId, sha256, name, size: bytes.byteLength, bytes, addedBy: member.userId, addedAt: deps.clock.now() })
       return changeFiles(member, actor, d, body.expectedVersion, list => {
         const there = list.find(a => a.sha256 === sha256)
+        // In the place of another of its files, in the one new version: no version holds both, or neither.
+        if (replaces !== undefined && replaces !== sha256) {
+          if (!list.some(a => a.sha256 === replaces)) return 'not-found'
+          const file = { name, size: bytes.byteLength, sha256, ...(origin ? { origin } : {}) }
+          return { list: there ? list.filter(a => a.sha256 !== replaces) : list.map(a => (a.sha256 === replaces ? file : a)), store }
+        }
         if (there) {
           // The same bytes, now known to come from a private folder: a new version says so (never less careful than before).
           const said = carefulOrigin(there.origin, origin)

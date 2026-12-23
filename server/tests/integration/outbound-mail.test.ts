@@ -981,6 +981,22 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.attachments[0].origin).toBe('private')
   })
 
+  it('a file put in the place of another is one new version, the others and the order as they were — also when the draft is full', async () => {
+    const d = await draft()
+    const [a, b, c, a2] = ['a', 'b', 'c', 'a2'].map(seed => pdf(1000, seed))
+    for (const [i, file] of [a, b, c].entries()) expect((await attach({ token }, d.id, i + 1, file, `${i}.pdf`)).status).toBe(200)
+    const swap = (expectedVersion: number, replaces: unknown) => person('m-sato', 'POST', `/outbound/${d.id}/attachments`, { expectedVersion, name: '0.pdf', contentBase64: a2.toString('base64'), origin: 'private', replaces })
+    expect((await swap(4, '../0.pdf')).body.code).toBe('ATTACHMENT_INVALID')
+    expect((await swap(4, 'd'.repeat(64))).status).toBe(404)
+    expect((await swap(3, sha(a))).body.code).toBe('VERSION_CONFLICT')
+    expect(versions(d.id)).toBe(4)
+    const now = (await swap(4, sha(a))).body.data.draft
+    expect(now).toMatchObject({ version: 5, attachments: [{ name: '0.pdf', sha256: sha(a2), origin: 'private' }, { sha256: sha(b) }, { sha256: sha(c) }] })
+    // What was shown before is not what would be sent: refused.
+    const old = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash, attachmentsShown: [sha(a), sha(b), sha(c)] })
+    expect(old.body.code).toBe('CONTENT_CHANGED')
+  })
+
   it('only PDFs, 3 at most, 10 MB together, a name ending in .pdf; a stale version refused — nothing written', async () => {
     const d = await draft()
     const notPdf = await attach({ token }, d.id, 1, Buffer.concat([Buffer.from('MZ'), randomBytes(100)]))
