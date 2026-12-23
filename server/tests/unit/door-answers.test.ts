@@ -75,6 +75,8 @@ function world() {
       : version === '1.2.0' ? { ...current, ui: { bridge: 4 }, types: ['deal', 'task'], hands: undefined }
         // 3.0.0: a bridge-4 screen of the app part `state.uiApp` says (outside.page needs OUTSIDE_PAGE_NEEDS_UI_APP).
         : version === '3.0.0' ? { ...current, ui: { bridge: 4, app: state.uiApp } }
+        // 3.1.0: a bridge-1 screen that names app part 3 (only its bridge keeps outside.page from it).
+        : version === '3.1.0' ? { ...current, ui: { bridge: 1, app: 3 } }
         : { role: 'business', ui: { bridge: 1 }, types: ['deal'], roles: {}, uses: { operations: { 'svc_update': { via: ['plugin'] } } } }
   // Bridge 4 (records.mails): 2.0.0 has a step that drafts mail, 2.1.0 only one that does not.
   const manifestOf = (version: string) => version.startsWith('2.')
@@ -89,7 +91,7 @@ function world() {
     listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' },
       { id: 'p', version: '1.1.0', fingerprint: 'f11', use: 'pinned' }, { id: 'p', version: '1.2.0', fingerprint: 'f12', use: 'pinned' },
       { id: 'p', version: '2.0.0', fingerprint: 'f2', use: 'pinned' }, { id: 'p', version: '2.1.0', fingerprint: 'f3', use: 'pinned' },
-      { id: 'p', version: '3.0.0', fingerprint: 'f30', use: 'pinned' }] : []),
+      { id: 'p', version: '3.0.0', fingerprint: 'f30', use: 'pinned' }, { id: 'p', version: '3.1.0', fingerprint: 'f31', use: 'pinned' }] : []),
     // The grant can end right after a check of it (before the next await resolves): only a check with no await
     // between it and the read sees that.
     listedNow: () => { const now = state.listed; if (state.endGrantAfterCheck) queueMicrotask(() => { state.listed = false }); return now },
@@ -262,7 +264,7 @@ const CALLS: Record<string, Call> = {
   'outside page, the connection changed meanwhile': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'deal-000001' }, before: s => { s.pageMoved = true } },
   // App 0.9.0 is part 2: it relays a server op unread and would hand the URL to the screen.
   'outside page on a screen for an app that would hand it the URL': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'deal-000001' }, before: s => { s.uiApp = 2 } },
-  'outside page on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'outside.page', args: { recordId: 'deal-000001' } },
+  'outside page on a bridge-1 screen': { via: 'bridge', version: '3.1.0', op: 'outside.page', args: { recordId: 'deal-000001' } },
   'get on the old version': { via: 'bridge', version: '0.9.0', op: 'records.get', args: { recordId: 'deal-000001' } },
   'count by a handed field': { via: 'bridge', op: 'records.count', args: { type: 'deal', by: 'stage' } },
   'count by a field not handed': { via: 'bridge', op: 'records.count', args: { type: 'deal', by: 'secret' } },

@@ -108,7 +108,7 @@ beforeAll(async () => {
   shelfDir = makeTempDir('acb-oh-shelf-')
   const dir = join(shelfDir, 'sample-flow@0.5.0')
   cpSync(join(FIXTURES, 'sample-flow'), dir, { recursive: true })
-  const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', 'version: 0.5.0').replace('\nupgrade:', `${HANDS}\nupgrade:`).replace('  bridge: 1\n', '  bridge: 4\n')
+  const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', 'version: 0.5.0').replace('\nupgrade:', `${HANDS}\nupgrade:`).replace('  bridge: 1\n', '  bridge: 4\n  app: 3\n')
   writeFileSync(join(dir, 'plugin.yaml'), yaml)
   const dealFile = join(dir, 'types', 'deal.md')
   writeFileSync(dealFile, readFileSync(dealFile, 'utf8').replace(/\nfinal: \[won, lost\]\n---/, `\nfinal: [won, lost]\n${ACTIONS}`))
