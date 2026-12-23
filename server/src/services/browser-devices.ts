@@ -3,7 +3,10 @@
  * §3–§8, §14-1). The server decides **from which PC** a plan's steps may come:
  *
  * - **Registering** (a person's session + the PC's key header): the member asks (`pending`); an owner / admin presses once
- *   (`enabled`; their own PC too, no further check — owner decision 2026-11-24); an owner / admin or the member stops it
+ *   (`enabled`; their own PC too, no further check — owner decision 2026-11-24). An owner / admin's own registration is
+ *   usable at once (2026-12-23, fewer presses: they are the ones who would press it), decided by their role at that
+ *   request, never by anything the app sends. The member is told once when someone else made their PC usable
+ *   (`browser_pc_ready`). An owner / admin or the member stops it
  *   (`revoked`, final); leaving the company stops every registration of the person in the removal's transaction.
  *   Registering again after a stop is a new registration (a new id). The key itself is never stored: only its sha256.
  * - **The gate** (`check`, asked first by the plan services' own gate at every step they gate: making a plan, approving,
@@ -51,6 +54,14 @@ export interface BrowserDeviceDeps {
 export const BROWSER_PC_NOTICE_KIND = 'browser_shape_changed'
 export const BROWSER_PC_NOTICE_PREFIX = 'browser_pc:'
 const PC_NOTICE_RE = /^browser_pc:(bd_[0-9a-f]{32})$/
+/**
+ * The notice the member gets when an owner / admin made their PC usable (its own kind: members read it, unlike the admin-only
+ * browser kind). Keyed by the registration (once each), its text built when read — and only while the PC is still usable
+ * and the reader is the one who registered it.
+ */
+export const BROWSER_PC_READY_NOTICE_KIND = 'browser_pc_ready'
+const PC_READY_PREFIX = 'browser_pc_ready:'
+const PC_READY_RE = /^browser_pc_ready:(bd_[0-9a-f]{32})$/
 
 /** The plan services' view of the gate (injected; they never see a key's hash or a registration row). */
 export interface BrowserDeviceGate {
@@ -136,8 +147,35 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
     }
   }
 
+  /** Inside an enable's transaction: the members whose PCs another made usable are told, once per registration. */
+  function tellMembers(companyId: string, rows: BrowserDeviceRow[], by: string, at: string): void {
+    const told = rows.filter(d => d.userId !== by)
+    if (told.length === 0) return
+    try {
+      const written = companyData.forCompany(companyId).notifications.insert(told.map(d => ({
+        id: ids.newId(), userId: d.userId, kind: BROWSER_PC_READY_NOTICE_KIND, recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
+        dedupeKey: `${PC_READY_PREFIX}${d.id}`, createdAt: at, readAt: null,
+      })))
+      if (written.length > 0) deps.noticesChanged?.(companyId, [...new Set(told.map(d => d.userId))])
+    } catch (err) {
+      // A notice never undoes the enabling: the member's settings show the PC as usable.
+      logError('browser-devices', 'Telling a member their PC is usable failed', err, { company: logId(companyId) })
+    }
+  }
+
   return {
     gate,
+
+    /**
+     * The inbox's text of a `browser_pc_ready:` notice, built when read: only to the one who registered that PC, and only
+     * while it is still usable (stopped since: null, not shown).
+     */
+    readyNoticeText(member: Member, dedupeKey: string | null): string | null {
+      const m = dedupeKey ? PC_READY_RE.exec(dedupeKey) : null
+      const row = m ? repo(member.companyId).byId(m[1]) : null
+      if (!row || row.userId !== member.userId || row.state !== 'enabled') return null
+      return W.readyNotice(row.label)
+    },
 
     /**
      * The inbox's text of a `browser_pc:` notice, built when read: an owner / admin only, and only while that registration
@@ -153,8 +191,9 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
     },
 
     /**
-     * POST /browser-devices { label } with the PC's key header: this member registers this PC (`pending`). A second ask
-     * for a PC already registered (pending or enabled) answers that registration; after a stop it is a new one.
+     * POST /browser-devices { label } with the PC's key header: this member registers this PC — `pending` for a member,
+     * `enabled` at once for an owner / admin (their role now, as the session's membership says). A second ask for a PC
+     * already registered (pending or enabled) answers that registration; after a stop it is a new one.
      */
     register(member: Member, deviceKey: string | undefined, body: unknown): Outcome<{ created: boolean; device: BrowserDeviceMine }> {
       const key = parseBrowserDeviceKey(deviceKey)
@@ -167,13 +206,15 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         if (found && found.state !== 'revoked') return ok({ created: false, device: view(found) })
         if (r.liveCountOf(member.userId) >= BROWSER_DEVICE_LIMITS.livePerMember) return refuse('conflict', W.tooMany, { code: 'BROWSER_DEVICE_LIMIT' })
         const at = iso(clock.nowMs())
+        const usableAtOnce = hasFullAccess(member.role)
         const row: BrowserDeviceRow = {
-          id: `bd_${ids.newToken().slice(0, 32)}`, userId: member.userId, keyHash: keyHash(key), label, state: 'pending', revokeReason: null,
-          requestedAt: at, enabledAt: null, enabledBy: null, revokedAt: null, revokedBy: null, lastUsedAt: null,
+          id: `bd_${ids.newToken().slice(0, 32)}`, userId: member.userId, keyHash: keyHash(key), label, state: usableAtOnce ? 'enabled' : 'pending', revokeReason: null,
+          requestedAt: at, enabledAt: usableAtOnce ? at : null, enabledBy: usableAtOnce ? member.userId : null, revokedAt: null, revokedBy: null, lastUsedAt: null,
         }
         r.insert(row)
         history(member.companyId, row, member.userId, 'request', at)
-        tellAdmins(member.companyId, row.id, member.userId, at)
+        if (usableAtOnce) history(member.companyId, row, member.userId, 'enable', at)
+        else tellAdmins(member.companyId, row.id, member.userId, at)
         return ok({ created: true, device: view(row) })
       })
     },
@@ -227,6 +268,7 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         const at = iso(clock.nowMs())
         if (found.state !== 'pending' || !r.enable(found.id, member.userId, at)) return refuse('conflict', W.stateChanged, { code: 'BROWSER_DEVICE_STATE_CHANGED', state: found.state })
         history(member.companyId, found, member.userId, 'enable', at)
+        tellMembers(member.companyId, [found], member.userId, at)
         return ok(view(r.byId(found.id) as BrowserDeviceRow))
       })
     },
@@ -256,6 +298,7 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
             if (!r.enable(d.id, member.userId, at)) throw new BatchMoved()
             history(member.companyId, d, member.userId, 'enable', at)
           }
+          tellMembers(member.companyId, found as BrowserDeviceRow[], member.userId, at)
           return ok({ devices: (found as BrowserDeviceRow[]).map(d => view(r.byId(d.id) as BrowserDeviceRow)) })
         })
       } catch (e) {

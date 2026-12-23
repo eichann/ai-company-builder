@@ -80,6 +80,8 @@ export const BROWSER_DEVICE_WORDS = {
   manageForbidden: 'ブラウザ操作に使う PC を確かめられるのは、オーナーと管理者だけです',
   /** An owner / admin's inbox, while a registration waits (services/browser-devices.ts `noticeText`). */
   waitingNotice: (name: string, label: string) => `ブラウザ操作：${name}さんが、PC「${label}」をブラウザ操作に使う PC として登録しました。管理画面の「ブラウザ操作に使う PC」で確かめて、使えるようにしてください`,
+  /** The member's inbox, once an owner / admin made their PC usable (services/browser-devices.ts `readyNoticeText`). */
+  readyNotice: (label: string) => `ブラウザ操作：PC「${label}」で、ブラウザ操作が使えるようになりました`,
   /** A member whose account has no name (the notice's who). */
   someone: 'メンバー',
 } as const

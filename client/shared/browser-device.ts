@@ -54,9 +54,10 @@ export const BROWSER_PC_WORDS = {
   withdraw: '取り下げる',
   stop: 'この PC での利用をやめる',
   stopConfirmTitle: 'この PC での利用をやめますか？',
-  stopConfirmMessage: 'この PC からは、AI にブラウザ操作を任せられなくなります。もう一度使うには、登録し直して、管理者に使えるようにしてもらう必要があります。',
+  // An owner / admin's own registration is usable at once (server browser-devices.ts `register`); a member's waits.
+  stopConfirmMessage: 'この PC からは、AI にブラウザ操作を任せられなくなります。もう一度使うには、登録し直す必要があります（管理者以外は、そのあと管理者の確認を待ちます）。',
   withdrawConfirmTitle: '登録を取り下げますか？',
-  withdrawConfirmMessage: 'もう一度使うには、登録し直して、管理者に使えるようにしてもらう必要があります。',
+  withdrawConfirmMessage: 'もう一度使うには、登録し直す必要があります（管理者以外は、そのあと管理者の確認を待ちます）。',
   cancel: 'やめない',
   failed: 'うまくいきませんでした。しばらくしてから、もう一度お試しください。',
   notMainWindow: 'この操作は、アプリのメインの画面からだけできます。',

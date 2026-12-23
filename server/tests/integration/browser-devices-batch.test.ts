@@ -85,7 +85,7 @@ describe('まとめて使えるようにする', () => {
   })
 
   it('the same id twice, too many, none, or not a list of ids: refused before anything is read', async () => {
-    const one = (await register('bb-owner')).id
+    const one = (await register('bb-sato')).id
     const tooMany = Array.from({ length: BROWSER_DEVICE_LIMITS.enableAtOnce + 1 }, (_, i) => `bd_${i.toString(16).padStart(32, '0')}`)
     for (const body of [{ deviceIds: [one, one] }, { deviceIds: tooMany }, { deviceIds: [] }, { deviceIds: 'x' }, { deviceIds: [one], extra: 1 }, { deviceIds: ['nope'] }]) {
       const r = await call('bb-owner', 'POST', '/browser-devices-enable', body)
