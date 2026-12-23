@@ -11,13 +11,42 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { normalizeRepoPath, lookalikeKey, pathKey } from '../../../../shared/core/paths'
+import { isAttachFileName } from '../../../../shared/core/attach-limits'
 import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
+import { pressValueShowable } from '../../../shared/browser-frame-writes'
 import { linkOnTheWay } from '../../file-guards'
 import { notDownloadedFolderFor } from '../../sync/not-downloaded'
 import { withVerifiedFile } from '../../verified-files'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
 export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed'
+  | PickedRefusal
+
+/**
+ * Why a file the person picked in a connected service cannot go, as the service's own wiring tells it (the browser
+ * feature never knows the service): not one they picked (or a put of theirs), another copy is being made, a kind that
+ * cannot be sent, gone or no longer theirs to read, the AI is stopped, the service cannot be used now (not allowed, off, or
+ * not set up), the server does not make such copies yet, or the copy could not be made.
+ */
+export type PickedRefusal = 'not-picked' | 'busy' | 'not-attachable' | 'gone' | 'stopped' | 'unavailable' | 'not-supported' | 'failed'
+
+/** A copy of a picked file, as the service's wiring got it from the server with the person's own permission. */
+export interface PickedCopyAnswer {
+  name: string
+  mimeType: string
+  bytes: Uint8Array
+  sha256: string
+  /** ISO, or null when the service did not say. */
+  modifiedTime: string | null
+  /** The service's display name (the card's 「…から」). */
+  from: string
+}
+
+/** The service's wiring: one picked file's copy by its id in that service. */
+export type PickedCopy = (id: string, signal?: AbortSignal) => Promise<{ ok: true; copy: PickedCopyAnswer } | { ok: false; why: PickedRefusal | 'too-large' | 'moved' | 'offline' }>
+
+/** Content types the app passes on as the server gave them (`type/subtype` only: a line break would add a header). */
+const PLAIN_TYPE_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/
 
 /**
  * The private folders this member reads, with how many people can read each (owners and admins included; the server's
@@ -65,12 +94,20 @@ export function isPrivateCopy(dir: string): boolean {
 }
 
 /** A file read for the run, with the stand-in the window puts into the page. */
-/** `privateFolders`: the private folders holding it (company paths), whose names the operator is not told either. */
-export interface PreparedAttach { file: AttachedFile; standIn: string; privateFolders: readonly string[] }
+/**
+ * `privateFolders`: the private folders holding it (company paths), whose names the operator is not told either;
+ * `alsoWords`: a picked file's id and its title without the extension the app gave it, not told either.
+ */
+export interface PreparedAttach { file: AttachedFile; standIn: string; privateFolders: readonly string[]; alsoWords?: readonly string[] }
 
 export interface RunAttachments {
   /** Reads `companyPath` (a company path, `/`-separated) once and makes its stand-in; counts toward the run's limit. */
   prepare(companyPath: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }>
+  /**
+   * A file the person picked in a connected service (its id there): a copy made by the server with their own permission,
+   * checked here (a plain name, the size, its sha256 counted again), and its stand-in; counts toward the same limit.
+   */
+  preparePicked(id: string, signal?: AbortSignal): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }>
   /**
    * The window puts `prepared`'s stand-in into the field `field`: that field now carries this file (an earlier one is let
    * go). Answers how to undo it (the field carries what it did before) when the file did not stay in.
@@ -83,7 +120,7 @@ export interface RunAttachments {
 }
 
 /** `tempRoot`: a folder of main's own (not the company folder); each run makes and removes one folder inside it. */
-export function createRunAttachments(deps: { companyRoot: string; tempRoot: string; readers: PrivateReaders }): RunAttachments {
+export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy }): RunAttachments {
   const fields = new Map<string, AttachedFile>()
   let prepared = 0
   let dir: string | null = null
@@ -92,13 +129,15 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
     const rel = normalizeRepoPath(companyPath)
     // Not inside `.git`, nor in the backup history (`.backups/` may hold copies of private folders' files).
     if (rel === null || rel === '' || rel.split('/').some(seg => lookalikeKey(seg) === '.git' || lookalikeKey(seg) === '.backups')) return 'place'
-    const target = path.join(deps.companyRoot, ...rel.split('/'))
+    if (deps.companyRoot === null) return 'place'
+    const root = deps.companyRoot
+    const target = path.join(root, ...rel.split('/'))
     if (notDownloadedFolderFor(target) !== null) return 'not-downloaded'
     try {
       return await withVerifiedFile(target, async (handle, stat) => {
         // Looked at while the file is open: the real location cannot change meanwhile (withVerifiedFile reads it again
         // after), so a link put on the way before the open and taken away after is still seen.
-        if (await linkOnTheWay(deps.companyRoot, rel)) return 'place' as const
+        if (await linkOnTheWay(root, rel)) return 'place' as const
         if (stat.size > BROWSER_ATTACH_LIMITS.fileBytes) return 'too-large' as const
         const bytes = new Uint8Array(await handle.readFile())
         if (bytes.length > BROWSER_ATTACH_LIMITS.fileBytes || bytes.length !== stat.size) return 'moved' as const
@@ -140,10 +179,11 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
    * A folder with a `.git` of something else (a member's own project) is not one.
    */
   function deepestPrivateCopy(folder: string): string | null {
-    if (folder === '') return null
+    if (folder === '' || deps.companyRoot === null) return null
+    const root = deps.companyRoot
     const segs = folder.split('/')
     for (let i = segs.length; i > 0; i--) {
-      if (isPrivateCopy(path.join(deps.companyRoot, ...segs.slice(0, i)))) return segs.slice(0, i).join('/')
+      if (isPrivateCopy(path.join(root, ...segs.slice(0, i)))) return segs.slice(0, i).join('/')
     }
     return null
   }
@@ -162,6 +202,11 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
     if (readers === null) return { ok: false, why: 'offline' }
     if (readers === 'not-listed') return { ok: false, why: 'not-listed' }
     const file: AttachedFile = readers === undefined ? read1 : { ...read1, readers }
+    return { ok: true, prepared: { file, standIn: await standInFor(file), privateFolders: privateFoldersOf(read1.folder) } }
+  }
+
+  /** The stand-in of `file` (zeros of its size, 「添付.<ext>」), counted toward the run's limit. */
+  async function standInFor(file: AttachedFile): Promise<string> {
     prepared++
     dir ??= await fs.promises.mkdtemp(path.join(deps.tempRoot, 'attach-'))
     // One folder per stand-in, so two files of one name from different folders keep their own names.
@@ -169,7 +214,23 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
     const standIn = path.join(own, standInName(file.name))
     const handle = await fs.promises.open(standIn, 'wx', 0o600)
     try { await handle.truncate(file.bytes.length) } finally { await handle.close() }
-    return { ok: true, prepared: { file, standIn, privateFolders: privateFoldersOf(read1.folder) } }
+    return standIn
+  }
+
+  async function preparePickedNow(id: string, signal?: AbortSignal): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
+    if (prepared >= BROWSER_ATTACH_LIMITS.perRun) return { ok: false, why: 'too-many' }
+    if (!deps.picked) return { ok: false, why: 'not-picked' }
+    const got = await deps.picked(id, signal).catch(() => ({ ok: false as const, why: 'offline' as const }))
+    if (!got.ok) return got
+    const c = got.copy
+    // What the server sent is checked again here: one plain name, within the size, the bytes its sha256 names.
+    if (!isAttachFileName(c.name) || c.from.trim() === '' || c.from.length > 100 || !pressValueShowable(c.from) || /[\r\n]/.test(c.from)) return { ok: false, why: 'failed' }
+    if (c.bytes.length > BROWSER_ATTACH_LIMITS.fileBytes) return { ok: false, why: 'too-large' }
+    if (createHash('sha256').update(c.bytes).digest('hex') !== c.sha256) return { ok: false, why: 'moved' }
+    const type = PLAIN_TYPE_RE.test(c.mimeType) ? c.mimeType : attachContentType(c.name)
+    const file: AttachedFile = { name: c.name, type, bytes: c.bytes, sha256: c.sha256, folder: '', modified: c.modifiedTime ?? '', from: c.from }
+    const title = c.name.replace(/\.[A-Za-z0-9]{1,10}$/, '')
+    return { ok: true, prepared: { file, standIn: await standInFor(file), privateFolders: [], alsoWords: [id, ...(title !== c.name ? [title] : [])] } }
   }
 
   /** One preparation at a time (the run's count and its one folder are this object's only state; Codex review). */
@@ -177,6 +238,11 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
   return {
     prepare(companyPath) {
       const turn = line.then(() => prepareNow(companyPath))
+      line = turn.catch(() => undefined)
+      return turn
+    },
+    preparePicked(id, signal) {
+      const turn = line.then(() => preparePickedNow(id, signal))
       line = turn.catch(() => undefined)
       return turn
     },

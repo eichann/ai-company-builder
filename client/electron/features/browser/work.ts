@@ -108,7 +108,7 @@ export interface BrowserWorkDeps {
    * The files of one run that the person sends (design 「ブラウザの添付」 12-23; attach-files.ts), read from this company
    * folder. Absent: a request naming files is refused before anything opens.
    */
-  attachments?(companyId: string, companyRoot: string): RunAttachments
+  attachments?(companyId: string, companyRoot: string | null): RunAttachments
 }
 
 export interface BrowserWorkInput {
@@ -140,6 +140,11 @@ export interface BrowserWorkInput {
    * and sent only within a write the person presses for on the card that shows it.
    */
   files?: readonly string[]
+  /**
+   * Files the person picked in a connected service, by their id there (numbered after `files`): a copy each, made by the
+   * server with the person's own permission, at the start; offered and sent like `files`.
+   */
+  picked?: readonly string[]
   /**
    * 事前テスト (design memo 「段14」): run the Skill like the real thing up to the first write that fits a frame, and send
    * nothing — the server judges that write as a permit would and keeps the result. Only with a Skill.
@@ -776,12 +781,19 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     try {
       const resolved = await operator.resolve(deps.cliPath(), deps.parentEnv())
       if (!resolved.ok) return said(W.noOperator)
-      if (input.files && input.files.length > 0) {
-        if (!input.companyRoot || !deps.attachments) return said(W.attachUnavailable)
+      const files = input.files ?? []
+      const picked = input.picked ?? []
+      if (files.length + picked.length > 0) {
+        if ((files.length > 0 && !input.companyRoot) || !deps.attachments) return said(W.attachUnavailable)
         runFiles = deps.attachments(companyId, input.companyRoot)
-        for (const [i, f] of input.files.entries()) {
+        for (const [i, f] of files.entries()) {
           const p = await runFiles.prepare(f)
           if (!p.ok) return said(W.attachRefused(i + 1, p.why))
+          prepared.push(p.prepared)
+        }
+        for (const [i, id] of picked.entries()) {
+          const p = await runFiles.preparePicked(id, cut.signal)
+          if (!p.ok) return said(W.attachRefused(files.length + i + 1, p.why))
           prepared.push(p.prepared)
         }
       }
@@ -789,7 +801,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // What the consultation AI wrote for it: the request, the person's limits and the headings to read. Never the person's
       // values: they are what reaches the site, exactly as asked (the person sees them on the card and presses that write);
       // and the operator never types a label (`typesLabel`), so a label is never a value either.
-      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders }))
+      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders, ...(p.alsoWords ? { alsoWords: p.alsoWords } : {}) }))
       const hide = (t: string) => (labelled.length > 0 ? withFileLabels(t, labelled) : t)
       const personValues = (input.values ?? []).map(v => v.value)
       const labelCheck = { files: labelled.length, hidFolder: labelled.some(l => l.privateFolders.length > 0), values: personValues }

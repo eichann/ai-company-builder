@@ -544,3 +544,34 @@ test('a local file check on its own: a missing file, a folder', () => {
   const ok = readLocalFileForDrive(path.join(root, '営業部', 'ご提案.pdf'), root, deps)
   assert.ok('bytes' in ok && ok.kind === 'pdf' && ok.name === 'ご提案.pdf')
 })
+
+test('a copy to attach comes with the member\'s session, its bytes decoded; the server\'s refusals become the browser feature\'s plain reasons', async () => {
+  const answers: Array<[number, unknown]> = []
+  const seen: Array<{ url: string; body: string; cookie: string }> = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    seen.push({ url, body: String(init.body), cookie: String((init.headers as Record<string, string>).Cookie) })
+    const [status, body] = answers.shift()!
+    return new Response(JSON.stringify(body), { status })
+  }) as unknown as typeof globalThis.fetch
+  const { p } = picking({ fetch, seen: [] } as never, { fetch })
+  answers.push([200, { data: { name: '見積.pdf', mimeType: 'application/pdf', modifiedTime: null, sha256: 'a'.repeat(64), bytesBase64: PDF.toString('base64'), from: 'Google Drive' } }])
+  const ok = await p.attachCopy('co', DOC)
+  assert.ok(ok.ok)
+  assert.deepEqual(Buffer.from(ok.copy.bytes), PDF)
+  assert.equal(ok.copy.from, 'Google Drive')
+  assert.equal(seen[0].url, 'https://acb.example.jp/api/companies/co/me/google/drive/attach-copy')
+  assert.equal(seen[0].body, JSON.stringify({ fileId: DOC }))
+  assert.equal(seen[0].cookie, SESSION)
+  for (const [code, why] of [['DRIVE_NOT_PICKED', 'not-picked'], ['DRIVE_ATTACH_BUSY', 'busy'], ['DRIVE_TYPE_NOT_ATTACHABLE', 'not-attachable'], ['DRIVE_NO_ACCESS', 'gone'], ['ACB_STOPPED', 'stopped'], ['DRIVE_FILE_TOO_LARGE', 'too-large'], ['DRIVE_FILE_CHANGED', 'moved'], ['GOOGLE_CONSENT_NEEDED', 'unavailable'], ['GOOGLE_UNAVAILABLE', 'failed'], ['SOMETHING_NEW', 'failed']] as const) {
+    answers.push([403, { error: 'x', code }])
+    assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why }, code)
+  }
+  // A server from before the route: told as such, not as a passing fault.
+  for (const body of [{ error: 'Not found', code: 'NOT_FOUND' }, { error: 'Not found' }]) {
+    answers.push([404, body])
+    assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why: 'not-supported' })
+  }
+  // An answer without its bytes: not a copy.
+  answers.push([200, { data: { name: '見積.pdf' } }])
+  assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why: 'failed' })
+})
