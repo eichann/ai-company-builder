@@ -55,8 +55,10 @@ approvalsRoute.get('/approvals/:approvalId', companyMember, async (c) => {
 approvalsRoute.post('/approvals/:approvalId/approve', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   // Right after their OK: whether to ask about skipping it from now on (built from approvals they gave, never from a trial).
-  // An OK (`ok_by`) is given only from an app whose card shows why it is asked (the version every app request carries).
+  // An OK (`ok_by`) is given only from a card that showed why it is asked: the app from the version every app request
+  // carries, or the phone page that drew the reasons above its button (it says so: `ok-reasons`).
   const showsOkReasons = meetsMinimumAppVersion(c.req.header(CLIENT_VERSION_HEADER) ?? null, OK_REASONS_APP_VERSION)
+    || approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER)).okReasons
   return answerNoStore(c, okWaivers.afterApprove(member, await approvals.approve(member, c.req.param('approvalId'), c.var.body, { showsOkReasons })))
 })
 
