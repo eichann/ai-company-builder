@@ -1402,9 +1402,15 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
       const f = visibleDriveFile(a, c.req.param('fileId') ?? '')
       const mimeType = c.req.query('mimeType')
       if (!f.mimeType.startsWith('application/vnd.google-apps.') || f.mimeType.endsWith('.folder')) throw apiError(403, 'Export only supports Docs Editors files.', 'fileNotExportable')
-      if (mimeType !== 'text/plain' && mimeType !== 'text/csv') throw apiError(400, 'The requested conversion is not supported.', 'badRequest')
+      if (mimeType !== 'text/plain' && mimeType !== 'text/csv' && mimeType !== 'application/pdf') throw apiError(400, 'The requested conversion is not supported.', 'badRequest')
       const refused = exportRefused.get(f.id)
       if (refused) throw apiError(403, 'The user has not granted the app read access to the file.', refused)
+      // A PDF export: a stand-in PDF that carries the file's text (the real one is a rendered document).
+      if (mimeType === 'application/pdf') {
+        const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n% fake export\n'), f.content])
+        if (pdf.byteLength > exportLimit) throw apiError(403, 'This file is too large to be exported.', 'exportSizeLimitExceeded')
+        return c.body(new Uint8Array(pdf), 200, { 'content-type': 'application/pdf' })
+      }
       if (exportFailures > 0) {
         exportFailures--
         throw apiError(403, 'The user has not granted the app read access to the file.', 'appNotAuthorizedToFile')

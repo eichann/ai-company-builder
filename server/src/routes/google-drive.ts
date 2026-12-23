@@ -15,6 +15,8 @@
  *                                                  or before a put where others see it (`trust`: 「このフォルダはもう聞かない」)
  *   GET    /me/google/drive/trusted-folders         the member's own 「このフォルダはもう聞かない」 folders
  *   DELETE /me/google/drive/trusted-folders/:folderId  asks again before every put there
+ *   POST   /me/google/drive/attach-copy             { fileId }  a copy of the member's own picked file (or own put) for a
+ *                                                  browser write they press for; a Google document as a PDF (session only)
  *   GET    /me/google/drive/view/:fileId           one range of a video the member picked to view (google-drive.md
  *                                                  "Streaming a picked video"): session only, Range in, the bytes streamed out
  *
@@ -86,6 +88,10 @@ googleDriveRoute.get('/me/google/drive/files', companyMember, async (c) => {
 })
 
 // 「このフォルダはもう聞かない」 (google-drive.md "Asking before a put"): the member's own list, and taking one away.
+// A copy for a browser write's file (design 「ブラウザの添付」 12-23): the member's app only (never a record token).
+googleDriveRoute.post('/me/google/drive/attach-copy', companyMember, serviceBody, async (c) => {
+  return answerNoStore(c, await googleDrive.attachCopy(c.var.member, c.var.body))
+})
 googleDriveRoute.get('/me/google/drive/trusted-folders', companyMember, (c) => answerNoStore(c, googleDrive.trustedFolders(c.var.member)))
 googleDriveRoute.delete('/me/google/drive/trusted-folders/:folderId', companyMember, (c) => answerNoStore(c, googleDrive.untrustFolder(c.var.member, c.req.param('folderId'))))
 

@@ -263,6 +263,74 @@ describe('the AI reads picked files only', () => {
   })
 })
 
+describe('a copy of a picked file for a browser write (design 「ブラウザの添付」 12-23)', () => {
+  const copy = (user: string, fileId: string) => person(user, 'POST', '/me/google/drive/attach-copy', { fileId })
+
+  it('the member\'s own picked file only, with their own permission, from their app only: a PDF as it is, a Google document as a PDF; never a folder, another member\'s pick, a record token', async () => {
+    expect((await keepDrivePicks(call, CO, 'm-sato', { mode: 'files', ids: [GOOGLE_SEED.handNotesPdf, GOOGLE_SEED.pastProposalDoc] })).status).toBe(200)
+    expect((await keepDrivePicks(call, CO, 'm-sato', { mode: 'folder', ids: [GOOGLE_SEED.proposalsFolder] })).status).toBe(200)
+    const pdf = await copy('m-sato', GOOGLE_SEED.handNotesPdf)
+    expect(pdf.status, pdf.text).toBe(200)
+    const bytes = Buffer.from(pdf.body.data.bytesBase64, 'base64')
+    expect(bytes.equals(google.driveFile(GOOGLE_SEED.handNotesPdf)!.content)).toBe(true)
+    expect(pdf.body.data).toMatchObject({ name: '手書きメモ.pdf', mimeType: 'application/pdf', sha256: sha(bytes), from: 'Google Drive' })
+    expect(pdf.headers.get('cache-control')).toMatch(/no-store/)
+    const doc = await copy('m-sato', GOOGLE_SEED.pastProposalDoc)
+    expect(doc.status, doc.text).toBe(200)
+    expect(doc.body.data).toMatchObject({ name: '過去の提案書（株式会社テスト）.pdf', mimeType: 'application/pdf' })
+    expect(Buffer.from(doc.body.data.bytesBase64, 'base64').subarray(0, 5).toString()).toBe('%PDF-')
+    // Asked of Google as a PDF export, never as the text export the AI reads.
+    expect(google.requests.some(r => r.path.endsWith(`/files/${GOOGLE_SEED.pastProposalDoc}/export`) && new URLSearchParams(r.search).get('mimeType') === 'application/pdf')).toBe(true)
+    // A folder pick, another member (no pick of theirs), a file nobody picked: refused before Google is asked.
+    const asked = google.requests.length
+    expect((await copy('m-sato', GOOGLE_SEED.proposalsFolder)).body.code).toBe('DRIVE_NOT_PICKED')
+    expect((await copy('m-sato', GOOGLE_SEED.salesNotesMd)).body.code).toBe('DRIVE_NOT_PICKED')
+    expect((await copy('m-tanaka', GOOGLE_SEED.handNotesPdf)).body.code).toBe('DRIVE_NOT_PICKED')
+    expect(google.requests.length).toBe(asked)
+    // The AI's record token cannot ask for a copy (the member's app only).
+    const byToken = await call({ token: `rt_${'a'.repeat(40)}`, method: 'POST', path: `${C}/me/google/drive/attach-copy`, body: { fileId: GOOGLE_SEED.handNotesPdf } })
+    expect(byToken.status).toBe(401)
+    // Neither the name nor the content is logged.
+    expect(logLines.some(l => l.includes('手書きメモ') || l.includes('fake hand-written'))).toBe(false)
+  })
+
+  it('too large (by Drive\'s size, before any download), a Google type that is not a document, the AI stopped: refused, nothing read', async () => {
+    const before = google.driveFile(GOOGLE_SEED.handNotesPdf)!
+    try {
+      google.setDriveFileBytes(GOOGLE_SEED.handNotesPdf, new Uint8Array(10 * 1024 * 1024 + 1), 'application/pdf')
+      const downloads = () => google.requests.filter(r => new URLSearchParams(r.search).get('alt') === 'media').length
+      const n = downloads()
+      expect((await copy('m-sato', GOOGLE_SEED.handNotesPdf)).body.code).toBe('DRIVE_FILE_TOO_LARGE')
+      expect(downloads()).toBe(n)
+      google.setDriveFileBytes(GOOGLE_SEED.handNotesPdf, new Uint8Array(before.content), 'application/vnd.google-apps.form')
+      expect((await copy('m-sato', GOOGLE_SEED.handNotesPdf)).body.code).toBe('DRIVE_TYPE_NOT_ATTACHABLE')
+    } finally { google.setDriveFileBytes(GOOGLE_SEED.handNotesPdf, new Uint8Array(before.content), 'application/pdf') }
+    const { services } = await import('../../src/composition')
+    const owner = { companyId: CO, userId: 'm-owner', role: 'owner' as const }
+    services.agentStops.stop(owner, { userId: 'm-sato', tool: 'web' })
+    try {
+      const asked = google.requests.length
+      expect((await copy('m-sato', GOOGLE_SEED.handNotesPdf)).body.code).toBe('ACB_STOPPED')
+      expect(google.requests.length).toBe(asked)
+    } finally { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+    expect((await copy('m-sato', GOOGLE_SEED.handNotesPdf)).status).toBe(200)
+  })
+
+  it('the pick taken away while Google sends the file: nothing of it is handed out', async () => {
+    google.paceMedia(80, 8)
+    try {
+      const asked = copy('m-sato', GOOGLE_SEED.handNotesPdf)
+      setTimeout(() => { db.prepare('DELETE FROM google_drive_picks WHERE user_id = ? AND file_id = ?').run('m-sato', GOOGLE_SEED.handNotesPdf) }, 100)
+      const r = await asked
+      expect([r.status, r.body.code]).toEqual([403, 'DRIVE_NOT_PICKED'])
+      expect(r.text.includes('bytesBase64')).toBe(false)
+    } finally {
+      google.paceMedia(0)
+      expect((await keepDrivePicks(call, CO, 'm-sato', { mode: 'files', ids: [GOOGLE_SEED.handNotesPdf] })).status).toBe(200)
+    }
+  })
+})
+
 describe('a picked file linked to a record (records.md "Drive and PC file links")', () => {
   const linkDrive = (user: string, recordId: string, fileId: string, expectedVersion: number) =>
     person(user, 'POST', `/records/item/${recordId}/file-links`, { target: { kind: 'drive', fileId }, expectedVersion })
