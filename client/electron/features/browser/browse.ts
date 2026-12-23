@@ -17,7 +17,7 @@ import {
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
-import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
+import { BROWSER_WORDS, noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome } from '../../../../shared/core/browser-run-log'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
@@ -158,7 +158,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // `ai` mode: every write the page makes is refused, whatever the operator presses (step ⑤ adds writes).
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
-      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = 'refused'; return refused(W.failed) }
+      // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
+      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
 
       const history: BrowserBrowseHistoryEntry[] = []
       // The operator's own working memory between its fresh, tool-less steps (never the chat AI's).
