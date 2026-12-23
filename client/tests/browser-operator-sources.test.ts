@@ -155,7 +155,7 @@ test('with a Skill the operator works from the person\'s words and the sealed st
     assert.equal(JSON.stringify(m).includes(AI_ADDED), false, 'the consultation AI\'s added stop condition never reaches the operator')
     assert.equal(m.request, null)
     assert.equal(m.steps, STEPS)
-    assert.deepEqual(m.person, { said: ['既存の行は変えない'], values: [{ label: '回', value: '【冬の回】' }] })
+    assert.deepEqual(m.person, { said: ['既存の行は変えない'], values: [{ number: 1, label: '回', value: '【冬の回】' }] })
     // The person's words come first, before the Skill's steps.
     const keys = Object.keys(m)
     assert.ok(keys.indexOf('person') < keys.indexOf('steps'), keys.join(','))

@@ -2713,9 +2713,14 @@ test('a hidden name in the person\'s own words that also say to leave something 
   const withhold = world({ ownWords: { kind: 'own-words', texts: ['取引先A の請求書を送って。社名は本文に入れないで'] }, askPerson: () => ({ answers: [{ selected: ['やめる'] }] }) })
   assert.equal(await withhold.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A 様\n請求書です' }] }), W.valueNotAllowed)
   assert.match(withhold.w.asked?.[0][0].question ?? '', /・本文：取引先A 様↵請求書です/)
+  // A heading the question cannot show is refused before asking (a value with such a character never gets this far: the
+  // tool refuses it at the entry, in words).
   const hidden = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
-  assert.equal(await hidden.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A\u202e様' }] }), W.valueNotShowable)
+  assert.equal(await hidden.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本\u202e文', value: '取引先A 様' }] }), W.valueNotShowable)
   assert.equal(hidden.w.asked, undefined)
+  const entry = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
+  assert.equal(await entry.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A\u202e様' }] }), W.valueHidden)
+  assert.equal(entry.w.asked, undefined)
 })
 
 test('the promise keeps a value\'s heading as said even when the operator is told it with a hidden name (a Skill\'s field binds by it)', async () => {
@@ -2819,15 +2824,15 @@ test('the promise\'s digest reads a form\'s \\r\\n as the person\'s \\n: a long 
 })
 
 test('a preview value written as "<<値N>>" is promised as the person\'s value; one the card showed shortened is not promised', async () => {
-  const plan = JSON.stringify({ do: 'plan', summary: 'クーポンを作ります', affects: '', values: [{ label: '名前', value: '<<値1>>' }, { label: '説明', value: 'あ'.repeat(201) }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
+  const plan = JSON.stringify({ do: 'plan', summary: 'クーポンを作ります', affects: '', values: [{ label: '名前', value: '<<値1>>' }, { label: '説明', value: 'あ'.repeat(201) }, { label: '回', value: '冬の回' }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
   const world = workWorld({ promise: true, answers: [plan, CLICK_SAVE, DONE_PLAIN] })
   const words = world.tool.execute({ site: HOST, task: 'クーポンを作って', values: [{ label: '名前', value: '一行目\n二行目' }] })
   for (let i = 0; i < 50 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
   await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   await words
   const values = (world.w.promises[0] as { values: Array<{ digest: string; source: string }> }).values
+  // The marker is the person's value (one digest, kept once); the shortened value is left out; 冬の回 is promised.
   assert.deepEqual(values.map(v => v.source), ['person', 'preview'])
-  assert.equal(values[1].digest, values[0].digest, 'the marker stood for the person\'s value')
   // The card names which of the person's values it is, never the number.
   assert.equal(viewOf(world.wiring)?.values[0].value, BROWSER_WRITE_CARD_WORDS.ownValueRef('名前'))
 })
