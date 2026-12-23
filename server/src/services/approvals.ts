@@ -902,7 +902,8 @@ export function createApprovalService(deps: ApprovalDeps) {
       // placed by another rule is not linked either (the two rules cannot be combined).
       // A request for a record not made yet is read by whom that record would be.
       const audienceNow = () => (payload.record ? handle.records.byIds([payload.record.id])[0]?.audience ?? null : operations.newRecordAudience(member.companyId, pluginId))
-      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: folder ?? null, personalOwner: null, members: null, audience: audienceNow(), typeAudience: null }
+      // The record's type's own people (`typeAudience`): only one of them is asked (the request is read by them alone).
+      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: folder ?? null, personalOwner: null, members: null, audience: audienceNow(), typeAudience: recordRow?.typeAudience ?? null }
       if (meetingId !== null && linkMeeting && place.audience && audienceOfSources(handle.records.byIds([meetingId]), recordRow ?? place) === 'refused') linkMeeting = false
       const isBundle = !!recordRow && implementsInterface(currentTypes(handle.records).get(recordRow.type)?.definition, 'bundle')
       const canonical = approvalPayloadCanonical(payload)
@@ -969,7 +970,8 @@ export function createApprovalService(deps: ApprovalDeps) {
       }
       const isBundle = implementsInterface(def, 'bundle')
       const audienceNow = () => handle.records.byIds([row.id])[0]?.audience ?? null
-      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: row.folder ?? null, personalOwner: null, members: null, audience: audienceNow(), typeAudience: null }
+      // The record's type's own people (`typeAudience`): only one of them is asked (the request is read by them alone).
+      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: row.folder ?? null, personalOwner: null, members: null, audience: audienceNow(), typeAudience: row.typeAudience }
       return fileRequest(member, actor, {
         canonical: approvalPayloadCanonical(payload), rule: okApprover(needed.map(n => n.by)), place, audienceNow,
         work: { pluginId, bundle: isBundle ? row.id : handle.records.linksFrom([row.id]).find(l => l.name === 'bundle')?.targetId ?? null },

@@ -9,7 +9,7 @@
  * for reading only, whoever reads the source of a create of a record (its basis meeting): the people a merged
  * request is told of.
  */
-import { isPluginOperationPayload, mayApprove, type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
+import { isPluginOperationPayload, isRecordActionPayload, mayApprove, SKILL_SHARE_OPERATION, type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { FULL_ACCESS_ROLES, isHiddenFrom } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
@@ -19,7 +19,7 @@ import type { RecordAccessRow, RecordLinkRow, RecordStateRow } from '../ports/re
 import type { Member } from './access'
 import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
-import { BY_PLACE, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
+import { BY_PLACE, inTypeAudience, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
 import { mailReadingOf, NARROWEST_MAIL_READING, type MailReadingDeps } from './mail'
 
 export const APPROVAL_TYPE = 'approval'
@@ -157,6 +157,28 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules(), BY_PLACE).record(row)
   }
 
+  /**
+   * The requests (of `ids`) about a record whose type says who reads it (`typeAudience`: its 担当, its roles) that the
+   * member is not among: such a request is never read wider than its record — not even by someone who would qualify to
+   * approve it, nor by its requester once out (owners and admins are always in it, `inTypeAudience`). A Skill asked to be
+   * shared names no record. A few queries for a page of requests: their fixed contents, then their records.
+   */
+  function outsideItsRecord(member: Member, handle: CompanyData, ids: string[]): Set<string> {
+    if (ids.length === 0 || FULL_ACCESS_ROLES.has(member.role)) return new Set()
+    const targets = new Map<string, string>()
+    for (const f of deps.fixed.currentOf(member.companyId, 'approval', ids)) {
+      if (f.canonical === null) continue
+      try {
+        const p = JSON.parse(f.canonical) as ApprovalPayload
+        const id = isPluginOperationPayload(p) || isRecordActionPayload(p) ? p.record?.id : undefined
+        if (typeof id === 'string') targets.set(f.ownerId, id)
+      } catch { /* unreadable content: judged by the rest of the rule (it shows no values) */ }
+    }
+    const rows = new Map(handle.records.byIds([...new Set(targets.values())]).map(r => [r.id, r]))
+    return new Set([...targets].filter(([, t]) => { const r = rows.get(t); return !!r && !inTypeAudience(r, member) }).map(([a]) => a))
+  }
+  const namesRecord = (a: ApprovalFacts) => a.fields.operation !== SKILL_SHARE_OPERATION
+
   /** Requester, the person asked, an owner / admin, or someone who qualifies — what the request's own fields say. */
   const involvedIn = (member: Member, a: ApprovalFacts): boolean =>
     a.requestedBy === member.userId || a.fields.assignee === member.userId || FULL_ACCESS_ROLES.has(member.role) || standing(member, a).ok
@@ -166,6 +188,7 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
    * looking at it (a card, a read, every other road) — then also whoever reads the source of a create of a record.
    */
   function involves(member: Member, handle: CompanyData, id: string, a: ApprovalFacts, reading: boolean): boolean {
+    if (namesRecord(a) && outsideItsRecord(member, handle, [id]).size > 0) return false
     if (involvedIn(member, a)) return true
     if (!reading) return false
     const payload = pluginPayloadOf(member.companyId, id)
@@ -189,10 +212,12 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
         const states = new Map(handle.records.states(ids).map(st => [st.recordId, st]))
         const linksOf = new Map<string, RecordLinkRow[]>()
         for (const l of handle.records.linksFrom(ids)) linksOf.set(l.sourceId, [...(linksOf.get(l.sourceId) ?? []), l])
+        const facts = new Map(chunk.map(r => [r.id, factsFrom(r, states.get(r.id), linksOf.get(r.id) ?? [])]))
+        const outside = outsideItsRecord(member, handle, chunk.filter(r => { const a = facts.get(r.id); return !!a && namesRecord(a) }).map(r => r.id))
         const open: string[] = []
         for (const r of chunk) {
-          const a = factsFrom(r, states.get(r.id), linksOf.get(r.id) ?? [])
-          if (!a) seen.set(r.id, false)
+          const a = facts.get(r.id)
+          if (!a || outside.has(r.id)) seen.set(r.id, false)
           else if (involvedIn(member, a)) seen.set(r.id, true)
           else open.push(r.id)
         }
