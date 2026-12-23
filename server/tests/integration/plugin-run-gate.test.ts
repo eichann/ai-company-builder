@@ -370,7 +370,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
   const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
   const STAGE = { from: 'dealstage', write: true, values: { appointmentscheduled: 'first_meeting', qualifiedtobuy: 'proposal', presentationscheduled: 'quote', decisionmakerboughtin: 'final' }, people: null }
   const body = (stage: string) => ({ expectedVersion: versionOf(recordOf('1000000001')), fields: { stage }, note: '議事録にもとづく' })
-  const forged = (unattended?: 'auto-fields') => {
+  const forged = (unattended?: 'auto-fields' | string[], policy: Record<string, string> = {}, more: Json = {}) => {
     const real = services.plugins.active.bind(services.plugins)
     return vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
       const r = await (real as Json)(...args)
@@ -380,7 +380,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
       return { ok: true, plugin: {
         ...r.plugin,
         manifest: { ...manifest, operations: { ...manifest.operations, update_deal: { ...manifest.operations.update_deal, movesMoney: false } } },
-        mapping: { ...mapping, objects: { ...mapping.objects, deal: { ...deal, fields: { ...deal.fields, stage: STAGE } } }, policy: { ...mapping.policy, stage: 'auto' }, closingStages: ['final'], ...(unattended ? { unattended } : {}) },
+        mapping: { ...mapping, objects: { ...mapping.objects, deal: { ...deal, fields: { ...deal.fields, stage: STAGE, ...more } } }, policy: { ...mapping.policy, stage: 'auto', ...policy }, closingStages: ['final'], ...(unattended ? { unattended } : {}) },
       } }
     })
   }
@@ -469,6 +469,51 @@ describe("a move to a closing stage in a step's run is only an approval request,
       spy = forged('auto-fields')
       const open = await services.pluginOperations.run(member, aiIn(work), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))
       expect(open, JSON.stringify(open)).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
+    } finally { spy.mockRestore() }
+  })
+
+  it('unattended as a list: a run writes the listed fields, the amount waits for its person, and a person writes the amount at once', async () => {
+    const id = recordOf('1000000001')
+    const patches = () => fake.requests.filter(q => q.method === 'PATCH').length
+    const write = (fields: Json) => ({ expectedVersion: versionOf(id), fields, note: '議事録にもとづく' })
+    const three = { confidence: 'b', next_step: '見積を送る', close_date: '2027-03-31' }
+    const spy = forged(Object.keys(three), { confidence: 'auto', next_step: 'auto', close_date: 'auto', amount: 'auto' }, {
+      confidence: { from: 'juchu_kakudo', write: true, values: { high: 'a', medium: 'b', low: 'c' }, people: null },
+      close_date: { from: 'closedate', write: true, values: null, people: null },
+      amount: { from: 'amount', write: true, values: null, people: null },
+    })
+    try {
+      expect((await refresh(null)).ok).toBe(true)
+      const work = runOf('sample-sales__work')
+      const before = patches()
+      const wrote = await services.pluginOperations.run(member, aiIn(work), 'sample-sales', id, 'update_deal', write(three))
+      expect(wrote, JSON.stringify(wrote)).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
+      expect(patches()).toBe(before + 1)
+      // The amount alone, or with a listed field: nothing is written, and it is the person's own press (never a manager's).
+      for (const fields of [{ amount: 1234000 }, { amount: 1234000, next_step: '電話する' }]) {
+        expect(await services.pluginOperations.run(member, aiIn(work), 'sample-sales', id, 'update_deal', write(fields))).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
+        const asked = await services.approvals.request(member, aiIn(work), 'sample-sales', id, 'update_deal', write(fields))
+        expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, value: { outcome: 'approval-requested', approval: { approverRule: 'self' } } })
+      }
+      expect(patches()).toBe(before + 1)
+      const person = await services.pluginOperations.run(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', write({ amount: 1500000 }))
+      expect(person, JSON.stringify(person)).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
+      expect(patches()).toBe(before + 2)
+    } finally { spy.mockRestore() }
+  })
+
+  it('unattended as a list: beside a field that always asks, a listed one adds no approver; a closing stage still goes to the manager', async () => {
+    const spy = forged(['next_step'], { stage: 'prior', next_step: 'auto' })
+    try {
+      expect((await refresh(null)).ok).toBe(true)
+      const ask = async (stage: string) => {
+        const { expectedVersion, fields, note } = body(stage)
+        const r = await services.approvals.request(member, aiIn(runOf('sample-sales__ask')), 'sample-sales', recordOf('1000000001'), 'update_deal', { expectedVersion, fields: { ...fields, next_step: `次の段階（${stage}）` }, note })
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        return (r as Json).value.approval.approverRule
+      }
+      expect(await ask('proposal')).toBe('self')
+      expect(await ask('final')).toBe('dept_manager')
     } finally { spy.mockRestore() }
   })
 })

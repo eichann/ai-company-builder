@@ -222,6 +222,11 @@ describe('the table view of the mapping', () => {
     expect(rows.ok && rows.rows.some((r) => r.object === 'unattended')).toBe(false)
     const back = parseYamlLite(changeUnattended(auto, 'prepare'))
     expect(back.ok && 'unattended' in (back.value as Record<string, unknown>)).toBe(false)
+    // A list written as text is shown as a list, never as one of the two, and stays through a save of the table.
+    const listed = `${MAPPING}\nunattended: [next_step, confidence]\n`
+    expect(unattendedOf(listed)).toEqual({ listed: ['next_step', 'confidence'] })
+    const kept = parseYamlLite(listed)
+    expect(kept.ok && unattendedOf(mappingToYaml(kept.value as Record<string, never>))).toEqual({ listed: ['next_step', 'confidence'] })
   })
 
   it('a choice sets write and an explicit policy; reading only drops the policy; the stage is automatic only with closing stages', () => {
