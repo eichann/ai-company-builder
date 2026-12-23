@@ -62,7 +62,7 @@ import type { Member } from '../services/access'
 import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { answer, refusal } from './respond'
-import { attachmentBodyLimit } from './mail-attachments'
+import { attachmentBodyLimit, documentAsk } from './mail-attachments'
 import { aiActs, aiReads, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
@@ -306,6 +306,9 @@ recordsAiRoute.put('/outbound/:messageId', aiActs, serviceBody, async (c) => {
 recordsAiRoute.post('/outbound/:messageId/attachments', aiActs, attachmentBodyLimit, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
+  // A record's document asked for the draft: nothing is written, so nothing is kept to be answered again.
+  const ask = documentAsk(body)
+  if (ask !== undefined) return answer(c, await outboundMail.askDocument(h.member, c.req.param('messageId'), ask))
   return keyedWrite(c, h, 'mail-draft-version', body, async (now) => answer(c, outboundMail.attach(now.member, aiActor(c, now), c.req.param('messageId'), body)))
 })
 

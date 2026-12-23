@@ -44,6 +44,8 @@ export interface OutboundMailWiringDeps {
   inboxOn: (companyId: string) => boolean
   /** Whether her reply would put its meeting time on her calendar (the inbox, built later: called only after construction). */
   scheduleOnCalendar: OutboundMailDeps['scheduleOnCalendar']
+  /** How a plugin of the company makes a record's document (a mail's PDF of a quote). */
+  documents: OutboundMailDeps['documents']
   /** The one rule of concerned records (approval-access.ts): who reads an earlier send (outbound-mail.md "Who reads a sent mail"). */
   concerned: OutboundMailDeps['concerned']
 }
@@ -100,6 +102,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     // 「返事を待つ」 needs the inbox to see their answer (records.md "Features on and off").
     inboxOn: deps.inboxOn,
     scheduleOnCalendar: deps.scheduleOnCalendar,
+    documents: deps.documents,
   })
 
   return { outboundMail }

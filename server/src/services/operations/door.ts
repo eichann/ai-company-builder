@@ -78,7 +78,7 @@ export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
  * Where a 任せた仕事 asked through each entrance was asked from (shared/core/works.ts `WORK_SOURCES`): the door's to set,
  * never the operation's. null: that entrance makes no draft (its source is not one a work can keep yet).
  */
-const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge: null, phone: 'phone', ai: null }
+const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge: null, phone: 'phone', ai: null, outboundMail: null }
 
 /**
  * Who is acting: the person themself. An AI acting for them (the consultation AI, the AI of a plugin's step, the
@@ -99,6 +99,8 @@ export interface AiWho { kind: 'ai'; agent: string; conversationId: string | nul
 type Caller =
   | { surface: 'bridge'; member: Member; who: Who; plugin: { id: string; version: string }; pressed: boolean }
   | { surface: 'phone'; member: Member; who: Who }
+  /** The member's own mail draft, inside the server: a record's document, from a plugin granted exactly as for its screen. */
+  | { surface: 'outboundMail'; member: Member; who: Who; plugin: { id: string; version: string } }
   /**
    * The member's AI. `now`: its entrance's own reading of the token as it is now (revoked, its run fenced or stopped, the
    * member removed → null; demoted → the member with the role they have now), asked after the door's last await and
@@ -157,7 +159,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
 
   /** What the caller came with is granted now (awaited: the one await before an operation runs); null: refused. */
   async function grantOf(caller: Caller): Promise<{ records: Grant | null } | null> {
-    if (caller.surface !== 'bridge') return { records: null }
+    if (!('plugin' in caller)) return { records: null }
     const records = await granted(caller.member, caller.plugin.id, caller.plugin.version)
     return records ? { records } : null
   }
@@ -179,7 +181,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
   }
 
   /** The records tools for this caller, with the way to ask the same grant again after an await (records-tools.ts). */
-  function recordsTools({ member: asked, who }: Extract<Caller, { surface: 'bridge' }>, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> & { runs: ToolsOf['runs'] | null } {
+  function recordsTools({ member: asked, who }: Extract<Caller, { plugin: unknown }>, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> & { runs: ToolsOf['runs'] | null } {
     return createRecordsTools(withLine, { asked, who, member, plugin, grantedAgain: () => granted(asked, plugin.id, plugin.version) })
   }
 
@@ -295,8 +297,8 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     // screen written for an app that sends the mark. Told apart: the screen knows whether it was pressed.
     if (caller.surface === 'bridge' && !caller.pressed && needsPress(op.kind) && (scope.records?.manifest.ui?.app ?? 1) >= PRESS_NEEDS_UI_APP) return notPressed()
     return run(op, parsed.data, {
-      // Only a plugin's screen holds a grant of records (the AI's are its operations' own sources).
-      ...(scope.records && caller.surface === 'bridge' ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null, approvals: null, runs: null }),
+      // Only a call for a plugin holds a grant of records (the AI's are its operations' own sources).
+      ...(scope.records && 'plugin' in caller ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null, approvals: null, runs: null }),
       works: worksTools(scope.member, scope.workSource),
       people: peopleTools(scope.member),
       // The member's own mail, for their AI only (a screen gets it when a plugin can declare it: design §4-1).
@@ -317,6 +319,13 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
      */
     phone(asked: Member, req: { op: string; args: unknown }) {
       return call({ surface: 'phone', member: asked, who: HUMAN }, req.op, req.args ?? {})
+    },
+    /**
+     * The mail service, for a record's document on the member's own draft (no route: composition.ts hands it over). The
+     * one operation is named here, so no caller chooses another; the plugin's grant is the one its screen gets.
+     */
+    outboundMail(asked: Member, req: { pluginId: string; version: string; args: { recordId: string; document: string } }) {
+      return call({ surface: 'outboundMail', member: asked, who: HUMAN, plugin: { id: req.pluginId, version: req.version } }, 'compute.document', req.args)
     },
     /**
      * The member's AI (its record token: routes/record-ai-auth.ts): `who` and `now` from the token, never the body. No

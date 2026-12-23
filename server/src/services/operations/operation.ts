@@ -33,7 +33,7 @@ import type { ApprovalStatusLine, ChangesAnswer, FilledDocument, LinkedHeading, 
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
  * which entrance a call came through is the door's, never the operation's (tests/unit/door-paths.test.ts).
  */
-export const SURFACES = ['bridge', 'phone', 'ai'] as const
+export const SURFACES = ['bridge', 'phone', 'ai', 'outboundMail'] as const
 export type Surface = typeof SURFACES[number]
 /**
  * The entrances where a call is a person's own press on ACB's own screen, with their session: the phone page. Not a
