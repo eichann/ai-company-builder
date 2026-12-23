@@ -194,7 +194,7 @@ function ChoosePlan({ pluginId, sheet, onView, askedLink }: {
       ) : (
         <div className="space-y-2">
           <p className="text-small text-muted-foreground">
-            {busy ? '表を確かめています。' : 'まだ写す表が決まっていません。AI に「この業務の表を用意して」と頼むか、会社の表のリンクを貼ってください。'}
+            {busy ? '表を確かめています。' : 'まだ写す表が決まっていません。会社の表のリンクを貼って、確かめてください。'}
           </p>
           <label htmlFor={inputId} className="text-small">表のリンク</label>
           <div className="flex gap-2">
