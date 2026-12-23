@@ -62,6 +62,8 @@ export interface SheetCopyRepository {
   destinationsOf(pluginId: string): SheetDestinationRow[]
   /** An approved destination holds this tab of the file now (any company's: a tab is one place; only yes or no is told). */
   tabHeld(spreadsheetId: string, tabId: number): boolean
+  /** Wanted copies (`pending`) written before `before` and never made (a stop cut them off), oldest first, at most `limit`. */
+  stalePending(before: string, limit: number): SheetCopyRow[]
   /**
    * The records of a destination whose values may be in its tab now: their latest copy that wrote or may have written
    * a row (applied, unchanged, checked, or any copy whose cells were about to leave) did not empty it (reason
@@ -80,6 +82,8 @@ export interface SheetCopyRepository {
   insertCopy(row: SheetCopyRow): boolean
   /** The open copy of a destination and record, or null. */
   openCopy(destinationId: string, recordId: string): SheetCopyRow | null
+  /** The record's newest copy in a destination (any state), or null. */
+  lastCopy(destinationId: string, recordId: string): SheetCopyRow | null
   /** Move a copy from one state to another (compare-and-set); false when it was not in `from` anymore. */
   moveCopy(id: string, from: SheetCopyState, to: Partial<Pick<SheetCopyRow, 'state' | 'reason' | 'recordVersion' | 'rowNumber' | 'written' | 'settledAt'>> & { state: SheetCopyState }): boolean
   /** A record's copies, newest first. */
