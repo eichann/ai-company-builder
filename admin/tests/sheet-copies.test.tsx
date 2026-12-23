@@ -1,0 +1,131 @@
+// 「表に写す」 of a business (owner decisions 2026-12-23): the AI hands the admin this page with a company spreadsheet's
+// link; the page checks who can open it at once (nothing written) and shows what ACB would add; one press of ［認める］
+// chooses it. Only a file the company alone opens (or with the groups shown) can be chosen; pasting a link by hand stays
+// as the way without such a page link; rows left behind are emptied with the pressing admin's own account behind a
+// confirmation; a business without a sheet shows nothing.
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { BusinessDetailPage } from '@/components/business/business-pages'
+import type { PluginListItem, PluginSheetsView, SheetDestinationView } from '@/lib/api'
+import { base, companyRoutes, renderInCompany } from './company-harness'
+import { ok, ownerCapabilities } from './fixtures'
+import type { Call } from './mock-api'
+
+const LINK = 'https://docs.google.com/spreadsheets/d/abc123/edit'
+const nav = vi.hoisted(() => ({ query: 'tab=settings' }))
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => '/companies/co_123/business/sales', useSearchParams: () => new URLSearchParams(nav.query) }))
+afterEach(() => { vi.restoreAllMocks(); nav.query = 'tab=settings' })
+
+const item: PluginListItem = {
+  id: 'sales',
+  versions: [{ id: 'sales', label: '法人営業', version: '1.0.0', kind: 'official', role: 'business', description: null, service: '', host: '', scopes: [], operationScopes: {}, types: ['deal'], operations: [], fingerprint: 'f', stopped: false, connector: null }],
+  install: { version: '1.0.0', enabled: true, keyId: null, mappingVersion: 0, connectionId: 'c', accountId: null, managedSince: null, updatedAt: '2026-12-11T00:00:00.000Z', updatedBy: 'u_owner', problem: null },
+}
+const place = (over: Partial<SheetDestinationView> = {}): SheetDestinationView => ({
+  id: 'd1', link: `${LINK}#gid=7`, approvedBy: 'u_owner', approvedAt: '2026-12-23T00:00:00.000Z', groups: [], endedAt: null, endReason: null, toEmpty: 0, notEmptied: 0, notEmptiedReason: null, ...over,
+})
+const view = (current: SheetDestinationView | null, left: SheetDestinationView[] = []): PluginSheetsView => ({
+  pluginId: 'sales', sheets: [{ name: 'forecast', label: '係数表', typeLabel: '案件', declared: true, headings: ['ACB の番号', '名前', '確度', '金額'], current, left }],
+})
+
+type Reply = { status?: number; body: unknown }
+function stub(sheets: PluginSheetsView, more: Record<string, Reply | ((call: Call) => Reply)> = {}) {
+  const all: Record<string, Reply | ((call: Call) => Reply)> = {
+    ...companyRoutes(ownerCapabilities),
+    [`GET ${base}/plugins`]: { body: ok({ plugins: [item] }) },
+    [`GET ${base}/plugins/sales`]: { body: ok({ plugin: item, mapping: null, mappingVersions: [], policies: [], labels: {}, mappingErrors: [], autoAcknowledgements: [], history: [], readScope: { departmentIds: [], userIds: [] } }) },
+    [`GET ${base}/plugins/sales/sheets`]: { body: ok(sheets) },
+    [`GET ${base}/outside-work-routes`]: { body: ok({ routes: [] }) },
+    ...more,
+  }
+  const calls: Call[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call: Call = { method: init?.method ?? 'GET', url: decodeURIComponent(String(input)), headers: {}, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined }
+    calls.push(call)
+    const route = all[`${call.method} ${call.url}`]
+    const reply = !route ? { status: 404, body: { error: `no fixture for ${call.method} ${call.url}` } } : typeof route === 'function' ? route(call) : route
+    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+  return calls
+}
+const posts = (calls: Call[], end: string) => calls.filter((c) => c.method === 'POST' && c.url.endsWith(end))
+const section = () => screen.findByRole('region', { name: '表に写す' })
+
+describe('表に写す', () => {
+  it('AI が渡したリンクは開いた時に確かめて案を出し、［認める］1回で決まる', async () => {
+    nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
+    const calls = stub(view(null), {
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [] }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { body: ok(view(place())) },
+    })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(await within(s).findByText('会社の人だけが開ける表です。')).toBeInTheDocument()
+    expect(posts(calls, '/check')[0].body).toEqual({ link: LINK })
+    expect(within(s).getByText('見出し：ACB の番号・名前・確度・金額')).toBeInTheDocument()
+    expect(posts(calls, '/approve')).toHaveLength(0)
+    await userEvent.click(within(s).getByRole('button', { name: '認める' }))
+    await waitFor(() => expect(posts(calls, '/approve')).toHaveLength(1))
+    expect(posts(calls, '/approve')[0].body).toEqual({ link: LINK, groups: [] })
+    expect(await within(s).findByRole('link', { name: '表を開く' })).toHaveAttribute('href', `${LINK}#gid=7`)
+  })
+
+  it('まだ選んでいないグループが開ける表は、そのグループを言い、認めるとそのグループを送る', async () => {
+    nav.query = `tab=settings&link=${encodeURIComponent(LINK)}`
+    const calls = stub(view(null), {
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'new-group', groups: ['sales@div.example'] }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { body: ok(view(place())) },
+    })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(await within(s).findByText(/グループ「sales@div\.example」の人が開ける表です/)).toBeInTheDocument()
+    await userEvent.click(within(s).getByRole('button', { name: '認める' }))
+    await waitFor(() => expect(posts(calls, '/approve')).toHaveLength(1))
+    expect(posts(calls, '/approve')[0].body).toEqual({ link: LINK, groups: ['sales@div.example'] })
+  })
+
+  it('リンクで誰でも開ける表・外の人が開ける表は、直し方を言い、認められない', async () => {
+    nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
+    stub(view(null), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'link', groups: [] }) } })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(await within(s).findByText(/リンクを知っている人なら誰でも開ける表です/)).toBeInTheDocument()
+    expect(within(s).queryByRole('button', { name: '認める' })).toBeNull()
+  })
+
+  it('ページのリンクが無いときは、表のリンクを貼って確かめられる', async () => {
+    const calls = stub(view(null), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [] }) } })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(posts(calls, '/check')).toHaveLength(0)
+    await userEvent.type(within(s).getByLabelText('表のリンク'), LINK)
+    await userEvent.click(within(s).getByRole('button', { name: '確かめる' }))
+    expect(await within(s).findByRole('button', { name: '認める' })).toBeInTheDocument()
+    expect(posts(calls, '/check')[0].body).toEqual({ link: LINK })
+  })
+
+  it('残った行は、確かめてから押した人のアカウントで空にし、残りの件数を言う', async () => {
+    const calls = stub(view(place({ toEmpty: 3, notEmptied: 3, notEmptiedReason: 'keeper-gone' })), {
+      [`POST ${base}/plugins/sales/sheet-places/d1/empty`]: { body: ok({ emptied: 3, left: 0, reason: null }) },
+    })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(await within(s).findByText(/3 件、まだ表に残っています。空にできていない理由：写し先を決めた人が、いまは管理者ではありません/)).toBeInTheDocument()
+    await userEvent.click(within(s).getByRole('button', { name: '残った内容を消す' }))
+    expect(posts(calls, '/empty')).toHaveLength(0)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText(/あなたの Google のアカウントで空にします/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: '残った内容を消す' }))
+    await waitFor(() => expect(posts(calls, '/empty')).toHaveLength(1))
+  })
+
+  it('表を使わない業務では、何も出さない', async () => {
+    stub({ pluginId: 'sales', sheets: [] })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    await screen.findByRole('tab', { name: '設定' }).catch(() => null)
+    await waitFor(() => expect(screen.queryByRole('region', { name: '表に写す' })).toBeNull())
+  })
+})

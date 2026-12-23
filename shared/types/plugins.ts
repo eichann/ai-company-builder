@@ -594,6 +594,8 @@ export interface PluginSheetsView {
     typeLabel: string
     /** The plugin declares it now (else only its places are shown: to stop and to empty, not to choose). */
     declared: boolean
+    /** The headings ACB's tab gets (the number, the name, then each field's label); [] when not declared. */
+    headings: string[]
     /** The approved destination, or null. */
     current: SheetDestinationView | null
     /** Ended destinations whose tab still holds rows to empty. */
