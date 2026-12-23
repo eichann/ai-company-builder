@@ -598,3 +598,18 @@ test('the consultation is over while a draft\'s confirm is open and the turn\'s 
   assert.equal(seen.state, 'ended')
   assert.equal((seen.events.at(-1) as { kind: string }).kind, 'run_done')
 })
+
+test('the AI asks a permission in the consultation while a draft\'s confirm is open: once the draft is sent, the run waits there, not 「操作しています」', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const owner = w.owners.at(-1)!
+  owner.status({ state: 'working' })
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  owner.status({ state: 'needs-you', kind: 'approve' })
+  w.mails.set(MAIL1, 'sent')
+  w.tick(10_000)
+  const seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'waiting')
+  assert.equal((seen.events.at(-1) as { text?: string }).text, RUN_WORDS.waitsInChat(owner.title))
+})

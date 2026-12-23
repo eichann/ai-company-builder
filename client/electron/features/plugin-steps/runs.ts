@@ -269,7 +269,11 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     run.endAfter = null
     if (after) end(run, after.kind, after.text)
     // The AI's turn goes on (it had not ended): the run is running again.
-    else if (run.state === 'waiting' && !run.wait && !run.chatWait) run.state = 'running'
+    else if (run.state === 'waiting' && !run.wait && !run.chatWait) {
+      run.state = 'running'
+      // The consultation said meanwhile that the AI waits on the person there (said once, on its change): now it counts.
+      if (run.said === 'needs-you') consultationSaid(run, 'needs-you')
+    }
   }
 
   /** Read the open confirm's mail again (at most every CONFIRM_RECHECK_MS unless forced; one read at a time). */
