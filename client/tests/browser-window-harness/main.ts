@@ -827,9 +827,9 @@ async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string
   out.fileField = field ? { role: field.role, name: field.name } : null
   const held: string[] = []
   const cut = new AbortController()
-  out.notStandIn = await win.browse.attach?.(field?.ref ?? -1, notStandIn, cut.signal, f => held.push(f))
+  out.notStandIn = await win.browse.attach?.(field?.ref ?? -1, notStandIn, cut.signal, f => { held.push(f); return () => { held.push(`undo ${f}`) } })
   out.afterRefused = await js(`zeros()`)
-  out.attached = await win.browse.attach?.(field?.ref ?? -1, standIn, cut.signal, f => held.push(f))
+  out.attached = await win.browse.attach?.(field?.ref ?? -1, standIn, cut.signal, f => { held.push(f); return () => { held.push(`undo ${f}`) } })
   out.held = held
   out.pageSees = await js(`zeros()`)
   out.applied = await js(`send('/attach/apply')`)

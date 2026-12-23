@@ -853,7 +853,7 @@ export function workMaterial(input: {
   rounds: number
   /** Its last answer was out of form: the app's fixed sentence asking it to answer again (`workRetrySentence`). */
   retry?: string | null
-  /** The work's files the person sends (their names, by number): listed with how to put one into a file field. */
+  /** The work's files the person sends, as the operator knows them (`attachOperatorLabel`: number, type, size; never a name). */
   files?: readonly string[]
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
@@ -895,7 +895,7 @@ export function workMaterial(input: {
     roundsLeft: input.rounds - input.round,
     ...(input.retry ? { retry: input.retry } : {}),
     ...(input.phase === 'work' && input.files && input.files.length > 0 ? {
-      files: { how: WORK_ATTACH_HOW, list: input.files.map((name, i) => ({ file: i + 1, name: o(name) })) },
+      files: { how: WORK_ATTACH_HOW, list: input.files.map((about, i) => ({ file: i + 1, about: o(about) })) },
     } : {}),
   }
 }
@@ -961,6 +961,7 @@ const WORK_ATTACH_REFUSED = {
   'too-many': '1回に添付できるのは8個までです。分けて頼んでください。',
   moved: '読んでいる間にファイルが変わりました。もう一度頼んでください。',
   offline: 'サーバーにつながらず、誰が見られるファイルかを確かめられませんでした。少し待ってから、もう一度頼んでください。',
+  'not-listed': '誰が見られるファイルかを確かめられませんでした（このフォルダを見られなくなったのかもしれません）。ユーザーに同期してもらってから、頼み直してください。',
 } as const
 
 export const BROWSER_WORK_WORDS = {
@@ -981,7 +982,7 @@ export const BROWSER_WORK_WORDS = {
   /** files given, but this app cannot send a file of the company folder here (no company folder open, an older wiring). */
   attachUnavailable: 'このアプリでは、いま会社のフォルダのファイルを添付できません。サイトには何も書いていません。files を外して頼むか、ユーザーにそう伝えてください。',
   /** One of `files` cannot go (its number, why): nothing opened, nothing written. */
-  attachRefused: (n: number, why: 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline') => `files の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
+  attachRefused: (n: number, why: keyof typeof WORK_ATTACH_REFUSED) => `files の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
   skill: 'その Skill は、いまブラウザ操作に使えません（承認されていない・直されて承認待ち・見つからないなど）。ユーザーに管理者へ確かめてもらってください。',
   /** The Skill's site is not one of the company's browser sites yet (trial 12/23: the Skill was put in before the site). */
   skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらい、そのあと「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',

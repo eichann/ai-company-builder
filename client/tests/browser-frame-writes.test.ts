@@ -564,6 +564,8 @@ interface WorkWorld {
   /** The files the request names (the page then shows a file field, ref 5), and main's run files for them. */
   files?: string[]
   attachments?: (companyId: string, companyRoot: string) => RunAttachments
+  /** The window's attach answers this (after telling the run, as when the page moved its fields meanwhile). */
+  attachFails?: 'moved' | 'failed'
 }
 
 const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
@@ -624,7 +626,13 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       return { outcome: 'ok' }
     },
     async settled() { w.calls.push('settled') },
-    async attach(ref, standIn, _signal, hold) { w.calls.push(`attach ${ref} ${standIn}`); hold('contract'); return { ok: true, field: 'contract' } },
+    async attach(ref, standIn, _signal, hold) {
+      w.calls.push(`attach ${ref} ${standIn}`)
+      const undo = hold('contract')
+      // As the window does: a file that did not stay in is let go again (browser-window.ts).
+      if (w.attachFails) { undo(); return { ok: false, why: w.attachFails } }
+      return { ok: true, field: 'contract' }
+    },
     ...(w.accounts ? {
       async accountMarker(meta: string) {
         w.calls.push(`account ${meta}`)
@@ -2400,7 +2408,7 @@ function runFiles(refuse: Record<string, AttachRefusal> = {}) {
       const file: AttachedFile = { name: p.split('/').pop()!, type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '2026-12-20T00:00:00.000Z' }
       return { ok: true, prepared: { file, standIn: `/stand-ins/${p.length}/添付.pdf` } satisfies PreparedAttach }
     },
-    keep(prepared, field) { kept.push(`${field}=${prepared.file.name}`) },
+    keep(prepared, field) { kept.push(`${field}=${prepared.file.name}`); return () => { kept.push(`undo ${field}`) } },
     approved: () => new Map(),
     async dispose() { disposed = true },
   })
@@ -2429,16 +2437,43 @@ test('the work offers its files by number; an attach puts only the stand-in into
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
   await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'] })
-  const material = w.materials[0] as { files?: { how: string; list: Array<{ file: number; name: unknown }> } }
+  const material = w.materials[0] as { files?: { how: string; list: Array<{ file: number; about: unknown }> } }
   assert.equal(material.files?.list.length, 1)
   assert.equal(material.files?.list[0].file, 1)
-  assert.match(JSON.stringify(material.files?.list[0].name), /契約書\.pdf/)
+  assert.match(JSON.stringify(material.files?.list[0].about), /ファイル1（\.pdf・1 バイト）/)
   assert.ok(w.calls.includes(`attach 5 /stand-ins/${'営業/契約書.pdf'.length}/添付.pdf`), w.calls.join('\n'))
   assert.deepEqual(files.kept, ['contract=契約書.pdf'])
   assert.equal(files.disposed(), true, 'the stand-ins go with the run')
   // The stored run log keeps only the read run's words (an attach is not one of them).
   const finish = w.calls.filter(c => c.startsWith('runFinish')).pop() ?? ''
   assert.equal(finish.includes('attach'), false)
+})
+
+test('the operator never learns a file\'s name or folder, not even from the request the consultation AI wrote: only its number, type and size (independent review)', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/春の提案書.pdf'], attachments: files.make,
+    answers: ['{"do":"attach","ref":5,"file":1}', DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: '営業/春の提案書.pdf を添付して、春の提案書.pdf として送る', said: ['春の提案書.pdf 以外は添付しない'], skill: 'coupons', files: ['営業/春の提案書.pdf'] })
+  assert.ok(w.materials.length > 0)
+  const told = JSON.stringify(w.materials)
+  assert.equal(told.includes('春の提案書'), false, told)
+  assert.equal(told.includes('営業/'), false, told)
+  assert.match(told, /ファイル1（\.pdf・1 バイト） を添付して、ファイル1（\.pdf・1 バイト） として送る/)
+})
+
+test('a file the window did not keep in its field is let go again, so no write is asked for it (independent review)', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/契約書.pdf'], attachments: files.make, attachFails: 'moved',
+    answers: ['{"do":"attach","ref":5,"file":1}', DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'] })
+  assert.ok(w.calls.some(c => c.startsWith('attach 5 ')), w.calls.join('\n'))
+  assert.deepEqual(files.kept, ['contract=契約書.pdf', 'undo contract'])
 })
 
 test('an attach is read only in the work, only with files, only into a file field, only a file the run has', () => {

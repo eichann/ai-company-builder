@@ -1359,7 +1359,9 @@ export function createBrowserWindowShell(options: {
           const no = (why: 'moved' | 'not-file' | 'failed') => ({ ok: false as const, why })
           if (!browseReady() || signal.aborted) return no('failed')
           const root = options.standInRoot?.()
-          if (!root || !(await isStandIn(standIn, root))) return no('failed')
+          // The checked file's real place is what goes in (a link swapped in after the check changes nothing).
+          const real = root ? await isStandIn(standIn, root) : null
+          if (!real) return no('failed')
           const at = readBrowserFileField(await inWorld(browseFileFieldScript(ref)))
           if (!at.ok) return at
           const doc = await pageDebugger.commandAnswer('DOM.getDocument', { depth: 0 }) as { root?: { nodeId?: unknown } } | null
@@ -1371,16 +1373,20 @@ export function createBrowserWindowShell(options: {
           if (typeof nodeId !== 'number') return no('moved')
           if (!browseReady() || signal.aborted) return no('failed')
           actedOnPage = true
-          hold(at.field)
-          if (!(await pageDebugger.command('DOM.setFileInputFiles', { files: [standIn], nodeId }))) return no('failed')
-          const size = (await fs.promises.stat(standIn).catch(() => null))?.size
-          if (size === undefined || (await inWorld(browseFileHeldScript(ref, path.basename(standIn), size))) !== true) {
+          const undo = hold(at.field)
+          if (!(await pageDebugger.command('DOM.setFileInputFiles', { files: [real], nodeId }))) { undo(); return no('failed') }
+          const size = (await fs.promises.stat(real).catch(() => null))?.size
+          if (size === undefined || (await inWorld(browseFileHeldScript(ref, path.basename(real), size))) !== true) {
             // Not where it was meant to go (the page moved its fields meanwhile): taken out again, never left in another field.
             await pageDebugger.command('DOM.setFileInputFiles', { files: [], nodeId })
+            undo()
             return no('moved')
           }
           await settle(signal, false)
-          return browseReady() ? { ok: true as const, field: at.field } : no('failed')
+          if (browseReady()) return { ok: true as const, field: at.field }
+          await pageDebugger.command('DOM.setFileInputFiles', { files: [], nodeId })
+          undo()
+          return no('failed')
         },
         // After a write run's held writes were answered (the page goes on with the site's answer): the same settle.
         async settled(signal) {

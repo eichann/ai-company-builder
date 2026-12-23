@@ -44,6 +44,7 @@ import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, ty
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { PreparedAttach, RunAttachments } from './attach-files'
+import { attachOperatorLabel, withFileLabels } from '../../../shared/browser-attach'
 import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import type { PressCardItem } from '../../../shared/browser-frame-writes'
@@ -407,8 +408,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     frames: () => WorkFrame[] | null
     writes: () => WorkWriteSeen[]
     locked: () => boolean
-    /** The work's files by number (their names for the operator) and how one goes into a file field; absent: none. */
-    attach?: { names: readonly string[]; put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }> }
+    /** The work's files by number (`attachOperatorLabel`: never a name) and how one goes into a file field; absent: none. */
+    attach?: { labels: readonly string[]; put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }> }
     /** How many held writes are being sent now (0 in the preview). */
     sending?: () => number
     /**
@@ -478,7 +479,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         material: workMaterial({
           phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan, frames: o.frames(), page,
           history: toolsetHistory(o.toolset, history),
-          writes: o.writes(), notes, round, rounds: o.budget.steps, retry, ...(o.attach ? { files: o.attach.names } : {}),
+          writes: o.writes(), notes, round, rounds: o.budget.steps, retry, ...(o.attach ? { files: o.attach.labels } : {}),
         }),
         image,
       })
@@ -486,7 +487,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
       if (!step.ok) return { kind: 'end', reason: 'operator-failed', end: stopped('operator') }
       const read = readToolsetAnswer(o.toolset, step.text, { page, history, host: o.host })
-      const parsed = 'problem' in read ? read : parseWorkAnswer(read.text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.names.length ?? 0 })
+      const parsed = 'problem' in read ? read : parseWorkAnswer(read.text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0 })
       if ('problem' in parsed) {
         // Out of form: asked again once (the next of the run's steps, the same page, the rule it broke in fixed words);
         // a second slip in a row ends the run, the card's trail naming the rule.
@@ -734,6 +735,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           prepared.push(p.prepared)
         }
       }
+      // What the operator is told never names a file the person sends, only its label (independent review of #1617).
+      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file) }))
+      const operatorTask = labelled.length > 0 ? withFileLabels(input.task, labelled) : input.task
       // This member's own leftover ends on this company (a lost `end` / `finish`) go first, so the lock they hold is let go.
       await deps.pendingEnds?.flush(userId, companyId)
       // When the frames run was asked for: the card waits no longer than the server keeps a waiting run (counted from then).
@@ -827,7 +831,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (earlier) return stoppedBefore(earlier)
       }
       if (decision) decision.used = true
-      const person: WorkPerson = { said: input.said ?? [], values: input.values ?? [], ...(decided ? { decided: [decided] } : {}) }
+      const person: WorkPerson = { said: (input.said ?? []).map(t => (labelled.length > 0 ? withFileLabels(t, labelled) : t)), values: input.values ?? [], ...(decided ? { decided: [decided] } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -843,7 +847,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
-          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: null, items: input.items, steps,
+          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: input.items, steps,
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
         })
@@ -1104,7 +1108,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       const worked = await runOperator({
         trial,
-        phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
+        phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
@@ -1227,7 +1231,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
    */
   function attachOf(win: BrowserBrowseSurface, files: RunAttachments, list: readonly PreparedAttach[]): NonNullable<Parameters<typeof operate>[0]['attach']> {
     return {
-      names: list.map(p => p.file.name),
+      labels: list.map((p, i) => attachOperatorLabel(i + 1, p.file)),
       async put(ref, n, signal) {
         const p = list[n - 1]
         if (!p || !win.attach) return { ok: false, why: 'failed' }

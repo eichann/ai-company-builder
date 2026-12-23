@@ -348,10 +348,11 @@ export interface BrowserBrowseSurface {
    * A write run's file into the file field `ref` (design 「ブラウザの添付」 12-23): only a stand-in the app made (a file of
    * zeros inside the app's own folder for them, `standIn`), only into a file field still as the snapshot showed it, with a
    * name. `hold(field)` is told the field's name right before the file goes in (the run then knows which file that field
-   * carries, also for a page that sends it at once). `moved`: not the field the snapshot showed; `not-file`: no file field
+   * carries, also for a page that sends it at once); it answers how to undo that, called when the file did not stay in (the
+   * field then carries what it carried before, so no write asks for a file the operator was told is not attached). `moved`: not the field the snapshot showed; `not-file`: no file field
    * with a name; `failed`: not done. Optional: a surface without it attaches nothing.
    */
-  attach?(ref: number, standIn: string, signal: AbortSignal, hold: (field: string) => void): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
+  attach?(ref: number, standIn: string, signal: AbortSignal, hold: (field: string) => () => void): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
   /** The page settles again (the same rule as after an action: a moment, then until it stops loading, ≤ `settleMs`). */
   settled?(signal: AbortSignal): Promise<void>
   /**

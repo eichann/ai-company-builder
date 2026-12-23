@@ -17,14 +17,14 @@ import { notDownloadedFolderFor } from '../../sync/not-downloaded'
 import { withVerifiedFile } from '../../verified-files'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
-export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline'
+export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed'
 
 /**
  * The private folders this member reads, with how many people can read each (owners and admins included; the server's
  * `/me/private-folders`). Null: it could not be asked (offline) — a file is then not sent, since the card could not say
  * truly who may read it.
  */
-export type PrivateReaders = () => Promise<ReadonlyArray<{ path: string; viewerCount: number }> | null>
+export type PrivateReaders = () => Promise<ReadonlyArray<{ path: string; viewerCount: unknown }> | null>
 
 /** The stand-in's own name (Codex review of the Drive design, point 1): never the file's name, only its extension. */
 export function standInName(name: string): string {
@@ -35,21 +35,22 @@ export function standInName(name: string): string {
 /**
  * Whether `file` is a stand-in this app made (the window puts nothing else into a page): a regular file, not a link,
  * inside `root` (main's own folder for them), named as stand-ins are, at most one file's limit, holding only zeros.
+ * Answers its real place (what the window puts into the page), or null.
  */
-export async function isStandIn(file: string, root: string): Promise<boolean> {
+export async function isStandIn(file: string, root: string): Promise<string | null> {
   try {
-    if ((await fs.promises.lstat(file)).isSymbolicLink()) return false
+    if ((await fs.promises.lstat(file)).isSymbolicLink()) return null
     const realRoot = await fs.promises.realpath(root)
     const real = await fs.promises.realpath(file)
     const rel = path.relative(realRoot, real)
-    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return false
-    if (!/^添付(\.[a-z0-9]{1,10})?$/.test(path.basename(real))) return false
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null
+    if (!/^添付(\.[a-z0-9]{1,10})?$/.test(path.basename(real))) return null
     const st = await fs.promises.lstat(real)
-    if (!st.isFile() || st.size > BROWSER_ATTACH_LIMITS.fileBytes) return false
+    if (!st.isFile() || st.size > BROWSER_ATTACH_LIMITS.fileBytes) return null
     const bytes = await fs.promises.readFile(real)
-    return bytes.length === st.size && bytes.every(b => b === 0)
+    return bytes.length === st.size && bytes.every(b => b === 0) ? real : null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -59,8 +60,11 @@ export interface PreparedAttach { file: AttachedFile; standIn: string }
 export interface RunAttachments {
   /** Reads `companyPath` (a company path, `/`-separated) once and makes its stand-in; counts toward the run's limit. */
   prepare(companyPath: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }>
-  /** The window put `prepared`'s stand-in into the field `field`: that field now carries this file (an earlier one is let go). */
-  keep(prepared: PreparedAttach, field: string): void
+  /**
+   * The window puts `prepared`'s stand-in into the field `field`: that field now carries this file (an earlier one is let
+   * go). Answers how to undo it (the field carries what it did before) when the file did not stay in.
+   */
+  keep(prepared: PreparedAttach, field: string): () => void
   /** The file each field carries now. */
   approved(): ReadonlyMap<string, AttachedFile>
   /** Removes every stand-in (the run ended). The copies go with this object. */
@@ -75,7 +79,8 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
 
   async function read(companyPath: string): Promise<AttachedFile | AttachRefusal> {
     const rel = normalizeRepoPath(companyPath)
-    if (rel === null || rel === '' || rel.split('/').some(seg => lookalikeKey(seg) === '.git')) return 'place'
+    // Not inside `.git`, nor in the backup history (`.backups/` may hold copies of private folders' files).
+    if (rel === null || rel === '' || rel.split('/').some(seg => lookalikeKey(seg) === '.git' || lookalikeKey(seg) === '.backups')) return 'place'
     const target = path.join(deps.companyRoot, ...rel.split('/'))
     if (notDownloadedFolderFor(target) !== null) return 'not-downloaded'
     try {
@@ -97,18 +102,36 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
   }
 
   /** The private folders, asked once per run (the first file that needs them). */
-  let privates: ReadonlyArray<{ path: string; viewerCount: number }> | null | undefined
-  /** How many may read a file of `folder` (the deepest private folder holding it), undefined: the whole company; null: not known. */
-  async function readersOf(folder: string): Promise<number | undefined | null> {
+  let privates: ReadonlyArray<{ path: string; viewerCount: unknown }> | null | undefined
+  /**
+   * How many may read a file of `folder` (the deepest private folder holding it; 'some' when the server did not say a
+   * count), undefined: the whole company; null: the server could not be asked; 'not-listed': the file sits in a private
+   * folder's own copy on this PC that the server does not list for this member (taken away; removed at the next sync).
+   */
+  async function readersOf(folder: string): Promise<number | 'some' | undefined | null | 'not-listed'> {
     privates ??= await deps.readers().catch(() => null)
     if (privates === null) return null
     const key = pathKey(folder)
-    let best: { path: string; viewerCount: number } | undefined
+    let best: { path: string; viewerCount: unknown } | undefined
     for (const p of privates) {
       const k = pathKey(p.path)
       if ((key === k || key.startsWith(`${k}/`)) && (!best || k.length > pathKey(best.path).length)) best = p
     }
-    return best?.viewerCount
+    const clone = deepestOwnCopy(folder)
+    if (clone !== null && !privates.some(p => pathKey(p.path) === pathKey(clone))) return 'not-listed'
+    if (!best) return undefined
+    return typeof best.viewerCount === 'number' && Number.isSafeInteger(best.viewerCount) && best.viewerCount > 0 ? best.viewerCount : 'some'
+  }
+
+  /** The deepest folder on the way to `folder` (itself included) that is a private folder's own copy (has its own `.git`). */
+  function deepestOwnCopy(folder: string): string | null {
+    if (folder === '') return null
+    const segs = folder.split('/')
+    for (let i = segs.length; i > 0; i--) {
+      const at = segs.slice(0, i).join('/')
+      if (fs.existsSync(path.join(deps.companyRoot, ...segs.slice(0, i), '.git'))) return at
+    }
+    return null
   }
 
   async function prepareNow(companyPath: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
@@ -117,6 +140,7 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
     if (typeof read1 === 'string') return { ok: false, why: read1 }
     const readers = await readersOf(read1.folder)
     if (readers === null) return { ok: false, why: 'offline' }
+    if (readers === 'not-listed') return { ok: false, why: 'not-listed' }
     const file: AttachedFile = readers === undefined ? read1 : { ...read1, readers }
     prepared++
     dir ??= await fs.promises.mkdtemp(path.join(deps.tempRoot, 'attach-'))
@@ -136,7 +160,15 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
       line = turn.catch(() => undefined)
       return turn
     },
-    keep(p, field) { fields.set(field, p.file) },
+    keep(p, field) {
+      const before = fields.get(field)
+      fields.set(field, p.file)
+      return () => {
+        if (fields.get(field) !== p.file) return
+        if (before) fields.set(field, before)
+        else fields.delete(field)
+      }
+    },
     approved: () => fields,
     async dispose() {
       await line
