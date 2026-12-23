@@ -10,7 +10,9 @@ export const BROWSER_SKILL_APPROVAL_MODES: readonly BrowserSkillApprovalMode[] =
  * - `waiting`: this declaration has no approval (new, changed by someone other than an owner / admin, or approved earlier
  *   in another version);
  * - `approved` / `pre_approved`: approved for this declaration (each run's card / no card);
- * - `text_changed`: approved, but the Skill's other files changed since — the next run shows the card once;
+ * - `text_changed`: approved, but the Skill's other files changed since the approval — owners / admins are told and see it
+ *   until they approve again; runs go on as approved (the card for the text alone only when somebody else changed it on a
+ *   Skill that leaves values open, once per member: owner decision 2026-12-23);
  * - `revoked`: an owner / admin took the approval back;
  * - `invalid`: the declaration cannot be used (its problem says why) — it cannot be approved.
  */
@@ -75,4 +77,29 @@ export interface BrowserSkillApproveBody {
 /** POST /browser-skill-approvals/revoke */
 export interface BrowserSkillRevokeBody {
   skill: string
+}
+
+/** One step file (`SKILL.md`, `site-notes.md`) as the admin page shows it: its text, or null when too large to show whole. */
+export interface BrowserSkillStepFileView {
+  name: string
+  text: string | null
+}
+
+/**
+ * GET /browser-skill-approvals?steps=<skill path> (owner/admin): a Skill's steps now, who changed them when, and the steps
+ * the approval in force saw.
+ */
+export interface BrowserSkillStepsView {
+  skill: string
+  /** The folder version read now. */
+  files: string
+  /** The step files now (null: they could not be read). */
+  now: BrowserSkillStepFileView[] | null
+  /** Who landed this version (null: not known — a version from before this was kept). `name` null: no longer a member. */
+  editedBy: { name: string | null; wasAdmin: boolean } | null
+  editedAt: string | null
+  /** The folder moved since the approval in force. */
+  textChanged: boolean
+  /** The approval in force for this declaration (null: none); its `steps` null when not kept (approved before they were). */
+  atApproval: { steps: BrowserSkillStepFileView[] | null; approvedAt: string; approvedByName: string | null } | null
 }
