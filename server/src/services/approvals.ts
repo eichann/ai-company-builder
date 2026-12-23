@@ -34,6 +34,7 @@
 import {
   APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
   type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
+  isDraftReason,
 } from '../../shared/core/approvals'
 import { MEETING_TYPE } from '../../shared/core/minutes'
 import { parseYen, yenText } from '../../shared/core/money'
@@ -79,6 +80,8 @@ import { approvalGlance, isLinkChange, isStateChange } from '../../shared/core/a
 import { RECORD_TITLE_CHANGE } from '../../shared/core/record-ledger'
 
 const TYPE = 'approval'
+/** 「決めたこと」's reason when the approver left the request's draft as it was and the record is read by fewer people. */
+const DRAFT_REASON_KEPT_ON_CARD = 'お願いに書かれた理由のまま承認しました。その理由は、承認のお願いに残っています。'
 export const APPROVAL_NOT_FOUND = { error: '承認のお願いが見つかりません', code: 'APPROVAL_NOT_FOUND' }
 /** Refusing an approver who cannot see the record — never naming the place (like ASSIGNEE_CANNOT_READ). */
 /** Approving a request about a record the approver no longer reads (its values are not shown to them). */
@@ -514,6 +517,10 @@ export function createApprovalService(deps: ApprovalDeps) {
     return { contentHidden: true, ...(there ? {} : { recordGone: true as const }) }
   }
 
+  /** The decider's reason on the card: their own words always; the request's draft left as it was, by the draft's rule. */
+  const decidersNote = (note: string, a: Loaded, shows: boolean): string | null =>
+    (!note || (!shows && isDraftReason(note, a.fields.reason)) ? null : note)
+
   async function view(viewer: Member, a: Loaded): Promise<ApprovalView | null> {
     const handle = companyData.forCompany(viewer.companyId)
     const any = payloadOf(viewer.companyId, a.row.id)
@@ -583,7 +590,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
       viewerMayApprove: pending && qualifies(viewer, a), viewerIsRequester: a.requestedBy === viewer.userId,
       outcome: pending || !last || last.version === 1 ? null : {
-        at: last.at, by: last.actorId, onBehalfOf: last.onBehalfOf ?? null, note: last.note || null, resultOperationId: str(a.fields.result_operation_id),
+        at: last.at, by: last.actorId, onBehalfOf: last.onBehalfOf ?? null, note: decidersNote(last.note, a, shows), resultOperationId: str(a.fields.result_operation_id),
       },
     }
   }
@@ -624,7 +631,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       approver: str(a.fields.assignee), ...ruleView(viewer.companyId, a),
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
       viewerMayApprove: pending && qualifies(viewer, a), viewerIsRequester: a.requestedBy === viewer.userId,
-      outcome: pending || !last || last.version === 1 ? null : { at: last.at, by: last.actorId, onBehalfOf: last.onBehalfOf ?? null, note: last.note || null, resultOperationId: null },
+      outcome: pending || !last || last.version === 1 ? null : { at: last.at, by: last.actorId, onBehalfOf: last.onBehalfOf ?? null, note: decidersNote(last.note, a, reads), resultOperationId: null },
       // The rules' own words only while the viewer reads the record (they speak of its values), and only of the rules as
       // written when the OK was asked.
       okRequest: { says: glance?.reasons ?? [] },
@@ -1635,13 +1642,18 @@ export function createApprovalService(deps: ApprovalDeps) {
     if (!dept) return
     const aboutRow = a.about ? handle.records.byIds([a.about])[0] : undefined
     const isBundle = !!aboutRow && implementsInterface(currentTypes(handle.records).get(aboutRow.type)?.definition, 'bundle')
+    // The decision is read by the department and searched by its words: the draft left as it was is copied there only
+    // while the record is not read by fewer than the department (or the request is about none). Their own words always.
+    const narrower = a.about !== null && (!aboutRow || aboutRow.personalOwner !== null || aboutRow.members !== null || aboutRow.typeAudience !== null
+      || aboutRow.scopeId !== null || !isSameOrAncestorPath((aboutRow.path ?? aboutRow.folder ?? '').normalize('NFC'), dept.folder.normalize('NFC')))
+    const said = narrower && isDraftReason(reason, a.fields.reason) ? DRAFT_REASON_KEPT_ON_CARD : reason
     const body = (why: string) => ({
       folder: dept.folder, title: `${a.row.title}を承認`.slice(0, 120), why, source: `承認のお願い（${a.row.id}）`.slice(0, 300),
       links: { approval: a.row.id, ...(isBundle && aboutRow ? { bundle: aboutRow.id } : {}), ...(a.meeting ? { meeting: a.meeting } : {}) },
       important: true, key: `${a.row.id}:decision`,
     })
     try {
-      const r = await deps.decisions.record(approver, { kind: 'human' }, body(reason.replace(/\s+/g, ' ').slice(0, 1000)))
+      const r = await deps.decisions.record(approver, { kind: 'human' }, body(said.replace(/\s+/g, ' ').slice(0, 1000)))
       if (!r.ok) logError('approvals', 'The decision of an approval was not recorded', undefined, { company: logId(approver.companyId), code: logCode(String(r.body.code ?? r.kind)) })
     } catch (err) {
       logError('approvals', 'The decision of an approval was not recorded', err, { company: logId(approver.companyId) })

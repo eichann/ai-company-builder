@@ -7,6 +7,8 @@
  * record's alone. One list, one decision: summaries, 経緯, a replayed version and query predicates all ask it.
  * Dedup keys stay internal: `source_key` is never answered (the slot reads it from storage).
  */
+import { isDraftReason } from '../../shared/core/approvals'
+import type { LedgerDecision } from '../../shared/core/record-ledger'
 import type { RecordRepository } from '../ports/records'
 import { linkAllowed, type RecordReader } from './record-access'
 import { currentTypes } from './record-index'
@@ -24,6 +26,11 @@ type SourceRule =
   | { from: 'record' }
   /** Never answered: a key kept for the server's own look-ups. */
   | { from: 'internal' }
+  /**
+   * An approval request's draft reason: shown while the reader reads the record the request is about — the one its
+   * fixed content names, never its links (they hold it only when it is a まとまり, and can change). About none: shown.
+   */
+  | { from: 'request' }
 
 /**
  * By field name. The server writes these values (a meeting's quote into `basis`, the earlier candidate into
@@ -40,6 +47,15 @@ export const SOURCE_RULES: Readonly<Record<string, SourceRule>> = {
 /** The core types' source fields (always, whatever their stored definition says). */
 const CORE_SOURCE_FIELDS: Readonly<Record<string, readonly string[]>> = { task: ['basis', 'similar_to'], decision: ['source_key'] }
 
+/**
+ * By type, for a name too ordinary to follow the field: only that type's field is a source's; another type's of the
+ * same name is an ordinary one.
+ */
+const TYPE_RULES: Readonly<Record<string, Readonly<Record<string, SourceRule>>>> = { approval: { reason: { from: 'request' } } }
+
+/** The types whose field `name` holds a source's value by `TYPE_RULES`: never compared by a query (`records.ts`). */
+export const sourceFieldTypes = (name: string): string[] => Object.keys(TYPE_RULES).filter(t => Object.hasOwn(TYPE_RULES[t], name))
+
 /** Every field name that may hold a source's value (a query naming one on a type that has it is refused). */
 export const SOURCE_FIELD_NAMES: ReadonlySet<string> = new Set(Object.keys(SOURCE_RULES))
 
@@ -50,7 +66,7 @@ export const SOURCE_FIELD_NAMES: ReadonlySet<string> = new Set(Object.keys(SOURC
 export function sourceFieldsOf(records: RecordRepository, type: string): readonly string[] {
   const def = currentTypes(records).get(type)?.definition
   const declared = Object.keys(SOURCE_RULES).filter(name => def?.fields[name]?.source === 'server')
-  return [...new Set([...(CORE_SOURCE_FIELDS[type] ?? []), ...declared])]
+  return [...new Set([...(CORE_SOURCE_FIELDS[type] ?? []), ...Object.keys(TYPE_RULES[type] ?? {}), ...declared])]
 }
 
 type Row = { id: string; type: string; scopeId: string | null }
@@ -60,8 +76,11 @@ export interface SourceFieldsView {
   shows(row: Row, field: string, value: unknown): boolean
   /** `fields` without the source values this reader may not see now. */
   project<T>(row: Row, fields: Record<string, T>): Record<string, T>
-  /** A ledger entry without the changes of a source field this reader may not see (both values shown, or the line out). */
-  entry<E extends { changes: Array<{ field: string; before: unknown; after: unknown }> }>(row: Row, entry: E): E
+  /**
+   * A ledger entry without the changes of a source field this reader may not see (both values shown, or the line out),
+   * and without a decider's reason that is only the request's draft left as it was (`isDraftReason`).
+   */
+  entry<E extends { changes: Array<{ field: string; before: unknown; after: unknown }>; note?: string; decision?: LedgerDecision | null }>(row: Row, entry: E): E
 }
 
 /**
@@ -103,11 +122,25 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     const t = target(id)
     return t !== null && linkAllowed(row, t)
   }
+  const about = new Map<string, string | null | undefined>()
+  const showsRequest = (id: string): boolean => {
+    if (!about.has(id)) about.set(id, records.requestTargets([id]).get(id))
+    const of = about.get(id)
+    return of === null || (of !== undefined && target(of) !== null)
+  }
+  /** The request's draft when this reader may not see it; else null. */
+  const hiddenDraft = (row: Row): unknown => {
+    if (!TYPE_RULES[row.type]?.reason) return null
+    let draft: unknown = null
+    try { draft = (JSON.parse(records.states([row.id])[0]?.fields ?? '{}') as Record<string, unknown>).reason } catch { return null }
+    return shows(row, 'reason', draft) ? null : draft
+  }
   const shows = (row: Row, field: string, value: unknown): boolean => {
-    const rule = rulesOf(row.type).includes(field) ? SOURCE_RULES[field] : undefined
+    const rule = rulesOf(row.type).includes(field) ? TYPE_RULES[row.type]?.[field] ?? SOURCE_RULES[field] : undefined
     if (!rule) return true
     if (value === null || value === undefined || value === '') return true
     if (reader === null || rule.from === 'internal') return false
+    if (rule.from === 'request') return showsRequest(row.id)
     if (rule.from === 'record') return typeof value === 'string' && reaches(row, value)
     const source = linkedAtCreate(row, rule.link)
     return source !== null && reaches(row, source)
@@ -116,7 +149,14 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     shows,
     entry(row, e) {
       const changes = e.changes.filter(c => shows(row, c.field, c.before) && shows(row, c.field, c.after))
-      return changes.length === e.changes.length ? e : { ...e, changes }
+      const seen = changes.length === e.changes.length ? e : { ...e, changes }
+      const draft = hiddenDraft(row)
+      if (draft === null) return seen
+      const note = isDraftReason(e.note, draft)
+      const reason = isDraftReason(e.decision?.reason, draft)
+      return note || reason
+        ? { ...seen, ...(note ? { note: '' } : {}), ...(reason && e.decision ? { decision: { ...e.decision, reason: '' } } : {}) }
+        : seen
     },
     project(row, fields) {
       const names = rulesOf(row.type)

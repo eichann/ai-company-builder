@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RecordRepository } from '../../src/ports/records'
 import type { RecordReader } from '../../src/services/record-access'
+import { isDraftReason } from '../../../shared/core/approvals'
 import { sourceFieldsView } from '../../src/services/source-fields'
 
 const field = (source: 'server' | 'person') => ({ label: 'x', kind: 'text', source })
@@ -69,5 +70,38 @@ describe('the quote is bound to the meeting it came from (authorization review f
   it('a file record (its links are its text, replaced with no entry): never shown', () => {
     const file = repo(types, [], 'meeting-1', 'docs/visit.md')
     expect(sourceFieldsView(file, reads(['meeting-1'])).shows(visit, 'basis', '文')).toBe(false)
+  })
+})
+
+describe('an approval request\'s draft reason: by the record its fixed content names', () => {
+  const DRAFT = '相談で決まったため'
+  const request = { id: 'ask-1', type: 'approval', scopeId: null }
+  const world = (target: string | null | undefined): RecordRepository => ({
+    ...repo({ approval: { reason: field('server') }, close: { reason: field('server') } }),
+    states: () => [{ recordId: 'ask-1', fields: JSON.stringify({ reason: DRAFT }) }],
+    requestTargets: () => new Map(target === undefined ? [] : [['ask-1', target]]),
+  }) as unknown as RecordRepository
+  const decided = (reason: string) => ({ note: reason, decision: { reason, materials: [], precedents: [], supersedes: null } as never, changes: [{ field: 'state', before: 'pending', after: 'sent_back' }] })
+
+  it('shown to who reads that record, to everyone when it is about none, and to nobody when its content is gone', () => {
+    const shows = (target: string | null | undefined, ids: string[]) => sourceFieldsView(world(target), reads(ids)).shows(request, 'reason', DRAFT)
+    expect(shows('meeting-1', ['meeting-1'])).toBe(true)
+    expect(shows('meeting-1', ['meeting-2'])).toBe(false)
+    expect(shows(null, [])).toBe(true)
+    expect(shows(undefined, ['meeting-1'])).toBe(false)
+  })
+
+  it('a decider\'s reason that is the draft left as it was follows it (spacing aside); their own words always stay', () => {
+    const blind = sourceFieldsView(world('meeting-1'), reads([]))
+    expect(blind.entry(request, decided(` ${DRAFT}\n`))).toMatchObject({ note: '', decision: { reason: '' }, changes: [{ field: 'state' }] })
+    const own = decided(`${DRAFT}。金額も妥当`)
+    expect(blind.entry(request, own)).toBe(own)
+    const same = decided(DRAFT)
+    expect(sourceFieldsView(world('meeting-1'), reads(['meeting-1'])).entry(request, same)).toBe(same)
+    expect(isDraftReason('', '')).toBe(false)
+  })
+
+  it('another type\'s field of the same name is an ordinary one', () => {
+    expect(sourceFieldsView(world('meeting-1'), reads([])).shows({ id: 'c-1', type: 'close', scopeId: null }, 'reason', '自分で書いた')).toBe(true)
   })
 })

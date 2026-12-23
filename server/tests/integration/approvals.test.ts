@@ -640,14 +640,22 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       for (const r of [...lists, ...cards]) expect(r.status).toBe(200)
       const others = [
         await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${id}` }),
+        await call({ token, method: 'GET', path: `/api/records-ai/item/${id}` }),
+        await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${id}/history` }),
+        await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${id}/versions/1` }),
+        await call({ user, method: 'POST', path: `/api/companies/${CO}/records/query`, body: { type: 'approval' } }),
+        await call({ token, method: 'POST', path: '/api/records-ai/query', body: { type: 'approval' } }),
         await call({ token, method: 'GET', path: `/api/records-ai/item/${id}/history` }),
         await call({ user, method: 'GET', path: `/api/companies/${CO}/approval-batches` }),
       ]
       const lines = lists.flatMap(r => r.body.data.approvals as Json[]).filter(x => x.id === id)
-      return { card: cards[0].body.data.approval as Json, lines, text: JSON.stringify([lines, cards, others]) }
+      for (const [i, r] of others.entries()) expect(r.status, `road ${i} for ${user}: ${JSON.stringify(r.body)}`).toBe(200)
+      return { card: cards[0].body.data.approval as Json, lines, others: others.map(r => JSON.stringify(r.body)), text: JSON.stringify([lines, cards, others]) }
     }
     const seesAll = async (user: string, id: string) => {
-      const { card, lines } = await roads(user, id)
+      const { card, lines, others } = await roads(user, id)
+      // Every road that carries the request's own fields still tells who reads the record (the last is the batch cards).
+      expect(others.slice(0, -1).filter(t => !t.includes(DRAFT)).length, user).toBe(0)
       expect([card.create?.title, card.basis.quote, card.proposedReason, card.contentHidden], user).toEqual([TITLE, QUOTE, DRAFT, undefined])
       expect(lines.length, user).toBeGreaterThan(0)
       for (const l of lines) expect(l.summary, user).toContain(TITLE)
@@ -659,7 +667,7 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       // Still in their list — it can be sent back — with what kind of request it is, and no more.
       expect(lines.length, user).toBeGreaterThan(0)
       for (const l of lines) expect(l, user).toMatchObject({ operationLabel: '商談の記録を残す', recordTitle: null, summary: '商談の記録を残す：' })
-      for (const words of [TITLE, QUOTE]) expect(text, user).not.toContain(words)
+      for (const words of [TITLE, QUOTE, DRAFT]) expect(text, user).not.toContain(words)
     }
 
     const narrowed: Array<{ name: string; blind: string[]; sees: string[]; narrow: (deal: string) => void }> = [
@@ -692,9 +700,16 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
           const refused = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
           expect(refused).toMatchObject({ status: 403, body: { code: 'TARGET_UNREADABLE' } })
           expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
-          const back = await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '中身を確かめられません' })
+          // Sent back from a card opened before, the draft left as it was: not told as the decider's own words here either.
+          const back = await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: DRAFT })
           expect(back.status).toBe(200)
-          expect(JSON.stringify(back.body)).not.toContain(TITLE)
+          for (const words of [TITLE, DRAFT]) expect(JSON.stringify(back.body)).not.toContain(words)
+          const entries = async (user: string) => (await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${approval.id}/history` })).body.data.entries as Json[]
+          for (const u of c.blind) {
+            expect((await entries(u)).find(e => e.action === 'send_back'), u).toMatchObject({ note: '' })
+            expect(JSON.stringify(await entries(u)), u).not.toContain(DRAFT)
+          }
+          for (const u of c.sees) expect((await entries(u)).find(e => e.action === 'send_back'), u).toMatchObject({ note: DRAFT })
         } finally {
           db.prepare('UPDATE records SET folder = ?, personal_owner = ? WHERE company_id = ? AND id = ?').run(was.folder, was.personal_owner, CO, deal)
           db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ?').run(CO, deal)
@@ -702,6 +717,39 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
         }
       })
     }
+
+    it('a reason is never searched among requests: asked of them, refused; asked of every type, they are left out', async () => {
+      const { approval } = await ask('1000000002')
+      const query = (body: Json) => call({ user: 'ap-boss', method: 'POST', path: `/api/companies/${CO}/records/query`, body })
+      try {
+        expect((await query({ type: 'approval', fields: { reason: DRAFT } })).status).toBe(400)
+        const all = await query({ fields: { reason: DRAFT } })
+        expect(all.status).toBe(200)
+        expect(all.body.data.records.map((x: Json) => x.id)).not.toContain(approval.id)
+      } finally {
+        await person('ap-member', 'POST', `/${approval.id}/withdraw`)
+      }
+    })
+
+    it('the decision an approval leaves: the draft left as it was is copied only while the record is read as widely as the department; the approver\'s own words always', async () => {
+      const setAudience = (json: string | null) => db.prepare("UPDATE record_types SET audience = ? WHERE company_id = ? AND name = 'deal'").run(json, CO)
+      const decided = vi.spyOn(services.decisions, 'record')
+      const why = async (by: string, reason: string) => {
+        const { approval } = await ask('1000000002')
+        const r = await person(by, 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason })
+        expect(r.status, JSON.stringify(r.body)).toBe(200)
+        return (decided.mock.calls.at(-1)![2] as Json).why as string
+      }
+      try {
+        expect(await why('ap-boss', DRAFT)).toBe(DRAFT)
+        setAudience('[{"type":"field","id":"assignee"}]')
+        expect(await why('ap-owner', DRAFT)).not.toContain(DRAFT)
+        expect(await why('ap-owner', '金額も妥当なため')).toBe('金額も妥当なため')
+      } finally {
+        setAudience(null)
+        decided.mockRestore()
+      }
+    })
 
     it('a record that is gone: its request shows none of its words and says the record is gone, naming nothing of it', async () => {
       const { deal, approval } = await ask('1000000002')

@@ -241,3 +241,13 @@ export const SKILL_PLACED_ACTION = 'skill_placed'
 export function approvalPayloadCanonical(p: ApprovalPayload): string {
   return canonicalJson(p)
 }
+
+/**
+ * Whether a person's reason is the request's draft left as it was (spacing aside). Such words are the draft's still, not
+ * the person's own: they follow the draft's rule wherever they are kept.
+ */
+export function isDraftReason(reason: unknown, draft: unknown): boolean {
+  if (typeof reason !== 'string' || typeof draft !== 'string') return false
+  const plain = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim()
+  return plain(draft) !== '' && plain(reason) === plain(draft)
+}

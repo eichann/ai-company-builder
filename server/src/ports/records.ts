@@ -447,6 +447,11 @@ export interface RecordRepository {
   newestEntries(ids: string[], actions: readonly string[]): RecordEntryActorRow[]
   /** Full rows of live records, any order. */
   byIds(ids: string[]): RecordRow[]
+  /**
+   * The record each approval request is about, by its fixed content (its newest version): null = about none (it makes a
+   * new record, or shares a Skill). A request whose content is cleared or unreadable is left out: not known.
+   */
+  requestTargets(approvalIds: string[]): Map<string, string | null>
 
   head(repo: RecordRepoKey): string | null
   setHead(repo: RecordRepoKey, commitSha: string, at: string): void
