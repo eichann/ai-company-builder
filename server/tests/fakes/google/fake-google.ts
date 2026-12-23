@@ -1845,6 +1845,9 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   const spreadsheets = new Map<string, LiveSpreadsheet>((seed.spreadsheets ?? []).map(sp => [sp.id, {
     ...sp, editors: [...sp.editors], readers: [...sp.readers], ...(sp.permissions ? { permissions: sp.permissions.map(p => ({ ...p })) } : {}), sheets: sp.sheets.map(sh => ({ ...sh, rows: sh.rows.map(r => [...r]) })),
   }]))
+  /** A typed cell as Sheets stores it: a number stays a number (UNFORMATTED_VALUE reads it back so). */
+  const typedCell = (v: Record<string, unknown> | undefined): unknown =>
+    v === undefined ? '' : 'numberValue' in v ? v.numberValue : 'boolValue' in v ? v.boolValue : 'formulaValue' in v ? v.formulaValue : v.stringValue ?? ''
   /** Whoever the spreadsheet is shared with by name (its owner, editors and readers) opens it. */
   const opensSheet = (sp: LiveSpreadsheet, email: string) => [sp.owner, ...sp.editors, ...sp.readers].some(e => e.toLowerCase() === email.toLowerCase())
   /** Its sharing as Drive lists it: the seeded one, else one user permission per named person. */
@@ -1910,7 +1913,8 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   }))
 
   app.all('/v4/spreadsheets/*', async c => {
-    const write = c.req.method !== 'GET'
+    // values:batchGetByDataFilter is a POST that only reads (a reader may call it).
+    const write = c.req.method !== 'GET' && !c.req.path.endsWith('/values:batchGetByDataFilter')
     const a = bearer(c, write ? NEEDS.sheetsWrite : NEEDS.sheetsRead, 'sheets.googleapis.com')
     const email = a.email.toLowerCase()
     const seg = c.req.path.split('/').map(decodeURIComponent)
@@ -1920,7 +1924,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     const isEditor = sp.owner.toLowerCase() === email || sp.editors.some(e => e.toLowerCase() === email)
     const isReader = isEditor || sp.readers.some(e => e.toLowerCase() === email)
     if (!isReader || (write && !isEditor)) throw apiError(403, 'The caller does not have permission', 'forbidden')
-    const body = write ? await c.req.json().catch(() => ({})) as Record<string, unknown> : {}
+    const body = c.req.method !== 'GET' ? await c.req.json().catch(() => ({})) as Record<string, unknown> : {}
     const valueInput = () => {
       const opt = c.req.query('valueInputOption') ?? body.valueInputOption
       if (opt !== 'RAW' && opt !== 'USER_ENTERED') throw apiError(400, "'valueInputOption' is required but not specified", 'badRequest')
@@ -1937,8 +1941,11 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
             sp.sheets = sp.sheets.filter(sh => sh.sheetId !== v.sheetId)
             replies.push({})
           } else if (kind === 'addSheet') {
-            const title = String((v.properties as { title?: unknown } | undefined)?.title ?? `Sheet${sp.sheets.length + 1}`)
-            const sheetId = Math.max(0, ...sp.sheets.map(sh => sh.sheetId)) + 1
+            const props = (v.properties ?? {}) as { title?: unknown; sheetId?: unknown }
+            const title = String(props.title ?? `Sheet${sp.sheets.length + 1}`)
+            // The caller may choose the id (ACB's own tab does); Google refuses one that is taken.
+            if (typeof props.sheetId === 'number' && sp.sheets.some(sh => sh.sheetId === props.sheetId)) throw apiError(400, `Invalid requests[0].addSheet: A sheet with the id ${props.sheetId} already exists.`, 'badRequest')
+            const sheetId = typeof props.sheetId === 'number' ? props.sheetId : Math.max(0, ...sp.sheets.map(sh => sh.sheetId)) + 1
             sp.sheets.push({ sheetId, title, rows: [] })
             replies.push({ addSheet: { properties: { sheetId, title, index: sp.sheets.length - 1 } } })
           } else if (kind === 'insertDimension') {
@@ -1961,6 +1968,21 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
             const g = props.gridProperties ?? {}
             if (typeof g.rowCount === 'number') sheet.rows = sheet.rows.slice(0, g.rowCount)
             if (typeof g.columnCount === 'number') sheet.rows = sheet.rows.map(r => r.slice(0, g.columnCount))
+            replies.push({})
+          } else if ((kind === 'updateCells' && v.start) || kind === 'appendCells') {
+            // Typed cells written from a start cell, or after the tab's last row (ACB's own tab, google-sheet-cells.ts).
+            const at = (kind === 'appendCells' ? { sheetId: v.sheetId } : v.start) as { sheetId?: number; rowIndex?: number; columnIndex?: number }
+            const sheet = sp.sheets.find(sh => sh.sheetId === at.sheetId)
+            if (!sheet) throw apiError(400, 'No grid with id', 'badRequest')
+            let row = at.rowIndex ?? 0
+            if (kind === 'appendCells') {
+              row = sheet.rows.length
+              while (row > 0 && (sheet.rows[row - 1] ?? []).every(x => x === '' || x === undefined)) row--
+            }
+            for (const [n, r] of ((v.rows ?? []) as Array<{ values?: Array<{ userEnteredValue?: Record<string, unknown> }> }>).entries()) {
+              const cells = sheet.rows[row + n] ?? (sheet.rows[row + n] = [])
+              for (const [m, cell] of (r.values ?? []).entries()) cells[(at.columnIndex ?? 0) + m] = typedCell(cell?.userEnteredValue)
+            }
             replies.push({})
           } else if (kind === 'updateCells' || kind === 'repeatCell' || kind === 'mergeCells') {
             // Each can wipe values like a clear: updateCells with `fields: *` and no rows, an empty
@@ -2003,6 +2025,21 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
         return c.json({ spreadsheetId: sp.id, replies })
       }
       throw apiError(404, 'Not found', 'notFound')
+    }
+    if (seg.length === 5 && seg[4] === 'values:batchGetByDataFilter' && c.req.method === 'POST') {
+      // Grid ranges by a tab's id (a rename does not move them); a tab that is not there matches nothing.
+      const filters = Array.isArray(body.dataFilters) ? body.dataFilters as Array<{ gridRange?: { sheetId?: number; startRowIndex?: number; endRowIndex?: number; startColumnIndex?: number; endColumnIndex?: number } }> : []
+      const valueRanges = filters.flatMap(f => {
+        const g = f.gridRange ?? {}
+        const sheet = sp.sheets.find(sh => sh.sheetId === g.sheetId)
+        if (!sheet) return []
+        const r1 = g.startRowIndex ?? 0, c1 = g.startColumnIndex ?? 0, c2 = g.endColumnIndex ?? 26
+        const rows = sheet.rows.slice(r1, g.endRowIndex ?? sheet.rows.length).map(r => r.slice(c1, c2).map(x => x ?? ''))
+        while (rows.length > 0 && rows[rows.length - 1].every(x => x === '')) rows.pop()
+        const values = rows.map(r => { const out = [...r]; while (out.length > 0 && out[out.length - 1] === '') out.pop(); return out })
+        return [{ valueRange: { range: rangeName(sheet, r1, c1, r1 + Math.max(values.length, 1) - 1, c2 - 1), majorDimension: 'ROWS', ...(values.length ? { values } : {}) }, dataFilters: [f] }]
+      })
+      return c.json({ spreadsheetId: sp.id, valueRanges })
     }
     if (seg.length === 5 && seg[4] === 'values:batchGet' && c.req.method === 'GET') {
       return c.json({ spreadsheetId: sp.id, valueRanges: c.req.queries('ranges')?.map(r => readValues(sp, r)) ?? [] })
