@@ -425,6 +425,9 @@ describe('the ledger', () => {
     }
     for (const args of ['', ',"args":null', ',"args":[]']) expect(await raw(args)).toEqual({ status: 400, body: { error: 'args must be an object', code: 'BAD_REQUEST' } })
     expect(await raw(',"args":{"__proto__":{"a":1}}')).toEqual({ status: 400, body: { error: 'unknown keys', code: 'BAD_REQUEST' } })
+    // The app's press mark: only `true` is a shape (it rides on reads too, which it changes nothing for).
+    expect(await raw(',"args":{},"pressed":true')).toEqual(await raw(',"args":{}'))
+    for (const mark of ['false', '"yes"', '1']) expect((await raw(`,"args":{},"pressed":${mark}`)).status).toBe(400)
     // The widest arguments within the limit pass the size check.
     expect((await large({ recordId: deal, operation: 'nope', input: { note: 'あ'.repeat(63_000) } })).status).toBe(403)
   })
