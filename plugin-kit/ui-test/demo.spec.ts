@@ -203,9 +203,22 @@ test('AI の実行: 見る人が台本より先に窓で送っても、次の窓
 
 test('相談は本物の ACB の「AIへの相談」が受け、台本の答えだけを出し、その文はプラグインの画面に入らない', async ({ page }) => {
   test.skip(!read.ok || read.script.consult.length === 0, '台本に consult がありません')
-  await openDemo(page)
   const first = read.ok ? read.script.consult[0] : null
-  await toScreen(page)
+  // An answer `about` one record is only true with that record open: asked on another screen, the demo says which
+  // record to open instead (as the real consultation would), never the scripted answer.
+  if (first!.about) {
+    await openDemo(page)
+    await toScreen(page)
+    await openMore(page)
+    await page.locator('#consult-asks button', { hasText: first!.q }).first().click()
+    await expect(page.getByText('開いてから聞いてください').first()).toBeVisible({ timeout: settleMs })
+    await expect(page.getByText(first!.a.slice(0, 20))).toHaveCount(0)
+  }
+  // Asked where the script asks it (the step opens the record the answer is about).
+  await openDemo(page)
+  const at = read.ok ? read.script.steps.findIndex(s => s.consult === first!.q) : -1
+  if (at >= 0) { for (let i = 0; i < at; i++) { await stepIs(page, i); await page.locator('#next').click() } }
+  else await toScreen(page)
   await openMore(page)
   await page.locator('#consult-asks button', { hasText: first!.q }).first().click()
   // The answer is in ACB's own chat (the page), never in the plugin's frame.

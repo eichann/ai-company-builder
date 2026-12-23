@@ -80,6 +80,11 @@ test('a held write with a file, an unreadable or unknown body, `_method` twice o
   assert.deepEqual(read(FORM, { kind: 'unreadable' }), { ok: false, problem: 'unreadable' })
   assert.deepEqual(read('text/plain;charset=UTF-8', text('x')), { ok: false, problem: 'unreadable' })
   assert.deepEqual(read(JSON_TYPE, text('{not json')), { ok: false, problem: 'unreadable' })
+  // JSON that is not one object names no field for what it sends: refused, never read as "no field" (review of #1652).
+  for (const body of ['[{"title":"冬","status":"closed"}]', '[]', '"delete-all"', '42', 'null', 'true']) {
+    assert.deepEqual(read(JSON_TYPE, text(body)), { ok: false, problem: 'unreadable' }, body)
+  }
+  assert.deepEqual(read(JSON_TYPE, text('{}')), { ok: true, shape: { method: 'POST', path: '/coupons', query: null, fields: new Map() } })
   assert.deepEqual(read(FORM, text('_method=PUT&_method=DELETE')), { ok: false, problem: 'repeated-method' })
   assert.deepEqual(read(FORM, text('a=1'), 'https://other.example.test/coupons'), { ok: false, problem: 'host' })
   assert.deepEqual(read(FORM, text('a=1'), `http://${HOST}/coupons`), { ok: false, problem: 'host' })

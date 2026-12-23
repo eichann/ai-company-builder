@@ -2,7 +2,7 @@
 // (client/electron/features/plugins/documents.ts, which reads the file on this PC) and the plugin kit's practice company.
 // Pure: the hash (SHA-256 in hex, as main and the kit both make it) is handed in.
 
-import type { BridgeConsultOpenArgs, BridgeUiOpenArgs, PluginBridgeAnswer } from './plugin-bridge-ops'
+import type { BridgeConsultOpenArgs, BridgeUiOpenInApp, PluginBridgeAnswer } from './plugin-bridge-ops'
 
 /** The most a made document may weigh to be read (bytes). */
 export const DOCUMENT_MAX_BYTES = 1024 * 1024
@@ -68,7 +68,7 @@ const DOCUMENT_CHANGED: PluginBridgeAnswer = { ok: false, error: { code: 'DOCUME
  */
 export async function consultOpenWith(args: BridgeConsultOpenArgs, deps: {
   call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
-  open: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  open: (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 }): Promise<PluginBridgeAnswer> {
   const read = await deps.call('documents.read', { recordId: args.recordId, path: args.path })
   if (!read.ok) return read

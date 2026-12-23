@@ -1502,6 +1502,8 @@ describe('the stage moves by itself except to or from a closing stage; the assig
     // What it changed and where it wrote, for the inbox's 「1か所直しました（…）」 (by the type's label and the outside's name).
     expect(notice[0].aiChange.changed).toEqual(['段階'])
     expect(typeof notice[0].aiChange.place).toBe('string')
+    // Every place, the outside system first; no company spreadsheet is approved here, so it alone (`place` kept for older apps).
+    expect(notice[0].aiChange.places).toEqual([notice[0].aiChange.place])
     // Not the assignee: nothing, though they read the deal.
     expect(aiChanges(other).some(x => x.recordId === id)).toBe(false)
     // The morning summary lists it until it is 確かめた.
@@ -1513,7 +1515,8 @@ describe('the stage moves by itself except to or from a closing stage; the assig
     const undo = await person('op-member', 'POST', `/operations/${r.body.data.operation.id}/undo`)
     expect(undo.body.data.operation.state).toBe('applied')
     expect(fake.deal(DEAL)!.properties.dealstage).toBe('presentationscheduled')
-    expect(aiChanges(member)[0]).toMatchObject({ aiChange: { undone: true } })
+    // Written back: still says where it wrote (the inbox sums up only the changes standing).
+    expect(aiChanges(member)[0]).toMatchObject({ aiChange: { undone: true, places: [notice[0].aiChange.place] } })
     expect(morningText()).not.toContain('AI が変えた')
   })
 
@@ -1530,6 +1533,8 @@ describe('the stage moves by itself except to or from a closing stage; the assig
     db.prepare("UPDATE scope_rules SET can_read = 0 WHERE company_id = ? AND id = 'op-r2'").run(CO)
     try {
       expect(aiChanges(member).some(x => x.recordId === id)).toBe(false)
+      // Nor any place it wrote, under any notice.
+      expect(JSON.stringify(noticesOf(member).filter(x => x.recordId === id))).not.toContain('places')
     } finally { db.prepare("UPDATE scope_rules SET can_read = 1 WHERE company_id = ? AND id = 'op-r2'").run(CO) }
     await person('op-member', 'POST', `/operations/${r.body.data.operation.id}/undo`)
   })

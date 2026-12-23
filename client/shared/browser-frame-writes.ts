@@ -150,12 +150,16 @@ const formFields = (text: string): Map<string, string[]> => {
   return out
 }
 
-/** A JSON body's top-level fields as text; not an object → no field (its `_method` cannot ride in it either). */
+/**
+ * A JSON body's top-level fields as text, or null when it is not one object: a list (`[{"title":…}]`), a string, a number
+ * or `null` carries what it sends without any field name, so no frame, promise or card could say what goes — it was read
+ * as "no field" before and passed every field check (review of #1652). Refused as unreadable, never sent.
+ */
 function jsonFields(text: string): Map<string, string[]> | null {
   let v: unknown
   try { v = JSON.parse(text) } catch { return null }
   const out = new Map<string, string[]>()
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     out.set(k, [typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : x === null ? '' : '\u0000'])
   }

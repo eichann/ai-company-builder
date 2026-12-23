@@ -90,13 +90,15 @@ function turnItemOf(r: unknown, today: string): TurnItem | null {
 const RECORDLESS = new Set<string>(RECORDLESS_NOTIFICATION_KINDS)
 /** The most fields one AI change names that the inbox keeps (a type has far fewer; more is not a real answer). */
 const AI_CHANGE_FIELDS_MAX = 100
+/** The most places one AI change names (the outside system and the plugin's spreadsheets: a handful). */
+const AI_CHANGE_PLACES_MAX = 20
 
 function noticeOf(i: NotificationItem): NotificationItem | null {
   if (!i || typeof i.id !== 'string' || !NOTICE_ID.test(i.id) || typeof i.text !== 'string' || typeof i.recordId !== 'string') return null
   // A notice is about a record, except the kinds about none (the morning summary: '').
   if (!(RECORD.test(i.recordId) || (i.recordId === '' && RECORDLESS.has(i.kind)))) return null
   const d = i.desktop as { title?: unknown; body?: unknown } | undefined
-  const a = i.aiChange as { pluginId?: unknown; operationId?: unknown; undone?: unknown; changed?: unknown; place?: unknown } | undefined
+  const a = i.aiChange as { pluginId?: unknown; operationId?: unknown; undone?: unknown; changed?: unknown; place?: unknown; places?: unknown } | undefined
   const out: NotificationItem = { ...i }
   delete out.desktop
   delete out.aiChange
@@ -113,6 +115,7 @@ function noticeOf(i: NotificationItem): NotificationItem | null {
     const words = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max
     if (Array.isArray(a.changed) && a.changed.length <= AI_CHANGE_FIELDS_MAX && a.changed.every(c => words(c, 80))) out.aiChange.changed = a.changed as string[]
     if (words(a.place, 80)) out.aiChange.place = a.place as string
+    if (Array.isArray(a.places) && a.places.length <= AI_CHANGE_PLACES_MAX && a.places.every(p => words(p, 80))) out.aiChange.places = a.places as string[]
   }
   return out
 }
