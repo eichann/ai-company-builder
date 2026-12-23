@@ -33,6 +33,8 @@ test('a real site: setting, level, people, PC and the Skill\'s approval, all an 
   const approvals = r.items.filter(i => /Skill の承認/.test(i.what))
   assert.deepEqual(approvals.map(a => [a.who, a.details.length]), [['オーナーか管理者', 1], ['オーナーか管理者', 1]])
   assert.match(approvals[0].what, /Skill「ringi」/)
+  // The FDE's (an owner's or admin's) own push is the approval: nothing more to press then; only someone else's push waits.
+  assert.match(approvals[0].what, /オーナーか管理者が会社のフォルダに入れると、その時点で承認されます.*ほかの人が入れたときだけ/)
   assert.ok(lines.some(l => /^オーナーか管理者\|つなぎ先「crm-hub」.*「API キー」/.test(l)))
   // The last check, after the approvals: the person who uses it runs each procedure up to its first write, nothing sent.
   const trial = lines.findIndex(l => /^使う人\|承認のあと、相談の AI に「Skill「ringi」「credit」を事前テストして」.*サイトには何も送りません/.test(l))
@@ -70,7 +72,7 @@ test('a step started by a time: an owner or an admin names who runs it, and that
   assert.ok(r.ok, r.ok ? '' : r.problems.join())
   const lines = whats(r)
   assert.ok(lines.some(l => /^オーナーか管理者\|「プラグイン」の.*自動の仕事「朝の確かめ」（毎日 08:00）を動かす人を1人選びます/.test(l)), lines.join('\n'))
-  assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「自分の自動の仕事」で手順「朝の確かめ」を受け取ります/.test(l)))
+  assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「自分の自動の仕事」で手順「朝の確かめ」を引き受けます/.test(l)))
   // A step started by a record's state needs neither.
   assert.equal(whats(goLiveList(MANIFEST, [])).some(l => /自動の仕事|自動の仕事/.test(l)), false)
 })
@@ -89,6 +91,14 @@ test('browser_skills: the Skills given are exactly the ones the steps use; one n
   assert.ok(goLiveList(REAL, [ringi, { name: 'credit', text: skill('ringi.acme-corp.co.jp') }]).ok)
   const twice = goLiveList(REAL, [ringi, ringi])
   assert.ok(!twice.ok && /Skill「ringi」が2つ渡されています/.test(twice.problems.join()))
+})
+
+test('a sheet the records are copied into: an owner or an admin chooses its file before anything is written', () => {
+  const withSheet = `${REAL.trimEnd()}\nsheets:\n  forecast:\n    label: 係数表\n    type: deal\n    fields: [confidence]\n`
+  const r = goLiveList(withSheet, [])
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.ok(whats(r).some(l => /^オーナーか管理者\|.*「設定」で、「係数表」を写す表を確かめて［認める］/.test(l)), whats(r).join('\n'))
+  assert.ok(!whats(goLiveList(REAL, [])).some(l => /写す表/.test(l)))
 })
 
 test('受け入れのケースのうち人に認められていない物があれば、本番の前の一番目に、名前を挙げて「認めてもらう」が出る', () => {

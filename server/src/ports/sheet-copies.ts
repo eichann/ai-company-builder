@@ -58,8 +58,17 @@ export interface SheetCopyRepository {
   allDestinations(): SheetDestinationRow[]
   /** Any destination at all, approved or ended (a cheap check before a sweep). */
   anyDestination(): boolean
+  /** Every destination of a plugin, approved or ended, newest first. */
+  destinationsOf(pluginId: string): SheetDestinationRow[]
+  /** An approved destination holds this tab of the file now (any company's: a tab is one place; only yes or no is told). */
+  tabHeld(spreadsheetId: string, tabId: number): boolean
   /** Wanted copies (`pending`) written before `before` and never made (a stop cut them off), oldest first, at most `limit`. */
   stalePending(before: string, limit: number): SheetCopyRow[]
+  /**
+   * Copies whose cells may have left without an answer, oldest first, at most `limit`: `unknown` since before `before`
+   * (when the answer was lost), and `sending` begun before `before` (a stop cut them off mid-send).
+   */
+  staleUnknown(before: string, limit: number): SheetCopyRow[]
   /**
    * The records of a destination whose values may be in its tab now: their latest copy that wrote or may have written
    * a row (applied, unchanged, checked, or any copy whose cells were about to leave) did not empty it (reason

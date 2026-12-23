@@ -26,7 +26,8 @@ export interface AgentBrowserChange {
   name: string | null
   email: string | null
   change:
-    | { target: 'company'; before: BrowserOperationSettings; after: BrowserOperationSettings }
+    /** `run`: the 「まとめて整える」 run that made it (absent: a screen's change). */
+    | { target: 'company'; before: BrowserOperationSettings; after: BrowserOperationSettings; run?: string }
     | { target: 'member'; userId: string; memberName: string | null; before: BrowserOperationMode | null; after: BrowserOperationMode | null }
     /** A registered domain's 「詳しい設定」 (parts hosts, login helpers); null = none set (what the app carries). */
     | { target: 'site-parts'; host: string; before: BrowserSiteParts | null; after: BrowserSiteParts | null }

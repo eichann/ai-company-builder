@@ -335,9 +335,10 @@ export const BROWSER_STOP_WORDS = {
  * (`browserLines:decide`) bound to that card; to go on, the consultation AI names the card (`decision`) in its next request
  * and that run takes the answer into its promise and the question to its operator. To stop, fixed words only.
  */
-export function stopAnswerMessage(answer: 'proceed' | 'cancel', cardId: string): string {
+export function stopAnswerMessage(answer: 'proceed' | 'cancel'): string {
   if (answer === 'cancel') return 'ブラウザ操作の係の AI が止まった作業は、ここでやめます。続けないでください。'
-  return `ブラウザ操作のカード（${cardId}）で［そのまま進める］を押しました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`
+  // No card number and no tool word in the member's own bubble: main finds the card they pressed in this consultation.
+  return '［そのまま進める］を押しました。止まったところから、同じ頼みをもう一度進めてください。'
 }
 
 /**

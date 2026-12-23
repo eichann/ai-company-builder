@@ -8,9 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import AiSafetyPage from '@/app/companies/[id]/advanced/ai-safety/page'
 import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/page'
 import {
-  BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_PARTS_NOTE, BROWSER_WHERE_AI_RUNS_NOTE, SIGN_INS_APP_NOTE,
-  SIGN_INS_HELP, SIGN_INS_TITLE, SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO, SITE_PARTS_POST_WARNING,
-  SITE_PARTS_SCRIPT_WARNING,
+  BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_PARTS_NOTE, BROWSER_WHERE_AI_RUNS_NOTE,
+  SIGN_INS_APP_NOTE, SIGN_INS_HELP, SIGN_INS_TITLE, SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO,
+  SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING,
 } from '@/lib/agent-browser'
 import type { AgentBrowserView, Capabilities } from '@/lib/api'
 import { base, companyRoutes, renderInCompany } from './company-harness'

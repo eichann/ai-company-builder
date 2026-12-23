@@ -27,6 +27,7 @@ import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
 import { agentBrowserRoute } from '../../src/routes/agent-browser'
 import { agentSandboxRoute } from '../../src/routes/agent-sandbox'
+import { services } from '../../src/composition'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', agentSandboxRoute)
@@ -154,6 +155,17 @@ describe('a registered domain\'s sign-in providers', () => {
     expect((await put('si-other-owner', theirs, OTHER_BASE)).status).toBe(200)
     expect((await policyOf('si-member')).browserSignIns).toEqual([idp()])
     expect((await policyOf('si-other-member', OTHER_BASE)).browserSignIns).toEqual([theirs])
+  })
+
+  it('a provider host registered as a domain by 「まとめて整える」 (addSites) is removed too, and never comes back on its own', async () => {
+    const owner = { companyId: CO, userId: 'si-owner', role: 'owner' as const }
+    const added = services.agentBrowser.addSites(owner, { sites: [{ host: 'mfa.idp.example', level: 'read' }], expected: services.agentBrowser.settingsFingerprint(CO) })
+    expect(added).toMatchObject({ ok: true, value: { changed: true } })
+    const onlyLogin = idp({ providers: [idp().providers[0]] })
+    expect((await policyOf('si-member')).browserSignIns).toEqual([onlyLogin])
+    expect((await call('si-owner', 'PUT', `${BASE}/agent-browser`, setting([SHOP, DESK]))).status).toBe(200)
+    expect((await policyOf('si-member')).browserSignIns).toEqual([onlyLogin])
+    expect((await put('si-owner', idp())).status).toBe(200)
   })
 
   it('saved with none, they are removed and recorded', async () => {
