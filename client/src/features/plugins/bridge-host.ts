@@ -15,9 +15,9 @@
  *   (`call`), which adds the session — the frame never sees it.
  * - An op the app or the server does not have is told to the screen's place
  *   (`onMissing`), so the person reads that an update is needed.
- * - Calls past what runs at once wait their turn (client/shared/bridge-turns.ts); `BUSY` only when too many wait.
+ * - Calls past what runs at once wait their turn (client/shared/bridge-turns.ts); `BUSY` for what is not run.
  */
-import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, NOT_PRESSED_TEXT, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 import { consultOpenWith } from '../../../shared/document-paragraphs'
 import { BRIDGE_BUSY, createBridgeTurns } from '../../../shared/bridge-turns'
@@ -34,8 +34,11 @@ export interface BridgeHostDeps {
   call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
   /** `ui.open`: the core app opens it, only what the person may open. */
   open: (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
-  /** `ui.open { target: 'outside' }`: main asks for the record's outside page and opens it (`plugins:openOutside`). */
-  openOutside?: (recordId: string) => Promise<PluginBridgeAnswer>
+  /**
+   * `ui.open { target: 'outside' }`: main asks for the record's outside page and opens it (`plugins:openOutside`), only on
+   * a person's press. `pressed` is asked as the call arrives, not when its turn comes: a press while it waited is another one.
+   */
+  openOutside?: { pressed: () => boolean; open: (recordId: string) => Promise<PluginBridgeAnswer> }
   /**
    * `ui.open_mail`: ACB's own window for one of the member's mails, where only their press sends. Without it the screen is
    * told the op is not here. The answer never says what the window found (the screen reads `records.mails` again).
@@ -111,7 +114,7 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
 
   function openOn(target: BridgeUiOpenArgs): PluginBridgeAnswer | Promise<PluginBridgeAnswer> {
     if (target.target !== 'outside') return deps.open(target)
-    return deps.openOutside ? deps.openOutside(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }
+    return deps.openOutside ? deps.openOutside.open(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }
   }
 
   function openMail(target: BridgeOpenMailArgs): PluginBridgeAnswer {
@@ -141,6 +144,10 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       return
     }
     const { id, call } = envelope
+    if (call.op === 'ui.open' && call.args.target === 'outside' && deps.openOutside && !deps.openOutside.pressed()) {
+      reply(id, { ok: false, error: { code: BRIDGE_ERROR.notPressed, message: NOT_PRESSED_TEXT } })
+      return
+    }
     inTurn(id, call.op, async () => {
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
@@ -154,14 +161,13 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
     })
   }
 
-  /** Answer one call in its turn: what `ask` gives, a failure said as one, or `BUSY` when too many wait. */
+  /** Answer one call in its turn: what `ask` gives, a failure said as one, or `BUSY` when it is not run. */
   function inTurn(id: BridgeCallId, op: string, ask: () => Promise<PluginBridgeAnswer>): void {
-    const taken = turns.take(op, async () => {
+    turns.take(op, async () => {
       let answer: PluginBridgeAnswer
       try { answer = await ask() } catch { answer = { ok: false, error: { code: BRIDGE_ERROR.failed, message: 'the call failed' } } }
       reply(id, answer)
-    })
-    if (!taken) reply(id, BRIDGE_BUSY)
+    }, () => { reply(id, BRIDGE_BUSY) })
   }
 
   return {

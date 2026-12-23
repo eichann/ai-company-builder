@@ -100,12 +100,11 @@ const HOST_JS = `(() => {
       // No arguments, written out: the app reads it as none.
       if (data && typeof data === 'object' && data.args === undefined) delete data.args
       // A value with a loop, or too much: answered as the app answers, never left waiting.
-      const taken = mine.take(data?.op, async () => {
+      mine.take(data?.op, async () => {
         const reply = await post('/__kit/bridge', { data }).catch(() => ({ id: data?.id, ok: false, error: { code: 'BAD_REQUEST', message: 'args must be JSON' } }))
         if (reply) ch.port1.postMessage(reply)
         refreshLog()
-      })
-      if (!taken) { ch.port1.postMessage({ id: data?.id, ...acbTurns.BRIDGE_BUSY }); post('/__kit/busy', { op: String(data?.op) }).then(refreshLog) }
+      }, () => { ch.port1.postMessage({ id: data?.id, ...acbTurns.BRIDGE_BUSY }); post('/__kit/busy', { op: String(data?.op) }).then(refreshLog) })
     }
     frame.contentWindow.postMessage(current.hello, '*', [ch.port2])
   })
