@@ -71,9 +71,11 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (['hidden', 'range', 'color'].includes(t)) return 'other'
       return 'textbox'
     }
-    if (tag === 'button' || tag === 'summary') return 'button'
-    if (['link', 'button', 'tab', 'checkbox', 'radio', 'option'].includes(aria)) return aria
+    // A tick box, radio or switch drawn on a button is one (its state is what the operator needs before pressing it).
     if (aria === 'switch') return 'checkbox'
+    if (aria === 'checkbox' || aria === 'radio') return aria
+    if (tag === 'button' || tag === 'summary') return 'button'
+    if (['link', 'button', 'tab', 'option'].includes(aria)) return aria
     if (aria === 'menuitem') return 'button'
     if (el.isContentEditable) return 'textbox'
     return 'other'

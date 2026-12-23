@@ -31,6 +31,7 @@ test('a radio, tick box or switch the page draws itself shows its state; an opti
     <div role="radio" aria-checked="false" aria-label="オンライン" tabindex="0"></div>
     <div role="checkbox" aria-checked="true" aria-label="営業" tabindex="0"></div>
     <div role="switch" aria-checked="false" aria-label="通知" tabindex="0"></div>
+    <button role="switch" aria-checked="true" aria-label="自動で保存"></button>
     <div role="checkbox" aria-label="言わない" tabindex="0"></div>
     <div role="listbox"><div role="option" aria-selected="true" aria-label="東日本"></div><div role="option" aria-selected="false" aria-label="西日本"></div></div>
     <input type="checkbox" checked aria-label="同意する">`)
@@ -39,6 +40,7 @@ test('a radio, tick box or switch the page draws itself shows its state; an opti
   assert.equal(by(s, 'オンライン').checked, false)
   assert.equal(by(s, '営業').checked, true)
   assert.deepEqual([by(s, '通知').role, by(s, '通知').checked], ['checkbox', false], 'a switch is a tick box')
+  assert.deepEqual([by(s, '自動で保存').role, by(s, '自動で保存').checked], ['checkbox', true], 'a switch drawn on a button too')
   assert.equal(by(s, '言わない').checked, undefined, 'not said: not guessed')
   assert.equal(by(s, '東日本').selected, true)
   assert.equal(by(s, '西日本').selected, false)
