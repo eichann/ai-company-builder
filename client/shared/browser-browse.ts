@@ -721,7 +721,8 @@ export interface BrowserBrowseHistoryEntry {
    * app did not do while a held write was being sent (`sending`: it could have made a second write).
    */
   outcome: 'ok' | 'failed' | 'refused'
-  why?: BrowserAimRefusal | 'sending'
+  /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
+  why?: BrowserAimRefusal | 'sending' | 'label'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with

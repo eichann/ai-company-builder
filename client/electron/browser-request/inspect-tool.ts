@@ -13,6 +13,8 @@
  * asked — which site, which line, which values — is the catalog the wiring builds from the site data this build carries
  * (`client/shared/browser-tool-catalog.ts`), appended to the description per turn.
  */
+import type { OwnWords } from '../../shared/own-words'
+import type { ChoiceQuestion, ChoiceResult } from '../../shared/choice-prompt'
 import type { AppCardSink } from '../../shared/app-card'
 import { z } from 'zod'
 import { BROWSER_INSPECT_TOOL, BROWSER_INSPECT_WORDS as W } from '../../shared/browser-inspection'
@@ -92,7 +94,7 @@ export const browserWorkSchema = z.object({
   values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('ユーザー本人が言った値（名前・日付・番号など）。16個まで、label 40字・value 200字まで。The values the user gave.'),
   items: z.array(z.string()).optional().describe('読み取ってほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。'),
   decision: z.string().optional().describe('ふつうは入れない（同じ相談でユーザーが［そのまま進める］を押したカードは、アプリが見つけて続きにする）。カードの番号（bo_… / bf_…）が分かっているときだけ入れてよい。The stopped card the user answered; usually left out: the app finds the card pressed in this consultation.'),
-  files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent.'),
+  files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。係の AI にはファイルの名前と場所を伝えないので、ファイルの名前をサイトの欄に入力させたいときは、その文字を values に入れる。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent. The operator is not told their names: text to type into the site that holds a file name goes in values.'),
   trial: z.boolean().optional().describe('事前テストのときだけ true（skill が必要）。本物のサイトで送る直前まで通して止め、サイトには何も送らない。Skill を作った・直したあと、本番の前に確かめたいとき。A dry run up to the first write, nothing sent; only with a skill.'),
 })
 
@@ -186,7 +188,7 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
-  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void }): Promise<{ words: string }>
+  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
 }
 
 export const browserBrowseSchema = z.object({
@@ -342,7 +344,7 @@ export function createBrowserWriteTool(
 /** The tool for one consultation turn, or undefined (no wiring, or the switch off: no tool at all). */
 export function browserInspectForTurn(
   plans: BrowserInspectPlans | undefined,
-  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink },
+  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> },
   writes?: BrowserWritePlans,
   browses?: BrowserBrowsePlans,
   works?: BrowserWorkPlans,
@@ -364,6 +366,7 @@ export function browserInspectForTurn(
     tools.work = createBrowserWorkTool(input => works.work({
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
       site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, files: input.files, decision: input.decision, trial: input.trial, onCard: turn.onCard,
+      ...(turn.ownWords ? { ownWords: turn.ownWords } : {}), ...(turn.askPerson ? { askPerson: turn.askPerson } : {}),
     }), browses.domains(turn.companyId))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
     if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, signal: turn.signal, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })

@@ -775,6 +775,26 @@ export const WORK_WRITE_WORDS: Readonly<Record<BrowserRunWriteOutcome, string>> 
  */
 export const WORK_WRITE_SENDING = 'sending' as const
 export const WORK_WRITE_SENDING_WORDS = '送っている途中です（サイトの答えを待っています）'
+/**
+ * Typing that held a file's label (「ファイル1（.pdf・…）」) or 「限られたフォルダ」 was not done (fixed words): those are what the
+ * operator is told instead of a name, never a value for the site. What it types comes from the person's values as given.
+ */
+/**
+ * The person's choice card before a value holding a private folder's name goes into a site (independent review of #1629):
+ * the exact values (a line break shown as ↵), one press. Their own message naming it already counts (work.ts), so this
+ * asks only otherwise.
+ */
+export const WORK_VALUE_ASK = Object.freeze({
+  header: 'サイトに入れる値',
+  yes: '入力する',
+  yesAbout: 'この値のままサイトに入れます',
+  no: 'やめる',
+  noAbout: 'サイトには何も書きません',
+})
+export const workValueQuestion = (values: ReadonlyArray<{ label: string; value: string }>): string =>
+  `次の値に、限られた人だけが見られるフォルダの名前が入っています。このままサイトに入れてよいですか？\n${values.map(v => `・${v.label}：${v.value.replace(/\r?\n/g, '↵')}`).join('\n')}`
+
+export const WORK_LABEL_NOT_TYPED = 'しませんでした：ファイルの呼び名（ファイル1（…）など）や「限られたフォルダ」は、サイトに入力することも、行き先のアドレスに入れることもできません。入力するのは values の値か、ページに合わせた文字だけです。ファイルの名前を入力しないと進めないときは、stop で理由を書いてください。'
 /** An action the app did not do because a held write was being sent (it could have made a second write). */
 export const WORK_NOT_PRESSED_WHILE_SENDING = '送っている途中なので押していません'
 export type WorkWriteState = BrowserRunWriteOutcome | typeof WORK_WRITE_SENDING
@@ -882,8 +902,8 @@ export function workMaterial(input: {
       ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
       ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
     },
-    history: input.history.map((h, i) => (h.why === 'sending'
-      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: WORK_NOT_PRESSED_WHILE_SENDING }
+    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label'
+      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : WORK_NOT_PRESSED_WHILE_SENDING }
       : { number: i + 1, ...h })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,
@@ -982,6 +1002,14 @@ export const BROWSER_WORK_WORDS = {
   failed: '作業をできませんでした。サイトには何も書いていません。少し待ってから、もう一度頼むようユーザーに伝えてください。',
   /** files given, but this app cannot send a file of the company folder here (no company folder open, an older wiring). */
   attachUnavailable: 'このアプリでは、いま会社のフォルダのファイルを添付できません。サイトには何も書いていません。files を外して頼むか、ユーザーにそう伝えてください。',
+  /** The n-th of `values` holds a sent file's folder and name together: refused before anything opens. */
+  valueHasPath: (n: number) => `values の ${n} 番目に、添付するファイルのフォルダとファイル名が入っています。サイトには何も書いていません。フォルダは入れず、サイトに入れたいのがファイルの名前ならその名前だけを values に入れて、頼み直してください。ユーザーがフォルダの場所そのものを入れるよう頼んでいたなら、それはできないことをユーザーに伝えてください（黙って名前だけにしない）。`,
+  /** A value holds a private folder's name the person did not write this turn, and there is no card to ask on. */
+  valueNeedsPerson: 'values に、限られた人だけが見られるフォルダの名前が入っています。ユーザー本人の今回のメッセージにその名前がないため、サイトには何も書いていません。その名前をサイトに入れてよいなら、ユーザー本人にその名前をメッセージに書いてもらってから、頼み直してください。',
+  /** Such a value holds an invisible or text-turning character: the question could not show it as it would be sent. */
+  valueNotShowable: 'values に、限られた人だけが見られるフォルダの名前と、画面に表示できない文字（見えない文字や文字の向きを変える文字）が入っています。サイトには何も書いていません。その文字を除いた値で頼み直してください。',
+  /** The person did not press ［入力する］ for such a value (［やめる］, no answer, or the card closed). */
+  valueNotAllowed: 'ユーザーが、限られた人だけが見られるフォルダの名前を含む値をサイトに入れることを選びませんでした。サイトには何も書いていません。その値を外すか、ユーザーに確かめてから頼み直してください。',
   /** One of `files` cannot go (its number, why): nothing opened, nothing written. */
   attachRefused: (n: number, why: keyof typeof WORK_ATTACH_REFUSED) => `files の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
   skill: 'その Skill は、いまブラウザ操作に使えません（承認されていない・直されて承認待ち・見つからないなど）。ユーザーに管理者へ確かめてもらってください。',
