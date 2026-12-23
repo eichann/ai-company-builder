@@ -10,6 +10,9 @@
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
  *                       is never the AI's turn (it would never start).
+ * - `not-written-back` a step's AI changing, by a type's action, a field the mapping writes back, with no way to write it
+ *                       back (no `plugin_operations`, or a `when:` step): ACB and the outside service then disagree (info;
+ *                       written-back.ts).
  * - `step-name`         a step whose run name (`<plugin id>__<step>`) is too long (shared/core `stepRunNameProblems`): ACB refuses the version.
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
  *                       (a notice only); an action it says that the AI of such a run cannot take.
@@ -49,9 +52,10 @@ import { procedureFindings } from './procedure-tools'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 import { unreachableNeeds } from './type-rules'
 import { waitingFindings } from './waiting-states'
+import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
   | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -122,6 +126,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
+  findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
   findings.push(...ruleFindings(manifest, types))
   findings.push(...roleFindings(manifest, types, data))
