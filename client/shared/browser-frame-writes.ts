@@ -23,6 +23,7 @@ import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOu
 import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck, type BrowserCardRow, type BrowserCardSection, type BrowserCardValue } from '../../shared/core/browser-card'
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
+import type { HeldPart } from './browser-attach'
 import { answerProblemWords, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
@@ -78,8 +79,14 @@ const L = BROWSER_WORK_LIMITS
 
 // ── A held write ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A held write's body as the window could read it: none, its bytes as text, or not readable (a file, a stream, too large). */
-export type HeldBody = { kind: 'none' } | { kind: 'text'; text: string } | { kind: 'unreadable' }
+/**
+ * A held write's body as the window could read it: none, its bytes as text, not readable (a stream, too large), or — a
+ * multipart write carrying a file the page holds on disk — the parts as Chromium hands them over (`parts`: text, and a file
+ * element without its bytes). Only the app's own stand-in can be such a file (the window refuses the file chooser), so
+ * the run builds what is sent from the copy it read (browser-attach.ts `assembleHeldParts`); the core never reads `parts`
+ * itself (`readHeldWrite` refuses it as `file`).
+ */
+export type HeldBody = { kind: 'none' } | { kind: 'text'; text: string } | { kind: 'unreadable' } | { kind: 'parts'; parts: HeldPart[] }
 
 /**
  * A write the page made, held by the window (DevTools Fetch, `ai` mode of a write run): what the core may read of it, and
@@ -92,7 +99,11 @@ export interface HeldPageWrite {
   url: string
   contentType: string
   body: HeldBody
-  send(steps: BrowserWriteSteps): Promise<BrowserWriteOutcome>
+  /**
+   * `body`: only for a `parts` write — the bytes the run built (browser-attach.ts) sent in place of what the page held; the
+   * window sends nothing for any other write given one.
+   */
+  send(steps: BrowserWriteSteps, body?: Uint8Array): Promise<BrowserWriteOutcome>
 }
 
 /** What the window does with the held request: fail it (the page sees a network error), or answer it with the site's answer. */
@@ -187,6 +198,8 @@ export function readHeldWrite(input: { method: string; url: string; host: string
   let fields: Map<string, string[]>
   const type = input.contentType.toLowerCase()
   if (input.body.kind === 'unreadable') return { ok: false, problem: 'unreadable' }
+  // A file element only the run can fill (from the copy it read): never read as it is.
+  if (input.body.kind === 'parts') return { ok: false, problem: 'file' }
   if (input.body.kind === 'none' || input.body.text === '') fields = new Map()
   else if (input.body.text.length > L.body) return { ok: false, problem: 'unreadable' }
   // A raw `;` is refused: some server stacks split a form body on it too, so `type=note&title=x;type=admin` could be read
@@ -212,7 +225,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
-export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'button' | 'money' | 'receipt'> & {
+export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'button' | 'money' | 'files' | 'receipt'> & {
   /** The exact query (null: none; the server's view leaves it out then). Required here so no copy of a frame drops it. */
   query: string | null
 }
@@ -229,6 +242,7 @@ export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
   ...(f.confirm === 'person' ? {
     confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}),
     ...(typeof f.button === 'string' ? { button: f.button } : {}), ...(Array.isArray(f.money) ? { money: [...f.money] } : {}),
+    ...(f.files && typeof f.files === 'object' && !Array.isArray(f.files) ? { files: { ...f.files } } : {}),
   } : {}),
   // The site's receipt the declaration shapes (only a well-formed one is kept: its shape decides what may be handed on).
   ...(isBrowserSkillReceipt(f.receipt) ? { receipt: { label: f.receipt.label, number: f.receipt.number } } : {}),
@@ -278,6 +292,9 @@ export function pressMoneyText(value: string): string {
  */
 // eslint-disable-next-line no-control-regex -- the point is to find control characters
 const PRESS_VALUE_BAD_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
+
+/** Whether the card can show this text as it is (none of `PRESS_VALUE_BAD_RE`): a file's name on the card, too. */
+export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_RE.test(value)
 
 /**
  * What the person's card shows of a held write to a `confirm: person` frame: the address's open parts (which record it

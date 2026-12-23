@@ -179,3 +179,100 @@ test('the renderer keeps the press main sends (else the card never shows ［申�
     assert.equal(got.press, undefined)
   }
 })
+
+// ── A write carrying a file (design 「ブラウザの添付」 12-23): built from the copy the run read, only with the person's press ──
+
+const MB = 'WebKitFormBoundaryQ7'
+const MCT = `multipart/form-data; boundary=${MB}`
+const CONTRACT: WorkFrame = {
+  frame: 1, method: 'POST', path: '/apply', query: null, fields: {}, max: 1, left: 1,
+  body: ['title'], bind: { title: '件名' }, confirm: 'person', files: { contract: '契約書' }, button: '申請する',
+}
+const OTHER: WorkFrame = { ...CONTRACT, frame: 2, path: '/apply-other', files: { receipt: '領収書' } }
+const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x0d, 0x0a])
+const COPY = { name: '契約書_山田商事.pdf', type: 'application/pdf', bytes: PDF, sha256: sha(PDF), folder: '法務/契約', modified: '2026-12-20T03:00:00.000Z' }
+const fileParts = (field = 'contract'): Array<{ kind: 'bytes'; bytes: Uint8Array } | { kind: 'file' }> => [
+  { kind: 'bytes', bytes: new TextEncoder().encode(`--${MB}\r\nContent-Disposition: form-data; name="title"\r\n\r\n山田商事\r\n--${MB}\r\nContent-Disposition: form-data; name="${field}"; filename="zeros.pdf"\r\nContent-Type: application/pdf\r\n\r\n`) },
+  { kind: 'file' },
+  { kind: 'bytes', bytes: new TextEncoder().encode(`\r\n--${MB}--\r\n`) },
+]
+
+function heldParts(sent: Uint8Array[], path = '/apply', field = 'contract'): HeldPageWrite {
+  return {
+    method: 'POST', url: `https://${HOST}${path}`, contentType: MCT, body: { kind: 'parts', parts: fileParts(field) },
+    async send(steps: BrowserWriteSteps, built?: Uint8Array) {
+      if (!(await steps.ready())) return { sent: false, stage: 'ready' }
+      if (!steps.beforeSend()) return { sent: false, stage: 'before-send' }
+      sent.push(built ?? new Uint8Array(0))
+      return { sent: true, answer: { status: 201, body: '{}', headers: [], bytes: new Uint8Array() } }
+    },
+  }
+}
+
+function fileWorld(o: { frames?: WorkFrame[]; approved?: Map<string, typeof COPY & { readers?: number | 'some' }> | null; ask?: (q: PressAsk) => void }) {
+  const permits: Array<{ files?: Record<string, string>; press?: { seq: number; fingerprint: string } }> = []
+  const asked: PressAsk[] = []
+  const writer = createFrameWriter({
+    companyId: 'company-1', runId: `bf_${'f'.repeat(32)}`, host: HOST, frames: (o.frames ?? [CONTRACT, OTHER]).map(f => ({ ...f })), going: () => true, stepsSoFar: () => 0,
+    api: {
+      async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+      async frameReport() { return { kind: 'ok', value: {} } },
+    },
+    promise: () => ({
+      state: () => browserPromiseState({ values: [{ digest: digest('山田商事'), source: 'person' }], binds: [1, 2].map(frame => ({ frame, field: 'title', digest: digest('山田商事') })), decisions: [] }, []),
+      digest, ask: async () => 'denied',
+    }),
+    press: () => ({ sha256Hex: sha, ask: async q => { asked.push(q); o.ask?.(q); return { kind: 'pressed', seq: 4 } } }),
+    ...(o.approved !== null ? { attachments: () => o.approved ?? new Map([['contract', COPY]]) } : {}),
+  })
+  return { writer, permits, asked }
+}
+
+test('a file goes with the person\'s press: the card shows it, the press and the permit are for the bytes built from the copy, and those bytes are sent', async () => {
+  const sent: Uint8Array[] = []
+  const { writer, permits, asked } = fileWorld({})
+  assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
+  // The card: the person's value, then the file under the target's heading (name, size, folder, date).
+  assert.deepEqual(asked[0].items, [
+    { label: '件名', value: '山田商事', byAi: false },
+    { label: '契約書', value: '契約書_山田商事.pdf（8 バイト・「法務/契約」から・2026年12月20日に更新）', byAi: false },
+  ])
+  // What left: the copy's bytes under the app's name and type — never the page's zeros or its file name.
+  assert.equal(sent.length, 1)
+  const body = Buffer.from(sent[0])
+  assert.ok(body.includes(Buffer.from(PDF)))
+  assert.ok(body.includes(Buffer.from('filename="契約書_山田商事.pdf"')))
+  assert.equal(body.includes(Buffer.from('zeros.pdf')), false)
+  // The fingerprint the person pressed and the permit named is the one of those very bytes; the permit says which file.
+  const fp = browserHeldWriteFingerprint({ method: 'POST', address: '/apply', contentType: MCT, body: sent[0] }, sha)
+  assert.equal(asked[0].fingerprint, fp)
+  assert.deepEqual(permits.map(p => [p.press?.fingerprint, p.files]), [[fp, { contract: `sha256:${sha(PDF)}` }]])
+})
+
+test('a file from a folder only some people can read: the card says so in one plain line, still one press', async () => {
+  for (const [readers, line] of [[3, '3人だけが見られるファイルです'], ['some', '限られた人だけが見られるファイルです']] as const) {
+    const sent: Uint8Array[] = []
+    const { writer, asked } = fileWorld({ approved: new Map([['contract', { ...COPY, readers }]]) })
+    assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
+    assert.equal(asked.length, 1)
+    assert.equal(asked[0].items[1].value.split('\n')[1], line)
+    assert.equal(sent.length, 1)
+  }
+})
+
+test('a file is never sent without the person seeing it on the card: another target\'s field, no copy for the field, a target without the press, an app without attachments, a name or folder the card cannot show, a content type that is not one', async () => {
+  const cases: Array<[string, ReturnType<typeof fileWorld>, HeldPageWrite, Uint8Array[]]> = []
+  const add = (name: string, w: ReturnType<typeof fileWorld>, h: (sent: Uint8Array[]) => HeldPageWrite) => { const sent: Uint8Array[] = []; cases.push([name, w, h(sent), sent]) }
+  // `receipt` is declared, but by the other target: not this write's.
+  add('other target\'s field', fileWorld({ approved: new Map([['receipt', COPY]]) }), s => heldParts(s, '/apply', 'receipt'))
+  add('no copy for the field', fileWorld({ approved: new Map() }), s => heldParts(s))
+  add('no press for the target', fileWorld({ frames: [{ ...CONTRACT, confirm: undefined }] }), s => heldParts(s))
+  add('no attachments', fileWorld({ approved: null }), s => heldParts(s))
+  add('a name that turns text', fileWorld({ approved: new Map([['contract', { ...COPY, name: 'fdp.\u202eexe.pdf' }]]) }), s => heldParts(s))
+  add('a folder that turns text', fileWorld({ approved: new Map([['contract', { ...COPY, folder: '法務/\u202e約契' }]]) }), s => heldParts(s))
+  add('a content type that would add a header', fileWorld({ approved: new Map([['contract', { ...COPY, type: 'application/pdf\r\nX-Evil: 1' }]]) }), s => heldParts(s))
+  for (const [name, w, h, sent] of cases) {
+    assert.equal((await w.writer.hold(h)).kind, 'fail', name)
+    assert.deepEqual([w.asked.length, w.permits.length, sent.length], [0, 0, 0], name)
+  }
+})

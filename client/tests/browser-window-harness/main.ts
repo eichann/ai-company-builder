@@ -32,6 +32,8 @@ import { BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD } from '../../shared/br
 import { browserRecordingProblem } from '../../../shared/core/browser-recording'
 import { newRecordingDigest } from '../../electron/features/browser/recording'
 import { createFrameWriter } from '../../electron/features/browser/frame-writes'
+import { browserPromiseState } from '../../../shared/core/browser-run-promise'
+import type { HeldPageWrite, HeldPageWriteAnswer } from '../../shared/browser-frame-writes'
 import { wireBrowserWork } from '../../electron/features/browser/work'
 import { createBrowserContext } from '../../electron/features/browser/context'
 import type { PreviewOperator } from '../../electron/features/browser/preview'
@@ -209,6 +211,7 @@ async function run() {
   result.browse = await browseScenarios(win, sites)
   result.work = await workScenarios(win, sites)
   result.workPress = await workPressScenario(win, sites)
+  result.attach = await attachScenario(win, sites, dir)
   // The same regression in every tool set (agent-browser.md "The operator's tool sets"): the site starts afresh for each.
   const flows: Record<string, unknown> = {}
   for (const toolset of BROWSER_OPERATOR_TOOLSETS) {
@@ -777,6 +780,61 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
   out.records = writer.records().map(r => ({ line: r.line, outcome: r.outcome }))
   out.log = writer.log()
   out.work = sites.work.map(w => ({ ...w }))
+  await page.loadURL('https://op.test/').catch(() => {})
+  await wait(300)
+  return out
+}
+
+/**
+ * A write carrying a file (design 「ブラウザの添付」 12-23) on the real window: the page's file field holds the run's
+ * stand-in (zeros of the same name and size, put in through DevTools as the window's attach does); its multipart write is
+ * held as parts, and what reaches the site is the body the run built from its copy, only after the person's press. A
+ * write held as parts is never sent without that body, and a body is never sent in place of an ordinary write.
+ */
+async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string) {
+  const out: Record<string, unknown> = {}
+  const page = win.webContents
+  const js = (code: string) => page.executeJavaScript(code, true)
+  const real = new TextEncoder().encode('%PDF-REAL-CONTENT-7f3a')
+  const standIn = path.join(dir, 'contract.pdf')
+  fs.writeFileSync(standIn, new Uint8Array(real.length))
+  const sha = (d: Uint8Array) => crypto.createHash('sha256').update(d).digest('hex')
+  const copy = { name: '契約書.pdf', type: 'application/pdf', bytes: real, sha256: sha(real), folder: '法務', modified: new Date().toISOString(), readers: 3 }
+  const permits: unknown[] = []
+  const cards: unknown[] = []
+  const writer = createFrameWriter({
+    companyId: 'company-1', runId: `bf_${'e'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    frames: [{ frame: 1, method: 'POST', path: '/attach/apply', query: null, fields: {}, max: 1, left: 1, body: ['title'], show: { title: '件名' }, confirm: 'person', files: { contract: '契約書' } }],
+    api: {
+      async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+      async frameReport() { return { kind: 'ok', value: {} } },
+    },
+    promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${sha(new TextEncoder().encode(v))}`, ask: async () => 'denied' }),
+    press: () => ({ sha256Hex: sha, ask: async q => { cards.push(q.items); return { kind: 'pressed', seq: 1 } } }),
+    attachments: () => new Map([['contract', copy]]),
+  })
+  let hooks: (held: HeldPageWrite) => Promise<HeldPageWriteAnswer> = held => writer.hold(held)
+  await page.loadURL('https://op.test/attach')
+  out.entered = await win.browse.enter(() => false, { holdWrite: held => hooks(held), neverRead: () => false })
+  const doc = await page.debugger.sendCommand('DOM.getDocument', {}) as { root: { nodeId: number } }
+  const { nodeId } = await page.debugger.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#contract' }) as { nodeId: number }
+  await page.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files: [standIn] })
+  out.pageSees = await js(`zeros()`)
+  out.applied = await js(`send('/attach/apply')`)
+  out.cards = cards
+  out.permits = permits
+  // The window's own send: a parts write without the run's body, and an ordinary write given one, are never sent.
+  const tries: Record<string, unknown> = {}
+  hooks = async held => {
+    const r = await held.send({ ready: async () => true, beforeSend: () => true }, held.body.kind === 'parts' ? undefined : new TextEncoder().encode('title=swapped'))
+    tries[held.url.split('/').pop() as string] = { kind: held.body.kind, sent: r.sent }
+    return { kind: 'fail' }
+  }
+  await js(`send('/attach/raw')`)
+  await js(`sendText('/attach/swap')`)
+  out.tries = tries
+  await win.browse.leave()
+  out.site = sites.attach.map(a => ({ path: a.path, real: a.body.includes('%PDF-REAL-CONTENT-7f3a'), zeros: a.body.includes('\u0000'), name: a.body.includes('filename="契約書.pdf"') }))
   await page.loadURL('https://op.test/').catch(() => {})
   await wait(300)
   return out

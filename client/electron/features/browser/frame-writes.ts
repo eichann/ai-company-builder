@@ -27,8 +27,8 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWriteLogStep, workWriteLine,
-  type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWriteLogStep, workWriteLine,
+  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import { browserPathSegments, browserPromiseVerdict, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
 import { browserMadeFrom } from '../../../../shared/core/browser-skill'
@@ -38,10 +38,11 @@ import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../
 import type { BrowserLinesAnswer } from './lines-api'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
+import { assembleHeldParts, attachCardItem, type AssembledBody, type AttachedFile } from '../../../shared/browser-attach'
 
 /** The server's frames routes as one write uses them (the member's session; the permit and a sure report carry this PC's key). */
 export interface FrameWritesApi {
-  framePermit(companyId: string, runId: string, body: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string } }): Promise<BrowserLinesAnswer>
+  framePermit(companyId: string, runId: string, body: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }; files?: Record<string, string> }): Promise<BrowserLinesAnswer>
   frameReport(companyId: string, runId: string, body: { write: number; result: 'done' | 'not_sent' | 'unknown' | 'refused'; reason?: string; created?: string; checked?: 'unchanged' }): Promise<BrowserLinesAnswer>
 }
 
@@ -80,17 +81,18 @@ export interface WriterPress {
 
 /**
  * The held write's fingerprint (`browserHeldWriteFingerprint`): its method, its address as the page sent it (path and
- * query), its content type and its body's bytes. Made again from the held write each time it is needed, never kept. Null
+ * query), its content type and its body's bytes — for a write carrying a file, the bytes the run built and sends
+ * (`built`: the file's real content in them). Made again from the held write each time it is needed, never kept. Null
  * when it cannot be made (an unreadable body, a header with a line break): such a write is never sent.
  */
-function heldFingerprint(held: HeldPageWrite, sha256Hex: (d: Uint8Array) => string): string | null {
-  if (held.body.kind === 'unreadable') return null
+function heldFingerprint(held: HeldPageWrite, sha256Hex: (d: Uint8Array) => string, built?: Uint8Array): string | null {
+  if (held.body.kind === 'unreadable' || (held.body.kind === 'parts' && !built)) return null
   let address: string
   try {
     const u = new URL(held.url)
     address = held.url.slice(u.origin.length).replace(/#.*$/s, '')
   } catch { return null }
-  const body = held.body.kind === 'text' ? new TextEncoder().encode(held.body.text) : new Uint8Array(0)
+  const body = built ?? (held.body.kind === 'text' ? new TextEncoder().encode(held.body.text) : new Uint8Array(0))
   try {
     return browserHeldWriteFingerprint({ method: held.method, address, contentType: held.contentType, body }, sha256Hex)
   } catch { return null }
@@ -158,6 +160,12 @@ export interface FrameWriterDeps {
   promise?: () => WriterPromise | null
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
   press?: () => WriterPress | null
+  /**
+   * The files this run put into the page, by the field each went into (attach-files.ts `approved`): a held write carrying
+   * a file element is built from these copies (browser-attach.ts), and only for a `confirm: person` frame that declares the
+   * field. Absent: a write carrying a file is refused, as before.
+   */
+  attachments?: () => ReadonlyMap<string, AttachedFile>
   /**
    * A run under test (事前テスト): the first held write that fits a frame is handed here — its frame, its shape and the
    * promise's check (digests) — for the server's judgment, and is **never sent** (no permit, no press, no card question);
@@ -241,7 +249,19 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   async function decide(held: HeldPageWrite, h: Held): Promise<HeldPageWriteAnswer> {
     const fail: HeldPageWriteAnswer = { kind: 'fail' }
     const keep = (r: Kept, outcome: BrowserRunWriteOutcome) => keepRecord(h, r, outcome)
-    const shapeOf = readHeldWrite({ method: held.method, url: held.url, host: deps.host, contentType: held.contentType, body: held.body })
+    // A write carrying a file the page holds on disk (only the run's stand-in can be one): built from the copy the run read,
+    // its fields read from the text parts. Fields any `confirm: person` frame declares may carry one here; the frame it fits
+    // is checked below. Anything else about it: refused as a file (or unreadable), never sent.
+    let built: Extract<AssembledBody, { ok: true }> | null = null
+    let readable: HeldBody = held.body
+    if (held.body.kind === 'parts') {
+      const declared: Record<string, string> = {}
+      for (const f of deps.frames) if (f.confirm === 'person' && f.files) Object.assign(declared, f.files)
+      const a = assembleHeldParts({ contentType: held.contentType, parts: held.body.parts, declared, approved: new Map(deps.attachments?.() ?? []) })
+      // Not built: the parts themselves are read (the core refuses them as a file), or the body is unreadable.
+      if (a.ok) { built = a; readable = { kind: 'text', text: a.fieldsText } } else if (a.problem === 'unreadable') readable = { kind: 'unreadable' }
+    }
+    const shapeOf = readHeldWrite({ method: held.method, url: held.url, host: deps.host, contentType: held.contentType, body: readable })
     // Stopped, locked, over, abandoned: nothing is sent (the page sees a failure).
     if (closed || locked || over || !deps.going()) {
       keep({ line: h.line, outcome: originalMayHaveGone ? 'unknown' : 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, originalMayHaveGone ? 'unknown' : 'not-sent')
@@ -267,6 +287,13 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const line = workWriteLine(frame.method, frame.path, frame.query)
     h.line = line
     h.frame = frame.frame
+    // A file goes only with the person's press, to a field this very frame declares (the server asks the same).
+    const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
+    if (built && (frame.confirm !== 'person' || !built.files.every(f => own(frame.files, f.field)))) {
+      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'file' }, 'refused')
+      return fail
+    }
+    const files = built && built.files.length > 0 ? Object.fromEntries(built.files.map(f => [f.field, `sha256:${f.file.sha256}`])) : null
     // 事前テスト: this is the write the test runs to. The server judges it as a permit would; it never leaves, and the run
     // ends here (nothing more is held for sending). The promise's check goes with it (an unreadable one: none, so refused).
     if (deps.trial) {
@@ -348,8 +375,12 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let pressRef: { seq: number; fingerprint: string } | undefined
     const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
     if (frame.confirm === 'person') {
-      const fingerprint = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d)) : null
-      const items = pressCardItems(frame, shape)
+      const fingerprint = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
+      const fields = pressCardItems(frame, shape)
+      // Each file under the target's heading for its field: its name, size, folder and date (and who may read it, when
+      // only some may). A name the card cannot show as it is (a character that hides or turns text) is refused.
+      const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
+      const items = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
       // Without the run's promise nothing checked that every field is explained (the card would leave some out): refused,
       // as is a value the card cannot show as it is sent.
       if (!pressPort || !promise || fingerprint === null || items === null) {
@@ -390,11 +421,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         // The press's fingerprint made again from the write held now (never the one the card was made from).
         let press: { seq: number; fingerprint: string } | undefined
         if (pressRef) {
-          const fpNow = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d)) : null
+          const fpNow = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
           if (fpNow === null || fpNow !== pressRef.fingerprint) return false
           press = { seq: pressRef.seq, fingerprint: fpNow }
         }
-        const a = await deps.api.framePermit(deps.companyId, deps.runId, { frame: frame.frame, request, ...(check ? { check } : {}), ...(press ? { press } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+        const a = await deps.api.framePermit(deps.companyId, deps.runId, { frame: frame.frame, request, ...(check ? { check } : {}), ...(press ? { press } : {}), ...(files ? { files } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind === 'refused' && a.code && RUN_OVER.has(a.code)) over = true
         // A pressed write whose permit answer was lost: the press may be used up by a permit this app never saw. Nothing
         // more is sent in this run (never a second press for the same thing); the server's time makes its write unknown.
@@ -415,7 +446,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         const wall = now() - askedWall
         return mono >= 0 && mono < valid && wall >= 0 && wall < valid
       },
-    })
+    // A write carrying a file: the bytes built from the copy (what the fingerprint and the permit's `files` are made of).
+    }, built?.body)
     const permitted = permit as BrowserFramePermit | null
     if (!outcome.sent) {
       // Never left: told `not_sent` when a unit was taken (no permit: nothing to tell) — unless the page's original may

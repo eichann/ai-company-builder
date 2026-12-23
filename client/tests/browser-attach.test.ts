@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { assembleHeldParts, attachCardItem, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
+import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
 import { readHeldWrite } from '../shared/browser-frame-writes'
 import { createRunAttachments } from '../electron/features/browser/attach-files'
 
@@ -161,4 +161,22 @@ test('main refuses a file outside the company folder, through a link, in .git, m
   assert.equal(await why('営業/契約書/a.pdf'), 'too-many')
   await run.dispose()
   assert.deepEqual(fs.readdirSync(temp), [])
+})
+
+test('the window reads a held file write only within its limits: at most so many parts, so much text; nothing more is ever held as parts', () => {
+  const text = (n: number) => new Uint8Array(n)
+  assert.deepEqual(heldPartsOf([text(3), null, text(2)])?.map(p => p.kind), ['bytes', 'file', 'bytes'])
+  assert.ok(heldPartsOf(Array.from({ length: HELD_PARTS_LIMITS.parts }, () => null)))
+  assert.equal(heldPartsOf(Array.from({ length: HELD_PARTS_LIMITS.parts + 1 }, () => null)), null, 'too many parts')
+  assert.ok(heldPartsOf([text(HELD_PARTS_LIMITS.textBytes), null]))
+  assert.equal(heldPartsOf([text(HELD_PARTS_LIMITS.textBytes), null, text(1)]), null, 'too much text')
+})
+
+test('the window sends a built body in place of a held file write only when it is bytes within the limit (a second layer behind the assembly)', () => {
+  assert.equal(builtBodySendable(new Uint8Array(1)), true)
+  assert.equal(builtBodySendable(new Uint8Array(BROWSER_ATTACH_LIMITS.bodyBytes)), true)
+  assert.equal(builtBodySendable(new Uint8Array(BROWSER_ATTACH_LIMITS.bodyBytes + 1)), false)
+  assert.equal(builtBodySendable(new Uint8Array(0)), false)
+  assert.equal(builtBodySendable(undefined), false)
+  assert.equal(builtBodySendable('body'), false)
 })
