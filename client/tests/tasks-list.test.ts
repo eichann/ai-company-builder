@@ -635,3 +635,16 @@ test('a meeting the member could not read when its 「議事録を確認する�
   assert.equal(world.detailReads, reads + 1)
   assert.equal(later.data.items.find(i => i.id === 'task-rv0002')?.meetingAt, '2026-11-24T01:00:00.000Z')
 })
+
+// records.md "Audiences": the yes to 「…を変えると、あなたはこの記録を見られなくなります」 goes to the server only as `true`,
+// and the server's question comes back with its code (the screen asks with it).
+test('the yes to losing sight is sent only as true; the question comes back with its code', async () => {
+  const h = harness({ 'POST /api/companies/co1/records/item/task-abc123/actions/hand_over': { status: 409, body: { code: 'WOULD_LOSE_SIGHT', error: '「担当の営業」を変えると、あなたはこの記録を見られなくなります。' } } })
+  const r = await h.api.act('co1', 'task-abc123', { action: 'hand_over', expectedVersion: 1 })
+  assert.deepEqual(r, { success: false, offline: false, code: 'WOULD_LOSE_SIGHT', error: '「担当の営業」を変えると、あなたはこの記録を見られなくなります。' })
+  assert.equal(h.requests.at(-1)?.body?.loseSight, undefined)
+  await h.api.act('co1', 'task-abc123', { action: 'hand_over', expectedVersion: 1, loseSight: true })
+  assert.equal(h.requests.at(-1)?.body?.loseSight, true)
+  await h.api.act('co1', 'task-abc123', { action: 'hand_over', expectedVersion: 1, loseSight: 'yes' } as never)
+  assert.equal(h.requests.at(-1)?.body?.loseSight, undefined)
+})
