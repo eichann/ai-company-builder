@@ -269,10 +269,10 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     expect(attach(right, now, d.attachments[0].sha256).value.draft.attachments[0].record.changed).toBeUndefined()
   })
 
-  it('本人がカードを見て本文を直したら「変わった」は消え、宛先だけの直しでは消えない', async () => {
+  it('本人がカードを見て本文を直したら「変わった」は消え、宛先だけの直しでは消えない（カードは件名と本文もいっしょに送る）', async () => {
     const { d, now } = await moved('本人が直す')
     const renewed = attach(d, now, d.attachments[0].sha256).value.draft
-    const cc = await reword(human, renewed, { ccRefs: [] })
+    const cc = await reword(human, renewed, { subject: renewed.subject, body: renewed.body, ccRefs: [] })
     expect(cc.attachments[0].record.changed).toBe(true)
     expect((await reword(human, cc, { body: '合計は 1,230,000 円です。' })).attachments[0].record.changed).toBeUndefined()
   })
