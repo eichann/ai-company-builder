@@ -76,6 +76,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   const movedAt = (r: SampleRecord) => new Date(opened - (r.movedDaysAgo ?? 0) * 86_400_000).toISOString()
   const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: withHeld(structuredClone(r), opened), version: 1, updatedAt: movedAt(r), touched: 0 }]))
   const approvals = new Map<string, ApprovalRequest>()
+  /** What went to the outside service in this practice company (a change written there, or written back), in order. */
+  const outsideWrites: Array<{ recordId: string; at: string; fields: Record<string, LedgerValue> }> = []
   /** A screen's create's request key → the record it makes (the server derives the id from the key). */
   const madeIds = new Map<string, string>()
   let approvalSeq = 0
@@ -326,8 +328,6 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
    * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
    * automatic (`field_policy_defaults: auto`, never money) — else `APPROVAL_REQUIRED` — and the values are written.
    */
-  /** What went to the outside service in this practice company (a change written there, or written back), in order. */
-  const outsideWrites: Array<{ recordId: string; at: string; fields: Record<string, LedgerValue> }> = []
   async function runUpdate(member: Member, actor: Actor, _pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
