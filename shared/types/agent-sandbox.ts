@@ -5,6 +5,7 @@
  */
 import type { AgentSandboxMode, AgentSandboxSettings } from '../core/agent-sandbox'
 import type { AgentBrowserPolicy } from './agent-browser'
+import type { BrowserSignIns } from '../core/browser-sign-ins'
 import type { BrowserSiteParts } from '../core/browser-site-parts'
 import type { BrowserPersonLevel } from '../core/browser-operation'
 import type { AgentStopPolicy } from './agent-stop'
@@ -92,6 +93,12 @@ export interface AgentPolicy {
    * they ignore it. A domain absent here uses what the app carries, if anything.
    */
   browserParts?: BrowserSiteParts[]
+  /**
+   * The registered domains' sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts): only while
+   * `browser` is on, only valid ones, absent when none. A field of its own, never inside `browserParts` (released apps
+   * drop a whole parts setting with a key they do not know); they ignore it, and their windows keep refusing the move.
+   */
+  browserSignIns?: BrowserSignIns[]
   /**
    * The caller's own level on each registered domain (「ブラウザ操作を使える人」, agent-browser.md "Who may
    * use a site"): only while `browser` is on, one entry per listed site, absent when none. The app keeps a

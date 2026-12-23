@@ -243,6 +243,9 @@ function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: numbe
   if (code === 'BROWSER_AI_STOPPED') return W.stopped
   if (code.startsWith('BROWSER_DEVICE_')) return W.pc
   if (code === 'BROWSER_SKILL_AMBIGUOUS') return W.skillAmbiguous
+  // What the person does next, when the server says which (trial 12/23: the reason was only on the admin's screen).
+  if (code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED') return W.skillSiteNotRegistered
+  if (code === 'BROWSER_SKILL_NOT_APPROVED') return W.skillNotApproved
   if (code.startsWith('BROWSER_SKILL_')) return W.skill
   return W.failed
 }

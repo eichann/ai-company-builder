@@ -198,6 +198,7 @@ import { registerBrowserDeviceIpc } from './features/browser/device-ipc'
 import { createBrowserRecordings, createBrowserRecordingsHttp } from './features/browser/recording'
 import { createBrowserSkillDraftsHttp } from './features/browser/skill-drafts'
 import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
+import { createCompanySkill, registerCompanySkillIpc } from './features/browser/show/company-skill'
 import { BROWSER_AI_OPT_IN_FILE } from '../shared/browser-ai'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
@@ -1252,6 +1253,14 @@ const browserRecordings = createBrowserRecordings({
   changed: companyId => appWindow.send('browser:changed', { companyId }),
 })
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
+// 「手順ができました」 → ［会社で使えるようにする］ (features/browser/show): the AI draws the card, the person presses it from any
+// window showing a consultation of that company; the member's session only.
+const browserSkillDraftsHttp = createBrowserSkillDraftsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies })
+const companySkill = createCompanySkill({
+  baseUrl: getServerApiUrl, cookies: session.cookies, draft: (companyId, draftId) => browserSkillDraftsHttp.get(companyId, draftId),
+  newId: () => randomUUID(), now: () => new Date().toISOString(),
+})
+registerCompanySkillIpc(ipc, { companySkill, showsCompany: (event, companyId) => chatWindows.showsConsultation(event, companyId, null) })
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
@@ -1686,7 +1695,7 @@ app.whenReady().then(async () => {
       browserWorks: { available: browserWorks.available, work: input => browserWorks.work(input) },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
-      browserSkillDrafts: { available: browserWorks.available, ...createBrowserSkillDraftsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }) },
+      browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input) },
       browserWrites,
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).

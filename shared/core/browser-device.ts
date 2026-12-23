@@ -53,6 +53,8 @@ export const BROWSER_DEVICE_LIMITS = {
   label: 60,
   /** Registrations not stopped, per member and company (pending or enabled). */
   livePerMember: 10,
+  /** PCs made usable with one press (「まとめて使えるようにする」): the screen lists every one of them first. */
+  enableAtOnce: 50,
 } as const
 
 const LABEL_UNSAFE_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/
@@ -79,6 +81,7 @@ export const BROWSER_DEVICE_WORDS = {
   } satisfies Record<BrowserDeviceRefusal, string>,
   badKey: 'この PC の印が正しくありません。アプリを新しくしてください',
   badLabel: 'PC の名前を 60 文字までで入れてください',
+  badBatch: `使えるようにする PC を選び直してください（一度に ${BROWSER_DEVICE_LIMITS.enableAtOnce} 台まで）`,
   tooMany: '登録できる PC の数を超えています。使わない PC の登録をやめてから、もう一度登録してください',
   notFound: 'PC の登録が見つかりません',
   stateChanged: '状態が変わりました。画面を開き直してください',

@@ -52,6 +52,8 @@ import type {
   PluginAudienceView,
   PluginMappingCheck,
   PluginMoneyBatchesView,
+  PluginSheetsView,
+  SheetAudienceVerdict,
   PluginRolesView,
   PluginStepSkillsView,
   PluginStepJobsView,
@@ -385,7 +387,7 @@ export const agentSandboxSchema = topLevel<AgentSandboxView>({
 })
 // 「ブラウザ操作」 (shared/types/agent-browser.ts)
 export const agentBrowserSchema = topLevel<AgentBrowserView>({
-  settings: obj, overrides: list, updatedAt: nullableStr, updatedBy: nullableStr, history: list, siteParts: z.optional(list),
+  settings: obj, overrides: list, updatedAt: nullableStr, updatedBy: nullableStr, history: list, siteParts: z.optional(list), signIns: z.optional(list),
 })
 // 「ブラウザ操作に使う PC」 (shared/types/browser-devices.ts) and 「使える人」 (shared/types/browser-lines.ts)
 export const browserDevicesSchema = topLevel<BrowserDevicesList>({ items: list, more: bool, history: list })
@@ -412,6 +414,8 @@ export const browserSkillRequestSchema = topLevel<BrowserSkillRequestView>({
   requestedBy: obj, requestedAt: str, writes: list, neverRead: list, afterRead: list, accountMarker: nullableStr, declaration: str, steps: str, domainRegistered: bool,
   decidedBy: z.nullable(obj), decidedAt: nullableStr, mode: z.nullable(z.enum(['per_run', 'pre_approved'])), mine: bool,
 })
+/** POST /browser-devices-enable: every PC made usable with one press. */
+export const browserDevicesEnabledSchema = topLevel<{ devices: BrowserDeviceView[] }>({ devices: list })
 export const browserDeviceSchema = topLevel<BrowserDeviceView>({
   id: str, userId: str, label: str, state: z.enum(['pending', 'enabled', 'revoked']), revokeReason: nullableStr,
   requestedAt: str, enabledAt: nullableStr, enabledBy: nullableStr, revokedAt: nullableStr, revokedBy: nullableStr, lastUsedAt: nullableStr,
@@ -522,6 +526,12 @@ export const importReportSchema = topLevel<ImportReport>({ status: str, reason: 
 export const connectionRenewSchema = topLevel<{ connectionId: string }>({ connectionId: str })
 export const pluginRolesSchema = topLevel<PluginRolesView>({ pluginId: str, label: str, roles: list, overrides: list, history: list })
 export const pluginMoneyBatchesSchema = topLevel<PluginMoneyBatchesView>({ pluginId: str, fields: list })
+/** A business's sheets copied into company spreadsheets (server services/sheet-copies.ts). */
+export const pluginSheetsSchema = topLevel<PluginSheetsView>({ pluginId: str, sheets: list })
+/** Who can open a file, before choosing it (nothing written). */
+export const sheetCheckSchema = topLevel<{ verdict: SheetAudienceVerdict; groups: string[] }>({ verdict: str as unknown as z.ZodMiniType<SheetAudienceVerdict>, groups: list as unknown as z.ZodMiniType<string[]> })
+/** What a press of 「残った内容を消す」 did: rows emptied, rows still left, why the first one left was not emptied. */
+export const sheetEmptySchema = topLevel<{ emptied: number; left: number; reason: string | null }>({ emptied: num, left: num, reason: nullableStr })
 export const pluginStepSkillsSchema = topLevel<PluginStepSkillsView>({ steps: list })
 /** A plugin's timed steps and who runs each: each row checked (a row the screen cannot read refuses the answer). */
 export const stepJobSchema = topLevel<StepJobView>({

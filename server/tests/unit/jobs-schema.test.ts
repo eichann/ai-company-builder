@@ -66,6 +66,8 @@ const LATER_TABLES = [
   'agent_browser_site_parts',
   // 「外部の読み込み先」 a registered domain's pages tried to load and a member's window refused, for an admin to decide.
   'browser_blocked_hosts',
+  // A registered domain's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts).
+  'agent_browser_sign_ins',
   // agent-browser.md "Plans, executions, permits and locks": plans, executions, reports, target locks, type grants.
   'browser_plans',
   'browser_executions',
