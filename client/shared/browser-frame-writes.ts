@@ -939,7 +939,7 @@ export const BROWSER_WORK_WORDS = {
    * In place of the footer when the card asks the member to decide (its question is never in these words). Only said for a
    * run that wrote nothing (`workStopNext`): a new request starts that work over from the site's own state.
    */
-  askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことと［そのまま進める］［やめる］を出しました。ユーザーの返事を待ってください。ユーザーが［そのまま進める］を押すと、「同じ頼みをもう一度進めてください」という決まった言葉が届きます。そのときは同じ頼みを、同じ site・skill でもう一度してください（decision は入れなくてかまいません。押されたカードはアプリが見つけます）。［やめる］なら、続けないでください。',
+  askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことと［そのまま進める］［やめる］を出しました。ユーザーの返事を待ってください。ユーザーが［そのまま進める］を押すと、「同じ頼みをもう一度進めてください」という決まった言葉が届きます。そのときは同じ頼みを、同じ site・skill・task（同じ言葉）でもう一度してください（decision は入れなくてかまいません。押されたカードはアプリが見つけます）。［やめる］なら、続けないでください。',
   /** In place of the footer when the card offers ［開いてログインする］ and goes on after it (`resume`: a run that wrote nothing). */
   loginFooter: 'この作業では、サイトにまだ何も書いていません。カードに［開いてログインする］を出しました。ユーザーの返事を待ってください。ユーザーがログインして ACB の画面に戻ると、「続きから進めてください」という決まった言葉が届きます。そのときは同じ頼みをもう一度してください（decision は入れません）。',
   /** A login stop after a write was held: the card offers the window only; the member asks again (no going on by itself). */
@@ -1324,6 +1324,8 @@ export const BROWSER_TRIAL_WORDS = {
   /** `trial` asked without a Skill (only a company Skill can be tested). */
   needsSkill: '事前テストは、会社や部署の Skill を使う作業でだけできます。skill に Skill の名前かパスを入れて頼み直してください。',
   /** A 事前テスト's card named by a request that is not one: it goes on only as a 事前テスト. */
+  /** A real request (no card named) right after the member pressed ［そのまま進める］ on a 事前テスト's card (once). */
+  decisionTrialPressed: 'ユーザーが［そのまま進める］を押したのは、事前テストのカードです。続けるなら、同じ頼みに trial: true を入れてもう一度頼んでください（サイトには何も送りません）。本番で書くなら、ユーザーに確かめてから、もう一度頼んでください。何もしていません。',
   decisionTrial: 'このカードは事前テストのものです。続けるときも事前テストとしてだけ続けられます（サイトには何も送りません）。同じ頼みに trial: true を入れて、decision にカードの番号を入れて頼み直してください。本番で書くなら、decision を入れずに新しく頼んでください。',
 } as const
 
