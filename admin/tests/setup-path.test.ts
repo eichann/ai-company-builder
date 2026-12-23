@@ -112,7 +112,7 @@ describe('動くまでの準備', () => {
   it('a step that starts at a time: 動かす人を決める, with the way to the 「手順」 tab; done once someone is chosen; waits while the business is off', () => {
     const rowOf = (f: SetupFacts) => setupPath(f).find((r) => r.id === 'step:morning')
     const step = (responsible: string | null) => [{ step: 'morning', label: '朝の確かめ', responsible }]
-    expect(rowOf(facts({ stepJobs: step(null) }))).toMatchObject({ label: '時刻で動く手順「朝の確かめ」：動かす人を決める', state: 'todo', place: { page: 'business', tab: 'steps' } })
+    expect(rowOf(facts({ stepJobs: step(null) }))).toMatchObject({ label: '自動の仕事「朝の確かめ」：動かす人を決める', state: 'todo', place: { page: 'business', tab: 'steps' } })
     expect(rowOf(facts({ stepJobs: step('u1') }))?.state).toBe('done')
     const off = facts({ stepJobs: step(null) })
     off.business = { ...off.business, install: install({ enabled: false }) }

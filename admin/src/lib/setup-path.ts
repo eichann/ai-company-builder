@@ -150,9 +150,9 @@ export function setupPath(f: SetupFacts): SetupRow[] {
     const chosen = s.responsible !== null
     const ready = !!bInstall?.enabled
     rows.push({
-      id: `step:${s.step}`, label: `時刻で動く手順「${s.label}」：動かす人を決める`, place: { page: 'business', tab: 'steps' },
+      id: `step:${s.step}`, label: `自動の仕事「${s.label}」：動かす人を決める`, place: { page: 'business', tab: 'steps' },
       state: chosen ? 'done' : ready ? 'todo' : 'waiting', ...(!chosen && !ready ? { note: '業務がオンになってから' } : {}),
-      hint: '「手順」で動かす人を選びます。選ばれた人が ACB で受け取ると動きます。',
+      hint: '「手順」で動かす人を選びます。選ばれた人が ACB で引き受けると動きます。',
     })
   }
 
