@@ -264,6 +264,16 @@ test('a 非公開 案件 shows who takes part; who may change it adds and takes 
 
 // 「使う機能」 (owner decision 2026-11-07): a record of a feature turned off is 「見るだけ」 — the card
 // says so and offers nothing to press. Catches the note missing and ［済んだ］ / ［取り込まない］ still shown.
+// Writing for members: a card that could not be read says what to do next and offers ［もう一度］, which reads it again.
+test('a card not reached: the calm line with ［もう一度］, which reads it again', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { unreached: '1' })
+  const failed = page.getByRole('alert')
+  await expect(failed).toContainText('うまくいきませんでした。少し待ってから、もう一度押してください')
+  await failed.getByRole('button', { name: 'もう一度' }).click()
+  await expect(page.getByTestId('record-card').getByRole('region', { name: '要約' })).toContainText('窓口を2つから3つに増やす方向で合意')
+  expectNoPageErrors(state)
+})
+
 test('a record of a feature turned off: 「この機能は今オフです」 and nothing to press', async ({ page }) => {
   const state = await openPreview(page, 'record-card', { record: 'slack', off: '1' })
   const card = page.getByTestId('record-card')

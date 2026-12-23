@@ -41,6 +41,8 @@ let services: any, db: any, app: Hono
 
 /** Steps of a version: `morning` runs at 08:00 (absent from 0.3.0); `work` is a record's step. */
 const steps = (withMorning: boolean) => `
+roles:
+  checker: { label: 朝に確かめる人 }
 steps:
   work:
     label: 案件を進める
@@ -57,6 +59,7 @@ ${withMorning ? `  morning:
     tools: [records]
     actions: []
     creates: []
+    runs_as: [{ type: role, id: checker }]
 ` : ''}`
 
 async function call(user: string, method: string, path: string, body?: unknown) {
@@ -121,7 +124,7 @@ describe('a step started by when: as its one job', () => {
   it('lists the timed steps only; a member may not choose', async () => {
     const listed = await call('sj-owner', 'GET', '/plugins/sample-sales/step-jobs')
     expect(listed.status).toBe(200)
-    expect(listed.body.data.steps).toEqual([{ step: 'morning', label: '朝の確かめ', responsible: null, jobId: null, state: null }])
+    expect(listed.body.data.steps).toEqual([{ step: 'morning', label: '朝の確かめ', responsible: null, jobId: null, state: null, suggested: [], choosable: expect.any(Array) }])
     expect((await call('sj-alice', 'PUT', '/plugins/sample-sales/step-jobs/morning', { userId: 'sj-alice' })).status).toBe(403)
     expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/step-jobs/work', { userId: 'sj-alice' })).status).toBe(404)
   })
@@ -253,5 +256,30 @@ describe('handing a timed step to someone else, and taking it away', () => {
     expect((await call('sj-owner', 'DELETE', '/plugins/sample-sales/step-jobs/morning')).status).toBe(200)
     expect(jobRow(jobId).state).toBe('retired')
     expect(occState(left)).toEqual({ state: 'held', outcome_code: 'JOB_VERSION_CHANGED' })
+  })
+})
+
+describe('the person the business names for a step (runs_as)', () => {
+  const suggested = async () => (await call('sj-owner', 'GET', '/plugins/sample-sales/step-jobs')).body.data.steps[0].suggested
+  const audience = async (subjects: Json[]) => {
+    const now = await call('sj-owner', 'GET', '/plugins/sample-sales/audience')
+    const r = await call('sj-owner', 'PUT', '/plugins/sample-sales/audience', { subjects, revision: now.body.data.revision })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+  }
+
+  it('the holders of the role it names come first — only those the step could run as (members who see its records); nothing is chosen', async () => {
+    expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/roles/checker', { userIds: ['sj-alice', 'sj-bob'] })).status).toBe(200)
+    expect(await suggested()).toEqual(['sj-alice', 'sj-bob'])
+    await audience([{ type: 'user', id: 'sj-bob' }])
+    expect(await suggested()).toEqual(['sj-bob'])
+    // Whom the screen lists: the members who see its records (an owner sees every record; Alice no longer does).
+    expect([...(await call('sj-owner', 'GET', '/plugins/sample-sales/step-jobs')).body.data.steps[0].choosable].sort()).toEqual(['sj-bob', 'sj-owner'])
+    await audience([{ type: 'everyone', id: '' }])
+    expect(await suggested()).toEqual(['sj-alice', 'sj-bob'])
+    const all = (await call('sj-owner', 'GET', '/plugins/sample-sales/step-jobs')).body.data.steps[0].choosable
+    expect(all).toEqual(expect.arrayContaining(['sj-owner', 'sj-alice', 'sj-bob']))
+    expect(all).not.toContain('sj-outsider')
+    // A hint only: listing it chose nobody.
+    expect((await call('sj-owner', 'GET', '/plugins/sample-sales/step-jobs')).body.data.steps[0].responsible).toBeNull()
   })
 })

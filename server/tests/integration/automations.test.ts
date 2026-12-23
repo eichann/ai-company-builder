@@ -161,6 +161,49 @@ describe('GET /automations', () => {
     expect((await list('sj-owner'))[0].readiness.ready).toBe(true)
   })
 
+  it('the AI\'s emergency stop: told exactly when the run\'s claim refuses it (AI_STOPPED) — everyone\'s, the person\'s, each kind it reaches', async () => {
+    const owner = { companyId: CO, userId: 'sj-owner', role: 'owner' as const }
+    // The claim asks the stop before reading anything (ai-runs.ts `claimStopped`): its refusal code is the run's own answer.
+    const claimSaysStopped = async () => {
+      const r = await services.aiRuns.claimOccurrence(alice, { occurrenceId: `occ.${'0'.repeat(32)}`, deviceId: 'pc-alice-01', conversationId: 'c-1' })
+      return !r.ok && r.body.code === 'AI_STOPPED'
+    }
+    const agree = async (stopped: boolean) => {
+      expect(await claimSaysStopped()).toBe(stopped)
+      const [seen] = await list('sj-owner')
+      const [hers] = await list('sj-alice')
+      if (!stopped) {
+        expect(seen.readiness.ready, JSON.stringify(seen.readiness)).toBe(true)
+        expect(hers.readiness.ready).toBe(true)
+        return
+      }
+      expect(next(seen)).toEqual({ condition: 'ai-stopped', who: 'admin', canAct: true })
+      expect(next(hers)).toEqual({ condition: 'ai-stopped', who: 'admin', canAct: false })
+      // Never whose stop it is or why, to the person (agent-stop.ts `AI_STOPPED_WORDS`).
+      expect(hers.readiness.next.words).toBe('管理者が AI の動きを止めています。再開されるまで動きません。')
+    }
+    const stop = (body: Json) => {
+      const r = services.agentStops.stop(owner, { reason: 'test', ...body })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      return (r as Json).value.active[0].id as string
+    }
+    const release = (id: string) => expect(services.agentStops.release(owner, id).ok).toBe(true)
+
+    await agree(false)
+    for (const body of [{}, { userId: 'sj-alice' }, { tool: 'web' }, { tool: 'write' }]) {
+      const id = stop(body)
+      await agree(true)
+      release(id)
+      await agree(false)
+    }
+    // Another person's stop, and a kind no unattended run reaches (the member's PC commands): not this job's.
+    for (const body of [{ userId: 'sj-bob' }, { tool: 'command' }]) {
+      const id = stop(body)
+      await agree(false)
+      release(id)
+    }
+  })
+
   it('the plugin turned off: the step\'s gate says it cannot run — never ready', async () => {
     expect((await call('sj-owner', 'PUT', '/plugins/sample-sales/enabled', { enabled: false })).status).toBe(200)
     expect(next((await list('sj-owner'))[0])).toEqual({ condition: 'step-unavailable', who: 'admin', canAct: true })

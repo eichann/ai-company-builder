@@ -82,6 +82,15 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   const madeIds = new Map<string, string>()
   let approvalSeq = 0
   let touches = 0
+  /** Each record's 経緯 written here (the sample's own past is not: it starts empty), oldest first, as the engine keeps it. */
+  const ledger = new Map<string, LedgerEntry[]>()
+  const keep = (entry: LedgerEntry) => { ledger.set(entry.recordId, [...(ledger.get(entry.recordId) ?? []), entry]) }
+  /** An entry the engine would write for a change made here (no decision, no attachment). */
+  const entryOf = (row: Row, actor: Actor, member: Member, action: string, changes: LedgerEntry['changes'], note = '', fromState = row.rec.state): LedgerEntry => ({
+    recordId: row.rec.id, version: row.version, action, fromState, toState: row.rec.state, actorId: member.userId, actorKind: actor.kind, actorSource: null,
+    at: row.updatedAt, note, changes, attachments: [], decision: null, isDecision: false, typeVersion: types.get(row.rec.type)?.version ?? 1, reversesVersion: null,
+    proposedBy: null, conversationId: null, runId: actor.kind === 'ai' && !actor.consult ? 'kit-run' : null, ...(actor.via ? { via: actor.via } : {}),
+  })
 
   const memberOf = (userId: string): Member | null => {
     const p = data.people.find(x => x.id === userId)
@@ -290,6 +299,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       at: row.updatedAt, note, changes, attachments: [], decision: null, isDecision: action.decision, typeVersion: def.version, reversesVersion: null,
       proposedBy: null, conversationId: null, runId: null, ...(actor.via ? { via: actor.via } : {}),
     }
+    // Kept as the engine keeps it: the AI of a step's run is told apart from the AI answering in a consultation.
+    keep({ ...entry, runId: actor.kind === 'ai' && !actor.consult ? 'kit-run' : null })
     return { ok: true, value: { record: summary(row), entry } }
   }
 
@@ -328,7 +339,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
    * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
    * automatic (`field_policy_defaults: auto`, never money) — else `APPROVAL_REQUIRED` — and the values are written.
    */
-  async function runUpdate(member: Member, actor: Actor, _pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
+  async function runUpdate(member: Member, actor: Actor, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
     // Where it may be called from (the core's run checks `via`: plugin-operation-checks.ts); a read operation is not told apart here.
@@ -347,13 +358,16 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     row.version++
     row.updatedAt = now()
     row.touched = ++touches
+    const changed = Object.entries(asked).filter(([f, v]) => previous[f] !== v).map(([field, after]) => ({ field, before: previous[field] as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
+    // The engine names a plugin operation's change `<plugin>.<operation>` (plugin-operations.ts).
+    if (changed.length > 0) keep(entryOf(row, actor, member, `${pluginId}.${operation}`, changed))
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
     operations.set(id, { recordId, operation, previous, recordVersion: row.version, undone: false })
     outsideWrites.push({ recordId, at: row.updatedAt, fields: { ...asked as Record<string, LedgerValue> } })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
   /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, and its last. */
-  async function undoLast(_member: Member, _pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
+  async function undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
     const op = operations.get(operationId)
     const use = op ? own(manifest.uses?.operations, op.operation) : undefined
     if (!op || op.recordId !== last.recordId || !use || !reaches(use, last.call as never) || !Object.keys(op.previous).every(f => last.handed(f))) {
@@ -362,10 +376,13 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     if (op.undone) return refuse('conflict', 'この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
     const row = rows.get(op.recordId)!
     if (row.version !== op.recordVersion) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')
+    const back = Object.entries(op.previous).filter(([f, v]) => (row.rec.fields?.[f] ?? null) !== v).map(([field, after]) => ({ field, before: (row.rec.fields?.[field] ?? null) as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
     row.rec = { ...row.rec, fields: { ...row.rec.fields, ...op.previous as Record<string, string | number | boolean | null> } }
     row.version++
     row.updatedAt = now()
     row.touched = ++touches
+    // As plugin-operation-undo.ts writes it: `<plugin>.undo`, its note naming the operation taken back (UNDO_LABEL).
+    if (back.length > 0) keep(entryOf(row, { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }, member, `${pluginId}.undo`, back, `変更前の値を書き戻す（${operationId}）`))
     op.undone = true
     // Written back outside too (plugin-operation-undo.ts): the outside service shows the values before again.
     outsideWrites.push({ recordId: op.recordId, at: row.updatedAt, fields: { ...op.previous as Record<string, LedgerValue> } })
@@ -425,6 +442,10 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     if (unmet) return unmet
     const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now(), touched: ++touches }
     rows.set(chosen.id, row)
+    keep(entryOf(row, _actor, member, 'create', [
+      ...(row.rec.state ? [{ field: 'state', before: null, after: row.rec.state }] : []),
+      ...Object.entries(fields).filter(([, v]) => v !== null).map(([field, after]) => ({ field, before: null, after })),
+    ], '', ''))
     return { ok: true, value: { record: summary(row) } }
   }
   const okRequests = new Map<string, OkRequest>()
@@ -472,6 +493,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
 
   return {
     manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create, runUpdate, undoLast, requestOk, okStatus, approveOk,
+    /** A record's 経緯 written here, oldest first (the engine's ledger; the sample's own past is not in it). */
+    ledgerOf: (recordId: string): readonly LedgerEntry[] => ledger.get(recordId) ?? [],
     okRequests: () => [...okRequests.values()],
     /** The writes to the outside service of one record (the demo's 「外のサービスでの見え方」 marks only these). */
     outsideWritesOf: (recordId: string) => outsideWrites.filter(w => w.recordId === recordId).map(w => ({ ...w, fields: { ...w.fields } })),

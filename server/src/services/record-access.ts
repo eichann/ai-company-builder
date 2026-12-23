@@ -62,6 +62,7 @@ export function listedUserIds(row: ListedRow): string[] {
 }
 import type { Member } from './access'
 import type { Role } from '../../shared/core/roles'
+import { subjectsInclude, subjectUserIds } from '../../shared/core/who-subjects'
 
 /**
  * Is the member in this audience (null = no audience: everyone is)? Owners and admins always. An audience
@@ -70,13 +71,13 @@ import type { Role } from '../../shared/core/roles'
 export function inAudience(audience: RecordAudience | null | undefined, member: { userId: string; role: string }): boolean {
   // `== null`: a row built without the field has none (as with `members`); the type makes it required.
   if (audience == null || FULL_ACCESS_ROLES.has(member.role)) return true
-  return audience.subjects.some(s => s.type === 'everyone')
-    || listIncludes(audience.subjects.flatMap((s): ListSubject[] => (s.type === 'everyone' ? [] : [{ type: s.type, id: s.id, memberIds: s.memberIds }])), member.userId)
+  // The one matching rule of the "who" vocabulary (shared/core/who-subjects.ts).
+  return subjectsInclude(audience.subjects, member.userId)
 }
 
 /** Everyone an audience names now (its people, its groups' and departments'), owners and admins not added. */
 export function audienceUserIds(audience: RecordAudience | null | undefined): string[] {
-  return [...new Set((audience?.subjects ?? []).flatMap(s => (s.type === 'user' ? [s.id] : [...(s.memberIds ?? [])])))]
+  return subjectUserIds(audience?.subjects ?? [])
 }
 
 /**

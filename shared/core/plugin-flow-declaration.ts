@@ -41,6 +41,7 @@
  * state, a section's type, the files named) is checked with the package
  * (`plugin-package.ts`).
  */
+import { isWhoSubjectType, type WhoSubject, type WhoSubjectType } from './who-subjects'
 import { isValidSkillName } from './names'
 import {
   PLUGIN_STEP_STARTS, PLUGIN_VERSION_RE, ROLE_WHO_PREFIX,
@@ -235,7 +236,31 @@ function parseRoles(v: YamlValue | undefined, err: (m: string) => void): Record<
   return roles
 }
 
-function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<string, PluginStep> {
+/** The "who" subjects `runs_as` may name in this version: a role of this plugin, or one person (a company's own plugin). */
+const RUNS_AS_TYPES: readonly WhoSubjectType[] = ['role', 'user']
+export const MAX_RUNS_AS = 10
+
+/**
+ * A step's `runs_as` (design memo 12-23 PR 11): who runs or uses the step, in the "who" vocabulary (shared/core/who-subjects.ts)
+ * — `[{ type: role, id: <a role of roles> }]` or `{ type: user, id: <member id> }`. A hint the FDE / AI writes while building:
+ * the admin's choice starts from the people it names, never a grant. Anything else is refused (never read as "nobody").
+ */
+function parseRunsAs(where: string, v: YamlValue | undefined, roles: Record<string, PluginRoleDeclaration>, err: (m: string) => void): WhoSubject[] | undefined {
+  if (v === undefined) return undefined
+  const shape = `${where}の runs_as は、この手順を動かす・使う人の並びです（例：[{ type: role, id: 役割の名前 }]。役割は roles に書いたもの、人は { type: user, id: … }）`
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_RUNS_AS) { err(shape); return undefined }
+  const out: WhoSubject[] = []
+  for (const item of v) {
+    if (!isYamlMap(item) || Object.keys(item).some(k => k !== 'type' && k !== 'id') || typeof item.id !== 'string' || item.id.length === 0
+      || !isWhoSubjectType(item.type) || !RUNS_AS_TYPES.includes(item.type)) { err(shape); return undefined }
+    if (item.type === 'role' && !Object.prototype.hasOwnProperty.call(roles, item.id)) { err(`${where}の runs_as の役割「${item.id}」が roles にありません`); return undefined }
+    if (out.some(s => s.type === item.type && s.id === item.id)) { err(`${where}の runs_as に同じものが2回書かれています`); return undefined }
+    out.push({ type: item.type, id: item.id })
+  }
+  return out
+}
+
+function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDeclaration>, err: (m: string) => void): Record<string, PluginStep> {
   const steps: Record<string, PluginStep> = {}
   if (v === undefined) return steps
   if (!isYamlMap(v)) { err('steps は「手順の名前: { label, for か when, start, procedure, tools }」の形で書いてください'); return steps }
@@ -243,7 +268,7 @@ function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'browser_skills'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'browser_skills', 'runs_as'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -292,10 +317,12 @@ function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<
       if (tools?.includes('records') && (s.actions === undefined || s.creates === undefined)) err(`${where}は when の手順なので、AI が押してよい操作（actions）と作ってよい型（creates）を書いてください（無ければ []）`)
     }
     const browserSkills = parseBrowserSkills(where, s.browser_skills, s.start === 'person', err)
+    const runsAs = parseRunsAs(where, s.runs_as, roles, err)
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
       ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(browserSkills ? { browserSkills } : {}),
+      ...(runsAs ? { runsAs } : {}),
     }
     if (!procedure) continue
     if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }
@@ -405,7 +432,7 @@ export function parseFlow(raw: { [k: string]: YamlValue }, err: (m: string) => v
   const compute = parseCompute(raw.compute, err)
   const sheets = parseSheets(raw.sheets, err)
   return {
-    roles, settings: parseSettings(raw.settings, roles, err), steps: parseSteps(raw.steps, err), ui: parseUi(raw.ui, err), upgrade: parseUpgrade(raw.upgrade, raw.version, err),
+    roles, settings: parseSettings(raw.settings, roles, err), steps: parseSteps(raw.steps, roles, err), ui: parseUi(raw.ui, err), upgrade: parseUpgrade(raw.upgrade, raw.version, err),
     ...(hands !== undefined ? { hands } : {}),
     ...(compute !== undefined ? { compute } : {}),
     ...(sheets !== undefined ? { sheets } : {}),
