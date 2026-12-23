@@ -33,7 +33,7 @@ import { fakeUpstream } from '../helpers/fake-upstream'
 import { PLUGIN_FIXTURES, enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
-import { NOT_READ_WHOLE } from '../../src/services/plugins/plugin-import'
+import { LINK_NOT_READ, NOT_READ_WHOLE } from '../../src/services/plugins/plugin-import'
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -264,15 +264,37 @@ describe('an answer about another object during the import', () => {
     expect(db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)).toEqual(before)
   })
 
-  it('a linked object whose read answers another one is not linked as that one', async () => {
+  it('a linked object whose read answers another one is not linked as that one: the link it has stays', async () => {
     const deal = recordOf('1000000006')
     const other = recordOf('1000000001')
     const sampleCustomer = customerOf(other)[0]
+    const before = customerOf(deal)
     expect(sampleCustomer).toBeTruthy()
-    expect(customerOf(deal)).not.toContain(sampleCustomer)
+    expect(before).toHaveLength(1)
+    expect(before).not.toContain(sampleCustomer)
     fake.faults.answerGetWithOther('companies', '2000000004', '2000000001')
     await services.pluginImport.run(owner, 'sample-sales')
-    expect(customerOf(deal)).not.toContain(sampleCustomer)
+    expect(customerOf(deal)).toEqual(before)
+  })
+
+  it('a linked object refused now keeps the link the records have (every row sharing it)', async () => {
+    const deals = [recordOf('1000000007'), recordOf('1000000008')]
+    const before = deals.map(customerOf)
+    expect(before.every(l => l.length === 1)).toBe(true)
+    fake.faults.failGetOfCompany('2000000005', 403)
+    const r = await services.pluginImport.run(owner, 'sample-sales')
+    expect(deals.map(customerOf)).toEqual(before)
+    expect(r.value.objects.deal.problems[LINK_NOT_READ]).toBeUndefined()
+  })
+
+  it("a deal's contacts are offered only from the answer about that deal, and each contact only as itself", async () => {
+    const id = recordOf('1000000003')
+    fake.faults.answerGetWithOther('deals', '1000000003', '1000000001')
+    expect(await services.pluginImport.recordContacts(member, id)).toEqual({ ok: false, reason: 'other-object' })
+    fake.faults.answerGetWithOther('contacts', '5000000001', '5000000002')
+    expect(await services.pluginImport.recordContacts(member, recordOf('1000000001'))).toEqual({ ok: false, reason: 'other-object' })
+    const fine = await services.pluginImport.recordContacts(member, recordOf('1000000001'))
+    expect(fine.ok && fine.contacts.map(c => c.externalId).sort()).toEqual(['5000000001', '5000000002'])
   })
 })
 

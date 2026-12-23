@@ -177,8 +177,10 @@ export interface FakeFaults {
   holdRequests(): () => void
   /** The next GET of this deal answers `status` (default 500) without doing anything; other requests pass. */
   failGetOfDeal(id: string, status?: number): void
-  /** The next GET of this deal or company answers another one of its kind (`withId`), as a wrong or merged answer would. */
-  answerGetWithOther(type: 'deals' | 'companies', id: string, withId: string): void
+  /** The next GET of this company answers `status` (default 500) without doing anything. */
+  failGetOfCompany(id: string, status?: number): void
+  /** The next GET of this deal, company or contact answers another one of its kind (`withId`), as a wrong or merged answer would. */
+  answerGetWithOther(type: 'deals' | 'companies' | 'contacts', id: string, withId: string): void
   reset(): void
 }
 
@@ -347,7 +349,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
   const failDealGets = new Map<string, number>()
   const otherAnswers = new Map<string, string>()
   /** The id a GET answers for (once, then as asked: `answerGetWithOther`). */
-  const answerFor = (type: 'deals' | 'companies', id: string) => {
+  const answerFor = (type: 'deals' | 'companies' | 'contacts', id: string) => {
     const other = otherAnswers.get(`${type}:${id}`)
     if (other === undefined) return id
     otherAnswers.delete(`${type}:${id}`)
@@ -369,6 +371,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
       return release
     },
     failGetOfDeal(id, status = 500) { failDealGets.set(id, status) },
+    failGetOfCompany(id, status = 500) { failDealGets.set(`company:${id}`, status) },
     answerGetWithOther(type, id, withId) { otherAnswers.set(`${type}:${id}`, withId) },
     reset() { faults.delayMs = 0; failCount = 0; dropCount = 0; failWriteCount = 0; failDealGets.clear(); otherAnswers.clear() },
   }
@@ -651,7 +654,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
   }
 
   function getContact(c: Context, id: string): Result {
-    const ct = contacts.get(id)
+    const ct = contacts.get(answerFor('contacts', id))
     if (!ct || ct.archived) throw notFound()
     return { status: 200, body: pick(ct, listParam(c, 'properties'), CONTACT_DEFAULT_PROPERTIES, ['createdate', 'lastmodifieddate', 'hs_object_id']) }
   }
@@ -878,6 +881,11 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
   }
 
   function getCompany(c: Context, id: string): Result {
+    const failing = failDealGets.get(`company:${id}`)
+    if (failing !== undefined) {
+      failDealGets.delete(`company:${id}`)
+      throw new HubSpotError(failing, errorBody('INTERNAL_ERROR', 'internal error'))
+    }
     const co = companies.get(answerFor('companies', id))
     if (!co || co.archived) throw notFound()
     return { status: 200, body: pick(co, listParam(c, 'properties'), COMPANY_DEFAULT_PROPERTIES, DEAL_ALWAYS) }
