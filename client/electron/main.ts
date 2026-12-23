@@ -1187,7 +1187,7 @@ const paragraphRewrites = createParagraphRewrites({
 registerParagraphRewritesIpc(ipc, paragraphRewrites)
 registerPluginBridgeIpc(ipc, {
   ...pluginBridgeDeps,
-  runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args),
+  runs: (companyId, plugin, op, args, pressed) => pluginRuns.handle(companyId, plugin, op, args, pressed),
   documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
   // A record's outside page, in the member's browser, through the guard shell:openExternal uses (bridge-ipc.ts: https only).
   openExternal: async url => {

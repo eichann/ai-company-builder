@@ -44,7 +44,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches,
+  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
@@ -505,6 +505,9 @@ export function withoutComments(text: string): string {
     .replace(/(^|[^:'"`\\])\/\/[^\n]*/gm, (m, pre: string) => pre + ' '.repeat(m.length - pre.length))
 }
 
+/** What a screen of `PRESS_NEEDS_UI_APP` on must do, told with its ui-app note (README 「変える操作は、人が押したときだけ」). */
+const PRESS_NOTE = '。また、この画面では、記録を変える操作と開く操作は、人が画面のボタンを押したその場で呼んだ時だけ通ります。開いた時・タイマーで保存する書き方は断られます（NOT_PRESSED）。入力欄を離れた時・ドラッグや選択を変えた時の保存は、通る時と断られる時があるので頼らないでください'
+
 export function uiFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>, pkg: PackageFiles): Finding[] {
   const out: Finding[] = []
   const pluginActionsViaPlugin = new Map<string, boolean>()
@@ -523,7 +526,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
       : app === 1
         // 1 is what an unwritten app means, but an app from before `ui.app` shows no screen that writes it.
         ? { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app: 1 は書かないのと同じです。書くと、古いアプリの人には画面が出ません。消してください' }
-        : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください` })
+        : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください${app >= PRESS_NEEDS_UI_APP ? PRESS_NOTE : ''}` })
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))

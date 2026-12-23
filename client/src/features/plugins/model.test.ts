@@ -7,7 +7,7 @@ import type { TaskListItem } from '../../../shared/tasks'
 import { fileActionsFor, peekItems, pluginTabId, pluginTabs, recordSectionsFor } from './model'
 
 const screens = (over: Partial<PluginScreens> & { id: string }): PluginScreens => ({
-  plugin: { id: over.id, version: '0.1.0' }, label: over.id,
+  plugin: { id: over.id, version: '0.1.0' }, label: over.id, uiApp: 2,
   tab: null, peek: null, recordSections: [], fileActions: [], ...over,
 })
 const PLANNING = screens({
@@ -62,7 +62,7 @@ test('④ file actions by the core\'s file kinds; none outside the company folde
   assert.deepEqual(labels(null), [])
   for (const p of ['/etc/a.pdf', '../a.pdf', '企画/../a.pdf', '.backups/x/a.pdf', '企画/.git/a.pdf', '企画//a.pdf']) assert.deepEqual(labels(p), [], p)
   assert.deepEqual(fileActionsFor([PLANNING], { companyPath: '企画/台本.pdf', isDirectory: false })[0], {
-    plugin: { id: 'planning', version: '0.1.0' }, pluginLabel: 'planning', label: '企画の資料にする', entry: 'ui/attach.html',
+    plugin: { id: 'planning', version: '0.1.0' }, uiApp: 2, pluginLabel: 'planning', label: '企画の資料にする', entry: 'ui/attach.html',
   })
 })
 
