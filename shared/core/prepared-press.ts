@@ -1,57 +1,50 @@
 /**
- * 「確かめて1回押す」 (design memo C, 12/23): what an AI run prepared while nobody was there — requests to change the
- * connected service (承認のお願い) and mail drafts — is sent by one press of the run's person. This file is the one
- * copy of the two judgements of that press, so the server's answer and the app's card cannot read them otherwise:
+ * 「確かめて1回押す」 (design memo C, 12/23, rules 1–6 of the owner's 12/23 order): what an AI run prepared while nobody
+ * was there is sent by one press of the run's person, slot by slot in the order the step's `sends:` declares. This file
+ * is the one copy of the two judgements of that press, so the server's answer and the app's card cannot read them
+ * otherwise:
  *
- * - **May the mail go?** (`mailMayGo`) Only when every request the presser approves themselves was taken by the
- *   service (送れた). One that may have landed (分からない) or that did not (送れていない, changed meanwhile) stops the
- *   mail: a thank-you mail never goes out ahead of the record it speaks of. A request that waits for someone else (a
- *   money field or won/lost goes to a stronger approver) does not hold the mail (owner decision D2, 12/23).
- * - **What happened, in one word** (`pressOutcome`): the seven results of the memo's §5, judged from what each item
- *   recorded, never from the press's own hopes. `changed` is answered only when the press started nothing.
+ * - **May this slot go now?** (`slotGate`) By what the slots it rests on became. One that was not sent, may have been
+ *   (分からない), or was itself held back holds it (`hold`): nothing goes ahead of what it speaks of, and 分からない is
+ *   never sent again. One that waits for someone else's OK makes it wait too (`wait`) — except a mail that names no
+ *   `rests_on`: the mail goes first (owner decision 12/23).
+ * - **What happened, in one word** (`pressOutcome`): done, waiting for someone's OK, or stopped (which slot, and why, is
+ *   in each slot's own result). `changed` is answered only when the press started nothing.
  *
- * Pure: no I/O. What each item recorded is read by the caller through the one reading of a send (send-outcome.ts).
+ * Pure: no I/O.
  */
-import type { SendState } from './send-outcome'
+import type { PluginStepSend } from './plugin-declaration'
 
-/** What an approval request of the set became in this press. */
-export type PressedRequest =
-  /** The presser approves it: what the service's write recorded (送れた / 送れていない / 分からない). */
-  | { mine: true; send: SendState }
-  /** Someone else approves it (a stronger approver): left waiting for them; it does not hold the mail. */
-  | { mine: false }
+/**
+ * What a slot became: `sent` (送れた), `not-sent` (送れていない), `unknown` (分からない), `waiting` (an OK someone else
+ * gives, or a slot resting on one), `held` (not tried: a slot it rests on did not go), `absent` (an optional slot the
+ * run left empty).
+ */
+export type SlotState = 'sent' | 'not-sent' | 'unknown' | 'waiting' | 'held' | 'absent'
 
-/** What a mail draft of the set became in this press: what its send recorded, or `held` when it was not tried. */
-export type PressedMail = { send: SendState } | { held: true } | { discarded: true }
+export type SlotGate = 'go' | 'wait' | 'hold'
 
-export type MailGate = 'go' | 'stop-unknown' | 'stop-not-written'
+/** The slots slot `i` rests on: those it names, else every earlier one. */
+export function restsOnOf(slots: readonly PluginStepSend[], i: number): number[] {
+  const named = slots[i].restsOn
+  if (!named) return slots.slice(0, i).map((_, j) => j)
+  return named.map(n => slots.findIndex(s => s.slot === n)).filter(j => j >= 0 && j < i)
+}
 
-/** Whether the set's mail may be sent after the requests: every request of the presser's own was taken. */
-export function mailMayGo(requests: readonly PressedRequest[]): MailGate {
-  const mine = requests.filter((r): r is { mine: true; send: SendState } => r.mine)
-  if (mine.some(r => r.send === 'unknown')) return 'stop-unknown'
-  if (mine.some(r => r.send === 'not-sent')) return 'stop-not-written'
+/** Whether slot `i` may go now, given what each earlier slot became (`before[j]` for j < i). */
+export function slotGate(slots: readonly PluginStepSend[], i: number, before: readonly SlotState[]): SlotGate {
+  const states = restsOnOf(slots, i).map(j => before[j]).filter(s => s !== 'absent')
+  if (states.some(s => s === 'not-sent' || s === 'unknown' || s === 'held')) return 'hold'
+  if (states.some(s => s === 'waiting')) return slots[i].kind === 'mail' && !slots[i].restsOn ? 'go' : 'wait'
   return 'go'
 }
 
-/**
- * The seven results (memo §5). `changed` (#7) is decided before anything starts and is not judged here.
- * - `done` (#1): every request of the presser's own written, every mail sent (requests waiting for someone else may remain).
- * - `outside-not-written` (#2): nothing of the presser's own was written; no mail.
- * - `outside-unknown` (#3): a write may have landed; no mail, and nothing is redone until it is known.
- * - `mail-not-sent` (#4): the requests were written; a mail was not sent (refused, changed meanwhile, or held).
- * - `mail-unknown` (#5): the requests were written; a mail's send has no answer.
- * - `partly-written` (#6): some requests were written, some not; no mail.
- */
-export type PressOutcome = 'done' | 'outside-not-written' | 'outside-unknown' | 'mail-not-sent' | 'mail-unknown' | 'partly-written' | 'changed'
+export type PreparedPressOutcome = 'done' | 'waiting' | 'stopped' | 'changed'
 
-export function pressOutcome(requests: readonly PressedRequest[], mails: readonly PressedMail[]): Exclude<PressOutcome, 'changed'> {
-  const mine = requests.filter((r): r is { mine: true; send: SendState } => r.mine)
-  if (mine.some(r => r.send === 'unknown')) return 'outside-unknown'
-  if (mine.some(r => r.send === 'not-sent')) return mine.some(r => r.send === 'sent') ? 'partly-written' : 'outside-not-written'
-  const live = mails.filter((m): m is Exclude<PressedMail, { discarded: true }> => !('discarded' in m))
-  if (live.some(m => 'send' in m && m.send === 'unknown')) return 'mail-unknown'
-  if (live.some(m => 'held' in m || m.send === 'not-sent')) return 'mail-not-sent'
+/** The press in one word, from what each slot became (`changed` is decided before anything starts). */
+export function pressOutcome(states: readonly SlotState[]): Exclude<PreparedPressOutcome, 'changed'> {
+  if (states.some(s => s === 'not-sent' || s === 'unknown' || s === 'held')) return 'stopped'
+  if (states.some(s => s === 'waiting')) return 'waiting'
   return 'done'
 }
 

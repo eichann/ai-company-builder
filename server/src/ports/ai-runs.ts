@@ -58,6 +58,17 @@ export interface AiRunEventRow {
   at: string
 }
 
+/** A run's press: who pressed which hash when, and whether it is still going (`pressing`) or ended. */
+export interface AiRunPress {
+  /** `released`: a press that started nothing (what was shown had changed) gave its claim back. */
+  state: 'pressing' | 'pressed' | 'waiting' | 'released'
+  hash: string
+  claim: string
+  leaseUntil: string
+  by: string
+  at: string
+}
+
 export interface AiRunRepository {
   byId(runId: string): AiRunRow | null
   /** The open (not closed) run of a subject's step, if any. */
@@ -93,6 +104,16 @@ export interface AiRunRepository {
     'state' | 'refKind' | 'refId' | 'status' | 'reconciledBy' | 'generation' | 'fingerprint'>>, at: string, ofGeneration?: number): boolean
   /** Remove an operation that had no effect (a refused request) — that generation's attempt only: the key may be used again. */
   deleteOperation(runId: string, key: string, state: AiRunOperationState, ofGeneration: number): boolean
+
+  /** The person's press of what the run prepared, if any (services/prepared-press.ts). */
+  press(runId: string): AiRunPress | null
+  /**
+   * Take the press: written only when no press of the run is live (none yet, one finished, or one whose lease ran out at
+   * `nowIso`). false = another press holds it (nothing written).
+   */
+  claimPress(runId: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string): boolean
+  /** End the press that holds `claim` with `state`; false = it no longer holds it (nothing written). */
+  finishPress(runId: string, claim: string, state: 'pressed' | 'waiting' | 'released'): boolean
 
   /** Append a state change of the run (the next `seq` of that run). */
   appendEvent(e: AiRunEventRow): void

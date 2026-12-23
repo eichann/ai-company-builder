@@ -1,14 +1,19 @@
 /**
- * 「確かめて1回押す」 (shared/core/prepared-press.ts, services/prepared-press.ts; design memo C 12/23): what an AI run
- * prepared is sent by its person's one press — the person's own requests first, the mail only after they were taken.
+ * 「確かめて1回押す」 (shared/core/prepared-press.ts, services/prepared-press.ts; the owner's 12/23 rules 1–6): what an
+ * AI run prepared is sent by its person's one press, slot by slot in the order its step's `sends:` declares.
  *
  * The approvals and the mail are stand-ins here: what is under test is the press's own decisions (what it calls, in
- * which order, and what it answers), not approve's or send's (their own tests).
+ * which order, with which claim, and what it answers), not approve's or send's (their own tests). Each crash point is a
+ * claim left by a press that died, then pressed again.
  */
+import { readFileSync, readdirSync } from 'fs'
+import { join } from 'path'
 import { describe, expect, it } from 'vitest'
-import { mailMayGo, pressOutcome, PRESSED_REASON } from '../../../shared/core/prepared-press'
-import { createPreparedPress, setOfOperations, PREPARED_UNREADABLE, type PressApprovals, type PressMail } from '../../src/services/prepared-press'
-import type { AiRunOperationRow } from '../../src/ports/ai-runs'
+import { pressOutcome, PRESSED_REASON, slotGate } from '../../../shared/core/prepared-press'
+import type { PluginStepSend } from '../../../shared/core/plugin-declaration'
+import { validatePluginPackage } from '../../../shared/core/plugins'
+import { createPreparedPress, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail } from '../../src/services/prepared-press'
+import type { AiRunOperationRow, AiRunPress } from '../../src/ports/ai-runs'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Member } from '../../src/services/access'
 import type { ApprovalView } from '../../../shared/types/approvals'
@@ -16,66 +21,86 @@ import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import { ok, refuse } from '../../src/services/outcome'
 
-describe('メールは、押した人の承認のお願いが全部 HubSpot に受け取られてからだけ', () => {
-  it('分からないは送れていないと読まず、メールを止める（作り直しも出さない）', () => {
-    expect(mailMayGo([{ mine: true, send: 'sent' }, { mine: true, send: 'unknown' }])).toBe('stop-unknown')
-    expect(pressOutcome([{ mine: true, send: 'sent' }, { mine: true, send: 'unknown' }], [{ held: true }])).toBe('outside-unknown')
+const MAIL: PluginStepSend = { slot: 'thanks', kind: 'mail', optional: false }
+const AMOUNT: PluginStepSend = { slot: 'amount', kind: 'operation', operation: 'update_deal', optional: false }
+const NOTE: PluginStepSend = { slot: 'note', kind: 'operation', operation: 'add_note', optional: false }
+
+describe('a slot goes only when what it rests on went (slotGate)', () => {
+  it('not sent, unknown or held before it holds it; an empty optional slot is passed over', () => {
+    const slots = [AMOUNT, NOTE]
+    expect(slotGate(slots, 1, ['not-sent'])).toBe('hold')
+    expect(slotGate(slots, 1, ['unknown'])).toBe('hold')
+    expect(slotGate(slots, 1, ['held'])).toBe('hold')
+    expect(slotGate(slots, 1, ['absent'])).toBe('go')
+    expect(slotGate(slots, 1, ['sent'])).toBe('go')
   })
 
-  it('はっきり書けなかったものがあればメールを止める。一部だけ書けたときはそう言う', () => {
-    expect(mailMayGo([{ mine: true, send: 'not-sent' }])).toBe('stop-not-written')
-    expect(pressOutcome([{ mine: true, send: 'not-sent' }], [{ held: true }])).toBe('outside-not-written')
-    expect(pressOutcome([{ mine: true, send: 'sent' }, { mine: true, send: 'not-sent' }], [{ held: true }])).toBe('partly-written')
+  it('an OK someone else still gives makes what follows wait, except a mail that names nothing it rests on', () => {
+    expect(slotGate([AMOUNT, NOTE], 1, ['waiting'])).toBe('wait')
+    expect(slotGate([AMOUNT, MAIL], 1, ['waiting'])).toBe('go')
+    // Written, rests_on is kept for a mail too.
+    expect(slotGate([AMOUNT, { ...MAIL, restsOn: ['amount'] }], 1, ['waiting'])).toBe('wait')
+    // Named, only those: a slot that does not rest on the waiting one goes.
+    expect(slotGate([AMOUNT, MAIL, { ...NOTE, restsOn: ['thanks'] }], 2, ['waiting', 'sent'])).toBe('go')
   })
 
-  it('上長へ回るお願い（ほかの人が承認するもの）はメールを止めない（D2）', () => {
-    expect(mailMayGo([{ mine: true, send: 'sent' }, { mine: false }])).toBe('go')
-    expect(pressOutcome([{ mine: true, send: 'sent' }, { mine: false }], [{ send: 'sent' }])).toBe('done')
-  })
-
-  it('HubSpot は書けた後のメールの結果：送れていない・分からないを分けて言う', () => {
-    expect(pressOutcome([{ mine: true, send: 'sent' }], [{ send: 'not-sent' }])).toBe('mail-not-sent')
-    expect(pressOutcome([{ mine: true, send: 'sent' }], [{ send: 'unknown' }])).toBe('mail-unknown')
-    expect(pressOutcome([{ mine: true, send: 'sent' }], [{ discarded: true }])).toBe('done')
+  it('the press in one word: stopped when a slot did not go, waiting when one waits, else done', () => {
+    expect(pressOutcome(['sent', 'held'])).toBe('stopped')
+    expect(pressOutcome(['sent', 'unknown'])).toBe('stopped')
+    expect(pressOutcome(['sent', 'waiting'])).toBe('waiting')
+    expect(pressOutcome(['sent', 'absent'])).toBe('done')
   })
 })
 
-const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kind'>): AiRunOperationRow => ({
-  runId: 'run-1', fingerprint: 'f', state: 'done', generation: 1, refKind: null, refId: null, status: 200, reconciledBy: null,
-  createdAt: '2026-12-23T00:00:00Z', updatedAt: '2026-12-23T00:00:00Z', ...o,
-} as AiRunOperationRow)
+describe('a step\'s sends: (the order is the declaration\'s)', () => {
+  const DIR = join(__dirname, '../fixtures/plugins/sample-flow')
+  const FLOW = {
+    manifest: readFileSync(join(DIR, 'plugin.yaml'), 'utf8'),
+    types: Object.fromEntries(readdirSync(join(DIR, 'types')).map(f => [f.replace(/\.md$/, ''), readFileSync(join(DIR, 'types', f), 'utf8')])),
+    steps: Object.fromEntries(readdirSync(join(DIR, 'steps')).map(f => [`steps/${f}`, readFileSync(join(DIR, 'steps', f), 'utf8')])),
+    mapping: null, ui: ['ui/deal.html', 'ui/index.html'],
+  }
+  const withSends = (sends: string, tools = '[records, approvals, outbound_draft]') => validatePluginPackage({
+    ...FLOW,
+    manifest: FLOW.manifest.replace('    tools: [records, approvals, outbound_draft]\n    connector_roles: [meeting.read, mail.send]\n',
+      `    tools: ${tools}\n    connector_roles: [meeting.read, mail.send]\n    sends:\n${sends}`),
+  })
+  const errorsOf = (r: ReturnType<typeof withSends>) => (r.ok ? '' : r.errors.join('\n'))
 
-describe('準備したものは、回の中の書き込みがそのとき残した答えそのもの', () => {
-  it('使い回したお願いも入り、同じものは1回だけ。お願いが先、メールが後', () => {
-    const set = setOfOperations([
-      op({ key: 'a', kind: 'mail-draft', refKind: 'outbound', refId: 'mail-1' }),
-      op({ key: 'b', kind: 'plugin-operation', refKind: 'approval', refId: 'apr-1' }),
-      op({ key: 'c', kind: 'plugin-operation', refKind: 'approval', refId: 'apr-1' }),
-      op({ key: 'd', kind: 'mail-draft-version', refKind: 'outbound', refId: 'mail-1' }),
-      op({ key: 'e', kind: 'decision', refKind: 'record', refId: 'rec-1' }),
+  it('reads the slots in order', () => {
+    const r = withSends('      - { slot: thanks, kind: mail }\n      - { slot: amount, kind: operation, operation: update_deal, rests_on: [thanks], optional: true }\n')
+    expect(errorsOf(r)).toBe('')
+    expect(r.ok && r.value.manifest.steps.read_minutes.sends).toEqual([
+      { slot: 'thanks', kind: 'mail', optional: false },
+      { slot: 'amount', kind: 'operation', operation: 'update_deal', optional: true, restsOn: ['thanks'] },
     ])
-    expect(set).toEqual({ items: [{ kind: 'approval', id: 'apr-1' }, { kind: 'mail', id: 'mail-1' }], incomplete: false })
   })
 
-  it('人が「済んだ」と答えた書き込みで、何を作ったか分からないものがあれば押せない', () => {
-    expect(setOfOperations([op({ key: 'a', kind: 'plugin-operation', reconciledBy: 'u1' })]).incomplete).toBe(true)
-    expect(setOfOperations([op({ key: 'a', kind: 'plugin-operation', state: 'unknown' })]).incomplete).toBe(true)
-    // An answer that named nothing (nothing to change) is not a hole.
-    expect(setOfOperations([op({ key: 'a', kind: 'plugin-operation' })]).incomplete).toBe(false)
+  it('refuses what would leave the order or the slot to a guess', () => {
+    expect(errorsOf(withSends('      - { slot: amount, kind: operation, operation: update_deal, rests_on: [thanks] }\n      - { slot: thanks, kind: mail }\n')))
+      .toMatch(/rests_on「thanks」は、この slot より前にありません/)
+    expect(errorsOf(withSends('      - { slot: a, kind: mail }\n      - { slot: b, kind: mail }\n'))).toMatch(/mail は1つまで/)
+    expect(errorsOf(withSends('      - { slot: a, kind: operation, operation: no_such }\n'))).toMatch(/操作「no_such」はこのプラグインにありません/)
+    expect(errorsOf(withSends('      - { slot: a, kind: operation, operation: update_deal }\n', '[records, outbound_draft]'))).toMatch(/tools に approvals/)
+    expect(errorsOf(withSends('      - { slot: a, kind: action }\n'))).toMatch(/kind は mail か operation/)
   })
 })
 
 const member = { companyId: 'c1', userId: 'u1', role: 'member' } as Member
 const decidedByMe = { at: 'x', by: 'u1', onBehalfOf: null, note: null, resultOperationId: 'op' }
 const approval = (id: string, over: Partial<ApprovalView> = {}): ApprovalView =>
-  ({ id, state: 'pending', hash: `sha256:${id}`, viewerMayApprove: true, outcome: null, ...over }) as ApprovalView
+  ({ id, state: 'pending', hash: `sha256:${id}`, viewerMayApprove: true, outcome: null, pluginId: 'p', operation: 'update_deal', ...over }) as ApprovalView
 const draft = (id: string, over: Partial<OutboundMailView> = {}): OutboundMailView => ({ id, state: 'draft', hash: `sha256:${id}`, ...over }) as OutboundMailView
+const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kind'>): AiRunOperationRow => ({
+  runId: 'run-1', fingerprint: 'f', state: 'done', generation: 1, refKind: null, refId: null, status: 200, reconciledBy: null,
+  createdAt: '2026-12-23T00:00:00Z', updatedAt: '2026-12-23T00:00:00Z', ...o,
+} as AiRunOperationRow)
 
+/** A run that made `approvals` and `drafts` (in that order: the AI's order, never the press's), its step declaring `sends`. */
 function world(o: {
-  runState?: string; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]
+  sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
-  /** What a request reads as after the press's own approve was refused. */
-  after?: (id: string) => ApprovalView
+  send?: (id: string) => ReturnType<PressMail['send']>
 }) {
   const calls: string[] = []
   const approvals = new Map(o.approvals.map(a => [a.id, a]))
@@ -84,20 +109,33 @@ function world(o: {
     ...o.approvals.map((a, i) => op({ key: `a${i}`, kind: 'plugin-operation', refKind: 'approval', refId: a.id })),
     ...o.drafts.map((d, i) => op({ key: `m${i}`, kind: 'mail-draft', refKind: 'outbound', refId: d.id })),
   ]
-  const companyData = { forCompany: () => ({ aiRuns: { operations: () => ops } }) } as unknown as CompanyDataSource
-  const refused = new Set<string>()
-  const press: PressApprovals = {
+  let press: AiRunPress | null = null
+  let clock = Date.parse('2026-12-23T10:00:00Z')
+  const aiRuns = {
+    operations: () => ops,
+    byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
+    press: () => press,
+    claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
+      calls.push('claim')
+      if (press && press.state === 'pressing' && press.leaseUntil >= nowIso) return false
+      press = { state: 'pressing', ...p }
+      return true
+    },
+    finishPress: (_r: string, claim: string, state: AiRunPress['state']) => {
+      if (!press || press.state !== 'pressing' || press.claim !== claim) return false
+      press = { ...press, state }
+      return true
+    },
+  }
+  const companyData = { forCompany: () => ({ aiRuns }) } as unknown as CompanyDataSource
+  const presses: PressApprovals = {
     async get(_m, id) {
-      const a = refused.has(id) && o.after ? o.after(id) : approvals.get(id)
+      const a = approvals.get(id)
       return a && !o.unreadable?.includes(id) ? ok({ approval: a }) : refuse('not-found', 'ありません')
     },
     async approve(_m, id, body) {
       calls.push(`approve:${id}:${(body as { reason: string }).reason}`)
-      if (o.approve) {
-        const r = await o.approve(id)
-        if (!r.ok) refused.add(id)
-        return r
-      }
+      if (o.approve) return o.approve(id)
       const a = { ...approvals.get(id)!, state: 'approved' as const, outcome: decidedByMe }
       approvals.set(id, a)
       return ok({ approval: a })
@@ -110,112 +148,153 @@ function world(o: {
     },
     async send(_m, id) {
       calls.push(`send:${id as string}`)
+      if (o.send) return o.send(id as string)
       const d = { ...drafts.get(id as string)!, state: 'sent' as const }
       drafts.set(id as string, d)
       return ok({ outcome: 'sent' as const, draft: d })
     },
   }
+  let claims = 0
   const service = createPreparedPress({
-    companyData, approvals: press, mail,
-    runs: { get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1', state: o.runState ?? 'done' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
+    companyData, approvals: presses, mail, now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
+    runs: { get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
+    plugin: async () => ({ version: '1.0.0', fingerprint: 'fp', sends: step => (step === 'after_meeting' ? o.sends : undefined) }),
   })
-  const items = () => [...o.approvals.map(a => ({ id: a.id, hash: a.hash })), ...o.drafts.map(d => ({ id: d.id, hash: d.hash }))]
-  return { service, calls, items }
+  const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return v.value.prepared.hash }
+  return {
+    service, calls, hash, approvals, drafts,
+    pressNow: async () => service.press(member, 'run-1', { hash: await hash() }),
+    /** A crash: a press took the claim and the process died (its finally never ran). */
+    leftClaim: () => { press = { state: 'pressing', hash: 'h', claim: 'claim-dead', by: 'u1', at: new Date(clock).toISOString(), leaseUntil: new Date(clock + PRESS_LEASE_MS).toISOString() } },
+    advance: (ms: number) => { clock += ms },
+    pressState: () => press?.state ?? null,
+  }
 }
 
-describe('1回押す：今の承認と今の送信を、決まった順に呼ぶだけ', () => {
-  it('お願いを決まった理由で承認し、全部受け取られてからメールを送る', async () => {
-    const w = world({ approvals: [approval('apr-1'), approval('apr-2')], drafts: [draft('mail-1')] })
-    const r = await w.service.press(member, 'run-1', { items: w.items() })
+describe('the press sends the slots in the declared order, as the presser, through the existing approve and send', () => {
+  it('the mail first when it is declared first, though the AI made the request first', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
+    const r = await w.pressNow()
     expect(r.ok && r.value.press.outcome).toBe('done')
-    expect(w.calls).toEqual([`approve:apr-1:${PRESSED_REASON}`, `approve:apr-2:${PRESSED_REASON}`, 'send:mail-1'])
+    expect(w.calls).toEqual(['claim', 'send:mail-1', `approve:apr-1:${PRESSED_REASON}`])
+    expect(w.pressState()).toBe('pressed')
   })
 
-  it('HubSpot に書けたか分からないお願いがあれば、メールは送らない', async () => {
+  it('a slot not declared, or one filled twice, makes the set incomplete: nothing is pressed', async () => {
+    const w = world({ sends: [MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.readiness).toBe('incomplete')
+    const r = await w.service.press(member, 'run-1', { hash: v.ok ? v.value.prepared.hash : '' })
+    expect(r).toMatchObject({ ok: false, body: { code: 'PREPARE_INCOMPLETE' } })
+    expect(w.calls).toEqual([])
+  })
+
+  it('anything changed after it was shown starts nothing and takes no claim', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
+    const shown = await w.hash()
+    w.drafts.set('mail-1', draft('mail-1', { hash: 'sha256:edited' }))
+    const r = await w.service.press(member, 'run-1', { hash: shown })
+    expect(r.ok && r.value.press.outcome).toBe('changed')
+    expect(w.calls).toEqual([])
+  })
+
+  it('a slot the presser cannot read stops all, and is not named', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')], unreadable: ['apr-1'] })
+    const r = await w.service.press(member, 'run-1', { hash: 'x' })
+    expect(r).toMatchObject({ ok: false, body: { code: PREPARED_UNREADABLE.code } })
+    expect(JSON.stringify(r)).not.toContain('apr-1')
+    expect(w.calls).toEqual([])
+  })
+})
+
+describe('someone else\'s OK: the mail goes first, what rests on it waits', () => {
+  it('a request only someone else approves waits; the mail after it goes; a slot resting on it waits', async () => {
     const w = world({
-      approvals: [approval('apr-1')], drafts: [draft('mail-1')],
+      sends: [AMOUNT, MAIL, { ...NOTE, restsOn: ['amount'] }],
+      approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.outcome).toBe('waiting')
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'sent', 'waiting'])
+    expect(w.calls).toEqual(['claim', 'send:mail-1'])
+    expect(w.pressState()).toBe('waiting')
+  })
+})
+
+describe('分からない is never sent again', () => {
+  it('a mail of unknown outcome holds everything after it, and a second press sends nothing again', async () => {
+    const w = world({
+      sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
+      send: async id => { const d = draft(id, { state: 'unknown' }); w.drafts.set(id, d); return ok({ outcome: 'unknown' as const, draft: d }) },
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
+    expect(r.ok && r.value.press.outcome).toBe('stopped')
+    const again = await w.pressNow()
+    expect(again.ok && again.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
+    expect(w.calls.filter(c => c !== 'claim')).toEqual(['send:mail-1'])
+  })
+
+  it('a request whose write may have landed holds the mail resting on it, read back as recorded', async () => {
+    const w = world({
+      sends: [AMOUNT, { ...MAIL, restsOn: ['amount'] }], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
       approve: async () => refuse('unavailable', '分かりません', { code: 'SENT_UNKNOWN', operation: { state: 'sent-unknown' } }),
     })
-    const r = await w.service.press(member, 'run-1', { items: w.items() })
-    expect(r.ok && r.value.press.outcome).toBe('outside-unknown')
-    expect(w.calls.some(c => c.startsWith('send:'))).toBe(false)
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
+    expect(w.calls).not.toContain('send:mail-1')
   })
+})
 
-  it('上長へ回るお願いは押さず、待たずにメールを送る', async () => {
-    const w = world({ approvals: [approval('apr-1'), approval('apr-boss', { viewerMayApprove: false })], drafts: [draft('mail-1')] })
-    const r = await w.service.press(member, 'run-1', { items: w.items() })
-    expect(r.ok && r.value.press.outcome).toBe('done')
-    expect(w.calls).toEqual([`approve:apr-1:${PRESSED_REASON}`, 'send:mail-1'])
-  })
-
-  it('カードの後に中身が変わっていたら（ハッシュが違う・項目が違う）、何も始めない', async () => {
-    const w = world({ approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
-    const stale = await w.service.press(member, 'run-1', { items: [{ id: 'apr-1', hash: 'sha256:old' }, { id: 'mail-1', hash: 'sha256:mail-1' }] })
-    expect(stale.ok && stale.value.press.outcome).toBe('changed')
-    const fewer = await w.service.press(member, 'run-1', { items: [{ id: 'apr-1', hash: 'sha256:apr-1' }] })
-    expect(fewer.ok && fewer.value.press.outcome).toBe('changed')
-    expect(w.calls).toEqual([])
-  })
-
-  it('見られないものが1つでもあれば押せず、それが何かは言わない', async () => {
-    const w = world({ approvals: [approval('apr-hidden')], drafts: [draft('mail-1')], unreadable: ['apr-hidden'] })
-    const r = await w.service.press(member, 'run-1', { items: w.items() })
-    expect(r.ok).toBe(false)
-    if (!r.ok) {
-      expect(r.body.code).toBe(PREPARED_UNREADABLE.code)
-      expect(JSON.stringify(r.body)).not.toContain('apr-hidden')
-    }
-    expect(w.calls).toEqual([])
-  })
-
-  it('回が終わる前・止まったときは押せない', async () => {
-    for (const [runState, code] of [['running', 'PREPARE_NOT_DONE'], ['waiting_person', 'PREPARE_STOPPED']] as const) {
-      const w = world({ runState, approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
-      const r = await w.service.press(member, 'run-1', { items: w.items() })
-      expect(!r.ok && r.body.code).toBe(code)
-      expect(w.calls).toEqual([])
-    }
-  })
-
-  it('2回目の押し：書けなかったお願い（準備の後に変わっていた）はメールを止めたまま', async () => {
-    const w = world({ approvals: [approval('apr-1', { state: 'stale' })], drafts: [draft('mail-1')] })
-    const r = await w.service.press(member, 'run-1', { items: w.items() })
-    expect(r.ok && r.value.press.outcome).toBe('outside-not-written')
-    expect(w.calls).toEqual([])
-  })
-
-  it('2回目の押し：1回目で失敗した自分のお願い（書けたか分からない）は、メールを止める', async () => {
-    const w = world({ approvals: [approval('apr-1', { state: 'failed', outcome: decidedByMe })], drafts: [draft('mail-1')] })
-    const r = await w.service.press(member, 'run-1', { items: w.items() })
-    expect(r.ok && r.value.press.outcome).toBe('outside-unknown')
-    expect(w.calls).toEqual([])
-  })
-
-  it('ほかの押しが先に承認していた（もう決まっています）ときは、今の状態から読み、メールへ進む', async () => {
+describe('one claim per set, and the crash points', () => {
+  it('two presses at once: the second is told a press is going, and sends nothing', async () => {
+    let release!: () => void
     const w = world({
-      approvals: [approval('apr-1')], drafts: [draft('mail-1')],
-      approve: async () => refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING' }),
-      after: id => approval(id, { state: 'approved', outcome: decidedByMe }),
+      sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
+      send: async id => { await new Promise<void>(r => { release = r }); const d = draft(id, { state: 'sent' }); w.drafts.set(id, d); return ok({ outcome: 'sent' as const, draft: d }) },
     })
-    const r = await w.service.press(member, 'run-1', { items: w.items() })
-    expect(r.ok && r.value.press.outcome).toBe('done')
-    expect(w.calls).toEqual([`approve:apr-1:${PRESSED_REASON}`, 'send:mail-1'])
+    const shown = await w.hash()
+    const first = w.service.press(member, 'run-1', { hash: shown })
+    await new Promise(r => setTimeout(r, 0))
+    const second = await w.service.press(member, 'run-1', { hash: shown })
+    expect(second).toMatchObject({ ok: false, body: { code: PRESS_IN_PROGRESS.code } })
+    release()
+    expect((await first).ok).toBe(true)
+    expect(w.calls.filter(c => c.startsWith('send'))).toEqual(['send:mail-1'])
   })
 
-  it('同じ回を同時に2回押しても、1つずつ順に動く', async () => {
-    let inside = 0
-    let most = 0
+  it('crashed before anything was sent: within the lease nothing presses; after it, the press runs once', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
+    const shown = await w.hash()
+    w.leftClaim()
+    w.advance(PRESS_LEASE_MS / 2)
+    expect(await w.service.press(member, 'run-1', { hash: shown })).toMatchObject({ ok: false, body: { code: PRESS_IN_PROGRESS.code } })
+    w.advance(PRESS_LEASE_MS)
+    const r = await w.service.press(member, 'run-1', { hash: shown })
+    expect(r.ok && r.value.press.outcome).toBe('done')
+    expect(w.calls.filter(c => c !== 'claim')).toEqual(['send:mail-1', `approve:apr-1:${PRESSED_REASON}`])
+  })
+
+  it('crashed after the mail went, before the request: the mail is read back as sent, never sent again', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
+    const shown = await w.hash()
+    // What the first press left: the mail's own record says sent, the request is still pending, the claim stands.
+    w.drafts.set('mail-1', draft('mail-1', { state: 'sent' }))
+    w.leftClaim()
+    w.advance(PRESS_LEASE_MS + 1)
+    const r = await w.service.press(member, 'run-1', { hash: shown })
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['sent', 'sent'])
+    expect(w.calls.filter(c => c !== 'claim')).toEqual([`approve:apr-1:${PRESSED_REASON}`])
+  })
+
+  it('crashed while the request\'s write was open: the request answers with its open write, read as unknown; nothing after it goes', async () => {
     const w = world({
-      approvals: [approval('apr-1')], drafts: [],
-      approve: async id => {
-        inside++
-        most = Math.max(most, inside)
-        await new Promise(r => setTimeout(r, 5))
-        inside--
-        return ok({ approval: approval(id, { state: 'approved', outcome: decidedByMe }) })
-      },
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
+      // approve again refuses: the earlier write of this request is still open (plugin-operation-approvals `open()`).
+      approve: async () => refuse('conflict', '前の書き込みの結果を待っています', { code: 'WRITE_OPEN', operation: { state: 'pending' } }),
     })
-    await Promise.all([w.service.press(member, 'run-1', { items: w.items() }), w.service.press(member, 'run-1', { items: w.items() })])
-    expect(most).toBe(1)
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
+    expect(w.calls).not.toContain('send:mail-1')
   })
 })

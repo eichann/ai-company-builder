@@ -3,47 +3,46 @@
  * shared/core/prepared-press.ts). The run's own person only, with their session (an AI's token reaches no such route).
  *
  *   GET  /ai-runs/:runId/prepared         → { prepared: PreparedSetView }
- *   POST /ai-runs/:runId/prepared/press   { items: [{ id, hash, attachmentsShown?, awaitReply? }] } → { press: PressAnswer }
+ *   POST /ai-runs/:runId/prepared/press   { hash, attachmentsShown?, awaitReply? } → { press: PressAnswer }
  *
- * The items are exactly the set's (every request and mail the run made or reused), each with the hash the card showed;
- * any other list, or a hash not the newest, starts nothing (`changed`). Fields are only ever added: an older app
- * ignores what it does not know.
+ * `hash` is the whole set's (its step's declaration, each slot's kind, what fills it and that thing's own content hash,
+ * in the declared order): any slot added or changed after it was shown starts nothing (`changed`). Fields are only ever
+ * added: an older app ignores what it does not know.
  */
-import type { PressOutcome } from '../core/prepared-press'
-import type { SendState } from '../core/send-outcome'
+import type { PreparedPressOutcome, SlotState } from '../core/prepared-press'
 
-export interface PreparedItemView {
-  kind: 'approval' | 'mail'
-  id: string
-  /** The fixed content's hash the press must carry back (an approval's, a draft's newest version's). */
-  hash: string
-  /** Its state now: an approval's (pending, approved, …) or a mail's (draft, sent, unknown, discarded). */
-  state: string
-  /** An approval the viewer approves themselves (false: it waits for someone else and does not hold the mail). */
-  mine: boolean
+export interface PreparedSlotView {
+  slot: string
+  kind: 'mail' | 'operation'
+  /** What fills it (a mail draft's id, an approval request's id); null when the slot is optional and empty. */
+  id: string | null
+  /** What it is now: `sent` / `not-sent` / `unknown` once decided, `waiting` for someone else's OK, `ready` to go, `absent`. */
+  state: SlotState | 'ready'
 }
 
 export interface PreparedSetView {
   runId: string
   /**
-   * `ready` — the run finished and every item is readable: it may be pressed.
+   * `ready` — the run finished and every slot is filled as declared and readable: it may be pressed.
    * `preparing` — the run is still working. `stopped` — the run stopped before it finished (a person looks first).
-   * `incomplete` — what one of its steps made is not known: ask the AI to prepare again.
+   * `incomplete` — a slot is missing, filled twice, or filled by something its step does not declare: ask again.
    */
   readiness: 'ready' | 'preparing' | 'stopped' | 'incomplete'
-  items: PreparedItemView[]
+  /** The hash the press carries back. */
+  hash: string
+  slots: PreparedSlotView[]
 }
 
-export interface PressItemResult {
-  kind: 'approval' | 'mail'
-  id: string
-  /** 送れた / 送れていない / 分からない as recorded; null for an approval left to someone else, or a mail not tried. */
-  send: SendState | null
+export interface PressSlotResult {
+  slot: string
+  kind: 'mail' | 'operation'
+  id: string | null
+  state: SlotState
   /** The refusal's code when it was refused (CONTENT_CHANGED, NOT_PENDING, a mail's own codes…), else null. */
   code: string | null
 }
 
 export interface PressAnswer {
-  outcome: PressOutcome
-  items: PressItemResult[]
+  outcome: PreparedPressOutcome
+  slots: PressSlotResult[]
 }

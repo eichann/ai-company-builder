@@ -9,7 +9,7 @@
  * kind. Only this module knows that; the port speaks `subject: { kind, id }`.
  */
 import type Database from 'better-sqlite3'
-import type { AiRunEventRow, AiRunOperationRow, AiRunRepository, AiRunRow } from '../../ports/ai-runs'
+import type { AiRunEventRow, AiRunOperationRow, AiRunPress, AiRunRepository, AiRunRow } from '../../ports/ai-runs'
 import type { RunSubjectKind } from '../../ports/run-subjects'
 import { aiRunShapeSql, parseAiRunPhase } from '../../../shared/core/ai-run-machine'
 
@@ -138,6 +138,20 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
       conn.prepare(`INSERT INTO ai_run_events (company_id, run_id, seq, at, event, generation, state_after, code)
           VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM ai_run_events WHERE company_id = ? AND run_id = ?), ?, ?, ?, ?, ?)`)
         .run(companyId, e.runId, companyId, e.runId, e.at, e.event, e.generation, e.stateAfter, e.code)
+    },
+    press(runId) {
+      const r = conn.prepare('SELECT press_state, press_hash, press_claim, press_lease_until, pressed_by, pressed_at FROM ai_runs WHERE company_id = ? AND id = ?')
+        .get(companyId, runId) as { press_state: AiRunPress['state'] | null; press_hash: string; press_claim: string; press_lease_until: string; pressed_by: string; pressed_at: string } | undefined
+      return r && r.press_state ? { state: r.press_state, hash: r.press_hash, claim: r.press_claim, leaseUntil: r.press_lease_until, by: r.pressed_by, at: r.pressed_at } : null
+    },
+    claimPress(runId, p, nowIso) {
+      return conn.prepare(`UPDATE ai_runs SET press_state = 'pressing', press_hash = ?, press_claim = ?, press_lease_until = ?, pressed_by = ?, pressed_at = ?
+        WHERE company_id = ? AND id = ? AND (press_state IS NULL OR press_state != 'pressing' OR press_lease_until < ?)`)
+        .run(p.hash, p.claim, p.leaseUntil, p.by, p.at, companyId, runId, nowIso).changes === 1
+    },
+    finishPress(runId, claim, state) {
+      return conn.prepare(`UPDATE ai_runs SET press_state = ? WHERE company_id = ? AND id = ? AND press_state = 'pressing' AND press_claim = ?`)
+        .run(state, companyId, runId, claim).changes === 1
     },
     lastEvent(runId) {
       const r = conn.prepare(`SELECT run_id, event, generation, state_after, code, at FROM ai_run_events WHERE company_id = ? AND run_id = ? ORDER BY seq DESC LIMIT 1`)
