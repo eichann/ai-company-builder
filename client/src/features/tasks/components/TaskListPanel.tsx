@@ -356,7 +356,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
     <>
       {choosing && (
         <BundleChooser
-          companyId={companyId} meetingTitle={choosing.title} word={deptKind?.name ?? 'プロジェクト'}
+          companyId={companyId} meetingId={choosing.id} meetingTitle={choosing.title} word={deptKind?.name ?? 'プロジェクト'}
           onChoose={async b => {
             const r = await linkMeetingBundle(companyId, choosing.id, b.id)
             list.reload()

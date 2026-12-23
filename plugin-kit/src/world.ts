@@ -68,6 +68,25 @@ export function holdersOf(entry: string, rec: SampleRecord | null, data: SampleD
 
 export const nameOf = (data: SampleData, id: string): string => data.people.find(p => p.id === id)?.name ?? id
 
+/** One write of the plugin's to the outside service in the practice company (the server's plugin operation row). */
+export interface KitOperation {
+  id: string
+  recordId: string
+  /** The plugin's operation (`update_deal`), or `undo`. */
+  operation: string
+  /** The values before, of the fields it wrote (what ［元に戻す］ writes back). */
+  previous: Record<string, unknown>
+  /** The fields it was asked to write (names). */
+  fields: string[]
+  /** The record's version it made in ACB. */
+  recordVersion: number
+  /** Written back since (or a write-back itself). */
+  undone: boolean
+  actorId: string
+  actorKind: 'person' | 'ai'
+  at: string
+}
+
 export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string }) {
   const { manifest, types, data } = input
   const now = input.now ?? (() => sampleNow(data.today))
@@ -333,7 +352,11 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
   }
   /** The practice company's typed writes (no outside tool here): the core's run of an update and its undo, as they answer. */
-  const operations = new Map<string, { recordId: string; operation: string; previous: Record<string, unknown>; recordVersion: number; undone: boolean }>()
+  /**
+   * The plugin's writes to the outside service here, in the order made (the server's plugin operation rows): who made
+   * it and when, the fields asked, the record's version it made, and whether it was written back since.
+   */
+  const operations = new Map<string, KitOperation>()
   let operationSeq = 0
   /**
    * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
@@ -343,7 +366,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
     // Where it may be called from (the core's run checks `via`: plugin-operation-checks.ts); a read operation is not told apart here.
-    if (!reaches(use, callOf(actor))) return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
+    // An AI not of the consultation is a step's run here, as in `act` (the sample has no run ids of its own).
+    if (!reaches(use, callOf({ ...actor, runId: actor.kind === 'ai' && !actor.consult ? 'kit-run' : null }))) return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
     const row = rows.get(recordId)
     if (!row) return refuse('not-found', '記録が見つかりません', 'RECORD_NOT_FOUND')
     if (!use.who.some(w => holdersOf(w, row.rec, data).includes(member.userId))) return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
@@ -362,7 +386,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     // The engine names a plugin operation's change `<plugin>.<operation>` (plugin-operations.ts).
     if (changed.length > 0) keep(entryOf(row, actor, member, `${pluginId}.${operation}`, changed))
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
-    operations.set(id, { recordId, operation, previous, recordVersion: row.version, undone: false })
+    operations.set(id, { id, recordId, operation, previous, fields: Object.keys(asked), recordVersion: row.version, undone: false, actorId: member.userId, actorKind: actor.kind === 'ai' ? 'ai' : 'person', at: row.updatedAt })
     outsideWrites.push({ recordId, at: row.updatedAt, fields: { ...asked as Record<string, LedgerValue> } })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
@@ -387,7 +411,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     // Written back outside too (plugin-operation-undo.ts): the outside service shows the values before again.
     outsideWrites.push({ recordId: op.recordId, at: row.updatedAt, fields: { ...op.previous as Record<string, LedgerValue> } })
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
-    operations.set(id, { recordId: op.recordId, operation: 'undo', previous: {}, recordVersion: row.version, undone: true })
+    operations.set(id, { id, recordId: op.recordId, operation: 'undo', previous: {}, fields: Object.keys(op.previous), recordVersion: row.version, undone: true, actorId: member.userId, actorKind: 'person', at: row.updatedAt })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: false }, record: { id: op.recordId, version: row.version } } }
   }
   function mayCreate(who: string[], member: Member, actor: Actor): boolean {
@@ -495,6 +519,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create, runUpdate, undoLast, requestOk, okStatus, approveOk,
     /** A record's 経緯 written here, oldest first (the engine's ledger; the sample's own past is not in it). */
     ledgerOf: (recordId: string): readonly LedgerEntry[] => ledger.get(recordId) ?? [],
+    /** The plugin's writes on a record, newest first (plugin-operations.ts `operationsOn`). */
+    operationsOn: (recordId: string): readonly KitOperation[] => [...operations.values()].filter(o => o.recordId === recordId).reverse(),
     okRequests: () => [...okRequests.values()],
     /** The writes to the outside service of one record (the demo's 「外のサービスでの見え方」 marks only these). */
     outsideWritesOf: (recordId: string) => outsideWrites.filter(w => w.recordId === recordId).map(w => ({ ...w, fields: { ...w.fields } })),

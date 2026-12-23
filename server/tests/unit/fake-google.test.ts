@@ -189,10 +189,19 @@ describe('fake Google: APIs', () => {
     const batch = (requests: unknown[]) => api(`/v4/spreadsheets/${S.practiceSheet}:batchUpdate`, sheetsToken, { method: 'POST', body: { requests } })
     const cell = (userEnteredValue: unknown, fields: string | undefined = 'userEnteredValue') => ({ updateCells: { start: { sheetId: 0, rowIndex: 0, columnIndex: 0 }, rows: [{ values: [{ userEnteredValue }] }], ...(fields ? { fields } : {}) } })
     const rowsBefore = fake.spreadsheet(S.practiceSheet)!.sheets[0].rows
-    for (const bad of [cell({ stringValue: 'x', numberValue: 1 }), cell({ stringValue: 5 }), cell({ stringValue: 'x' }, ''), { appendCells: { sheetId: 99, rows: [], fields: '*' } }, { addProtectedRange: { protectedRange: { range: { sheetId: 99 } } } }]) {
+    for (const bad of [cell({ stringValue: 'x', numberValue: 1 }), cell({ stringValue: 5 }), cell({ stringValue: 'x' }, ''), { appendCells: { sheetId: 99, rows: [], fields: '*' } }, { addProtectedRange: { protectedRange: { range: { sheetId: 99 } } } },
+      // `fields` with a range too; no cell outside the grid (1000 × 26).
+      { updateCells: { range: { sheetId: 0 }, rows: [] } },
+      { updateCells: { start: { sheetId: 0, rowIndex: 1000 }, rows: [{ values: [{ userEnteredValue: { stringValue: 'x' } }] }], fields: 'userEnteredValue' } },
+      { appendCells: { sheetId: 0, rows: [{ values: Array.from({ length: 27 }, () => ({ userEnteredValue: { stringValue: 'x' } })) }], fields: 'userEnteredValue' } }]) {
       expect((await batch([cell({ stringValue: '書き換え' }), bad])).status).toBe(400)
       expect(fake.spreadsheet(S.practiceSheet)!.sheets[0].rows).toEqual(rowsBefore)
     }
+    // Reading by a tab's id is a POST whose reference lists no read-only scope.
+    const readOnly = (await grant({ scope: 'openid email https://www.googleapis.com/auth/spreadsheets.readonly' })).access_token
+    const byId = (token: string) => api(`/v4/spreadsheets/${S.practiceSheet}/values:batchGetByDataFilter`, token, { method: 'POST', body: { dataFilters: [{ gridRange: { sheetId: 0 } }] } })
+    expect((await api(range(S.practiceSheet, '案件!A1'), readOnly)).status).toBe(200)
+    expect([(await byId(readOnly)).status, (await byId(sheetsToken)).status]).toEqual([403, 200])
     // Deletions work in the fake, so a relay that let one through would be caught by its tests.
     expect((await api(`/v4/spreadsheets/${S.practiceSheet}:batchUpdate`, sheetsToken, { method: 'POST', body: { requests: [{ deleteSheet: { sheetId: 1 } }] } })).status).toBe(200)
     expect(fake.spreadsheet(S.practiceSheet)!.sheets.map(sh => sh.title)).toEqual(['案件'])

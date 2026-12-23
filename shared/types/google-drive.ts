@@ -156,6 +156,14 @@ export interface DriveAttachCopy {
   bytesBase64: string
   /** Where it came from, as the card says it (the service's display name). */
   from: string
+  /**
+   * The member's own put made this file: `private` from a private folder of the company folder (the card says only some
+   * people could see it); `unknown` an earlier receipt that did not keep it. Absent: not from a private folder, or a file
+   * the member picked in Drive. An older server never sends it.
+   */
+  origin?: 'private' | 'unknown'
+  /** Other names the member's lists gave it (its pick's, its put's), when they differ from `name`. */
+  knownNames?: string[]
 }
 
 /** done: in Drive; unknown: sent, the answer was lost and ACB could not find it yet (never re-sent). */

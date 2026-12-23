@@ -599,7 +599,7 @@ test('a write carrying a file on the real window: the page holds only zeros; the
   // The card showed the file and who may read it; the permit named its sha256.
   const card = (r.cards as Array<Array<{ label: string; value: string }>>)[0]
   assert.equal(card.at(-1)?.label, '契約書')
-  assert.match(card.at(-1)?.value ?? '', /^契約書\.pdf（22 バイト・「法務」から・.+に更新）\n3人だけが見られるファイルです$/)
+  assert.match(card.at(-1)?.value ?? '', /^契約書\.pdf\n22 バイト・「法務」から・.+に更新\n3人だけが見られるファイルです$/)
   assert.match(JSON.stringify(r.permits), /"files":\{"contract":"sha256:[0-9a-f]{64}"\}/)
   assert.deepEqual(r.site, [{ path: '/attach/apply', real: true, zeros: false, name: true }])
   assert.deepEqual(r.tries, { raw: { kind: 'parts', sent: false }, swap: { kind: 'text', sent: false } })
