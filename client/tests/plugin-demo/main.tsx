@@ -124,8 +124,9 @@ function shownNow(): string {
 const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
 setInterval(() => { void player.pump() }, 150)
 
-/** About what the server takes to answer a screen's call. */
-const SERVER_MS = 30
+// Each answer takes a moment, as the server's does: a screen that asks many at once meets the app's turns here too.
+const answerAtOnce = bridge.serverCall
+bridge.serverCall = async (op, args) => { await sleep(30); return answerAtOnce(op, args) }
 
 /** The run contract's core ops (ui.confirm, consult.events…), answered by the kit's bridge where this app has none. */
 const demoStandIns = {
@@ -373,8 +374,7 @@ const api: Partial<ElectronAPI> = {
     return { success: true, screens: s ? [s] : [] }
   },
   // The server's ops (the app's ops and stand-ins never come here): the kit's gate, refusing what the server has not.
-  // Each takes a moment, as the server's answer does: a screen that asks many at once meets the app's turns here too.
-  callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => sleep(SERVER_MS).then(async () => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>))),
+  callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>)),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
   getTaskCard: async (_c, recordId) => {
     const base = recordCard(recordId)
