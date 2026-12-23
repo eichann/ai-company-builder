@@ -737,7 +737,7 @@ const WORK_STOP_LINE = '{"do":"stop","why":"need-login|need-person|not-found|blo
  * the preview's card; an ad-hoc task's request. The consultation AI's own additions are not in the material at all when a
  * Skill is used (`workMaterial`), so no line has to rank them.
  */
-const WORK_SOURCE_LINE = (work: boolean) => `することと入れる値は person（本人の言葉）・steps（会社の Skill の手順）・${work ? 'plan（承認された下見の計画。null は下見なし）・' : ''}request（頼み）のとおりに、記号もそのまま。person.said の禁止・制約は steps より先に守る。${WORK_VALUE_LINE}`
+const WORK_SOURCE_LINE = (work: boolean) => `することと入れる値は person（本人の言葉）・steps（使う手順：会社の Skill か、本人が見本から作った手順の下書き）・${work ? 'plan（承認された下見の計画。null は下見なし）・' : ''}request（頼み）のとおりに、記号もそのまま。person.said の禁止・制約は steps より先に守る。${WORK_VALUE_LINE}`
 /** How a person's value goes in whole (`workValueNamed`): any length, its line breaks too. */
 const WORK_VALUE_LINE = 'person.values の値を入力するときは、入れる文字を "<<値N>>"（N はその number）とだけ書くと、その値がそのまま入る。長い値・改行のある値はかならずこの書き方で。'
 
@@ -1020,9 +1020,16 @@ export function workWriteLogStep(input: { after: number; frame: number | null; m
 export const WORK_STOP_REASONS = [
   'not-found', 'need-login', 'need-person', 'blocked', 'refused', 'not-approved', 'network', 'stop-button', 'ai-stopped', 'timeout',
   'rounds', 'window-closed', 'context-changed', 'operator', 'server-refused', 'earlier-done', 'earlier-unknown', 'read-back',
-  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed',
+  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'draft-steps-missing', 'draft-steps-changed',
 ] as const
 export type WorkStopReason = typeof WORK_STOP_REASONS[number]
+
+/**
+ * The stops of a run from the member's own draft that the draft itself can mend (where its steps or writes did not fit the
+ * site): its card offers ［AI に手順を直してもらう］. Not a login, a question, the time, the network or a stop by a person.
+ */
+const DRAFT_MENDABLE: readonly WorkStopReason[] = ['not-found', 'blocked', 'refused', 'operator', 'server-refused', 'rounds']
+export const draftCanMend = (end: { kind: string; why?: WorkStopReason }): boolean => end.kind === 'stopped' && end.why !== undefined && DRAFT_MENDABLE.includes(end.why)
 
 /**
  * What reading back says of a finished run (agent-browser.md "Sent is not done"): every write the site took read again and
@@ -1096,6 +1103,16 @@ export const BROWSER_WORK_WORDS = {
   skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらい、そのあと「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',
   /** The Skill (or its newest version) is not approved yet. */
   skillNotApproved: 'その Skill は、まだ管理者に承認されていないため使えません（直した版も、承認されるまで使えません）。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」の「Skill の承認」で承認してもらうよう伝えてください。',
+  /** A draft run's start refused: the member's own draft changed, gone or past its days (the AI reads it again). */
+  draftChanged: '手順の下書きが直されたか、なくなっていました。何もしていません。browser_skill_draft の show で今の下書きを読み、その version で頼み直してください。下書きがなければ、ユーザーにもう一度やって見せてもらってください。',
+  /** A draft an admin declined: it runs no more until an admin approves it (owner decision 2026-12-23). */
+  draftDeclined: 'この手順の下書きは、管理者が会社で使うのを見送ったので、動かせません。何もしていません。手順を直したら［会社で使えるようにする］でもう一度頼めます。急ぐときは、オーナーか管理者に相談するようユーザーに伝えてください。',
+  /** The Skill an admin made from this draft had its approval taken back: the draft stops too (review of #1652). */
+  draftRevoked: 'この手順から作った会社の Skill を、管理者が使うのをやめたので、この手順の下書きも動かせません。何もしていません。オーナーか管理者に相談するよう、ユーザーに伝えてください。',
+  /** The draft's browser.yaml reaches past what the recordings gave (more uses, another field, a dropped person's send). */
+  draftWider: '手順の下書きの browser.yaml が、記録から作った範囲より広くなっていて（書く回数・送る欄・送る前に人が確かめる書き込みなど）、このままでは動かせません。何もしていません。browser_skill_draft の show で「記録から作った範囲」を読み、browser.yaml をその範囲の中に狭めて save し、新しい version で頼み直してください。',
+  /** A draft write whose address value is still open: the person's value goes into the draft first (the card then shows it). */
+  draftQueryOpen: '手順の下書きに、送り先のアドレスの値が決まっていない書き込みがあります。何もしていません。その値をユーザーに聞き、browser_skill_draft の save で下書きの browser.yaml の query にある {x} や {n} をその値に書き換えてから、新しい version で頼み直してください。',
   skillAmbiguous: 'その名前の Skill が、全社と部署（または複数の部署）にあります。どれのことか決められないので、何もしていません。skill に Skill のパス（全社のものは .claude/skills/<名前>、部署のものは <部署のフォルダ>/.claude/skills/<名前>）を入れて頼み直してください。どれか分からなければユーザーに聞いてください。',
   tooMany: 'この返事の中で頼める書く作業は1回までです。ユーザーに結果のカードを見てもらってから、次の返事でまた頼んでください。',
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。したことと読み直した結果はカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見るよう伝えて、次の作業に進んでください。',
@@ -1126,6 +1143,9 @@ export const BROWSER_WORK_WORDS = {
     'steps-too-large': '始めませんでした：Skill の手順（SKILL.md と site-notes.md）が長すぎて、全部を係の AI に渡せません。サイトには何も書いていません。管理者に手順を短くしてもらってください。',
     'steps-missing': '始めませんでした：この PC に Skill の手順（SKILL.md・site-notes.md）がありません（その部署のフォルダをダウンロードしていないなど）。サイトには何も書いていません。',
     'steps-changed': '始めませんでした：この PC の Skill の手順が、会社で承認された版と違います（同期していない、手元で直したなど）。サイトには何も書いていません。同期してから、もう一度頼んでください。',
+    // A run of the member's own draft: its steps are read from the server, never from a folder or a sync.
+    'draft-steps-missing': '始めませんでした：手順の下書きを読めませんでした（サーバーに届かなかった、または下書きが消えた）。サイトには何も書いていません。少しあとで、もう一度頼んでください。',
+    'draft-steps-changed': '始めませんでした：頼んだあとで、手順の下書きが直されました。サイトには何も書いていません。今の下書きを読んで、その版でもう一度頼んでください。',
   } satisfies Record<WorkStopReason, string>,
   stoppedFooter: 'ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   /**
@@ -1141,7 +1161,7 @@ export const BROWSER_WORK_WORDS = {
   badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
   /** A receipt the app read from the site's answer by the approved Skill's shape: the one site value the AI is told. */
-  receipt: (r: WorkReceipt) => `サイトが答えた「${r.label}」：${r.value}（承認された Skill の形に合うものだけを、ACB がサイトの答えから読みました。この値は記録に入れてかまいません。手順で記録に残すことになっていれば、本人に聞かずに入れてください）`,
+  receipt: (r: WorkReceipt) => `サイトが答えた「${r.label}」：${r.value}（手順の書き込みの形に合うものだけを、ACB がサイトの答えから読みました。この値は記録に入れてかまいません。手順で記録に残すことになっていれば、本人に聞かずに入れてください）`,
 } as const
 const WW = BROWSER_WORK_WORDS
 
@@ -1177,6 +1197,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   plan: 'これからすること（AI が下見して書いたものです）',
   affects: (s: string) => `ほかに影響する人・もの：${s}`,
   frame: (f: WorkFrame) => `書く先：${browserSkillWriteLine(frameWrite(f))}`,
+  /** Where the run reads after it writes, to check what it wrote (the declaration's after_read), in one line. */
+  afterRead: (addresses: readonly string[]) => `書いたあと確かめに読むところ：${addresses.join('、')}`,
   resultTitle: 'AI がサイトで書いたこと',
   writes: '書いたこと',
   writeOutcome: {

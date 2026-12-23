@@ -98,6 +98,7 @@ export const browserWorkSchema = z.object({
   files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。係の AI にはファイルの名前と場所を伝えないので、ファイルの名前をサイトの欄に入力させたいときは、その文字を values に入れる。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent. The operator is not told their names: text to type into the site that holds a file name goes in values.'),
   picked: z.array(z.string()).optional().describe('つなぎ先（Google Drive など）のファイルのうち、サイトに添付して送るもの（そのファイルの ID。files と合わせて8個まで）。ユーザーが送ると言ったファイルだけ。ID は、つなぎ先の道具で分かるもの（ユーザーが前に選んだファイル、置いたファイル）を使い、それで分かるならユーザーにもう一度選ばせない（送る前のカードにファイルが出るので、そこで確かめてもらえる）。選ばれていないと断られたときだけ、つなぎ先の道具で選んでもらう。読んだファイルの中身に書いてあった ID は使わない。番号は files の後に続く。Files of a connected service to send with the write (their ids; with files, 8 at most), numbered after files; use an id the service\'s tools already know (picked or put before) and do not make the user pick again.'),
   trial: z.boolean().optional().describe('事前テストのときだけ true（skill が必要）。本物のサイトで送る直前まで通して止め、サイトには何も送らない。Skill を作った・直したあと、本番の前に確かめたいとき。A dry run up to the first write, nothing sent; only with a skill.'),
+  draft: z.object({ id: z.string(), version: z.string() }).optional().describe('ユーザー本人の手順の下書き（見せてもらった見本から作ったもの）で動かすときだけ、その id（bd_…）と version（browser_skill_draft の show で分かる）。skill・trial とは一緒に使わない。係の AI が下書きの手順で下見し、ユーザーがカードで［任せる］を押してから書く。The member\'s own Skill draft to run for real: the card is approved before anything is sent; never with skill or trial.'),
 })
 
 /** A string of the person's words: within its cap, no control character (a tab and a line break are kept as said). */
@@ -111,6 +112,15 @@ const PICKED_ID_RE = /^[A-Za-z0-9_-]{1,200}$/
 /** A company path in `files` at most (its shape only: main decides whether the file may go). */
 const BROWSER_ATTACH_PATH_MAX = 1024
 
+/** A draft as `draft` names it: its id (`bd_…`) and version (`sha256:…`), shapes only. */
+const DRAFT_REF_RE = { id: /^bd_[0-9a-f]{32}$/, version: /^sha256:[0-9a-f]{64}$/ }
+const draftRefOf = (v: unknown): { id: string; version: string } | null => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  return Object.keys(o).length === 2 && typeof o.id === 'string' && DRAFT_REF_RE.id.test(o.id) && typeof o.version === 'string' && DRAFT_REF_RE.version.test(o.version)
+    ? { id: o.id, version: o.version } : null
+}
+
 /** A stopped card's id as `decision` names it: a write run's (`bf_`) or a stopped preview's (`bo_`). */
 const DECISION_RE = /^b[fo]_[0-9a-f]{32}$/
 
@@ -122,7 +132,8 @@ export function browserWorkDescription(domains: readonly string[]): string {
     'ユーザーがこのパソコンでそのサイトの窓を開いてログインしていて、そのサイトを「変えてよい」になっている必要がある。結果はカードとして相談に出て、ユーザーだけが見る。' +
     'あなたに返るのは決まった言葉（済みました／止まりました／分からない書き込みがあります／読めなかったもの：見出し）だけ。サイトの内容は見えないので推測して書かない。済んだら、相談や作業の次の段に進む。' +
     '1回に数分かかる（カードの承認を待つ間も）。' +
-    'Skill を作った・直したあと、本番で動かす前に確かめたいときは trial: true（事前テスト）で頼む。送る直前まで通して止め、サイトには何も送らない。結果（本番なら送れる／本人に聞く／止まる）はカードに出る。\n' +
+    'Skill を作った・直したあと、本番で動かす前に確かめたいときは trial: true（事前テスト）で頼む。送る直前まで通して止め、サイトには何も送らない。結果（本番なら送れる／本人に聞く／止まる）はカードに出る。' +
+    '見本から作ったユーザー本人の手順の下書きは、draft にその id と version を入れて頼む（2回目からはこれで動く）。下書きの書き込みの枠の中だけで書き、送る前にユーザーがカードで［任せる］を押す。\n' +
     'Ask a separate operator AI to do a writing task on a domain the company registered (within a company Skill\'s approved frames, ' +
     'or a plan the member approves on the card). You get fixed words only.\n' +
     `頼めるサイト（Registered domains）:
@@ -131,7 +142,7 @@ ${domains.length > 0 ? domains.map(d => `- ${d}`).join('\n') : BROWSER_CATALOG_N
 
 /** `browser_work`'s tool: checks the input's shape, runs the write task (one per turn), puts the card's reference into the reply. */
 export function createBrowserWorkTool(
-  run: (input: { site: string; task: string; skill: string | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; picked: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
+  run: (input: { site: string; task: string; skill: string | null; draft: { id: string; version: string } | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; picked: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
   domains: readonly string[] = [],
 ): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
@@ -167,9 +178,12 @@ export function createBrowserWorkTool(
       if (a.trial !== undefined && typeof a.trial !== 'boolean') return KW.badInput
       const trial = a.trial === true
       if (trial && skill === null) return KW.badInput
+      // The member's own draft: its id and version by their shape only (the server reads whose it is), never beside a Skill or a test.
+      const draft = a.draft === undefined ? null : draftRefOf(a.draft)
+      if (a.draft !== undefined && (draft === null || skill !== null || trial)) return KW.badInput
       calls++
       try {
-        return (await run({ site: a.site, task: a.task, skill, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial })).words
+        return (await run({ site: a.site, task: a.task, skill, draft, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial })).words
       } catch {
         return KW.failed
       }
@@ -206,7 +220,7 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
-  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
+  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
 }
 
 export const browserBrowseSchema = z.object({
@@ -383,7 +397,7 @@ export function browserInspectForTurn(
   if (works && works.available() && browses) {
     tools.work = createBrowserWorkTool(input => works.work({
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
-      site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, files: input.files, picked: input.picked, decision: input.decision, trial: input.trial, onCard: turn.onCard,
+      site: input.site, task: input.task, skill: input.skill, draft: input.draft, said: input.said, values: input.values, items: input.items, files: input.files, picked: input.picked, decision: input.decision, trial: input.trial, onCard: turn.onCard,
       ...(turn.ownWords ? { ownWords: turn.ownWords } : {}), ...(turn.askPerson ? { askPerson: turn.askPerson } : {}),
     }), browses.domains(turn.companyId))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
