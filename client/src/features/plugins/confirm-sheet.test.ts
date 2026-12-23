@@ -30,3 +30,21 @@ void test('nothing to open (closed, not the open one, a malformed sheet) opens n
 void test('a sheet that could not be opened (the frame went away meanwhile) is told as not opened', () => {
   assert.deepEqual(confirmSheetAnswer('ui.confirm', { ok: true, data: { opened: true, sheet: { kind: 'mail', id: MAIL } } }, () => false), { ok: true, data: { opened: false } })
 })
+
+// ［答える］ (`runs.open`): the run's own consultation opens in the chat; the screen never learns which one.
+const CONV = '0b6f3c1e-1a2b-4c3d-8e9f-0123456789ab'
+void test('runs.open: the consultation main named opens, and the screen gets { opened } only — never its id', () => {
+  const opened: ConfirmSheet[] = []
+  const open = (s: ConfirmSheet) => { opened.push(s); return true }
+  const answer = confirmSheetAnswer('runs.open', { ok: true, data: { opened: true, consultation: { id: CONV } } }, open)
+  assert.deepEqual(answer, { ok: true, data: { opened: true } })
+  assert.ok(!JSON.stringify(answer).includes(CONV))
+  assert.deepEqual(opened, [{ kind: 'consultation', id: CONV }])
+  // Nothing named, a malformed id, or a mail sheet under this op: nothing opens.
+  for (const data of [{ opened: false }, { opened: true }, { opened: true, consultation: { id: '../x' } }, { opened: true, sheet: { kind: 'mail', id: MAIL } }]) {
+    assert.deepEqual(confirmSheetAnswer('runs.open', { ok: true, data }, open), { ok: true, data: { opened: false } }, JSON.stringify(data))
+  }
+  assert.equal(opened.length, 1)
+  // The frame went away meanwhile (PluginFrame's guard in `open`): not opened.
+  assert.deepEqual(confirmSheetAnswer('runs.open', { ok: true, data: { opened: true, consultation: { id: CONV } } }, () => false), { ok: true, data: { opened: false } })
+})

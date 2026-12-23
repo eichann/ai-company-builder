@@ -613,3 +613,24 @@ test('the AI asks a permission in the consultation while a draft\'s confirm is o
   assert.equal(seen.state, 'waiting')
   assert.equal((seen.events.at(-1) as { text?: string }).text, RUN_WORDS.waitsInChat(owner.title))
 })
+
+test('［答える］ (runs.open): the person\'s own run names its consultation for the frame; another plugin, account or a run not begun gets nothing', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  assert.deepEqual(await w.call('runs.open', { runId }), { ok: true, data: { opened: true, consultation: { id: 'conv-1' } } })
+  // Pressed again at once: the person's chat is not taken again.
+  assert.deepEqual(await w.call('runs.open', { runId }), { ok: true, data: { opened: false } })
+  w.tick(10_000)
+  assert.deepEqual(await w.call('runs.open', { runId }, { id: 'other-plugin', version: '1.0.0' }), REFUSED)
+  w.signIn({ userId: 'u2', generation: 1 })
+  assert.deepEqual(await w.call('runs.open', { runId }), REFUSED)
+  w.signIn({ userId: 'u1', generation: 1 })
+  // The door no longer lets this screen see the record: refused, nothing named.
+  w.doorSees(false)
+  assert.deepEqual(await w.call('runs.open', { runId }), REFUSED)
+  w.doorSees(true)
+  // A run whose consultation has not begun yet: nothing to open.
+  const r = await w.call('runs.start', { recordId: 'deal-00000002', step: 'prepare_proposal', requestId: 'req-00000002' })
+  const second = (r as { data: { runId: string } }).data.runId
+  assert.deepEqual(await w.call('runs.open', { runId: second }), { ok: true, data: { opened: false } })
+})

@@ -851,6 +851,29 @@
         "PLUGIN_BRIDGE_REFUSED"
       ]
     },
+    "runs.open": {
+      "about": "Open the run's own consultation in ACB's chat (the AI waits on the person there: a permission, a review, a question the screen does not hold; or to read the rest). Only the person's own run, asked of the server again first. Answers whether it opened; the consultation is never named to the screen. An app without it answers UNKNOWN_OP: the screen then says where to look instead.",
+      "by": [
+        "screen"
+      ],
+      "where": "core",
+      "args": {
+        "runId": {
+          "type": "string",
+          "required": true,
+          "max": 64
+        }
+      },
+      "answer": {
+        "opened": {
+          "type": "boolean",
+          "required": true
+        }
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
     "ui.confirm": {
       "about": "Ask the core to show its own send / approve sheet for the open `confirm` (the core re-reads everything before it opens). Answers at once whether it opened; the result comes as an event.",
       "by": [
