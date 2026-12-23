@@ -14,7 +14,7 @@ const STATE_LABELS: Record<string, string> = { open: '進めている', after_me
 const CONFIDENCE = [['a', 'A（高）'], ['b', 'B（中）'], ['c', 'C（低）']] as const
 const errorText = (a: Answer) => (a.ok ? '' : a.error.code === 'OFFLINE' ? 'サーバーにつながりません。あとでもう一度お試しください' : a.error.message || 'うまくいきませんでした')
 
-function DealCard({ deal, act, onCopied }: { deal: Deal; act: (d: Deal, action: string, args?: object) => Promise<boolean>; onCopied: (ok: boolean) => void }) {
+function DealCard({ deal, act, correct, onCopied }: { deal: Deal; act: (d: Deal, action: string, args?: object) => Promise<boolean>; correct: (d: Deal, fields: Record<string, unknown>) => Promise<boolean>; onCopied: (ok: boolean) => void }) {
   const [open, setOpen] = React.useState(false)
   const f = deal.fields
   const aiTurn = deal.state === 'after_meeting'
@@ -29,9 +29,9 @@ function DealCard({ deal, act, onCopied }: { deal: Deal; act: (d: Deal, action: 
         : <>
           <div className="flex flex-wrap items-baseline gap-2"><span className="text-small text-muted-foreground">確度</span>
             <EditInPlace name="確度" value={f.confidence ?? ''} shown={CONFIDENCE.find(([k]) => k === f.confidence)?.[1]} options={CONFIDENCE}
-              onSave={next => act(deal, 'set_confidence', { confidence: next })} /></div>
+              onSave={next => correct(deal, { confidence: next })} /></div>
           <div className="flex flex-wrap items-baseline gap-2"><span className="text-small text-muted-foreground">次のアクション</span>
-            <EditInPlace name="次のアクション" value={f.next_step ?? ''} onSave={next => act(deal, 'set_next', { next_step: next })} /></div>
+            <EditInPlace name="次のアクション" value={f.next_step ?? ''} onSave={next => correct(deal, { next_step: next })} /></div>
         </>}
       <Fold open={open} onOpenChange={setOpen} title="くわしく" summary={f.close_date ? `受注予定 ${f.close_date}` : undefined}>
         <div className="grid gap-2 pt-1">
@@ -63,13 +63,27 @@ function Board() {
     await load()
     return true
   }
+  // A field the outside CRM owns (確度・次のアクション): corrected through the update operation, the CRM first and then
+  // ACB (records.correct, bridge 4), on the person's press only; one that asks first becomes an approval request.
+  const correct = async (deal: Deal, fields: Record<string, unknown>) => {
+    const a = await window.acb.call('records.correct', { recordId: deal.id, operation: 'update_deal', expectedVersion: deal.version, fields })
+    if (!a.ok && a.error.code === 'APPROVAL_REQUIRED') {
+      const asked = await window.acb.call('approvals.request', { recordId: deal.id, operation: 'update_deal', input: { expectedVersion: deal.version, fields } })
+      setSaid(asked.ok ? '承認をお願いしました（承認されるまで変わりません）' : errorText(asked))
+      return asked.ok
+    }
+    if (!a.ok) { setSaid(errorText(a)); return false }
+    setSaid('')
+    await load()
+    return true
+  }
   return (
     <main className="mx-auto grid max-w-screen-md gap-3 p-4 font-body text-body text-foreground">
       <h1 className="m-0 text-page">案件</h1>
       {said ? <Calm kind="failed">{said}</Calm> : null}
       {deals === null ? <Calm kind="waiting">読み込んでいます…</Calm>
         : deals.length === 0 ? <Calm kind="empty">進めている案件はありません</Calm>
-        : deals.map(d => <DealCard key={d.id} deal={d} act={act} onCopied={ok => setSaid(ok ? '' : 'コピーできませんでした。文を選んでコピーしてください')} />)}
+        : deals.map(d => <DealCard key={d.id} deal={d} act={act} correct={correct} onCopied={ok => setSaid(ok ? '' : 'コピーできませんでした。文を選んでコピーしてください')} />)}
     </main>
   )
 }
