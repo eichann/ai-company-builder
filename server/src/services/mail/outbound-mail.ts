@@ -62,7 +62,7 @@ import { logError, logId, logCode } from '../../lib/error-log'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { primed, recordReader, type ConcernedReading } from '../record-access'
-import { actorGone, credentialGone, listReadsSources, placeOfRow, placeWithin, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
+import { actorGone, credentialGone, listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
 import { findMeetingOutput } from '../meeting-outputs'
@@ -1342,6 +1342,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { folder: ctx.bundle?.folder ?? ctx.meeting?.folder ?? ctx.interaction?.folder ?? ctx.task?.folder ?? null }
   }
 
+  /** Two places are one when these are the same. */
+  const placeKey = (p: { folder?: string | null; personalOwner?: string; members?: readonly string[]; memberSets?: readonly { type: string; id: string }[]; audience?: { id: string } }) => JSON.stringify([
+    p.folder || null, p.personalOwner ?? null, p.members ? [...p.members].sort() : null, (p.memberSets ?? []).map(s => `${s.type}:${s.id}`).sort(), p.audience?.id ?? null,
+  ])
+
   /** The draft's place, or the one refusal when the author is not among the people who see its sources. */
   function draftPlace(member: Member, ctx: Parameters<typeof placeOf>[1]): ServicePlace | Refusal {
     const place = placeOf(member, ctx)
@@ -1408,21 +1413,24 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /**
    * The member's own mail of a meeting, found again when it is asked for once the meeting belongs to a まとまり: tied to that
    * まとまり, so its screen shows the mail instead of saying there is none. Only the まとまり the meeting itself is linked to
-   * (a person's choice), never another one the AI names. `bundle` is one the member reads now (`contextOf`), and the mail is theirs. Nobody sees the mail who did not before: its place stays, and it is not tied
-   * when its place is wider than the まとまり's (a new mail about it would be placed there) nor to a second まとまり. A
+   * (a person's choice), never another one the AI names. `now` is what the member reads now (`contextOf`), and the mail
+   * is theirs. Nobody sees the mail who did not before: its place stays, and it is not tied when a new mail about the same
+   * would be placed elsewhere (the まとまり is seen by fewer people), nor to a second まとまり. A
    * send under way or not known is left alone (its result is written on the record version it started from).
    * Returns the row as it is afterwards; a tie that cannot be written leaves the mail as it was.
    */
-  function linkReused(member: Member, actor: ActorInput, mail: OutboundMailRow, bundle: RecordRow | null): OutboundMailRow {
+  function linkReused(member: Member, actor: ActorInput, mail: OutboundMailRow, now: Parameters<typeof placeOf>[1]): OutboundMailRow {
+    const { bundle } = now
     if (!bundle || mail.bundleId !== null || mail.authorId !== member.userId) return mail
     const handle = companyData.forCompany(member.companyId)
     if (!mail.meetingId || !handle.records.linksFrom([mail.meetingId]).some(l => l.name === 'bundle' && l.targetId === bundle.id)) return mail
     const own = ownDraft(member, mail.messageId)
     const row = handle.records.byIds([mail.messageId]).find(r => r.removedAt === null)
     if (!own || !row || !(own.state === 'sent' || (own.state === 'draft' && acceptedSend(member.companyId, mail.messageId) === null))) return mail
-    // By place alone, as a new mail's is: who of them reads a sent mail is the mail's own rule (mail-reading.ts).
-    const roleOf = (userId: string) => deps.roleOf(member.companyId, userId)
-    if (!placeWithin(member.companyId, handle.scopes.listWithRules(), roleOf, row, { ...bundle, typeAudience: null })) return mail
+    // Only one that stands where a new mail about the same would be made now (`draftPlace`, never wider than what it is
+    // about), or that its author alone sees.
+    const place = draftPlace(member, now)
+    if ('ok' in place || (row.personalOwner !== member.userId && placeKey(placeOfRow(row)) !== placeKey(place))) return mail
     const tied = tryWrite(() => {
       const r = writer.transition(member.companyId, {
         recordId: mail.messageId, action: 'edit', expectedVersion: own.recordVersion, to: null, quiet: true,
@@ -1601,7 +1609,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         const same = findMeetingOutput(handle.records, mine, { type: 'outbound_message', meetingId: ctx.meetingId, title: titleOf(checked.subject) })
         const sameMail = same ? handle.outbound.mail(same.id) : null
         if (sameMail) {
-          const answer = draftAnswer(member, linkReused(member, actor, sameMail, again.bundle))
+          const answer = draftAnswer(member, linkReused(member, actor, sameMail, again))
           return answer.ok ? ok({ ...answer.value, reused: true as const, note: MEETING_OUTPUT_REUSED_NOTE }) : answer
         }
       }
